@@ -33,7 +33,7 @@ type SavedCard = NonNullable<AutoTopUp["card"]>;
 const cardName = (card: SavedCard) => `${BRANDS[card.brand] ?? "Card"} ending ${card.last4}`;
 
 /**
- * Auto top-up on Settings › Balance: one line saying what it does, and a dialog to change it.
+ * Auto top-up on Billing › Balance: one line saying what it does, and a dialog to change it.
  * `saving` is true while the page checks a card just saved through Checkout.
  */
 export function AutoTopUpCard({

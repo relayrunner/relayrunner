@@ -8,6 +8,8 @@ import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import { usageLimits } from "./routing/usage-limits.ts";
 import { workspacePlan } from "./workspace-plan.ts";
+import { balanceMicros } from "./balance.ts";
+import { readLedger } from "./ledger.ts";
 import { listFeedback } from "./operator/feedback-review.ts";
 import { feedbackCursor } from "./operator/feedback-events.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
@@ -299,6 +301,52 @@ describe("ops actions", () => {
 
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "free" });
     expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+  });
+
+  test("grants balance credit once per confirmed preview, shown as credit from RelayRunner", async () => {
+    const op = await operator("Grant Co", "grant-co");
+    const db = createDb(env.DB);
+    const args = { workspaceId: op.workspace.id, amountUsd: 25, reason: "fund the test workload" };
+
+    const preview = await act(op.token, "grant_credit", args);
+    const body = (await preview.json()) as { preview: string; confirm: string };
+    expect(body.preview).toContain("$0.00 → $25.00");
+    expect(await balanceMicros(db, op.workspace.id)).toBe(0);
+
+    expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(200);
+    // Confirming the same preview again grants nothing more.
+    expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(400);
+    // Nor does the same token spelled another way that decodes to the same bytes.
+    for (const respelled of [`${body.confirm}=`, ` ${body.confirm}`])
+      expect((await act(op.token, "grant_credit", args, respelled)).status).toBe(409);
+    expect(await balanceMicros(db, op.workspace.id)).toBe(25_000_000);
+
+    const row = await env.DB.prepare(
+      "select source, created_by from balance_credit where workspace_id = ?",
+    )
+      .bind(op.workspace.id)
+      .first();
+    expect(row).toEqual({ source: "grant", created_by: op.user.id });
+    const ledger = await readLedger(db, op.workspace.id, null);
+    expect(ledger.entries[0]).toMatchObject({
+      kind: "top-up",
+      granted: true,
+      auto: false,
+      createdBy: null,
+    });
+
+    // Whole cents, above zero, at most $500, with a reason.
+    for (const bad of [
+      { ...args, amountUsd: 0.005 },
+      { ...args, amountUsd: 1e-9 },
+      { ...args, amountUsd: -1 },
+      { ...args, amountUsd: 501 },
+      { ...args, reason: " " },
+    ])
+      expect((await act(op.token, "grant_credit", bad)).status).toBe(400);
+    expect(
+      (await act(op.token, "grant_credit", { ...args, workspaceId: "no-such-workspace" })).status,
+    ).toBe(404);
   });
 
   test("reads as free before the plan table's migration has run", async () => {

@@ -123,6 +123,9 @@ export const SKIP_REASONS = [
   // reached, so the Router skips that provider until a trial job goes through
   // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
   "provider_spend_limit",
+  // RelayRunner turned off this method of using the provider for now (Admin › Providers): its
+  // subscription labels, a connected key, or the balance. The job goes to the next step.
+  "method_disabled",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -159,6 +162,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_refused: "limit",
   github_refused: "limit",
   provider_spend_limit: "limit",
+  method_disabled: null,
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.

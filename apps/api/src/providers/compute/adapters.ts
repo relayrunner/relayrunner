@@ -13,11 +13,12 @@ import type { Env } from "../../env.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { customerId, providerApiAccount } from "./provider-api.ts";
 
-// Typed this way, an adapter folder that isn't a provider RelayRunner knows fails to compile.
-const ADAPTER_IDS: readonly SandboxProviderId[] = Object.keys(ADAPTERS) as AdapterId[];
+// The catalog can hold an adapter for a provider the Router doesn't send jobs to yet, such as
+// Groundbox while it's being tried out: only a sandbox provider's adapter is ever reached here.
+const ADAPTER_IDS = Object.keys(ADAPTERS) as AdapterId[];
 
 const adapterOf = (provider: SandboxProviderId): ProviderAdapter<unknown> | null =>
-  ADAPTER_IDS.includes(provider)
+  (ADAPTER_IDS as string[]).includes(provider)
     ? (ADAPTERS[provider as AdapterId] as ProviderAdapter<unknown>)
     : null;
 

@@ -96,6 +96,8 @@ const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
   ...SAMPLE_TRUST[p.id],
   // Modal is live in the sample workspace's catalog, as an operator sets it.
   ...(p.id === "modal" ? { status: "live" as const } : {}),
+  // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
+  ...(p.id === "mock" ? { methods: { balance: false }, methodOverrides: { balance: false } } : {}),
 }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
@@ -230,6 +232,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
   [/^\/admin\/workspaces\/([^/]+)\/plan$/, () => samplePlanUsage()],
+  [/^\/admin\/workspaces\/([^/]+)\/balance$/, () => sampleAdminBalance()],
   [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,
@@ -464,11 +467,11 @@ const ANSWERS: [RegExp, Answer][] = [
 // it shows.
 const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   // A top-up comes back to the Balance page instead of opening Stripe.
-  [/^\/balance\/top-up$/, () => ({ url: "/settings/balance" })],
+  [/^\/balance\/top-up$/, () => ({ url: "/billing" })],
   [/^\/balance\/confirm$/, () => ({ credited: false })],
   // Auto top-up comes back as asked; saving a card comes back to the Balance page.
   [/^\/balance\/auto-top-up$/, (body) => ({ ...sampleAutoTopUp(), ...body, failure: null })],
-  [/^\/balance\/card$/, () => ({ url: "/settings/balance" })],
+  [/^\/balance\/card$/, () => ({ url: "/billing" })],
   // Planned sizes come back as asked.
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
@@ -501,6 +504,18 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   ],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
   [
+    /^\/admin\/workspaces\/[^/]+\/credits$/,
+    (body) => {
+      const usd = Number(body.amountUsd);
+      return body.confirm
+        ? { applied: `Granted $${usd.toFixed(2)} of balance credit.` }
+        : {
+            preview: `Grant $${usd.toFixed(2)} of balance credit to Acme Robotics (balance $3.42 → $${(3.42 + usd).toFixed(2)}), because: ${String(body.reason)}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`,
+            confirm: "sample",
+          };
+    },
+  ],
+  [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
     (body) => ({
       kind: body.baseUrl === undefined ? "adapter" : "api",
@@ -511,6 +526,21 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   ],
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
+
+// A workspace that paid twice, ran some partner runners, and got one grant.
+function sampleAdminBalance() {
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  return {
+    balanceMicros: 3_420_000,
+    heldMicros: 1_200_000,
+    spendableMicros: 2_220_000,
+    credits: [
+      { id: "c3", amountMicros: 5_000_000, source: "grant", createdAt: ago(2), by: "Sam Rivera" },
+      { id: "c2", amountMicros: 10_000_000, source: "auto_top_up", createdAt: ago(6), by: null },
+      { id: "c1", amountMicros: 25_000_000, source: "stripe", createdAt: ago(12), by: "Jo Park" },
+    ],
+  };
+}
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,
 // `:first` (run 1 going), `:done` and `:stopped-<n>` (stopped after n runs) show the other states.

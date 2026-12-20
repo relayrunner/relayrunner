@@ -22,6 +22,8 @@ A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in 
 
 `adapter.ts` default-exports a `ProviderAdapter`. A provider that implements the [Provider API](../api) writes two lines, like [`mock/adapter.ts`](mock/adapter.ts): `export default providerApiAdapter()`. A provider with its own API implements the four calls against it. `generate` lists every `adapter.ts` in [`adapters.ts`](adapters.ts), which only the API imports, so adapter code never reaches the dashboard or site.
 
+To try an adapter against the provider's real API before the Router sends it jobs, run one lease through it with [`try-adapter.ts`](try-adapter.ts): `PROVIDER_KEY=... pnpm --filter @relayrunner/provider-catalog try <id> --repo <owner/name>`. It mints a one-job runner on a repository you admin, starts it, follows its status, reads its usage and cancels it.
+
 Code in this folder imports only other `providers/*` packages and npm packages, never `apps/` or `packages/` (a lint rule checks). The API runs adapters and `labels.ts`, so they're reviewed like API code.
 
 Each manifest names its JSON Schema in `$schema`, so your editor checks it as you type. The schemas are written from [`schema/schema.ts`](schema/schema.ts).

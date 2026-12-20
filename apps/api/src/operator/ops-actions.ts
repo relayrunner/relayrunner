@@ -33,6 +33,8 @@ import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedba
 import { syncStatusReactions } from "./slack-feedback.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 import { FeedbackReplyArgs, planFeedbackReply, sendFeedbackReply } from "./feedback-reply.ts";
+import { grantTarget, MAX_GRANT_USD, usdText, writeGrant } from "./grant-credit.ts";
+import { balanceMicros } from "../balance.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -40,6 +42,8 @@ interface ActionContext {
   env: Env;
   db: Db;
   operatorId: string;
+  /** The confirm token, while applying. */
+  confirm?: string;
 }
 
 interface Action<A, P = undefined> {
@@ -282,6 +286,45 @@ export const OPS_ACTIONS = {
     },
   }),
 
+  // Balance credit from RelayRunner, not a payment (grant-credit.ts). Keyed by the confirm token, so
+  // confirming the same preview twice grants once.
+  grant_credit: action({
+    args: z.object({
+      workspaceId: z.string().min(1),
+      // Whole cents, at most MAX_GRANT_USD.
+      amountUsd: z
+        .number()
+        .positive()
+        .max(MAX_GRANT_USD)
+        .refine((usd) => Math.abs(usd * 100 - Math.round(usd * 100)) < 1e-6, "Whole cents only.")
+        .refine((usd) => Math.round(usd * 100) >= 1, "At least one cent."),
+      reason: z.string().trim().min(1).max(500),
+    }),
+    async preview({ db }, args) {
+      const [workspace, balance] = await Promise.all([
+        grantTarget(db, args.workspaceId),
+        balanceMicros(db, args.workspaceId),
+      ]);
+      const micros = Math.round(args.amountUsd * 100) * 10_000;
+      return `Grant ${usdText(micros)} of balance credit to ${workspace.name} (balance ${usdText(balance)} → ${usdText(balance + micros)}), because: ${args.reason}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`;
+    },
+    async apply({ db, operatorId, confirm }, args) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(confirm ?? ""));
+      const key = `grant:${base64url(new Uint8Array(digest))}`;
+      const amountCents = Math.round(args.amountUsd * 100);
+      const granted = await writeGrant(db, {
+        workspaceId: args.workspaceId,
+        amountCents,
+        operatorId,
+        key,
+        reason: args.reason,
+      });
+      if (!granted)
+        throw new AppError("INVALID_REQUEST", { message: "This grant was already applied." });
+      return { workspaceId: args.workspaceId, amountUsd: amountCents / 100 };
+    },
+  }),
+
   check_price_file: action({
     args: z.object({ provider: z.string().min(1).max(100) }),
     async preview({ db }, { provider }) {
@@ -434,7 +477,7 @@ export async function runOpsAction(
     return { preview: summary, confirm: base64url(new Uint8Array(mac)) };
   }
 
-  const result = await spec.apply(ctx, args, plan);
+  const result = await spec.apply({ ...ctx, confirm }, args, plan);
   await ctx.db.insert(schema.opsAudit).values({
     operatorId: ctx.operatorId,
     action: name,
@@ -481,9 +524,12 @@ function confirmKey(env: Env) {
   );
 }
 
+// Only the token's one spelling counts: atob also takes padding, whitespace and other last
+// characters for the same bytes, and grant_credit keys its credit by the token as given.
 function decodeToken(token: string) {
   try {
-    return fromBase64url(token);
+    const mac = fromBase64url(token);
+    return base64url(mac) === token ? mac : null;
   } catch {
     return null;
   }

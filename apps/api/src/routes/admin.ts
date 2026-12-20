@@ -16,6 +16,8 @@ import {
   workspaceRateLimit,
 } from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
+import { adminBalance } from "../operator/grant-credit.ts";
+import { runOpsAction } from "../operator/ops-actions.ts";
 import type { AppEnv } from "../app.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
@@ -37,6 +39,13 @@ import { signalsResponse } from "./signals.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
+// A grant from the workspace page: previewed first, then applied with the preview's token, through
+// the same grant_credit action as the ops MCP server, so both land in the ops audit log.
+const GrantBody = z.object({
+  amountUsd: z.number(),
+  reason: z.string(),
+  confirm: z.string().optional(),
+});
 const RoutedQuery = WorkspaceJobsQuery.pick({ range: true });
 const JobsQuery = z.object({
   days: z.coerce
@@ -178,6 +187,18 @@ export const adminRoutes = new Hono<AppEnv>()
       .limit(1);
     if (!workspace) throw new AppError("NOT_FOUND");
     return c.json(await planUsage(c.env, db, workspace));
+  })
+  // Its balance and latest credits, and an operator's grant of balance credit.
+  .get("/workspaces/:id/balance", async (c) =>
+    c.json(await adminBalance(createDb(c.env.DB), c.req.param("id"))),
+  )
+  .post("/workspaces/:id/credits", async (c) => {
+    const body = GrantBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new AppError("INVALID_REQUEST");
+    const { confirm, ...grant } = body.data;
+    const ctx = { env: c.env, db: createDb(c.env.DB), operatorId: c.var.user!.id };
+    const args = { workspaceId: c.req.param("id"), ...grant };
+    return c.json(await runOpsAction(ctx, "grant_credit", args, confirm));
   })
   .get("/workspaces/:id/rate-limit", async (c) => {
     const id = c.req.param("id");

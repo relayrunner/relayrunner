@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
+import type { FlagKey } from "@relayrunner/api-types";
 import { cn } from "@/lib/utils";
 
 export type Tab<V extends string> = {
@@ -27,6 +28,20 @@ export const USAGE_TABS = [
   { value: "overview", label: "Overview" },
   { value: "pull-requests", label: "Pull requests" },
 ] as const satisfies Tab<string>[];
+
+// Billing's tabs each sit behind a flag: Balance with partner compute (`provider-api`), Plan with
+// paid plans (`billing`). The page and the sidebar show only the ones that are on, and Balance only
+// to owners and admins, who are the only ones who can read or add to it.
+export const BILLING_TABS = [
+  { value: "balance", label: "Balance", flag: "provider-api" },
+  { value: "plan", label: "Plan", flag: "billing" },
+] as const satisfies (Tab<string> & { flag: FlagKey })[];
+
+export type BillingView = (typeof BILLING_TABS)[number]["value"];
+
+/** Billing's tabs this person can open. None means there's no Billing page for them. */
+export const billingTabs = (flags: Record<FlagKey, boolean>, manager: boolean) =>
+  BILLING_TABS.filter((tab) => flags[tab.flag] && (tab.value !== "balance" || manager));
 
 /** `?view=` from the URL when it names one of the page's tabs. The first tab is the default. */
 export function viewOf<V extends string>(tabs: readonly Tab<V>[], value: unknown): V | undefined {

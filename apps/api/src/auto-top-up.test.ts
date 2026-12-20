@@ -219,7 +219,7 @@ describe("saving a card", () => {
     expect(body).toContain("allowed_payment_method_types[0]=card");
     expect(body).toContain(`setup_intent_data[metadata][workspace_id]=${workspace.id}`);
     expect(body).toContain("metadata[purpose]=auto_top_up_card");
-    expect(body).toContain("/settings/balance?setup_session_id={CHECKOUT_SESSION_ID}");
+    expect(body).toContain("/billing?setup_session_id={CHECKOUT_SESSION_ID}");
   });
 
   test("the webhook saves it too, and a new card replaces and detaches the old one", async () => {

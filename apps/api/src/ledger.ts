@@ -12,6 +12,7 @@ import type {
 } from "@relayrunner/api-types";
 import { and, desc, eq, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { isGranted } from "./operator/grant-credit.ts";
 import { schema, type Db } from "./db/index.ts";
 
 /** Entries on one page of the Balance page. */
@@ -142,7 +143,10 @@ async function topUpRows(
     createdAt: row.createdAt.toISOString(),
     amountMicros: row.amountMicros,
     auto: row.source === "auto_top_up",
-    createdBy: row.name === null ? null : { name: row.name, image: row.image },
+    granted: isGranted(row.source),
+    // A grant's operator stays out of the workspace's own ledger.
+    createdBy:
+      row.name === null || isGranted(row.source) ? null : { name: row.name, image: row.image },
   }));
 }
 

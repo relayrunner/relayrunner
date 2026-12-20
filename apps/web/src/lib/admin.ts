@@ -2,6 +2,7 @@ import type {
   CatalogProvider,
   ProviderStatus,
   ProviderTrust,
+  UsageMethod,
 } from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
@@ -210,12 +211,15 @@ export function saveProvider(id: string, provider: ProviderFields) {
   });
 }
 
-/** Changes a provider's status or Featured from the table, keeping the rest. */
-/** What the Admin › Providers table changes in place. Trust null clears it. */
+/**
+ * What the Admin › Providers table changes in place, keeping the rest. Trust null clears it; a method
+ * set to null follows the code again.
+ */
 export type ProviderFlags = {
   status?: ProviderStatus;
   featured?: boolean;
   trust?: ProviderTrust | null;
+  method?: { method: UsageMethod; on: boolean | null };
 };
 
 export function setProviderFlags(id: string, flags: ProviderFlags) {

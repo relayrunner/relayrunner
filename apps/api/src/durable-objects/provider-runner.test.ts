@@ -22,7 +22,10 @@ const api = vi.hoisted(() => ({
   runnerStatus: vi.fn(),
   providerApiTerms: vi.fn(),
   providerLeasePrice: vi.fn(),
+  releaseRunner: vi.fn(),
 }));
+// On: the adapter has release(), as one whose machine outlives its runner does.
+const releasing = vi.hoisted(() => ({ on: false }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
 }));
@@ -76,10 +79,17 @@ vi.mock("../providers/compute/adapters.ts", () => ({
         customer: account.customer,
         adapter: {
           start: (_ctx: unknown, a: unknown, lease: unknown) => api.startRunner(a, lease),
-          status: (_ctx: unknown, a: unknown, id: string) => api.runnerStatus(a, id),
-          cancel: (_ctx: unknown, a: unknown, id: string, reason: string) =>
-            api.cancelRunner(a, id, reason),
-          usage: (_ctx: unknown, a: unknown, id: string) => api.runnerUsage(a, id),
+          // The provider's ref for the machine is passed on last, only when the start named one.
+          status: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+            api.runnerStatus(a, id, ...ref.filter((r) => r !== undefined)),
+          cancel: (_ctx: unknown, a: unknown, id: string, reason: string, ...ref: unknown[]) =>
+            api.cancelRunner(a, id, reason, ...ref.filter((r) => r !== undefined)),
+          usage: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+            api.runnerUsage(a, id, ...ref.filter((r) => r !== undefined)),
+          ...(releasing.on && {
+            release: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
+              api.releaseRunner(a, id, ...ref.filter((r) => r !== undefined)),
+          }),
         },
       }
     );
@@ -168,6 +178,8 @@ describe("ProviderRunner", () => {
     api.providerLeasePrice.mockResolvedValue({ price: listed(MOCK_PRICE) });
     receipts.fail = 0;
     purchases.fail = 0;
+    releasing.on = false;
+    api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
     providerAnswered.mockReset().mockResolvedValue(undefined);
@@ -227,6 +239,42 @@ describe("ProviderRunner", () => {
     at(end + 30_000);
     await runner.alarm();
   };
+
+  test("ends the machine once its job finished, when the adapter has release()", async () => {
+    releasing.on = true;
+    api.releaseRunner.mockResolvedValueOnce(false);
+    await start();
+    await runner.inProgress(42, label);
+    at(now + 60_000);
+    await runner.completed(42, "success", label);
+    await runner.alarm();
+    const { requestId } = (await row())!;
+    // Not confirmed: tried again with the cancel's backoff.
+    expect(api.releaseRunner).toHaveBeenCalledWith(expect.anything(), requestId);
+    expect(state.alarm()).toBe(now + 60_000 + cancelRetryMs(1));
+    at(now + 60_000 + cancelRetryMs(1));
+    await runner.alarm();
+    expect(api.releaseRunner).toHaveBeenCalledTimes(2);
+    at(now + 60_000 + 30_000 + cancelRetryMs(1));
+    await runner.alarm();
+    expect(api.releaseRunner).toHaveBeenCalledTimes(2);
+    expect(api.cancelRunner).not.toHaveBeenCalled();
+  });
+
+  test("hands the provider's ref for the machine back on every later call", async () => {
+    releasing.on = true;
+    api.startRunner.mockResolvedValue({ ok: true, providerRef: "bx_23456789", acceptedAt: null });
+    await runToUsage();
+    const { requestId } = (await row())!;
+    expect(api.releaseRunner).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
+    expect(api.runnerUsage).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
+  });
+
+  test("a job's end asks nothing more of an adapter without release()", async () => {
+    await runToUsage();
+    expect(api.releaseRunner).not.toHaveBeenCalled();
+    expect(api.runnerUsage).toHaveBeenCalled();
+  });
 
   test("records the request before asking, then waits three minutes for its job", async () => {
     await start();

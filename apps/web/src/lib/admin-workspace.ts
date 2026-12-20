@@ -80,3 +80,32 @@ export function getWorkspaceJobs(id: string, range: WorkspaceRange, now = Date.n
 }
 export const getWorkspaceRateLimit = (id: string) =>
   api<WorkspaceRateLimit>(`/admin/workspaces/${encodeURIComponent(id)}/rate-limit`);
+
+/** One credit on the workspace's balance, as Admin sees it (apps/api/src/operator/grant-credit.ts). */
+export type AdminCredit = {
+  id: string;
+  amountMicros: number;
+  /** stripe, auto_top_up, grant or staging. */
+  source: string;
+  createdAt: string;
+  /** Who paid or granted it, when their account is still there. */
+  by: string | null;
+};
+export type AdminBalance = {
+  balanceMicros: number;
+  heldMicros: number;
+  spendableMicros: number;
+  credits: AdminCredit[];
+};
+export const getWorkspaceBalance = (id: string) =>
+  api<AdminBalance>(`/admin/workspaces/${encodeURIComponent(id)}/balance`);
+
+/** Previews a grant without `confirm`, and applies it with the preview's token. */
+export const grantCredit = (
+  id: string,
+  grant: { amountUsd: number; reason: string; confirm?: string },
+) =>
+  api<{ preview: string; confirm: string } | { applied: string }>(
+    `/admin/workspaces/${encodeURIComponent(id)}/credits`,
+    { method: "POST", body: JSON.stringify(grant) },
+  );

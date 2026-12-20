@@ -165,7 +165,7 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
       const { slug, ...context } = args.context;
       return renderAutoTopUpFailedEmail({
         ...context,
-        balanceUrl: `${dashboard}/settings/balance?workspace=${encodeURIComponent(slug)}`,
+        balanceUrl: `${dashboard}/billing?workspace=${encodeURIComponent(slug)}`,
       });
     }
     case "feedback":

@@ -125,6 +125,8 @@ import {
   refusedOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
+import { methodDisabledOrder } from "../routing/provider-methods.ts";
+import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -530,7 +532,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, spendLimits] = await Promise.all([
+    const [[workspace], resolved, , over, refusal, spendLimits, catalog] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -552,6 +554,8 @@ export class Router extends DurableObject<Env> {
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
       this.spendLimits(),
+      // Cached per isolate, so this reads D1 at most once a minute.
+      loadCatalog(db),
     ]);
     // A relay that asks for a router config the workspace doesn't have fails rather than walk
     // another order: the config may be there to keep its jobs off steps the others have.
@@ -565,9 +569,9 @@ export class Router extends DurableObject<Env> {
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = spendLimitedOrder(
-      over ? limitedOrder(ordered, over) : ordered,
-      spendLimits.skip,
+    const limited = methodDisabledOrder(
+      spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
+      catalog,
     );
     const walked = await decideRoute(
       typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,

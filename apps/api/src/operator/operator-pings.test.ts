@@ -1,3 +1,5 @@
+import { writeGrant } from "./grant-credit.ts";
+import { writeCredit } from "../balance.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -265,6 +267,62 @@ describe("operator pings", () => {
     );
     expect(await render(cloudRun("boat"), [], now + FIRST_FRESH_MS + 1)).toBeNull();
     expect(pingKey(cloudRun("boat"))).toBe(`first_cloud_run:${ws.id}:boat`);
+  });
+
+  test("pings every balance credit grant, with who granted it and why", async () => {
+    const { workspace: ws, user } = await workspace("Grant Co");
+    await writeGrant(createDb(env.DB), {
+      workspaceId: ws.id,
+      amountCents: 2500,
+      operatorId: user.id,
+      key: `grant:pings-${ids}`,
+      reason: "fund <the> test workload",
+    });
+    const row = await env.DB.prepare("select id from balance_credit where workspace_id = ?")
+      .bind(ws.id)
+      .first<{ id: string }>();
+    const granted = {
+      kind: "credit_granted",
+      creditId: row!.id,
+      reason: "fund <the> test workload",
+    } as const;
+    expect(await render(granted)).toBe(
+      `:moneybag: *${user.name}* (${user.email}) granted $25.00 of balance credit to *Grant Co*: fund &lt;the&gt; test workload`,
+    );
+    expect(pingKey(granted)).toBe(`credit_granted:${row!.id}`);
+    expect(await render({ ...granted, creditId: "gone" })).toBeNull();
+  });
+
+  test("pings every paid top-up and auto top-up, with who paid", async () => {
+    const { workspace: ws, user } = await workspace("Fund Co");
+    const db = createDb(env.DB);
+    const pay = (source: "stripe" | "auto_top_up", cents: number, createdBy: string | null) =>
+      writeCredit(db, {
+        workspaceId: ws.id,
+        amountCents: cents,
+        source,
+        paymentIntentId: `pi_${source}_${ids}`,
+        checkoutSessionId: null,
+        customerId: `cus_fund_${ids}`,
+        createdBy,
+      });
+    const creditId = async (source: string) =>
+      (await env.DB.prepare("select id from balance_credit where workspace_id = ? and source = ?")
+        .bind(ws.id, source)
+        .first<{ id: string }>())!.id;
+
+    expect(await pay("stripe", 500, user.id)).toBe(true);
+    const manual = { kind: "balance_funded", creditId: await creditId("stripe") } as const;
+    expect(await render(manual)).toBe(
+      `:moneybag: *${user.name}* (${user.email}) added $5.00 to *Fund Co*'s balance. Its balance is now $5.00.`,
+    );
+    expect(pingKey(manual)).toBe(`balance_funded:${manual.creditId}`);
+
+    expect(await pay("auto_top_up", 2500, null)).toBe(true);
+    expect(await render({ kind: "balance_funded", creditId: await creditId("auto_top_up") })).toBe(
+      ":repeat: *Fund Co*'s auto top-up charged $25.00 to its saved card. Its balance is now $30.00.",
+    );
+    expect(await render({ ...manual, creditId: "gone" })).toBeNull();
   });
 
   test("pings each evaluation started, and not one an operator started", async () => {

@@ -9,7 +9,8 @@
     "./adapters": "./adapters.ts"
   },
   "scripts": {
-    "generate": "node generate.ts"
+    "generate": "node generate.ts",
+    "try": "node try-adapter.ts"
   },
   "dependencies": {
     "@relayrunner/provider-adapter": "workspace:*"

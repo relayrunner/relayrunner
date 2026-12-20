@@ -242,4 +242,26 @@ describe("/api/admin", () => {
     expect((await setRole(op.cookie, other.user.id, "owner")).status).toBe(400);
     expect((await setRole(op.cookie, "missing", "operator")).status).toBe(404);
   });
+
+  test("grants balance credit from the workspace page, previewing first", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Pied", "pied-grant");
+    const grant = (body: unknown) =>
+      call(`/workspaces/${workspace.id}/credits`, op.cookie, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    const args = { amountUsd: 12.5, reason: "bad run on our side" };
+    const preview = (await (await grant(args)).json()) as { preview: string; confirm: string };
+    expect(preview.preview).toContain("$12.50");
+    expect((await grant({ ...args, amountUsd: 13, confirm: preview.confirm })).status).toBe(409);
+    expect((await grant({ ...args, confirm: preview.confirm })).status).toBe(200);
+
+    const balance = await call(`/workspaces/${workspace.id}/balance`, op.cookie);
+    expect(await balance.json()).toMatchObject({
+      balanceMicros: 12_500_000,
+      credits: [{ amountMicros: 12_500_000, source: "grant", by: op.user.name }],
+    });
+    expect((await call("/workspaces/missing/balance", op.cookie)).status).toBe(404);
+  });
 });
