@@ -152,15 +152,16 @@ describe("a hosted provider through the balance", () => {
       step: "github",
       skipped: [{ key: "groundbox", reason: "public_repo" }],
     });
-    const refused = {
-      asked: [],
-      pick: async () => ({ refused: { outcome: "balance_low" as const } }),
-    };
-    expect(await decide(walk, job, refused as never)).toMatchObject({
+    const refusing = (outcome: "full" | "balance_low") =>
+      ({ asked: [], pick: async () => ({ refused: { outcome } }) }) as never;
+    expect(await decide(walk, job, refusing("full"))).toMatchObject({
       step: "github",
-      skipped: [
-        { key: "groundbox", reason: "provider_refused", refused: { outcome: "balance_low" } },
-      ],
+      skipped: [{ key: "groundbox", reason: "provider_refused", refused: { outcome: "full" } }],
+    });
+    // An empty balance keeps the missing app as the reason.
+    expect(await decide(walk, job, refusing("balance_low"))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "provider_no_access" }],
     });
   });
 
