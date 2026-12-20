@@ -43,7 +43,7 @@ export function PageNotFound({ className }: { className?: string }) {
   return (
     <PageMessage title="Not found" body="That page doesn't exist." className={className}>
       <Button asChild variant="outline">
-        <Link to="/runners">Go to Runners</Link>
+        <Link to="/overview">Go to Overview</Link>
       </Button>
     </PageMessage>
   );

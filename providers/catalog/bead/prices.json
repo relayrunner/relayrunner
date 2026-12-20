@@ -1,10 +1,18 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": { "linux": "vcpu" },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.0015,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": ["bead", "bead-large", "bead-small", "bead-xlarge"],
       "from": "2026-12-12",
       "source": "https://bead.run/pricing",
       "note": "Per vCPU-minute at every size, memory and disk included, billed per second."

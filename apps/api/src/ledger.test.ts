@@ -16,6 +16,8 @@ const topUp = (id: string, seconds: number, amountMicros = 1_000_000): Unbalance
   id,
   createdAt: new Date(at + seconds * 1000).toISOString(),
   amountMicros,
+  auto: false,
+  granted: false,
   createdBy: null,
 });
 

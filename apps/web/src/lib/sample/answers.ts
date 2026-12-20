@@ -48,12 +48,14 @@ import {
   sampleRunJobs,
   sampleRuns,
 } from "./runs";
+import { sampleNewOverview, sampleNewSignals, sampleStage } from "./new-account";
+import { sampleOverview } from "./overview";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
 import { samplePullRequests } from "./pull-requests";
-import { sampleBalance, sampleLedgerPage } from "./balance";
+import { sampleAutoTopUp, sampleBalance, sampleLedgerPage, sampleSpend } from "./balance";
 import { sampleCheckSavings, samplePlanUsage, sampleUsageReport } from "./usage";
 import {
   sampleProviderSpend,
@@ -94,6 +96,12 @@ const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
   ...SAMPLE_TRUST[p.id],
   // Modal is live in the sample workspace's catalog, as an operator sets it.
   ...(p.id === "modal" ? { status: "live" as const } : {}),
+  // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
+  ...(p.id === "mock" ? { methods: { balance: false }, methodOverrides: { balance: false } } : {}),
+  // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
+  ...(p.id === "groundbox" || p.id === "boat"
+    ? { methods: { ...p.methods, balance: true }, methodOverrides: { balance: true } }
+    : {}),
 }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
@@ -149,14 +157,24 @@ function sampleProviderAccount(fields: Record<string, unknown> = {}, id = "groun
 const ANSWERS: [RegExp, Answer][] = [
   [/^\/provider-account$/, () => sampleProviderAccount()],
   [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
-  // The Provider API connection: a saved URL, and which key (never the key itself).
+  // How RelayRunner calls the provider: a saved URL (Provider API providers only), and which key
+  // (never the key itself). Groundbox stands in for a provider with its own adapter.
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
-    () => ({
-      baseUrl: "https://api.example.com/v1/partners/relayrunner",
-      keyHint: "3f9a",
-      updatedAt: Date.now() - 2 * 86_400_000,
-    }),
+    ([, , id]) =>
+      id === "/groundbox"
+        ? {
+            kind: "adapter",
+            baseUrl: null,
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          }
+        : {
+            kind: "api",
+            baseUrl: "https://api.example.com/v1/partners/relayrunner",
+            keyHint: "3f9a",
+            updatedAt: Date.now() - 2 * 86_400_000,
+          },
   ],
   [
     /^\/me\/deletion$/,
@@ -167,11 +185,19 @@ const ANSWERS: [RegExp, Answer][] = [
       machines: 2,
     }),
   ],
+  [
+    /^\/overview$/,
+    (_, q) => {
+      const stage = sampleStage();
+      return stage ? sampleNewOverview(stage, windowOf(q)) : sampleOverview(windowOf(q));
+    },
+  ],
   [/^\/usage$/, (_, q) => sampleUsageReport(daysOf(q))],
   [/^\/usage\/checks$/, (_, q) => sampleCheckSavings(daysOf(q))],
   [/^\/usage\/plan$/, () => samplePlanUsage()],
   [/^\/balance$/, () => sampleBalance()],
   [/^\/balance\/ledger$/, (_, q) => sampleLedgerPage(q.get("before"))],
+  [/^\/balance\/spend$/, (_, q) => sampleSpend(q.get("month"))],
   [/^\/usage\/breakdown$/, (_, q) => sampleBreakdown(q, windowOf(q))],
   [/^\/usage\/flow$/, (_, q) => sampleRouterFlow(windowOf(q))],
   [/^\/usage\/pull-requests$/, (_, q) => samplePullRequests(windowOf(q), q)],
@@ -200,6 +226,7 @@ const ANSWERS: [RegExp, Answer][] = [
     }),
   ],
   [/^\/admin\/providers$/, () => ({ providers: SAMPLE_CATALOG, workspaces: {} })],
+  [/^\/admin\/prices$/, () => sampleAdminPrices()],
   [/^\/admin\/workspaces$/, () => sampleAdminWorkspaces()],
   [
     /^\/admin\/workspaces\/routed$/,
@@ -211,6 +238,7 @@ const ANSWERS: [RegExp, Answer][] = [
   ],
   [/^\/admin\/workspaces\/([^/]+)\/rate-limit$/, () => sampleWorkspaceRateLimit()],
   [/^\/admin\/workspaces\/([^/]+)\/plan$/, () => samplePlanUsage()],
+  [/^\/admin\/workspaces\/([^/]+)\/balance$/, () => sampleAdminBalance()],
   [/^\/admin\/workspaces\/([^/]+)$/, ([, id]) => sampleAdminWorkspace(id!)],
   [
     /^\/admin\/workspaces\/([^/]+)\/jobs$/,
@@ -333,7 +361,14 @@ const ANSWERS: [RegExp, Answer][] = [
       return answer;
     },
   ],
-  [/^\/signals$/, (_, q) => sampleSignals(daysOf(q), filterOf(q))],
+  [
+    /^\/signals$/,
+    (_, q) => {
+      const stage = sampleStage();
+      const report = sampleSignals(daysOf(q), filterOf(q));
+      return stage ? sampleNewSignals(stage, report) : report;
+    },
+  ],
   [
     /^\/signals\/runs$/,
     (_, q) =>
@@ -392,7 +427,7 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/workspaces\/[^/]+\/provider-apps$/,
     () => ({
       installed:
-        sampleParam() === "connect"
+        sampleParam() === "connect" || sampleParam() === "balance-only"
           ? []
           : sampleParam() === "personal"
             ? null
@@ -438,8 +473,11 @@ const ANSWERS: [RegExp, Answer][] = [
 // it shows.
 const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   // A top-up comes back to the Balance page instead of opening Stripe.
-  [/^\/balance\/top-up$/, () => ({ url: "/settings/balance" })],
+  [/^\/balance\/top-up$/, () => ({ url: "/billing" })],
   [/^\/balance\/confirm$/, () => ({ credited: false })],
+  // Auto top-up comes back as asked; saving a card comes back to the Balance page.
+  [/^\/balance\/auto-top-up$/, (body) => ({ ...sampleAutoTopUp(), ...body, failure: null })],
+  [/^\/balance\/card$/, () => ({ url: "/billing" })],
   // Planned sizes come back as asked.
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
@@ -472,15 +510,43 @@ const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
   ],
   [/^\/provider-account\/check$/, () => sampleProviderAccount()],
   [
+    /^\/admin\/workspaces\/[^/]+\/credits$/,
+    (body) => {
+      const usd = Number(body.amountUsd);
+      return body.confirm
+        ? { applied: `Granted $${usd.toFixed(2)} of balance credit.` }
+        : {
+            preview: `Grant $${usd.toFixed(2)} of balance credit to Acme Robotics (balance $3.42 → $${(3.42 + usd).toFixed(2)}), because: ${String(body.reason)}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`,
+            confirm: "sample",
+          };
+    },
+  ],
+  [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
     (body) => ({
-      baseUrl: String(body.baseUrl).replace(/\/+$/, ""),
+      kind: body.baseUrl === undefined ? "adapter" : "api",
+      baseUrl: body.baseUrl === undefined ? null : String(body.baseUrl).replace(/\/+$/, ""),
       keyHint: body.apiKey ? String(body.apiKey).slice(-4) : "3f9a",
       updatedAt: Date.now(),
     }),
   ],
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
+
+// A workspace that paid twice, ran some partner runners, and got one grant.
+function sampleAdminBalance() {
+  const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  return {
+    balanceMicros: 3_420_000,
+    heldMicros: 1_200_000,
+    spendableMicros: 2_220_000,
+    credits: [
+      { id: "c3", amountMicros: 5_000_000, source: "grant", createdAt: ago(2), by: "Sam Rivera" },
+      { id: "c2", amountMicros: 10_000_000, source: "auto_top_up", createdAt: ago(6), by: null },
+      { id: "c1", amountMicros: 25_000_000, source: "stripe", createdAt: ago(12), by: "Jo Park" },
+    ],
+  };
+}
 
 // An Evaluate page's `?id=sample:<provider>` runs 2 of 5; `sample:<provider>:waiting`, `:starting`,
 // `:first` (run 1 going), `:done` and `:stopped-<n>` (stopped after n runs) show the other states.
@@ -545,6 +611,61 @@ function filterOf(query: URLSearchParams): SignalFilter {
 }
 
 /** The sample answer to an API call, as the gateway would send it. */
+// Admin › Prices: a few providers' rates from our copies, one price file read the 2x guard held and
+// one price a page shows that differs from ours.
+function sampleAdminPrices() {
+  const now = Date.now();
+  const checkedAt = new Date(now - 3 * 3_600_000).toISOString();
+  const rates = ["blacksmith", "depot", "ubicloud", "warpbuild"].flatMap((provider) =>
+    ratePrices(BASE_BOOK, provider).map(({ rate, per, history }) => ({
+      provider,
+      rate,
+      per,
+      current: BASE_BOOK.usd(provider, rate, now),
+      rows: history.map(({ usd, from }) => ({
+        id: null,
+        usd,
+        from,
+        source: null,
+        createdBy: null,
+      })),
+    })),
+  );
+  const today = new Date(now).toISOString().slice(0, 10);
+  return {
+    rates,
+    pending: [
+      {
+        id: "held-1",
+        provider: "mock",
+        rate: "linux-x64-2cpu-8gib",
+        per: "runner",
+        usd: 0.04,
+        from: today,
+        source: "https://mock.example/.well-known/runner-prices.json",
+        current: 0.004,
+        held: true,
+      },
+      {
+        id: "drift-1",
+        provider: "depot",
+        rate: "linux",
+        per: "vcpu",
+        usd: 0.0035,
+        from: today,
+        source: "https://depot.dev/docs/github-actions/runner-types",
+        current: 0.003,
+        held: false,
+      },
+    ],
+    checks: ["blacksmith", "depot", "ubicloud", "warpbuild"].map((provider) => ({
+      provider,
+      checkedAt,
+      error: null,
+    })),
+  };
+}
+
 export function sampleAnswer(path: string, init?: RequestInit): unknown {
   const url = new URL(path, "http://sample");
   if (init?.method && init.method !== "GET") {

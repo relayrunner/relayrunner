@@ -279,6 +279,16 @@ export function registerTools(server: McpServer, api: OpsApi) {
       reason: z.string().max(500).optional().describe("Why, for the audit log."),
     },
   });
+  registerChange("grant_credit", {
+    title: "Grant balance credit",
+    description:
+      "Adds balance credit to one workspace from RelayRunner, such as funding a test workspace or making good on a bad run. It isn't a payment: nothing is charged, and the workspace's Balance page shows it as credit from RelayRunner. amount_usd is in whole cents, at most 500. The preview shows the balance before and after.",
+    inputSchema: {
+      workspace_id: z.string(),
+      amount_usd: z.number().positive().max(500),
+      reason: z.string().min(1).max(500).describe("Why, for the audit log."),
+    },
+  });
   registerChange("check_price_file", {
     title: "Check a provider's prices now",
     description:

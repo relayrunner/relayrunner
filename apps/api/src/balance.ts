@@ -11,12 +11,13 @@ import {
   type TopUpRefusal,
 } from "@relayrunner/billing";
 import type { Balance } from "@relayrunner/api-types";
-import { API_PROVIDER_IDS } from "@relayrunner/providers/sandbox";
+import { API_PROVIDER_IDS, LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
 import { heldMicros } from "./holds.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
 import { log } from "./log.ts";
+import { enqueueOperatorPing } from "./operator/ping-queue.ts";
 
 const table = schema.balanceCredit;
 
@@ -45,7 +46,7 @@ export async function balanceMicros(db: Db, workspaceId: string): Promise<number
 export async function readBalance(
   db: Db,
   workspaceId: string,
-): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd">> {
+): Promise<Omit<Balance, "minTopUpUsd" | "maxTopUpUsd" | "autoTopUp">> {
   const [balance, held] = await Promise.all([
     balanceMicros(db, workspaceId),
     heldMicros(db, workspaceId),
@@ -53,7 +54,7 @@ export async function readBalance(
   const spendable = balance - held;
   // The same test the pick makes before pricing a lease (holdFits in src/holds.ts), so the Router
   // page warns about what it skips. A hold's size depends on the job's shape, so this is the floor.
-  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS];
+  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS, ...LEASED_HOSTED_IDS];
   return { balanceMicros: balance, heldMicros: held, spendableMicros: spendable, lowFor };
 }
 
@@ -85,6 +86,38 @@ export async function recordTopUp(
     return confirmed;
   }
 
+  const createdBy = confirmed.userId ? await existingUser(db, confirmed.userId) : null;
+  const credited = await writeCredit(db, {
+    workspaceId,
+    amountCents: confirmed.amountCents,
+    source: "stripe",
+    paymentIntentId: confirmed.paymentIntentId,
+    checkoutSessionId: confirmed.sessionId,
+    customerId: confirmed.customerId,
+    createdBy,
+  });
+  if (credited === null) return { refused: "mismatch" };
+  return { credited };
+}
+
+/**
+ * Writes the credit for a payment Stripe confirmed, keyed by its PaymentIntent id so a repeat does
+ * nothing. Answers whether it wrote one, or null when the workspace is gone: Stripe keeps the
+ * payment, and an operator refunds it from Stripe.
+ */
+export async function writeCredit(
+  db: Db,
+  credit: {
+    workspaceId: string;
+    amountCents: number;
+    source: "stripe" | "auto_top_up";
+    paymentIntentId: string;
+    checkoutSessionId: string | null;
+    customerId: string;
+    createdBy: string | null;
+  },
+): Promise<boolean | null> {
+  const { workspaceId, paymentIntentId } = credit;
   const [workspace] = await db
     .select({ accountId: schema.githubInstallation.accountId })
     .from(schema.workspace)
@@ -94,47 +127,46 @@ export async function recordTopUp(
     )
     .where(eq(schema.workspace.id, workspaceId))
     .limit(1);
-  // The workspace went away between paying and the credit: Stripe keeps the payment, and the
-  // webhook's retries stop once it's acknowledged. An operator refunds it from Stripe.
   if (!workspace) {
     log.error("balance.top_up_no_workspace", "a paid top-up's workspace is gone", {
-      sessionId,
+      paymentIntentId,
       workspaceId,
     });
-    return { refused: "mismatch" };
+    return null;
   }
-
-  const createdBy = confirmed.userId ? await existingUser(db, confirmed.userId) : null;
   const inserted = await db
     .insert(table)
     .values({
       id: crypto.randomUUID(),
       workspaceId,
       githubAccountId: workspace.accountId,
-      amountMicros: confirmed.amountCents * MICROS_PER_CENT,
-      source: "stripe",
-      idempotencyKey: confirmed.paymentIntentId,
-      stripePaymentIntentId: confirmed.paymentIntentId,
-      stripeCheckoutSessionId: confirmed.sessionId,
-      stripeCustomerId: confirmed.customerId,
-      createdBy,
+      amountMicros: credit.amountCents * MICROS_PER_CENT,
+      source: credit.source,
+      idempotencyKey: paymentIntentId,
+      stripePaymentIntentId: paymentIntentId,
+      stripeCheckoutSessionId: credit.checkoutSessionId,
+      stripeCustomerId: credit.customerId,
+      createdBy: credit.createdBy,
       createdAt: new Date(),
     })
     .onConflictDoNothing({ target: table.idempotencyKey })
     .returning({ id: table.id });
-  const credited = inserted.length > 0;
-  if (credited)
+  const [row] = inserted;
+  if (row) {
     log.info("balance.credited", "a top-up was credited", {
       workspaceId,
-      paymentIntentId: confirmed.paymentIntentId,
-      amountCents: confirmed.amountCents,
+      paymentIntentId,
+      amountCents: credit.amountCents,
+      source: credit.source,
     });
-  return { credited };
+    await enqueueOperatorPing({ kind: "balance_funded", creditId: row.id });
+  }
+  return Boolean(row);
 }
 
 // The user who started the top-up, if they still have an account: a deleted one leaves the credit
 // without an author rather than failing the foreign key.
-async function existingUser(db: Db, userId: string): Promise<string | null> {
+export async function existingUser(db: Db, userId: string): Promise<string | null> {
   const [row] = await db
     .select({ id: schema.user.id })
     .from(schema.user)

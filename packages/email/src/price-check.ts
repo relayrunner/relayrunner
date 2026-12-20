@@ -54,10 +54,13 @@ function failureLines(failure: PriceFailure): { text: string[]; html: string[] }
 }
 
 type PriceCheckEmail = {
-  /** Names and prices as shown, such as "Depot linux" and "$0.003/min". Waiting for approval. */
-  changes: Change[];
-  /** Changes from a provider's own price file that already apply. */
-  applied: Change[];
+  /**
+   * Names and prices as shown, such as "Depot linux" and "$0.003/min": prices that held a price
+   * file's read, waiting for approval.
+   */
+  held: Change[];
+  /** Prices a provider's page or version 1 file shows that differ from ours. Alerts only. */
+  drift: Change[];
   failures: PriceFailure[];
   /** Labels jobs used in the last day that the provider's own price file doesn't price. */
   unpriced?: UnpricedLabelsNews[];
@@ -65,9 +68,10 @@ type PriceCheckEmail = {
 };
 
 /**
- * Operator alert from the daily price check (apps/api/src/providers/prices/price-check.ts): prices that
- * changed on a provider's page, waiting for approval; prices a provider's own price file changed,
- * already applied; and pages that stopped reading, each with what was read, the error, when it last
+ * Operator alert from the daily price check (apps/api/src/providers/prices/price-check.ts): price
+ * file reads held for approval because a price moved more than 2x; prices a provider's page or
+ * version 1 file shows that differ from ours, which only a change to our copy applies; and pages
+ * that stopped reading, each with what was read, the error, when it last
  * read and a link to that provider's Pricing page. A page that reads again (`recovered`) gets a
  * reply in its "stopped reading" conversation.
  */
@@ -75,19 +79,22 @@ export function renderPriceCheckEmail(
   ctx: PriceCheckEmail | { recovered: PriceRecovery },
 ): RenderedEmail {
   if ("recovered" in ctx) return renderRecoveredEmail(ctx.recovered);
-  const { changes, applied, failures, unpriced = [] } = ctx;
+  const { held, drift, failures, unpriced = [] } = ctx;
   const sections: { text: string[]; html: string[] }[] = [];
   const plain = (lines: string[]) => ({ text: lines, html: lines.map(escapeHtml) });
-  if (changes.length)
+  if (held.length)
     sections.push(
       plain([
-        "Waiting for your approval. Jobs keep their current price until you approve these:",
-        ...changes.map(changeLine),
+        "A price file moved these more than 2x, so its read waits for your approval. Jobs keep their current price until you approve:",
+        ...held.map(changeLine),
       ]),
     );
-  if (applied.length)
+  if (drift.length)
     sections.push(
-      plain(["Applied from the providers' own price files:", ...applied.map(changeLine)]),
+      plain([
+        "The provider's page or file shows these, which differ from our prices. Jobs keep our price: to change it, fix our copy (providers/catalog/<id>/prices.json) with a PR, or dismiss these:",
+        ...drift.map(changeLine),
+      ]),
     );
   sections.push(...failures.map(failureLines));
   if (unpriced.length)
@@ -98,19 +105,19 @@ export function renderPriceCheckEmail(
       ]),
     );
 
-  const count = changes.length + applied.length;
+  const count = held.length + drift.length;
   const [only] = failures.length === 1 && !count ? failures : [];
   const onlyUnpriced = !count && !failures.length && unpriced.length > 0;
   const unpricedCount = unpriced.reduce((sum, { labels }) => sum + labels.length, 0);
   const title = count
-    ? `${count === 1 ? "1 price" : `${count} prices`} changed`
+    ? `${count === 1 ? "1 price" : `${count} prices`} to look at`
     : onlyUnpriced
       ? `${unpricedCount === 1 ? "1 label" : `${unpricedCount} labels`} without a listed price`
       : only
         ? stoppedReading(only.name)
         : `${failures.length} price pages stopped reading`;
   const intro = count
-    ? "The daily price check found new prices."
+    ? "The daily price check found prices that differ from ours."
     : onlyUnpriced
       ? "Jobs asked for labels their provider's price file doesn't price, so what they cost isn't counted."
       : "The price check couldn't read a provider's prices, so price changes there go unnoticed until it's fixed.";

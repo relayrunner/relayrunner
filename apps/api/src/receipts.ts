@@ -13,7 +13,7 @@ import {
   unitsDecimal,
 } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
-import type { RunnerUsage } from "./sandboxes/provider-api.ts";
+import type { Usage as RunnerUsage } from "@relayrunner/provider-adapter";
 import { type Db, schema } from "./db/index.ts";
 
 const table = schema.receipt;

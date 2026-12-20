@@ -1,34 +1,69 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "flamewill-2vcpu": "runner",
-    "flamewill-4vcpu": "runner",
-    "flamewill-8vcpu": "runner",
-    "flamewill-16vcpu": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "flamewill-2vcpu",
-      "usd": 0.0009,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0009",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["flamewill-2vcpu-8gb-ubuntu-2404"],
       "from": "2026-11-29",
       "source": "https://flamewill.com/pricing/",
       "note": "Billed per minute."
     },
     {
       "rate": "flamewill-4vcpu",
-      "usd": 0.0022,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0022",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["flamewill-4vcpu-16gb-ubuntu-2404"],
       "from": "2026-11-29",
       "source": "https://flamewill.com/pricing/"
     },
     {
       "rate": "flamewill-8vcpu",
-      "usd": 0.005,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.005",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["flamewill-8vcpu-32gb-ubuntu-2404"],
       "from": "2026-11-29",
       "source": "https://flamewill.com/pricing/"
     },
     {
       "rate": "flamewill-16vcpu",
-      "usd": 0.0096,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0096",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["flamewill-16vcpu-64gb-ubuntu-2404"],
       "from": "2026-11-29",
       "source": "https://flamewill.com/pricing/"
     }

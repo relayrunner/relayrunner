@@ -25,10 +25,10 @@ export interface SandboxSpec {
   workspaceId: string;
   jobId: number;
   repo: string;
-  // The job's workflow run, for providers that log it (src/sandboxes/provider-api.ts).
+  // The job's workflow run, for providers that log it (src/providers/compute/provider-api.ts).
   runId?: number;
   runAttempt?: number;
-  // The GitHub runner's name, for providers that show it (src/sandboxes/provider-api.ts).
+  // The GitHub runner's name, for providers that show it (src/providers/compute/provider-api.ts).
   runnerName?: string;
 }
 

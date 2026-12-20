@@ -58,7 +58,12 @@ import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
-import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import {
+  isLeaseProvider,
+  isSandboxProvider,
+  sandboxOfLabels,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { exportJob, exportRun } from "../telemetry/export.ts";
 import { traced } from "../tracing.ts";
@@ -389,8 +394,13 @@ async function routeJob(
   // A job on a sandbox provider's label (Modal): start a sandbox for it in the workspace's own
   // account on `queued`.
   const sandbox = sandboxOfLabels(message.job.labels);
-  if (sandbox && isApiProvider(sandbox.provider)) return trackProviderRunner(env, message, sandbox);
-  if (sandbox) return startSandboxRunner(env, message, workspaceId, sandbox);
+  if (sandbox && isLeaseProvider(sandbox.provider))
+    return trackProviderRunner(env, message, sandbox);
+  if (sandbox && isSandboxProvider(sandbox.provider))
+    return startSandboxRunner(env, message, workspaceId, {
+      ...sandbox,
+      provider: sandbox.provider,
+    });
   if (!isPick) return watchProviderJob(env, message, workspaceId);
   // On `queued`, wake a PickRunner for the job, which answers it with the Router's route.
   if (message.action === "queued" && message.installationId) {
@@ -687,7 +697,7 @@ async function startSandboxRunner(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
   workspaceId: string | null,
-  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>>,
+  sandbox: NonNullable<ReturnType<typeof sandboxOfLabels>> & { provider: SandboxProviderId },
 ): Promise<Fields> {
   const namespace = env.MODAL_RUNNER;
   const connected =

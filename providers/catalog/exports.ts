@@ -24,3 +24,4 @@ export {
   vcpusIn,
 } from "./types.ts";
 export { isNamespaceProfile, type NamespaceShape, namespaceUnits } from "./namespace/labels.ts";
+export { bookPricesOf, type CatalogBookPrice, priceFileOf, ratesOf } from "./prices.ts";

@@ -1,19 +1,30 @@
 # Provider catalog
 
-Everything RelayRunner knows about a runner cloud, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
+Everything RelayRunner knows about a provider, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
 
-Every runner cloud lives here. GitHub's own runners, RelayRunner's Cloudflare Container, Modal and the mock provider stay in code in [`packages/providers`](../../packages/providers), since they aren't runner clouds a contributor adds.
+A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in `provider.json`), a provider RelayRunner starts compute on through an `adapter.ts`, or both. `ls */adapter.ts` lists every provider RelayRunner can start compute on. [`github/`](github) keeps only GitHub's prices (`prices.json`): GitHub's own runners, RelayRunner's Cloudflare Container and Modal otherwise stay in code in [`packages/providers`](../../packages/providers) for now.
 
 ## A provider's folder
 
-| File            | What it holds                                                                                                                                   | Kind     |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, and a billing connection if it has one.         | Manifest |
-| `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote. | Manifest |
-| `prices.json`   | Its rates, and list prices for each (`usd` a minute or `usdPerHour`), dated from the day they took effect. A change is a new row. Optional.     | Manifest |
-| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                             | Manifest |
-| `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                              | Code     |
-| `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                   | Code     |
+| File            | What it holds                                                                                                                                                                                                                                                                          | Kind     |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, and a billing connection if it has one.                                                                                                                                                | Manifest |
+| `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote.                                                                                                                                        | Manifest |
+| `prices.json`   | Our own copy of its price file, in the version 2 format providers publish: each price's machine `shape` (or `item: cpu` for a price per vCPU), `price_usd` a minute, the `labels` it prices and the day it took effect, plus the book `rate` it is. A change is a new price. Optional. | Manifest |
+| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                                                                                                                                                                    | Manifest |
+| `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                                                                                                                                                                     | Code     |
+| `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                                                                                                                                                          | Code     |
+| `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.                                                                                                                                               | Code     |
+
+`runners.json` and `labels.ts` are for runner clouds, and a folder without `routing` has neither. Every price RelayRunner charges by is in some folder's `prices.json`: there is no other list of prices in code.
+
+## Adapters
+
+`adapter.ts` default-exports a `ProviderAdapter`. A provider that implements the [Provider API](../api) writes two lines, like [`mock/adapter.ts`](mock/adapter.ts): `export default providerApiAdapter()`. A provider with its own API implements the four calls against it. `generate` lists every `adapter.ts` in [`adapters.ts`](adapters.ts), which only the API imports, so adapter code never reaches the dashboard or site.
+
+To try an adapter against the provider's real API before the Router sends it jobs, run one lease through it with [`try-adapter.ts`](try-adapter.ts): `PROVIDER_KEY=... pnpm --filter @relayrunner/provider-catalog try <id> --repo <owner/name>`. It mints a one-job runner on a repository you admin, starts it, follows its status, reads its usage and cancels it.
+
+Code in this folder imports only other `providers/*` packages and npm packages, never `apps/` or `packages/` (a lint rule checks). The API runs adapters and `labels.ts`, so they're reviewed like API code.
 
 Each manifest names its JSON Schema in `$schema`, so your editor checks it as you type. The schemas are written from [`schema/schema.ts`](schema/schema.ts).
 
@@ -30,4 +41,6 @@ The apps pick the provider up from there: `PROVIDER_IDS`, `HOSTED_PROVIDER_IDS`,
 
 ## Fixing a price
 
-Add a row to the provider's `prices.json` with the new price and the day it takes effect in `from`. Don't edit the old row: jobs that ran before that day are still priced at it. A provider that publishes its own [price file](https://relayrunner.dev/docs/providers/publish-prices) doesn't need this. RelayRunner reads theirs each day, and these rows are only the fallback.
+Add a price to the provider's `prices.json`, a copy of the old one with the new `price_usd` and the day it takes effect in `from`. Don't edit the old price: jobs that ran before that day are still priced at it. Prices are per minute: a provider that quotes by the hour or per runner gets the per-minute price to 12 places, and a `note` with what it lists. A provider that publishes its own [price file](https://relayrunner.dev/docs/providers/publish-prices) doesn't need this. RelayRunner reads theirs each day, and these prices are only the fallback. A change to a provider's page or version 1 file only raises an alert in the daily price check: this file is where the price changes.
+
+`prices.json` is our own copy of the provider's price file. A Provider API lease (a provider with an `adapter.ts`) is priced from it by machine shape. It stands in whenever the provider has no version 2 file of its own in force: no file, a version 1 file, or one that can't be read. When the provider's own version 2 file is in force, that file wins outright, and our copy doesn't fill in a machine it leaves out.

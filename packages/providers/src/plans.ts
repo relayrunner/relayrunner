@@ -1,8 +1,9 @@
 // The plans each provider sells for GitHub Actions: what a month costs, what it includes and how
 // the plans differ. The dashboard lists runner clouds by their cheapest plan for real CI and shows every plan
 // on the provider's page, next to its machine prices. Nothing tells RelayRunner which plan a
-// workspace is on, so nothing here is used to price jobs: costs still come from the price list
-// (prices.ts), and the per-minute price shown beside a plan is read from it too.
+// workspace is on, so jobs are still priced from the price list (prices.ts), and the per-minute
+// price shown beside a plan is read from it too. A plan's allowances (what it includes each month)
+// come off that price on the Overview, where includedAllowances can tell which plan applies.
 //
 // These live in code only as a small starting point. They will move to the database, so plans can
 // be edited without a deploy and a workspace's own plan can be saved against them.
@@ -19,6 +20,21 @@ import type { ProviderId } from "./index.ts";
 export const PLATFORMS = ["x64", "arm", "mac", "win"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
+/** What a plan includes each month, as numbers: minutes, or a dollar credit (`usd`). */
+export interface Allowance {
+  minutes?: number;
+  usd?: number;
+  /**
+   * How a job uses the minutes: one per minute of job time, 2 vCPU minutes (a 4 vCPU minute uses
+   * 2), or in proportion to its price at the 2 vCPU Linux runner's.
+   */
+  unit?: "minute" | "vcpu" | "price";
+  /** The systems it covers, when not every one. */
+  platforms?: readonly Platform[];
+  /** Systems whose minutes use it faster than `unit` counts, and by how much. */
+  multipliers?: Partial<Record<Platform, number>>;
+}
+
 export interface ProviderPlan {
   /** The plan's name, as the provider calls it. */
   name: string;
@@ -29,6 +45,8 @@ export interface ProviderPlan {
   feeUsd?: number | null;
   /** What it includes for CI each month, in the provider's terms ("3,000 min", "$10 credit"). */
   included: string;
+  /** `included` as numbers, for what RelayRunner counts. Several when systems have their own. */
+  allowances?: readonly Allowance[];
   /** What sets it apart from the provider's other plans (job-start limits, sizes), when anything. */
   limits?: string;
   /**
@@ -103,6 +121,20 @@ export const RUNNER_CLOUD_IDS = (Object.keys(PLANS) as ProviderId[]).filter(
 
 export const providerPlans = (provider: string): ProviderPlans | undefined =>
   Object.hasOwn(PLANS, provider) ? PLANS[provider as ProviderId] : undefined;
+
+/**
+ * What a provider's plan includes each month: the named plan's, or when no plan is named, the first
+ * plan's as long as no plan costs a fee, so every account is on it. None for a paid plan nothing
+ * names, or for GitHub, whose minutes depend on the account's plan (actions-billing.ts).
+ */
+export function includedAllowances(provider: string, plan?: string | null): readonly Allowance[] {
+  const plans = providerPlans(provider)?.plans;
+  if (!plans || provider === "github") return [];
+  const named = plan ? plans.find((p) => p.name.toLowerCase() === plan.toLowerCase()) : undefined;
+  if (named) return named.allowances ?? [];
+  if (plan || plans.some((p) => (p.feeUsd ?? 0) > 0)) return [];
+  return plans[0]!.allowances ?? [];
+}
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */
 export function twoVcpuMinute(provider: string): number | null {

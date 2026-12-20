@@ -38,6 +38,7 @@ import {
   BATCH_RELAY_TEXT,
   GITHUB_REFUSED_TEXT,
   providerSpendLimitText,
+  methodDisabledText,
   RUNNER_KEYS,
   RUNNER_LABELS,
   type RelayInputs,
@@ -805,13 +806,20 @@ export interface SkippedStep {
  * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
  * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
  * (src/routing/github-refusals.ts), or `providerSpendLimit`, set on a hosted provider's steps while
- * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts).
+ * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts), or
+ * `methodDisabled`, set on a provider's steps while operators have that method to use it turned off
+ * (src/routing/provider-methods.ts). A hosted step can also have `balance`, when its provider can be
+ * leased through its adapter and paid from the balance, and `subscriptionOff` when that's the only
+ * method left on.
  */
 export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   steps: (RunnerOrder["steps"][number] & {
     limited?: UsageOver;
     githubRefused?: { at: number; retryAt: number };
     providerSpendLimit?: { at: number; retryAt: number };
+    methodDisabled?: boolean;
+    balance?: boolean;
+    subscriptionOff?: boolean;
   })[];
 };
 
@@ -838,7 +846,7 @@ export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 // An API provider (API_PROVIDER_IDS) is asked for a runner during the pick, and says no with
 // `refused` (src/routing/api-provider-pick.ts).
 export type SandboxPick = (
-  key: SandboxProviderId,
+  key: string,
   cpus: number,
 ) => Promise<
   | string
@@ -1035,6 +1043,7 @@ export async function decideRoute(
     const { key } = step;
     if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
     else if (step.skipped) skipped.push({ key, reason: "turned_off" });
+    else if (step.methodDisabled) skipped.push({ key, reason: "method_disabled" });
     else if (key === "machine") {
       const { runners } = step;
       const skip = (skip: Omit<SkippedStep, "key">) =>
@@ -1105,10 +1114,29 @@ export async function decideRoute(
         } else skipped.push({ key, reason: "not_configured" });
       }
     } else {
+      // Through the balance: a machine leased on RelayRunner's account with the provider's adapter,
+      // on a label made for this job, when the workspace can't use its own subscription there.
+      // Never for public repos, as with sandboxes: a fork's pull request would spend the balance.
+      const leased = async (): Promise<RouteDecision | null> => {
+        if (!job.private) skipped.push({ key, reason: "public_repo" });
+        else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
+        else {
+          const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
+          if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+          if (pick && "refused" in pick)
+            skipped.push({ key, reason: "provider_refused", refused: pick.refused });
+          else skipped.push({ key, reason: "not_configured" });
+        }
+        return null;
+      };
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
       const labels = job[key];
-      if (labels.length === 0) skipped.push({ key, reason: "not_configured" });
+      const subscription = !step.subscriptionOff && labels.length > 0;
+      if (!subscription && step.balance) {
+        const picked = await leased();
+        if (picked) return picked;
+      } else if (labels.length === 0) skipped.push({ key, reason: "not_configured" });
       else if (!job.private && SKIPS_PUBLIC_REPOS.includes(key) && !(await publicRepos(key)))
         skipped.push({ key, reason: "public_repo" });
       else if (job.personal && SKIPS_PERSONAL_ACCOUNTS.includes(key))
@@ -1130,7 +1158,14 @@ export async function decideRoute(
         // against its limits too, so it can still take the job when nothing else can (below).
         const cannot = await access(key);
         if (cannot && cannot.cause === "not_installed") {
-          skipped.push({ key, reason: "provider_no_access", access: cannot });
+          // Without its GitHub App, the workspace can still use the provider through the balance.
+          if (step.balance) {
+            const picked = await leased();
+            if (picked) return picked;
+            // An empty balance keeps the app's reason: most workspaces have never funded one.
+            if (skipped.at(-1)?.refused?.outcome === "balance_low")
+              skipped[skipped.length - 1] = { key, reason: "provider_no_access", access: cannot };
+          } else skipped.push({ key, reason: "provider_no_access", access: cannot });
           continue;
         }
         if ("limit" in step && step.limit) {
@@ -1311,6 +1346,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return GITHUB_REFUSED_TEXT;
         case "provider_spend_limit":
           return providerSpendLimitText(RUNNER_LABELS[key]);
+        case "method_disabled":
+          return methodDisabledText(RUNNER_LABELS[key]);
       }
     },
   );

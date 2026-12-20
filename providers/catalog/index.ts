@@ -160,6 +160,8 @@ import beadPrices from "./bead/prices.json" with { type: "json" };
 import beadPlans from "./bead/plans.json" with { type: "json" };
 import beadLabels from "./bead/labels.ts";
 
+import githubPrices from "./github/prices.json" with { type: "json" };
+
 export interface CatalogProvider {
   provider: ProviderManifest;
   runners: RunnersManifest;
@@ -213,6 +215,12 @@ export const BILLING_IDS = [
   "jog",
 ] as const satisfies readonly CatalogId[];
 export type BillingId = (typeof BILLING_IDS)[number];
+
+/**
+ * The folders with an adapter.ts: RelayRunner can start compute there on its own account, paid
+ * from a workspace's balance. Just the ids, for code that can't bring in the adapters themselves.
+ */
+export const ADAPTER_IDS: readonly string[] = ["boat", "groundbox", "mock"];
 
 export const CATALOG: Record<CatalogId, CatalogProvider> = {
   blacksmith: {
@@ -397,5 +405,21 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
 
 export const isCatalogId = (id: string): id is CatalogId =>
   (CATALOG_IDS as readonly string[]).includes(id);
+
+/** The prices.json of folders that aren't runner clouds, such as GitHub's, by id. */
+const PRICE_ONLY: Record<string, PricesManifest> = {
+  github: githubPrices as PricesManifest,
+};
+
+/**
+ * Our copy of a provider's prices (its folder's prices.json): a runner cloud's, or one that keeps
+ * only its prices here, such as GitHub. Undefined when it has none.
+ */
+export const ourCopy = (provider: string): PricesManifest | undefined =>
+  isCatalogId(provider)
+    ? CATALOG[provider].prices
+    : Object.hasOwn(PRICE_ONLY, provider)
+      ? PRICE_ONLY[provider]
+      : undefined;
 
 export * from "./exports.ts";

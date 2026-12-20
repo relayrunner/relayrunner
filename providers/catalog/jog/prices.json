@@ -1,76 +1,170 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "jog-2vcpu": "runner",
-    "jog-4vcpu": "runner",
-    "jog-8vcpu": "runner",
-    "jog-16vcpu": "runner",
-    "jog-32vcpu": "runner",
-    "jog-max-2vcpu": "runner",
-    "jog-max-4vcpu": "runner",
-    "jog-max-8vcpu": "runner",
-    "jog-max-16vcpu": "runner",
-    "jog-max-32vcpu": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "jog-2vcpu",
-      "usd": 0.0012,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0012",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["jog-2vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
-    },
-    {
-      "rate": "jog-max-2vcpu",
-      "usd": 0.0024,
-      "from": "2026-12-08",
-      "source": "https://usejog.com/pricing",
-      "note": "Jog Max is twice Jog."
     },
     {
       "rate": "jog-4vcpu",
-      "usd": 0.0024,
-      "from": "2026-12-08",
-      "source": "https://usejog.com/pricing"
-    },
-    {
-      "rate": "jog-max-4vcpu",
-      "usd": 0.0048,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0024",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["jog-4vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
     },
     {
       "rate": "jog-8vcpu",
-      "usd": 0.0044,
-      "from": "2026-12-08",
-      "source": "https://usejog.com/pricing"
-    },
-    {
-      "rate": "jog-max-8vcpu",
-      "usd": 0.0088,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0044",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "labels": ["jog-8vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
     },
     {
       "rate": "jog-16vcpu",
-      "usd": 0.0088,
-      "from": "2026-12-08",
-      "source": "https://usejog.com/pricing"
-    },
-    {
-      "rate": "jog-max-16vcpu",
-      "usd": 0.0176,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0088",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["jog-16vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
     },
     {
       "rate": "jog-32vcpu",
-      "usd": 0.0176,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0176",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "labels": ["jog-32vcpu"],
+      "from": "2026-12-08",
+      "source": "https://usejog.com/pricing"
+    },
+    {
+      "rate": "jog-max-2vcpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0024",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "max",
+      "labels": ["jog-max-2vcpu"],
+      "from": "2026-12-08",
+      "source": "https://usejog.com/pricing",
+      "note": "Jog Max is twice Jog."
+    },
+    {
+      "rate": "jog-max-4vcpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0048",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "max",
+      "labels": ["jog-max-4vcpu"],
+      "from": "2026-12-08",
+      "source": "https://usejog.com/pricing"
+    },
+    {
+      "rate": "jog-max-8vcpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0088",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "max",
+      "labels": ["jog-max-8vcpu"],
+      "from": "2026-12-08",
+      "source": "https://usejog.com/pricing"
+    },
+    {
+      "rate": "jog-max-16vcpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0176",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "max",
+      "labels": ["jog-max-16vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
     },
     {
       "rate": "jog-max-32vcpu",
-      "usd": 0.0352,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0352",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "tier": "max",
+      "labels": ["jog-max-32vcpu"],
       "from": "2026-12-08",
       "source": "https://usejog.com/pricing"
     }

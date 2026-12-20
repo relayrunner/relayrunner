@@ -1,34 +1,84 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": { "linux": "vcpu", "arm": "vcpu", "windows": "vcpu", "macos": "vcpu" },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.004,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "blacksmith-16vcpu-ubuntu-2404",
+        "blacksmith-2vcpu-ubuntu-2404",
+        "blacksmith-32vcpu-ubuntu-2404",
+        "blacksmith-4vcpu-ubuntu-2404",
+        "blacksmith-8vcpu-ubuntu-2404"
+      ],
       "from": "2026-11-11",
-      "source": "https://www.blacksmith.sh/pricing"
+      "source": "https://www.blacksmith.sh/pricing",
+      "note": "Listed as $0.004 a minute for a 2 vCPU runner."
     },
     {
       "rate": "arm",
-      "usd": 0.0025,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.00125",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "blacksmith-16vcpu-ubuntu-2404-arm",
+        "blacksmith-2vcpu-ubuntu-2404-arm",
+        "blacksmith-32vcpu-ubuntu-2404-arm",
+        "blacksmith-4vcpu-ubuntu-2404-arm",
+        "blacksmith-8vcpu-ubuntu-2404-arm"
+      ],
       "from": "2026-11-11",
-      "source": "https://www.blacksmith.sh/pricing"
+      "source": "https://www.blacksmith.sh/pricing",
+      "note": "Listed as $0.0025 a minute for a 2 vCPU runner."
     },
     {
       "rate": "windows",
-      "usd": 0.008,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.004",
+      "shape": {
+        "os": "windows",
+        "arch": "x64"
+      },
+      "labels": [
+        "blacksmith-16vcpu-windows-2025",
+        "blacksmith-2vcpu-windows-2025",
+        "blacksmith-32vcpu-windows-2025",
+        "blacksmith-4vcpu-windows-2025",
+        "blacksmith-8vcpu-windows-2025"
+      ],
       "from": "2026-11-11",
-      "source": "https://www.blacksmith.sh/pricing"
+      "source": "https://www.blacksmith.sh/pricing",
+      "note": "Listed as $0.008 a minute for a 2 vCPU runner."
     },
     {
       "rate": "macos",
-      "usd": 0.08,
-      "forVcpus": 6,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.013333333333",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64"
+      },
+      "labels": ["blacksmith-12vcpu-macos-latest", "blacksmith-6vcpu-macos-latest"],
       "from": "2026-11-11",
-      "source": "https://www.blacksmith.sh/pricing"
+      "source": "https://www.blacksmith.sh/pricing",
+      "note": "Listed as $0.08 a minute for a 6 vCPU runner."
     }
   ]
 }

@@ -1,15 +1,37 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import { BILLING_IDS, CATALOG, CATALOG_IDS } from "./index.ts";
+import { ratesOf } from "./prices.ts";
 import { MANIFESTS } from "./schema/schema.ts";
-import { folders as providerFolders, outputs } from "./generate.ts";
+import { ADAPTERS } from "./adapters.ts";
+import { adapterFolders, folders as providerFolders, outputs, runnerClouds } from "./generate.ts";
 
 const here = new URL("./", import.meta.url);
 const folders = providerFolders();
 const read = (path: string) => readFileSync(new URL(path, here), "utf8");
 
-test("every provider folder is listed in index.ts, and every listed provider has a folder", () => {
-  expect([...CATALOG_IDS].sort()).toEqual(folders.sort());
+const has = (id: string, file: string) => {
+  try {
+    read(`${id}/${file}`);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+test("every runner cloud's folder is listed in index.ts, and every listed provider has a folder", () => {
+  expect([...CATALOG_IDS].sort()).toEqual(runnerClouds().sort());
+});
+
+test("every adapter.ts is listed in adapters.ts", () => {
+  expect(Object.keys(ADAPTERS).sort()).toEqual(adapterFolders().sort());
+});
+
+test.each(folders)("%s is a runner cloud, has an adapter, or keeps prices only", (id) => {
+  const routes = JSON.parse(read(`${id}/provider.json`)).routing !== undefined;
+  expect(routes || has(id, "adapter.ts") || has(id, "prices.json")).toBe(true);
+  // A runner cloud's labels and runners are what routing reads; a folder without routing has none.
+  for (const file of ["runners.json", "labels.ts"]) expect(has(id, file), file).toBe(routes);
 });
 
 test("BILLING_IDS lists the providers whose provider.json has billing", () => {
@@ -33,7 +55,8 @@ describe.each(folders)("%s", (id) => {
     } catch {
       // plans.json may be left out for a provider that sells no plans for CI, and prices.json for
       // one with no list prices, such as RunsOn, which runs in the customer's own AWS account.
-      expect(["plans.json", "prices.json"]).toContain(file);
+      // runners.json is only for runner clouds (checked above).
+      expect(["plans.json", "prices.json", "runners.json"]).toContain(file);
       return;
     }
     const result = MANIFESTS[file as keyof typeof MANIFESTS].safeParse(JSON.parse(body));
@@ -43,15 +66,20 @@ describe.each(folders)("%s", (id) => {
   test("provider.json names the folder", () => {
     expect(JSON.parse(read(`${id}/provider.json`)).id).toBe(id);
   });
+});
 
-  const entry = CATALOG[id as keyof typeof CATALOG];
+describe.each(CATALOG_IDS)("%s", (id) => {
+  const entry = CATALOG[id];
 
   const { prices: listed } = entry;
-  test.runIf(listed)("every rate has a price, and every price a rate", () => {
-    const { rates, prices } = listed!;
-    expect(new Set(prices.map((price) => price.rate))).toEqual(new Set(Object.keys(rates)));
-    for (const price of prices)
-      if (price.forVcpus) expect(rates[price.rate], price.rate).toBe("vcpu");
+  test.runIf(listed)("each rate's prices in its copy are for one machine", () => {
+    const { prices } = listed!;
+    const keys = new Map<string, string>();
+    for (const price of prices) {
+      const machine = JSON.stringify([price.item, price.shape, price.tier ?? null]);
+      expect(keys.get(price.rate) ?? machine, price.rate).toBe(machine);
+      keys.set(price.rate, machine);
+    }
   });
 
   const { grid = [], auto, quote } = entry.runners;
@@ -65,7 +93,7 @@ describe.each(folders)("%s", (id) => {
     for (const label of labels) {
       const rate = entry.labels.rate(label);
       expect(rate, label).not.toBeNull();
-      expect(Object.keys(listed!.rates), label).toContain(rate!.rate);
+      expect(Object.keys(ratesOf(listed!)), label).toContain(rate!.rate);
     }
   });
 

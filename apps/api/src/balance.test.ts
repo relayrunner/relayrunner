@@ -148,6 +148,16 @@ describe("crediting a top-up", () => {
       lowFor: [],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
+      autoTopUp: {
+        enabled: false,
+        thresholdUsd: 10,
+        amountUsd: 25,
+        maxThresholdUsd: 1000,
+        card: null,
+        failure: null,
+        monthUsd: 0,
+        monthMaxUsd: 1000,
+      },
     });
     const ledger = (await (
       await testing.call(env, "/balance/ledger", cookie)
@@ -161,6 +171,8 @@ describe("crediting a top-up", () => {
           createdAt: expect.any(String),
           amountMicros: 25_000_000,
           balanceAfterMicros: 25_000_000,
+          auto: false,
+          granted: false,
           createdBy: { name: user.name, image: user.image ?? null },
         },
       ],
@@ -286,7 +298,7 @@ describe("POST /api/balance/top-up", () => {
       expect(body).toContain(`${prefix}[user_id]=${user.id}`);
       expect(body).toContain(`${prefix}[purpose]=balance_top_up`);
     }
-    expect(body).toContain("/settings/balance?session_id={CHECKOUT_SESSION_ID}");
+    expect(body).toContain("/billing?session_id={CHECKOUT_SESSION_ID}");
   });
 
   test("refuses amounts outside $1 to $500 before calling Stripe", async () => {

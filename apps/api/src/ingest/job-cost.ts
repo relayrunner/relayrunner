@@ -11,7 +11,7 @@ import {
   providerOfEnvironment,
   sellMicros,
 } from "@relayrunner/providers";
-import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import { isLeaseProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
@@ -19,7 +19,7 @@ import { environmentFor } from "../reports/environments.ts";
 import { minuteRate } from "../reports/provider-report.ts";
 import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
-import { labelPrice } from "../sandboxes/provider-api-store.ts";
+import { labelPrice } from "../providers/compute/provider-api-store.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
 export const USAGE_TYPE = {
@@ -89,7 +89,7 @@ export async function estimateJobCost(
   const at = completedAt.getTime();
 
   const sandbox = sandboxOfLabels(labels);
-  if (sandbox && isApiProvider(sandbox.provider)) {
+  if (sandbox && isLeaseProvider(sandbox.provider)) {
     // A Credits job: what its receipt charged, when the receipt landed first (receiptJobCost
     // writes it onto the job otherwise). Until then, its lease's listed price, sold, for the
     // seconds it ran, billed as the provider bills them: at least the minimum, in whole increments.

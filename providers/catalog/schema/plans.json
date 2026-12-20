@@ -28,6 +28,50 @@
           "included": {
             "type": "string"
           },
+          "allowances": {
+            "description": "`included` as numbers, for what RelayRunner counts. Several when systems have their own.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "minutes": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "usd": {
+                  "description": "A dollar credit, used at jobs' list price.",
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "unit": {
+                  "description": "How a job uses the minutes: `minute`, one per minute of job time; `vcpu`, 2 vCPU minutes, so a 4 vCPU minute uses 2; `price`, in proportion to its price, at the 2 vCPU Linux runner's.",
+                  "type": "string",
+                  "enum": ["minute", "vcpu", "price"]
+                },
+                "platforms": {
+                  "description": "The systems it covers, when not every one. Jobs on others don't use it.",
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["x64", "arm", "mac", "win"]
+                  }
+                },
+                "multipliers": {
+                  "description": "Systems whose minutes use it faster than `unit` counts, and by how much: `win: 2` for a Windows minute that uses twice its 2 vCPU minutes.",
+                  "type": "object",
+                  "propertyNames": {
+                    "type": "string",
+                    "enum": ["x64", "arm", "mac", "win"]
+                  },
+                  "additionalProperties": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
+              "additionalProperties": false
+            }
+          },
           "limits": {
             "type": "string"
           },

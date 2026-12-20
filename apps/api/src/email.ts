@@ -5,6 +5,7 @@
  * only logs, so a sign-in, a machine claim or the hourly cron never fails because of mail.
  */
 import {
+  renderAutoTopUpFailedEmail,
   renderFeedbackEmail,
   renderFeedbackReplyEmail,
   renderDeadLetterAlertEmail,
@@ -76,8 +77,8 @@ export type EmailArgs = (
       template: "price-check";
       context:
         | {
-            changes: PriceChange[];
-            applied: PriceChange[];
+            held: PriceChange[];
+            drift: PriceChange[];
             failures: PriceFailure[];
             unpriced?: UnpricedLabelsNews[];
           }
@@ -87,6 +88,16 @@ export type EmailArgs = (
       to: string;
       template: "weekly-digest";
       context: WeeklyDigest & { slug: string; unsubscribeUrl: string };
+    }
+  | {
+      to: string;
+      template: "auto-top-up-failed";
+      context: {
+        workspace: string;
+        slug: string;
+        kind: "declined" | "action_required";
+        message: string;
+      };
     }
   | {
       to: string;
@@ -143,11 +154,18 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         from,
       });
       return renderPriceCheckEmail({
-        changes: args.context.changes.map(change),
-        applied: args.context.applied.map(change),
+        held: args.context.held.map(change),
+        drift: args.context.drift.map(change),
         failures: args.context.failures,
         unpriced: args.context.unpriced,
         pricesUrl: `${dashboard}/admin/prices`,
+      });
+    }
+    case "auto-top-up-failed": {
+      const { slug, ...context } = args.context;
+      return renderAutoTopUpFailedEmail({
+        ...context,
+        balanceUrl: `${dashboard}/billing?workspace=${encodeURIComponent(slug)}`,
       });
     }
     case "feedback":

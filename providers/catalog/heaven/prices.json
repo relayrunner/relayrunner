@@ -1,55 +1,125 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "heaven-2vcpu": "runner",
-    "heaven-4vcpu": "runner",
-    "heaven-8vcpu": "runner",
-    "heaven-16vcpu": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "heaven-2vcpu",
-      "usdPerHour": 0.04,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000666666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["heaven-2vcpu", "heaven-2vcpu-ubuntu-2404"],
       "from": "2026-12-14",
       "source": "https://pools.heaven.dev/pricing",
-      "note": "Heaven's old pool service, closing 2026-12-24."
+      "note": "Heaven's old pool service, closing 2026-12-24. List price $0.04 an hour."
     },
     {
       "rate": "heaven-4vcpu",
-      "usdPerHour": 0.08,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.001333333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["heaven-4vcpu", "heaven-4vcpu-ubuntu-2404"],
       "from": "2026-12-14",
-      "source": "https://pools.heaven.dev/pricing"
+      "source": "https://pools.heaven.dev/pricing",
+      "note": "List price $0.08 an hour."
     },
     {
       "rate": "heaven-8vcpu",
-      "usdPerHour": 0.16,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002666666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["heaven-8vcpu", "heaven-8vcpu-ubuntu-2404"],
       "from": "2026-12-14",
-      "source": "https://pools.heaven.dev/pricing"
+      "source": "https://pools.heaven.dev/pricing",
+      "note": "List price $0.16 an hour."
     },
     {
       "rate": "heaven-16vcpu",
-      "usdPerHour": 0.32,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.005333333333",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "labels": ["heaven-16vcpu"],
       "from": "2026-12-14",
-      "source": "https://pools.heaven.dev/pricing"
+      "source": "https://pools.heaven.dev/pricing",
+      "note": "List price $0.32 an hour."
     },
     {
       "rate": "heaven-2vcpu",
-      "usdPerHour": 0.018,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0003",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["heaven-2vcpu", "heaven-2vcpu-ubuntu-2404"],
       "from": "2026-12-16",
       "source": "https://heaven.dev/docs/spending",
-      "note": "Heaven Runtime, billed per second."
+      "note": "Heaven Runtime, billed per second. List price $0.018 an hour."
     },
     {
       "rate": "heaven-4vcpu",
-      "usdPerHour": 0.0324,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00054",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["heaven-4vcpu", "heaven-4vcpu-ubuntu-2404"],
       "from": "2026-12-16",
-      "source": "https://heaven.dev/docs/spending"
+      "source": "https://heaven.dev/docs/spending",
+      "note": "List price $0.0324 an hour."
     },
     {
       "rate": "heaven-8vcpu",
-      "usdPerHour": 0.0648,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00108",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["heaven-8vcpu", "heaven-8vcpu-ubuntu-2404"],
       "from": "2026-12-16",
-      "source": "https://heaven.dev/docs/spending"
+      "source": "https://heaven.dev/docs/spending",
+      "note": "List price $0.0648 an hour."
     }
   ]
 }

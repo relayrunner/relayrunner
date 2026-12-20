@@ -106,10 +106,11 @@ import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
-  isApiProvider,
+  isLeaseProvider,
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
+  sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
@@ -125,6 +126,8 @@ import {
   refusedOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
+import { methodDisabledOrder } from "../routing/provider-methods.ts";
+import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
@@ -530,7 +533,7 @@ export class Router extends DurableObject<Env> {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, spendLimits] = await Promise.all([
+    const [[workspace], resolved, , over, refusal, spendLimits, catalog] = await Promise.all([
       db
         .select({
           skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -552,6 +555,8 @@ export class Router extends DurableObject<Env> {
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
       this.spendLimits(),
+      // Cached per isolate, so this reads D1 at most once a minute.
+      loadCatalog(db),
     ]);
     // A relay that asks for a router config the workspace doesn't have fails rather than walk
     // another order: the config may be there to keep its jobs off steps the others have.
@@ -565,9 +570,9 @@ export class Router extends DurableObject<Env> {
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = spendLimitedOrder(
-      over ? limitedOrder(ordered, over) : ordered,
-      spendLimits.skip,
+    const limited = methodDisabledOrder(
+      spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
+      catalog,
     );
     const walked = await decideRoute(
       typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
@@ -651,7 +656,9 @@ export class Router extends DurableObject<Env> {
             ...(scope === "repository" && { ownOrder: true as const }),
             ...(resolved.name && { router: resolved.name }),
           };
-    if (decision.runner !== null && decision.step === "boat") this.boatStarts.took();
+    // A Boat job leased through the balance runs on RelayRunner's account, not the workspace's plan.
+    if (decision.runner !== null && decision.step === "boat" && !sandboxOfLabels([decision.runner]))
+      this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
@@ -661,7 +668,7 @@ export class Router extends DurableObject<Env> {
       decision.runner !== null &&
       decision.step !== null &&
       isSandboxProvider(decision.step) &&
-      !isApiProvider(decision.step)
+      !isLeaseProvider(decision.step)
     )
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
@@ -2114,10 +2121,11 @@ export class Router extends DurableObject<Env> {
    */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  // An API provider (API_PROVIDER_IDS) is asked for a runner right here (src/routing/api-provider-pick.ts).
-  private async sandboxPick(db: Db, job: PickedJob, key: SandboxProviderId, cpus: number) {
+  // A lease provider (an API provider, or a hosted one through the balance) is asked for a runner
+  // right here (src/routing/api-provider-pick.ts).
+  private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
-    if (isApiProvider(key)) {
+    if (isLeaseProvider(key)) {
       // A relay that routes several jobs would wait on the provider once per job: not yet.
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
@@ -2128,6 +2136,7 @@ export class Router extends DurableObject<Env> {
         fits: (_provider, workspace) => holdFits(db, workspace),
       });
     }
+    if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, newRouteId());

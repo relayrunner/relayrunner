@@ -72,6 +72,7 @@ import {
 } from "@/features/provider/connection-tab";
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
+import { UsageMethods } from "@/features/provider/usage-methods";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
@@ -172,6 +173,8 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   const { current, user } = Route.useRouteContext();
   const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id);
   const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
+  // With usage methods, connecting sits in their section instead of a card of its own.
+  const methodsOn = useFlag("provider-api");
   // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
   const tabs = TABS.filter(
     (tab) =>
@@ -279,14 +282,30 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
                 manager={canManage(current.role)}
               />
             )}
+            {methodsOn && (
+              <SectionBoundary>
+                <UsageMethods
+                  provider={provider}
+                  subscribed={status ? status.app : null}
+                  keyConnected={setup?.modal?.connected ?? false}
+                  connectUrl={connectUrl}
+                  manager={canManage(current.role)}
+                />
+              </SectionBoundary>
+            )}
             {notSetUp && isSandboxProvider(provider) ? (
               <SandboxSetUp
                 provider={provider}
                 os={relayOs(catalog)}
                 connected={setup?.modal?.connected ?? false}
+                card={!methodsOn}
               />
             ) : notSetUp ? (
-              <SetUp provider={provider} os={relayOs(catalog)} connectUrl={connectUrl} />
+              <SetUp
+                provider={provider}
+                os={relayOs(catalog)}
+                connectUrl={methodsOn ? undefined : connectUrl}
+              />
             ) : (
               <div className="grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -440,15 +459,18 @@ function SandboxSetUp({
   provider,
   os,
   connected,
+  card,
 }: {
   provider: string;
   os: string;
   connected: boolean;
+  /** The connect card above the steps, left out where the usage methods have it. */
+  card: boolean;
 }) {
   const { name } = providerInfo(provider);
   return (
     <div className="grid max-w-3xl gap-8">
-      {!connected && (
+      {card && !connected && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
           <div className="grid gap-0.5">
             <span className="font-medium">Connect your {name} account</span>

@@ -245,6 +245,7 @@ export {
   ratePrices,
   rateText,
   rateUnit,
+  githubMatch,
   platformOf,
   runnerPlatform,
   type RunnerPlatform,
@@ -279,6 +280,10 @@ export {
   pricesAt,
   type StoredPrice,
   type StoredPriceFile,
+  type PriceFileSource,
+  catalogListedPrices,
+  catalogPriceFileUrl,
+  storedCopyBookPrices,
   withListedPrices,
   priceFileExample,
   priceFileSource,
@@ -309,6 +314,8 @@ export {
   isBillingProvider,
 } from "./billing.ts";
 export {
+  type Allowance,
+  includedAllowances,
   type Platform,
   PLATFORMS,
   PLANS,
@@ -319,5 +326,10 @@ export {
   startsAt,
   twoVcpuMinute,
 } from "./plans.ts";
-export { isSandboxProvider, SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+export {
+  isApiProvider,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+  type SandboxProviderId,
+} from "./sandbox-ids.ts";
 export { type AccountState, type SetupFacts, type SetupParts, setupParts } from "./setup.ts";

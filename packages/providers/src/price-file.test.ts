@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
+import { CATALOG, CATALOG_IDS, priceFileOf } from "@relayrunner/provider-catalog";
 import {
+  catalogListedPrices,
   type ListedPrice,
   listedLabelFor,
   listedLabelRate,
@@ -12,9 +14,11 @@ import {
   priceKey,
   pricesAt,
   type StoredPrice,
+  type StoredPriceFile,
   withListedPrices,
 } from "./price-file.ts";
 import { BASE_BOOK, dayMs, listRate } from "./prices.ts";
+import { cheapestFit } from "./lease-price.ts";
 
 // The machine prices a file lists on `day`, stored from one read: null when it isn't version 2 or
 // is broken.
@@ -312,7 +316,9 @@ describe("stored prices", () => {
     const price = listed(row({ labels: [label] }));
     const book = withListedPrices(
       BASE_BOOK,
-      new Map([["blacksmith", { readAt: 10, prices: [stored(price, 10, 10)] }]]),
+      new Map([
+        ["blacksmith", { readAt: 10, prices: [stored(price, 10, 10)], source: "provider" }],
+      ]),
     );
     expect(listRate(book, "blacksmith", label, 20)).toBeCloseTo(price.usdPerMinute);
     expect(listRate(book, "blacksmith", "blacksmith-16vcpu-ubuntu-2404", 20)).toBe(null);
@@ -388,6 +394,7 @@ describe("listedRatePrices", () => {
     const gone = listed(size(4));
     const prices = listedRatePrices({
       readAt: day("2026-12-19"),
+      source: "provider",
       prices: [
         { price: old, firstReadAt: day("2026-12-10"), lastReadAt: day("2026-12-18") },
         { price: now, firstReadAt: day("2026-12-19"), lastReadAt: day("2026-12-19") },
@@ -406,5 +413,68 @@ describe("listedRatePrices", () => {
         ],
       },
     ]);
+  });
+});
+
+describe("our own copy of a price file", () => {
+  const copies = CATALOG_IDS.filter((id) => CATALOG[id].prices);
+  // The copy as the daily check stores it, read once.
+  const catalogPriceFile = (id: string): StoredPriceFile | null => {
+    const listed = catalogListedPrices(id);
+    return listed
+      ? {
+          readAt: 0,
+          prices: listed.map((price) => ({ price, firstReadAt: 0, lastReadAt: 0 })),
+          source: "catalog",
+        }
+      : null;
+  };
+
+  test.each(copies)("%s's prices.json reads as a price file, every price kept", (id) => {
+    const file = priceFileOf(CATALOG[id].prices!)!;
+    expect(listedPrices(JSON.stringify(file))).toHaveLength((file.prices as unknown[]).length);
+    expect(catalogPriceFile(id)?.prices).toHaveLength((file.prices as unknown[]).length);
+  });
+
+  test.each(copies)("%s's copy prices each rate as the book does", (id) => {
+    const at = Date.parse("2026-12-19T12:00:00Z");
+    const file = catalogPriceFile(id)!;
+    const listed = pricesAt(file.prices, file.readAt, at);
+    for (const { rate, labels } of (
+      CATALOG[id].prices as { prices: { rate: string; labels?: string[] }[] }
+    ).prices)
+      for (const label of labels ?? []) {
+        const price = listed.find((each) => each.labels.includes(label));
+        expect(price?.usdPerMinute, `${rate} ${label}`).toBeCloseTo(
+          BASE_BOOK.usd(id, rate, at)!,
+          10,
+        );
+      }
+  });
+
+  test("a provider with no prices.json has no copy", () => {
+    expect(catalogPriceFile("runs-on")).toBe(null);
+    expect(catalogPriceFile("cloudflare")).toBe(null);
+  });
+
+  test("Boat and Groundbox leases are priced from the copy", () => {
+    const at = Date.parse("2026-12-19T12:00:00Z");
+    const lease = (
+      id: string,
+      want: { os: string; arch: string; cpus: number; memoryGib: number },
+    ) => {
+      const file = catalogPriceFile(id)!;
+      return cheapestFit(machinePricesOf(pricesAt(file.prices, file.readAt, at)), want);
+    };
+    expect(lease("boat", { os: "linux", arch: "x64", cpus: 4, memoryGib: 8 })).toMatchObject({
+      priceUsd: "0.0035",
+      unit: "machine_minute",
+    });
+    // Flex costs less but waits for room, so a lease gets the standard machine.
+    expect(lease("groundbox", { os: "linux", arch: "x64", cpus: 4, memoryGib: 16 })).toMatchObject({
+      key: "linux-x64-4cpu-16gib",
+      priceUsd: "0.007",
+    });
+    expect(lease("groundbox", { os: "linux", arch: "x64", cpus: 64, memoryGib: 1 })).toBe(null);
   });
 });

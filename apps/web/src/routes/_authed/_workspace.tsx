@@ -24,6 +24,7 @@ import {
   GaugeIcon,
   ReceiptTextIcon,
   HistoryIcon,
+  LayoutDashboardIcon,
   LoaderCircleIcon,
   type LucideIcon,
   MailIcon,
@@ -44,11 +45,17 @@ import {
   WaypointsIcon,
   WebhookIcon,
 } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
 import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
-import { HISTORY_TABS, PERFORMANCE_TABS, type Tab, USAGE_TABS } from "@/components/page-tabs";
+import {
+  billingTabs,
+  HISTORY_TABS,
+  PERFORMANCE_TABS,
+  type Tab,
+  USAGE_TABS,
+} from "@/components/page-tabs";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
@@ -74,7 +81,7 @@ import type { FlagKey } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
-import { useFlag } from "@/lib/use-flag";
+import { Flag, useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -226,15 +233,8 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
-      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
-      // Partner compute's prepaid balance: owners and admins, behind its flag.
-      {
-        to: "/settings/balance",
-        label: "Balance",
-        icon: WalletIcon,
-        flag: "provider-api",
-        managers: true,
-      },
+      // Until paid plans launch; then the plan is Billing's Plan tab.
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon, hiddenBy: "billing" },
     ],
   },
   {
@@ -258,7 +258,12 @@ const settingsNav = [
 }[];
 
 /** A settings page that shows only while its flag is on, or only to owners and admins. */
-type SettingsNavItem = NavItem & { flag?: FlagKey; managers?: boolean };
+type SettingsNavItem = NavItem & {
+  flag?: FlagKey;
+  /** A flag that, when on, hides the page because it has moved. */
+  hiddenBy?: FlagKey;
+  managers?: boolean;
+};
 
 // The provider console's pages, shown in place of the workspace nav under /provider.
 const providerNav = [
@@ -440,8 +445,17 @@ function PageNav({
   return (
     <>
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
+        <Flag name="overview">
+          <NavLink
+            item={{ to: "/overview", label: "Overview", icon: LayoutDashboardIcon }}
+            collapsed={collapsed}
+          />
+        </Flag>
         {nav.map((item) => (
-          <NavLink key={item.to} item={item} collapsed={collapsed} />
+          <Fragment key={item.to}>
+            <NavLink item={item} collapsed={collapsed} />
+            {item.to === "/providers" && <BillingNavLink collapsed={collapsed} />}
+          </Fragment>
         ))}
       </nav>
       <nav aria-label="Analytics" className="px-1 group-data-[collapsed]/sidebar:px-0">
@@ -652,11 +666,13 @@ function OwnerPending({ current }: { current: CurrentWorkspace }) {
 function SettingsNav({ workspace }: { workspace: { name: string; logo: string | null } }) {
   const { flags, current } = Route.useRouteContext();
   const shown = (item: SettingsNavItem) =>
-    (!item.flag || flags[item.flag]) && (!item.managers || canManage(current.role));
+    (!item.flag || flags[item.flag]) &&
+    (!item.hiddenBy || !flags[item.hiddenBy]) &&
+    (!item.managers || canManage(current.role));
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
@@ -685,7 +701,7 @@ function ProviderNav({ provider }: { provider: string }) {
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
@@ -738,6 +754,27 @@ function ComingSoonNavItem({ icon: Icon, label }: { icon: LucideIcon; label: str
 
 const navItem =
   "flex items-center gap-2.5 group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0";
+
+/**
+ * Billing, under Providers: the balance and spend that pay for partner runners, and the plan. Only
+ * while one of its tabs' flags is on, and with those tabs listed when there's more than one.
+ */
+function BillingNavLink({ collapsed }: { collapsed: boolean }) {
+  const { flags, current } = Route.useRouteContext();
+  const tabs = billingTabs(flags, canManage(current.role));
+  if (tabs.length === 0) return null;
+  return (
+    <NavLink
+      item={{
+        to: "/billing",
+        label: "Billing",
+        icon: WalletIcon,
+        tabs: tabs.length > 1 ? tabs : undefined,
+      }}
+      collapsed={collapsed}
+    />
+  );
+}
 
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
 function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {

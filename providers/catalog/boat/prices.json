@@ -1,34 +1,69 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "boat-small": "runner",
-    "boat": "runner",
-    "boat-large": "runner",
-    "boat-xlarge": "runner"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "boat-small",
-      "usd": 0.00175,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00175",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["boat-small"],
       "from": "2026-11-16",
       "source": "https://docs.boat.dev/ci#cost",
       "note": "Boat's CI rate per minute, not the sandbox hourly rate on its pricing page. CI needs the $20 plan or higher."
     },
     {
       "rate": "boat",
-      "usd": 0.0035,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0035",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["boat"],
       "from": "2026-11-16",
       "source": "https://docs.boat.dev/ci#cost"
     },
     {
       "rate": "boat-large",
-      "usd": 0.007,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.007",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["boat-large"],
       "from": "2026-11-16",
       "source": "https://docs.boat.dev/ci#cost"
     },
     {
       "rate": "boat-xlarge",
-      "usd": 0.01944,
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01944",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 32
+      },
+      "labels": ["boat-xlarge"],
       "from": "2026-11-16",
       "source": "https://docs.boat.dev/ci#cost"
     }
