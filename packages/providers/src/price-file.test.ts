@@ -413,10 +413,7 @@ describe("listedRatePrices", () => {
 });
 
 describe("our own copy of a price file", () => {
-  const copies = CATALOG_IDS.filter((id) => {
-    const prices = CATALOG[id].prices;
-    return prices && priceFileOf(prices);
-  });
+  const copies = CATALOG_IDS.filter((id) => CATALOG[id].prices);
 
   test.each(copies)("%s's prices.json reads as a price file, every price kept", (id) => {
     const file = priceFileOf(CATALOG[id].prices!)!;
@@ -440,8 +437,8 @@ describe("our own copy of a price file", () => {
       }
   });
 
-  test("a provider priced by rate has no copy", () => {
-    expect(catalogPriceFile("blacksmith")).toBe(null);
+  test("a provider with no prices.json has no copy", () => {
+    expect(catalogPriceFile("runs-on")).toBe(null);
     expect(catalogPriceFile("github")).toBe(null);
   });
 

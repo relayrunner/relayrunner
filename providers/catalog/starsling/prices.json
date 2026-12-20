@@ -1,15 +1,29 @@
 {
   "$schema": "../schema/prices.json",
-  "rates": {
-    "linux": "vcpu"
-  },
+  "version": 2,
   "prices": [
     {
       "rate": "linux",
-      "usd": 0.004,
-      "forVcpus": 2,
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "starsling-ubuntu-24.04",
+        "starsling-ubuntu-24.04-16",
+        "starsling-ubuntu-24.04-2",
+        "starsling-ubuntu-24.04-32",
+        "starsling-ubuntu-24.04-4",
+        "starsling-ubuntu-24.04-64",
+        "starsling-ubuntu-24.04-8"
+      ],
       "from": "2026-11-17",
-      "source": "https://starsling.dev/pricing"
+      "source": "https://starsling.dev/pricing",
+      "note": "Listed as $0.004 a minute for a 2 vCPU runner."
     }
   ]
 }

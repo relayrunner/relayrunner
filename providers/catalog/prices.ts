@@ -1,6 +1,6 @@
-// Reading a provider's prices.json, whichever of its two forms it takes: prices by rate, or our own
-// version 2 price file (a copy, in the format providers publish, that stands in when they don't).
-import type { ListedPricesManifest, PricesManifest } from "./schema/schema.ts";
+// Reading a provider's prices.json: our own copy of its price file, in the version 2 format
+// providers publish, that stands in when they don't publish one.
+import type { PricesManifest } from "./schema/schema.ts";
 
 /** A prices.json price as the price book holds it: USD a minute of its rate, from a day. */
 export interface CatalogBookPrice {
@@ -10,39 +10,33 @@ export interface CatalogBookPrice {
   from: string;
 }
 
-const isListed = (prices: PricesManifest): prices is ListedPricesManifest =>
-  "version" in prices && prices.version === 2;
-
-// Seconds in each unit a version 2 copy may price in.
-const UNIT_SECONDS = { machine_minute: 60, machine_second: 1 } as const;
+// Seconds in each unit our copy may price in.
+const UNIT_SECONDS: Record<PricesManifest["prices"][number]["unit"], number> = {
+  machine_minute: 60,
+  machine_second: 1,
+  vcpu_minute: 60,
+  vcpu_second: 1,
+};
 
 /** Each rate prices.json prices, and whether a minute of it is per vCPU or per runner. */
-export function ratesOf(prices: PricesManifest): Record<string, "vcpu" | "runner"> {
-  if (!isListed(prices)) return prices.rates;
-  // A version 2 copy prices whole machines only.
-  return Object.fromEntries(prices.prices.map(({ rate }) => [rate, "runner" as const]));
-}
+export const ratesOf = (prices: PricesManifest): Record<string, "vcpu" | "runner"> =>
+  Object.fromEntries(
+    prices.prices.map(({ rate, item }) => [rate, item === "cpu" ? "vcpu" : "runner"] as const),
+  );
 
-/** prices.json's prices as book rows, a minute each, per vCPU where a rate is quoted for `forVcpus`. */
-export function bookPricesOf(prices: PricesManifest): CatalogBookPrice[] {
-  if (isListed(prices))
-    return prices.prices.map(({ rate, price_usd, unit, from }) => ({
-      rate,
-      usd: (Number(price_usd) * 60) / UNIT_SECONDS[unit],
-      from,
-    }));
-  return prices.prices.map(({ rate, usd, usdPerHour, forVcpus, from }) => {
-    const minute = usd ?? usdPerHour! / 60;
-    return { rate, usd: forVcpus ? minute / forVcpus : minute, from };
-  });
-}
+/** prices.json's prices as book rows: USD a minute, per vCPU for a `cpu` price. */
+export const bookPricesOf = (prices: PricesManifest): CatalogBookPrice[] =>
+  prices.prices.map(({ rate, price_usd, unit, from }) => ({
+    rate,
+    usd: (Number(price_usd) * 60) / UNIT_SECONDS[unit],
+    from,
+  }));
 
 /**
  * The version 2 price file prices.json stands for, as a provider would publish it: our own fields
- * (`rate`, `source`, `note`) left out. Null when prices.json is by rate.
+ * (`rate`, `source`, `note`) left out.
  */
-export function priceFileOf(prices: PricesManifest): Record<string, unknown> | null {
-  if (!isListed(prices)) return null;
+export function priceFileOf(prices: PricesManifest): Record<string, unknown> {
   const { $schema: _schema, prices: list, ...file } = prices;
   return {
     ...file,

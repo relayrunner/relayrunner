@@ -525,12 +525,12 @@ export interface StoredPriceFile {
  * Our own copy of a provider's price file: its prices.json when that is a version 2 price file, as
  * if the daily check had read it once, long ago. It stands in for a provider that publishes no
  * version 2 file of its own (none, a version 1 file, or one that can't be read), so a lease there is
- * still priced by machine. Null when the provider's prices.json is by rate, or it has none.
+ * still priced by machine. Null when it has no prices.json.
  */
 export function catalogPriceFile(provider: string): StoredPriceFile | null {
   const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
-  const file = prices && priceFileOf(prices);
-  if (!file) return null;
+  if (!prices) return null;
+  const file = priceFileOf(prices);
   const listed = listedPrices(JSON.stringify(file));
   if (!listed?.length) return null;
   return {

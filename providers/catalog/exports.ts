@@ -1,9 +1,7 @@
 // What the catalog exports besides its providers (index.ts, which generate.ts writes).
 export type {
-  ListedPricesManifest,
   PlansManifest,
   PricesManifest,
-  RatePricesManifest,
   ProviderManifest,
   RunnersManifest,
 } from "./schema/schema.ts";

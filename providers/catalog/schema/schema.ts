@@ -173,51 +173,16 @@ export const RunnersManifest = z
   })
   .strict();
 
-/** prices.json (by rate): its list prices, by rate, with the day each took effect. */
-export const RatePricesManifest = z
-  .object({
-    $schema: z.string().optional(),
-    rates: z
-      .record(z.string(), z.enum(["vcpu", "runner"]))
-      .describe("Each rate, and whether a minute of it is per vCPU or per runner."),
-    prices: z.array(
-      z
-        .object({
-          rate: z.string(),
-          usd: z.number().positive().lt(1).optional().describe("USD a minute."),
-          usdPerHour: z
-            .number()
-            .positive()
-            .optional()
-            .describe("USD an hour, for a provider that quotes hourly. Give this or `usd`."),
-          forVcpus: z
-            .number()
-            .int()
-            .positive()
-            .optional()
-            .describe("For a per-vCPU rate quoted per runner: the runner's vCPUs `usd` is for."),
-          from: day,
-          source: url.optional(),
-          note: z.string().optional(),
-        })
-        .strict()
-        .refine((price) => (price.usd === undefined) !== (price.usdPerHour === undefined), {
-          message: "Give `usd` or `usdPerHour`, not both.",
-        }),
-    ),
-  })
-  .strict();
-
 const decimal = z.string().regex(/^\d+(\.\d+)?$/, "a decimal string, like 0.0035");
 
 /**
- * prices.json (version 2): our own copy of the provider's price file, in the format providers publish
- * (relayrunner.dev/schemas/runner-prices.json), so RelayRunner prices leases and labels from it when
+ * prices.json: our own copy of the provider's price file, in the version 2 format providers publish
+ * (relayrunner.dev/schemas/runner-prices.json). RelayRunner prices leases and labels from it when
  * the provider publishes no version 2 file of its own. Each price also names the rate it is in the
  * price book (`rate`), and may say where it came from (`source`, `note`): only our copy has these,
  * and they're left out of the price file it stands for.
  */
-export const ListedPricesManifest = z
+export const PricesManifest = z
   .object({
     $schema: z.string().optional(),
     version: z.literal(2),
@@ -234,17 +199,19 @@ export const ListedPricesManifest = z
         z
           .object({
             rate: z.string().describe("The rate this price is in the price book."),
-            item: z.literal("machine"),
+            item: z
+              .enum(["machine", "cpu"])
+              .describe("`machine`: a whole runner. `cpu`: one vCPU of a runner of any size."),
             basis: z.enum(["fixed", "allocated"]),
-            unit: z.enum(["machine_minute", "machine_second"]),
+            unit: z.enum(["machine_minute", "machine_second", "vcpu_minute", "vcpu_second"]),
             price_usd: decimal.describe("USD for one `unit`."),
             shape: z
               .object({
                 os: z.enum(["linux", "windows", "macos"]),
                 arch: z.enum(["x64", "arm64"]),
                 images: z.array(z.string()).optional(),
-                cpus: z.number().int().positive(),
-                memory_gib: z.number().positive(),
+                cpus: z.number().positive().optional(),
+                memory_gib: z.number().positive().optional(),
               })
               .strict(),
             labels: z.array(z.string()).optional(),
@@ -255,14 +222,20 @@ export const ListedPricesManifest = z
             source: url.optional(),
             note: z.string().optional(),
           })
-          .strict(),
+          .strict()
+          .refine((price) => price.item === "cpu" || price.shape.cpus !== undefined, {
+            message: "A machine price names its machine's cpus.",
+            path: ["shape", "cpus"],
+          })
+          .refine((price) => price.unit.startsWith(price.item === "cpu" ? "vcpu_" : "machine_"), {
+            message:
+              "A machine price is per machine_minute or machine_second, a cpu price per vcpu_.",
+            path: ["unit"],
+          }),
       )
       .min(1),
   })
   .strict();
-
-/** prices.json: its list prices, by rate or as our own version 2 price file. */
-export const PricesManifest = z.union([RatePricesManifest, ListedPricesManifest]);
 
 const platform = z.enum(["x64", "arm", "mac", "win"]);
 
@@ -347,6 +320,4 @@ export type ProviderFile = z.infer<typeof ProviderFile>;
 export type ProviderManifest = ProviderFile & Required<Pick<ProviderFile, "labels" | "routing">>;
 export type RunnersManifest = z.infer<typeof RunnersManifest>;
 export type PricesManifest = z.infer<typeof PricesManifest>;
-export type RatePricesManifest = z.infer<typeof RatePricesManifest>;
-export type ListedPricesManifest = z.infer<typeof ListedPricesManifest>;
 export type PlansManifest = z.infer<typeof PlansManifest>;
