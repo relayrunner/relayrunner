@@ -1,11 +1,9 @@
-// The price book reports price jobs with: the base list in @relayrunner/providers plus the rows
-// operators record in provider_price, so a price change shows up without a deploy.
+// The price book reports price jobs with: our copies of providers' prices (BASE_PRICES, from each
+// provider's prices.json, plus GitHub's in code), with each provider's own version 2 price file, as
+// the daily check stored it, in their place.
 import {
   BASE_BOOK,
-  BASE_PRICES,
   type PriceBook,
-  priceBook,
-  type PricedProvider,
   isNamespaceProfile,
   withListedPrices,
   withRunnerShapes,
@@ -18,26 +16,17 @@ import { readStoredPriceFiles } from "./listed-prices.ts";
 const priceBookCache = cachedRead("book prices", readPriceBook, () => BASE_BOOK);
 
 /**
- * The base prices with the rows operators recorded on top, read from D1 now. A provider with a
- * stored version 2 price file has its labels priced from that file alone (withListedPrices).
+ * The base prices, with a provider's stored version 2 price file pricing its labels alone
+ * (withListedPrices), read from D1 now.
  */
 export async function readPriceBook(db: Db): Promise<PriceBook> {
-  const [recorded, files] = await Promise.all([
-    db.select().from(schema.providerPrice),
-    readStoredPriceFiles(db),
-  ]);
-  // priceBook drops rows for rates it doesn't know.
-  const book = priceBook([
-    ...BASE_PRICES,
-    ...recorded.map((row) => ({ ...row, provider: row.provider as PricedProvider })),
-  ]);
-  return withListedPrices(book, files);
+  return withListedPrices(BASE_BOOK, await readStoredPriceFiles(db));
 }
 
 /** readPriceBook, cached per isolate; the base list alone if D1 can't be read (d1-cache.ts). */
 export const loadPriceBook = priceBookCache.load;
 
-/** Drops this isolate's cached book, after a book price is added or removed. */
+/** Drops this isolate's cached book, after the check stores a read or an operator approves one. */
 export const forgetPriceBook = priceBookCache.forget;
 
 /** A workspace, by its id or its GitHub installation's. */

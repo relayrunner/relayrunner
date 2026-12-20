@@ -272,7 +272,7 @@ describe("checkPrices", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test("holds a changed price for approval and emails once", async () => {
+  test("raises a price that differs from ours once, and keeps pricing jobs at ours", async () => {
     const changed = {
       ...PAGES,
       depot: PAGES.depot!.replace("| $0.006 | 1x |", "| $0.007 | 1x |"),
@@ -286,9 +286,9 @@ describe("checkPrices", () => {
       0.003,
     );
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price changed");
+    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price to look at");
 
-    // The next day the same price is already waiting.
+    // The next day the same price is already raised.
     await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(changed));
     expect(await pendingRows()).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -370,7 +370,7 @@ describe("checkPrices", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    test("applies a change from today on, and holds a big jump or a backdated one", async () => {
+    test("raises what a version 1 file changes, and leaves jobs at our prices", async () => {
       await setPriceUrl("groundbox");
       const results = await checkPrices(
         env,
@@ -378,47 +378,26 @@ describe("checkPrices", () => {
         fetcher(PAGES, {
           [url]: priceFile([
             { rate: "groundbox-4vcpu", usd: "0.0075", from: "2026-12-01" },
-            // Ten times today's price: a typo until someone looks.
             { rate: "groundbox-8vcpu", usd: "0.055" },
-            // Already priced jobs don't change on their own.
             { rate: "groundbox-2vcpu", usd: "0.004", from: "2026-11-01" },
-            // Matches: nothing to do.
+            // Matches: nothing to raise.
             { rate: "macos", usd: "0.05" },
           ]),
         }),
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
-      expect(groundbox.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(groundbox.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "groundbox-4vcpu", usd: 0.0075 },
-      ]);
-      expect(await pendingRows()).toEqual([
-        { provider: "groundbox", rate: "groundbox-2vcpu", usd: 0.004, from: "2026-11-01" },
-        { provider: "groundbox", rate: "groundbox-8vcpu", usd: 0.055, from: "2026-11-20" },
+        { rate: "groundbox-8vcpu", usd: 0.055 },
+        { rate: "groundbox-2vcpu", usd: 0.004 },
       ]);
       const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.0075);
-      expect(book.usd("groundbox", "groundbox-4vcpu", now.getTime())).toBe(0.006);
-      expect(await env.DB.prepare("select created_by, source from provider_price").first()).toEqual(
-        { created_by: "price file", source: url },
-      );
+      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.007);
+      expect(await env.DB.prepare("select count(*) n from provider_price").first()).toEqual({
+        n: 0,
+      });
       expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices changed");
-
-      // The provider changes the coming price again before it starts: its newest one wins.
-      await checkPrices(
-        env,
-        new Date("2026-11-21T06:00:00Z"),
-        fetcher(PAGES, {
-          [url]: priceFile([{ rate: "groundbox-4vcpu", usd: "0.008", from: "2026-12-01" }]),
-        }),
-      );
-      expect(
-        (await readPriceBook(createDb(env.DB))).usd(
-          "groundbox",
-          "groundbox-4vcpu",
-          Date.parse("2026-12-01"),
-        ),
-      ).toBe(0.008);
+      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices to look at");
     });
 
     test("drops the current price once the file's dated one starts", async () => {
@@ -435,11 +414,9 @@ describe("checkPrices", () => {
           fetcher(PAGES, { [url]: both }),
           "groundbox",
         );
-        expect(groundbox, day).toMatchObject({ error: null, found: [], applied: [] });
+        expect(groundbox, day).toMatchObject({ error: null, found: [] });
       }
       expect(await pendingRows()).toEqual([]);
-      const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-2vcpu", Date.parse("2026-12-02"))).toBe(0.0035);
     });
 
     test("reads the file in place of the provider's page", async () => {
@@ -458,7 +435,7 @@ describe("checkPrices", () => {
       const depot = results.filter((r) => r.provider === "depot");
       expect(depot).toHaveLength(1);
       expect(depot[0]!.error).toBeNull();
-      expect(depot[0]!.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(depot[0]!.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "linux", usd: 0.0032 },
       ]);
     });
@@ -576,7 +553,7 @@ describe("checkPrices", () => {
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
       expect(groundbox.error).toBe('prices[0]: per must be "vcpu" or "runner"');
-      expect(groundbox.applied).toEqual([]);
+      expect(groundbox.found).toEqual([]);
     });
   });
 });

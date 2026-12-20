@@ -55,34 +55,24 @@ describe("/api/admin/prices", () => {
     ]);
   });
 
-  test("a recorded price applies to reports at once, and can be removed", async () => {
+  test("no longer records or removes a price: our copy in the catalog changes in a PR", async () => {
     const op = await operator();
     const today = new Date().toISOString().slice(0, 10);
-    expect(
-      (await add(op.cookie, { provider: "depot", rate: "nope", usd: 1, from: today })).status,
-    ).toBe(400);
-    expect(
-      (await add(op.cookie, { provider: "depot", rate: "linux", usd: 2, from: today })).status,
-    ).toBe(400);
-
     const price = { provider: "depot", rate: "linux", usd: 0.002, from: today };
-    const res = await add(op.cookie, { ...price, source: "https://depot.dev/pricing" });
-    expect(res.status).toBe(201);
-    const { price: row } = (await res.json()) as { price: { id: string } };
-    expect((await add(op.cookie, price)).status).toBe(409);
-
-    const depot = await rateOf(op.cookie, "depot", "linux");
-    expect(depot.current).toBe(0.002);
-    expect(depot.rows.at(-1)).toMatchObject({ id: row.id, createdBy: op.user.email });
-    const book = await loadPriceBook(createDb(env.DB));
-    expect(book.usd("depot", "linux", Date.now())).toBe(0.002);
-
-    expect((await call(`/${row.id}`, op.cookie, { method: "DELETE" })).status).toBe(200);
-    expect((await call(`/${row.id}`, op.cookie, { method: "DELETE" })).status).toBe(404);
+    expect((await add(op.cookie, price)).status).toBe(404);
+    expect((await call("/some-id", op.cookie, { method: "DELETE" })).status).toBe(404);
+    // A provider_price row an operator once recorded doesn't price jobs any more.
+    await env.DB.prepare(
+      "insert into provider_price (id, provider, rate, usd, effective_from, source, created_by, created_at) values ('d1', 'depot', 'linux', 0.002, ?, null, 'ops', 0)",
+    )
+      .bind(today)
+      .run();
     expect((await rateOf(op.cookie, "depot", "linux")).current).toBe(0.003);
+    const book = await loadPriceBook(createDb(env.DB));
+    expect(book.usd("depot", "linux", Date.now())).toBe(0.003);
   });
 
-  test("a found price waits for approval, or can be dismissed", async () => {
+  test("a price a page shows that differs from ours is an alert to dismiss, not to approve", async () => {
     const op = await operator();
     const today = new Date().toISOString().slice(0, 10);
     const pending = (id: string, rate: string, usd: number) =>
@@ -96,41 +86,19 @@ describe("/api/admin/prices", () => {
     const list = async () =>
       ((await (await call("", op.cookie)).json()) as { pending: PendingPrice[] }).pending;
     expect(await list()).toEqual([
-      expect.objectContaining({ id: "p2", rate: "arm", usd: 0.002, current: 0.0015, per: "vcpu" }),
-      expect.objectContaining({ id: "p1", rate: "linux", usd: 0.0025, current: 0.002 }),
+      expect.objectContaining({ id: "p2", rate: "arm", usd: 0.002, current: 0.0015, held: false }),
+      expect.objectContaining({
+        id: "p1",
+        rate: "linux",
+        usd: 0.0025,
+        current: 0.002,
+        held: false,
+      }),
     ]);
-    // Not in use until approved.
+    expect((await call("/p1/approve", op.cookie, { method: "POST" })).status).toBe(400);
     expect((await rateOf(op.cookie, "warpbuild", "linux")).current).toBe(0.002);
-
-    expect((await call("/p1/approve", op.cookie, { method: "POST" })).status).toBe(200);
-    expect((await call("/p1/approve", op.cookie, { method: "POST" })).status).toBe(404);
-    const linux = await rateOf(op.cookie, "warpbuild", "linux");
-    expect(linux.current).toBe(0.0025);
-    expect(linux.rows.at(-1)).toMatchObject({ from: today, createdBy: op.user.email });
-
-    // Approving a price for a day that already has one is refused, and the finding stays.
-    await pending("p3", "linux", 0.003);
-    expect((await call("/p3/approve", op.cookie, { method: "POST" })).status).toBe(409);
-    expect((await call("/p3/dismiss", op.cookie, { method: "POST" })).status).toBe(200);
+    expect((await call("/p1/dismiss", op.cookie, { method: "POST" })).status).toBe(200);
     expect((await call("/p2/dismiss", op.cookie, { method: "POST" })).status).toBe(200);
     expect(await list()).toEqual([]);
-    expect((await rateOf(op.cookie, "warpbuild", "arm")).current).toBe(0.0015);
-  });
-
-  test("approving replaces a price a price file set for that day", async () => {
-    const op = await operator();
-    await env.DB.prepare(
-      "insert into provider_price (id, provider, rate, usd, effective_from, source, created_by, created_at) values ('f1', 'groundbox', 'groundbox-4vcpu', 0.006, '2026-12-01', 'file', 'price file', 0)",
-    ).run();
-    await env.DB.prepare(
-      "insert into price_finding (id, provider, rate, usd, effective_from, source, found_at) values ('g1', 'groundbox', 'groundbox-4vcpu', 0.007, '2026-12-01', 'file', 0)",
-    ).run();
-    expect((await call("/g1/approve", op.cookie, { method: "POST" })).status).toBe(200);
-    const rows = (await rateOf(op.cookie, "groundbox", "groundbox-4vcpu")).rows.filter(
-      (row) => row.from === "2026-12-01",
-    );
-    expect(rows).toEqual([
-      expect.objectContaining({ id: "f1", usd: 0.007, createdBy: op.user.email }),
-    ]);
   });
 });
