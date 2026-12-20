@@ -21,7 +21,6 @@ export const CLEAR_ON_COPY: Partial<Record<string, string[]>> = {
 export const TABLE_KINDS: Record<string, TableKind> = {
   // Operator settings, copied from production.
   provider: "operator",
-  provider_price: "operator",
   price_finding: "operator",
   ai_setting: "operator",
 

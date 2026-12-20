@@ -283,6 +283,7 @@ export {
   type PriceFileSource,
   catalogListedPrices,
   catalogPriceFileUrl,
+  storedCopyBookPrices,
   withListedPrices,
   priceFileExample,
   priceFileSource,

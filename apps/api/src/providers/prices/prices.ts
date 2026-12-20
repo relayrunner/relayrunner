@@ -1,12 +1,14 @@
-// The price book reports price jobs with: the base list in @relayrunner/providers plus the rows
-// operators record in provider_price, so a price change shows up without a deploy.
+// The price book reports price jobs with: each provider's prices as the daily check stored them.
+// Our copy of a provider's prices (providers/catalog/<id>/prices.json), stored for a provider with
+// no version 2 file of its own, gives its rates their prices; a provider's own version 2 file prices
+// its labels alone (withListedPrices). GitHub's prices are in code.
 import {
   BASE_BOOK,
   BASE_PRICES,
   type PriceBook,
   priceBook,
-  type PricedProvider,
   isNamespaceProfile,
+  storedCopyBookPrices,
   withListedPrices,
   withRunnerShapes,
 } from "@relayrunner/providers";
@@ -18,26 +20,25 @@ import { readStoredPriceFiles } from "./listed-prices.ts";
 const priceBookCache = cachedRead("book prices", readPriceBook, () => BASE_BOOK);
 
 /**
- * The base prices with the rows operators recorded on top, read from D1 now. A provider with a
- * stored version 2 price file has its labels priced from that file alone (withListedPrices).
+ * The book from what the daily check stored, read from D1 now. A provider the check hasn't stored
+ * our copy for yet (one added since it last ran) keeps the same copy as deployed (BASE_PRICES).
  */
 export async function readPriceBook(db: Db): Promise<PriceBook> {
-  const [recorded, files] = await Promise.all([
-    db.select().from(schema.providerPrice),
-    readStoredPriceFiles(db),
-  ]);
-  // priceBook drops rows for rates it doesn't know.
+  const files = await readStoredPriceFiles(db, undefined, { withCopies: true });
+  const copies = [...files].filter(([, file]) => file.source === "catalog");
+  const stored = new Set(copies.map(([provider]) => provider));
   const book = priceBook([
-    ...BASE_PRICES,
-    ...recorded.map((row) => ({ ...row, provider: row.provider as PricedProvider })),
+    ...BASE_PRICES.filter((row) => !stored.has(row.provider)),
+    ...copies.flatMap(([provider, file]) => storedCopyBookPrices(provider, file)),
   ]);
-  return withListedPrices(book, files);
+  const own = new Map([...files].filter(([, file]) => file.source === "provider"));
+  return withListedPrices(book, own);
 }
 
 /** readPriceBook, cached per isolate; the base list alone if D1 can't be read (d1-cache.ts). */
 export const loadPriceBook = priceBookCache.load;
 
-/** Drops this isolate's cached book, after a book price is added or removed. */
+/** Drops this isolate's cached book, after the check stores a read or an operator approves one. */
 export const forgetPriceBook = priceBookCache.forget;
 
 /** A workspace, by its id or its GitHub installation's. */
