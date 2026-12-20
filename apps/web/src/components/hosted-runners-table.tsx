@@ -1,7 +1,8 @@
 // The hosted runners table, the same one the site's /integrations page shows: each runner cloud's
 // list price for one runner of the picked platform and size, with its cheapest plan. Here it splits
 // into the runner clouds this workspace connected, each with its setup status, and the rest, each
-// with a Connect button.
+// with a Connect button. Behind `provider-api` it's one list instead, with each provider's usage
+// methods.
 import { providerPlans, isSandboxProvider } from "@relayrunner/providers";
 import {
   hourText,
@@ -15,7 +16,8 @@ import {
   UNPRICED_TABLE_ROWS,
 } from "@relayrunner/providers/runner-table";
 import { Link } from "@tanstack/react-router";
-import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
+import type { UsageMethod } from "@relayrunner/providers/catalog";
+import { ArrowUpRightIcon, CheckIcon, KeyRoundIcon, TicketIcon, WalletIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { TrustSeal } from "@/components/provider-trust";
@@ -31,6 +33,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 
 const PLATFORM_OPTIONS = TABLE_PLATFORMS.map((p) => ({ value: p.id, label: p.label }));
@@ -43,16 +46,25 @@ const SORT_OPTIONS = [
 // An operator can take a provider off the list in the admin.
 const listed = (id: string) => isKnownProvider(id) && providerInfo(id).status === "live";
 
+/** How a workspace can use a provider: the methods switched on for it, and the ones it has set up. */
+export type ProviderMethodsState = { on: UsageMethod[]; set: UsageMethod[] };
+
 export function HostedRunnersTable({
   connected,
   status,
   extra = [],
+  methods,
 }: {
   connected: ReadonlySet<string>;
   /** More unpriced rows, such as Modal while it's behind its flag. */
   extra?: readonly { id: string; why: string }[];
   /** What a connected runner cloud's last cell says, such as how far its setup got. */
   status?: (id: string) => ReactNode;
+  /**
+   * Each provider's usage methods, behind `provider-api`: one list of provider, per-minute price
+   * and methods, with the plan and what it includes in the Subscription hover.
+   */
+  methods?: (id: string) => ProviderMethodsState;
 }) {
   const [platform, setPlatform] = useState<TablePlatform>("linux");
   const [size, setSize] = useState<TableSize>(2);
@@ -67,11 +79,17 @@ export function HostedRunnersTable({
   const unpriced = [...UNPRICED_TABLE_ROWS, ...extra].filter((row) => listed(row.id));
   // GitHub's own runners need nothing.
   const isConnected = (id: string) => id === "github" || connected.has(id);
-  const statusCell = (id: string) => (
-    <TableCell className={cn("text-right", PHONE_HIDDEN)}>
-      {isConnected(id) ? (status?.(id) ?? <ConnectedMark />) : <ConnectButton id={id} />}
-    </TableCell>
-  );
+
+  const statusCell = (id: string, plan?: { plan: string; trial?: string; free: string }) =>
+    methods ? (
+      <TableCell>
+        <MethodChips state={methods(id)} plan={plan} />
+      </TableCell>
+    ) : (
+      <TableCell className={cn("text-right", PHONE_HIDDEN)}>
+        {isConnected(id) ? (status?.(id) ?? <ConnectedMark />) : <ConnectButton id={id} />}
+      </TableCell>
+    );
   const priced = (part: typeof rows) =>
     part.map(({ row, cell }) => (
       <TableRow key={row.id}>
@@ -84,50 +102,65 @@ export function HostedRunnersTable({
         <TableCell className="text-right font-mono text-[13px] whitespace-nowrap">
           {minuteText(cell.usd)}
         </TableCell>
-        <TableCell
-          className={cn(
-            "text-right font-mono text-[13px] whitespace-nowrap text-ink-2",
-            PHONE_HIDDEN,
-          )}
-        >
-          {hourText(cell.usd)}
-        </TableCell>
-        <TableCell className={cn("pl-10", PHONE_HIDDEN)}>
-          <span className="grid leading-tight">
-            <span className="truncate">{row.plan}</span>
-            {row.trial && (
-              <span className="truncate text-xs text-muted-foreground">{row.trial}</span>
+        {!methods && (
+          <TableCell
+            className={cn(
+              "text-right font-mono text-[13px] whitespace-nowrap text-ink-2",
+              PHONE_HIDDEN,
             )}
-          </span>
-        </TableCell>
-        <TableCell
-          className={cn(
-            "truncate",
-            row.free === "None" ? "text-muted-foreground" : "text-ink-2",
-            PHONE_HIDDEN,
-          )}
-        >
-          {row.free}
-        </TableCell>
-        {statusCell(row.id)}
+          >
+            {hourText(cell.usd)}
+          </TableCell>
+        )}
+        {/* With usage methods, the plan and what it includes sit in Subscription's hover. */}
+        {!methods && (
+          <TableCell className={cn("pl-10", PHONE_HIDDEN)}>
+            <span className="grid leading-tight">
+              <span className="truncate">{row.plan}</span>
+              {row.trial && (
+                <span className="truncate text-xs text-muted-foreground">{row.trial}</span>
+              )}
+            </span>
+          </TableCell>
+        )}
+        {!methods && (
+          <TableCell
+            className={cn(
+              "truncate",
+              row.free === "None" ? "text-muted-foreground" : "text-ink-2",
+              PHONE_HIDDEN,
+            )}
+          >
+            {row.free}
+          </TableCell>
+        )}
+        {statusCell(row.id, { plan: row.plan, trial: row.trial ?? undefined, free: row.free })}
       </TableRow>
     ));
   const others = (part: typeof unpriced) =>
     part.map((row) => (
       <TableRow key={row.id}>
         <TableCell className="py-3">
-          <ProviderName id={row.id} />
+          <ProviderName id={row.id} label={methods ? row.why : undefined} plain={!!methods} />
         </TableCell>
-        <TableCell colSpan={4} className="text-right text-muted-foreground">
-          {row.why}
-        </TableCell>
+        {methods ? (
+          <TableCell className="text-right text-muted-foreground">—</TableCell>
+        ) : (
+          <TableCell colSpan={4} className="text-right text-muted-foreground">
+            {row.why}
+          </TableCell>
+        )}
         {statusCell(row.id)}
       </TableRow>
     ));
-  const groups = [
-    { title: "Connected", test: isConnected },
-    { title: "Not connected", test: (id: string) => !isConnected(id) },
-  ].map((group) => ({
+  const groups = (
+    methods
+      ? [{ title: "", test: () => true }]
+      : [
+          { title: "Connected", test: isConnected },
+          { title: "Not connected", test: (id: string) => !isConnected(id) },
+        ]
+  ).map((group) => ({
     title: group.title,
     rows: rows.filter(({ row }) => group.test(row.id)),
     unpriced: unpriced.filter((row) => group.test(row.id)),
@@ -157,51 +190,62 @@ export function HostedRunnersTable({
       </div>
       {/* Fixed column widths, so switching platform or size doesn't move the columns. Phones show
           the provider and its per-minute price; its page has the plan and a way to connect. */}
-      <Table className="tabular-nums sm:table-fixed">
-        <colgroup>
-          <col className="sm:w-[25%]" />
-          <col className="sm:w-[8%]" />
-          <col className="sm:w-[8%]" />
-          <col className="sm:w-[25%]" />
-          <col className="sm:w-[19%]" />
-          <col className="sm:w-[15%]" />
-        </colgroup>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Provider</TableHead>
-            <TableHead className="text-right">Per minute</TableHead>
-            <TableHead className={cn("text-right", PHONE_HIDDEN)}>Per hour</TableHead>
-            <TableHead className={cn("pl-10", PHONE_HIDDEN)}>Plan</TableHead>
-            <TableHead className={PHONE_HIDDEN}>Free</TableHead>
-            <TableHead className={PHONE_HIDDEN}>
-              <span className="sr-only">Connect</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {rows.length === 0 && (
+      <TooltipProvider>
+        <Table className="tabular-nums sm:table-fixed">
+          <colgroup>
+            {(methods
+              ? ["sm:w-[46%]", "sm:w-[14%]", "sm:w-[40%]"]
+              : ["sm:w-[25%]", "sm:w-[8%]", "sm:w-[8%]", "sm:w-[25%]", "sm:w-[19%]", "sm:w-[15%]"]
+            ).map((width, i) => (
+              <col key={i} className={width} />
+            ))}
+          </colgroup>
+          <TableHeader>
             <TableRow>
-              <TableCell colSpan={6} className="py-6 text-center text-muted-foreground">
-                None of the runner clouds sell this runner.
-              </TableCell>
+              <TableHead>Provider</TableHead>
+              <TableHead className="text-right">Per minute</TableHead>
+              {!methods && (
+                <TableHead className={cn("text-right", PHONE_HIDDEN)}>Per hour</TableHead>
+              )}
+              {!methods && <TableHead className={cn("pl-10", PHONE_HIDDEN)}>Plan</TableHead>}
+              {!methods && <TableHead className={PHONE_HIDDEN}>Free</TableHead>}
+              {methods ? (
+                <TableHead className="sm:pl-10">Methods</TableHead>
+              ) : (
+                <TableHead className={PHONE_HIDDEN}>
+                  <span className="sr-only">Connect</span>
+                </TableHead>
+              )}
             </TableRow>
-          )}
-          {groups.map(
-            (group) =>
-              group.rows.length + group.unpriced.length > 0 && (
-                <GroupRows key={group.title} title={group.title}>
-                  {priced(group.rows)}
-                  {others(group.unpriced)}
-                </GroupRows>
-              ),
-          )}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {rows.length === 0 && (
+              <TableRow>
+                <TableCell
+                  colSpan={methods ? 3 : 6}
+                  className="py-6 text-center text-muted-foreground"
+                >
+                  None of the runner clouds sell this runner.
+                </TableCell>
+              </TableRow>
+            )}
+            {groups.map(
+              (group) =>
+                group.rows.length + group.unpriced.length > 0 && (
+                  <GroupRows key={group.title} title={group.title} cols={methods ? 3 : 6}>
+                    {priced(group.rows)}
+                    {others(group.unpriced)}
+                  </GroupRows>
+                ),
+            )}
+          </TableBody>
+        </Table>
+      </TooltipProvider>
     </div>
   );
 }
 
-function ProviderName({ id, label }: { id: string; label?: string }) {
+function ProviderName({ id, label, plain }: { id: string; label?: string; plain?: boolean }) {
   const info = providerInfo(id);
   return (
     <Link
@@ -215,17 +259,32 @@ function ProviderName({ id, label }: { id: string; label?: string }) {
           <span className="font-medium group-hover:underline">{info.name}</span>
           <TrustSeal provider={info} />
         </span>
-        {label && <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>}
+        {label &&
+          (plain ? (
+            <span className="truncate text-xs text-muted-foreground">{label}</span>
+          ) : (
+            <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>
+          ))}
       </span>
     </Link>
   );
 }
 
-function GroupRows({ title, children }: { title: string; children: ReactNode }) {
+function GroupRows({
+  title,
+  cols,
+  children,
+}: {
+  /** Empty for one list with no header row. */
+  title: string;
+  cols: number;
+  children: ReactNode;
+}) {
+  if (!title) return children;
   return (
     <>
       <TableRow className="bg-muted/40 hover:bg-muted/40">
-        <TableCell colSpan={6} className="py-2 text-xs font-medium text-muted-foreground">
+        <TableCell colSpan={cols} className="py-2 text-xs font-medium text-muted-foreground">
           {title}
         </TableCell>
       </TableRow>
@@ -264,5 +323,62 @@ function ConnectButton({ id }: { id: string }) {
         <span className="sr-only"> {providerInfo(id).name} (opens its site)</span>
       </a>
     </Button>
+  );
+}
+
+const METHOD_CHIPS: Record<UsageMethod, { label: string; icon: typeof WalletIcon }> = {
+  subscription: { label: "Subscription", icon: TicketIcon },
+  byok: { label: "Your key", icon: KeyRoundIcon },
+  balance: { label: "Balance", icon: WalletIcon },
+};
+
+// Subscription, then your key, then the balance: the order the Router tries them in.
+const CHIP_ORDER: UsageMethod[] = ["subscription", "byok", "balance"];
+
+/**
+ * The methods switched on for a provider, in full when set up and faded when not. Subscription's
+ * hover has the provider's cheapest plan and what it includes.
+ */
+function MethodChips({
+  state,
+  plan,
+}: {
+  state: ProviderMethodsState;
+  plan?: { plan: string; trial?: string; free: string };
+}) {
+  return (
+    <span className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] sm:pl-6">
+      {CHIP_ORDER.filter((m) => state.on.includes(m)).map((m) => {
+        const { label, icon: Icon } = METHOD_CHIPS[m];
+        const set = state.set.includes(m);
+        const word = (
+          <span
+            className={cn(
+              "inline-flex items-center gap-1.5",
+              set ? "text-foreground" : "text-muted-foreground/45",
+            )}
+          >
+            <Icon aria-hidden className="size-3.5" />
+            {label}
+            <span className="sr-only">{set ? " (set up)" : " (not set up)"}</span>
+          </span>
+        );
+        if (m !== "subscription" || !plan) return <span key={m}>{word}</span>;
+        return (
+          <Tooltip key={m}>
+            <TooltipTrigger asChild>
+              <button type="button" className="cursor-default outline-none">
+                {word}
+              </button>
+            </TooltipTrigger>
+            <TooltipContent className="grid gap-0.5 text-left">
+              <span>{plan.plan}</span>
+              {plan.trial && <span className="opacity-70">{plan.trial}</span>}
+              <span className="opacity-70">Included: {plan.free}</span>
+            </TooltipContent>
+          </Tooltip>
+        );
+      })}
+    </span>
   );
 }

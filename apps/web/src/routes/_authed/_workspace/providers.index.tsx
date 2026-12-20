@@ -3,7 +3,11 @@ import { useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
 import { useFlag } from "@/lib/use-flag";
 import { PageHeader } from "@/components/page-header";
-import { HostedRunnersTable } from "@/components/hosted-runners-table";
+import { HostedRunnersTable, type ProviderMethodsState } from "@/components/hosted-runners-table";
+import { useQuery } from "@tanstack/react-query";
+import { WalletIcon } from "lucide-react";
+import { USAGE_METHODS } from "@relayrunner/providers/catalog";
+import { formatMicros, readBalance } from "@/lib/balance";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
@@ -111,6 +115,27 @@ function ProvidersPage() {
   );
 
   const modalOn = useFlag("provider-modal");
+  const apiOn = useFlag("provider-api");
+  // Members can't read the balance: then the Balance chips stay unset and the heading shows none.
+  const { data: balance } = useQuery({
+    queryKey: ["balance"],
+    queryFn: () => readBalance().catch(() => null),
+    enabled: apiOn,
+  });
+  const funded = (balance?.balanceMicros ?? 0) > 0;
+  const methods = apiOn
+    ? (id: string): ProviderMethodsState => {
+        const on = USAGE_METHODS.filter((m) => providerInfo(id).methods[m] === true);
+        const set = on.filter((m) =>
+          m === "balance"
+            ? funded
+            : m === "byok"
+              ? id === "modal" && !!setup?.modal?.connected
+              : connected.has(id),
+        );
+        return { on, set };
+      }
+    : undefined;
   const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
@@ -147,11 +172,28 @@ function ProvidersPage() {
         </div>
 
         <div className="grid gap-3">
-          <h2 className="font-semibold">Runner clouds</h2>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="font-semibold">Runner clouds</h2>
+            {apiOn && balance && (
+              <span className="flex items-center gap-3 text-sm text-muted-foreground">
+                <span className="inline-flex items-center gap-2">
+                  <WalletIcon aria-hidden className="size-4" />
+                  Balance
+                  <span className="font-mono text-foreground tabular-nums">
+                    {formatMicros(Math.floor(balance.balanceMicros / 10_000) * 10_000)}
+                  </span>
+                </span>
+                <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">
+                  Add funds
+                </Link>
+              </span>
+            )}
+          </div>
           <SectionBoundary>
             <HostedRunnersTable
               connected={connected}
               extra={modalOn ? MODAL_ROW : undefined}
+              methods={methods}
               status={
                 setup &&
                 ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)

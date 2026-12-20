@@ -98,6 +98,10 @@ const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
   ...(p.id === "modal" ? { status: "live" as const } : {}),
   // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
   ...(p.id === "mock" ? { methods: { balance: false }, methodOverrides: { balance: false } } : {}),
+  // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
+  ...(p.id === "groundbox" || p.id === "boat"
+    ? { methods: { ...p.methods, balance: true }, methodOverrides: { balance: true } }
+    : {}),
 }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;

@@ -184,6 +184,17 @@ export function sampleAutoTopUp(): AutoTopUp {
 }
 
 export function sampleBalance(): Balance {
+  // A workspace that never added funds.
+  if (sampleParam() === "empty-balance")
+    return {
+      balanceMicros: 0,
+      heldMicros: 0,
+      spendableMicros: 0,
+      lowFor: [],
+      minTopUpUsd: 1,
+      maxTopUpUsd: 500,
+      autoTopUp: sampleAutoTopUp(),
+    };
   if (sampleParam() === "low-balance")
     return {
       balanceMicros: 250_000,
