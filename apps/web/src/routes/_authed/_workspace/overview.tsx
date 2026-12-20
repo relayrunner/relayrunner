@@ -53,7 +53,7 @@ function OverviewPage() {
     report: { report, signals },
   } = usePageReport(overviewQuery(range, workspace), Route.useLoaderData());
   return (
-    <section className="@container max-w-6xl">
+    <section className="@container">
       <PageHeader
         title="Overview"
         className="mb-6"
