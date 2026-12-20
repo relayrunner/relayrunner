@@ -254,10 +254,14 @@ export function RunnerOrderEditor({
   const clouds = HOSTED_PROVIDER_IDS.filter(
     (id) => providerInfo(id).status === "live" || steps.some((step) => step.key === id),
   );
+  // Behind `provider-api`, a cloud the balance pays for is ready to add without its GitHub app.
+  const byBalance = (id: HostedProviderId) => methods && viaBalance(id, installedApps);
   const connectedClouds = installedApps
-    ? clouds.filter((id) => installedApps.includes(id))
+    ? clouds.filter((id) => installedApps.includes(id) || byBalance(id))
     : clouds;
-  const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
+  const otherClouds = installedApps
+    ? clouds.filter((id) => !installedApps.includes(id) && !byBalance(id))
+    : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
   // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
   // account, behind `provider-api`. Both prototypes.
@@ -392,14 +396,21 @@ export function RunnerOrderEditor({
                   <AddItem
                     key={id}
                     runner={id}
-                    note="Sandboxes in your own Modal account"
+                    note={id === "modal" ? "Sandboxes in your own Modal account" : undefined}
+                    method={id === "modal" ? undefined : "balance"}
                     disabled={steps.some((step) => step.key === id)}
                     onSelect={() => addStep(id)}
                   />
                 ))}
                 {connectedClouds.length > 0 && <DropdownMenuSeparator />}
                 {connectedClouds.map((id) => (
-                  <AddItem key={id} runner={id} disabled={false} onSelect={() => addStep(id)} />
+                  <AddItem
+                    key={id}
+                    runner={id}
+                    method={byBalance(id) ? "balance" : undefined}
+                    disabled={false}
+                    onSelect={() => addStep(id)}
+                  />
                 ))}
                 {otherClouds.length > 0 && (
                   <>
@@ -493,12 +504,15 @@ function AddItem({
   runner,
   label = RUNNER_LABELS[runner],
   note,
+  method,
   disabled,
   onSelect,
 }: {
   runner: RunnerKey;
   label?: string;
   note?: string;
+  /** How the Router would pay for it, when that's worth naming (as on the step). */
+  method?: UsageMethod;
   disabled: boolean;
   onSelect: () => void;
 }) {
@@ -516,6 +530,7 @@ function AddItem({
         {label}
         {/* A menu has no room for the seal's card; the provider's page has it. */}
         {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
+        {method && <StepMethod method={method} />}
       </span>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </DropdownMenuItem>
