@@ -1,10 +1,14 @@
-// The price book reports price jobs with: our copies of providers' prices (BASE_PRICES, from each
-// provider's prices.json, plus GitHub's in code), with each provider's own version 2 price file, as
-// the daily check stored it, in their place.
+// The price book reports price jobs with: each provider's prices as the daily check stored them.
+// Our copy of a provider's prices (providers/catalog/<id>/prices.json), stored for a provider with
+// no version 2 file of its own, gives its rates their prices; a provider's own version 2 file prices
+// its labels alone (withListedPrices). GitHub's prices are in code.
 import {
   BASE_BOOK,
+  BASE_PRICES,
   type PriceBook,
+  priceBook,
   isNamespaceProfile,
+  storedCopyBookPrices,
   withListedPrices,
   withRunnerShapes,
 } from "@relayrunner/providers";
@@ -16,11 +20,19 @@ import { readStoredPriceFiles } from "./listed-prices.ts";
 const priceBookCache = cachedRead("book prices", readPriceBook, () => BASE_BOOK);
 
 /**
- * The base prices, with a provider's stored version 2 price file pricing its labels alone
- * (withListedPrices), read from D1 now.
+ * The book from what the daily check stored, read from D1 now. A provider the check hasn't stored
+ * our copy for yet (one added since it last ran) keeps the same copy as deployed (BASE_PRICES).
  */
 export async function readPriceBook(db: Db): Promise<PriceBook> {
-  return withListedPrices(BASE_BOOK, await readStoredPriceFiles(db));
+  const files = await readStoredPriceFiles(db, undefined, { withCopies: true });
+  const copies = [...files].filter(([, file]) => file.source === "catalog");
+  const stored = new Set(copies.map(([provider]) => provider));
+  const book = priceBook([
+    ...BASE_PRICES.filter((row) => !stored.has(row.provider)),
+    ...copies.flatMap(([provider, file]) => storedCopyBookPrices(provider, file)),
+  ]);
+  const own = new Map([...files].filter(([, file]) => file.source === "provider"));
+  return withListedPrices(book, own);
 }
 
 /** readPriceBook, cached per isolate; the base list alone if D1 can't be read (d1-cache.ts). */

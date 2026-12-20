@@ -7,6 +7,7 @@ import type { ProviderId } from "./index.ts";
 import { CATALOG, found, isCatalogId, priceFileOf } from "@relayrunner/provider-catalog";
 import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
+  type BookPrice,
   dayMs,
   dayOf,
   isDay,
@@ -480,10 +481,11 @@ export function listedLabelFor(
 }
 
 /**
- * Dollars a minute of a runs-on label at a provider with a price file: the listed price that names
- * the label, else the standard (untiered) price for exactly the machine the label names, by its
- * platform and vCPUs. Null when neither is listed, so the job goes unpriced rather than priced from
- * code.
+ * Dollars a minute of a runs-on label at a provider with a price file. In order: the listed price
+ * that names the label; the price our label parser (labels.ts) maps the label to, through our
+ * copy's key for that rate; else the standard (untiered) price for exactly the machine the label
+ * names, by its platform and vCPUs. Per-vCPU prices are multiplied by the parsed vCPUs first. Null
+ * when none is listed, so the job goes unpriced rather than priced from code.
  */
 export function listedLabelRate(
   listed: ListedPrice[],
@@ -491,14 +493,20 @@ export function listedLabelRate(
   label: string,
 ): number | null {
   const lower = label.toLowerCase();
-  const vcpus = runnerSize(provider, lower)?.vcpus ?? null;
+  // The machine our label parser reads the label as (labels.ts): its vCPUs, as the book counts
+  // them, and the key our copy prices it at.
+  const sized = labelRate(provider as ProviderId, lower);
+  const vcpus = sized?.vcpus ?? runnerSize(provider, lower)?.vcpus ?? null;
   const cost = (price: ListedPrice) => {
     if (price.per === "runner") return price.usdPerMinute;
-    const cpus = price.shape.cpus ?? vcpus;
+    const cpus = sized?.vcpus ?? price.shape.cpus ?? vcpus;
     return cpus === null ? null : price.usdPerMinute * cpus;
   };
   const named = listed.find((price) => price.labels.some((each) => each.toLowerCase() === lower));
   if (named) return cost(named);
+  const key = sized ? copyKeys(provider).get(sized.rate) : undefined;
+  const copied = key ? listed.find((price) => price.key === key) : undefined;
+  if (copied) return cost(copied);
   const platform = runnerPlatform(provider, lower);
   const shape = platform ? PLATFORM_SHAPE[platform] : undefined;
   if (!shape || vcpus === null) return null;
@@ -538,6 +546,49 @@ export function catalogListedPrices(provider: string): ListedPrice[] | null {
   const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
   if (!prices) return null;
   return listedPrices(JSON.stringify(priceFileOf(prices)));
+}
+
+// Each rate our copy of a provider's prices names, by the price key it prices: the machine (and
+// tier) our label parser's rate stands for. Built on first use for each provider.
+const copyKeysCache = new Map<string, Map<string, string>>();
+function copyKeys(provider: string): Map<string, string> {
+  let keys = copyKeysCache.get(provider);
+  if (keys) return keys;
+  keys = new Map();
+  const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
+  for (const entry of prices?.prices ?? []) {
+    const file = priceFileOf({ ...prices!, prices: [entry] });
+    const [price] = listedPrices(JSON.stringify(file)) ?? [];
+    if (price) keys.set(entry.rate, price.key);
+  }
+  copyKeysCache.set(provider, keys);
+  return keys;
+}
+
+/**
+ * The book prices a stored copy of ours (source catalog) gives a provider: each price its last read
+ * lists, under the rate our copy names it by, from its own `from` day. Our copy's days hold whenever
+ * the check read them, so a fix to an old price applies to jobs from that day on.
+ */
+export function storedCopyBookPrices(provider: string, file: StoredPriceFile): BookPrice[] {
+  const rates = new Map([...copyKeys(provider)].map(([rate, key]) => [key, rate]));
+  return file.prices.flatMap(({ price, firstReadAt, lastReadAt }) => {
+    if (firstReadAt > file.readAt || lastReadAt < file.readAt) return [];
+    const rate = rates.get(price.key);
+    if (!rate) return [];
+    // A minute's price as written, as our copy's book prices are (bookPricesOf).
+    const usd = price.unit.endsWith("_minute")
+      ? Number(price.priceUsd)
+      : Number(price.priceUsd) * 60;
+    return [
+      {
+        provider,
+        rate,
+        usd,
+        from: price.from ?? dayOf(new Date(firstReadAt)),
+      },
+    ];
+  });
 }
 
 /** Where our copy of a provider's price file lives, as the check names it in a finding. */
