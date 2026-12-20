@@ -454,7 +454,7 @@ describe("our own copy of a price file", () => {
 
   test("a provider with no prices.json has no copy", () => {
     expect(catalogPriceFile("runs-on")).toBe(null);
-    expect(catalogPriceFile("github")).toBe(null);
+    expect(catalogPriceFile("cloudflare")).toBe(null);
   });
 
   test("Boat and Groundbox leases are priced from the copy", () => {

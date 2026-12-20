@@ -46,7 +46,7 @@ describe("the book from our stored copies", () => {
       "select provider from price_check where prices_source = 'catalog' order by provider",
     ).all<{ provider: string }>();
     expect(results.map((row) => row.provider)).toEqual(
-      CATALOG_IDS.filter((id) => catalogListedPrices(id)).toSorted(),
+      ["github", ...CATALOG_IDS].filter((id) => catalogListedPrices(id)).toSorted(),
     );
   });
 

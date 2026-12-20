@@ -2,7 +2,7 @@
 
 Everything RelayRunner knows about a provider, one folder per provider. To see what's defined for Blacksmith, open [`blacksmith/`](blacksmith). To add a provider, add a folder.
 
-A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in `provider.json`), a provider RelayRunner starts compute on through an `adapter.ts`, or both. `ls */adapter.ts` lists every provider RelayRunner can start compute on. GitHub's own runners, RelayRunner's Cloudflare Container and Modal stay in code in [`packages/providers`](../../packages/providers) for now.
+A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in `provider.json`), a provider RelayRunner starts compute on through an `adapter.ts`, or both. `ls */adapter.ts` lists every provider RelayRunner can start compute on. [`github/`](github) keeps only GitHub's prices (`prices.json`): GitHub's own runners, RelayRunner's Cloudflare Container and Modal otherwise stay in code in [`packages/providers`](../../packages/providers) for now.
 
 ## A provider's folder
 
@@ -16,7 +16,7 @@ A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in 
 | `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                                                                                                                                                          | Code     |
 | `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.                                                                                                                                               | Code     |
 
-`runners.json` and `labels.ts` are for runner clouds, and a folder without `routing` has neither.
+`runners.json` and `labels.ts` are for runner clouds, and a folder without `routing` has neither. Every price RelayRunner charges by is in some folder's `prices.json`: there is no other list of prices in code.
 
 ## Adapters
 

@@ -4,7 +4,7 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import type { ProviderId } from "./index.ts";
-import { CATALOG, found, isCatalogId, priceFileOf } from "@relayrunner/provider-catalog";
+import { found, ourCopy, priceFileOf } from "@relayrunner/provider-catalog";
 import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
   type BookPrice,
@@ -543,7 +543,7 @@ export type PriceFileSource = "provider" | "catalog";
  * (none, a version 1 file, or one that can't be read). Null when it has no prices.json.
  */
 export function catalogListedPrices(provider: string): ListedPrice[] | null {
-  const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
+  const prices = ourCopy(provider);
   if (!prices) return null;
   return listedPrices(JSON.stringify(priceFileOf(prices)));
 }
@@ -555,7 +555,7 @@ function copyKeys(provider: string): Map<string, string> {
   let keys = copyKeysCache.get(provider);
   if (keys) return keys;
   keys = new Map();
-  const prices = isCatalogId(provider) ? CATALOG[provider].prices : undefined;
+  const prices = ourCopy(provider);
   for (const entry of prices?.prices ?? []) {
     const file = priceFileOf({ ...prices!, prices: [entry] });
     const [price] = listedPrices(JSON.stringify(file)) ?? [];
