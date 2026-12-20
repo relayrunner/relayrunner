@@ -24,6 +24,8 @@ A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in 
 
 To try an adapter against the provider's real API before the Router sends it jobs, run one lease through it with [`try-adapter.ts`](try-adapter.ts): `PROVIDER_KEY=... pnpm --filter @relayrunner/provider-catalog try <id> --repo <owner/name>`. It mints a one-job runner on a repository you admin, starts it, follows its status, reads its usage and cancels it.
 
+Boat starts sandboxes in a `relayrunner-ci` environment on the Boat account, which passes only the sandbox's own key so a sandbox can stop itself when its runner exits. Create it once per Boat account with a temporary key that has the environment actions: `BOAT_KEY=... pnpm --filter @relayrunner/provider-catalog boat-environment`. Without it, Boat sandboxes still run but keep billing until the job's completed webhook arrives.
+
 Code in this folder imports only other `providers/*` packages and npm packages, never `apps/` or `packages/` (a lint rule checks). The API runs adapters and `labels.ts`, so they're reviewed like API code.
 
 Each manifest names its JSON Schema in `$schema`, so your editor checks it as you type. The schemas are written from [`schema/schema.ts`](schema/schema.ts).
