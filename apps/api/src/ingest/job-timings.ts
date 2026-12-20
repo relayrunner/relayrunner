@@ -34,6 +34,7 @@ import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
+import { allocateIncluded, takesAllowance } from "./allowances.ts";
 import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
 import { costDayRollup } from "./cost-days.ts";
 import { applyMark, markDirtyTimes, markJobsDirty } from "./job-rollup-dirty.ts";
@@ -60,6 +61,7 @@ const {
   jobCountDay,
   jobCountHour,
   providerSpendMonth,
+  allowanceMonth,
   pullRequestPaths,
   runnerWaitDay,
   signalDay,
@@ -184,10 +186,12 @@ export async function recordJobTiming(
         })
       : null;
   // A final cost (a receipt or a provider's report) can land before a late `completed`: keep it.
-  const final = sql`${table.costBasis} in (${sql.join(
+  // So does a cost already split into included and paid (./allowances.ts), when a failed write
+  // reopened the row for the queue's retry.
+  const final = sql`(${table.costBasis} in (${sql.join(
     FINAL_BASES.map((basis) => sql`${basis}`),
     sql`, `,
-  )})`;
+  )}) or ${table.includedMicros} is not null)`;
   const keepFinal = (column: string, current: unknown) =>
     sql`case when ${final} then ${current} else ${sql.raw(`excluded.${column}`)} end`;
   const started = {
@@ -234,6 +238,11 @@ export async function recordJobTiming(
   }
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
+      // First, since it's guarded to run once: a retry after the spend failed skips it.
+      if (cost && takesAllowance(cost, job.labels, values.runnerGroupName ?? null)) {
+        const { provider } = cost;
+        await allocateIncluded(db, { jobId: job.id, installationId, provider, completedAt });
+      }
       await addProviderSpend(db, book, {
         installationId,
         runner: hostedRunner(job.labels, job.runnerGroupName ?? null),
@@ -360,6 +369,7 @@ export async function purgeOldJobTimings(
     ),
     // Spend limits only read the current month; older months go once they start before the range.
     purgeBefore(db, providerSpendMonth, providerSpendMonth.month, retained),
+    purgeBefore(db, allowanceMonth, allowanceMonth.month, retained),
   ]);
   return finished + unfinished;
 }

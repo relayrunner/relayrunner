@@ -1088,6 +1088,28 @@ export const providerSpendTotal = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
 );
 
+// Included minutes per GitHub account, UTC month and provider (src/ingest/allowances.ts): what the
+// account's finished Subscription and GitHub jobs there were worth at list price, and what the
+// provider's allowance is worth (null when unknown). Each job takes its share of what's left as
+// job_timing.included_micros. Purged with provider_spend_month.
+export const allowanceMonth = sqliteTable(
+  "allowance_month",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The UTC midnight starting the month.
+    month: integer("month", { mode: "timestamp_ms" }).notNull(),
+    provider: text("provider").notNull(),
+    grossMicros: integer("gross_micros").notNull().default(0),
+    allowanceMicros: integer("allowance_micros"),
+  },
+  (table) => [
+    primaryKey({ columns: [table.installationId, table.month, table.provider] }),
+    index("allowance_month_month_idx").on(table.month),
+  ],
+);
+
 // One attempt of a GitHub Actions workflow run in a connected repo, from workflow_run webhooks
 // (src/reports/runs.ts), for the Runs page: what started it and how it ended. Its jobs' times come from
 // job_timing. Purged with job_timing, and goes away with its installation.
