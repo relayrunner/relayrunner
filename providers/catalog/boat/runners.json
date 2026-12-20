@@ -1,0 +1,32 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.boat.dev/machines",
+  "note": "boat-xlarge (16 vCPU) needs Boat's $100 plan and is refused on the $20 one, so auto stops at 8.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "boat-small"
+        },
+        {
+          "label": "boat"
+        },
+        {
+          "label": "boat-large"
+        },
+        {
+          "label": "boat-xlarge"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "boat-small",
+      "4": "boat",
+      "8": "boat-large"
+    }
+  },
+  "quote": "boat-small"
+}

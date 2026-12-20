@@ -6,6 +6,7 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { JobContext } from "./routing.ts";
 import * as testing from "../testing.ts";
+import { forgetStoredPriceFiles } from "../providers/prices/listed-prices.ts";
 
 // Who can push to which repo on GitHub, by repo full name and GitHub user id.
 const pushers = new Map<string, Set<number>>();
@@ -425,5 +426,58 @@ describe("shaped relays", () => {
       context: { ...context(), shape: { cpus: 4 } },
     });
     expect(picked.inputs.github).toEqual(["ubuntu-24.04"]);
+  });
+});
+
+describe("providers with a price file", () => {
+  test("get a label their stored file lists, not one from the size table", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "Listed", "listed");
+    const db = createDb(env.DB);
+    const listed = (id: string, cpus: number, usd: string, more: Record<string, unknown>) =>
+      env.DB.prepare(
+        `insert into provider_listed_price (id, provider, price_key, item, basis, unit, price_usd,
+           minimum_seconds, increment_seconds, tier, effective_from, entry, first_read_at, last_read_at)
+         values (?, 'blacksmith', ?, 'machine', 'fixed', 'machine_minute', ?, 0, 1, ?, null, ?, 1, 1)`,
+      ).bind(
+        id,
+        id,
+        usd,
+        (more.tier as string | undefined) ?? null,
+        JSON.stringify({
+          item: "machine",
+          basis: "fixed",
+          unit: "machine_minute",
+          price_usd: usd,
+          shape: { os: "linux", arch: "x64", cpus, memory_gib: cpus * 4 },
+          ...more,
+        }),
+      );
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert or replace into price_check (provider, checked_at, error, prices_read_at) values ('blacksmith', 1, null, 1)",
+      ),
+      listed("lpr_4", 4, "0.016", { labels: ["blacksmith-4vcpu-ubuntu-2204"] }),
+      listed("lpr_8", 8, "0.032", { labels: ["blacksmith-8vcpu-ubuntu-2204"] }),
+      // Cheaper, but a tier: never picked for a shape.
+      listed("lpr_8f", 8, "0.01", { labels: ["blacksmith-8vcpu-spot"], tier: "spot" }),
+    ]);
+    forgetStoredPriceFiles();
+    const pick = (cpus: number) =>
+      autoPick(db, {
+        workspaceId: workspace.id,
+        repositoryId: 1,
+        relayJob: "relay",
+        private: true,
+        context: { ...context(), shape: { cpus } },
+      });
+    expect((await pick(3)).inputs.blacksmith).toEqual(["blacksmith-4vcpu-ubuntu-2204"]);
+    expect((await pick(8)).inputs.blacksmith).toEqual(["blacksmith-8vcpu-ubuntu-2204"]);
+    // More than the file lists: no Blacksmith label, as for a size the table doesn't have.
+    expect((await pick(64)).inputs.blacksmith).toEqual(["auto"]);
+    // Providers without a file keep the size table.
+    expect((await pick(4)).inputs.depot).toEqual(["depot-ubuntu-24.04-4"]);
+    await env.DB.prepare("delete from price_check where provider = 'blacksmith'").run();
+    forgetStoredPriceFiles();
   });
 });

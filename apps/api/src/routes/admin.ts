@@ -16,8 +16,10 @@ import {
   workspaceRateLimit,
 } from "../operator/admin-workspace.ts";
 import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
+import { adminBalance } from "../operator/grant-credit.ts";
+import { runOpsAction } from "../operator/ops-actions.ts";
 import type { AppEnv } from "../app.ts";
-import { createDb, schema } from "../db/index.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
@@ -32,9 +34,18 @@ import { setUserRole } from "../operator/user-role.ts";
 import { AppError } from "@relayrunner/errors";
 import { log } from "../log.ts";
 import { planUsage } from "../usage-meter.ts";
+import { overviewResponse } from "./overview.ts";
+import { signalsResponse } from "./signals.ts";
 
 const RoleBody = z.object({ role: z.enum(USER_ROLES).nullable() });
 const DeleteBody = z.object({ uninstallGitHubApp: z.boolean().default(false) });
+// A grant from the workspace page: previewed first, then applied with the preview's token, through
+// the same grant_credit action as the ops MCP server, so both land in the ops audit log.
+const GrantBody = z.object({
+  amountUsd: z.number(),
+  reason: z.string(),
+  confirm: z.string().optional(),
+});
 const RoutedQuery = WorkspaceJobsQuery.pick({ range: true });
 const JobsQuery = z.object({
   days: z.coerce
@@ -45,6 +56,16 @@ const JobsQuery = z.object({
   // "1" counts our own workspaces too.
   internal: z.enum(["0", "1"]).default("0"),
 });
+
+async function workspaceRow(db: Db, id: string) {
+  const [workspace] = await db
+    .select()
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, id))
+    .limit(1);
+  if (!workspace) throw new AppError("NOT_FOUND");
+  return workspace;
+}
 
 async function deleteOptions(request: Request) {
   // A body is optional; without one nothing is uninstalled.
@@ -148,6 +169,14 @@ export const adminRoutes = new Hono<AppEnv>()
     if (!query.success) throw new AppError("INVALID_REQUEST");
     return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
   })
+  // Its Overview report and signals, the same ones its members get, so an operator helping with a
+  // support question can open the workspace's Overview from the picker on that page.
+  .get("/workspaces/:id/overview", async (c) =>
+    overviewResponse(c, await workspaceRow(c.var.db, c.req.param("id"))),
+  )
+  .get("/workspaces/:id/signals", async (c) =>
+    signalsResponse(c, await workspaceRow(c.var.db, c.req.param("id"))),
+  )
   // Its plan, limits and this month's usage, as the workspace's own Settings › Plan shows them.
   .get("/workspaces/:id/plan", async (c) => {
     const db = createDb(c.env.DB);
@@ -158,6 +187,18 @@ export const adminRoutes = new Hono<AppEnv>()
       .limit(1);
     if (!workspace) throw new AppError("NOT_FOUND");
     return c.json(await planUsage(c.env, db, workspace));
+  })
+  // Its balance and latest credits, and an operator's grant of balance credit.
+  .get("/workspaces/:id/balance", async (c) =>
+    c.json(await adminBalance(createDb(c.env.DB), c.req.param("id"))),
+  )
+  .post("/workspaces/:id/credits", async (c) => {
+    const body = GrantBody.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new AppError("INVALID_REQUEST");
+    const { confirm, ...grant } = body.data;
+    const ctx = { env: c.env, db: createDb(c.env.DB), operatorId: c.var.user!.id };
+    const args = { workspaceId: c.req.param("id"), ...grant };
+    return c.json(await runOpsAction(ctx, "grant_credit", args, confirm));
   })
   .get("/workspaces/:id/rate-limit", async (c) => {
     const id = c.req.param("id");

@@ -55,7 +55,7 @@ export const UNIT_SECONDS: Record<string, number> = {
   gib_second: 1,
 };
 
-// What RelayRunner routes in v1, and the caps on a routed row's terms.
+// What RelayRunner routes in v1, and the caps on a routed price's terms.
 export const ROUTED_ITEMS: Record<string, string[]> = {
   machine: ["machine_minute", "machine_second"],
   cpu: ["vcpu_minute", "vcpu_second"],

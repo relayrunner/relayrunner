@@ -1,0 +1,26 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "depot",
+  "name": "Depot",
+  "summary": "Hosted runners for GitHub Actions.",
+  "labels": "depot-*",
+  "example": "depot-ubuntu-24.04",
+  "setup": "Sign up for Depot and install its GitHub App on your organization.",
+  "dashboardUrl": "https://depot.dev/orgs",
+  "docsUrl": "https://depot.dev/docs/github-actions/overview",
+  "featured": true,
+  "cache": {
+    "text": "Next to its runners",
+    "url": "https://depot.dev/docs/cache/integrations/github-actions"
+  },
+  "routing": {
+    "labelPrefixes": ["depot-"],
+    "appSlug": "depot"
+  },
+  "billing": {
+    "token": "Organization token",
+    "tokenUrl": "https://depot.dev/orgs/_/settings",
+    "tokenHelp": "Create an organization token in your Depot organization settings.",
+    "reads": "Billable and queue time for each job."
+  }
+}

@@ -1,14 +1,14 @@
 import { describe, expect, test } from "vitest";
-import { cheapestRow, leaseCostMicros, microsPerMinute, sellMicros } from "./lease-price.ts";
-import type { LeaseRow } from "./price-file.ts";
+import { cheapestFit, leaseCostMicros, microsPerMinute, sellMicros } from "./lease-price.ts";
+import type { MachinePrice } from "./price-file.ts";
 
-const row = (
-  rate: string,
+const price = (
+  key: string,
   cpus: number,
   priceUsd: string,
-  unit: LeaseRow["unit"] = "machine_minute",
-): LeaseRow => ({
-  rate,
+  unit: MachinePrice["unit"] = "machine_minute",
+): MachinePrice => ({
+  key,
   item: "machine",
   basis: "fixed",
   priceUsd,
@@ -18,33 +18,33 @@ const row = (
   minimumSeconds: 60,
   incrementSeconds: 1,
   from: null,
-  entry: { rate },
+  entry: { key },
 });
 const linux = { os: "linux", arch: "x64" };
 
-describe("cheapestRow", () => {
-  const rows = [
-    row("big", 8, "0.009"),
-    row("small", 2, "0.0036"),
-    row("mid", 4, "0.00011", "machine_second"),
+describe("cheapestFit", () => {
+  const prices = [
+    price("big", 8, "0.009"),
+    price("small", 2, "0.0036"),
+    price("mid", 4, "0.00011", "machine_second"),
   ];
 
-  test("is the cheapest row whose machine meets every minimum, across units", () => {
-    expect(cheapestRow(rows, { ...linux, cpus: 2 })?.rate).toBe("small");
+  test("is the cheapest price whose machine meets every minimum, across units", () => {
+    expect(cheapestFit(prices, { ...linux, cpus: 2 })?.key).toBe("small");
     // 4 vCPU: mid is $0.0066 a minute, big $0.009.
-    expect(cheapestRow(rows, { ...linux, cpus: 3 })).toBe(rows[2]);
-    expect(cheapestRow(rows, { ...linux, cpus: 16 })).toBeNull();
-    expect(cheapestRow(rows, { os: "windows", arch: "x64" })).toBeNull();
+    expect(cheapestFit(prices, { ...linux, cpus: 3 })).toBe(prices[2]);
+    expect(cheapestFit(prices, { ...linux, cpus: 16 })).toBeNull();
+    expect(cheapestFit(prices, { os: "windows", arch: "x64" })).toBeNull();
   });
 
-  test("skips a tiered row, however cheap", () => {
-    const flex = { ...row("flex", 4, "0.0001"), tier: "flex" };
-    expect(cheapestRow([flex, row("std", 4, "0.007")], { ...linux, cpus: 4 })?.rate).toBe("std");
-    expect(cheapestRow([flex], { ...linux, cpus: 4 })).toBeNull();
+  test("skips a tiered price, however cheap", () => {
+    const flex = { ...price("flex", 4, "0.0001"), tier: "flex" };
+    expect(cheapestFit([flex, price("std", 4, "0.007")], { ...linux, cpus: 4 })?.key).toBe("std");
+    expect(cheapestFit([flex], { ...linux, cpus: 4 })).toBeNull();
   });
 
-  test("breaks a tie by rate id", () => {
-    expect(cheapestRow([row("b", 2, "0.2"), row("a", 2, "0.2")], linux)?.rate).toBe("a");
+  test("breaks a tie by key", () => {
+    expect(cheapestFit([price("b", 2, "0.2"), price("a", 2, "0.2")], linux)?.key).toBe("a");
   });
 });
 

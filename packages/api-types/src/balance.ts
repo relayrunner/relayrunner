@@ -1,3 +1,5 @@
+import type { UsageMethod } from "@relayrunner/providers/catalog";
+
 /** GET /api/balance: the workspace's balance and the top-up range. */
 export interface Balance {
   /** Millionths of a US dollar: top-ups minus partner runner charges. */
@@ -14,6 +16,28 @@ export interface Balance {
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;
+  autoTopUp: AutoTopUp;
+}
+
+/** Refilling the balance from a saved card when it runs low. */
+export interface AutoTopUp {
+  enabled: boolean;
+  /** A refill runs when the spendable balance falls below this, in whole US dollars. */
+  thresholdUsd: number;
+  /** How much each refill adds, in whole US dollars. */
+  amountUsd: number;
+  /** The highest threshold, in whole US dollars. */
+  maxThresholdUsd: number;
+  /** The card refills charge, or null when none is saved. */
+  card: { brand: string; last4: string; expMonth: number; expYear: number } | null;
+  /**
+   * Why the last refill didn't go through, which turned auto top-up off. `action_required`: the
+   * bank asked the cardholder to confirm the payment.
+   */
+  failure: { kind: "declined" | "action_required"; message: string; at: string } | null;
+  /** Refills charged this UTC month, and the most a month allows, in whole US dollars. */
+  monthUsd: number;
+  monthMaxUsd: number;
 }
 
 /** The run a charge's runner was asked for, so the dashboard can open it. */
@@ -40,10 +64,14 @@ interface LedgerEntryBase {
   balanceAfterMicros: number;
 }
 
-/** Money someone added through Checkout. */
+/** Money added to the balance: a member's payment, or credit from RelayRunner. */
 export interface LedgerTopUp extends LedgerEntryBase {
   kind: "top-up";
-  /** Who made it, or null when their account is gone. */
+  /** Charged to the saved card by auto top-up, with nobody present. */
+  auto: boolean;
+  /** Credit RelayRunner gave, such as an operator's grant, rather than a payment. */
+  granted: boolean;
+  /** Who paid, or null when their account is gone, it was an auto top-up, or it was granted. */
   createdBy: { name: string; image: string | null } | null;
 }
 
@@ -51,9 +79,12 @@ export interface LedgerTopUp extends LedgerEntryBase {
 export interface LedgerCharge extends LedgerEntryBase {
   kind: "charge";
   provider: string;
-  /** The provider's rate id, such as mock-2vcpu-linux. */
-  rate: string;
-  /** Millionths of a US dollar a minute, at the rate's price on the day the runner started. */
+  /**
+   * The machine, as the listed price it was charged at names it, such as linux-x64-2cpu-8gib. Null
+   * for a charge with no listed price linked.
+   */
+  machine: string | null;
+  /** Millionths of a US dollar a minute, at the listed price the runner was charged at. */
   microsPerMinute: number;
   /** How long the provider billed the runner for. */
   billedSeconds: number;
@@ -86,4 +117,25 @@ export interface BalanceLedger {
   entries: LedgerEntry[];
   /** Pass as `before` for the next page; null on the last one. */
   next: string | null;
+}
+
+/** One provider's spend through one usage method in the month. */
+export interface SpendRow {
+  provider: string;
+  method: UsageMethod;
+  jobs: number;
+  /** Millionths of a US dollar the workspace paid, after included minutes. */
+  costMicros: number;
+}
+
+/** GET /api/balance/spend: what the workspace's provider jobs cost in a UTC month. */
+export interface SpendMonth {
+  /** YYYY-MM. */
+  month: string;
+  /** The months it can ask for, newest first. */
+  months: string[];
+  /** Millionths of a US dollar, by usage method. */
+  totals: Record<UsageMethod, number>;
+  /** Highest spend first. */
+  rows: SpendRow[];
 }

@@ -25,7 +25,7 @@ export const Route = createFileRoute("/_authed/_workspace/provider/$provider")({
       (operator &&
         isKnownProvider(params.provider) &&
         !["github", "other"].includes(params.provider));
-    if (!allowed) throw redirect({ to: "/runners" });
+    if (!allowed) throw redirect({ to: "/overview" });
     return {
       consoleApi: consoleApi(params.provider, own),
       // An operator working on a provider their workspace doesn't speak for.

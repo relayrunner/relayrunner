@@ -9,6 +9,7 @@ import {
   subscriptionPlan,
 } from "@relayrunner/billing";
 import { and, eq, ne, or, sql } from "drizzle-orm";
+import { onAutoTopUpIntent, onSaveCardSession } from "./auto-top-up.ts";
 import { onTopUpSession } from "./balance.ts";
 import { schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
@@ -117,11 +118,15 @@ export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> 
   const onCheckout = async (event: StripeEvent) => {
     const session = event.data.object as Stripe.Checkout.Session;
     if (session.mode === "payment") await onTopUpSession(await stripeClient(env), db, session);
+    else if (session.mode === "setup")
+      await onSaveCardSession(await stripeClient(env), db, session);
     else await sync(idOf(session.subscription));
   };
   return {
     "checkout.session.completed": onCheckout,
     "checkout.session.async_payment_succeeded": onCheckout,
+    "payment_intent.succeeded": async (event) =>
+      onAutoTopUpIntent(await stripeClient(env), db, event.data.object as Stripe.PaymentIntent),
     "customer.subscription.created": onSubscription,
     "customer.subscription.updated": onSubscription,
     "customer.subscription.deleted": onSubscription,

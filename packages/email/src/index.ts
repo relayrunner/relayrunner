@@ -7,6 +7,7 @@ export {
   type EmailCardInput,
   type RenderedEmail,
 } from "./card.ts";
+export { renderAutoTopUpFailedEmail } from "./auto-top-up-failed.ts";
 export { renderFeedbackEmail } from "./feedback.ts";
 export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";
@@ -23,7 +24,12 @@ export {
 } from "./workspace-problem.ts";
 export { renderMachineConnectedEmail } from "./machine-connected.ts";
 export { renderMachineTakenOverEmail, type ConnectionPlace } from "./machine-taken-over.ts";
-export { renderPriceCheckEmail, type PriceFailure, type PriceRecovery } from "./price-check.ts";
+export {
+  renderPriceCheckEmail,
+  type PriceFailure,
+  type PriceRecovery,
+  type UnpricedLabelsNews,
+} from "./price-check.ts";
 export { renderWelcomeEmail } from "./welcome.ts";
 export {
   renderWeeklyDigestEmail,

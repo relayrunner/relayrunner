@@ -241,8 +241,9 @@ describe("checkPrices", () => {
     forgetPriceBook();
     await env.DB.prepare("delete from price_finding").run();
     await env.DB.prepare("delete from price_check").run();
-    await env.DB.prepare("delete from provider_price").run();
     await env.DB.prepare("delete from provider").run();
+    await env.DB.prepare("delete from lease_price").run();
+    await env.DB.prepare("delete from provider_listed_price").run();
     forgetCatalog();
   });
 
@@ -270,7 +271,7 @@ describe("checkPrices", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test("holds a changed price for approval and emails once", async () => {
+  test("raises a price that differs from ours once, and keeps pricing jobs at ours", async () => {
     const changed = {
       ...PAGES,
       depot: PAGES.depot!.replace("| $0.006 | 1x |", "| $0.007 | 1x |"),
@@ -284,9 +285,9 @@ describe("checkPrices", () => {
       0.003,
     );
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price changed");
+    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price to look at");
 
-    // The next day the same price is already waiting.
+    // The next day the same price is already raised.
     await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(changed));
     expect(await pendingRows()).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -368,7 +369,7 @@ describe("checkPrices", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
-    test("applies a change from today on, and holds a big jump or a backdated one", async () => {
+    test("raises what a version 1 file changes, and leaves jobs at our prices", async () => {
       await setPriceUrl("groundbox");
       const results = await checkPrices(
         env,
@@ -376,47 +377,23 @@ describe("checkPrices", () => {
         fetcher(PAGES, {
           [url]: priceFile([
             { rate: "groundbox-4vcpu", usd: "0.0075", from: "2026-12-01" },
-            // Ten times today's price: a typo until someone looks.
             { rate: "groundbox-8vcpu", usd: "0.055" },
-            // Already priced jobs don't change on their own.
             { rate: "groundbox-2vcpu", usd: "0.004", from: "2026-11-01" },
-            // Matches: nothing to do.
+            // Matches: nothing to raise.
             { rate: "macos", usd: "0.05" },
           ]),
         }),
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
-      expect(groundbox.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(groundbox.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "groundbox-4vcpu", usd: 0.0075 },
-      ]);
-      expect(await pendingRows()).toEqual([
-        { provider: "groundbox", rate: "groundbox-2vcpu", usd: 0.004, from: "2026-11-01" },
-        { provider: "groundbox", rate: "groundbox-8vcpu", usd: 0.055, from: "2026-11-20" },
+        { rate: "groundbox-8vcpu", usd: 0.055 },
+        { rate: "groundbox-2vcpu", usd: 0.004 },
       ]);
       const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.0075);
-      expect(book.usd("groundbox", "groundbox-4vcpu", now.getTime())).toBe(0.006);
-      expect(await env.DB.prepare("select created_by, source from provider_price").first()).toEqual(
-        { created_by: "price file", source: url },
-      );
+      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.007);
       expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices changed");
-
-      // The provider changes the coming price again before it starts: its newest one wins.
-      await checkPrices(
-        env,
-        new Date("2026-11-21T06:00:00Z"),
-        fetcher(PAGES, {
-          [url]: priceFile([{ rate: "groundbox-4vcpu", usd: "0.008", from: "2026-12-01" }]),
-        }),
-      );
-      expect(
-        (await readPriceBook(createDb(env.DB))).usd(
-          "groundbox",
-          "groundbox-4vcpu",
-          Date.parse("2026-12-01"),
-        ),
-      ).toBe(0.008);
+      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices to look at");
     });
 
     test("drops the current price once the file's dated one starts", async () => {
@@ -433,11 +410,9 @@ describe("checkPrices", () => {
           fetcher(PAGES, { [url]: both }),
           "groundbox",
         );
-        expect(groundbox, day).toMatchObject({ error: null, found: [], applied: [] });
+        expect(groundbox, day).toMatchObject({ error: null, found: [] });
       }
       expect(await pendingRows()).toEqual([]);
-      const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-2vcpu", Date.parse("2026-12-02"))).toBe(0.0035);
     });
 
     test("reads the file in place of the provider's page", async () => {
@@ -456,9 +431,113 @@ describe("checkPrices", () => {
       const depot = results.filter((r) => r.provider === "depot");
       expect(depot).toHaveLength(1);
       expect(depot[0]!.error).toBeNull();
-      expect(depot[0]!.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(depot[0]!.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "linux", usd: 0.0032 },
       ]);
+    });
+
+    describe("version 2 listed prices", () => {
+      const price = (cpus: number, usd: string, tier?: string) => ({
+        item: "machine",
+        basis: "fixed",
+        unit: "machine_minute",
+        price_usd: usd,
+        shape: { os: "linux", arch: "x64", cpus, memory_gib: cpus * 4 },
+        ...(tier ? { tier } : {}),
+      });
+      const v2 = (...prices: unknown[]) =>
+        JSON.stringify({ version: 2, api: { spec_version: "1.0" }, prices });
+      const inForce = async (provider: string) =>
+        (
+          await env.DB.prepare(
+            `select p.price_key, p.tier, p.price_usd from provider_listed_price p
+             join price_check c on c.provider = p.provider and c.prices_read_at = p.last_read_at
+             where p.provider = ? order by p.price_key`,
+          )
+            .bind(provider)
+            .all()
+        ).results;
+      const history = async () =>
+        (
+          await env.DB.prepare(
+            "select price_usd, first_read_at, last_read_at from provider_listed_price order by first_read_at, price_usd",
+          ).all()
+        ).results;
+      const day = (d: string) => new Date(`${d}T06:00:00Z`);
+
+      test("stores each read's prices, keeps the ones that left the file, and keeps what a failed read had", async () => {
+        await setPriceUrl("mock", "hidden");
+        const check = (body: string | null, at: Date) =>
+          checkPrices(
+            env,
+            at,
+            body === null
+              ? async () => new Response("gone", { status: 503 })
+              : fetcher(PAGES, { [url]: body }),
+            "mock",
+          );
+
+        const [first] = await check(
+          v2(price(2, "0.0036"), price(4, "0.0066"), price(4, "0.0033", "flex")),
+          day("2026-12-18"),
+        );
+        expect(first!.error).toBeNull();
+        expect(await inForce("mock")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+          { price_key: "linux-x64-4cpu-16gib", tier: null, price_usd: "0.0066" },
+          { price_key: "linux-x64-4cpu-16gib-flex", tier: "flex", price_usd: "0.0033" },
+        ]);
+
+        // The 4 vCPU price changes and flex leaves: a new listed price, and the old ones stay as
+        // history.
+        await check(v2(price(2, "0.0036"), price(4, "0.007")), day("2026-12-19"));
+        expect(await inForce("mock")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+          { price_key: "linux-x64-4cpu-16gib", tier: null, price_usd: "0.007" },
+        ]);
+        const d18 = day("2026-12-18").getTime();
+        const d19 = day("2026-12-19").getTime();
+        expect(await history()).toEqual([
+          { price_usd: "0.0033", first_read_at: d18, last_read_at: d18 },
+          { price_usd: "0.0036", first_read_at: d18, last_read_at: d19 },
+          { price_usd: "0.0066", first_read_at: d18, last_read_at: d18 },
+          { price_usd: "0.007", first_read_at: d19, last_read_at: d19 },
+        ]);
+
+        // A file that can't be read keeps the prices last read in force.
+        const [failed] = await check(null, day("2026-12-20"));
+        expect(failed!.error).toBe("answered 503");
+        expect(await inForce("mock")).toHaveLength(2);
+
+        // A broken file stores nothing and keeps them too.
+        await check(v2(price(2, "0.0036"), price(2, "0.004")), day("2026-12-21"));
+        expect(await inForce("mock")).toHaveLength(2);
+
+        // A file that went back to version 1 has no prices in force.
+        await check(
+          file([{ rate: "x", per: "runner", usd_per_minute: "0.01" }]),
+          day("2026-12-22"),
+        );
+        expect(await inForce("mock")).toEqual([]);
+      });
+
+      test("stores a label provider's prices even when none maps onto a rate in code", async () => {
+        await setPriceUrl("groundbox");
+        const body = JSON.stringify({
+          version: 2,
+          prices: [{ ...price(2, "0.0036"), labels: ["groundbox-nope"] }],
+        });
+        const [groundbox] = await checkPrices(
+          env,
+          now,
+          fetcher(PAGES, { [url]: body }),
+          "groundbox",
+        );
+        expect(groundbox!.error).toBeNull();
+        expect(await inForce("groundbox")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+        ]);
+      });
     });
 
     test("ignores a broken file and says why", async () => {
@@ -470,7 +549,7 @@ describe("checkPrices", () => {
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
       expect(groundbox.error).toBe('prices[0]: per must be "vcpu" or "runner"');
-      expect(groundbox.applied).toEqual([]);
+      expect(groundbox.found).toEqual([]);
     });
   });
 });

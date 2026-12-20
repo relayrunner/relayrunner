@@ -174,10 +174,10 @@ export const ERRORS = {
     status: 502,
     message: "The provider's API didn't answer. Try again shortly.",
   },
-  PRICE_INVALID: { status: 400, message: "Check the price and date." },
-  PRICE_EXISTS: {
-    status: 409,
-    message: "That rate already has a price from that day. Remove it first to correct it.",
+  PRICE_NOT_HELD: {
+    status: 400,
+    message:
+      "Only a held price file read can be approved. To change this price, change our copy of the provider's prices in a pull request.",
   },
   TOKEN_STORAGE_UNAVAILABLE: {
     status: 503,
@@ -254,6 +254,19 @@ export const ERRORS = {
   BALANCE_PAYMENT_UNCONFIRMED: {
     status: 409,
     message: "Stripe hasn't confirmed this payment yet. Your balance updates once it does.",
+  },
+  AUTO_TOP_UP_SETTINGS: {
+    status: 400,
+    message:
+      "Set a threshold from $0 to $1,000 and a top-up amount from $1 to $500, in whole dollars.",
+  },
+  AUTO_TOP_UP_NO_CARD: {
+    status: 409,
+    message: "Save a card before you turn on auto top-up.",
+  },
+  AUTO_TOP_UP_CARD_UNCONFIRMED: {
+    status: 409,
+    message: "Stripe hasn't confirmed this card yet. Try again in a moment.",
   },
   STRIPE_SIGNATURE_INVALID: {
     status: 400,

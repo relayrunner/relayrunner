@@ -21,7 +21,6 @@ export const CLEAR_ON_COPY: Partial<Record<string, string[]>> = {
 export const TABLE_KINDS: Record<string, TableKind> = {
   // Operator settings, copied from production.
   provider: "operator",
-  provider_price: "operator",
   price_finding: "operator",
   ai_setting: "operator",
 
@@ -31,7 +30,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   // Sealed with each environment's own key.
   provider_api: "own",
   runner_request: "own",
-  price_row: "own",
+  provider_listed_price: "own",
   lease_price: "own",
   health_issue: "own",
   job_count_hour: "own",
@@ -64,6 +63,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_usage_limit: "own",
   workspace_billing: "own",
   balance_credit: "own",
+  auto_top_up: "own",
   receipt: "own",
   purchase: "own",
   balance_hold: "own",
@@ -109,6 +109,10 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   auto_job: "own",
   route_decision: "own",
   routed_job_day: "own",
+  job_rollup_hour: "own",
+  job_rollup_day: "own",
+  job_rollup_state: "own",
+  job_detail_day: "own",
   runner_wait_day: "own",
   activity_event: "own",
   evaluation: "own",

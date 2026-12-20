@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
+import { CATALOG, CATALOG_IDS } from "@relayrunner/provider-catalog";
 import { HOSTED_PROVIDER_IDS, LABEL_PREFIXES, RELAY_REF } from "./index.ts";
+import relay from "./relay.json" with { type: "json" };
 
 const repo = join(import.meta.dirname, "..", "..", "..");
 
@@ -24,4 +26,9 @@ test("the skills, agent guide and CI show the relay version init writes", () => 
 
 test("every hosted provider has label prefixes", () => {
   expect(Object.keys(LABEL_PREFIXES).sort()).toEqual([...HOSTED_PROVIDER_IDS].sort());
+});
+
+test("relay.json repeats the catalog providers' label prefixes for the CLI", () => {
+  for (const id of CATALOG_IDS)
+    expect(relay.labelPrefixes[id], id).toEqual(CATALOG[id].provider.routing.labelPrefixes);
 });

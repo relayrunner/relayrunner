@@ -12,6 +12,7 @@ import type {
 } from "@relayrunner/api-types";
 import { and, desc, eq, lt, lte, or, sql, type SQL } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
+import { isGranted } from "./operator/grant-credit.ts";
 import { schema, type Db } from "./db/index.ts";
 
 /** Entries on one page of the Balance page. */
@@ -122,6 +123,7 @@ async function topUpRows(
       id: credit.id,
       amountMicros: credit.amountMicros,
       createdAt: credit.createdAt,
+      source: credit.source,
       name: schema.user.name,
       image: schema.user.image,
     })
@@ -140,7 +142,11 @@ async function topUpRows(
     id: row.id,
     createdAt: row.createdAt.toISOString(),
     amountMicros: row.amountMicros,
-    createdBy: row.name === null ? null : { name: row.name, image: row.image },
+    auto: row.source === "auto_top_up",
+    granted: isGranted(row.source),
+    // A grant's operator stays out of the workspace's own ledger.
+    createdBy:
+      row.name === null || isGranted(row.source) ? null : { name: row.name, image: row.image },
   }));
 }
 
@@ -154,12 +160,13 @@ async function chargeRows(
   const receipt = schema.receipt;
   const request = schema.runnerRequest;
   const job = schema.workflowJob;
+  const listed = schema.providerListedPrice;
   const rows = await db
     .select({
       requestId: receipt.requestId,
       createdAt: receipt.createdAt,
       provider: receipt.provider,
-      rate: receipt.rate,
+      machine: listed.priceKey,
       microsPerMinute: receipt.microsPerMinute,
       billedSeconds: receipt.billedSeconds,
       amountMicros: receipt.amountMicros,
@@ -173,6 +180,7 @@ async function chargeRows(
     .from(receipt)
     .leftJoin(request, eq(request.requestId, receipt.requestId))
     .leftJoin(job, eq(job.id, receipt.jobId))
+    .leftJoin(listed, eq(listed.id, receipt.listedPriceId))
     .where(
       and(
         eq(receipt.workspaceId, workspaceId),
@@ -190,7 +198,7 @@ async function chargeRows(
     // A charge takes from the balance. `0 -` keeps a free charge at 0 rather than -0.
     amountMicros: 0 - row.amountMicros,
     provider: row.provider,
-    rate: row.rate,
+    machine: row.machine,
     microsPerMinute: row.microsPerMinute,
     billedSeconds: row.billedSeconds,
     run:

@@ -8,6 +8,8 @@ import { createDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
+import { enqueueJobRollups, JOB_ROLLUP_DIRTY_HOUR } from "./ingest/job-rollup.ts";
+import { applyMark, markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
 import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
@@ -44,6 +46,7 @@ import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetr
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
+import { runAutoTopUps } from "./auto-top-up.ts";
 
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
@@ -112,7 +115,7 @@ export default {
   // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
   // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
   // and queue each installation's
-  // signals (src/reports/signals.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
+  // signals (src/reports/signals.ts) and job rollup (src/ingest/job-rollup.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
   // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
   // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
   async scheduled(controller, env) {
@@ -154,7 +157,14 @@ export default {
               purgeOldProviderUsage: purgeOldProviderUsage(db, at),
               purgeExpiredAiAnswers: purgeExpiredAiAnswers(db, at.getTime()),
               sweepHolds: sweepHolds(db, at.getTime()),
+              // Backstop for refills a missed check left due (src/auto-top-up.ts).
+              runAutoTopUps: runAutoTopUps(env, db),
               enqueueSignalRollups: enqueueSignalRollups(env),
+              // Once a day, the last days are built again in case a writer changed them unmarked.
+              enqueueJobRollups: (at.getUTCHours() === JOB_ROLLUP_DIRTY_HOUR
+                ? applyMark(markRecentDaysDirty(db, at.getTime()))
+                : Promise.resolve()
+              ).then(() => enqueueJobRollups(env, at.getTime())),
               checkIntegrations: checkIntegrations(env, db, at),
               syncRunnerReleases: releasesToken(env, db).then((token) =>
                 syncRunnerReleases(db, token),

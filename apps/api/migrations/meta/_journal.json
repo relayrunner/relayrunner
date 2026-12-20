@@ -995,6 +995,104 @@
       "when": 1797573600000,
       "tag": "20261218180000_price_row_minute_units",
       "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "6",
+      "when": 1797631200000,
+      "tag": "20261218220000_provider_listed_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1797634800000,
+      "tag": "20261218230000_listed_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "6",
+      "when": 1797636600000,
+      "tag": "20261218233000_stored_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "6",
+      "when": 1797638400000,
+      "tag": "20261219000000_receipt_job_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "6",
+      "when": 1797724800000,
+      "tag": "20261220000000_job_rollup",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "6",
+      "when": 1797811200000,
+      "tag": "20261221000000_job_rollup_runner_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "6",
+      "when": 1797897600000,
+      "tag": "20261222000000_job_detail_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "6",
+      "when": 1797984000000,
+      "tag": "20261223000000_provider_api_optional_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "20261224000000_provider_connection_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "6",
+      "when": 1798156800000,
+      "tag": "20261225000000_auto_top_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1798243200000,
+      "tag": "20261226000000_auto_top_up_attempt",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "6",
+      "when": 1798329600000,
+      "tag": "20261227000000_provider_methods",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "6",
+      "when": 1798416000000,
+      "tag": "20261228000000_price_check_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1798502400000,
+      "tag": "20261229000000_drop_provider_price",
+      "breakpoints": true
     }
   ]
 }

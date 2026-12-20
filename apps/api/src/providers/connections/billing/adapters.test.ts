@@ -571,7 +571,7 @@ describe("Groundbox", () => {
         ? json({ data: [], next_cursor: null })
         : json(fixture("groundbox-account.json"));
     }) as typeof fetch;
-    expect(await groundbox.verify(ctx(fetcher))).toEqual({ accountName: "acme" });
+    expect(await groundbox.verify(ctx(fetcher))).toEqual({ accountName: "acme", plan: "free" });
     expect(urls.sort()).toEqual([
       "https://api.groundbox.dev/v1/account",
       "https://api.groundbox.dev/v1/billing/ledger?limit=1",
@@ -662,7 +662,7 @@ describe("calling fetch", () => {
 
   test("every adapter calls it unbound, as Workers needs", async () => {
     const context = ctx(strictFetch as unknown as typeof fetch);
-    expect(await groundbox.verify(context)).toEqual({ accountName: "acme" });
+    expect(await groundbox.verify(context)).toEqual({ accountName: "acme", plan: "free" });
     // Namespace's streaming calls make their own request; the fixture isn't a stream, so the call
     // fails, but not on how fetch was called.
     await expect(connectStream(context, "https://example.test", {})).rejects.not.toThrow(

@@ -2,12 +2,12 @@ import type {
   CatalogProvider,
   ProviderStatus,
   ProviderTrust,
+  UsageMethod,
 } from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
 import type { Setup } from "@/lib/admin-setup";
 import type { WorkspaceRange } from "@/lib/admin-workspace";
 import type {
-  AdminPriceRow,
   AdminRate,
   DeletedWorkspace,
   PendingPrice,
@@ -111,7 +111,8 @@ export function listPrices() {
 }
 
 export function approvePrice(id: string) {
-  return api<{ price: AdminPriceRow }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
+  // Puts the price file read the price held in force.
+  return api<{ price: null }>(`/admin/prices/${encodeURIComponent(id)}/approve`, {
     method: "POST",
   });
 }
@@ -122,25 +123,6 @@ export function dismissPrice(id: string) {
 
 export function runPriceCheck() {
   return api<{ ok: true }>("/admin/prices/check", { method: "POST" });
-}
-
-export type NewPrice = {
-  provider: string;
-  rate: string;
-  usd: number;
-  from: string;
-  source?: string;
-};
-
-export function addPrice(price: NewPrice) {
-  return api<{ price: AdminPriceRow }>("/admin/prices", {
-    method: "POST",
-    body: JSON.stringify(price),
-  });
-}
-
-export function removePrice(id: string) {
-  return api<{ ok: true }>(`/admin/prices/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /** What an operator saves for a provider (apps/api/src/providers/routes/admin-providers.ts). */
@@ -209,12 +191,15 @@ export function saveProvider(id: string, provider: ProviderFields) {
   });
 }
 
-/** Changes a provider's status or Featured from the table, keeping the rest. */
-/** What the Admin › Providers table changes in place. Trust null clears it. */
+/**
+ * What the Admin › Providers table changes in place, keeping the rest. Trust null clears it; a method
+ * set to null follows the code again.
+ */
 export type ProviderFlags = {
   status?: ProviderStatus;
   featured?: boolean;
   trust?: ProviderTrust | null;
+  method?: { method: UsageMethod; on: boolean | null };
 };
 
 export function setProviderFlags(id: string, flags: ProviderFlags) {

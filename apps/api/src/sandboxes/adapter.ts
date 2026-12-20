@@ -25,10 +25,10 @@ export interface SandboxSpec {
   workspaceId: string;
   jobId: number;
   repo: string;
-  // The job's workflow run, for providers that log it (src/sandboxes/provider-api.ts).
+  // The job's workflow run, for providers that log it (src/providers/compute/provider-api.ts).
   runId?: number;
   runAttempt?: number;
-  // The GitHub runner's name, for providers that show it (src/sandboxes/provider-api.ts).
+  // The GitHub runner's name, for providers that show it (src/providers/compute/provider-api.ts).
   runnerName?: string;
 }
 
@@ -40,10 +40,7 @@ export type SandboxFailure = {
   message: string;
 };
 
-// rate: the price-file rate RelayRunner priced the lease at (Provider API providers).
-export type SandboxStart =
-  | { ok: true; sandboxId: string; running?: number; rate?: string }
-  | SandboxFailure;
+export type SandboxStart = { ok: true; sandboxId: string; running?: number } | SandboxFailure;
 
 // Why a runner is stopped before it ended by itself, for providers that take a reason.
 export type StopReason = "not_online" | "job_cancelled" | "job_taken";

@@ -1,6 +1,7 @@
 // The hosted runners table that the site's /integrations page and the dashboard's Providers page
 // both show: each runner cloud's list price for one runner, by platform and size, with its
 // cheapest plan for real CI. Runners come from runner-catalog.ts and plans from plans.ts.
+import { CATALOG, CATALOG_IDS, isCatalogId } from "@relayrunner/provider-catalog";
 import { type ProviderId, PROVIDERS } from "./index.ts";
 import { providerPlans, startsAt } from "./plans.ts";
 import { BASE_BOOK } from "./prices.ts";
@@ -17,12 +18,6 @@ export type TablePlatform = (typeof TABLE_PLATFORMS)[number]["id"];
 /** The sizes the table offers, in vCPUs. macOS runners come in one size each, so it has none. */
 export const TABLE_SIZES = [2, 4, 8, 16] as const;
 export type TableSize = (typeof TABLE_SIZES)[number];
-
-// The macOS runner a row shows, where it isn't the first one the provider's catalog lists. Null
-// leaves macOS out: Runloft turns it on per account on request.
-const TABLE_MACOS: Partial<Record<ProviderId, string | null>> = {
-  runloft: null,
-};
 
 /**
  * A provider's cheapest plan for real CI, trials and one-machine free tiers left out: its price,
@@ -75,7 +70,9 @@ function tableRow(id: ProviderId): RunnerTableRow {
       .filter((row) => row.platform === platform)
       .flatMap((row) => row.runners)
       .filter((runner) => !runner.larger && runner.usd && runner.size);
-    const pick = TABLE_MACOS[id];
+    // The macOS runner a row shows, where it isn't the first one the catalog lists. Null leaves
+    // macOS out.
+    const pick = isCatalogId(id) ? CATALOG[id].runners.table?.macos : undefined;
     const chosen =
       platform === "macos"
         ? [
@@ -113,10 +110,10 @@ export const RUNNER_TABLE_ROWS: RunnerTableRow[] = CATALOG_PROVIDERS.map(tableRo
 );
 
 /** Providers the table can't price per runner, and why. */
-export const UNPRICED_TABLE_ROWS: { id: ProviderId; why: string }[] = [
-  { id: "namespace", why: "Priced by runner profile" },
-  { id: "runs-on", why: "Runs in your own AWS account" },
-];
+export const UNPRICED_TABLE_ROWS: { id: ProviderId; why: string }[] = CATALOG_IDS.flatMap((id) => {
+  const why = CATALOG[id].runners.table?.unpriced;
+  return why ? [{ id, why }] : [];
+});
 
 /** "$0.004", "$0.0003": a minute's price without trailing zeros. */
 export const minuteText = (usd: number) => `$${Number(usd.toFixed(5))}`;

@@ -1,0 +1,39 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "tuist-linux",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0024",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["tuist-linux"],
+      "from": "2026-12-17",
+      "source": "https://tuist.dev/pricing"
+    },
+    {
+      "rate": "tuist-macos",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.05",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 8,
+        "memory_gib": 24
+      },
+      "labels": ["tuist-macos"],
+      "from": "2026-12-17",
+      "source": "https://tuist.dev/pricing",
+      "note": "Half an M5 Pro."
+    }
+  ]
+}

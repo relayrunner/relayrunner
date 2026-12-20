@@ -1,0 +1,29 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "avrea",
+  "name": "Avrea",
+  "summary": "Runners for GitHub Actions on Linux x64 and Arm, Windows and macOS, on dedicated hardware, billed per second.",
+  "labels": "avrea-ubuntu-24.04-<n>-vcpu, -arm-<n>-vcpu, avrea-windows-2025-<n>-vcpu, avrea-macos-26-8-vcpu",
+  "example": "avrea-ubuntu-24.04-4-vcpu",
+  "setup": "Sign in to Avrea and install its GitHub App: the Organization App on an organization, or the Repository App on a personal account.",
+  "dashboardUrl": "https://console.avrea.com",
+  "docsUrl": "https://docs.avrea.com/runners/",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["avrea-"],
+    "appSlug": "avrea"
+  },
+  "billing": {
+    "token": "Service token",
+    "tokenUrl": "https://console.avrea.com",
+    "tokenHelp": "As a billing admin, run `avr service-token create --name relayrunner --billing-usage`, or make an organization access token in Avrea's console with only the billing usage grant, and paste it. It starts with `avt_`.",
+    "scopes": [
+      {
+        "scope": "billing_usage",
+        "for": "your usage and cost this billing period"
+      }
+    ],
+    "reads": "Avrea's own bill for this billing period so far: runner minutes and what they cost after the free tier and credits.",
+    "monthTotals": true
+  }
+}

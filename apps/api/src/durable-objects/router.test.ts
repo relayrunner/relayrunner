@@ -1,6 +1,8 @@
 import { relayInputs } from "@relayrunner/runner-order";
+import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -1175,6 +1177,25 @@ describe("Router: hosted providers that can't see the repo", () => {
       skipped: [
         { key: "groundbox", reason: "provider_no_access", access: { cause: "not_installed" } },
       ],
+    });
+  });
+
+  test("every hosted provider with an adapter has its App checked, so it can fall to the balance", () => {
+    for (const id of LEASED_HOSTED_IDS) expect(APP_CHECKED).toContain(id);
+    expect(APP_CHECKED).toContain("boat");
+  });
+
+  test("a Boat job is skipped on the org without Boat's App", async () => {
+    await env.DB.prepare(
+      `update workspace set runner_order = '{"steps":[{"key":"boat"},{"key":"github"}]}' where id = 'w1'`,
+    ).run();
+    const boatJob = {
+      ...job(1),
+      ...relayInputs({ boat: ["boat-small"], github: ["ubuntu-latest"] }),
+    };
+    expect(await router.route(boatJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "boat", reason: "provider_no_access", access: { cause: "not_installed" } }],
     });
   });
 
