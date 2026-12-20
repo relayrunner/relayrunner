@@ -245,18 +245,18 @@ const columns = column.columns([
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <StatusCell provider={row.original} />,
   }),
-  column.display({
-    id: "methods",
-    header: "Methods",
-    meta: { className: "py-2 align-top" },
-    cell: ({ row }) => <MethodIconsCell provider={row.original} />,
-  }),
   column.accessor((provider) => provider.trust ?? "unset", {
     id: "trust",
     header: "Trust",
     sortFn: "text",
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <TrustCell provider={row.original} />,
+  }),
+  column.display({
+    id: "methods",
+    header: "Methods",
+    meta: { className: "py-2 align-top" },
+    cell: ({ row }) => <MethodIconsCell provider={row.original} />,
   }),
   column.accessor("featured", {
     header: () => <span className="sr-only">Featured</span>,
