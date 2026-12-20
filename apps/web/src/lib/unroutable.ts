@@ -51,6 +51,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   usage_limit: "past the workspace's relay limit",
   github_refused: "GitHub refusing jobs for billing",
   provider_spend_limit: "provider's own spend limit reached",
+  method_disabled: "not available through RelayRunner right now",
   not_in_order: "not in the runner order",
 };
 

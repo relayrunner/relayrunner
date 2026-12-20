@@ -96,6 +96,8 @@ const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
   ...SAMPLE_TRUST[p.id],
   // Modal is live in the sample workspace's catalog, as an operator sets it.
   ...(p.id === "modal" ? { status: "live" as const } : {}),
+  // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
+  ...(p.id === "mock" ? { methods: { balance: false }, methodOverrides: { balance: false } } : {}),
 }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
