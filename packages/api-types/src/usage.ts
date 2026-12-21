@@ -144,8 +144,11 @@ export interface AccountUsage {
   usedMinutes: number;
   // USD, private and unknown repos, this cycle, before discounts.
   grossAmount: number;
-  // USD GitHub billed this cycle, all repos. Above 0 means the account went past its quota.
+  // USD GitHub billed this cycle for Actions, all repos: minutes past the quota and storage past
+  // its included GB-hours. What a GitHub-hosted spend cap counts.
   netAmount: number;
+  // The part of netAmount billed for minutes. Above 0 means the account went past its quota.
+  overageAmount: number;
   // Minutes per hour over the last two hours of readings; null with too few readings.
   burnRatePerHour: number | null;
   budget: { amountUsd: number; preventFurtherUsage: boolean } | null;

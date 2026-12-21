@@ -64,3 +64,111 @@ describe("decideRoute with a method turned off", () => {
     expect(methodDisabledOrder(order, on)).toBe(order);
   });
 });
+
+describe("a hosted provider through the balance", () => {
+  const LEASED = "relayrunner-groundbox-4cpu-0123456789ab";
+  const job = {
+    ...relayInputs({ groundbox: ["groundbox-4vcpu"], github: ["ubuntu-latest"] }),
+    private: true,
+    size: 4,
+  };
+  const order: RunnerOrder = { steps: [{ key: "groundbox" }, { key: "github" }] };
+  const balanceOn = providerCatalog([row("groundbox", { balanceMethodEnabled: true })]);
+  const leases = (answer: string | null = LEASED) => {
+    const asked: [string, number][] = [];
+    const pick = async (key: string, cpus: number) => {
+      asked.push([key, cpus]);
+      return answer;
+    };
+    return { asked, pick };
+  };
+  const decide = (walk: RunnerOrder, request: typeof job, lease = leases(), installed = false) =>
+    decideRoute(
+      walk,
+      request,
+      async () => null,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => (installed ? null : { cause: "not_installed" as const }),
+      lease.pick,
+    );
+
+  test("marks the steps of a provider with an adapter and its balance on", () => {
+    expect(methodDisabledOrder(order, balanceOn).steps[0]).toEqual({
+      key: "groundbox",
+      balance: true,
+    });
+    const subOff = providerCatalog([
+      row("groundbox", { balanceMethodEnabled: true, subscriptionMethodEnabled: false }),
+    ]);
+    expect(methodDisabledOrder(order, subOff).steps[0]).toEqual({
+      key: "groundbox",
+      balance: true,
+      subscriptionOff: true,
+    });
+    // Balance stays off until an operator turns it on, and a provider without an adapter has none.
+    expect(methodDisabledOrder(order, providerCatalog([]))).toBe(order);
+    const blacksmith = providerCatalog([row("blacksmith", { balanceMethodEnabled: true })]);
+    const walk: RunnerOrder = { steps: [{ key: "blacksmith" }] };
+    expect(methodDisabledOrder(walk, blacksmith)).toBe(walk);
+  });
+
+  test("leases a machine when the org hasn't installed the provider's GitHub App", async () => {
+    const lease = leases();
+    expect(await decide(methodDisabledOrder(order, balanceOn), job, lease)).toMatchObject({
+      runner: LEASED,
+      step: "groundbox",
+      skipped: [],
+    });
+    expect(lease.asked).toEqual([["groundbox", 4]]);
+  });
+
+  test("uses the subscription when the app is installed", async () => {
+    const lease = leases();
+    const decision = await decide(methodDisabledOrder(order, balanceOn), job, lease, true);
+    expect(decision).toMatchObject({ runner: "groundbox-4vcpu", step: "groundbox" });
+    expect(lease.asked).toEqual([]);
+  });
+
+  test("leases even with the app installed when the subscription method is off", async () => {
+    const subOff = providerCatalog([
+      row("groundbox", { balanceMethodEnabled: true, subscriptionMethodEnabled: false }),
+    ]);
+    const decision = await decide(methodDisabledOrder(order, subOff), job, leases(), true);
+    expect(decision).toMatchObject({ runner: LEASED, step: "groundbox" });
+  });
+
+  test("passes the job on when it can't lease", async () => {
+    const walk = methodDisabledOrder(order, balanceOn);
+    expect(await decide(walk, job, leases(null))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "not_configured" }],
+    });
+    expect(await decide(walk, { ...job, private: false })).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "public_repo" }],
+    });
+    const refusing = (outcome: "full" | "balance_low") =>
+      ({ asked: [], pick: async () => ({ refused: { outcome } }) }) as never;
+    expect(await decide(walk, job, refusing("full"))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "provider_refused", refused: { outcome: "full" } }],
+    });
+    // An empty balance keeps the missing app as the reason.
+    expect(await decide(walk, job, refusing("balance_low"))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "provider_no_access" }],
+    });
+  });
+
+  test("without the balance on, a missing app still skips the step", async () => {
+    expect(await decide(order, job)).toMatchObject({
+      step: "github",
+      skipped: [{ key: "groundbox", reason: "provider_no_access" }],
+    });
+  });
+});

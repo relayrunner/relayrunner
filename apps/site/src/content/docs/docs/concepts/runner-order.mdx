@@ -97,7 +97,7 @@ Namespace prices a minute in unit minutes, so a step counts its pay-as-you-go pr
 
 With Ubicloud connected on its provider page, a monthly cap on a Ubicloud step uses what Ubicloud billed the GitHub account this month when that's more than RelayRunner's own count. Ubicloud's invoice names the GitHub account on each line, so the bill covers that account's jobs, including ones you don't route, less its share of the monthly credit. It's read every hour. A one-time limit keeps RelayRunner's own count, since the invoice covers only this month.
 
-A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
+A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and Actions storage past its included amount as well as minutes, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
 

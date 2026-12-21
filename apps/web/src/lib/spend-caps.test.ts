@@ -15,6 +15,7 @@ const account: AccountUsage = {
   usedMinutes: 1200,
   grossAmount: 0,
   netAmount: 0,
+  overageAmount: 0,
   burnRatePerHour: null,
   budget: null,
   cycleStart: "2026-11-01",

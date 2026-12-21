@@ -27,9 +27,9 @@ test("every adapter.ts is listed in adapters.ts", () => {
   expect(Object.keys(ADAPTERS).sort()).toEqual(adapterFolders().sort());
 });
 
-test.each(folders)("%s is a runner cloud, has an adapter, or both", (id) => {
+test.each(folders)("%s is a runner cloud, has an adapter, or keeps prices only", (id) => {
   const routes = JSON.parse(read(`${id}/provider.json`)).routing !== undefined;
-  expect(routes || has(id, "adapter.ts")).toBe(true);
+  expect(routes || has(id, "adapter.ts") || has(id, "prices.json")).toBe(true);
   // A runner cloud's labels and runners are what routing reads; a folder without routing has none.
   for (const file of ["runners.json", "labels.ts"]) expect(has(id, file), file).toBe(routes);
 });

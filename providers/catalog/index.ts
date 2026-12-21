@@ -154,6 +154,8 @@ import tuistPrices from "./tuist/prices.json" with { type: "json" };
 import tuistPlans from "./tuist/plans.json" with { type: "json" };
 import tuistLabels from "./tuist/labels.ts";
 
+import githubPrices from "./github/prices.json" with { type: "json" };
+
 export interface CatalogProvider {
   provider: ProviderManifest;
   runners: RunnersManifest;
@@ -389,5 +391,21 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
 
 export const isCatalogId = (id: string): id is CatalogId =>
   (CATALOG_IDS as readonly string[]).includes(id);
+
+/** The prices.json of folders that aren't runner clouds, such as GitHub's, by id. */
+const PRICE_ONLY: Record<string, PricesManifest> = {
+  github: githubPrices as PricesManifest,
+};
+
+/**
+ * Our copy of a provider's prices (its folder's prices.json): a runner cloud's, or one that keeps
+ * only its prices here, such as GitHub. Undefined when it has none.
+ */
+export const ourCopy = (provider: string): PricesManifest | undefined =>
+  isCatalogId(provider)
+    ? CATALOG[provider].prices
+    : Object.hasOwn(PRICE_ONLY, provider)
+      ? PRICE_ONLY[provider]
+      : undefined;
 
 export * from "./exports.ts";

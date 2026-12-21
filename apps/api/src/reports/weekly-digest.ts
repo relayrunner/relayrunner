@@ -293,8 +293,8 @@ async function includedMinutes(
     name: counted.length > 1 ? `GitHub · ${account.accountLogin}` : "GitHub",
     used: account.usedMinutes,
     included: account.quotaMinutes!,
-    // GitHub bills an account past its quota; netAmount says so even when usage lags.
-    billed: account.usedMinutes >= account.quotaMinutes! || account.netAmount > 0,
+    // GitHub bills an account past its quota; overageAmount says so even when usage lags.
+    billed: account.usedMinutes >= account.quotaMinutes! || account.overageAmount > 0,
   }));
   const [installation] = await db
     .select({ id: schema.workspace.installationId })

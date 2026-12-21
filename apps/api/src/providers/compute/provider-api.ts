@@ -17,7 +17,6 @@ import {
   type PriceFileApi,
   pricesAt,
 } from "@relayrunner/providers";
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
@@ -42,7 +41,7 @@ export const adapterContext = (): AdapterContext => ({
 const EXPIRES_MS = 5 * 60_000;
 
 export interface ProviderApiAccount {
-  provider: SandboxProviderId;
+  provider: string;
   baseUrl: string;
   key: string;
   customer: string;
@@ -63,7 +62,7 @@ export const normalizeBaseUrl = (url: string) => {
 export async function providerApiSettings(
   env: Env,
   db: Db,
-  provider: SandboxProviderId,
+  provider: string,
 ): Promise<ProviderApiConfig | null> {
   const saved = await providerApiCredentials(db, env, provider).catch(() => null);
   const baseUrl = saved?.baseUrl ? normalizeBaseUrl(saved.baseUrl) : null;
@@ -72,7 +71,7 @@ export async function providerApiSettings(
 }
 
 /** The mock's base URL and key from the Worker's vars and secrets, or null when unset. */
-export function providerApiConfig(env: Env, provider: SandboxProviderId): ProviderApiConfig | null {
+export function providerApiConfig(env: Env, provider: string): ProviderApiConfig | null {
   if (provider !== "mock") return null;
   const baseUrl = env.MOCK_PROVIDER_API_URL?.replace(/\/+$/, "");
   const key = env.MOCK_PROVIDER_API_KEY;
@@ -184,7 +183,7 @@ export async function providerLeasePrice(
 export async function providerApiAccount(
   env: Env,
   db: Db,
-  provider: SandboxProviderId,
+  provider: string,
   workspaceId: string,
 ): Promise<ProviderApiAccount | null> {
   const config = await providerApiSettings(env, db, provider);

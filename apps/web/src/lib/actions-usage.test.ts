@@ -16,6 +16,7 @@ const usage = (projection: Partial<MinutesProjection> | null, quota: number | nu
     usedMinutes: 1500,
     grossAmount: 0,
     netAmount: 0,
+    overageAmount: 0,
     burnRatePerHour: null,
     budget: null,
     cycleStart: "2026-11-01",

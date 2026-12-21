@@ -427,7 +427,7 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/workspaces\/[^/]+\/provider-apps$/,
     () => ({
       installed:
-        sampleParam() === "connect"
+        sampleParam() === "connect" || sampleParam() === "balance-only"
           ? []
           : sampleParam() === "personal"
             ? null

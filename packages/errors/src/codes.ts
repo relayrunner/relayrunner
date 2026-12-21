@@ -77,9 +77,11 @@ export const ERRORS = {
 
   // Machines and the CLI
   MACHINE_NOT_OWNED: { status: 403, message: "Only a machine with an owner can do this." },
+  // A code that expired reads the same: the client's next poll after it expires deletes it.
   DEVICE_CODE_INVALID: {
     status: 400,
-    message: "That code doesn't match a sign-in request. Check it against your terminal.",
+    message:
+      "That code has expired or doesn't match a sign-in request. Use the newest code in your terminal, or start the sign-in again.",
   },
   DEVICE_CODE_EXPIRED: {
     status: 400,

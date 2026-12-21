@@ -39,6 +39,10 @@ const manifest = (id: string) =>
 /** The folders of providers RelayRunner routes to by label: the ones CATALOG lists. */
 export const runnerClouds = () => folders().filter((id) => manifest(id).routing);
 
+/** The folders with prices.json that aren't runner clouds, such as GitHub's: only their prices. */
+export const priceOnlyFolders = () =>
+  folders().filter((id) => !manifest(id).routing && has(id, "prices.json"));
+
 /** The folders with an adapter.ts: the providers RelayRunner can start compute on. */
 export const adapterFolders = () => folders().filter((id) => has(id, "adapter.ts"));
 
@@ -54,7 +58,11 @@ const name = (id: string) => id.replace(/-(\w)/g, (_, c: string) => c.toUpperCas
 const key = (id: string) => (/^[a-z]+$/.test(id) ? id : `"${id}"`);
 
 /** index.ts as it should be for these ids. */
-export function index(ids: readonly string[], adapterIds: readonly string[] = []): string {
+export function index(
+  ids: readonly string[],
+  adapterIds: readonly string[] = [],
+  priceOnlyIds: readonly string[] = [],
+): string {
   const imports: string[] = [];
   const entries: string[] = [];
   for (const id of ids) {
@@ -83,6 +91,10 @@ export function index(ids: readonly string[], adapterIds: readonly string[] = []
     imports.push("");
     entries.push(`  ${key(id)}: {\n${fields.join("\n")}\n  },`);
   }
+  const priceOnly = priceOnlyIds.map((id) => {
+    imports.push(`import ${name(id)}Prices from "./${id}/prices.json" with { type: "json" };`, "");
+    return `  ${key(id)}: ${name(id)}Prices as PricesManifest,`;
+  });
   const billing = ids.filter((id) => manifest(id).billing);
   const list = (items: readonly string[]) => items.map((id) => `  "${id}",\n`).join("");
   return `// Written by generate.ts from the folders here and order.json: don't edit it by hand.
@@ -128,6 +140,22 @@ ${entries.join("\n")}
 export const isCatalogId = (id: string): id is CatalogId =>
   (CATALOG_IDS as readonly string[]).includes(id);
 
+/** The prices.json of folders that aren't runner clouds, such as GitHub's, by id. */
+const PRICE_ONLY: Record<string, PricesManifest> = {
+${priceOnly.join("\n")}
+};
+
+/**
+ * Our copy of a provider's prices (its folder's prices.json): a runner cloud's, or one that keeps
+ * only its prices here, such as GitHub. Undefined when it has none.
+ */
+export const ourCopy = (provider: string): PricesManifest | undefined =>
+  isCatalogId(provider)
+    ? CATALOG[provider].prices
+    : Object.hasOwn(PRICE_ONLY, provider)
+      ? PRICE_ONLY[provider]
+      : undefined;
+
 export * from "./exports.ts";
 `;
 }
@@ -167,7 +195,7 @@ export function outputs(): [URL, string][] {
   const ids = order();
   return [
     [new URL("order.json", here), `${JSON.stringify(ids, null, 2)}\n`],
-    [new URL("index.ts", here), index(ids, adapterFolders())],
+    [new URL("index.ts", here), index(ids, adapterFolders(), priceOnlyFolders())],
     [new URL("adapters.ts", here), adapters(adapterFolders())],
     [RELAY, relay(ids)],
     ...Object.entries(MANIFESTS).map(([file, schema]): [URL, string] => [

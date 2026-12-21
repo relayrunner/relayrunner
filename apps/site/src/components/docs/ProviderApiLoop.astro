@@ -1,10 +1,17 @@
 ---
 /*
- * The Provider API's end-to-end loop as a sequence diagram: who calls whom, from a queued job to the
- * final usage. Drawn in SVG with the docs theme's colors, so it follows light and dark mode.
+ * How a job reaches an on-demand provider, as a sequence diagram: who calls whom, from a queued job
+ * to the final usage. `path` picks the Provider API's calls (the default) or an adapter's. Drawn in
+ * SVG with the docs theme's colors, so it follows light and dark mode.
  *
  *   <ProviderApiLoop />
+ *   <ProviderApiLoop path="adapter" />
  */
+interface Props {
+  path?: "api" | "adapter";
+}
+const { path = "api" } = Astro.props;
+
 const lanes = [
   { x: 90, label: "GitHub" },
   { x: 300, label: "RelayRunner" },
@@ -17,7 +24,7 @@ const yours = (x: number) => x === api || x === vm;
 
 type Step = { from: number; to: number; text: string; code?: boolean; dashed?: boolean };
 // One row per message, top to bottom. `from === to` draws a note on that lane.
-const steps: (Step & { group?: string })[] = [
+const apiSteps: (Step & { group?: string })[] = [
   { from: api, to: rr, text: "price file, synced daily", dashed: true, group: "Before any job" },
   { from: gh, to: rr, text: "job queued", group: "Start" },
   { from: rr, to: rr, text: "match the cheapest machine that fits" },
@@ -30,6 +37,27 @@ const steps: (Step & { group?: string })[] = [
   { from: rr, to: api, text: "GET /runners/{id}/usage", code: true, group: "Usage" },
   { from: api, to: rr, text: "usage lines, final", dashed: true },
 ];
+// The adapter runs inside RelayRunner, so its calls start on RelayRunner's lane and reach your API.
+const adapterSteps: (Step & { group?: string })[] = [
+  { from: gh, to: rr, text: "job queued", group: "Start" },
+  { from: rr, to: rr, text: "match the cheapest machine that fits" },
+  { from: rr, to: gh, text: "register a one-job runner" },
+  { from: rr, to: api, text: "adapter start()", code: true },
+  { from: api, to: rr, text: "machine id", dashed: true },
+  { from: api, to: vm, text: "boot, run.sh --jitconfig", code: true },
+  { from: vm, to: gh, text: "runner online, runs the job", group: "Run" },
+  { from: vm, to: vm, text: "job done, machine stops" },
+  { from: rr, to: api, text: "adapter status()", code: true },
+  { from: api, to: rr, text: "ended", dashed: true },
+  { from: rr, to: api, text: "adapter usage()", code: true, group: "Usage" },
+  { from: api, to: rr, text: "seconds it ran", dashed: true },
+];
+const steps = path === "adapter" ? adapterSteps : apiSteps;
+const title =
+  path === "adapter"
+    ? "How a job reaches your API through an adapter, from the queued job to its usage"
+    : "How a job reaches a Provider API provider, from the queued job to its final usage";
+const id = `rr-loop-title-${path}`;
 
 const top = 64;
 const row = 42;
@@ -50,12 +78,10 @@ const width = 790;
     <svg
       viewBox={`0 0 ${width} ${height}`}
       role="img"
-      aria-labelledby="rr-loop-title"
+      aria-labelledby={id}
       xmlns="http://www.w3.org/2000/svg"
     >
-      <title id="rr-loop-title">
-        How a job reaches a Provider API provider, from the queued job to its final usage
-      </title>
+      <title id={id}>{title}</title>
       <defs>
         <marker
           id="rr-arrow"

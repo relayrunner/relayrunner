@@ -341,6 +341,32 @@ describe("pollInstallation", () => {
     expect(await overageEvents()).toHaveLength(2);
   });
 
+  test("billed storage isn't minutes overage", async () => {
+    const { db, installationId, org, workspaceId } = await connectedOrg();
+    const storage = {
+      ...item("2026-11-08", "app", 1961),
+      sku: "Actions Storage",
+      unitType: "GigabyteHours",
+      grossAmount: 0.659,
+      discountAmount: 0,
+      netAmount: 0.659,
+    };
+    fakeGitHub({ plan: "free", usage: [item("2026-11-08", "app", 100), storage] });
+    await pollInstallation(db, "tok", { id: installationId, accountLogin: org, workspaceId }, NOW);
+
+    // The whole Actions bill still counts toward a GitHub-hosted spend cap.
+    expect(await accountUsage(db, installationId, NOW)).toMatchObject({
+      usedMinutes: 100,
+      netAmount: 0.659,
+      overageAmount: 0,
+    });
+    const events = await db
+      .select()
+      .from(schema.activityEvent)
+      .where(eq(schema.activityEvent.workspaceId, workspaceId));
+    expect(events).toEqual([]);
+  });
+
   test("stores hundreds of repos in one poll", async () => {
     const { db, installationId, org } = await connectedOrg();
     const usage = Array.from({ length: 500 }, (_, i) => item("2026-11-08", `repo-${i}`, 1));
@@ -426,6 +452,14 @@ describe("enterprise", () => {
         enterpriseItem(other.org, "app", 500),
         // An org without the App still counts, as private.
         enterpriseItem("not-installed", "tools", 250),
+        // Billed overage, and billed storage that isn't.
+        { ...enterpriseItem(other.org, "app", 0), sku: "Actions macOS", netAmount: 1.5 },
+        {
+          ...enterpriseItem(other.org, "app", 900),
+          sku: "Actions Storage",
+          unitType: "GigabyteHours",
+          netAmount: 0.3,
+        },
       ],
       budgets: [{ ...actionsBudget, budget_scope: "enterprise", budget_amount: 50 }],
     });
@@ -456,8 +490,13 @@ describe("enterprise", () => {
     );
     expect(
       await accountUsage(db, other.installationId, NOW, { withProjection: true }),
-    ).toMatchObject({ orgUsedMinutes: 500 });
+    ).toMatchObject({ orgUsedMinutes: 500, netAmount: 1.8, overageAmount: 1.5 });
     expect(await accountUsage(db, org.installationId, NOW)).not.toHaveProperty("orgUsedMinutes");
+    // Routing's read skips the overage sum.
+    expect(await accountUsage(db, org.installationId, NOW)).toMatchObject({
+      netAmount: 1.8,
+      overageAmount: 0,
+    });
   });
 
   test("a refused enterprise read asks the enterprise to accept the permission", async () => {

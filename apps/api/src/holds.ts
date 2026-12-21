@@ -36,12 +36,16 @@ export async function heldMicros(db: Db, workspaceId: string): Promise<number> {
   return row?.total ?? 0;
 }
 
-// Credits minus receipts minus active holds, as one SQL expression for the workspace.
+// Credits minus receipts plus adjustments minus active holds, as one SQL expression for the
+// workspace.
 function spendableSql(workspaceId: string) {
   const credit = schema.balanceCredit;
   const receipt = schema.receipt;
+  const adjustment = schema.balanceAdjustment;
   return sql<number>`(select coalesce(sum(${credit.amountMicros}), 0) from ${credit}
       where ${credit.workspaceId} = ${workspaceId})
+    + (select coalesce(sum(${adjustment.amountMicros}), 0) from ${adjustment}
+      where ${adjustment.workspaceId} = ${workspaceId})
     - (select coalesce(sum(${receipt.amountMicros}), 0) from ${receipt}
       where ${receipt.workspaceId} = ${workspaceId})
     - (select coalesce(sum(${table.amountMicros}), 0) from ${table}

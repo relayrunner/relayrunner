@@ -39,6 +39,7 @@ export function sampleActionsUsage(): ActionsUsage {
         quotaMinutes: 2000,
         usedMinutes: 1640,
         netAmount: 0,
+        overageAmount: 0,
         burnRatePerHour: 38,
         projection: {
           outlook: "runs_out",

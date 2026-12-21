@@ -2,7 +2,11 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq } from "drizzle-orm";
 import { type HostedProviderId } from "@relayrunner/providers";
-import { isSandboxProvider, type SandboxProviderId } from "@relayrunner/providers/sandbox";
+import {
+  isSandboxProvider,
+  sandboxOfLabels,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
@@ -174,7 +178,8 @@ export class ProviderTakeover extends DurableObject<Env> {
       if (job?.runnerName && isTakeoverRunner(job.runnerName)) return this.toRerun(work);
       // A runner took it, so the provider can see the repo. One cancelled while queued says
       // nothing either way.
-      if (job?.runnerName && !isSandboxProvider(work.key))
+      // A machine leased through the balance says nothing about the provider's own GitHub App.
+      if (job?.runnerName && !isSandboxProvider(work.key) && !sandboxOfLabels([work.label]))
         await router.providerPicked(work.key, work.repositoryId, work.queuedAt);
       return job ? "picked_up" : "gone";
     }

@@ -64,7 +64,7 @@ function componentsToMarkdown(body: string) {
       .replace(/^<ProviderTable\s*\/>[ \t]*$/gm, providerTableMarkdown)
       .replace(/^<ErrorTable\s*\/>[ \t]*$/gm, errorTableMarkdown)
       // A diagram of the steps the page lists right after it.
-      .replace(/^<ProviderApiLoop\s*\/>[ \t]*$/gm, "")
+      .replace(/^<ProviderApiLoop(\s[^>]*)?\s*\/>[ \t]*$/gm, "")
       // Non-breaking spaces that keep a table cell on one line read as plain spaces in Markdown.
       .replace(/&nbsp;/g, " ")
       .replace(/^<Provider id="([\w-]+)"\s*\/>[ \t]*$/gm, (tag, id: string) =>
@@ -170,7 +170,8 @@ export function llmsIndex(all: DocsEntry[], site: URL) {
     `- [MCP server](${abs("/docs/reference/mcp.md")}): ${MCP_URL}, Streamable HTTP with OAuth sign-in. Discovery: ${abs("/.well-known/ai-catalog.json")}`,
     `- [API](${abs("/docs/reference/api.md")}): the read-only API behind the MCP server, for your own OAuth clients, described by ${abs("/openapi.json")}`,
     `- [API reference](${abs("/docs/reference/api/routes.md")}): every API route with its parameters, example request and response`,
-    `- [Provider API reference](${abs("/docs/providers/api.md")}): the endpoints a runner provider implements to take jobs on demand`,
+    `- [Adapter reference](${abs("/docs/providers/adapter-reference.md")}): every call and type of the adapter a runner provider writes for its own API, to take jobs on demand`,
+    `- [Provider API reference](${abs("/docs/providers/api.md")}): the endpoints a runner provider without an API of its own can build instead of an adapter`,
     `- [CLI](${abs("/docs/reference/cli.md")}): the \`relayrunner\` npm package, https://www.npmjs.com/package/relayrunner`,
     `- [Mac app](${abs("/docs/get-started/mac-app.md")}): a menu bar app that runs \`connect\` for you, ${abs("/mac/download")}`,
     "- [Source code](https://github.com/relayrunner/relayrunner): the GitHub repository",

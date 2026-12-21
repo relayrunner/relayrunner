@@ -48,7 +48,7 @@ export function useActionsUsage() {
 
 /** Red banner naming every account GitHub billed overage for this month. Null when none. */
 export function OverageBanner({ accounts }: { accounts: AccountUsage[] }) {
-  const over = accounts.filter((account) => account.netAmount > 0);
+  const over = accounts.filter((account) => account.overageAmount > 0);
   if (over.length === 0) return null;
   return (
     <div
@@ -64,7 +64,7 @@ export function OverageBanner({ accounts }: { accounts: AccountUsage[] }) {
         </p>
         <p className="text-muted-foreground">
           {over
-            .map((account) => `${account.accountLogin}: ${usd(account.netAmount)} this month`)
+            .map((account) => `${account.accountLogin}: ${usd(account.overageAmount)} this month`)
             .join(" · ")}
           . Usage went past the plan's included minutes. A minutes cap on GitHub-hosted in the
           Router moves jobs to your machines before that happens.
@@ -92,7 +92,7 @@ export function ActionsMinutes({
   const fix = fixLink(usage);
   const quota = usage.quotaMinutes;
   const share = quota ? usage.usedMinutes / quota : 0;
-  const over = usage.netAmount > 0 || share >= 1;
+  const over = usage.overageAmount > 0 || share >= 1;
   const pace = paceText(usage);
   return (
     <div className="grid gap-1.5 rounded-lg border bg-well px-3 py-2.5">
