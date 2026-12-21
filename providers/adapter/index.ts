@@ -86,7 +86,11 @@ export interface Refusal {
   detailCode: string | null;
   /** `failed` when nothing started and nothing is billed, `unknown` when something may have. */
   outcome: "failed" | "unknown";
-  /** When to try again, for `rate_limited` and `unavailable`. */
+  /**
+   * The seconds until a start can succeed, for `rate_limited` and `unavailable`, or `null` when you
+   * can't say. After a `rate_limited` refusal, RelayRunner sends no more starts for this long, up to
+   * an hour, or for a minute when it's `null`.
+   */
   retryAfterSeconds: number | null;
 }
 
