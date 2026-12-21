@@ -13,11 +13,9 @@ Customers never sign up with you. They pay RelayRunner, and RelayRunner holds on
 
 <ProviderApiLoop path="adapter" />
 
-1. A customer's workflow queues a job, and their runner order includes you.
-2. RelayRunner matches the job to the cheapest machine in your price list that fits it, such as Linux x64 with 4 vCPUs, and registers a one-job runner for it with GitHub. GitHub answers with a JIT (just-in-time) config: a short-lived secret that lets one runner take that one job.
-3. The adapter calls your API to start a machine that runs GitHub's runner with that config: `./run.sh --jitconfig <config>`.
-4. The runner connects to GitHub, takes the job and runs it. When the job ends, the runner exits and the machine stops.
-5. The adapter reads from your API how long the machine ran. RelayRunner prices that at your listed price and settles with you as agreed.
+- **Start (1–6).** A customer's workflow queues a job, and their runner order includes you. RelayRunner matches the job to the cheapest machine in your price list that fits it, such as Linux x64 with 4 vCPUs, and registers a one-job runner for it with GitHub. GitHub answers with a JIT (just-in-time) config: a short-lived secret that lets one runner take that one job. The adapter calls your API to start a machine that runs GitHub's runner with that config: `./run.sh --jitconfig <config>`.
+- **Run (7–10).** The runner connects to GitHub, takes the job and runs it. When the job ends, the runner exits and the machine stops. The adapter checks the machine's state with your API until it has ended.
+- **Usage (11–12).** The adapter reads from your API how long the machine ran. RelayRunner prices that at your listed price and settles with you as agreed.
 
 Each start is called a **lease**: one machine for one job, named by a lease id RelayRunner chooses, such as `lse-01jfb3xq7m9k2c4d6e8g0h1j2k`. If you can't take a lease, your API says no, and the job moves on to the next step in the customer's runner order.
 

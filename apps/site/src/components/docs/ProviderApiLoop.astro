@@ -46,8 +46,9 @@ const adapterSteps: (Step & { group?: string })[] = [
   { from: api, to: rr, text: "machine id", dashed: true },
   { from: api, to: vm, text: "boot, run.sh --jitconfig", code: true },
   { from: vm, to: gh, text: "runner online, runs the job", group: "Run" },
-  { from: rr, to: api, text: "adapter status()", code: true },
   { from: vm, to: vm, text: "job done, machine stops" },
+  { from: rr, to: api, text: "adapter status()", code: true },
+  { from: api, to: rr, text: "ended", dashed: true },
   { from: rr, to: api, text: "adapter usage()", code: true, group: "Usage" },
   { from: api, to: rr, text: "seconds it ran", dashed: true },
 ];
