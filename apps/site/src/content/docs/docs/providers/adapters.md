@@ -39,6 +39,53 @@ Either your team or a RelayRunner maintainer can write the adapter. Your API doc
 
 RelayRunner handles GitHub and the money: it picks the job, registers the runner, watches the job, and prices the usage. The adapter only turns five calls into requests to your API:
 
+```ts title="@relayrunner/provider-adapter"
+interface ProviderAdapter<Account> {
+  /** Start a machine that runs the lease's one-job runner. Answer within 10 seconds. */
+  start(ctx: AdapterContext, account: Account, lease: Lease): Promise<StartResult>;
+  /** Where the lease is, or "unknown" when you have no machine for it. */
+  status(
+    ctx: AdapterContext,
+    account: Account,
+    leaseId: string,
+    ref?: string,
+  ): Promise<LeaseStatus | "unknown">;
+  /** End the lease early. */
+  cancel(
+    ctx: AdapterContext,
+    account: Account,
+    leaseId: string,
+    reason: CancelReason,
+    ref?: string,
+  ): Promise<CancelResult>;
+  /** What the lease used so far, in quantities, or null when you can't say yet. */
+  usage(
+    ctx: AdapterContext,
+    account: Account,
+    leaseId: string,
+    ref?: string,
+  ): Promise<Usage | null>;
+  /** Optional: stop the machine after the job, for machines that outlive their runner. */
+  release?(ctx: AdapterContext, account: Account, leaseId: string, ref?: string): Promise<boolean>;
+}
+
+interface Lease {
+  leaseId: string; // "lse-01jfb3xq7m9k2c4d6e8g0h1j2k"
+  customer: string; // "cus-7f2a9c41d0b3e8a51c6f0d92"
+  shape: { os: string; arch: string; cpus: number; memoryGib: number };
+  github: { repository: string; jitConfig: string };
+  expiresAt: string; // don't start the runner after this
+  maxRuntimeSeconds: number; // end the machine after this, job or not
+}
+
+interface AdapterContext {
+  fetch: typeof fetch;
+  now(): number;
+}
+```
+
+`ref` is your id for the machine, from the start's answer.
+
 | Call      | Does                                                                       | Answers                                                                   |
 | --------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | `start`   | Asks for a machine that runs the lease's one-job runner, within 10 seconds | Accepted, with your id for the machine, or a refusal                      |
