@@ -20,6 +20,10 @@ The customer has no account with you. RelayRunner calls your API for a machine p
 3. **Check it.** Run [`provider-check`](provider-check) against your base URL: `npx @relayrunner/provider-check --base https://api.example.dev`.
 4. **Publish a version 2 price file** with your rates, shapes and `api` block, starting from [`api/examples/runner-prices.v2.json`](api/examples/runner-prices.v2.json).
 
+## On demand, through an adapter
+
+If you already have a public API that starts machines, you don't need to build the Provider API. Write an `adapter.ts` in your [`catalog/`](catalog) folder that turns each lease into calls to your API, as [`groundbox/`](catalog/groundbox/adapter.ts) and [`boat/`](catalog/boat/adapter.ts) do. The [adapter guide](https://relayrunner.dev/docs/providers/adapters) walks through it, and [`adapter/`](adapter) has the interface.
+
 ## What's here
 
 | Folder                              | What it is                                                               | Package                                                                                           |

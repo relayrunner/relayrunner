@@ -5,7 +5,7 @@ description: How the Provider API fits together, so RelayRunner can start your m
 
 import ProviderApiLoop from "@/components/docs/ProviderApiLoop.astro";
 
-The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer never needs an account with you. RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, and you report what it used. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path.
+The Provider API is the [on-demand way](/docs/providers/overview#on-demand) to take jobs from RelayRunner. The customer never needs an account with you. RelayRunner asks your API for a machine for one job, you start it with a one-job GitHub runner, and you report what it used. If your customers already have accounts with you, [listing your labels](/docs/providers/get-listed) is the simpler path. If you already have an API that starts machines, you can [write an adapter](/docs/providers/adapters) for it instead of building these endpoints.
 
 This guide explains how the pieces fit. Every field, answer and error is in the [Provider API reference](/docs/providers/api).
 

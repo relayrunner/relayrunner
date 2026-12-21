@@ -47,6 +47,7 @@ export const SIDEBAR = [
       "docs/providers/publish-prices",
       // On demand.
       "docs/providers/provider-api",
+      "docs/providers/adapters",
       // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
       { label: "Provider API reference", link: "/docs/providers/api" },
     ],
