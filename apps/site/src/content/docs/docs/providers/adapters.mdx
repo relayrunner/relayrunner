@@ -3,11 +3,15 @@ title: Write an adapter
 description: Take GitHub Actions jobs on demand through your own API, with a small adapter that RelayRunner runs.
 ---
 
+import ProviderApiLoop from "@/components/docs/ProviderApiLoop.astro";
+
 An adapter lets RelayRunner send GitHub Actions jobs to your compute [on demand](/docs/providers/overview#on-demand), through your own API. It's a small TypeScript file in RelayRunner's repository that turns each job into calls to your API: start a machine that runs one GitHub runner, check on it, stop it, and read how long it ran.
 
 Customers never sign up with you. They pay RelayRunner, and RelayRunner holds one account with you and pays for everything started with that account's key, like any other customer of yours.
 
 ## How a job runs
+
+<ProviderApiLoop path="adapter" />
 
 1. A customer's workflow queues a job, and their runner order includes you.
 2. RelayRunner matches the job to the cheapest machine in your price list that fits it, such as Linux x64 with 4 vCPUs, and registers a one-job runner for it with GitHub. GitHub answers with a JIT (just-in-time) config: a short-lived secret that lets one runner take that one job.

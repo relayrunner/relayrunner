@@ -64,7 +64,7 @@ function componentsToMarkdown(body: string) {
       .replace(/^<ProviderTable\s*\/>[ \t]*$/gm, providerTableMarkdown)
       .replace(/^<ErrorTable\s*\/>[ \t]*$/gm, errorTableMarkdown)
       // A diagram of the steps the page lists right after it.
-      .replace(/^<ProviderApiLoop\s*\/>[ \t]*$/gm, "")
+      .replace(/^<ProviderApiLoop(\s[^>]*)?\s*\/>[ \t]*$/gm, "")
       // Non-breaking spaces that keep a table cell on one line read as plain spaces in Markdown.
       .replace(/&nbsp;/g, " ")
       .replace(/^<Provider id="([\w-]+)"\s*\/>[ \t]*$/gm, (tag, id: string) =>
