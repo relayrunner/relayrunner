@@ -143,6 +143,7 @@ function noticeKind(
     case "credit_granted":
       return "grant";
     case "balance_funded":
+    case "payment_reversed":
       return "funding";
     default:
       return "milestone";
@@ -173,6 +174,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `credit_granted:${message.creditId}`;
     case "balance_funded":
       return `balance_funded:${message.creditId}`;
+    case "payment_reversed":
+      return `payment_reversed:${message.objectId}:${message.reason}`;
     case "text":
     case "event_delivery":
       return null;
@@ -262,6 +265,41 @@ export async function renderOperatorPing(
         ? `*${esc(funded.member)}* (${esc(funded.email ?? "")})`
         : "A member";
       return `:moneybag: ${who} added ${amount} to ${where}'s balance. ${now}`;
+    }
+
+    // Every refund and dispute, our own workspaces included: it's money going back.
+    case "payment_reversed": {
+      const [workspace] = message.workspaceId
+        ? await db
+            .select({ name: schema.workspace.name })
+            .from(schema.workspace)
+            .where(eq(schema.workspace.id, message.workspaceId))
+            .limit(1)
+        : [];
+      const where = message.workspaceId
+        ? named(message.workspaceId, workspace?.name ?? message.workspaceId)
+        : `customer ${esc(message.customerId ?? "unknown")}`;
+      const amount = usdText(message.amountCents * 10_000);
+      const what = message.balance ? "top-up" : "plan payment";
+      const balance =
+        message.balance && message.workspaceId
+          ? ` Its balance is now ${usdText((await readBalance(db, message.workspaceId)).balanceMicros)}.`
+          : "";
+      const due = message.dueBy
+        ? ` Evidence is due ${new Date(message.dueBy * 1000).toISOString().slice(0, 10)}.`
+        : "";
+      switch (message.reason) {
+        case "refund":
+          return `:leftwards_arrow_with_hook: Refunded ${amount} of a ${what} for ${where}.${message.balance ? " It came off the balance and auto top-up is off." : ""}${balance}`;
+        case "dispute":
+          return `:rotating_light: A ${amount} ${what} for ${where} was disputed. Stripe took the money back.${message.balance ? " It came off the balance and auto top-up is off." : ""}${balance}${due} Respond in Stripe.`;
+        case "inquiry":
+          return `:mag: The bank opened an inquiry on a ${amount} ${what} for ${where}. Nothing was taken yet.${due} Respond in Stripe.`;
+        case "dispute_won":
+          return `:white_check_mark: Won the dispute on a ${amount} ${what} for ${where}.${message.balance ? " The money went back on the balance." : ""}${balance}`;
+        case "dispute_lost":
+          return `:x: Lost the dispute on a ${amount} ${what} for ${where}.${balance}`;
+      }
     }
 
     case "usage_limited": {

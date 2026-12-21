@@ -10,8 +10,13 @@
 //
 // Boat names a sandbox by its own id and RelayRunner names it by the lease id. Each sandbox carries
 // a `lease` label, so status, cancel, release and usage find it with a label filter and the adapter
-// keeps nothing. Sandboxes are created with `noEnv`: Boat's terms (TOS-8) bar end users' sandboxes
-// from holding the account's secrets or acting on the account.
+// keeps nothing. Boat's terms (TOS-8) bar end users' sandboxes from holding the account's secrets or
+// acting on the account, so a sandbox gets nothing of the account's: it starts in the account's
+// `relayrunner-ci` environment, which passes only the sandbox's own key (it reaches that one sandbox
+// and can't create, delete or see anything else), or with `noEnv` where that environment is missing.
+// With that key the setup script stops the sandbox as soon as the runner exits, so billing ends
+// about a second after the job instead of when GitHub's completed webhook reaches us; release()
+// stays as the backstop.
 //
 // Reference: https://docs.boat.dev/api/v1. Every call needs a key starting `boat_`; the `ci` preset
 // creates, reads and stops sandboxes.
@@ -60,7 +65,9 @@ export function sizeFor(shape: LeaseShape): SandboxType | null {
 // Runs as the sandbox's `user`, with the sandbox's env (so $JIT_CONFIG). The runner is installed only
 // when the image has none: the latest release's tag comes from github.com's redirect, not the API,
 // so it doesn't spend GitHub's per-IP API quota. The runner's own exit (a failed job included) ends
-// the script cleanly; only a failed install fails it, so `failed` means the runner never ran.
+// the script cleanly; only a failed install fails it, so `failed` means the runner never ran. Then
+// the sandbox stops itself with Boat's CLI and its own key (present only in ENVIRONMENT): a stopped
+// CI sandbox is deleted, which status() reads as ended.
 export const SETUP_SCRIPT = `set -euo pipefail
 dir="$HOME/actions-runner"
 if [ ! -x "$dir/run.sh" ]; then
@@ -71,7 +78,18 @@ if [ ! -x "$dir/run.sh" ]; then
 fi
 cd "$dir"
 ./run.sh --jitconfig "$JIT_CONFIG" || true
+boat=$(command -v boat || echo "$HOME/.ascii/boat")
+if [ -x "$boat" ] && [ -f "$HOME/.config/ascii/boat/config.json" ]; then
+  "$boat" stop "$BOAT_ID" >/dev/null 2>&1 || true
+fi
 `;
+
+/**
+ * The Boat environment a sandbox starts in. The operator creates it once per Boat account with every
+ * pass switch off but the sandbox's own key: safeForThirdParties false, passGithub, passSecrets and
+ * passAgentsCredentials false, passSandboxCredentials true.
+ */
+export const ENVIRONMENT = "relayrunner-ci";
 
 /** The body of POST /sandboxes for a lease, or null when Boat has no machine that fits. */
 export function sandboxBody(lease: Lease) {
@@ -83,7 +101,7 @@ export function sandboxBody(lease: Lease) {
     name: lease.leaseId,
     labels: { customer: lease.customer, lease: lease.leaseId },
     env: { JIT_CONFIG: lease.github.jitConfig },
-    noEnv: true,
+    environment: ENVIRONMENT,
     // Boat keeps no command output or metrics for the sandbox: customers' job logs stay with GitHub.
     monitoring: false,
     // No ready machine answers 503 in about 1.5 s, so the Router moves on instead of waiting.
@@ -342,11 +360,21 @@ const boatAdapter: ProviderAdapter<BoatAccount> = {
         message: `Boat has no ${lease.shape.os}/${lease.shape.arch} machine with ${lease.shape.cpus} vCPUs`,
       };
     try {
-      const answer = await call(ctx, account, "POST", "/sandboxes", {
+      let answer = await call(ctx, account, "POST", "/sandboxes", {
         body,
         idempotencyKey: lease.leaseId,
         timeoutMs: START_BUDGET_MS,
       });
+      // An account without the environment: start with nothing of the account's, as before, and
+      // leave the stop to release().
+      if (answer.status === 400 && errorCode(answer.body) === "unknown_environment") {
+        const { environment: _, ...rest } = body;
+        answer = await call(ctx, account, "POST", "/sandboxes", {
+          body: { ...rest, noEnv: true },
+          idempotencyKey: `${lease.leaseId}-noenv`,
+          timeoutMs: START_BUDGET_MS,
+        });
+      }
       if (answer.status === 200 || answer.status === 201 || answer.status === 202) {
         const sandbox = (answer.body as { sandbox?: unknown } | null)?.sandbox;
         if (!isSandbox(sandbox))

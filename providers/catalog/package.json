@@ -10,7 +10,8 @@
   },
   "scripts": {
     "generate": "node generate.ts",
-    "try": "node try-adapter.ts"
+    "try": "node try-adapter.ts",
+    "boat-environment": "node boat/setup-environment.ts"
   },
   "dependencies": {
     "@relayrunner/provider-adapter": "workspace:*"

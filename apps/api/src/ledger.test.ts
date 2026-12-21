@@ -59,7 +59,7 @@ describe("mergeNewestFirst", () => {
   test("interleaves two newest-first lists into one", () => {
     const topUps = [topUp("t2", 30), topUp("t1", 10)];
     const charges = [charge("c3", 40), charge("c2", 20), charge("c1", 5)];
-    const { page, more } = mergeNewestFirst(topUps, charges, 10);
+    const { page, more } = mergeNewestFirst([topUps, charges], 10);
     expect(ids(page)).toEqual(["c3", "t2", "c2", "t1", "c1"]);
     expect(more).toBe(false);
   });
@@ -67,19 +67,19 @@ describe("mergeNewestFirst", () => {
   test("stops at a page and says whether more follow", () => {
     const topUps = [topUp("t1", 10)];
     const charges = [charge("c3", 40), charge("c2", 20), charge("c1", 5)];
-    expect(mergeNewestFirst(topUps, charges, 3)).toMatchObject({ more: true });
-    expect(ids(mergeNewestFirst(topUps, charges, 3).page)).toEqual(["c3", "c2", "t1"]);
-    expect(mergeNewestFirst(topUps, charges, 4).more).toBe(false);
+    expect(mergeNewestFirst([topUps, charges], 3)).toMatchObject({ more: true });
+    expect(ids(mergeNewestFirst([topUps, charges], 3).page)).toEqual(["c3", "c2", "t1"]);
+    expect(mergeNewestFirst([topUps, charges], 4).more).toBe(false);
   });
 
   test("puts a top-up after a charge from the same millisecond", () => {
-    const { page } = mergeNewestFirst([topUp("same", 10)], [charge("same", 10)], 5);
+    const { page } = mergeNewestFirst([[topUp("same", 10)], [charge("same", 10)]], 5);
     expect(page.map((entry) => entry.kind)).toEqual(["top-up", "charge"]);
   });
 
   test("handles an empty side", () => {
-    expect(mergeNewestFirst([], [], 25)).toEqual({ page: [], more: false });
-    expect(ids(mergeNewestFirst([topUp("t1", 1)], [], 25).page)).toEqual(["t1"]);
+    expect(mergeNewestFirst([[], []], 25)).toEqual({ page: [], more: false });
+    expect(ids(mergeNewestFirst([[topUp("t1", 1)], []], 25).page)).toEqual(["t1"]);
   });
 });
 

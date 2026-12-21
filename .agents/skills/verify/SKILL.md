@@ -1,0 +1,51 @@
+---
+name: verify
+description: Check a change by running the part of RelayRunner it touches (dashboard, site, API, CLI) the way a person would use it, then show the output or screenshots. Use before calling a change done or opening a PR.
+---
+
+# Verify a change
+
+`pnpm check` (lint, knip, format, typecheck and tests) has to pass first. This skill covers what the checks can't show: that the change works when someone uses it. Everything here runs from a fresh clone with no secrets.
+
+## Dashboard (`apps/web`)
+
+Start it against sample data, with no API and no sign-in:
+
+```sh
+pnpm install --frozen-lockfile
+VITE_AUTH_DISABLED=true pnpm --dir apps/web dev --port 5179 --strictPort
+```
+
+Open the page you changed at `http://localhost:5179` with Playwright. Sample data lives in `apps/web/src/lib/sample/`, and some variants take a query param, such as `?sample=personal` or `?sample=low-balance`.
+
+- Look at the changed page in light and dark mode, and at a phone width (390px).
+- Try the case that should fail or show nothing: empty data, a long name, a missing value.
+- Upload screenshots with the Uploads MCP or CLI and attach them to the PR. Never commit them.
+
+## Site and docs (`apps/site`)
+
+```sh
+pnpm --dir apps/site dev --port 5178 --strictPort
+```
+
+Look at the changed pages, then run `pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check`.
+
+## API, webhooks and routing (`apps/api`, `apps/webhooks`)
+
+The tests run the Workers against an in-memory D1. Add or extend a test that drives the changed route or webhook from the outside, including one request that should be refused, and run it with `pnpm vitest run <path>`.
+
+When a change needs real webhooks, Durable Objects, containers or migrations, add the `deploy:staging` label to the PR (see `docs/staging.md`) and run a job through staging.
+
+## CLI (`apps/cli`)
+
+```sh
+cd apps/cli
+cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+cargo run -- <the command you changed> --help
+```
+
+Run the changed command, once with an invalid input, and show what it prints.
+
+## Report
+
+In the PR or your reply, list what you ran, paste the relevant output, and link the screenshots. Say what you couldn't check and why.

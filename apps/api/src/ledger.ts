@@ -1,10 +1,11 @@
-// A workspace's balance as one list: its top-ups (balance_credit) and its charges for partner
-// runners (receipt), newest first, each with the balance once it counted. Neither table changes
+// A workspace's balance as one list: its top-ups (balance_credit), its charges for partner runners
+// (receipt) and its refunds and disputes (balance_adjustment, src/reversals.ts), newest first, each with the balance once it counted. Neither table changes
 // after a row is written, so a page is read from both tables and merged here, and the running
 // balance comes from one sum over everything at or before the page's newest entry. Active holds
 // (src/holds.ts) come on the first page, apart from the entries: they aren't on the balance yet.
 import type {
   BalanceLedger,
+  LedgerAdjustment,
   LedgerCharge,
   LedgerEntry,
   LedgerHold,
@@ -24,9 +25,9 @@ type Kind = LedgerEntry["kind"];
 
 /**
  * Breaks ties between entries written in the same millisecond, after the time and before the id,
- * so the order is total across both tables. Higher sorts newer.
+ * so the order is total across the tables. Higher sorts newer.
  */
-const RANK: Record<Kind, number> = { charge: 0, "top-up": 1 };
+const RANK: Record<Kind, number> = { charge: 0, "top-up": 1, adjustment: 2 };
 
 /** Where an entry sits in the ledger. Newest first is (createdAt, kind's rank, id), descending. */
 export interface LedgerKey {
@@ -58,20 +59,19 @@ export const formatLedgerCursor = (key: LedgerKey) => `${key.createdAt}.${key.ki
 
 /** A `before` value read back, or null when it isn't one formatLedgerCursor wrote. */
 export function parseLedgerCursor(value: string): LedgerKey | null {
-  const match = /^(\d{1,15})\.(top-up|charge)\.([\w-]{1,100})$/.exec(value);
+  const match = /^(\d{1,15})\.(top-up|charge|adjustment)\.([\w-]{1,100})$/.exec(value);
   return match ? { createdAt: Number(match[1]), kind: match[2] as Kind, id: match[3]! } : null;
 }
 
 /**
- * The newest `limit` entries of two lists that are each newest first, and whether more follow.
- * Each list holds up to `limit + 1` rows, so an entry left over in either means another page.
+ * The newest `limit` entries of lists that are each newest first, and whether more follow. Each
+ * list holds up to `limit + 1` rows, so an entry left over in any means another page.
  */
 export function mergeNewestFirst(
-  a: UnbalancedEntry[],
-  b: UnbalancedEntry[],
+  lists: UnbalancedEntry[][],
   limit: number,
 ): { page: UnbalancedEntry[]; more: boolean } {
-  const all = [...a, ...b].sort((x, y) => compareKeys(keyOf(y), keyOf(x)));
+  const all = lists.flat().sort((x, y) => compareKeys(keyOf(y), keyOf(x)));
   return { page: all.slice(0, limit), more: all.length > limit };
 }
 
@@ -147,6 +147,40 @@ async function topUpRows(
     // A grant's operator stays out of the workspace's own ledger.
     createdBy:
       row.name === null || isGranted(row.source) ? null : { name: row.name, image: row.image },
+  }));
+}
+
+async function adjustmentRows(
+  db: Db,
+  workspaceId: string,
+  before: LedgerKey | null,
+  limit: number,
+): Promise<UnbalancedEntry<LedgerAdjustment>[]> {
+  const adjustment = schema.balanceAdjustment;
+  const rows = await db
+    .select({
+      id: adjustment.id,
+      amountMicros: adjustment.amountMicros,
+      reason: adjustment.reason,
+      createdAt: adjustment.createdAt,
+    })
+    .from(adjustment)
+    .where(
+      and(
+        eq(adjustment.workspaceId, workspaceId),
+        before
+          ? beforeKey(adjustment.createdAt, adjustment.id, "adjustment", before, false)
+          : undefined,
+      ),
+    )
+    .orderBy(desc(adjustment.createdAt), desc(adjustment.id))
+    .limit(limit);
+  return rows.map((row) => ({
+    kind: "adjustment",
+    id: row.id,
+    createdAt: row.createdAt.toISOString(),
+    amountMicros: row.amountMicros,
+    reason: row.reason,
   }));
 }
 
@@ -265,7 +299,8 @@ export async function heldRows(db: Db, workspaceId: string): Promise<LedgerHold[
 async function balanceThrough(db: Db, workspaceId: string, key: LedgerKey): Promise<number> {
   const credit = schema.balanceCredit;
   const receipt = schema.receipt;
-  const [[credits], [charges]] = await Promise.all([
+  const adjustment = schema.balanceAdjustment;
+  const [[credits], [charges], [adjustments]] = await Promise.all([
     db
       .select({ total: sql<number>`coalesce(sum(${credit.amountMicros}), 0)` })
       .from(credit)
@@ -284,12 +319,21 @@ async function balanceThrough(db: Db, workspaceId: string, key: LedgerKey): Prom
           beforeKey(receipt.createdAt, receipt.requestId, "charge", key, true),
         ),
       ),
+    db
+      .select({ total: sql<number>`coalesce(sum(${adjustment.amountMicros}), 0)` })
+      .from(adjustment)
+      .where(
+        and(
+          eq(adjustment.workspaceId, workspaceId),
+          beforeKey(adjustment.createdAt, adjustment.id, "adjustment", key, true),
+        ),
+      ),
   ]);
-  return (credits?.total ?? 0) - (charges?.total ?? 0);
+  return (credits?.total ?? 0) - (charges?.total ?? 0) + (adjustments?.total ?? 0);
 }
 
 /**
- * A page of the workspace's top-ups and charges, newest first, after `before` (the last entry of
+ * A page of the workspace's top-ups, charges and adjustments, newest first, after `before` (the last entry of
  * the page before). Paging by (time, kind, id) keeps an entry written while someone pages from
  * showing twice. The running balance is summed through the page's newest entry, after the page is
  * read, so a charge that lands in between can't put the two out of step.
@@ -301,12 +345,13 @@ export async function readLedger(
   limit = LEDGER_PAGE,
 ): Promise<BalanceLedger> {
   // One more than a page from each table, to tell whether another page follows.
-  const [topUps, charges, held] = await Promise.all([
+  const [topUps, charges, adjustments, held] = await Promise.all([
     topUpRows(db, workspaceId, before, limit + 1),
     chargeRows(db, workspaceId, before, limit + 1),
+    adjustmentRows(db, workspaceId, before, limit + 1),
     before ? [] : heldRows(db, workspaceId),
   ]);
-  const { page, more } = mergeNewestFirst(topUps, charges, limit);
+  const { page, more } = mergeNewestFirst([topUps, charges, adjustments], limit);
   const first = page[0];
   if (!first) return { held, entries: [], next: null };
   const entries = withRunningBalance(page, await balanceThrough(db, workspaceId, keyOf(first)));

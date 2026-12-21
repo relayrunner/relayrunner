@@ -4,7 +4,9 @@
 import type { UsageMethod } from "@relayrunner/providers/catalog";
 import { queryOptions } from "@tanstack/react-query";
 import { KeyRoundIcon, TicketIcon, WalletIcon } from "lucide-react";
+import { leasesHosted } from "@relayrunner/providers/sandbox";
 import { formatMicros, readBalance } from "@/lib/balance";
+import { providerInfo } from "@/lib/provider-catalog";
 
 export const METHOD_LABELS: Record<UsageMethod, { label: string; icon: typeof WalletIcon }> = {
   subscription: { label: "Subscription", icon: TicketIcon },
@@ -23,3 +25,15 @@ export const balanceQuery = queryOptions({
 
 /** A balance in whole cents, as headings show it. */
 export const balanceText = (micros: number) => formatMicros(Math.floor(micros / 10_000) * 10_000);
+
+/**
+ * Whether the Router pays for a hosted provider's step from the balance, leasing a machine with
+ * the provider's adapter: its Balance method is on, and the workspace can't use its subscription
+ * there (that method is off, or the org hasn't installed the provider's GitHub App).
+ */
+export function viaBalance(key: string, installedApps: readonly string[] | null) {
+  if (!leasesHosted(key)) return false;
+  const { methods } = providerInfo(key);
+  if (methods.balance !== true) return false;
+  return methods.subscription === false || (!!installedApps && !installedApps.includes(key));
+}

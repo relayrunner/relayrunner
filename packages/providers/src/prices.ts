@@ -1,23 +1,22 @@
-// List prices for hosted runners, in USD, read from each service's public price page. They are
-// estimates: RelayRunner never sees the bill, so plan allowances, credits and discounts are left
-// out.
+// List prices for hosted runners, in USD, from our copy of each provider's prices
+// (providers/catalog/<id>/prices.json, GitHub's included). They are estimates: RelayRunner never
+// sees the bill, so plan allowances, credits and discounts are left out.
 //
 // Code says how prices are shaped: which rates a provider has and how a runner label turns into
-// one (a size times a per-vCPU rate, say). The numbers are dated book prices, keyed by rate. The
-// ones below are the base list; the API adds prices operators record in D1 on top, so a price
-// change needs no deploy. A change is a new price from the day it took effect, and old ones stay, so
-// a job is always priced at what a minute cost on the day it ran. Provider API leases aren't
-// priced from this book but from the prices a provider lists in its version 2 price file
-// (provider_listed_price).
+// one (a size times a per-vCPU rate, say). The numbers are dated book prices, keyed by rate. A
+// change is a new price in our copy from the day it took effect, made in a pull request, and old
+// ones stay, so a job is always priced at what a minute cost on the day it ran. The daily check
+// stores our copy, and the API prices jobs from what it stored; this base list is only the fallback
+// when that can't be read.
 import {
   bookPricesOf,
   CATALOG,
   CATALOG_IDS,
-  type CatalogId,
   isCatalogId,
   labelPlatform,
   type NamespaceShape,
   namespaceUnits,
+  ourCopy,
   platformOf,
   ratesOf,
 } from "@relayrunner/provider-catalog";
@@ -31,25 +30,23 @@ export const PRICES_CHECKED = "2026-11-11";
 /** The systems runners come in, for comparing runners across providers. */
 export type RunnerPlatform = "linux" | "arm" | "windows" | "windows-arm" | "macos";
 
-/** A GitHub larger runner: what it's called, its billing SKU, size and list price. */
+/** A GitHub larger runner: what it's called, its billing SKU and size (its price: our copy). */
 export interface GitHubLargerRunner {
   rate: string;
   sku: string;
   name: string;
   platform: RunnerPlatform | "gpu";
   size: RunnerSize;
-  usd: number;
 }
 
 // Linux and Windows larger runners: 4 GB a core.
-const coreLadder = (os: "linux" | "windows", arm: boolean, prices: [number, number][]) =>
-  prices.map(([cores, usd]): GitHubLargerRunner => ({
+const coreLadder = (os: "linux" | "windows", arm: boolean, cores: number[]) =>
+  cores.map((cores): GitHubLargerRunner => ({
     rate: `${os}${arm ? "-arm" : ""}-${cores}-core`,
     sku: `${os}_${cores}_core${arm ? "_arm" : ""}`,
     name: `${os === "linux" ? "Linux" : "Windows"}${arm ? " Arm" : ""} ${cores}-core`,
     platform: os === "linux" ? (arm ? "arm" : "linux") : arm ? "windows-arm" : "windows",
     size: { vcpus: cores, memoryGb: cores * 4 },
-    usd,
   }));
 
 /**
@@ -66,7 +63,6 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "Linux Advanced 2-core",
     platform: "linux",
     size: { vcpus: 2, memoryGb: 8 },
-    usd: 0.006,
   },
   {
     rate: "linux-arm-2-core-larger",
@@ -74,7 +70,6 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "Linux Arm 2-core",
     platform: "arm",
     size: { vcpus: 2, memoryGb: 8 },
-    usd: 0.005,
   },
   {
     rate: "windows-arm-2-core-larger",
@@ -82,45 +77,17 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "Windows Arm 2-core",
     platform: "windows-arm",
     size: { vcpus: 2, memoryGb: 8 },
-    usd: 0.008,
   },
-  ...coreLadder("linux", false, [
-    [4, 0.012],
-    [8, 0.022],
-    [16, 0.042],
-    [32, 0.082],
-    [64, 0.162],
-    [96, 0.252],
-  ]),
-  ...coreLadder("linux", true, [
-    [4, 0.008],
-    [8, 0.014],
-    [16, 0.026],
-    [32, 0.05],
-    [64, 0.098],
-  ]),
-  ...coreLadder("windows", false, [
-    [4, 0.022],
-    [8, 0.042],
-    [16, 0.082],
-    [32, 0.162],
-    [64, 0.322],
-    [96, 0.552],
-  ]),
-  ...coreLadder("windows", true, [
-    [4, 0.014],
-    [8, 0.026],
-    [16, 0.05],
-    [32, 0.098],
-    [64, 0.194],
-  ]),
+  ...coreLadder("linux", false, [4, 8, 16, 32, 64, 96]),
+  ...coreLadder("linux", true, [4, 8, 16, 32, 64]),
+  ...coreLadder("windows", false, [4, 8, 16, 32, 64, 96]),
+  ...coreLadder("windows", true, [4, 8, 16, 32, 64]),
   {
     rate: "macos-xl",
     sku: "macos_xl",
     name: "macOS M2 Pro",
     platform: "macos",
     size: { vcpus: 5, memoryGb: 14 },
-    usd: 0.102,
   },
   {
     rate: "macos-l",
@@ -128,7 +95,6 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "macOS 12-core",
     platform: "macos",
     size: { vcpus: 12, memoryGb: 30 },
-    usd: 0.077,
   },
   {
     rate: "linux-4-core-gpu",
@@ -136,7 +102,6 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "Linux GPU 4-core",
     platform: "gpu",
     size: { vcpus: 4, memoryGb: 28 },
-    usd: 0.052,
   },
   {
     rate: "windows-4-core-gpu",
@@ -144,35 +109,21 @@ export const GITHUB_LARGER: GitHubLargerRunner[] = [
     name: "Windows GPU 4-core",
     platform: "gpu",
     size: { vcpus: 4, memoryGb: 28 },
-    usd: 0.102,
   },
 ];
 
-// GitHub's. The runner clouds' come from the prices in their prices.json (ratesOf).
-const CODE_RATES = {
-  github: {
-    "linux-1-core": "runner",
-    "linux-2-core": "runner",
-    "linux-arm-2-core": "runner",
-    "windows-2-core": "runner",
-    "windows-arm-2-core": "runner",
-    macos: "runner",
-    ...Object.fromEntries(GITHUB_LARGER.map(({ rate }) => [rate, "runner" as const])),
-  },
-} as const satisfies Partial<Record<ProviderId, Record<string, "vcpu" | "runner">>>;
+// Every provider with our copy of its prices: the runner clouds, and GitHub (providers/catalog/github).
+const COPY_IDS = ["github", ...CATALOG_IDS] as const;
 
-export type PricedProvider = keyof typeof CODE_RATES | CatalogId;
+export type PricedProvider = (typeof COPY_IDS)[number];
 
 /** A provider's rates, and what one minute of each is per. */
-export const RATES: Record<PricedProvider, Readonly<Record<string, "vcpu" | "runner">>> = {
-  ...CODE_RATES,
-  ...(Object.fromEntries(
-    CATALOG_IDS.flatMap((id) => {
-      const prices = CATALOG[id].prices;
-      return prices ? [[id, ratesOf(prices)]] : [];
-    }),
-  ) as Record<CatalogId, Record<string, "vcpu" | "runner">>),
-};
+export const RATES = Object.fromEntries(
+  COPY_IDS.flatMap((id) => {
+    const prices = ourCopy(id);
+    return prices ? [[id, ratesOf(prices)]] : [];
+  }),
+) as Record<PricedProvider, Readonly<Record<string, "vcpu" | "runner">>>;
 
 /** GitHub's standard hosted runners, the ones jobs name by a fixed label. */
 export type GitHubRunner =
@@ -230,26 +181,13 @@ export interface BookPrice {
   createdBy?: string;
 }
 
-// GitHub's. The runner clouds' come from their prices.json.
-const CODE_PRICES: BookPrice[] = [
-  // GitHub, in a private repo; standard runners are free in public ones.
-  // https://docs.github.com/en/billing/reference/actions-runner-pricing
-  { provider: "github", rate: "linux-1-core", usd: 0.002, from: "2026-11-11" },
-  { provider: "github", rate: "linux-2-core", usd: 0.006, from: "2026-11-11" },
-  { provider: "github", rate: "linux-arm-2-core", usd: 0.005, from: "2026-11-11" },
-  { provider: "github", rate: "windows-2-core", usd: 0.01, from: "2026-11-11" },
-  { provider: "github", rate: "windows-arm-2-core", usd: 0.01, from: "2026-11-11" },
-  { provider: "github", rate: "macos", usd: 0.062, from: "2026-11-11" },
-  ...GITHUB_LARGER.map(({ rate, usd }) => ({ provider: "github", rate, usd, from: "2026-11-20" })),
-];
-
-// A runner cloud's prices, as book rows: USD a minute, per vCPU for a `cpu` price.
-const catalogPrices = (id: CatalogId): BookPrice[] => {
-  const prices = CATALOG[id].prices;
+// A provider's prices from our copy, as book rows: USD a minute, per vCPU for a `cpu` price.
+const copyPrices = (id: PricedProvider): BookPrice[] => {
+  const prices = ourCopy(id);
   return prices ? bookPricesOf(prices).map((price) => ({ provider: id, ...price })) : [];
 };
 
-export const BASE_PRICES: BookPrice[] = [...CODE_PRICES, ...CATALOG_IDS.flatMap(catalogPrices)];
+export const BASE_PRICES: BookPrice[] = COPY_IDS.flatMap(copyPrices);
 
 /** A UTC day (YYYY-MM-DD) as epoch ms at its midnight. */
 export const dayMs = (day: string) => Date.parse(`${day}T00:00:00Z`);

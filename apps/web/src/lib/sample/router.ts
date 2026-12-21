@@ -69,6 +69,15 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
       isDefault: false,
     };
+  // A workspace with no runner cloud's GitHub App, using them through the balance only
+  // (?sample=balance-only).
+  if (sample === "balance-only")
+    return {
+      order: {
+        steps: [{ key: "groundbox" }, { key: "boat" }, { key: "machine" }, { key: "github" }],
+      },
+      isDefault: false,
+    };
   if (sample === "capped")
     return {
       order: {
@@ -131,7 +140,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
       plan: "sponsored",
       balanceUsd: 50,
     };
-  return sampleFreeMinutes(provider, sample !== `no-${provider}`);
+  return sampleFreeMinutes(provider, sample !== `no-${provider}` && sample !== "balance-only");
 }
 
 /**

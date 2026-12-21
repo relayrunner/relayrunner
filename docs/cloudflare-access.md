@@ -53,7 +53,7 @@ A user delete also removes their sessions, GitHub sign-in and device codes, so a
 
 ## Runner prices
 
-`/admin/prices` lists each provider rate's prices by the day they took effect, from our copy of each provider's prices (`providers/catalog/<id>/prices.json`, plus GitHub's in `packages/providers/src/prices.ts`). Jobs are priced at the rate on the day they ran, so a price change is a new dated price in the copy, never an edit. Prices change only in a pull request to the copy. Operator session and Access, as above:
+`/admin/prices` lists each provider rate's prices by the day they took effect, from our copy of each provider's prices (`providers/catalog/<id>/prices.json`, GitHub's included). Jobs are priced at the rate on the day they ran, so a price change is a new dated price in the copy, never an edit. Prices change only in a pull request to the copy. Operator session and Access, as above:
 
 | Route                                | What it does                                                                                           |
 | ------------------------------------ | ------------------------------------------------------------------------------------------------------ |

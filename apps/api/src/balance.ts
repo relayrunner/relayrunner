@@ -11,7 +11,7 @@ import {
   type TopUpRefusal,
 } from "@relayrunner/billing";
 import type { Balance } from "@relayrunner/api-types";
-import { API_PROVIDER_IDS } from "@relayrunner/providers/sandbox";
+import { API_PROVIDER_IDS, LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { eq, sql } from "drizzle-orm";
 import { schema, type Db } from "./db/index.ts";
 import { heldMicros } from "./holds.ts";
@@ -25,12 +25,14 @@ const table = schema.balanceCredit;
 const MICROS_PER_CENT = 10_000;
 
 /**
- * The workspace's balance, in millionths of a US dollar: its credits minus its receipts. Holds
+ * The workspace's balance, in millionths of a US dollar: its credits minus its receipts, plus its
+ * adjustments (refunds and disputes take money off, src/reversals.ts). Holds
  * (src/holds.ts) keep new charges within it; receipts from before holds may have taken it below zero.
  */
 export async function balanceMicros(db: Db, workspaceId: string): Promise<number> {
   const receipt = schema.receipt;
-  const [[credits], [charges]] = await Promise.all([
+  const adjustment = schema.balanceAdjustment;
+  const [[credits], [charges], [adjustments]] = await Promise.all([
     db
       .select({ total: sql<number>`coalesce(sum(${table.amountMicros}), 0)` })
       .from(table)
@@ -39,8 +41,12 @@ export async function balanceMicros(db: Db, workspaceId: string): Promise<number
       .select({ total: sql<number>`coalesce(sum(${receipt.amountMicros}), 0)` })
       .from(receipt)
       .where(eq(receipt.workspaceId, workspaceId)),
+    db
+      .select({ total: sql<number>`coalesce(sum(${adjustment.amountMicros}), 0)` })
+      .from(adjustment)
+      .where(eq(adjustment.workspaceId, workspaceId)),
   ]);
-  return (credits?.total ?? 0) - (charges?.total ?? 0);
+  return (credits?.total ?? 0) - (charges?.total ?? 0) + (adjustments?.total ?? 0);
 }
 
 export async function readBalance(
@@ -54,7 +60,7 @@ export async function readBalance(
   const spendable = balance - held;
   // The same test the pick makes before pricing a lease (holdFits in src/holds.ts), so the Router
   // page warns about what it skips. A hold's size depends on the job's shape, so this is the floor.
-  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS];
+  const lowFor = spendable > 0 ? [] : [...API_PROVIDER_IDS, ...LEASED_HOSTED_IDS];
   return { balanceMicros: balance, heldMicros: held, spendableMicros: spendable, lowFor };
 }
 

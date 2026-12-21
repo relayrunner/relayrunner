@@ -15,6 +15,7 @@ export function sampleRouterAccounts(
     accountType: "Organization",
     grossAmount: 0,
     netAmount: 0,
+    overageAmount: 0,
     burnRatePerHour: 14,
     budget: null,
     cycleStart,
@@ -57,6 +58,7 @@ export function sampleRouterAccounts(
       usedMinutes: 2520,
       // Larger runners bill from the first minute, so a team under its included minutes still pays.
       netAmount: 18.4,
+      overageAmount: 18.4,
     },
   ];
 }

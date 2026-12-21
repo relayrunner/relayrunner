@@ -17,6 +17,8 @@ import type { ProviderRefusal } from "../routing/routing.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { leaseCancelled } from "@relayrunner/provider-adapter";
+import type { HostedProviderId } from "@relayrunner/providers";
+import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import {
   adapterContext,
   type CancelReason,
@@ -1077,7 +1079,8 @@ export class ProviderRunner extends DurableObject<Env> {
         repositoryId: job.repositoryId,
         runId: job.runId,
         runAttempt: job.runAttempt,
-        key: job.provider,
+        // A Provider API provider, or a hosted one leased through the balance.
+        key: job.provider as SandboxProviderId | HostedProviderId,
         label: job.label,
         queuedAt: queued.queuedAt,
         failed,

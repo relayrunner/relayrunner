@@ -7,6 +7,7 @@ export const BILLING_EVENTS = [
   "stripe.signature_invalid",
   "stripe.subscription_unmatched",
   "balance.credited",
+  "balance.adjusted",
   "balance.granted",
   "balance.top_up_mismatch",
   "balance.top_up_no_workspace",

@@ -7,17 +7,16 @@
 import type { AdapterAccount, ProviderAdapter } from "@relayrunner/provider-adapter";
 import { providerApiAdapter } from "@relayrunner/provider-adapter/provider-api";
 import { ADAPTERS, type AdapterId } from "@relayrunner/provider-catalog/adapters";
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { Db } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { customerId, providerApiAccount } from "./provider-api.ts";
 
-// The catalog can hold an adapter for a provider the Router doesn't send jobs to yet, such as
-// Groundbox while it's being tried out: only a sandbox provider's adapter is ever reached here.
+// Every adapter in the catalog: a Provider API provider's, and a hosted runner cloud's that the
+// Router leases from when a workspace uses it through the balance (leasesHosted).
 const ADAPTER_IDS = Object.keys(ADAPTERS) as AdapterId[];
 
-const adapterOf = (provider: SandboxProviderId): ProviderAdapter<unknown> | null =>
+const adapterOf = (provider: string): ProviderAdapter<unknown> | null =>
   (ADAPTER_IDS as string[]).includes(provider)
     ? (ADAPTERS[provider as AdapterId] as ProviderAdapter<unknown>)
     : null;
@@ -29,7 +28,7 @@ const adapterOf = (provider: SandboxProviderId): ProviderAdapter<unknown> | null
 export type ComputeKind = "api" | "adapter";
 
 export function computeKind(provider: string): ComputeKind {
-  const adapter = adapterOf(provider as SandboxProviderId);
+  const adapter = adapterOf(provider);
   return !adapter || adapter === providerApiAdapter() ? "api" : "adapter";
 }
 
@@ -47,7 +46,7 @@ export interface ProviderConnection<Account = unknown> {
 export async function providerConnection(
   env: Env,
   db: Db,
-  provider: SandboxProviderId,
+  provider: string,
   workspaceId: string,
 ): Promise<ProviderConnection | null> {
   const adapter = adapterOf(provider);

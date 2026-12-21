@@ -72,7 +72,7 @@ describe("sandboxBody", () => {
       name: lease.leaseId,
       labels: { customer: "cus-abc", lease: lease.leaseId },
       env: { JIT_CONFIG: "jit-secret" },
-      noEnv: true,
+      environment: "relayrunner-ci",
       monitoring: false,
       failFast: true,
       ttlSeconds: 3600,
@@ -80,6 +80,12 @@ describe("sandboxBody", () => {
     // The JIT config is read from env on the machine, never written into the script.
     expect(body?.setupScript).toContain('--jitconfig "$JIT_CONFIG"');
     expect(body?.setupScript).not.toContain("jit-secret");
+    expect(body).not.toHaveProperty("noEnv");
+  });
+
+  it("stops its own sandbox once the runner exits", () => {
+    const script = sandboxBody(lease)?.setupScript ?? "";
+    expect(script.indexOf('stop "$BOAT_ID"')).toBeGreaterThan(script.indexOf("./run.sh"));
   });
 
   it("caps the lifetime at a CI sandbox's 6 hours", () => {
@@ -115,6 +121,20 @@ describe("start", () => {
     const headers = calls[0].init.headers as Record<string, string>;
     expect(headers.authorization).toBe("Bearer boat_test");
     expect(headers["idempotency-key"]).toBe(lease.leaseId);
+  });
+
+  it("starts with noEnv on an account without the environment", async () => {
+    const { calls, ctx } = fake(
+      json(400, { ok: false, code: "unknown_environment", error: { code: "unknown_environment" } }),
+      json(202, { ok: true, sandbox: sandbox() }),
+    );
+    expect(await boat.start(ctx, account, lease)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(2);
+    const retry = JSON.parse(String(calls[1].init.body));
+    expect(retry.noEnv).toBe(true);
+    expect(retry).not.toHaveProperty("environment");
+    const headers = calls[1].init.headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toBe(`${lease.leaseId}-noenv`);
   });
 
   it("refuses a shape without calling Boat", async () => {

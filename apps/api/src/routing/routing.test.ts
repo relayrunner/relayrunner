@@ -1472,6 +1472,7 @@ describe("decideRoute with a minutes limit", () => {
     usedMinutes: 1000,
     grossAmount: 6,
     netAmount: 0,
+    overageAmount: 0,
     burnRatePerHour: 30,
     budget: null,
     cycleStart: "2026-11-01T00:00:00.000Z",

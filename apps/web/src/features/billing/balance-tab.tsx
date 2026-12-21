@@ -1,6 +1,6 @@
 import { useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import { AppError } from "@relayrunner/errors";
-import { PlusIcon } from "lucide-react";
+import { PlusIcon, Undo2Icon } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
 import { AutoTopUpCard } from "@/components/auto-top-up-card";
 import { ProviderMark, providerStyle, TILE } from "@/components/providers";
@@ -25,6 +25,7 @@ import {
   formatBilledSeconds,
   formatMicros,
   formatSignedMicros,
+  type LedgerAdjustment,
   type LedgerCharge,
   type LedgerEntry,
   type LedgerHold,
@@ -292,6 +293,8 @@ function LedgerRow({ entry }: { entry: LedgerEntry }) {
       <TableCell className="max-w-64">
         {entry.kind === "charge" ? (
           <ChargeDescription charge={entry} />
+        ) : entry.kind === "adjustment" ? (
+          <AdjustmentDescription adjustment={entry} />
         ) : (
           <TopUpDescription topUp={entry} />
         )}
@@ -388,6 +391,28 @@ function TopUpDescription({ topUp }: { topUp: LedgerTopUp }) {
               ? "Charged to the saved card"
               : `Added by ${topUp.createdBy?.name ?? "a former member"}`}
         </span>
+      </span>
+    </span>
+  );
+}
+
+const ADJUSTMENT_TEXT: Record<LedgerAdjustment["reason"], { title: string; detail: string }> = {
+  refund: { title: "Refund", detail: "A top-up was refunded to its card" },
+  dispute: { title: "Dispute", detail: "A top-up's payment was disputed" },
+  dispute_won: { title: "Dispute won", detail: "The disputed payment came back" },
+};
+
+/** A top-up's refund or dispute taking its money off the balance, or a won dispute putting it back. */
+function AdjustmentDescription({ adjustment }: { adjustment: LedgerAdjustment }) {
+  const text = ADJUSTMENT_TEXT[adjustment.reason];
+  return (
+    <span className="flex items-center gap-2">
+      <span aria-hidden className={cn(TILE, "size-5 rounded-[5px] bg-muted text-muted-foreground")}>
+        <Undo2Icon className="size-3" />
+      </span>
+      <span className="grid leading-tight">
+        <span>{text.title}</span>
+        <span className="text-xs text-muted-foreground">{text.detail}</span>
       </span>
     </span>
   );

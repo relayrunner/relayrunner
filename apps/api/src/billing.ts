@@ -11,6 +11,7 @@ import {
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { onAutoTopUpIntent, onSaveCardSession } from "./auto-top-up.ts";
 import { onTopUpSession } from "./balance.ts";
+import { onChargeRefunded, onDisputeClosed, onDisputeCreated } from "./reversals.ts";
 import { schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { log } from "./log.ts";
@@ -105,9 +106,9 @@ async function subscriptionWorkspace(
 }
 
 /**
- * The webhook's handlers: the events that change a workspace's plan, and finished balance top-ups
- * (src/balance.ts). A card top-up is paid when its Checkout completes; the async event covers a
- * payment that settles later.
+ * The webhook's handlers: the events that change a workspace's plan, finished balance top-ups
+ * (src/balance.ts), and refunds and disputes (src/reversals.ts). A card top-up is paid when its
+ * Checkout completes; the async event covers a payment that settles later.
  */
 export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> {
   const sync = async (id: string | null) => {
@@ -130,5 +131,11 @@ export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> 
     "customer.subscription.created": onSubscription,
     "customer.subscription.updated": onSubscription,
     "customer.subscription.deleted": onSubscription,
+    "charge.refunded": async (event) =>
+      onChargeRefunded(await stripeClient(env), db, event.data.object as Stripe.Charge),
+    "charge.dispute.created": async (event) =>
+      onDisputeCreated(await stripeClient(env), db, (event.data.object as Stripe.Dispute).id),
+    "charge.dispute.closed": async (event) =>
+      onDisputeClosed(await stripeClient(env), db, (event.data.object as Stripe.Dispute).id),
   };
 }

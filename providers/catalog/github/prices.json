@@ -1,0 +1,554 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "linux-1-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 1
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-2-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-2-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.005",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 2
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-2-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 2
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-2-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 2
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "macos",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.062",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 3
+      },
+      "from": "2026-11-11",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-2-core-advanced",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-2-core-larger",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.005",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-2-core-larger",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.008",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-4-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.012",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-8-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.022",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-16-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.042",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-32-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.082",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-64-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.162",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 64,
+        "memory_gib": 256
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-96-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.252",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 96,
+        "memory_gib": 384
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-4-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.008",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-8-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.014",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-16-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.026",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-32-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.05",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-arm-64-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.098",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64",
+        "cpus": 64,
+        "memory_gib": 256
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-4-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.022",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-8-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.042",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-16-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.082",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-32-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.162",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-64-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.322",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 64,
+        "memory_gib": 256
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-96-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.552",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 96,
+        "memory_gib": 384
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-4-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.014",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-8-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.026",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-16-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.05",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-32-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.098",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 32,
+        "memory_gib": 128
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-arm-64-core",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.194",
+      "shape": {
+        "os": "windows",
+        "arch": "arm64",
+        "cpus": 64,
+        "memory_gib": 256
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "macos-xl",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.102",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64",
+        "cpus": 5,
+        "memory_gib": 14
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "macos-l",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.077",
+      "shape": {
+        "os": "macos",
+        "arch": "x64",
+        "cpus": 12,
+        "memory_gib": 30
+      },
+      "tier": "larger",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "linux-4-core-gpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.052",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 28
+      },
+      "tier": "gpu",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    },
+    {
+      "rate": "windows-4-core-gpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.102",
+      "shape": {
+        "os": "windows",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 28
+      },
+      "tier": "gpu",
+      "from": "2026-11-20",
+      "source": "https://docs.github.com/en/billing/reference/actions-runner-pricing"
+    }
+  ]
+}
