@@ -342,6 +342,14 @@ export class RunnerClient {
     await done;
   }
 
+  // Tells GitHub the runner is going, keeping the session id for a job already on its way.
+  async endSession() {
+    await this.request(
+      "DELETE",
+      join(this.jit.runner.ServerUrlV2, `session?sessionId=${this.sessionId}`),
+    );
+  }
+
   // A session left open makes the next attempt with this runner fail with a 409.
   async closeSession() {
     if (!this.sessionId) return;
@@ -357,7 +365,7 @@ const POLL_TIMEOUT_MS = 60_000;
 /** How long a waiting runner goes between checks that it is still needed. */
 export const LEAVE_CHECK_MS = 15_000;
 /** How long a runner that has left GitHub keeps listening, for a job sent just before it left. */
-const DRAIN_MS = 3_000;
+const DRAIN_MS = 10_000;
 
 /**
  * Long-polls until GitHub offers the runner a job, or `waitMs` passes (null).
@@ -391,8 +399,10 @@ export async function waitForJob(
   const scheduleCheck = () => {
     if (leave && !over) leaveTimer = setTimeout(() => void check(leave), leaveCheckMs);
   };
+  let leftAt = 0;
   const check = async (leave: () => Promise<boolean>) => {
     left = await leave().catch(() => false);
+    leftAt = Date.now();
     if (!left) scheduleCheck();
     else if (!over) leaveTimer = setTimeout(timeOut, drainMs);
   };
@@ -405,8 +415,18 @@ export async function waitForJob(
       const timer = setTimeout(timeOut, pollTimeoutMs);
       try {
         const request = await client.poll(controller.signal);
+        if (left)
+          log.info("runner.drain", "drain poll ended", {
+            got: !!request,
+            afterMs: Date.now() - leftAt,
+          });
         if (request) return request;
       } catch (error) {
+        if (left)
+          log.info("runner.drain", "drain poll failed", {
+            afterMs: Date.now() - leftAt,
+            reason: String(error).slice(0, 200),
+          });
         // GitHub may refuse the poll of a runner that has left.
         if (!left && !(error instanceof Error && error.name === "TimeoutError")) throw error;
       } finally {

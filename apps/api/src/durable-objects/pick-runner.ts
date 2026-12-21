@@ -293,8 +293,7 @@ export class PickRunner extends DurableObject<Env> {
       let left = false;
       const request = await waitForJob(client, WAIT_FOR_JOB_MS, {
         leave: async () => {
-          left = await this.leaveIfLeftOver(work, token!, minted.scope, jit.runnerId);
-          if (left) runnerId = undefined;
+          left = await this.leaveIfLeftOver(work, client!);
           return left;
         },
       });
@@ -545,17 +544,12 @@ export class PickRunner extends DurableObject<Env> {
    * runner took the job, or it was cancelled. Any relay still queued has a runner of its own. False while
    * no webhook has said the job started, or when GitHub won't remove the runner.
    */
-  private async leaveIfLeftOver(
-    work: PickWork,
-    token: string,
-    scope: RunnerScope,
-    runnerId: number,
-  ): Promise<boolean> {
+  private async leaveIfLeftOver(work: PickWork, client: RunnerClient): Promise<boolean> {
     if (!work.workspaceId) return false;
     if (!(await startedJobStatus(createDb(this.env.DB), work.jobId))) return false;
     if (!(await isWorkspaceFlagOn(this.env, "stop-leftover-picks", work.workspaceId))) return false;
     try {
-      await deleteRunner(token, scope, runnerId);
+      await client.endSession();
     } catch (error) {
       logCleanupError("leave", work, error);
       return false;
