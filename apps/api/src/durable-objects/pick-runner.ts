@@ -2,7 +2,6 @@ import { DurableObject } from "cloudflare:workers";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
-import { isWorkspaceFlagOn } from "../flags.ts";
 import { runAttemptTriggeringActor, workflowJobState } from "../github/actions-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { createCheckRun } from "../github/repos-api.ts";
@@ -290,15 +289,7 @@ export class PickRunner extends DurableObject<Env> {
       client = new RunnerClient(decodeJitConfig(jit.encodedJitConfig), version);
       await client.openSession();
       stage = "wait";
-      let left = false;
-      const request = await waitForJob(client, WAIT_FOR_JOB_MS, {
-        leave: async () => {
-          left = await this.leaveIfLeftOver(work, token!, minted.scope, jit.runnerId);
-          if (left) runnerId = undefined;
-          return left;
-        },
-      });
-      if (left) outcome = { result: "left_over" };
+      const request = await waitForJob(client, WAIT_FOR_JOB_MS);
       stage = "claim";
       const job = request ? await client.claim(request) : null;
       if (job) {
@@ -524,9 +515,9 @@ export class PickRunner extends DurableObject<Env> {
     if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
       return this.retryTransient(work, attempt, retries + 1);
     if (!token) return undefined;
-    // The runner answered its own job, or left because the job had started without it: no
-    // replacement, and no 10-second recheck keeping this object awake.
-    if (outcome.claimed === "own" || outcome.result === "left_over") return "done";
+    // The runner answered its own job, so the job has started: no replacement, and no 10-second
+    // recheck keeping this object awake.
+    if (outcome.claimed === "own") return "done";
     try {
       return await this.rearmIfQueued(work, attempt, token);
     } catch (error) {
@@ -538,29 +529,6 @@ export class PickRunner extends DurableObject<Env> {
       logCleanupError("check job status", work, error);
       return undefined;
     }
-  }
-
-  /**
-   * Removes a waiting runner from GitHub once its own job has started or ended without it: another
-   * runner took the job, or it was cancelled. Any relay still queued has a runner of its own. False while
-   * no webhook has said the job started, or when GitHub won't remove the runner.
-   */
-  private async leaveIfLeftOver(
-    work: PickWork,
-    token: string,
-    scope: RunnerScope,
-    runnerId: number,
-  ): Promise<boolean> {
-    if (!work.workspaceId) return false;
-    if (!(await startedJobStatus(createDb(this.env.DB), work.jobId))) return false;
-    if (!(await isWorkspaceFlagOn(this.env, "stop-leftover-picks", work.workspaceId))) return false;
-    try {
-      await deleteRunner(token, scope, runnerId);
-    } catch (error) {
-      logCleanupError("leave", work, error);
-      return false;
-    }
-    return true;
   }
 
   // Stores the relay for a later alarm at GitHub's reset, without touching its attempt: its runner
