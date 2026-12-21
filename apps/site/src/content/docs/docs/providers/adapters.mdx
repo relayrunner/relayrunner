@@ -28,6 +28,7 @@ The adapter can only do what your public API allows. To take jobs, the API needs
 - **Let a retry be safe**, ideally with an idempotency key, so a start retried after a timeout doesn't start a second machine.
 - **Read a machine's state**, so the adapter can tell starting, running and ended apart.
 - **Stop or delete a machine.**
+- **Say no at once when the account is full**, with an error and how long to wait, rather than queueing the start. On-demand jobs from every customer start on RelayRunner's one account with you, so its limits on starts and on machines running at once need room for all of them. Tell us what they are, and whether you can raise them.
 - **Report what one machine used**, such as its billed seconds, by machine id.
 - **Take labels or metadata on a machine**, such as the lease id and the customer id, and filter by them. This is optional when the start's answer carries the machine id, but it makes cleanup and support much easier.
 
@@ -86,7 +87,10 @@ For a complete example, read [`groundbox/adapter.ts`](https://github.com/relayru
 A skeleton, for an API that starts a VM with a command:
 
 ```ts title="providers/catalog/example/adapter.ts"
-import type { AdapterAccount, ProviderAdapter } from "@relayrunner/provider-adapter";
+import type {
+  AdapterAccount,
+  ProviderAdapter,
+} from "@relayrunner/provider-adapter";
 
 const API = "https://api.example.dev/v1";
 
@@ -145,7 +149,8 @@ export default example;
 - **Start GitHub's runner with the JIT config**: `./run.sh --jitconfig <config>`. The config is a secret. Pass it in env or a file, and never log it or keep it after the start.
 - **Tag the machine with `lease` and `customer`.** Then `status`, `cancel` and `usage` can find it by the lease id with a label filter, and the adapter keeps nothing.
 - **Return your id for the machine as `providerRef`.** It's saved on the lease and passed back as `ref` to every later call.
-- **Refuse with a [v1 error code](/docs/providers/adapter-reference#refusal-object)** when you can't take the lease, such as `unsupported` with `size_unavailable` for a shape you don't have, or `quota_exceeded` when the account is out of credit. Set `outcome` to `failed` when nothing started, and `unknown` when something might have. A refusal moves the job to the next step in the customer's runner order. Return `refusal: null` only when your API never answered.
+- **Refuse with a [v1 error code](/docs/providers/adapter-reference#refusal-object)** when you can't take the lease, such as `unsupported` with `size_unavailable` for a shape you don't have, or `quota_exceeded` when the account is out of credit. Set `outcome` to `failed` when nothing started, and `unknown` when something might have. RelayRunner then ends the job and re-runs its relay, which picks the next step in the customer's runner order. Return `refusal: null` only when your API never answered.
+- **Say when you're full.** Refuse with `rate_limited` when a limit on your account is full, such as starts per minute or machines running at once, and with `unavailable` when no machine is ready right now. Set `retryAfterSeconds` to the wait your API gives. RelayRunner skips your provider for that long (30 seconds when you give no wait, 10 minutes at most), so other jobs go straight to the next step instead of being refused. Keep `quota_exceeded` for what waiting won't fix, such as no credit or a plan without that size: it doesn't pause your other jobs.
 
 ### status
 
