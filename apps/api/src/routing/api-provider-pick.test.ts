@@ -7,6 +7,7 @@ import {
   apiProviderPick,
   type ApiPickDeps,
   ProviderBackoff,
+  rateLimitWait,
   startRefusal,
 } from "./api-provider-pick.ts";
 
@@ -87,6 +88,19 @@ describe("apiProviderPick", () => {
     });
     expect(deps.route).not.toHaveBeenCalled();
   });
+
+  test("passes a provider whose start limit is full to the next step, until its wait is up", async () => {
+    let now = 0;
+    deps.now = () => now;
+    deps.backoff.record("mock", { outcome: "full", code: "rate_limited" }, 0, 60);
+
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "full", code: "rate_limited" },
+    });
+    expect(deps.route).not.toHaveBeenCalled();
+    now = 60_000;
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toMatch(/^relayrunner-mock-/);
+  });
 });
 
 describe("ProviderBackoff", () => {
@@ -106,6 +120,17 @@ describe("ProviderBackoff", () => {
     expect(backoff.blocked("mock", 600_000)).toBe(false);
   });
 
+  test("a start-limit refusal skips the provider for its wait, and a taken start clears it", () => {
+    const backoff = new ProviderBackoff();
+    backoff.record("mock", { outcome: "full", code: "rate_limited" }, 0, 90);
+    expect(backoff.limited("mock", 89_999)).toBe(true);
+    expect(backoff.limited("mock", 90_000)).toBe(false);
+    expect(backoff.blocked("mock", 0)).toBe(false);
+    backoff.record("mock", { outcome: "full", code: "rate_limited" }, 0, 90);
+    backoff.record("mock", null, 1);
+    expect(backoff.limited("mock", 1)).toBe(false);
+  });
+
   test("a refusal that isn't a failure, or a success, clears it", () => {
     const backoff = new ProviderBackoff();
     for (let i = 0; i < 3; i++) backoff.record("mock", noAnswer, 0);
@@ -113,6 +138,31 @@ describe("ProviderBackoff", () => {
     expect(backoff.blocked("mock", 1)).toBe(false);
     for (let i = 0; i < 3; i++) backoff.record("mock", { outcome: "full" }, 0);
     expect(backoff.blocked("mock", 0)).toBe(false);
+  });
+});
+
+describe("rateLimitWait", () => {
+  const refusedWith = (status: number, body: unknown) => {
+    const result = startAnswer(status, body);
+    if (result.ok) throw new Error("accepted");
+    return result;
+  };
+
+  test("is the wait a start-limit refusal asks for, up to an hour", () => {
+    const limited = (seconds?: number) =>
+      refusedWith(429, {
+        error: { code: "rate_limited", outcome: "failed", retry_after_seconds: seconds },
+      });
+    expect(rateLimitWait(limited(30))).toBe(30);
+    expect(rateLimitWait(limited(5 * 3600))).toBe(3600);
+    expect(rateLimitWait(limited())).toBe(60);
+  });
+
+  test("is null for any other refusal", () => {
+    expect(
+      rateLimitWait(refusedWith(503, { error: { code: "unavailable", outcome: "failed" } })),
+    ).toBeNull();
+    expect(rateLimitWait({ ok: false, refusal: null, message: "" })).toBeNull();
   });
 });
 

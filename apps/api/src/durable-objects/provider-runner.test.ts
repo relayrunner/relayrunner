@@ -814,6 +814,21 @@ describe("ProviderRunner", () => {
       expect(providerAnswered).toHaveBeenLastCalledWith("mock", null);
     });
 
+    test("tells the Router how long a provider's start limit asked to wait", async () => {
+      api.startRunner.mockResolvedValue(
+        startAnswer(429, {
+          error: { code: "rate_limited", outcome: "failed", retry_after_seconds: 120 },
+        }),
+      );
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(providerAnswered).toHaveBeenCalledWith(
+        "mock",
+        expect.objectContaining({ outcome: "full", code: "rate_limited" }),
+        120,
+      );
+    });
+
     test("a route whose hold was swept places a fresh one when its job queues", async () => {
       await runner.route(job);
       await createDb(env.DB).update(schema.balanceHold).set({ state: "released" });

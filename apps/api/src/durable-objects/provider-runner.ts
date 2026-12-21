@@ -11,6 +11,7 @@ import {
   mintLabelRunner,
   type RouteAnswer,
   type StartAnswer,
+  rateLimitWait,
   startRefusal,
 } from "../routing/api-provider-pick.ts";
 import type { ProviderRefusal } from "../routing/routing.ts";
@@ -554,7 +555,8 @@ export class ProviderRunner extends DurableObject<Env> {
       late: !!queued,
       waitMs,
     });
-    return { ok: false, refused };
+    const wait = rateLimitWait(result);
+    return { ok: false, refused, ...(wait !== null && { retryAfterSeconds: wait }) };
   }
 
   // The request's hold: the route's, linked to the request, when the route still has one; else a
@@ -654,9 +656,14 @@ export class ProviderRunner extends DurableObject<Env> {
       runner = await mintLabelRunner(db, token, job, name);
       answer = await this.launch(job, runner, queued, name);
       // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
-      await this.env.ROUTER.getByName(job.workspaceId)
-        .providerAnswered(job.provider, answer.ok ? null : answer.refused)
-        .catch(() => undefined);
+      const router = this.env.ROUTER.getByName(job.workspaceId);
+      await (
+        answer.ok
+          ? router.providerAnswered(job.provider, null)
+          : answer.retryAfterSeconds === undefined
+            ? router.providerAnswered(job.provider, answer.refused)
+            : router.providerAnswered(job.provider, answer.refused, answer.retryAfterSeconds)
+      ).catch(() => undefined);
     } catch (error) {
       answer = { ok: false, refused: { outcome: "failed", code: "runner_unavailable" } };
       log.warn("provider_api.start", "couldn't start a runner for a late job", {
