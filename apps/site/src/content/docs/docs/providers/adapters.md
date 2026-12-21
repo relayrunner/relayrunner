@@ -1,20 +1,11 @@
 ---
 title: Write an adapter
-description: Take jobs on demand through the API you already have, with a small adapter that RelayRunner runs, instead of building the Provider API.
+description: Take jobs on demand through the API you already have, with a small adapter that RelayRunner runs.
 ---
 
-An adapter is the second way to take jobs [on demand](/docs/providers/overview#on-demand). Like the [Provider API](/docs/providers/provider-api), the customer needs no account with you: RelayRunner asks for one machine per job, and pays for what it used. The difference is who speaks whose API. With the Provider API, you build four endpoints to RelayRunner's spec. With an adapter, you keep the API you already have, and add a small TypeScript file to RelayRunner's repository that calls it.
+An adapter lets RelayRunner take jobs [on demand](/docs/providers/overview#on-demand) through the API your service already has. It's a small TypeScript file in RelayRunner's repository that turns each job's lease into calls to your API: start a machine that runs a one-job GitHub runner, follow it, stop it, and read what it used. The customer needs no account with you, and RelayRunner pays for the compute the adapter starts.
 
-Pick an adapter when your service already has a public API that starts a machine or sandbox and runs a command on it, and you'd rather not host new endpoints. Pick the Provider API when you have no such API yet, or want to own every line of the integration.
-
-|                            | Provider API                                | Adapter                                                   |
-| -------------------------- | ------------------------------------------- | --------------------------------------------------------- |
-| **What you build**         | Four HTTPS endpoints to RelayRunner's spec. | One `adapter.ts` that calls your existing API.            |
-| **Where the code runs**    | On your servers.                            | Inside RelayRunner, reviewed like RelayRunner's own code. |
-| **What RelayRunner holds** | A base URL and an API key.                  | An API key.                                               |
-| **Leases, pricing, usage** | The v1 contract.                            | The same v1 contract, as TypeScript types.                |
-
-Either way, the Router and the ledger can't tell the two apart: each start is a [lease](/docs/providers/provider-api#how-a-job-reaches-you) for one machine and one job, priced from your price file, and settled from the usage you report.
+Write one when your service has a public API that starts a machine or sandbox and runs a command on it. Each start is a [lease](/docs/providers/provider-api#how-a-job-reaches-you) for one machine and one job, priced from your price file and settled from the usage your adapter reports.
 
 A provider can also be a runner cloud that customers reach on [their own accounts](/docs/providers/overview#on-the-customers-own-account) through its labels. Labels and an adapter live side by side in one listing.
 
@@ -182,6 +173,5 @@ Adapters run inside RelayRunner's API, on every customer's jobs, so they're held
 
 ## Next
 
-- [Provider API guide](/docs/providers/provider-api): leases, pricing and usage, which work the same way for an adapter.
-- [Provider API reference](/docs/providers/api): every error and the price file, field by field.
+- [Price file reference](/docs/providers/api#price-file): your machines and prices, field by field.
 - [The adapter interface](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts) and [the catalog's README](https://github.com/relayrunner/relayrunner/tree/main/providers/catalog#adapters).
