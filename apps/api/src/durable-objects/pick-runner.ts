@@ -548,12 +548,7 @@ export class PickRunner extends DurableObject<Env> {
     if (!work.workspaceId) return false;
     if (!(await startedJobStatus(createDb(this.env.DB), work.jobId))) return false;
     if (!(await isWorkspaceFlagOn(this.env, "stop-leftover-picks", work.workspaceId))) return false;
-    try {
-      await client.endSession();
-    } catch (error) {
-      logCleanupError("leave", work, error);
-      return false;
-    }
+    client.status = "Busy";
     return true;
   }
 

@@ -203,11 +203,14 @@ export class RunnerClient {
     return (text ? JSON.parse(text.replace(/^﻿/, "")) : null) as T;
   }
 
+  /** `Busy` polls stay open for messages, but GitHub sends the runner no new job. */
+  status: "Online" | "Busy" = "Online";
+
   private query() {
     if (!this.sessionId) throw new Error("Open a session first.");
     return new URLSearchParams({
       sessionId: this.sessionId,
-      status: "Online",
+      status: this.status,
       runnerVersion: this.version,
       os: "Linux",
       architecture: "X64",
@@ -342,14 +345,6 @@ export class RunnerClient {
     await done;
   }
 
-  // Tells GitHub the runner is going, keeping the session id for a job already on its way.
-  async endSession() {
-    await this.request(
-      "DELETE",
-      join(this.jit.runner.ServerUrlV2, `session?sessionId=${this.sessionId}`),
-    );
-  }
-
   // A session left open makes the next attempt with this runner fail with a 409.
   async closeSession() {
     if (!this.sessionId) return;
@@ -390,7 +385,7 @@ export async function waitForJob(
     drainMs?: number;
   } = {},
 ) {
-  const deadline = Date.now() + waitMs;
+  let deadline = Date.now() + waitMs;
   let left = false;
   let over = false;
   let controller = new AbortController();
@@ -401,14 +396,17 @@ export async function waitForJob(
   };
   let leftAt = 0;
   const check = async (leave: () => Promise<boolean>) => {
-    left = await leave().catch(() => false);
+    if (!(await leave().catch(() => false))) return scheduleCheck();
+    if (over) return;
+    left = true;
     leftAt = Date.now();
-    if (!left) scheduleCheck();
-    else if (!over) leaveTimer = setTimeout(timeOut, drainMs);
+    deadline = Date.now() + drainMs;
+    timeOut();
+    leaveTimer = setTimeout(timeOut, drainMs);
   };
   scheduleCheck();
   try {
-    while (!left && Date.now() < deadline) {
+    while (Date.now() < deadline) {
       // Not AbortSignal.timeout: its timer can't be cancelled, so after a poll that returns early it
       // keeps the Durable Object awake, and billed, for the rest of the minute.
       controller = new AbortController();
