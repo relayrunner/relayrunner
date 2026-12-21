@@ -713,13 +713,20 @@ export class Router extends DurableObject<Env> {
         await Promise.all([
           recordOutcomes(db, [usageLimitOutcome(workspaceId, over)]),
           over &&
-            enqueueOperatorPing({ kind: "usage_limited", workspaceId, day: count.day, ...over }),
+            enqueueOperatorPing({
+              kind: "usage_limited",
+              workspaceId,
+              day: count.day,
+              ...over,
+            }),
         ]);
       }
       return over;
     } catch (error) {
       // A limit that can't be checked lets the relay through.
-      this.log.warn("router.usage_unchecked", "relay limit not checked", { error });
+      this.log.warn("router.usage_unchecked", "relay limit not checked", {
+        error,
+      });
       return null;
     }
   }
@@ -732,7 +739,9 @@ export class Router extends DurableObject<Env> {
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
     } catch (error) {
-      this.log.warn("router.routed_uncounted", "routed job not counted", { error });
+      this.log.warn("router.routed_uncounted", "routed job not counted", {
+        error,
+      });
     }
   }
 
@@ -791,7 +800,9 @@ export class Router extends DurableObject<Env> {
    */
   async drain(): Promise<void> {
     const now = Date.now();
-    const stored = await this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY });
+    const stored = await this.ctx.storage.list<WaitingJob>({
+      prefix: WAIT_KEY,
+    });
     if (stored.size === 0) return this.tellWaiting(new Map());
     const line = waitingLine([...stored.values()], now);
     if (line.length < stored.size) {
@@ -867,7 +878,12 @@ export class Router extends DurableObject<Env> {
       });
       if (result !== "offline") return true;
     } catch (error) {
-      logDispatch({ ...dispatch, result: "error", error, waitMs: Date.now() - entry.queuedAt });
+      logDispatch({
+        ...dispatch,
+        result: "error",
+        error,
+        waitMs: Date.now() - entry.queuedAt,
+      });
     }
     await this.backInLine(route, entry);
     return false;
@@ -906,7 +922,11 @@ export class Router extends DurableObject<Env> {
       const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
       if (!route?.job || route.jobId !== jobId || route.machineId !== machineId) return null;
       const requeues = (route.requeues ?? 0) + 1;
-      const entry: WaitingJob = { ...waitingFrom(route, route.job), requeues, avoid: machineId };
+      const entry: WaitingJob = {
+        ...waitingFrom(route, route.job),
+        requeues,
+        avoid: machineId,
+      };
       if (requeues > MAX_REQUEUES) await this.ctx.storage.delete(ROUTE_KEY + route.id);
       else await this.backInLine(route, entry);
       return { entry, requeues };
@@ -933,7 +953,10 @@ export class Router extends DurableObject<Env> {
     const current = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + entry.id);
     if (current?.jobId === undefined) return false;
     const note = (since: number | undefined) =>
-      this.ctx.storage.put(WAIT_KEY + entry.id, { ...current, noMachineSince: since });
+      this.ctx.storage.put(WAIT_KEY + entry.id, {
+        ...current,
+        noMachineSince: since,
+      });
     if (!none) {
       if (current.noMachineSince !== undefined) await note(undefined);
       return false;
@@ -1002,7 +1025,10 @@ export class Router extends DurableObject<Env> {
         }
       }),
     );
-    const next: WaitingTold = { workspaceId: workspace, machines: Object.fromEntries(waitingOn) };
+    const next: WaitingTold = {
+      workspaceId: workspace,
+      machines: Object.fromEntries(waitingOn),
+    };
     await this.ctx.storage.put(WAITING_TOLD_KEY, next);
   }
 
@@ -1217,7 +1243,9 @@ export class Router extends DurableObject<Env> {
 
   /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
   async updateHealth(jobs: JobSignal[], now: number): Promise<void> {
-    const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
+    const stored = await this.ctx.storage.list<LabelHealth>({
+      prefix: HEALTH_KEY,
+    });
     const states = new Map(
       [...stored].map(([key, state]) => [key.slice(HEALTH_KEY.length), state]),
     );
@@ -1233,7 +1261,11 @@ export class Router extends DurableObject<Env> {
         this.log.info(
           "provider.health_changed",
           state.trippedAt === null ? "runner type recovered" : "runner type unhealthy",
-          { runnerType: id, healthy: state.trippedAt === null, misses: state.misses },
+          {
+            runnerType: id,
+            healthy: state.trippedAt === null,
+            misses: state.misses,
+          },
         );
     }
     // put() and delete() take at most 128 keys at a time; a workspace has far fewer runner types.
@@ -1243,10 +1275,17 @@ export class Router extends DurableObject<Env> {
 
   /** The runner types the Router skips now, for the Router page. */
   async unhealthy() {
-    const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
+    const stored = await this.ctx.storage.list<LabelHealth>({
+      prefix: HEALTH_KEY,
+    });
     return [...stored.values()]
       .filter((state) => state.trippedAt !== null)
-      .map(({ key, label, misses, retryAt }) => ({ key, label, misses, retryAt }));
+      .map(({ key, label, misses, retryAt }) => ({
+        key,
+        label,
+        misses,
+        retryAt,
+      }));
   }
 
   /**
@@ -1288,7 +1327,9 @@ export class Router extends DurableObject<Env> {
 
   // Every machine failing jobs in setup or skipped for it, by machine id.
   private async machineHealth() {
-    const stored = await this.ctx.storage.list<MachineHealth>({ prefix: MACHINE_HEALTH_KEY });
+    const stored = await this.ctx.storage.list<MachineHealth>({
+      prefix: MACHINE_HEALTH_KEY,
+    });
     return new Map(
       [...stored].map(([key, state]) => [key.slice(MACHINE_HEALTH_KEY.length), state]),
     );
@@ -1325,10 +1366,15 @@ export class Router extends DurableObject<Env> {
 
   /**
    * What an API provider answered when a ProviderRunner asked it for a runner at queue time,
-   * counted toward the provider's backoff, which the pick checks before routing to it.
+   * counted toward the provider's backoff, which the pick checks before routing to it. A full
+   * provider is skipped for the wait it named (retryAfterSeconds).
    */
-  async providerAnswered(provider: string, refused: ProviderRefusal | null) {
-    this.providerBackoff.record(provider, refused);
+  async providerAnswered(
+    provider: string,
+    refused: ProviderRefusal | null,
+    retryAfterSeconds?: number | null,
+  ) {
+    this.providerBackoff.record(provider, refused, Date.now(), retryAfterSeconds);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */
@@ -1359,12 +1405,19 @@ export class Router extends DurableObject<Env> {
     if (!workspaceId) return;
     const skip =
       state?.trippedAt != null
-        ? { cause: state.cause, failures: state.failures, retryAt: state.retryAt }
+        ? {
+            cause: state.cause,
+            failures: state.failures,
+            retryAt: state.retryAt,
+          }
         : null;
     try {
       await this.env.MACHINE_LINK.getByName(machineId).setSkipped(machineId, workspaceId, skip);
     } catch (error) {
-      this.log.warn("router.skip_not_sent", "skip not sent to machine", { machineId, error });
+      this.log.warn("router.skip_not_sent", "skip not sent to machine", {
+        machineId,
+        error,
+      });
     }
   }
 
@@ -1530,7 +1583,10 @@ export class Router extends DurableObject<Env> {
       live.map(async (machine): Promise<Candidate> => {
         const { ownerName: _, ...base } = pool.find((entry) => entry.id === machine.id)!;
         if (machine.source !== "github")
-          return { ...base, ...(await this.env.MACHINE_LINK.getByName(machine.id).status()) };
+          return {
+            ...base,
+            ...(await this.env.MACHINE_LINK.getByName(machine.id).status()),
+          };
         // A repo runner has no runner group: it takes its own repo's jobs, which fits checked.
         const runner = (machine.githubRepositoryId === null ? runners?.runners : repoList)?.find(
           (r) => r.id === machine.githubRunnerId,
@@ -1607,7 +1663,9 @@ export class Router extends DurableObject<Env> {
     });
     if (idle.length === 0) return;
     const queued = await queuedJobs(db, job.installationId, Date.now()).catch((error) => {
-      this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
+      this.log.warn("router.queued_jobs_unread", "queued jobs not read", {
+        error,
+      });
       return [];
     });
     const claimed = claimedByQueued(idle, queued, (machine) =>
@@ -1769,7 +1827,10 @@ export class Router extends DurableObject<Env> {
       if (waiting) await this.ctx.storage.delete(WAIT_KEY + waiting.id);
       const trial = trials?.get(machine.id);
       if (trial) {
-        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, { ...trial, trialAt: now });
+        await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, {
+          ...trial,
+          trialAt: now,
+        });
         this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
           machineId: machine.id,
         });
@@ -1914,7 +1975,10 @@ export class Router extends DurableObject<Env> {
     const routes = await this.routes(Date.now());
     const route = routes.find((r) => matches(r) && r.jobId === job.jobId);
     if (route && route.state !== "done")
-      await this.ctx.storage.put(ROUTE_KEY + route.id, { ...route, state: "done" });
+      await this.ctx.storage.put(ROUTE_KEY + route.id, {
+        ...route,
+        state: "done",
+      });
     return route;
   }
 
@@ -1957,7 +2021,11 @@ export class Router extends DurableObject<Env> {
       const waiting = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId);
       if (!waiting) return undefined;
       if (!canClaim(waiting, job)) return null;
-      await this.ctx.storage.put(WAIT_KEY + routeId, { ...waiting, ...named, jobId: job.jobId });
+      await this.ctx.storage.put(WAIT_KEY + routeId, {
+        ...waiting,
+        ...named,
+        jobId: job.jobId,
+      });
       return "waiting" as const;
     });
   }
@@ -1985,7 +2053,11 @@ export class Router extends DurableObject<Env> {
     const { runAttempt, installationId, repo: fullName } = queued;
     if (runAttempt <= 1) return null;
     const db = createDb(this.env.DB);
-    const key = { repositoryId: queued.repositoryId, runId: queued.runId, runAttempt };
+    const key = {
+      repositoryId: queued.repositoryId,
+      runId: queued.runId,
+      runAttempt,
+    };
     const [pick, repo, usual] = await Promise.all([
       earlierPick(db, { ...key, label: routeLabel(routeId) }),
       findRepo(db, installationId, fullName),
@@ -2149,7 +2221,9 @@ export class Router extends DurableObject<Env> {
   // waiting or running for it.
   private async sandboxesHeld(key: SandboxProviderId) {
     const now = Date.now();
-    const held = await this.ctx.storage.list<SandboxHold>({ prefix: SANDBOX_KEY });
+    const held = await this.ctx.storage.list<SandboxHold>({
+      prefix: SANDBOX_KEY,
+    });
     const stale = [...held].filter(([, hold]) => now - hold.at > SANDBOX_HOLD_MS).map(([k]) => k);
     for (let i = 0; i < stale.length; i += 128)
       await this.ctx.storage.delete(stale.slice(i, i + 128));
@@ -2166,7 +2240,10 @@ export class Router extends DurableObject<Env> {
   async release(routeId: string): Promise<number | undefined> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
     if (route && route.state !== "done")
-      await this.ctx.storage.put(ROUTE_KEY + routeId, { ...route, state: "done" });
+      await this.ctx.storage.put(ROUTE_KEY + routeId, {
+        ...route,
+        state: "done",
+      });
     // A job ending may free a slot for one that waits.
     if ((await this.ctx.storage.list({ prefix: WAIT_KEY, limit: 1 })).size > 0)
       await this.wakeIn(1_000);
