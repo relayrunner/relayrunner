@@ -1,6 +1,6 @@
 # Providers
 
-What a runner service needs to build against RelayRunner lives in this folder: the Provider API contract, example price files, and the check that tests an implementation against the contract. The site publishes the contract from here, so the docs and the files can't drift apart.
+What a runner service needs to build against RelayRunner lives in this folder: the catalog of providers and their adapters, the adapter interface, the Provider API contract, example price files, and the check that tests a Provider API implementation. The site publishes the contract from here, so the docs and the files can't drift apart.
 
 There are two ways to take jobs from RelayRunner. The [overview](https://relayrunner.dev/docs/providers/overview) compares them side by side.
 
@@ -11,18 +11,20 @@ Your customers sign up with you, and jobs reach your GitHub App through your `ru
 1. **Get listed.** Email the details or open a pull request that adds your folder to [`catalog/`](catalog), as [Get listed](https://relayrunner.dev/docs/providers/get-listed) describes.
 2. **Keep prices current.** Publish a version 1 [price file](https://relayrunner.dev/docs/providers/publish-prices) at `/.well-known/runner-prices.json`, starting from [`api/examples/runner-prices.v1.json`](api/examples/runner-prices.v1.json).
 
+## On demand, through an adapter
+
+The customer has no account with you. RelayRunner calls your existing API for a machine per job, through a small adapter, and you invoice RelayRunner.
+
+Write an `adapter.ts` in your [`catalog/`](catalog) folder that turns each lease into calls to your API, as [`groundbox/`](catalog/groundbox/adapter.ts) does. The [adapter guide](https://relayrunner.dev/docs/providers/adapters) walks through it, and [`adapter/`](adapter) has the interface.
+
 ## On demand, through the Provider API
 
-The customer has no account with you. RelayRunner calls your API for a machine per job, and you invoice RelayRunner.
+If you have no public API that starts machines, build these endpoints to RelayRunner's spec instead of writing an adapter.
 
 1. **Read the contract.** [`api/`](api) has the OpenAPI spec, the price file's JSON Schema and example price files. The [Provider API guide](https://relayrunner.dev/docs/providers/provider-api) walks through it.
 2. **Build against the mock.** [relayrunner/mock-provider](https://github.com/relayrunner/mock-provider) is a working Provider API on Cloudflare Containers that you can read or fork.
 3. **Check it.** Run [`provider-check`](provider-check) against your base URL: `npx @relayrunner/provider-check --base https://api.example.dev`.
 4. **Publish a version 2 price file** with your rates, shapes and `api` block, starting from [`api/examples/runner-prices.v2.json`](api/examples/runner-prices.v2.json).
-
-## On demand, through an adapter
-
-If you already have a public API that starts machines, you don't need to build the Provider API. Write an `adapter.ts` in your [`catalog/`](catalog) folder that turns each lease into calls to your API, as [`groundbox/`](catalog/groundbox/adapter.ts) does. The [adapter guide](https://relayrunner.dev/docs/providers/adapters) walks through it, and [`adapter/`](adapter) has the interface.
 
 ## What's here
 

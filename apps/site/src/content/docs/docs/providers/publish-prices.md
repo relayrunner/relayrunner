@@ -5,7 +5,7 @@ description: Keep your service's list prices current by hosting a price file on 
 
 If you run a runner service, you can publish your list prices in a small JSON file on your own site. A daily check reads it, so a price change reaches everyone's cost estimates within a day, with no pull request.
 
-There's one format for every service, whether customers reach you by `runs-on` label, through the [Provider API](/docs/providers/provider-api), or both. List the prices anyone pays without a plan or discount: users pay your list price.
+There's one format for every service, whether customers reach you by `runs-on` label, [on demand](/docs/providers/overview#on-demand), or both. List the prices anyone pays without a plan or discount: users pay your list price.
 
 ## The file
 
@@ -50,7 +50,7 @@ Each price is one machine you run and what a minute or a second of it costs. A p
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `version`   | Always `2`.                                                                                                                                                                                                               |
 | `labels`    | The `runs-on` labels that run this machine at this price. List every spelling that costs the same, so one price covers them, and each label on one price only. Leave it out for a machine you only lease through the API. |
-| `tier`      | Optional. Set it when the machine isn't your standard one of its shape, such as cheaper spot or flex capacity, or a premium line. A Provider API lease is priced at standard machines only.                               |
+| `tier`      | Optional. Set it when the machine isn't your standard one of its shape, such as cheaper spot or flex capacity, or a premium line. An on-demand lease is priced at standard machines only.                                 |
 | `price_usd` | The list price of one `unit` in US dollars, written as a string such as `"0.008"` so it isn't rounded.                                                                                                                    |
 | `unit`      | `machine_minute` or `machine_second`. Use the one your pricing page lists, usually a minute.                                                                                                                              |
 | `shape`     | The machine: `os`, `arch`, and its `cpus` and `memory_gib`.                                                                                                                                                               |
@@ -66,7 +66,7 @@ The [JSON Schema](https://relayrunner.dev/schemas/runner-prices.json) describes 
 
 - **A job on a label** is priced at the machine whose `labels` include it. A label you don't list is priced at your standard machine of the same size and platform, if you list one. Otherwise the job isn't priced, and we let you know.
 - **A job that asks for a size** (`os`, `arch`, `cpus`, or `auto`) runs on a label from your file: one of the cheapest standard machine with at least that many vCPUs.
-- **A Provider API lease** is priced at the cheapest standard machine whose `shape` fits what the job needs.
+- **An on-demand lease** is priced at the cheapest standard machine whose `shape` fits what the job needs.
 
 Each job is priced at the prices your file listed when it ran.
 

@@ -45,11 +45,11 @@ export const SIDEBAR = [
       // On the customer's own account.
       "docs/providers/get-listed",
       "docs/providers/publish-prices",
-      // On demand.
-      "docs/providers/provider-api",
+      // On demand: an adapter first, the Provider API for providers without an API of their own.
       "docs/providers/adapters",
       // Built from providers/adapter/index.ts by src/lib/api-reference/adapter.ts.
       { label: "Adapter reference", link: "/docs/providers/adapter-reference" },
+      "docs/providers/provider-api",
       // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
       { label: "Provider API reference", link: "/docs/providers/api" },
     ],
