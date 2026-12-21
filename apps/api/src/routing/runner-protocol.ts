@@ -262,9 +262,16 @@ export class RunnerClient {
 
   async claim(request: JobRequest): Promise<ClaimedJob> {
     if (request.should_acknowledge !== false) {
+      // Best effort, as in GitHub's own runner: acquiring the job is what counts. A runner removed
+      // just after GitHub sent it a job can't acknowledge the job, but can still acquire it.
       await this.request("POST", join(this.jit.runner.ServerUrlV2, `acknowledge?${this.query()}`), {
         body: { runnerRequestId: request.runner_request_id },
-      });
+      }).catch((error) =>
+        log.warn("runner.acknowledge_failed", "runner acknowledge failed", {
+          runner: this.jit.runner.AgentName,
+          error,
+        }),
+      );
     }
     const message = await this.request<JobMessage>(
       "POST",

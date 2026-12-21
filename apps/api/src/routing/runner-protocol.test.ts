@@ -191,6 +191,19 @@ describe("claim and complete", () => {
     expect(JSON.parse(calls.at(-1)!.body)).toMatchObject({ jobMessageId: "request-1" });
   });
 
+  test("acquires a job GitHub won't let it acknowledge", async () => {
+    const warn = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { client } = await openedClient((call) =>
+      call.url.endsWith("/acquirejob")
+        ? Response.json(job)
+        : call.url.includes("/acknowledge")
+          ? new Response("Runner session is invalid", { status: 400 })
+          : new Response(null),
+    );
+    expect(await client.claim(request)).toMatchObject({ token: "job-token" });
+    warn.mockRestore();
+  });
+
   test("reads the job's GITHUB_TOKEN from its variables", async () => {
     const withToken = { ...job, variables: { "system.github.token": { value: "ghs_job" } } };
     const { client } = await openedClient((call) =>
