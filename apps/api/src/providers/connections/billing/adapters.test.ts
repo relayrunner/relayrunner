@@ -723,7 +723,7 @@ describe("Jog", () => {
     expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00.000Z");
     expect(headers).toEqual({
       "/api/orgs/acme/billing/days": "1",
-      "/api/orgs/acme/advice/runs": "4",
+      "/api/orgs/acme/advice/runs": "5",
     });
 
     expect(usage.days).toContainEqual({
