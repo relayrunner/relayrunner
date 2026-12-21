@@ -39,52 +39,17 @@ Either your team or a RelayRunner maintainer can write the adapter. Your API doc
 
 RelayRunner handles GitHub and the money: it picks the job, registers the runner, watches the job, and prices the usage. The adapter only turns five calls into requests to your API:
 
-```ts title="@relayrunner/provider-adapter"
-interface ProviderAdapter<Account> {
-  /** Start a machine that runs the lease's one-job runner. Answer within 10 seconds. */
-  start(ctx: AdapterContext, account: Account, lease: Lease): Promise<StartResult>;
-  /** Where the lease is, or "unknown" when you have no machine for it. */
-  status(
-    ctx: AdapterContext,
-    account: Account,
-    leaseId: string,
-    ref?: string,
-  ): Promise<LeaseStatus | "unknown">;
-  /** End the lease early. */
-  cancel(
-    ctx: AdapterContext,
-    account: Account,
-    leaseId: string,
-    reason: CancelReason,
-    ref?: string,
-  ): Promise<CancelResult>;
-  /** What the lease used so far, in quantities, or null when you can't say yet. */
-  usage(
-    ctx: AdapterContext,
-    account: Account,
-    leaseId: string,
-    ref?: string,
-  ): Promise<Usage | null>;
-  /** Optional: stop the machine after the job, for machines that outlive their runner. */
-  release?(ctx: AdapterContext, account: Account, leaseId: string, ref?: string): Promise<boolean>;
-}
-
-interface Lease {
-  leaseId: string; // "lse-01jfb3xq7m9k2c4d6e8g0h1j2k"
-  customer: string; // "cus-7f2a9c41d0b3e8a51c6f0d92"
-  shape: { os: string; arch: string; cpus: number; memoryGib: number };
-  github: { repository: string; jitConfig: string };
-  expiresAt: string; // don't start the runner after this
-  maxRuntimeSeconds: number; // end the machine after this, job or not
-}
-
-interface AdapterContext {
-  fetch: typeof fetch;
-  now(): number;
-}
+```ts
+const adapter: ProviderAdapter = {
+  start(ctx, account, lease) {}, // start a machine for the lease's runner
+  status(ctx, account, leaseId, ref) {}, // where it is: starting, running, ended…
+  cancel(ctx, account, leaseId, reason, ref) {}, // end it early
+  usage(ctx, account, leaseId, ref) {}, // how long it ran
+  release(ctx, account, leaseId, ref) {}, // optional: stop it after the job
+};
 ```
 
-`ref` is your id for the machine, from the start's answer.
+`lease` carries the lease id, the customer id, the machine shape and the runner's JIT config. `ref` is your id for the machine, from the start's answer.
 
 | Call      | Does                                                                       | Answers                                                                   |
 | --------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
