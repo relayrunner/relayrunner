@@ -150,8 +150,6 @@ const API_EVENTS = [
   "retry.annotations_unavailable",
   "retry.cap_reached",
   "retry.decision",
-  "runner.acknowledge_failed",
-  "runner.drain",
   "runner.poll_message_dropped",
   "runner.version_lookup_failed",
   "status.read_failed",

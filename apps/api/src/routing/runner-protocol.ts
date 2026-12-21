@@ -203,14 +203,11 @@ export class RunnerClient {
     return (text ? JSON.parse(text.replace(/^﻿/, "")) : null) as T;
   }
 
-  /** `Busy` polls stay open for messages, but GitHub sends the runner no new job. */
-  status: "Online" | "Busy" = "Online";
-
   private query() {
     if (!this.sessionId) throw new Error("Open a session first.");
     return new URLSearchParams({
       sessionId: this.sessionId,
-      status: this.status,
+      status: "Online",
       runnerVersion: this.version,
       os: "Linux",
       architecture: "X64",
@@ -265,16 +262,9 @@ export class RunnerClient {
 
   async claim(request: JobRequest): Promise<ClaimedJob> {
     if (request.should_acknowledge !== false) {
-      // Best effort, as in GitHub's own runner: acquiring the job is what counts. A runner removed
-      // just after GitHub sent it a job can't acknowledge the job, but can still acquire it.
       await this.request("POST", join(this.jit.runner.ServerUrlV2, `acknowledge?${this.query()}`), {
         body: { runnerRequestId: request.runner_request_id },
-      }).catch((error) =>
-        log.warn("runner.acknowledge_failed", "runner acknowledge failed", {
-          runner: this.jit.runner.AgentName,
-          error,
-        }),
-      );
+      });
     }
     const message = await this.request<JobMessage>(
       "POST",
@@ -357,85 +347,32 @@ export class RunnerClient {
 }
 
 const POLL_TIMEOUT_MS = 60_000;
-/** How long a waiting runner goes between checks that it is still needed. */
-export const LEAVE_CHECK_MS = 15_000;
-/** How long a runner that has left GitHub keeps listening, for a job sent just before it left. */
-const DRAIN_MS = 10_000;
 
-/**
- * Long-polls until GitHub offers the runner a job, or `waitMs` passes (null).
- *
- * `leave` runs every `leaveCheckMs` beside the poll, never interrupting it. It resolves true once
- * the runner is no longer needed and has been removed from GitHub, so no new job can reach it.
- * A job already on its way is still returned, for up to `drainMs`; then the wait ends (null).
- * While `leave` resolves false or fails, the runner waits as if there were no check.
- */
+/** Long-polls until GitHub offers the runner a job, or `waitMs` passes (null). */
 export async function waitForJob(
   client: Pick<RunnerClient, "poll">,
   waitMs: number,
-  {
-    pollTimeoutMs = POLL_TIMEOUT_MS,
-    leave,
-    leaveCheckMs = LEAVE_CHECK_MS,
-    drainMs = DRAIN_MS,
-  }: {
-    pollTimeoutMs?: number;
-    leave?: () => Promise<boolean>;
-    leaveCheckMs?: number;
-    drainMs?: number;
-  } = {},
+  pollTimeoutMs = POLL_TIMEOUT_MS,
 ) {
-  let deadline = Date.now() + waitMs;
-  let left = false;
-  let over = false;
-  let controller = new AbortController();
-  let leaveTimer: ReturnType<typeof setTimeout> | undefined;
-  const timeOut = () => controller.abort(new DOMException("The poll timed out.", "TimeoutError"));
-  const scheduleCheck = () => {
-    if (leave && !over) leaveTimer = setTimeout(() => void check(leave), leaveCheckMs);
-  };
-  let leftAt = 0;
-  const check = async (leave: () => Promise<boolean>) => {
-    if (!(await leave().catch(() => false))) return scheduleCheck();
-    if (over) return;
-    left = true;
-    leftAt = Date.now();
-    deadline = Date.now() + drainMs;
-    timeOut();
-    leaveTimer = setTimeout(timeOut, drainMs);
-  };
-  scheduleCheck();
-  try {
-    while (Date.now() < deadline) {
-      // Not AbortSignal.timeout: its timer can't be cancelled, so after a poll that returns early it
-      // keeps the Durable Object awake, and billed, for the rest of the minute.
-      controller = new AbortController();
-      const timer = setTimeout(timeOut, pollTimeoutMs);
-      try {
-        const request = await client.poll(controller.signal);
-        if (left)
-          log.info("runner.drain", "drain poll ended", {
-            got: !!request,
-            afterMs: Date.now() - leftAt,
-          });
-        if (request) return request;
-      } catch (error) {
-        if (left)
-          log.info("runner.drain", "drain poll failed", {
-            afterMs: Date.now() - leftAt,
-            reason: String(error).slice(0, 200),
-          });
-        // GitHub may refuse the poll of a runner that has left.
-        if (!left && !(error instanceof Error && error.name === "TimeoutError")) throw error;
-      } finally {
-        clearTimeout(timer);
-      }
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    // Not AbortSignal.timeout: its timer can't be cancelled, so after a poll that returns early it
+    // keeps the Durable Object awake, and billed, for the rest of the minute.
+    const controller = new AbortController();
+    const timer = setTimeout(
+      () => controller.abort(new DOMException("The poll timed out.", "TimeoutError")),
+      pollTimeoutMs,
+    );
+    try {
+      const request = await client.poll(controller.signal);
+      if (request) return request;
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
+    } finally {
+      clearTimeout(timer);
     }
-    return null;
-  } finally {
-    over = true;
-    clearTimeout(leaveTimer);
   }
+  return null;
 }
 
 const RELEASES_LATEST_URL = "https://github.com/actions/runner/releases/latest";
