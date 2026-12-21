@@ -1,19 +1,43 @@
 ---
 title: Write an adapter
-description: Take jobs on demand through the API you already have, with a small adapter that RelayRunner runs.
+description: Take GitHub Actions jobs on demand through your own API, with a small adapter that RelayRunner runs.
 ---
 
-An adapter lets RelayRunner take jobs [on demand](/docs/providers/overview#on-demand) through the API your service already has. It's a small TypeScript file in RelayRunner's repository that turns each job's lease into calls to your API: start a machine that runs a one-job GitHub runner, follow it, stop it, and read what it used. The customer needs no account with you, and RelayRunner pays for the compute the adapter starts.
+An adapter lets RelayRunner send GitHub Actions jobs to your compute [on demand](/docs/providers/overview#on-demand), through your own API. It's a small TypeScript file in RelayRunner's repository that turns each job into calls to your API: start a machine that runs one GitHub runner, check on it, stop it, and read how long it ran.
 
-Write one when your service has a public API that starts a machine or sandbox and runs a command on it. Each start is a [lease](/docs/providers/provider-api#how-a-job-reaches-you) for one machine and one job, priced from your price file and settled from the usage your adapter reports.
+Customers never sign up with you. They pay RelayRunner, and RelayRunner holds one account with you and pays for everything started with that account's key, like any other customer of yours.
 
-A provider can also be a runner cloud that customers reach on [their own accounts](/docs/providers/overview#on-the-customers-own-account) through its labels. Labels and an adapter live side by side in one listing.
+## How a job runs
 
-## What RelayRunner does, and what the adapter does
+1. A customer's workflow queues a job, and their runner order includes you.
+2. RelayRunner matches the job to the cheapest machine in your price list that fits it, such as Linux x64 with 4 vCPUs, and registers a one-job runner for it with GitHub. GitHub answers with a JIT (just-in-time) config: a short-lived secret that lets one runner take that one job.
+3. The adapter calls your API to start a machine that runs GitHub's runner with that config: `./run.sh --jitconfig <config>`.
+4. The runner connects to GitHub, takes the job and runs it. When the job ends, the runner exits and the machine stops.
+5. The adapter reads from your API how long the machine ran. RelayRunner prices that at your listed price and settles with you as agreed.
 
-Your adapter never touches GitHub or money. The Router picks the job and matches it to your cheapest machine that fits. The API registers a one-job runner with GitHub, holds the lease, watches the job, and prices the usage you report.
+Each start is called a **lease**: one machine for one job, named by a lease id RelayRunner chooses, such as `lse-01jfb3xq7m9k2c4d6e8g0h1j2k`. If you can't take a lease, your API says no, and the job moves on to the next step in the customer's runner order.
 
-The adapter only turns five calls into requests to your API:
+## What your API needs
+
+The adapter can only do what your public API allows. To take jobs, the API needs to:
+
+- **Start a machine and run a command on it**, with environment variables or a file to pass the JIT config in. The image needs GitHub's [Actions runner](https://github.com/actions/runner) installed, or the command downloads it first.
+- **Answer the start within a few seconds**, before the machine has booted, with an id for the machine.
+- **Let a retry be safe**, ideally with an idempotency key, so a start retried after a timeout doesn't start a second machine.
+- **Read a machine's state**, so the adapter can tell starting, running and ended apart.
+- **Stop or delete a machine.**
+- **Report what one machine used**, such as its billed seconds, by machine id.
+- **Take labels or metadata on a machine**, such as the lease id and the customer id, and filter by them. This is optional when the start's answer carries the machine id, but it makes cleanup and support much easier.
+
+Machines that shut down when their command exits fit best. A machine that keeps running until it's stopped works too: the adapter stops it when the job is done.
+
+## Who writes it
+
+Either your team or a RelayRunner maintainer can write the adapter. Your API docs and a test key are enough for a maintainer to start one. Every adapter goes through a reviewed pull request in RelayRunner's public repository.
+
+## What the adapter does, and what RelayRunner does
+
+RelayRunner handles GitHub and the money: it picks the job, registers the runner, watches the job, and prices the usage. The adapter only turns five calls into requests to your API:
 
 | Call      | Does                                                                       | Answers                                                                   |
 | --------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -23,19 +47,19 @@ The adapter only turns five calls into requests to your API:
 | `usage`   | Reads what the lease used                                                  | Usage lines in quantities, or `null` when you can't say yet               |
 | `release` | Ends the machine after the job. Optional                                   | `true` once you confirm, or `false` to retry                              |
 
-An adapter gets nothing else from RelayRunner: a `fetch`, a clock, and an account with two fields.
+Each call gets a `fetch`, a clock, and an account with two fields:
 
-- **`key`** is the API key for RelayRunner's account with you. You issue it and save it in your provider console, so every machine started with it is compute RelayRunner pays for.
-- **`customer`** is the RelayRunner workspace behind the lease: an opaque, stable id such as `cus-7f2a9c41d0b3e8a51c6f0d92`. It isn't an account with you. Tag machines with it so you can tell customers apart, and so a fair-use problem can block one workspace instead of all of RelayRunner.
+- **`key`** is the API key for RelayRunner's account with you. Every machine started with it is compute RelayRunner pays for.
+- **`customer`** is the RelayRunner customer behind the lease: an opaque, stable id such as `cus-7f2a9c41d0b3e8a51c6f0d92`. It isn't an account with you. Tag machines with it so you can tell customers apart, and so a fair-use problem can block one customer instead of all of RelayRunner.
 
-The adapter has no database or Worker bindings, and nowhere to keep state between calls. The [interface](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts) is the whole contract.
+The adapter can't keep anything between calls, so it finds a lease's machine again by its id or labels. The [interface](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts) is the whole contract.
 
 ## Where it lives
 
 Every provider has a folder in [`providers/catalog`](https://github.com/relayrunner/relayrunner/tree/main/providers/catalog). An adapter provider's folder holds:
 
 - **`provider.json`**: your name, summary and links. Leave out `routing` if jobs only reach you through the adapter.
-- **`prices.json`**: your machines and their prices, in the [version 2 price file](/docs/providers/api#price-file) format. A lease is priced at the cheapest machine here that fits the job's shape.
+- **`prices.json`**: your machines and their prices per minute, in the [version 2 price file](/docs/providers/api#price-file) format. A lease is priced at the cheapest machine here that fits the job.
 - **`adapter.ts`**: a default export that implements `ProviderAdapter`.
 - **`adapter.test.ts`**: tests for it, against a fake `fetch`.
 
@@ -102,7 +126,7 @@ export default example;
 
 ### start
 
-- **Answer within 10 seconds**, retries included. The pick waits on it, so answer as soon as your API accepts the request, not once the machine boots.
+- **Answer within 10 seconds**, retries included. The job waits on it, so answer as soon as your API accepts the request, not once the machine boots.
 - **Use the lease id as your idempotency key**, if your API has one, so a retry after a timeout can't start two machines.
 - **Start GitHub's runner with the JIT config**: `./run.sh --jitconfig <config>`. The config is a secret. Pass it in env or a file, and never log it or keep it after the start.
 - **Tag the machine with `lease` and `customer`.** Then `status`, `cancel` and `usage` can find it by the lease id with a label filter, and the adapter keeps nothing.
@@ -142,7 +166,7 @@ Leave `release` out if your machine ends when the runner exits. If it keeps runn
 
 Unit-test the mapping with a fake `fetch`, as [`groundbox/adapter.test.ts`](https://github.com/relayrunner/relayrunner/blob/main/providers/catalog/groundbox/adapter.test.ts) does: the request body for a lease, the JIT config kept out of the command, every error answer's refusal, and the usage lines.
 
-Then run one real lease through your API. `try` registers a one-job runner on a repository you admin, starts it with your adapter, follows its status, reads its usage, and cancels or releases it:
+Then run one real lease through your API with a test key. `try` registers a one-job runner on a repository you admin, starts it with your adapter, follows its status, reads its usage, and cancels or releases it:
 
 ```sh
 PROVIDER_KEY=… pnpm --filter @relayrunner/provider-catalog try example \
@@ -165,8 +189,10 @@ Adapters run inside RelayRunner's API, on every customer's jobs, so they're held
 ## Go live
 
 1. **Open a pull request** with your catalog folder: `provider.json`, `prices.json`, `adapter.ts` and its tests, and the `try` output from a real job. Add `"hidden": true` to `provider.json`, so you start hidden.
-2. **Save the API key.** Once it merges, set up RelayRunner's account with you and save its key in your provider console. The console shows **Adapter** as the mode, and only asks for the key, since the adapter already knows your API's address.
-3. **A maintainer runs a job** through the Router and checks its usage and cost, then makes you live for every workspace.
+2. **Set up RelayRunner's account with you** and issue its API key. Your team saves the key on your provider page in the RelayRunner dashboard, which a maintainer sets up with you. The page only asks for the key, since the adapter already knows your API's address.
+3. **A maintainer runs a job** through RelayRunner and checks its usage and cost, then turns you on for every customer.
+
+Payment terms, such as how and when RelayRunner pays you, are agreed with each provider directly.
 
 ## Next
 
