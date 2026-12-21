@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
 import {
@@ -189,6 +189,19 @@ describe("claim and complete", () => {
       "/service/acquirejob",
     ]);
     expect(JSON.parse(calls.at(-1)!.body)).toMatchObject({ jobMessageId: "request-1" });
+  });
+
+  test("acquires a job GitHub won't let it acknowledge", async () => {
+    const warn = vi.spyOn(console, "log").mockImplementation(() => {});
+    const { client } = await openedClient((call) =>
+      call.url.endsWith("/acquirejob")
+        ? Response.json(job)
+        : call.url.includes("/acknowledge")
+          ? new Response("Runner session is invalid", { status: 400 })
+          : new Response(null),
+    );
+    expect(await client.claim(request)).toMatchObject({ token: "job-token" });
+    warn.mockRestore();
   });
 
   test("reads the job's GITHUB_TOKEN from its variables", async () => {
@@ -417,8 +430,131 @@ describe("waitForJob", () => {
         polls++;
         signal?.addEventListener("abort", () => reject(signal.reason));
       });
-    const job = await waitForJob({ poll }, 25, 10);
+    const job = await waitForJob({ poll }, 25, { pollTimeoutMs: 10 });
     expect(job).toBeNull();
     expect(polls).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("waitForJob leaving early", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  const MINUTE = 60_000;
+  const request = { runner_request_id: "r1" } as JobRequest;
+
+  // A broker that holds each poll open until a job is sent, or the poll is aborted or refused.
+  function broker() {
+    let settle: { send: (job: JobRequest) => void; refuse: (error: Error) => void } | undefined;
+    const signals: AbortSignal[] = [];
+    return {
+      signals,
+      poll: (signal?: AbortSignal) =>
+        new Promise<JobRequest | null>((resolve, reject) => {
+          signals.push(signal!);
+          settle = { send: resolve, refuse: reject };
+          signal!.addEventListener("abort", () => reject(signal!.reason));
+        }),
+      send: (job: JobRequest) => settle!.send(job),
+      refuse: (error: Error) => settle!.refuse(error),
+    };
+  }
+
+  function wait(client: ReturnType<typeof broker>, leave?: () => Promise<boolean>) {
+    const started = Date.now();
+    const result: { value?: JobRequest | null; error?: unknown; ms?: number } = {};
+    void waitForJob(client, 4 * MINUTE, { leave }).then(
+      (value) => Object.assign(result, { value, ms: Date.now() - started }),
+      (error) => Object.assign(result, { error, ms: Date.now() - started }),
+    );
+    return result;
+  }
+
+  test("stops once it has left, after listening for a job already on its way", async () => {
+    const result = wait(broker(), async () => true);
+    await vi.advanceTimersByTimeAsync(17_999);
+    expect(result).toEqual({});
+    await vi.advanceTimersByTimeAsync(1);
+    expect(result).toEqual({ value: null, ms: 18_000 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("returns a job that arrives just after it left", async () => {
+    const client = broker();
+    const result = wait(client, async () => true);
+    await vi.advanceTimersByTimeAsync(16_000);
+    client.send(request);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.value).toBe(request);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("returns a job that arrives while it is leaving", async () => {
+    const client = broker();
+    let finish!: (left: boolean) => void;
+    const result = wait(client, () => new Promise((resolve) => (finish = resolve)));
+    await vi.advanceTimersByTimeAsync(15_000);
+    client.send(request);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.value).toBe(request);
+    finish(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("a poll refused after it left ends the wait without an error", async () => {
+    const client = broker();
+    const result = wait(client, async () => true);
+    await vi.advanceTimersByTimeAsync(15_500);
+    client.refuse(new Error("GET /message failed with status 404"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result).toEqual({ value: null, ms: 15_500 });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("a poll refused while it is still needed is an error, as without the check", async () => {
+    const client = broker();
+    const result = wait(client, async () => false);
+    await vi.advanceTimersByTimeAsync(20_000);
+    client.refuse(new Error("GET /message failed with status 500"));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(result.error).toMatchObject({ message: "GET /message failed with status 500" });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test.each([
+    ["is still needed", async () => false],
+    ["can't tell", () => Promise.reject(new Error("D1 DB is overloaded"))],
+    ["never gets an answer", () => new Promise<boolean>(() => {})],
+  ])("waits the full time, with the same polls, when it %s", async (_, leave) => {
+    const [plain, checked] = [broker(), broker()];
+    const [before, after] = [wait(plain), wait(checked, vi.fn(leave))];
+    await vi.advanceTimersByTimeAsync(4 * MINUTE);
+    expect(after).toEqual({ value: null, ms: 4 * MINUTE });
+    expect(after).toEqual(before);
+    // The check never cuts a poll short.
+    expect(checked.signals).toHaveLength(4);
+    expect(plain.signals).toHaveLength(4);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  test("checks every 15 seconds, one check at a time", async () => {
+    const slow = vi.fn(() => new Promise<boolean>((r) => setTimeout(() => r(false), 20_000)));
+    wait(broker(), slow);
+    await vi.advanceTimersByTimeAsync(34_999);
+    expect(slow).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(15_001);
+    expect(slow).toHaveBeenCalledTimes(2);
+  });
+
+  test("a normal pick never runs the check", async () => {
+    const client = broker();
+    const leave = vi.fn(async () => true);
+    const result = wait(client, leave);
+    await vi.advanceTimersByTimeAsync(3_500);
+    client.send(request);
+    await vi.advanceTimersByTimeAsync(MINUTE);
+    expect(result).toEqual({ value: request, ms: 3_500 });
+    expect(leave).not.toHaveBeenCalled();
   });
 });
