@@ -9,6 +9,7 @@ import {
   importAppPrivateKey,
   installationTokenWithExpiry,
   keepInstallationToken,
+  orgAppSlugs,
 } from "./github-app.ts";
 import { userCanReadRepo, userCanWriteRepo } from "./repos-api.ts";
 import {
@@ -342,5 +343,19 @@ describe("userCanReadRepo", () => {
     expect(await userCanReadRepo("ghs_x", "acme/app", 2)).toBe(false);
     answer(500);
     await expect(userCanReadRepo("ghs_x", "acme/app", 2)).rejects.toThrow("500");
+  });
+});
+
+describe("orgAppSlugs", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    clearListedPages();
+  });
+
+  test("skips installations GitHub lists as null", async () => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ installations: [{ app_slug: "blacksmith-sh" }, null, {}] }),
+    );
+    await expect(orgAppSlugs("token", "acme")).resolves.toEqual(["blacksmith-sh"]);
   });
 });
