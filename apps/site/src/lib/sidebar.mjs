@@ -48,6 +48,8 @@ export const SIDEBAR = [
       // On demand.
       "docs/providers/provider-api",
       "docs/providers/adapters",
+      // Built from providers/adapter/index.ts by src/lib/api-reference/adapter.ts.
+      { label: "Adapter reference", link: "/docs/providers/adapter-reference" },
       // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
       { label: "Provider API reference", link: "/docs/providers/api" },
     ],

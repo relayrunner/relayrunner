@@ -49,7 +49,7 @@ const adapter: ProviderAdapter = {
 };
 ```
 
-`lease` carries the lease id, the customer id, the machine shape and the runner's JIT config. `ref` is your id for the machine, from the start's answer.
+`lease` carries the lease id, the customer id, the machine shape and the runner's JIT config. `ref` is your id for the machine, from the start's answer. The [adapter reference](/docs/providers/adapter-reference) lists every call and type.
 
 | Call      | Does                                                                       | Answers                                                                   |
 | --------- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -64,7 +64,7 @@ Each call gets a `fetch`, a clock, and an account with two fields:
 - **`key`** is the API key for RelayRunner's account with you. Every machine started with it is compute RelayRunner pays for.
 - **`customer`** is the RelayRunner customer behind the lease: an opaque, stable id such as `cus-7f2a9c41d0b3e8a51c6f0d92`. It isn't an account with you. Tag machines with it so you can tell customers apart, and so a fair-use problem can block one customer instead of all of RelayRunner.
 
-The adapter can't keep anything between calls, so it finds a lease's machine again by its id or labels. The [interface](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts) is the whole contract.
+The adapter can't keep anything between calls, so it finds a lease's machine again by its id or labels. The [adapter reference](/docs/providers/adapter-reference) has every field.
 
 ## Where it lives
 
@@ -143,7 +143,7 @@ export default example;
 - **Start GitHub's runner with the JIT config**: `./run.sh --jitconfig <config>`. The config is a secret. Pass it in env or a file, and never log it or keep it after the start.
 - **Tag the machine with `lease` and `customer`.** Then `status`, `cancel` and `usage` can find it by the lease id with a label filter, and the adapter keeps nothing.
 - **Return your id for the machine as `providerRef`.** It's saved on the lease and passed back as `ref` to every later call.
-- **Refuse with a [v1 error code](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts)** when you can't take the lease, such as `unsupported` with `size_unavailable` for a shape you don't have, or `quota_exceeded` when the account is out of credit. Set `outcome` to `failed` when nothing started, and `unknown` when something might have. A refusal moves the job to the next step in the customer's runner order. Return `refusal: null` only when your API never answered.
+- **Refuse with a [v1 error code](/docs/providers/adapter-reference#refusal-object)** when you can't take the lease, such as `unsupported` with `size_unavailable` for a shape you don't have, or `quota_exceeded` when the account is out of credit. Set `outcome` to `failed` when nothing started, and `unknown` when something might have. A refusal moves the job to the next step in the customer's runner order. Return `refusal: null` only when your API never answered.
 
 ### status
 
@@ -209,4 +209,5 @@ Payment terms, such as how and when RelayRunner pays you, are agreed with each p
 ## Next
 
 - [Price file reference](/docs/providers/api#price-file): your machines and prices, field by field.
-- [The adapter interface](https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts) and [the catalog's README](https://github.com/relayrunner/relayrunner/tree/main/providers/catalog#adapters).
+- [Adapter reference](/docs/providers/adapter-reference): every call and type.
+- [The catalog's README](https://github.com/relayrunner/relayrunner/tree/main/providers/catalog#adapters).
