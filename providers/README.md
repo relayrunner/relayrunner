@@ -22,7 +22,7 @@ The customer has no account with you. RelayRunner calls your API for a machine p
 
 ## On demand, through an adapter
 
-If you already have a public API that starts machines, you don't need to build the Provider API. Write an `adapter.ts` in your [`catalog/`](catalog) folder that turns each lease into calls to your API, as [`groundbox/`](catalog/groundbox/adapter.ts) and [`boat/`](catalog/boat/adapter.ts) do. The [adapter guide](https://relayrunner.dev/docs/providers/adapters) walks through it, and [`adapter/`](adapter) has the interface.
+If you already have a public API that starts machines, you don't need to build the Provider API. Write an `adapter.ts` in your [`catalog/`](catalog) folder that turns each lease into calls to your API, as [`groundbox/`](catalog/groundbox/adapter.ts) does. The [adapter guide](https://relayrunner.dev/docs/providers/adapters) walks through it, and [`adapter/`](adapter) has the interface.
 
 ## What's here
 

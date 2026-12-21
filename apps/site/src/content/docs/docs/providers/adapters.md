@@ -43,10 +43,7 @@ Running `pnpm --filter @relayrunner/provider-catalog generate` adds the adapter 
 
 ## Writing the calls
 
-The two adapters in the catalog today show both kinds of machine:
-
-- [`groundbox/adapter.ts`](https://github.com/relayrunner/relayrunner/blob/main/providers/catalog/groundbox/adapter.ts) starts a one-shot VM that runs one command and is destroyed when it exits.
-- [`boat/adapter.ts`](https://github.com/relayrunner/relayrunner/blob/main/providers/catalog/boat/adapter.ts) starts a sandbox that keeps running after the runner exits, so it also has `release`.
+For a complete example, read [`groundbox/adapter.ts`](https://github.com/relayrunner/relayrunner/blob/main/providers/catalog/groundbox/adapter.ts). It starts a one-shot VM that runs one command and is destroyed when it exits.
 
 A skeleton, for an API that starts a VM with a command:
 
