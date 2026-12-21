@@ -178,14 +178,14 @@ export interface Env extends AccessEnv {
   // The next key version, bound only while rotating (docs/secret-keys.md). When bound, new
   // values are sealed with it and the operator reseal_secrets action moves old ones onto it.
   PROVIDER_TOKEN_KEY_V2?: SecretsStoreSecret;
-  // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat in one click.
-  // The client id is a var; the secret is in the Secrets Store. Without the id, Boat connects only
-  // with a pasted API key, as before.
+  // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat
+  // in one click. The client id is a var; the secret is in the Secrets Store. Without the id, Boat
+  // connects only with a pasted API key.
   BOAT_OAUTH_CLIENT_ID?: string;
   BOAT_OAUTH_CLIENT_SECRET?: SecretsStoreSecret;
-  // The "RelayRunner" partner app on Groundbox (src/providers/connections/groundbox-oauth.ts): connecting
-  // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
-  // id, Groundbox connects only with a pasted API key, as before.
+  // The "RelayRunner" partner app on Groundbox (src/providers/connections/groundbox-oauth.ts):
+  // connecting Groundbox in one click. Groundbox's apps are public clients, so there's no secret.
+  // Without the id, Groundbox connects only with a pasted API key.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
   // Stripe (@relayrunner/billing, docs/stripe.md), both from the Secrets Store. The API key (a
   // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret

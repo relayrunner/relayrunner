@@ -101,23 +101,7 @@ export default {
       return handleOperatorPingBatch(batch as MessageBatch<OperatorPingMessage>, env);
     return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env);
   },
-  // Every 15 minutes: queue a read of each org's Actions usage from GitHub billing (#116), rescue
-  // stuck relay jobs, queue a sweep for leftover pick runners, end routed jobs the Router lost
-  // track of (src/routing/pick-sweep.ts), ask GitHub about jobs whose finishing webhook never came
-  // (src/ingest/unfinished-jobs.ts), check which hosted provider runner types stopped picking up jobs
-  // (src/routing/provider-health.ts), and post the
-  // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
-  // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
-  // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
-  // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
-  // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
-  // (src/github/enterprise.ts), and queue a sync of each connected
-  // provider account and drop its old usage (src/providers/connections/provider-sync.ts), drop expired cached AI
-  // answers (src/ingest/retention.ts), release balance holds no lease closed (src/holds.ts),
-  // and queue each installation's
-  // signals (src/reports/signals.ts) and job rollup (src/ingest/job-rollup.ts), and save new actions/runner releases (src/machines/runner-releases.ts). Daily: check providers' price pages
-  // (src/providers/prices/price-check.ts), post the operator digests to Slack (src/operator/operator-digest.ts),
-  // and on Mondays queue each workspace's weekly CI digest email (src/reports/weekly-digest.ts).
+  // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
   async scheduled(controller, env) {
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);

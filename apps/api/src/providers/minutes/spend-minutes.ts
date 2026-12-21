@@ -1,8 +1,9 @@
 // Free minutes RelayRunner counts itself, for the Checklane and Jog steps' minutes limits: like
 // Blacksmith's (src/providers/minutes/blacksmith-minutes.ts), a step with `limit` takes a job only
-// while there's room left in the provider's free minutes this month. Neither provider has an API
-// that says what's left, so the count comes from what RelayRunner sees itself: every finished job
-// on the provider for the GitHub account, from the workflow_job webhooks, at list price
+// while there's room left in the provider's free minutes this month. Checklane has no API that says
+// what's left, and Jog's (src/providers/connections/jog-account.ts) can only be read once it's
+// connected, so the count comes from what RelayRunner sees itself: every finished job on the
+// provider for the GitHub account, from the workflow_job webhooks, at list price
 // (provider_spend_month, src/providers/prices/provider-spend.ts). That includes jobs that didn't go
 // through a relay, in every repo the RelayRunner App is installed on. Jobs in repos without the App
 // aren't seen, so the count can only fall behind.

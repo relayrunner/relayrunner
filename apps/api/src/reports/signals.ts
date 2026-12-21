@@ -193,8 +193,8 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
 /**
  * Works out one installation's signals for today (and yesterday, just after midnight), or the last
  * 30 days on its first run, and writes only the signal_day rows that changed: new and different
- * rows are upserted, and rows whose key no longer comes up are deleted. Most runs, every 15
- * minutes, find most rows as they were, and D1 bills each row written.
+ * rows are upserted, and rows whose key no longer comes up are deleted. Most runs find most rows as
+ * they were, and D1 bills each row written.
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
   const [seen, { book, privacy }] = await Promise.all([

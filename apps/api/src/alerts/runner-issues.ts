@@ -42,7 +42,6 @@ function parseKey(key: string) {
 
 const m = schema.machine;
 
-/** A shared runner in one workspace. */
 type SharedRunner = {
   workspaceId: string;
   machine: typeof m.$inferSelect;

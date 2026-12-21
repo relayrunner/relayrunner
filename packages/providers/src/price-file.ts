@@ -668,7 +668,6 @@ export function shapeFits(
   );
 }
 
-/** The price check's source for a provider's price file. */
 export const priceFileSource = (provider: string, url: string): PriceSource => ({
   provider,
   url,

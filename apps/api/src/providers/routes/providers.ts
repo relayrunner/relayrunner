@@ -102,8 +102,8 @@ export const providerRoutes = new Hono<AppEnv>()
   .get("/catalog", requireUser, async (c) =>
     c.json({ providers: await loadCatalog(createDb(c.env.DB)) }),
   )
-  // Settings → Providers: each provider a workspace can connect, and what it has synced. Any member
-  // can look; only owners and admins change them. Tokens never come back.
+  // Each provider a workspace can connect, and what it has synced. Any member can look; only owners
+  // and admins change them. Tokens never come back.
   .get("/connections", requireUser, requireWorkspace, async (c) =>
     c.json({
       connections: await listConnections(c.var.db, c.var.workspace.id),

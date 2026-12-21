@@ -1,4 +1,4 @@
-// What a workspace used this UTC month, for its plan's limits and later its bill:
+// What a workspace used this UTC month, for its plan's limits:
 //
 // - relays and routed jobs: counted by the workspace's Router as it answers relays
 //   (src/routing/usage-limits.ts), so counting them costs no D1 write and reading them no D1 query.

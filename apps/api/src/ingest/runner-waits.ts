@@ -1,10 +1,9 @@
 /**
- * How long jobs waited for a hosted runner, kept per UTC day in runner_wait_day so a public
- * comparison of runners (#492) can later report each runner's median wait and the share of jobs
- * started within a minute, over any range and long after job_timing drops single jobs.
+ * How long jobs waited for a hosted runner, kept per UTC day in runner_wait_day, long after
+ * job_timing drops single jobs.
  *
- * A daily cron rebuilds the last two UTC days from job_timing's finished jobs (rebuildRunnerWaits),
- * so the rollup costs a write per runner and day rather than per job. Only
+ * A daily cron rebuilds the last REBUILD_DAYS UTC days from job_timing's finished jobs
+ * (rebuildRunnerWaits), so the rollup costs a write per runner and day rather than per job. Only
  * GitHub-hosted runners and hosted providers count: a runner is kept as its provider, platform and
  * vCPUs, never its label, since labels can carry names people chose (Namespace profiles, larger
  * runners) or run ids (RunsOn). Self-hosted runners and machines aren't counted.

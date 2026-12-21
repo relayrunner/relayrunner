@@ -28,7 +28,7 @@ import {
  * "While under a limit": the GitHub step passes a job on once the job's GitHub account has used
  * `percent` of its included minutes this month (#117), and the Blacksmith and Groundbox steps once
  * the workspace has used `percent` of that provider's free minutes (counted only with the provider
- * connected in Settings › Providers). A step without one always takes the job.
+ * connected on its provider page). A step without one always takes the job.
  */
 export const minutesLimitSchema = z.object({
   percent: z
@@ -96,7 +96,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     skipped,
   }),
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
-  // connected in Settings › Providers.
+  // connected on its provider page.
   z.object({ key: z.enum(SANDBOX_PROVIDER_IDS), skipped }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;

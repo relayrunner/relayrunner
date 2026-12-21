@@ -124,11 +124,10 @@ export const verification = sqliteTable(
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
-// A workspace is Better Auth's organization. It is created by a user (who becomes its owner), not
-// mirrored from GitHub: it connects many GitHub App installations and owns the machine fleet.
-// A workspace is one GitHub App installation (#315): installing the App on an account or org makes
-// its workspace, and uninstalling deletes it with everything under it. Name, slug and logo follow
-// the account's login and avatar (src/github/installations.ts ensureWorkspace). Users can't create one.
+// A workspace is Better Auth's organization, and one GitHub App installation (#315): installing the
+// App on an account or org makes its workspace, and uninstalling deletes it with everything under
+// it. Name, slug and logo follow the account's login and avatar (src/github/installations.ts
+// ensureWorkspace). Users can't create one.
 export const workspace = sqliteTable(
   "workspace",
   {
@@ -246,8 +245,8 @@ export const githubInstallation = sqliteTable("github_installation", {
 });
 
 // The last 14 days of an installation's workflow runs, read from GitHub once when the App is
-// installed (src/run-history.ts), so a new workspace can evaluate a provider against the runs it
-// had before RelayRunner saw any webhooks. One row per installation; goes away with it.
+// installed (src/ingest/run-history.ts), so a new workspace can evaluate a provider against the
+// runs it had before RelayRunner saw any webhooks. One row per installation; goes away with it.
 export const runHistoryImport = sqliteTable("run_history_import", {
   installationId: integer("installation_id")
     .primaryKey({ autoIncrement: false })
@@ -400,9 +399,8 @@ export const machine = sqliteTable(
     routingLabel: text("routing_label").unique(),
     githubLabels: text("github_labels"),
     // 'connect' only: the device the CLI reported on its last hello (#165). Each part is its own
-    // typed column, never a display string, so routing could match on specs later. Null when the
-    // CLI didn't report it (older CLIs) or couldn't read it.
-    // laptop, desktop, server, vm or unknown.
+    // typed column, never a display string. Null when the CLI didn't report it (older CLIs) or
+    // couldn't read it. laptop, desktop, server, vm or unknown.
     deviceKind: text("device_kind"),
     // A display name ("MacBook Pro") and the raw identifier it came from ("Mac15,9").
     deviceModel: text("device_model"),
@@ -989,12 +987,9 @@ export const jobCountDay = sqliteTable(
 );
 
 // How long jobs waited for a hosted runner to take them, per UTC day, runner and installation,
-// rebuilt from job_timing for the last two days by the hourly cron (src/ingest/runner-waits.ts). Kept past
-// job_timing's raw retention so a public comparison of runners (#492) can later report medians
-// and the share started within a minute over any range, and only show a runner once enough
-// installations used it. Holds no repo, workflow or label text: a runner is its provider, platform
-// and vCPUs. Kept JOB_TIMING_RETENTION_DAYS like the other rollups, and goes away with its
-// installation.
+// rebuilt from job_timing once a day (src/ingest/runner-waits.ts). Kept past job_timing's raw
+// retention. Holds no repo, workflow or label text: a runner is its provider, platform and vCPUs.
+// Kept JOB_TIMING_RETENTION_DAYS like the other rollups, and goes away with its installation.
 export const WAIT_BUCKETS = {
   under10s: 10_000,
   under30s: 30_000,
@@ -2050,8 +2045,9 @@ export const providerApi = sqliteTable("provider_api", {
 
 /**
  * One runner RelayRunner asked a Provider API provider for (POST /runners), by its request_id: what
- * was asked, what the provider answered, and where the runner is now. Updated as it goes. A pick that fell through to another step still leaves
- * its request here, since the provider may have started (and billed) a machine for it.
+ * was asked, what the provider answered, and where the runner is now. Updated as it goes. A start
+ * that got no answer still leaves its request here, since the provider may have started (and
+ * billed) a machine for it.
  */
 export const runnerRequest = sqliteTable(
   "runner_request",
@@ -2606,9 +2602,9 @@ export const aiUsageDay = sqliteTable(
   ],
 );
 
-// Answers the model already gave, by a hash of the feature, its question version, the model and
-// the input (src/ai/cache.ts), so the same question costs one call. Kept per workspace; expired
-// rows are purged hourly.
+// Answers the model already gave, by a hash of the feature, its question version, the model and the
+// input (src/ai/classify.ts), so the same question costs one call. Kept per workspace; expired rows
+// are purged hourly.
 export const aiCache = sqliteTable(
   "ai_cache",
   {
@@ -2910,9 +2906,9 @@ export const workspacePlan = sqliteTable("workspace_plan", {
 });
 
 // Money a workspace put on its balance (src/balance.ts, docs/stripe.md): one row per credit, never
-// updated or deleted. The balance is the sum of a workspace's rows, read when needed. workspaceId
-// has no foreign key on purpose, so money already paid outlives an uninstalled or deleted
-// workspace; an operator finds it again by githubAccountId or stripeCustomerId.
+// updated or deleted. balanceMicros (src/balance.ts) works out the balance. workspaceId has no
+// foreign key on purpose, so money already paid outlives an uninstalled or deleted workspace; an
+// operator finds it again by githubAccountId or stripeCustomerId.
 export const balanceCredit = sqliteTable(
   "balance_credit",
   {
@@ -3006,10 +3002,9 @@ export const purchase = sqliteTable(
 
 // Money set aside on a workspace's balance for one partner runner lease (src/holds.ts), keyed by
 // the lease's request. Placed before RelayRunner asks the provider, only when the spendable balance
-// (credits minus receipts minus active holds) covers it, so two picks can't spend the same money.
-// It ends settled when the lease's receipt is written, or released when the lease ends without a
-// charge; a sweep releases any still active after a day. Like receipt, workspaceId has no foreign
-// key.
+// (the balance minus active holds) covers it, so two picks can't spend the same money. It ends
+// settled when the lease's receipt is written, or released when the lease ends without a charge; a
+// sweep releases any still active after a day. Like receipt, workspaceId has no foreign key.
 export const balanceHold = sqliteTable(
   "balance_hold",
   {
@@ -3038,11 +3033,11 @@ export const balanceHold = sqliteTable(
 
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
-// usage as final, and never updated or deleted. The amount is the provider's billed seconds at
-// the lease's listed price, sold (sellMicros), so a user pays from the same meter the provider invoices from. GitHub's job id and
-// times are copied as evidence only and never set an amount. The balance is a workspace's credits
-// minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
-// charge outlives a deleted workspace; an operator finds it again by githubAccountId.
+// usage as final, and never updated or deleted. The amount is the provider's billed seconds at the
+// lease's listed price, sold (sellMicros), so a user pays from the same meter the provider invoices
+// from. GitHub's job id and times are copied as evidence only and never set an amount. Like
+// balance_credit, workspaceId has no foreign key, so a charge outlives a deleted workspace; an
+// operator finds it again by githubAccountId.
 export const receipt = sqliteTable(
   "receipt",
   {

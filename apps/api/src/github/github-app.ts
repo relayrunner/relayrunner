@@ -87,7 +87,6 @@ async function mintInstallationToken(jwt: string, installationId: number) {
 
 type AppCredentials = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: { get(): Promise<string> } };
 
-/** A JWT for the main App, from its id and private key. */
 export async function mainAppJwt(env: AppCredentials) {
   const key = await importAppPrivateKey(await env.GITHUB_APP_PRIVATE_KEY.get());
   return appJwt(env.GITHUB_APP_ID, key);
@@ -230,7 +229,6 @@ export interface AppInstallation {
   permissions?: Record<string, string>;
 }
 
-/** Every installation of the App, from its JWT. */
 export async function listAppInstallations(jwt: string) {
   return listAll<AppInstallation>(jwt, "/app/installations", undefined, {
     cache: false,

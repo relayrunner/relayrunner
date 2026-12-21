@@ -84,8 +84,8 @@ export function startRefusal(result: StartResult & { ok: false }): ProviderRefus
   return { outcome: "failed", ...code };
 }
 
-// After this many failures in a row (no answer, an error, a refused key), the Router stops asking
-// the provider for a while, so an outage doesn't cost every pick the 10-second wait.
+// After this many failures in a row (no answer, an error, a refused key), the Router skips the
+// provider for a while.
 const BACKOFF_AFTER = 3;
 const BACKOFF_FIRST_MS = 60_000;
 const BACKOFF_MAX_MS = 10 * 60_000;

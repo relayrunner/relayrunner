@@ -301,7 +301,7 @@ export const machineRoutes = new Hono<AppEnv>()
               : row.ownerImage,
           // Whether the signed-in user owns it: only the owner changes its sharing (#243).
           mine: row.machine.userId === c.var.user!.id,
-          // Every job it's running, newest first (#179), and the newest alone as before.
+          // Every job it's running, newest first (#179), and the newest alone.
           jobs: jobs.get(row.machine.id) ?? [],
           job: jobs.get(row.machine.id)?.[0] ?? null,
           // Set while the Router skips it because its jobs keep failing in setup.

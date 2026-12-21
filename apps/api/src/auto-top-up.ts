@@ -1,10 +1,10 @@
 // Auto top-up (docs/stripe.md): an owner or admin saves a card and sets a threshold and an amount,
-// and when the workspace's spendable balance (credits minus receipts minus active holds) falls
-// below the threshold, the card is charged off-session for the amount. ProviderRunner asks for a
-// check after it places or can't place a hold, the only thing that lowers the spendable balance;
-// the hourly cron is the backstop. Only one refill runs at a time per workspace (chargingAttemptId), the credit is keyed
-// by the PaymentIntent id like a Checkout top-up's, and a declined card or a bank that asks the
-// cardholder to authenticate turns auto top-up off and emails the workspace's owners and admins.
+// and when the workspace's spendable balance (the balance minus active holds) falls below the
+// threshold, the card is charged off-session for the amount. ProviderRunner asks for a check after
+// it places or can't place a hold; the hourly cron is the backstop. Only one refill runs at a time
+// per workspace (chargingAttemptId), the credit is keyed by the PaymentIntent id like a Checkout
+// top-up's, and a declined card or a bank that asks the cardholder to authenticate turns auto
+// top-up off and emails the workspace's owners and admins.
 import {
   AUTO_TOP_UP_DEFAULT_AMOUNT_CENTS,
   AUTO_TOP_UP_DEFAULT_THRESHOLD_CENTS,

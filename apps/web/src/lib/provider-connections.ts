@@ -2,7 +2,7 @@ import type { BillingProviderId } from "@relayrunner/providers";
 import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-/** One provider on Settings → Providers (GET /api/providers/connections). Never the token. */
+/** One provider's connection (GET /api/providers/connections). Never the token. */
 export type ProviderConnection = {
   provider: BillingProviderId;
   connected: boolean;

@@ -171,7 +171,7 @@ export const Route = createFileRoute("/_authed/_workspace")({
     try {
       // Pages name providers synchronously from the catalog, so it's loaded before any renders.
       // Both are read once and kept (lib/session.ts), so later navigations don't wait on them.
-      // Feature flags too (lib/flags.ts), so pages and their guards check them synchronously.
+      // Feature flags too (lib/flags.tsx), so pages and their guards check them synchronously.
       const [current, , flags] = await Promise.all([
         cachedWorkspace(workspaceId),
         loadProviderCatalog(),

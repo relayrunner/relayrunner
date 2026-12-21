@@ -1,8 +1,9 @@
 // A workspace's balance as one list: its top-ups (balance_credit), its charges for partner runners
-// (receipt) and its refunds and disputes (balance_adjustment, src/reversals.ts), newest first, each with the balance once it counted. Neither table changes
-// after a row is written, so a page is read from both tables and merged here, and the running
-// balance comes from one sum over everything at or before the page's newest entry. Active holds
-// (src/holds.ts) come on the first page, apart from the entries: they aren't on the balance yet.
+// (receipt) and its refunds and disputes (balance_adjustment, src/reversals.ts), newest first, each
+// with the balance once it counted. No row changes after it's written, so a page is read from all
+// three tables and merged here, and the running balance comes from one sum over everything at or
+// before the page's newest entry. Active holds (src/holds.ts) come on the first page, apart from
+// the entries: they aren't on the balance yet.
 import type {
   BalanceLedger,
   LedgerAdjustment,

@@ -2115,18 +2115,11 @@ export class Router extends DurableObject<Env> {
     );
   }
 
-  /**
-   * Stops a route holding its machine. MachineLink calls this when the machine reports in, and
-   * gets back the job the route was claimed by.
-   */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  // A lease provider (an API provider, or a hosted one through the balance) is asked for a runner
-  // right here (src/routing/api-provider-pick.ts).
   private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
     if (isLeaseProvider(key)) {
-      // A relay that routes several jobs would wait on the provider once per job: not yet.
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
@@ -2163,6 +2156,10 @@ export class Router extends DurableObject<Env> {
     await this.ctx.storage.delete(SANDBOX_KEY + label);
   }
 
+  /**
+   * Stops a route holding its machine. MachineLink calls this when the machine reports in, and gets
+   * back the job the route was claimed by.
+   */
   async release(routeId: string): Promise<number | undefined> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
     if (route && route.state !== "done")
