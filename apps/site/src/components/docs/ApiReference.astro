@@ -10,16 +10,15 @@ import StarlightPage from "@astrojs/starlight/components/StarlightPage.astro";
 import CodePanel from "./api/CodePanel.astro";
 import Fields from "./api/Fields.astro";
 import { markdown } from "@/lib/api-reference/markdown";
-import { buildReference } from "@/lib/api-reference/model";
-import type { ApiReferencePage } from "@/lib/api-reference/pages";
+import { type ApiReferencePage, referenceOf } from "@/lib/api-reference/pages";
 
 interface Props {
   page: ApiReferencePage;
 }
 
 const { page } = Astro.props;
-const { doc, specUrl, title, description, back, options } = page;
-const ref = buildReference(doc, options);
+const { specUrl, title, description, back } = page;
+const ref = referenceOf(page);
 
 const here = Astro.url.pathname.replace(/\/$/, "");
 const sidebar = [
@@ -41,10 +40,10 @@ const host = ref.baseUrl;
       <div class="col-text prose" set:html={markdown(ref.description, 2)} />
       <aside class="col-code">
         <div class="base">
-          <div class="base-label">Base URL</div>
-          <code>{host}</code>
+          <div class="base-label">{page.aside?.label ?? "Base URL"}</div>
+          <code>{page.aside?.value ?? host}</code>
         </div>
-        <a class="spec-link" href={specUrl}>OpenAPI spec (JSON)</a>
+        <a class="spec-link" href={specUrl}>{page.specLabel ?? "OpenAPI spec (JSON)"}</a>
       </aside>
     </section>
 
@@ -72,7 +71,7 @@ const host = ref.baseUrl;
                     <a href={`#${e.id}`}>
                       <span class="route-title">{e.summary}</span>
                       <span class="route-path">
-                        <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>
+                        {e.method && <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>}
                         <code>{e.path}</code>
                       </span>
                       <svg class="chev" viewBox="0 0 16 16" aria-hidden="true">
@@ -107,7 +106,7 @@ const host = ref.baseUrl;
               <div class="col-text">
                 <h3 class="endpoint-title">{e.summary}</h3>
                 <div class="route-line">
-                  <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>
+                  {e.method && <span class={`method m-${e.method.toLowerCase()}`}>{e.method}</span>}
                   <code>{e.path}</code>
                 </div>
                 {e.description && <div class="prose" set:html={markdown(e.description)} />}
@@ -126,7 +125,7 @@ const host = ref.baseUrl;
                 {e.returns && (
                   <>
                     <h4 class="block-title">
-                      Returns <span class="status">{e.returns.status}</span>
+                      Returns {e.returns.status && <span class="status">{e.returns.status}</span>}
                     </h4>
                     <div class="prose" set:html={markdown(e.returns.description)} />
                     {e.returns.fields.length > 0 && <Fields fields={e.returns.fields} />}
@@ -149,7 +148,7 @@ const host = ref.baseUrl;
               <aside class="col-code">
                 <div class="sticky">
                   <CodePanel method={e.method} label={e.path} code={e.request} />
-                  {e.response && <CodePanel label={`Response ${e.response.status}`} code={e.response.example} />}
+                  {e.response && <CodePanel label={e.response.status ? `Response ${e.response.status}` : "Answer"} code={e.response.example} />}
                 </div>
               </aside>
             </section>

@@ -7,7 +7,8 @@ import providerSpec from "@relayrunner/provider-api/provider-api-v1.openapi.json
 import priceFileSchema from "@relayrunner/provider-api/runner-prices.json";
 import priceFileExample from "@relayrunner/provider-api/examples/runner-prices.v2.json";
 import { openApi } from "../openapi";
-import type { Options } from "./model";
+import { adapterReference } from "./adapter";
+import { buildReference, type Options, type Reference } from "./model";
 
 export interface ApiReferencePage {
   /** The page's path without a leading slash, the same as its Starlight route id. */
@@ -18,6 +19,12 @@ export interface ApiReferencePage {
   specUrl: string;
   back: { label: string; href: string };
   options?: Options;
+  /** A reference built some other way than from an OpenAPI document, such as the adapter's. */
+  build?: () => Reference;
+  /** The intro's side box: the API's base URL, unless this names something else to show. */
+  aside?: { label: string; value: string };
+  /** The spec link's text. */
+  specLabel?: string;
 }
 
 export const AGENT_API_REFERENCE: ApiReferencePage = {
@@ -64,3 +71,19 @@ export const PROVIDER_API_REFERENCE: ApiReferencePage = {
 };
 
 export const API_REFERENCE_PAGES = [AGENT_API_REFERENCE, PROVIDER_API_REFERENCE];
+
+export const ADAPTER_REFERENCE: ApiReferencePage = {
+  id: "docs/providers/adapter-reference",
+  title: "Adapter reference",
+  description: "Every call and type of the provider adapter interface.",
+  doc: null,
+  specUrl: "https://github.com/relayrunner/relayrunner/blob/main/providers/adapter/index.ts",
+  specLabel: "Source (TypeScript)",
+  back: { label: "Adapter guide", href: "/docs/providers/adapters" },
+  build: adapterReference,
+  aside: { label: "Package", value: "@relayrunner/provider-adapter" },
+};
+
+/** The reference a page shows. */
+export const referenceOf = (page: ApiReferencePage): Reference =>
+  page.build ? page.build() : buildReference(page.doc, page.options);

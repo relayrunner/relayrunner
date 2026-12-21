@@ -208,12 +208,15 @@ export async function repoInstallationId(jwt: string, repo: string): Promise<num
  * read permission, which the App asks for (#335).
  */
 export async function orgAppSlugs(token: string, org: string) {
-  const installations = await listAll<{ app_slug: string }>(
+  // GitHub can list an installation as null (seen Dec 2026 for one org); skip those.
+  const installations = await listAll<{ app_slug?: string } | null>(
     token,
     `/orgs/${encodeURIComponent(org)}/installations`,
     "installations",
   );
-  return installations.map((installation) => installation.app_slug);
+  return installations.flatMap((installation) =>
+    installation?.app_slug ? [installation.app_slug] : [],
+  );
 }
 
 /** An installation as GET /app/installations lists it. */

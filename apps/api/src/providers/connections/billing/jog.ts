@@ -7,7 +7,7 @@
 // - `GET /billing/days` (Jog-Route-Version 1) gives what each day was charged, after free minutes,
 //   and how many jobs, up to 93 days a read. Jog can hear of a job late, so a day can still change:
 //   each sync reads this month and last month again.
-// - `GET /advice/runs` (Jog-Route-Version 4) lists each run by GitHub's job id with its billed
+// - `GET /advice/runs` (Jog-Route-Version 5) lists each run by GitHub's job id with its billed
 //   seconds. Its cost is before free minutes, so it isn't kept as what the job cost.
 // Money is in micro-dollars. A token made without billing, or a member's, gets 403.
 import {
@@ -130,7 +130,7 @@ async function runs(ctx: AdapterContext, window: UsageWindow): Promise<JobUsage[
     const body: { runs?: Run[]; next?: string | null } = await requestJson(
       ctx,
       `${orgPath(ctx)}/advice/runs?${query}`,
-      version(4),
+      version(5),
     );
     const data = body.runs ?? [];
     for (const run of data) {
