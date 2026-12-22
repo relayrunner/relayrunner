@@ -29,6 +29,7 @@ export const OPERATOR_ROUTES = {
   unroutable: { slack: true, email: false }, // runs that couldn't be routed
   "usage-limit": { slack: true, email: false }, // a workspace passed its relay limit
   outsized: { slack: true, email: false }, // a workspace routed a large share of all jobs
+  "long-waits": { slack: true, email: false }, // many of a workspace's routed jobs waited over 15 minutes
   digest: { slack: true, email: false }, // the daily and weekly digests
 } as const satisfies Record<string, Route> & Record<OperatorEmail["template"], Route>;
 
