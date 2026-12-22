@@ -225,8 +225,9 @@ describe("webhook queue consumer", () => {
   describe("route jobs", () => {
     let db: D1Database;
     const claim = vi.fn();
-    const machineFor = vi.fn(async () => null);
+    const machineFor = vi.fn(async (): Promise<string | null> => null);
     const run = vi.fn(async () => "sent");
+    const jobEnded = vi.fn();
     const claimRunner = vi.fn();
     const releaseRunnerJob = vi.fn();
     const claimPool = vi.fn();
@@ -256,7 +257,7 @@ describe("webhook queue consumer", () => {
             requeue,
           })),
         },
-        MACHINE_LINK: { getByName: vi.fn(() => ({ run })) },
+        MACHINE_LINK: { getByName: vi.fn(() => ({ run, jobEnded })) },
         STRANDED_JOB: { getByName: strandedName },
         PROVIDER_TAKEOVER: { getByName: takeoverName },
       }) as unknown as Env;
@@ -524,6 +525,32 @@ describe("webhook queue consumer", () => {
       dropWaiting.mockClear();
       await consumer.processWebhook(env, workflowJob(["rr-0123456789ab"], "in_progress"));
       expect(dropWaiting).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
+    test("the machine hears that its job is over, so a runner that hangs can be stopped", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const send = (action: string, runnerId: number | null) => {
+        const message = workflowJob(["rr-0123456789ab"], action) as Extract<
+          WebhookMessage,
+          { event: "workflow_job" }
+        >;
+        return consumer.processWebhook(routeEnv(), {
+          ...message,
+          job: { ...message.job, runnerId },
+        });
+      };
+      machineFor.mockResolvedValueOnce("m1");
+      await send("completed", 99);
+      expect(jobEnded).toHaveBeenCalledExactlyOnceWith("0123456789ab", { jobId: 42, runnerId: 99 });
+      jobEnded.mockClear();
+      // Still running, cancelled before a runner took it, or no machine of ours.
+      machineFor.mockResolvedValueOnce("m1");
+      await send("in_progress", 99);
+      machineFor.mockResolvedValueOnce("m1");
+      await send("completed", null);
+      await send("completed", 99);
+      expect(jobEnded).not.toHaveBeenCalled();
       log.mockRestore();
     });
 
