@@ -226,8 +226,12 @@ export interface PlanUsage {
   /** Whether the workspace has a Stripe customer, so the billing portal can open. */
   billingAccount: boolean;
   limits: PlanUsageLimits;
-  /** The paid plan that would raise the workspace's limits, or null when none would. */
-  upgrade: { name: string; limits: PlanUsageLimits } | null;
+  /**
+   * The paid plan the workspace can subscribe to, or null when none would help. During a trial it's
+   * the plan to stay on, and `firstCharge` (ISO) is when the trial's free days run out; null is
+   * right away.
+   */
+  upgrade: { name: string; limits: PlanUsageLimits; firstCharge: string | null } | null;
   meter: UsageMeter;
 }
 

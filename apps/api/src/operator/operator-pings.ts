@@ -322,7 +322,7 @@ export async function renderOperatorPing(
             message.amountCents === null
               ? ""
               : ` for ${usdText(message.amountCents * 10_000)} a month`;
-          return `:credit_card: ${where} subscribed to ${plan}${price}.`;
+          return `:credit_card: ${where} subscribed to ${plan}${price}.${message.status === "trialing" ? " The first payment is when their trial ends." : ""}`;
         }
         case "canceled": {
           const ends = message.endsAt ? ` It ends ${utcDayKey(message.endsAt)}.` : "";

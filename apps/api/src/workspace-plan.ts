@@ -32,6 +32,9 @@ export function activePlan(
   return { plan: row.plan, endsAt: row.endsAt, subscribed: row.reason === STRIPE_REASON };
 }
 
+/** When the trial an operator gave the workspace ends, or null when it isn't on one. */
+export const trialEndsAt = (plan: WorkspacePlan) => (plan.subscribed ? null : plan.endsAt);
+
 /** The plan the workspace is on at `now`. Reads as free until the table's migration has run. */
 export async function workspacePlan(
   db: Db,

@@ -370,6 +370,9 @@ describe("operator pings", () => {
     expect(await render({ ...change, amountCents: null })).toBe(
       ":credit_card: *Plan Co* subscribed to Paid.",
     );
+    expect(await render({ ...change, status: "trialing" })).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid for $12.00 a month. The first payment is when their trial ends.",
+    );
     expect(await render({ ...change, change: "canceled", endsAt: 1767225600000 })).toBe(
       ":calendar: *Plan Co* canceled Paid. It ends 2026-01-01.",
     );

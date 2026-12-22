@@ -271,7 +271,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
   registerChange("set_plan", {
     title: "Set a workspace's plan",
     description:
-      "Puts one workspace on a plan, which sets its relay limits and monthly job cap. plan is free or paid. Pass ends_at (ISO 8601) for a trial: after it, the workspace is back on free. Limits an operator set with set_usage_limits still win until they go back to defaults. Nothing is charged: payments aren't connected yet. The preview shows the current plan and the new limits.",
+      "Puts one workspace on a plan, which sets its relay limits and monthly job cap. plan is free or paid. Pass ends_at (ISO 8601) for a trial: after it, the workspace is back on free. Limits an operator set with set_usage_limits still win until they go back to defaults. Nothing is charged. An owner or admin can subscribe during a trial, and first pays when it ends. The preview shows the current plan and the new limits.",
     inputSchema: {
       workspace_id: z.string(),
       plan: z.string().describe("The plan's id: free or paid."),

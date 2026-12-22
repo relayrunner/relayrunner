@@ -10,7 +10,7 @@
 // (recordUsageMonth): the month so far, and the month before's final totals while the Router still
 // holds them, so they last.
 import { sql } from "drizzle-orm";
-import { PLANS } from "@relayrunner/billing";
+import { firstChargeAt, PLANS } from "@relayrunner/billing";
 import type { PlanUsage, UsageMeter } from "@relayrunner/api-types";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import { billingState } from "./stripe-customer.ts";
@@ -18,6 +18,7 @@ import type { Env } from "./env.ts";
 import { workspaceIdForInstallation } from "./github/installations.ts";
 import { finishedJobs } from "./ingest/job-counts.ts";
 import { limitsSource, type UsageCount, upgradeFor } from "./routing/usage-limits.ts";
+import { trialEndsAt } from "./workspace-plan.ts";
 import { utcDayKey, utcMonthBounds, utcMonthKey } from "./time.ts";
 
 /** The relays and routed jobs the Router counted in `month`: this month's, or the month before's. */
@@ -49,6 +50,10 @@ export async function planUsage(
   const { limits, own, plan } = source;
   // A subscription's own end is only a deadline for a late renewal: it ends once it's canceled.
   const endsAt = plan.subscribed ? billing.cancelsAt : plan.endsAt;
+  // During a trial, the plan to stay on. A subscription keeps paying whatever an operator set since.
+  const trialEnds = trialEndsAt(plan);
+  const staysOn = trialEnds && !own ? PLANS[plan.plan] : null;
+  const upgrade = billing.subscribed ? null : (upgradeFor(source) ?? staysOn);
   return {
     plan: plan.plan,
     name: PLANS[plan.plan].name,
@@ -61,7 +66,10 @@ export async function planUsage(
       relaysPerDaySoft: limits.daySoft ?? false,
       jobsPerMonth: limits.jobsPerMonth,
     },
-    upgrade: upgradeFor(source),
+    upgrade: upgrade && {
+      ...upgrade,
+      firstCharge: firstChargeAt(trialEnds)?.toISOString() ?? null,
+    },
     meter,
   };
 }

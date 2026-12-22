@@ -31,4 +31,4 @@ Not to RelayRunner. Your own machines are yours, and GitHub and hosted providers
 
 ## Upgrade or cancel
 
-An owner or admin can upgrade under **Billing › Plan** in the [dashboard](https://app.relayrunner.dev/settings/plan). To cancel, choose **Manage billing** on the same page. The workspace stays on Paid until the end of the month you've paid for, then goes back to Free. The [terms](/terms) cover payments and refunds.
+An owner or admin can upgrade under **Billing › Plan** in the [dashboard](https://app.relayrunner.dev/settings/plan). If your workspace is on a free trial of Paid, choose **Subscribe** there to stay on it. You keep the rest of the trial and pay when it ends, or right away if it ends within two days. To cancel, choose **Manage billing** on the same page. The workspace stays on Paid until the end of the month you've paid for, then goes back to Free. The [terms](/terms) cover payments and refunds.

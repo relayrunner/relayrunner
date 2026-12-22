@@ -123,7 +123,8 @@ export function sampleCheckSavings(days: number): FreeCheckSavings {
 }
 
 /** A free workspace partway through the month, or a paying one with `?sample=paid`. The paying one
- * renews, or ends soon with `?sample=paid-canceled`. */
+ * renews, or ends soon with `?sample=paid-canceled`. `?sample=paid-trial` is on a trial it can
+ * subscribe from. */
 export function samplePlanUsage(): PlanUsage {
   const now = new Date();
   const free = {
@@ -135,15 +136,19 @@ export function samplePlanUsage(): PlanUsage {
   const paid = { ...free, relaysPerDay: 25_000, relaysPerDaySoft: true };
   const sample = sampleParam();
   const canceled = sample === "paid-canceled";
-  const onPaid = canceled || sample === "paid";
+  const trial = sample === "paid-trial";
+  const paying = canceled || sample === "paid";
+  const onPaid = paying || trial;
+  const inDays = (days: number) => new Date(now.getTime() + days * 86_400_000).toISOString();
+  const trialEnd = trial ? inDays(14) : null;
   return {
     plan: onPaid ? "paid" : "free",
     name: onPaid ? "Paid" : "Free",
-    endsAt: canceled ? new Date(now.getTime() + 20 * 86_400_000).toISOString() : null,
+    endsAt: canceled ? inDays(20) : trialEnd,
     ownLimits: false,
-    billingAccount: onPaid,
+    billingAccount: paying,
     limits: onPaid ? paid : free,
-    upgrade: onPaid ? null : { name: "Paid", limits: paid },
+    upgrade: paying ? null : { name: "Paid", limits: paid, firstCharge: trialEnd },
     meter: {
       month: now.toISOString().slice(0, 7),
       relays: 41_280,

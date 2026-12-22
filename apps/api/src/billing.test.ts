@@ -184,6 +184,7 @@ describe("subscription webhooks", () => {
       .run();
     expect(await billingState(createDb(before.DB), workspace.id)).toEqual({
       account: true,
+      subscribed: false,
       cancelsAt: null,
     });
   });
@@ -314,6 +315,72 @@ describe("POST /api/billing", () => {
     const opened = await testing.call(env, "/billing/portal", active, {});
     expect(await opened.json()).toEqual({ url: "https://billing.stripe.com/p/session/1" });
     expect(portal[0]?.body).toContain("customer=cus_new");
+  });
+
+  test("subscribing during a trial keeps its free days and pays when it ends", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { cookie: active, workspace } = await testing.createWorkspace(env, cookie, "try", "try");
+    const calls = stubStripe({
+      "/v1/customers": { id: "cus_try", object: "customer" },
+      "/v1/prices": {
+        object: "list",
+        data: [{ id: "price_paid", lookup_key: "paid", metadata: { plan: "paid" } }],
+        has_more: false,
+      },
+      "/v1/checkout/sessions": { id: "cs_try", url: "https://checkout.stripe.com/c/cs_try" },
+    });
+    const HOUR = 60 * 60 * 1000;
+    const onTrial = async (endsAt: Date | null) => {
+      await setWorkspacePlan(createDb(env.DB), workspace.id, {
+        plan: "paid",
+        endsAt,
+        operatorId: null,
+        reason: "trial",
+      });
+      const res = await testing.call(withRouter(), "/usage/plan", active);
+      return ((await res.json()) as { upgrade: { firstCharge: string | null } | null }).upgrade;
+    };
+    const checkoutBody = async () => {
+      calls.length = 0;
+      const res = await testing.call(env, "/billing/checkout", active, { plan: "paid" });
+      expect(res.status).toBe(200);
+      return decodeURIComponent(calls.find((c) => c.url.endsWith("/checkout/sessions"))!.body);
+    };
+
+    const end = new Date(Math.floor(Date.now() / 1000) * 1000 + 14 * 24 * HOUR);
+    expect(await onTrial(end)).toMatchObject({ firstCharge: end.toISOString() });
+    expect(await checkoutBody()).toContain(`subscription_data[trial_end]=${end.getTime() / 1000}`);
+    // Stripe refuses a trial that ends within 48 hours, so this one pays right away.
+    expect(await onTrial(new Date(Date.now() + 47 * HOUR))).toMatchObject({ firstCharge: null });
+    expect(await checkoutBody()).not.toContain("trial_end");
+    // On the plan for good, so there's nothing to buy.
+    expect(await onTrial(null)).toBeNull();
+    // Already paying, even if an operator gave it a trial since: a second one would bill it twice.
+    await env.DB.prepare(
+      "update workspace_billing set subscription_status = 'active' where workspace_id = ?",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await onTrial(end)).toBeNull();
+    const refused = await testing.call(env, "/billing/checkout", active, { plan: "paid" });
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "ALREADY_SUBSCRIBED" } });
+  });
+
+  test("a subscription started during a trial replaces it and lasts past its end", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-trial", "cus_trial");
+    await setWorkspacePlan(createDb(env.DB), workspace.id, {
+      plan: "paid",
+      endsAt: new Date(PERIOD_END * 1000),
+      operatorId: null,
+      reason: "trial",
+    });
+    const sub = subscription(workspace.id, "trialing", "paid", "cus_trial");
+    stubStripe({ "/v1/subscriptions/sub_1": sub });
+    await deliver("customer.subscription.created", sub);
+    const row = await planRow(workspace.id);
+    expect(row).toMatchObject({ plan: "paid", reason: "stripe" });
+    expect(row!.ends_at).toBeGreaterThan(PERIOD_END * 1000);
   });
 
   test("checkout refuses a price whose metadata doesn't name the plan", async () => {

@@ -16,7 +16,7 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
   const launched = useFlag("billing");
   const billing = launched && canManage(role);
   // Stripe's webhook changes the plan a moment after Checkout, so look again until it has.
-  const waiting = checkout === "done" && usage.plan === "free";
+  const waiting = checkout === "done" && usage.upgrade !== null;
   const router = useRouter();
   useLiveRefresh(() => router.invalidate(), { intervalMs: 3000, enabled: waiting });
 
@@ -32,7 +32,7 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
                 .join(" ")}
             </CardDescription>
           </div>
-          {billing && <BillingButtons usage={usage} />}
+          {billing && <BillingButtons usage={usage} waiting={waiting} />}
         </CardHeader>
       </Card>
       <Card className="py-4">
@@ -50,8 +50,8 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
   );
 }
 
-/** Upgrade on free, Manage billing once the workspace has a Stripe customer. Both open Stripe. */
-function BillingButtons({ usage }: { usage: PlanUsage }) {
+/** Upgrade on free, Subscribe during a trial, Manage billing once the workspace has a Stripe customer. Both open Stripe. */
+function BillingButtons({ usage, waiting }: { usage: PlanUsage; waiting: boolean }) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -83,13 +83,13 @@ function BillingButtons({ usage }: { usage: PlanUsage }) {
             Manage billing
           </Button>
         )}
-        {usage.upgrade && (
+        {usage.upgrade && !waiting && (
           <Button
             size="sm"
             disabled={pending}
             onClick={() => open("/billing/checkout", { plan: "paid" })}
           >
-            Upgrade
+            {onTrial(usage) ? "Subscribe" : "Upgrade"}
           </Button>
         )}
       </div>
@@ -103,10 +103,23 @@ function planNote(
   usage: PlanUsage,
   { waiting, launched, billing }: { waiting: boolean; launched: boolean; billing: boolean },
 ) {
-  if (waiting) return "Payment received. Your plan changes in a moment.";
+  if (waiting) return "Your subscription is starting. This page updates in a moment.";
   if (!usage.upgrade) return "";
+  if (onTrial(usage)) return launched ? trialNote(usage.upgrade, billing) : "";
   if (!launched) return FREE_NOTE;
   return billing ? upgradeNote(usage.upgrade) : memberNote(usage.upgrade);
+}
+
+/** Whether the workspace is on a paid plan it hasn't subscribed to yet. */
+const onTrial = (usage: PlanUsage) => usage.upgrade !== null && usage.plan !== "free";
+
+/** How to stay on the plan after a trial, and when paying for it starts. */
+function trialNote({ name, firstCharge }: NonNullable<PlanUsage["upgrade"]>, billing: boolean) {
+  if (!billing) return `An owner or admin can subscribe to stay on ${name}.`;
+  const pay = firstCharge
+    ? "Your first payment is when the trial ends."
+    : "Your first payment is when you subscribe.";
+  return `Subscribe to stay on ${name}. ${pay} You'll see the monthly price first.`;
 }
 
 /** What Upgrade gets the workspace. The price is on Stripe's page, since Stripe owns prices. */

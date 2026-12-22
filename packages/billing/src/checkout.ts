@@ -15,6 +15,17 @@ import { isPlanId, type PlanId } from "./plans.ts";
 /** Grace after a paid period ends, so a renewal whose webhook arrives late doesn't drop the plan. */
 const RENEWAL_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 
+/** Stripe wants a Checkout trial to end at least 48 hours out; the rest is for opening the page. */
+const MIN_TRIAL_MS = 48 * 60 * 60 * 1000 + 10 * 60 * 1000;
+
+/**
+ * When someone who subscribes now, partway through a trial that ends at `trialEndsAt`, first pays:
+ * when the trial ends, so they keep its remaining days. Null is right away, with no trial or one
+ * that ends too soon for Stripe to wait for.
+ */
+export const firstChargeAt = (trialEndsAt: Date | null, now = Date.now()) =>
+  trialEndsAt && trialEndsAt.getTime() - now >= MIN_TRIAL_MS ? trialEndsAt : null;
+
 /** Subscription statuses that keep the plan: paid up, on trial, or retrying a failed payment. */
 const KEEPS_PLAN = new Set(["active", "trialing", "past_due"]);
 
@@ -35,15 +46,25 @@ export async function createCustomer(
   return customer.id;
 }
 
-/** A Checkout page that subscribes the customer to `plan`. Answers its URL. */
+/**
+ * A Checkout page that subscribes the customer to `plan`, paying first at `firstCharge`
+ * (firstChargeAt) or right away without one. Answers its URL.
+ */
 export async function checkoutUrl(
   stripe: Stripe,
   {
     customerId,
     plan,
     workspaceId,
+    firstCharge,
     returnUrl,
-  }: { customerId: string; plan: PlanId; workspaceId: string; returnUrl: string },
+  }: {
+    customerId: string;
+    plan: PlanId;
+    workspaceId: string;
+    firstCharge: Date | null;
+    returnUrl: string;
+  },
 ): Promise<string> {
   const { data } = await stripe.prices.list({ lookup_keys: [plan], active: true, limit: 1 });
   const price = data[0];
@@ -54,7 +75,10 @@ export async function checkoutUrl(
     customer: customerId,
     client_reference_id: workspaceId,
     line_items: [{ price: price.id, quantity: 1 }],
-    subscription_data: { metadata: { workspace_id: workspaceId } },
+    subscription_data: {
+      metadata: { workspace_id: workspaceId },
+      ...(firstCharge && { trial_end: Math.floor(firstCharge.getTime() / 1000) }),
+    },
     success_url: `${returnUrl}?checkout=done`,
     cancel_url: returnUrl,
   });
