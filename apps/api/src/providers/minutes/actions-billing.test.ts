@@ -626,17 +626,13 @@ describe("enterprise", () => {
 
       const on = await put(org, { enabled: true });
       expect(on.status).toBe(200);
-      const { endsAt, previous } = (await on.json()) as { endsAt: string; previous: boolean };
-      expect(previous).toBe(false);
-      expect(Date.parse(endsAt) - Date.now()).toBeGreaterThan(29 * 86_400_000);
+      expect(await on.json()).toEqual({ enabled: true, previous: false });
 
       // Routing's read: past 80% of 3,000, so an 80% GitHub-hosted step passes the job on.
       const during = await accountUsage(db, org.installationId);
-      expect(during).toMatchObject({
-        quotaMinutes: 3000,
-        usedMinutes: 2500,
-        enterpriseTrialEndsAt: endsAt,
-      });
+      const endsAt = during!.enterpriseTrialEndsAt!;
+      expect(Date.parse(endsAt) - Date.now()).toBeGreaterThan(29 * 86_400_000);
+      expect(during).toMatchObject({ quotaMinutes: 3000, usedMinutes: 2500 });
       expect(minutesCheck(during, 80)).toMatchObject({
         reason: "minutes_limit",
         quotaMinutes: 3000,
@@ -648,7 +644,11 @@ describe("enterprise", () => {
       expect(await accountUsage(db, other.installationId)).toMatchObject({ quotaMinutes: 50_000 });
 
       // Turning it on again doesn't push the end back.
-      expect(await (await put(org, { enabled: true })).json()).toEqual({ endsAt, previous: true });
+      expect(await (await put(org, { enabled: true })).json()).toEqual({
+        enabled: true,
+        previous: true,
+      });
+      expect((await accountUsage(db, org.installationId))?.enterpriseTrialEndsAt).toBe(endsAt);
 
       // It stops counting at its end.
       await db
@@ -665,7 +665,7 @@ describe("enterprise", () => {
       const { org, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 11);
       await put(org, { enabled: true });
       expect(await (await put(org, { enabled: false })).json()).toEqual({
-        endsAt: null,
+        enabled: false,
         previous: true,
       });
       expect(await accountUsage(db, org.installationId)).toMatchObject({ quotaMinutes: 50_000 });

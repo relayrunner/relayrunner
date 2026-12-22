@@ -1,7 +1,7 @@
 import { api } from "./api";
 import { shortDate, utcShortDate } from "./time-zone";
 import { count, exact } from "./utils";
-import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
+import { type AccountUsage, billsPastQuota, type MinutesProjection } from "@relayrunner/api-types";
 export type { AccountUsage, MinutesProjection };
 
 // Each connected GitHub account's Actions minutes this billing cycle, read from GitHub billing
@@ -79,11 +79,11 @@ export function paceText(usage: AccountUsage) {
   switch (projection.outlook) {
     case "runs_out":
       // A trial has no billing to fall back on unless the enterprise sets it up.
-      if (usage.enterpriseTrialEndsAt)
+      if (!billsPastQuota(usage))
         return `At this pace, the trial's included minutes run out around ${shortDate(Date.parse(runsOutAt!))}, before the ${reset} reset.`;
       return `At this pace, included minutes run out around ${shortDate(Date.parse(runsOutAt!))}. GitHub bills jobs after that, until the ${reset} reset.`;
     case "over":
-      if (usage.enterpriseTrialEndsAt)
+      if (!billsPastQuota(usage))
         return "The trial's included minutes are used up, so GitHub may refuse jobs until they reset or you buy the plan.";
       return `At this pace, about ${exact(Math.round(projected - quota))} more billed min by the ${reset} reset.`;
     case "surplus":

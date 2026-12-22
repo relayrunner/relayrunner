@@ -594,19 +594,15 @@ export const workspaceRoutes = new Hono<AppEnv>()
       throw new AppError("INVALID_REQUEST", {
         message: "RelayRunner doesn't read a GitHub enterprise's minutes for this org.",
       });
-    let endsAt = usage.enterpriseTrialEndsAt ?? null;
-    const previous = endsAt !== null;
+    const previous = !!usage.enterpriseTrialEndsAt;
     // Turning it on again would push its end back, so a repeat changes nothing.
     await changeSetting(c, id, {
       previous,
       next: enabled,
-      write: async () => {
-        const end = await setEnterpriseTrial(c.var.db, installationId, enabled);
-        endsAt = end?.toISOString() ?? null;
-      },
+      write: () => setEnterpriseTrial(c.var.db, installationId, enabled),
       event: { type: "settings.enterprise_trial", data: { enabled } },
     });
-    return c.json({ endsAt, previous });
+    return c.json({ enabled, previous });
   })
   // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars

@@ -41,6 +41,13 @@ describe("paceText", () => {
     );
   });
 
+  test("says a trial's jobs are billed once GitHub bills overage", () => {
+    const trial = usage({ outlook: "over", projectedMinutes: 4200 });
+    expect(
+      paceText({ ...trial, overageAmount: 3, enterpriseTrialEndsAt: "2026-12-10T00:00:00.000Z" }),
+    ).toBe("At this pace, about 1,200 more billed min by the Dec 1 reset.");
+  });
+
   test("doesn't say GitHub bills after a trial's minutes", () => {
     const trial = usage({ outlook: "runs_out", runsOutAt: "2026-11-23T14:00:00.000Z" });
     expect(paceText({ ...trial, enterpriseTrialEndsAt: "2026-12-10T00:00:00.000Z" })).toBe(

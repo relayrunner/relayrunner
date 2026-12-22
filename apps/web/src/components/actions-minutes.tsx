@@ -1,4 +1,5 @@
 import { Building2Icon, RefreshCwIcon, TriangleAlert } from "lucide-react";
+import { ENTERPRISE_QUOTA_MINUTES, ENTERPRISE_TRIAL_QUOTA_MINUTES } from "@relayrunner/api-types";
 import { type ReactNode, useEffect, useState } from "react";
 import { errorText } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
@@ -233,9 +234,9 @@ export function EnterpriseTrial({
       </label>
       <p className="pl-5.5 text-muted-foreground">
         {endsAt
-          ? `Counts the trial's 3,000 minutes until ${shortDate(Date.parse(endsAt))}, then the paid plan's 50,000.`
-          : "A trial includes 3,000 minutes, not 50,000. GitHub doesn't tell RelayRunner about trials, so turn this on if you're on one."}
-        {!canEdit && " Only owners and admins can change this."}
+          ? `Counts the trial's ${count(ENTERPRISE_TRIAL_QUOTA_MINUTES)} minutes until ${shortDate(Date.parse(endsAt))}, then the paid plan's ${count(ENTERPRISE_QUOTA_MINUTES)}.`
+          : `A trial includes ${count(ENTERPRISE_TRIAL_QUOTA_MINUTES)} minutes, not ${count(ENTERPRISE_QUOTA_MINUTES)}. GitHub doesn't tell RelayRunner about trials, so turn this on if you're on one.`}
+        {!canEdit && " An owner or admin can change this."}
       </p>
       {error && (
         <p role="alert" className="pl-5.5 text-destructive">

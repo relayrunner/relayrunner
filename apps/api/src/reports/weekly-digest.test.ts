@@ -71,6 +71,7 @@ describe("digestChanges", () => {
         {
           accountLogin: "acme",
           enterprise: null,
+          overageAmount: 0,
           usedMinutes: 2410,
           quotaMinutes: 3000,
           projection: {
@@ -110,6 +111,7 @@ describe("digestChanges", () => {
         {
           accountLogin: "acme",
           enterprise: "acme-ent",
+          overageAmount: 0,
           enterpriseTrialEndsAt: "2026-12-20T00:00:00.000Z",
           usedMinutes: 3200,
           quotaMinutes: 3000,

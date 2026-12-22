@@ -18,6 +18,7 @@ import type {
   WeeklyDigestInput,
 } from "@relayrunner/email";
 import { isUnreadReason } from "@relayrunner/email";
+import { billsPastQuota } from "@relayrunner/api-types";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { type Db, createDb, createReplicaDb, schema } from "../db/index.ts";
@@ -297,7 +298,7 @@ async function includedMinutes(
     // trial's, it bills only an enterprise that set up billing.
     billed:
       account.overageAmount > 0 ||
-      (!account.enterpriseTrialEndsAt && account.usedMinutes >= account.quotaMinutes!),
+      (billsPastQuota(account) && account.usedMinutes >= account.quotaMinutes!),
   }));
   const [installation] = await db
     .select({ id: schema.workspace.installationId })
@@ -380,6 +381,7 @@ export function digestChanges({
     | "projection"
     | "enterprise"
     | "enterpriseTrialEndsAt"
+    | "overageAmount"
   >[];
   workflows: WorkflowRow[];
   priorWorkflows: WorkflowRow[];
@@ -399,9 +401,9 @@ export function digestChanges({
     } else if (projection?.outlook === "over") {
       changes.push({
         lead: "You're past your GitHub included minutes.",
-        detail: account.enterpriseTrialEndsAt
-          ? `${account.enterprise} is on a GitHub Enterprise trial, so GitHub may refuse ${account.accountLogin}'s jobs on its runners until they reset or it buys the plan.`
-          : `GitHub bills ${account.accountLogin}'s jobs on its runners until they reset ${dateLabel(projection.resetsAt)}.`,
+        detail: billsPastQuota(account)
+          ? `GitHub bills ${account.accountLogin}'s jobs on its runners until they reset ${dateLabel(projection.resetsAt)}.`
+          : `${account.enterprise} is on a GitHub Enterprise trial, so GitHub may refuse ${account.accountLogin}'s jobs on its runners until they reset or it buys the plan.`,
         url: "/providers/github",
       });
     }
