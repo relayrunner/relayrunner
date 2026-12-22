@@ -70,6 +70,8 @@ describe("digestChanges", () => {
       actions: [
         {
           accountLogin: "acme",
+          enterprise: null,
+          overageAmount: 0,
           usedMinutes: 2410,
           quotaMinutes: 3000,
           projection: {
@@ -100,6 +102,32 @@ describe("digestChanges", () => {
       "/activity",
       "/performance",
     ]);
+  });
+
+  test("doesn't say GitHub bills past an enterprise trial's minutes", () => {
+    const [change] = digestChanges({
+      ...none,
+      actions: [
+        {
+          accountLogin: "acme",
+          enterprise: "acme-ent",
+          overageAmount: 0,
+          enterpriseTrialEndsAt: "2026-12-20T00:00:00.000Z",
+          usedMinutes: 3200,
+          quotaMinutes: 3000,
+          projection: {
+            outlook: "over",
+            minutesPerDay: 200,
+            projectedMinutes: 5000,
+            runsOutAt: null,
+            resetsAt: "2027-01-01T00:00:00.000Z",
+          },
+        },
+      ],
+    });
+    expect(change!.detail).toBe(
+      "acme-ent is on a GitHub Enterprise trial, so GitHub may refuse acme's jobs on its runners until they reset or it buys the plan.",
+    );
   });
 
   test("needs enough failures and runs before calling a change", () => {

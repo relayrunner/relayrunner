@@ -9,6 +9,7 @@ import {
   pollInstallation,
   REFUSED_RETRY_MS,
 } from "./actions-billing.ts";
+import { minutesCheck } from "../../routing/minutes-rule.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { syncAppInstallations } from "../../github/enterprise.ts";
 import type { Env } from "../../env.ts";
@@ -589,6 +590,158 @@ describe("enterprise", () => {
       enterprise: "centered-ent",
       quotaMinutes: 50_000,
       usedMinutes: 6026,
+    });
+  });
+
+  describe("PUT /api/workspaces/:id/enterprise-trial", () => {
+    // Two orgs in one enterprise that has used 2,500 minutes, read just now.
+    async function sharedEnterprise(id: number) {
+      const org = await connectedOrg();
+      const other = await connectedOrg();
+      const db = await enterpriseInstalled(id, `trial-ent-${id}`);
+      const now = new Date();
+      const used = {
+        ...enterpriseItem(org.org, "app", 2500),
+        date: now.toISOString(),
+      };
+      fakeGitHub({
+        usage: [used, { ...used, organizationName: other.org, quantity: 0, grossAmount: 0 }],
+      });
+      await pollInstallation(
+        db,
+        "ent-token",
+        { id, accountLogin: `trial-ent-${id}`, accountType: "Enterprise" },
+        now,
+      );
+      return { org, other, db };
+    }
+    const put = (org: { workspaceId: string; cookie: string }, body: unknown) =>
+      testing.call(env, `/workspaces/${org.workspaceId}/enterprise-trial`, org.cookie, body, "PUT");
+
+    test("judges the org on the trial's 3,000 minutes until it ends", async () => {
+      const { org, other, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 10);
+      const before = await accountUsage(db, org.installationId);
+      expect(before).toMatchObject({ quotaMinutes: 50_000, enterpriseTrialEndsAt: null });
+      expect(minutesCheck(before, 80)).toBeNull();
+
+      const on = await put(org, { enabled: true });
+      expect(on.status).toBe(200);
+      expect(await on.json()).toEqual({ enabled: true, previous: false });
+
+      // Routing's read: past 80% of 3,000, so an 80% GitHub-hosted step passes the job on.
+      const during = await accountUsage(db, org.installationId);
+      const endsAt = during!.enterpriseTrialEndsAt!;
+      expect(Date.parse(endsAt) - Date.now()).toBeGreaterThan(29 * 86_400_000);
+      expect(during).toMatchObject({ quotaMinutes: 3000, usedMinutes: 2500 });
+      expect(minutesCheck(during, 80)).toMatchObject({
+        reason: "minutes_limit",
+        quotaMinutes: 3000,
+      });
+      // The dashboard's read agrees, and another org's workspace answers for itself.
+      const page = await testing.call(env, "/usage/actions", org.cookie);
+      const { accounts } = (await page.json()) as { accounts: AccountUsage[] };
+      expect(accounts[0]).toMatchObject({ quotaMinutes: 3000, enterpriseTrialEndsAt: endsAt });
+      expect(await accountUsage(db, other.installationId)).toMatchObject({ quotaMinutes: 50_000 });
+
+      // Turning it on again doesn't push the end back.
+      expect(await (await put(org, { enabled: true })).json()).toEqual({
+        enabled: true,
+        previous: true,
+      });
+      expect((await accountUsage(db, org.installationId))?.enterpriseTrialEndsAt).toBe(endsAt);
+
+      // It stops counting at its end.
+      await db
+        .update(schema.enterpriseTrial)
+        .set({ endsAt: new Date(Date.now() - 1000) })
+        .where(eq(schema.enterpriseTrial.installationId, org.installationId));
+      expect(await accountUsage(db, org.installationId)).toMatchObject({
+        quotaMinutes: 50_000,
+        enterpriseTrialEndsAt: null,
+      });
+    });
+
+    test("turns off, and logs both changes in Activity", async () => {
+      const { org, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 11);
+      await put(org, { enabled: true });
+      expect(await (await put(org, { enabled: false })).json()).toEqual({
+        enabled: false,
+        previous: true,
+      });
+      expect(await accountUsage(db, org.installationId)).toMatchObject({ quotaMinutes: 50_000 });
+      const events = await db
+        .select({ type: schema.activityEvent.type, data: schema.activityEvent.data })
+        .from(schema.activityEvent)
+        .where(eq(schema.activityEvent.workspaceId, org.workspaceId));
+      expect(events.filter((event) => event.type === "settings.enterprise_trial")).toHaveLength(2);
+    });
+
+    test("refuses a bad body, an org with no enterprise, a plain member and an outsider", async () => {
+      const { org } = await sharedEnterprise(ENTERPRISE_INSTALL + 12);
+      expect((await put(org, { enabled: "yes" })).status).toBe(400);
+      const alone = await connectedOrg();
+      expect((await put(alone, { enabled: true })).status).toBe(400);
+      expect((await put({ ...org, cookie: alone.cookie }, { enabled: true })).status).toBe(404);
+      await org.db
+        .update(schema.workspaceMember)
+        .set({ role: "member" })
+        .where(eq(schema.workspaceMember.workspaceId, org.workspaceId));
+      expect((await put(org, { enabled: true })).status).toBe(403);
+    });
+
+    test("projects a run-out only when it comes before the trial's end", async () => {
+      const { org, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 14);
+      const id = ENTERPRISE_INSTALL + 14;
+      // 2,000 minutes over the cycle's first ten days: 3,000 run out about five days later.
+      await db.delete(schema.actionsUsageDay).where(eq(schema.actionsUsageDay.installationId, id));
+      await db.insert(schema.actionsUsageDay).values(
+        Array.from({ length: 10 }, (_, i) => ({
+          installationId: id,
+          day: `2026-11-${String(i + 1).padStart(2, "0")}`,
+          usedMinutes: 200,
+        })),
+      );
+      const now = new Date("2026-11-11T00:00:00Z");
+      const start = cycleStart(now);
+      await db
+        .update(schema.actionsBilling)
+        .set({ readAt: now })
+        .where(eq(schema.actionsBilling.installationId, id));
+      await db.insert(schema.actionsUsageReading).values({
+        installationId: id,
+        readAt: now,
+        cycleStart: start,
+        usedMinutes: 2000,
+        grossAmount: 12,
+        netAmount: 0,
+      });
+      const outlook = async (endsAt: string) => {
+        const values = { installationId: org.installationId, endsAt: new Date(endsAt) };
+        await db
+          .insert(schema.enterpriseTrial)
+          .values(values)
+          .onConflictDoUpdate({ target: schema.enterpriseTrial.installationId, set: values });
+        const usage = await accountUsage(db, org.installationId, now, { withProjection: true });
+        expect(usage?.quotaMinutes).toBe(3000);
+        return usage?.projection?.outlook ?? null;
+      };
+      expect(await outlook("2026-12-05T00:00:00Z")).toBe("runs_out");
+      expect(await outlook("2026-11-25T00:00:00Z")).toBe("runs_out");
+      // The paid plan's minutes apply before the trial's run out.
+      expect(await outlook("2026-11-13T00:00:00Z")).toBeNull();
+    });
+
+    test("reads the paid plan's minutes before the migration lands", async () => {
+      const { org, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 13);
+      await env.DB.exec("ALTER TABLE enterprise_trial RENAME TO enterprise_trial_later");
+      try {
+        expect(await accountUsage(db, org.installationId)).toMatchObject({
+          status: "ok",
+          quotaMinutes: 50_000,
+        });
+      } finally {
+        await env.DB.exec("ALTER TABLE enterprise_trial_later RENAME TO enterprise_trial");
+      }
     });
   });
 });

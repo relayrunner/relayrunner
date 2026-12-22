@@ -1114,6 +1114,13 @@
       "when": 1798848000000,
       "tag": "20270102000000_operator_install_ping",
       "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "6",
+      "when": 1798934400000,
+      "tag": "20270103000000_enterprise_trial",
+      "breakpoints": true
     }
   ]
 }

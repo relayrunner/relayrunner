@@ -410,6 +410,36 @@ describe("job rollup", () => {
     ]);
   });
 
+  test("the first run after midnight finishes yesterday, and later runs build today", async () => {
+    const ws = await workspace();
+    const repo = (repos += 1);
+    const db = createDb(env.DB);
+    const today = utcDay(Date.now());
+    // Yesterday's last run left built_through at 23:00.
+    await db.insert(schema.jobRollupState).values({
+      installationId: ws.installationId,
+      builtThrough: new Date(today - HOUR_MS),
+      detailBuiltThrough: new Date(today - DAY_MS),
+    });
+    // One finished in yesterday's last hours, one in its last hour, and one this morning.
+    for (const completedAt of [today - 3.5 * HOUR_MS, today - HOUR_MS / 2, today + 5.5 * HOUR_MS])
+      await finish(db, ws.installationId, repo, {
+        runId: 1,
+        labels: ["ubuntu-latest"],
+        completedAt,
+      });
+
+    await runJobRollup(db, ws.installationId, today + HOUR_MS / 4);
+    expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(today);
+    expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1]);
+
+    await runJobRollup(db, ws.installationId, today + 6.25 * HOUR_MS);
+    expect((await stateOf(db, ws.installationId))?.builtThrough.getTime()).toBe(
+      today + 6 * HOUR_MS,
+    );
+    expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1, 1]);
+  });
+
   test("a backfilling run queues the next a minute later, and a caught-up one doesn't", async () => {
     const ws = await workspace();
     const sent: [unknown, unknown][] = [];

@@ -74,6 +74,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_ai_setting: "own",
   github_installation: "own",
   github_enterprise_organization: "own",
+  enterprise_trial: "own",
   github_repository: "own",
   run_history_import: "own",
   spend_installation: "own",

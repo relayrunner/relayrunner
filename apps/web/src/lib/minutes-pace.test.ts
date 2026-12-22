@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type AccountUsage, type MinutesProjection, paceText } from "./actions-usage";
+import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
+import { paceText } from "./minutes-pace";
 import { setTimeZone } from "./time-zone";
 
 setTimeZone("UTC");
@@ -34,6 +35,27 @@ const usage = (projection: Partial<MinutesProjection> | null, quota: number | nu
   }) satisfies AccountUsage;
 
 describe("paceText", () => {
+  test("says GitHub may refuse jobs once a trial's minutes are used up", () => {
+    const trial = usage({ outlook: "over", projectedMinutes: 4200 });
+    expect(paceText({ ...trial, enterpriseTrialEndsAt: "2026-12-10T00:00:00.000Z" })).toBe(
+      "The trial's included minutes are used up, so GitHub may refuse jobs until they reset or you buy the plan.",
+    );
+  });
+
+  test("says a trial's jobs are billed once GitHub bills overage", () => {
+    const trial = usage({ outlook: "over", projectedMinutes: 4200 });
+    expect(
+      paceText({ ...trial, overageAmount: 3, enterpriseTrialEndsAt: "2026-12-10T00:00:00.000Z" }),
+    ).toBe("At this pace, about 1,200 more billed min by the Dec 1 reset.");
+  });
+
+  test("doesn't say GitHub bills after a trial's minutes", () => {
+    const trial = usage({ outlook: "runs_out", runsOutAt: "2026-11-23T14:00:00.000Z" });
+    expect(paceText({ ...trial, enterpriseTrialEndsAt: "2026-12-10T00:00:00.000Z" })).toBe(
+      "At this pace, the trial's included minutes run out around Nov 23, before the Dec 1 reset.",
+    );
+  });
+
   test("says when the minutes run out and that GitHub bills after", () => {
     expect(paceText(usage({ outlook: "runs_out", runsOutAt: "2026-11-23T14:00:00.000Z" }))).toBe(
       "At this pace, included minutes run out around Nov 23. GitHub bills jobs after that, until the Dec 1 reset.",

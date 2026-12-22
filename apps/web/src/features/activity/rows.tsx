@@ -10,6 +10,7 @@ import {
   ListOrdered,
   CircleCheck,
   CircleMinus,
+  Hourglass,
   Laptop,
   Lock,
   Pause,
@@ -183,6 +184,10 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled
         ? "turned on skipping hosted runners that stop picking up jobs"
         : "turned off skipping hosted runners that stop picking up jobs";
+    case "settings.enterprise_trial":
+      return item.data.enabled
+        ? "said the GitHub enterprise is on a trial"
+        : "said the GitHub enterprise is no longer on a trial";
     case "settings.agent_writes":
       return item.data.enabled
         ? `let ${item.data.client} change settings`
@@ -274,6 +279,7 @@ const EVENT_ICONS = {
   "settings.provider_spend_reset": RotateCcw,
   "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
+  "settings.enterprise_trial": Hourglass,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,
   "settings.job_logs": ScrollText,

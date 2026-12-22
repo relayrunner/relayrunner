@@ -135,6 +135,8 @@ function noticeKind(
       return "usage-limit";
     case "outsized":
       return "outsized";
+    case "long_waits":
+      return "long-waits";
     case "credit_granted":
       return "grant";
     case "balance_funded":
@@ -166,6 +168,7 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "usage_limited":
       return `usage_limited:${message.workspaceId}:${message.day}${message.soft ? ":soft" : ""}`;
     case "outsized":
+    case "long_waits":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "credit_granted":
       return `credit_granted:${message.creditId}`;
@@ -180,6 +183,14 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "install_group":
       return null;
   }
+}
+
+/** What jobs on a runner order step wait for, such as "self-hosted machines". */
+function waitedFor(step: string) {
+  if (step === "machine") return "self-hosted machines";
+  if (step === "github") return "GitHub-hosted runners";
+  if (step === "unknown") return "a runner"; // the pick named no step
+  return `${esc(providerName(step))} runners`;
 }
 
 /** A workspace's name for a ping, or null when it's gone or one of ours. */
@@ -211,6 +222,7 @@ export async function renderOperatorPing(
   dashboard?: string,
 ): Promise<string | null> {
   const named = (id: string, name: string) => workspaceLink({ id, name }, dashboard);
+  const n = (value: number) => value.toLocaleString("en-US");
   const fresh = (at: Date) => at.getTime() >= now - FIRST_FRESH_MS;
   switch (message.kind) {
     case "text":
@@ -346,8 +358,16 @@ export async function renderOperatorPing(
       // A ping queued before routed counts existed has nothing to compare.
       if (message.routed === undefined) return null;
       const share = Math.round((message.routed / message.totalRouted) * 100);
-      const n = (value: number) => value.toLocaleString("en-US");
       return `:elephant: ${named(message.workspaceId, name)} routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
+    }
+
+    case "long_waits": {
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      const share = Math.round((message.over15m / message.jobs) * 100);
+      const hour = message.over1h ? ` ${n(message.over1h)} waited over an hour.` : "";
+      const never = message.neverRan ? ` ${n(message.neverRan)} never started.` : "";
+      return `:hourglass_flowing_sand: ${named(message.workspaceId, name)} may be having trouble: ${n(message.over15m)} of ${n(message.jobs)} routed jobs (${share}%) waited over 15 minutes in the last 24 hours, mostly for ${waitedFor(message.step)}.${hour}${never}`;
     }
 
     case "signup": {
