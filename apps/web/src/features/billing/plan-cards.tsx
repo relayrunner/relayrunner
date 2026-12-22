@@ -7,6 +7,7 @@ import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage } from "@/lib/roles";
 import { useFlag } from "@/lib/use-flag";
 import type { PlanUsage } from "@/lib/usage";
+import { exact } from "@/lib/utils";
 import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 
 /** The workspace's plan, limits and usage this month, in Billing or Settings. */
@@ -18,12 +19,6 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
   const router = useRouter();
   useLiveRefresh(() => router.invalidate(), { intervalMs: 3000, enabled: waiting });
 
-  const note = waiting
-    ? "Payment received. Your plan changes in a moment."
-    : usage.plan === "free" && !billing
-      ? FREE_NOTE
-      : "";
-
   return (
     <div className="grid gap-4">
       <Card className="py-4">
@@ -31,7 +26,9 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
           <div className="grid gap-1.5">
             <CardTitle className="text-sm">{usage.name} plan</CardTitle>
             <CardDescription>
-              {[planDetails(usage), note].filter(Boolean).join(" ")}
+              {[planDetails(usage), planNote(usage, { waiting, billing })]
+                .filter(Boolean)
+                .join(" ")}
             </CardDescription>
           </div>
           {billing && <BillingButtons usage={usage} />}
@@ -85,7 +82,7 @@ function BillingButtons({ usage }: { usage: PlanUsage }) {
             Manage billing
           </Button>
         )}
-        {usage.plan === "free" && (
+        {usage.upgrade && (
           <Button
             size="sm"
             disabled={pending}
@@ -98,6 +95,23 @@ function BillingButtons({ usage }: { usage: PlanUsage }) {
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
+}
+
+/** What to say about changing plans, or "" when there's nothing to. */
+function planNote(usage: PlanUsage, { waiting, billing }: { waiting: boolean; billing: boolean }) {
+  if (waiting) return "Payment received. Your plan changes in a moment.";
+  if (!usage.upgrade) return "";
+  return billing ? upgradeNote(usage.upgrade) : FREE_NOTE;
+}
+
+/** What Upgrade gets the workspace. The price is on Stripe's page, since Stripe owns prices. */
+function upgradeNote({ name, limits }: NonNullable<PlanUsage["upgrade"]>) {
+  const relays =
+    limits.relaysPerDay === null
+      ? "as many relays a day as you need"
+      : `${exact(limits.relaysPerDay)} relays a day`;
+  const past = limits.relaysPerDaySoft ? " Your jobs keep routing if you go past that." : "";
+  return `Upgrade to ${name} for ${relays}.${past} You'll see the monthly price before you pay.`;
 }
 
 const FREE_NOTE = "Paid plans are coming soon for high volume usage, in addition to the free plan.";

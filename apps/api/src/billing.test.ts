@@ -1,8 +1,11 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { STRIPE_API_VERSION, stripeClient, webhookCrypto } from "@relayrunner/billing";
 import { app } from "./app.ts";
+import { createDb } from "./db/index.ts";
 import type { Env } from "./env.ts";
+import { billingState } from "./stripe-customer.ts";
 import * as testing from "./testing.ts";
+import { setWorkspacePlan } from "./workspace-plan.ts";
 
 const SECRET = "whsec_test";
 const secret = (value: string) => ({ get: async () => value }) as SecretsStoreSecret;
@@ -113,6 +116,9 @@ async function workspaceWithCustomer(slug: string, customer: string) {
   return created;
 }
 
+const withRouter = () =>
+  ({ ...env, ROUTER: { getByName: () => ({ usage: async () => undefined }) } }) as unknown as Env;
+
 describe("subscription webhooks", () => {
   test("a paid subscription puts the workspace on its plan until the period ends, plus grace", async () => {
     const { workspace } = await workspaceWithCustomer("sub-active", "cus_active");
@@ -129,6 +135,56 @@ describe("subscription webhooks", () => {
       .bind(workspace.id)
       .first();
     expect(billing).toEqual({ stripe_subscription_id: "sub_1", subscription_status: "active" });
+  });
+
+  test("the Plan page shows an end only once the subscription is canceled", async () => {
+    const { workspace, cookie } = await workspaceWithCustomer("sub-cancels", "cus_cancels");
+    const shown = async () => {
+      const res = await testing.call(withRouter(), "/usage/plan", cookie);
+      return (await res.json()) as { plan: string; endsAt: string | null };
+    };
+    const active = subscription(workspace.id, "active", "paid", "cus_cancels");
+    const update = async (change: object) => {
+      stubStripe({ "/v1/subscriptions/sub_1": { ...active, ...change } });
+      expect((await deliver("customer.subscription.updated", active)).status).toBe(200);
+    };
+    const end = new Date(PERIOD_END * 1000).toISOString();
+
+    await update({});
+    expect(await shown()).toMatchObject({ plan: "paid", endsAt: null });
+    // The portal sets either field, depending on the subscription's billing mode.
+    await update({ cancel_at: PERIOD_END, cancel_at_period_end: false });
+    expect(await shown()).toMatchObject({ plan: "paid", endsAt: end });
+    await update({ cancel_at: null, cancel_at_period_end: true });
+    expect(await shown()).toMatchObject({ plan: "paid", endsAt: end });
+    // Changing their mind takes the end date away.
+    await update({ cancel_at: null, cancel_at_period_end: false });
+    expect(await shown()).toMatchObject({ plan: "paid", endsAt: null });
+
+    // An operator's trial keeps its own end date.
+    const trialEnd = new Date(Date.UTC(2030, 0, 1));
+    await setWorkspacePlan(createDb(env.DB), workspace.id, {
+      plan: "paid",
+      endsAt: trialEnd,
+      operatorId: null,
+      reason: "trial",
+    });
+    expect(await shown()).toMatchObject({ endsAt: trialEnd.toISOString() });
+  });
+
+  test("still knows the billing account before the cancels_at migration has run", async () => {
+    const before = await testing.createTestEnv({ before: "20270101000000" });
+    const { cookie } = await testing.signIn(before);
+    const { workspace } = await testing.createWorkspace(before, cookie, "pre-cancel", "pre-cancel");
+    await before.DB.prepare(
+      "insert into workspace_billing (workspace_id, stripe_customer_id, updated_at) values (?, 'cus_pre', 0)",
+    )
+      .bind(workspace.id)
+      .run();
+    expect(await billingState(createDb(before.DB), workspace.id)).toEqual({
+      account: true,
+      cancelsAt: null,
+    });
   });
 
   test("reads the subscription fresh, so a late event for an old state doesn't win", async () => {

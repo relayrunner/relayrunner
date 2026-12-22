@@ -148,7 +148,7 @@ export async function runChecks(
   return withAnnotations({ ok: true });
 }
 
-// The types AGENTS.md allows, which are the Conventional Commits defaults from commitlint.
+// The Conventional Commits defaults from commitlint.
 const DEFAULT_TYPES = [
   "feat",
   "fix",

@@ -71,6 +71,15 @@ export async function portalUrl(
   return session.url;
 }
 
+/** When a subscription set to cancel stops, or null while it renews. */
+export function subscriptionCancelsAt(subscription: Stripe.Subscription): Date | null {
+  const periodEnd = subscription.cancel_at_period_end
+    ? subscription.items.data[0]?.current_period_end
+    : null;
+  const at = subscription.cancel_at ?? periodEnd;
+  return at ? new Date(at * 1000) : null;
+}
+
 /**
  * The plan a subscription puts its workspace on, until when; null when it should be back on free
  * (canceled, unpaid, never paid). The plan comes from the price's `metadata.plan`, never its lookup

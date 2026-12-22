@@ -6,6 +6,7 @@ import {
   type StripeEvent,
   type StripeHandler,
   stripeClient,
+  subscriptionCancelsAt,
   subscriptionPlan,
 } from "@relayrunner/billing";
 import { and, eq, ne, or, sql } from "drizzle-orm";
@@ -15,16 +16,13 @@ import { onChargeRefunded, onDisputeClosed, onDisputeCreated } from "./reversals
 import { schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { log } from "./log.ts";
-import { setWorkspacePlan } from "./workspace-plan.ts";
+import { setWorkspacePlan, STRIPE_REASON } from "./workspace-plan.ts";
 
 const table = schema.workspaceBilling;
 
 /** Stripe fields hold either an id or the expanded object. */
 const idOf = (value: string | { id: string } | null) =>
   typeof value === "string" ? value : (value?.id ?? null);
-
-/** Marks workspace_plan rows a subscription wrote, so ending it never clears an operator's plan. */
-const STRIPE_REASON = "stripe";
 
 /**
  * Brings the workspace up to date with the subscription as Stripe has it now. Reads it fresh rather
@@ -46,6 +44,7 @@ export async function syncSubscription(stripe: Stripe, db: Db, subscriptionId: s
     stripeCustomerId: customerId,
     stripeSubscriptionId: subscription.id,
     subscriptionStatus: subscription.status,
+    cancelsAt: subscriptionCancelsAt(subscription),
     updatedAt: new Date(),
   };
   await db
@@ -59,6 +58,7 @@ export async function syncSubscription(stripe: Stripe, db: Db, subscriptionId: s
         ne(table.stripeCustomerId, customerId),
         sql`${table.stripeSubscriptionId} is not ${subscription.id}`,
         sql`${table.subscriptionStatus} is not ${subscription.status}`,
+        sql`${table.cancelsAt} is not ${billing.cancelsAt?.getTime() ?? null}`,
       ),
     });
 

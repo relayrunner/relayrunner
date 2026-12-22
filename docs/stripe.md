@@ -1,6 +1,6 @@
 # Stripe
 
-The Stripe code lives in its own package, `packages/billing` (`@relayrunner/billing`): one client, the webhook's signature check and event handling, and the operator status check. The package doesn't touch D1 or Worker bindings; the API passes in its Secrets Store bindings, its logger, and an event store over the `stripe_event` table (`apps/api/src/stripe-event-store.ts`). Nothing charges anyone yet: billing builds on these pieces.
+The Stripe code lives in its own package, `packages/billing` (`@relayrunner/billing`): one client, the webhook's signature check and event handling, and the operator status check. The package doesn't touch D1 or Worker bindings; the API passes in its Secrets Store bindings, its logger, and an event store over the `stripe_event` table (`apps/api/src/stripe-event-store.ts`).
 
 ## What's here
 
@@ -14,7 +14,7 @@ The Stripe code lives in its own package, `packages/billing` (`@relayrunner/bill
 
 ## Plans
 
-Each workspace is on a plan, and the plan sets its relay limits and monthly job cap. The plans and their limits are in `packages/billing/src/plans.ts`. The `workspace_plan` table records which plan each workspace is on, and a workspace with no row is on free. An operator can set a plan with the `set_plan` action on the operator MCP server; pass `ends_at` to give a trial that ends on its own. A Stripe subscription also sets it (see below). Limits an operator sets with `set_usage_limits` replace the plan's until they go back to defaults.
+Each workspace is on a plan, and the plan sets its relay limits and monthly job cap. The plans and their limits are in `packages/billing/src/plans.ts`: free allows 10,000 relays a day and paid 25,000, both at 600 a minute, and neither has a monthly job cap. Paid's daily limit is soft: jobs keep routing past it, and the ops Slack gets one ping a day. To stop a workspace at a number, set its own limits with `set_usage_limits`. The `workspace_plan` table records which plan each workspace is on, and a workspace with no row is on free. An operator can set a plan with the `set_plan` action on the operator MCP server; pass `ends_at` to give a trial that ends on its own. A Stripe subscription also sets it (see below). Limits an operator sets with `set_usage_limits` replace the plan's until they go back to defaults.
 
 Each workspace also has a usage meter for the current UTC month (`apps/api/src/usage-meter.ts`). It tracks three numbers:
 
@@ -26,13 +26,13 @@ Each workspace also has a usage meter for the current UTC month (`apps/api/src/u
 
 ## Checkout and subscriptions
 
-Behind the `billing` feature flag, owners and admins see **Upgrade** and **Manage billing** on Settings › Plan.
+Behind the `billing` feature flag, owners and admins see **Upgrade**, with the paid plan's daily limit, and **Manage billing** on Billing › Plan. The dashboard never shows a price: Checkout does. The email about passing the daily limit offers the paid plan to workspaces on free that the flag is on for (so turn it on by workspace or for everyone, since a rule on users or a percentage can disagree with the email), and points everyone else to Feedback.
 
 - **Prices.** Stripe owns prices; the code owns limits. Each paid plan's price carries its plan id from `plans.ts` (`paid`) twice. The lookup key tells Checkout which price new subscribers get, and `metadata.plan` tells the webhook which plan a subscription pays for. Checkout refuses a price whose metadata doesn't match. To change a price, create a new one with the same `metadata.plan` and move the lookup key to it (`transfer_lookup_key`). Existing subscribers keep their old price, and its metadata keeps them on the plan.
 - **Customers.** `POST /api/billing/checkout` creates one Stripe customer per workspace on first use (saved in `workspace_billing`) and answers a Checkout Session URL. `POST /api/billing/portal` answers a customer portal URL. Both return to `/settings/plan`.
-- **Webhooks.** `checkout.session.completed` and `customer.subscription.created`, `updated` and `deleted` re-read the subscription from Stripe (events arrive out of order) and write `workspace_plan` with reason `stripe`. Active, trialing and past-due subscriptions keep the plan until the period ends plus 3 days, so a missed renewal event lets the plan lapse instead of lasting forever. Any other status removes the `stripe` row, and an operator's own plan row is never touched. The workspace comes from the subscription's `workspace_id` metadata, then from its customer.
+- **Webhooks.** `checkout.session.completed` and `customer.subscription.created`, `updated` and `deleted` re-read the subscription from Stripe (events arrive out of order) and write `workspace_plan` with reason `stripe`. Active, trialing and past-due subscriptions keep the plan until the period ends plus 3 days, so a missed renewal event lets the plan lapse instead of lasting forever. Any other status removes the `stripe` row, and an operator's own plan row is never touched. `workspace_billing.cancels_at` keeps when a canceled subscription stops, so the Plan page shows an end date for a plan that ends and none for one that renews. The workspace comes from the subscription's `workspace_id` metadata, then from its customer.
 
-Before live mode, the terms need a payments section.
+The terms' "Paid plans and payments" section says a canceled plan lasts until the end of the paid month, so set the customer portal to cancel at the end of the billing period.
 
 ## Balance top-ups
 

@@ -21,7 +21,7 @@ import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
 import { unroutableAlerts } from "./routing-issues.ts";
-import { usageLimitAlerts } from "./usage-issues.ts";
+import { offerUpgrades, usageLimitAlerts } from "./usage-issues.ts";
 import { runnerAlerts } from "./runner-issues.ts";
 
 /** The email setting each problem falls under. */
@@ -47,7 +47,7 @@ export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[], n
     machineAlerts(env, db, alerts),
     runnerAlerts(db, alerts),
     unroutableAlerts(db, alerts, now),
-    usageLimitAlerts(alerts),
+    offerUpgrades(env, db, usageLimitAlerts(alerts)),
   ]);
   await sendWorkspaceAlerts(env, db, due.flat());
 }

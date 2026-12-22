@@ -28,7 +28,7 @@ import {
   setUsageLimits,
   type UsageLimits,
 } from "../routing/usage-limits.ts";
-import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
+import { setWorkspacePlan, STRIPE_REASON, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
 import { syncStatusReactions } from "./slack-feedback.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
@@ -251,7 +251,9 @@ export const OPS_ACTIONS = {
         endsAt: z.iso.datetime({ offset: true }).optional(),
         reason: z.string().trim().max(500).optional(),
       })
-      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end."),
+      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end.")
+      // Marks the rows a subscription wrote (workspace-plan.ts).
+      .refine((args) => args.reason !== STRIPE_REASON, "That reason is kept for subscriptions."),
     async preview({ db }, args) {
       const [workspace, { own, plan: current }] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
@@ -262,9 +264,11 @@ export const OPS_ACTIONS = {
         throw new AppError("INVALID_REQUEST", { message: "endsAt is in the past." });
       const name = (id: PlanId) => PLANS[id].name;
       const until = endsAt ? ` until ${endsAt.toISOString()}, then Free` : "";
-      const now = current.endsAt
-        ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
-        : name(current.plan);
+      const now = current.subscribed
+        ? `${name(current.plan)}, paid through Stripe`
+        : current.endsAt
+          ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
+          : name(current.plan);
       const override = own
         ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
         : "";
@@ -550,7 +554,8 @@ function limitsText(limits: UsageLimits) {
     limits.jobsPerMonth === null
       ? "no job cap"
       : `${limits.jobsPerMonth.toLocaleString("en-US")} jobs a month`;
-  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")} and ${jobs}`;
+  const soft = limits.daySoft ? " (soft: jobs keep routing past it)" : "";
+  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")}${soft} and ${jobs}`;
 }
 
 /** The workspace's name, for a preview; NOT_FOUND when there's no such workspace. */

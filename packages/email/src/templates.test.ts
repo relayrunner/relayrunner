@@ -319,6 +319,27 @@ describe("templates", () => {
     expect(many.headers).toBeUndefined();
   });
 
+  it("a passed relay limit asks for Feedback, or offers a plan that would raise it", () => {
+    const limited = { kind: "usage-limited", window: "day", limit: 10_000 } as const;
+    const render = (
+      problem: Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],
+    ) =>
+      renderWorkspaceProblemEmail({
+        problems: [problem],
+        workspace: "Acme",
+        dashboardUrl: "https://app.example",
+      }).text;
+    const plain = render(limited);
+    expect(plain).toContain("tell us with Feedback in the dashboard");
+    expect(plain).not.toContain("upgrade");
+    const offer = render({ ...limited, upgrade: { name: "Paid", relaysPerDay: 25_000 } });
+    expect(offer).toContain(
+      "The Paid plan includes 25,000 relays a day, and you can upgrade from the Plan page.",
+    );
+    expect(offer).toContain("https://app.example/settings/plan");
+    expect(offer).not.toContain("Feedback");
+  });
+
   it("unroutable jobs link to the Router page", () => {
     const email = renderWorkspaceProblemEmail({
       problems: [{ kind: "jobs-unroutable", count: 4 }],

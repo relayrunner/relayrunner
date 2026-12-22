@@ -168,6 +168,7 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "feedback_triage":
       return `${message.kind}:${message.feedbackId}`;
     case "usage_limited":
+      return `usage_limited:${message.workspaceId}:${message.day}${message.soft ? ":soft" : ""}`;
     case "outsized":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "credit_granted":
@@ -305,6 +306,8 @@ export async function renderOperatorPing(
     case "usage_limited": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
       if (!name) return null;
+      if (message.soft)
+        return `:chart_with_upwards_trend: ${named(message.workspaceId, name)} passed its soft limit of ${relaysPerWindow(message)}: its jobs keep routing`;
       return `:no_entry: ${named(message.workspaceId, name)} passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
     }
 
