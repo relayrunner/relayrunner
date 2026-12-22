@@ -1359,6 +1359,115 @@ describe("decideRoute", () => {
       });
     });
 
+    describe("a step whose jobs wait past its longest wait", () => {
+      const job = { ...both, machine: [], depot: ["depot-ubuntu-24.04"] };
+      const waiting = { jobs: 4, minutes: 10 };
+      const maxWait = { minutes: 10 };
+      const walk = (
+        steps: RunnerOrder["steps"],
+        request: Parameters<typeof decideRoute>[1] = job,
+        pick: Parameters<typeof decideRoute>[2] = free,
+        health?: Parameters<typeof decideRoute>[4],
+      ) => {
+        const backlog = vi.fn(async (_key: string, _label: string, _minutes: number) => waiting);
+        const none = undefined;
+        const decision = decideRoute(
+          { steps },
+          request,
+          pick,
+          none,
+          health,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          backlog,
+        );
+        return { decision, backlog };
+      };
+
+      test("passes new jobs to the next step", async () => {
+        const { decision, backlog } = walk([{ key: "github", maxWait }, { key: "depot" }]);
+        expect(await decision).toEqual({
+          runner: "depot-ubuntu-24.04",
+          step: "depot",
+          skipped: [{ key: "github", reason: "backed_up", backlog: waiting }],
+          notInOrder: [],
+        });
+        expect(backlog.mock.calls).toEqual([["github", "ubuntu-latest", 10]]);
+      });
+
+      test("without one, a step never asks", async () => {
+        const { decision, backlog } = walk([{ key: "github" }, { key: "depot" }]);
+        expect(await decision).toMatchObject({ step: "github" });
+        expect(backlog).not.toHaveBeenCalled();
+      });
+
+      test("a hosted step passes jobs on without letting its health check count a trial", async () => {
+        const health = vi.fn(async (_key: string, _label: string, _peek: boolean) => null);
+        const { decision } = walk(
+          [{ key: "depot", maxWait }, { key: "github" }],
+          job,
+          free,
+          health,
+        );
+        expect(await decision).toMatchObject({ step: "github" });
+        expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
+      });
+
+      test("when every step is backed up, one that starts jobs beats one that doesn't", async () => {
+        const unhealthy = { misses: 3, retryAt: 1_000 };
+        const { decision } = walk(
+          [
+            { key: "depot", maxWait },
+            { key: "github", maxWait },
+          ],
+          job,
+          free,
+          async () => unhealthy,
+        );
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "depot", reason: "provider_unhealthy", unhealthy }],
+          notInOrder: [],
+        });
+      });
+
+      test("the first one still takes the job when no other step can", async () => {
+        const { decision } = walk([
+          { key: "github", maxWait },
+          { key: "depot", maxWait },
+        ]);
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [],
+          notInOrder: [],
+        });
+      });
+
+      test("takes a job rather than leaving it in line for a full machine", async () => {
+        const full = [{ machine: "ci-runner", running: 1, slots: 1 }];
+        const { decision } = walk(
+          [{ key: "machine" }, { key: "github", maxWait }],
+          both,
+          async () => ({
+            full,
+          }),
+        );
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "machine", reason: "machine_full", full }],
+          notInOrder: [],
+        });
+      });
+    });
+
     describe("a machine whose jobs keep failing in setup", () => {
       const unhealthy = [
         { machine: "mac-mini", cause: "disk_full" as const, failures: 1, retryAt: 1_000 },

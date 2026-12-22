@@ -1,6 +1,7 @@
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
+  maxWaitOf,
   RUNNER_LABELS,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -13,11 +14,22 @@ import { type ProviderSpend, stepSpend } from "./provider-spend";
 
 /**
  * What sends a job on from `prev` to the next step, said from how `prev` is set up: "Once $50 is
- * spent on Boat", "When every runner is busy or offline".
+ * spent on Boat", "When every runner is busy or offline", "When jobs wait over 10 min on Depot".
  */
 export function handoffText(prev: RunnerStep): string {
   if (prev.skipped) return "It's turned off, so jobs go on";
   if (prev.key === "machine") return "When every runner is busy or offline";
+  const label = RUNNER_LABELS[prev.key];
+  const cap = capText(prev);
+  const wait = maxWaitOf(prev);
+  if (wait === undefined) return cap ?? `When ${label} can't start the job`;
+  return cap
+    ? `${cap}, or jobs wait over ${wait} min`
+    : `When jobs wait over ${wait} min on ${label}`;
+}
+
+// "Once $50 is spent on Boat", or null for a step without a cap.
+function capText(prev: RunnerStep): string | null {
   const label = RUNNER_LABELS[prev.key];
   if ("limit" in prev && prev.limit) {
     const kind = isFreeMinutesProvider(prev.key) ? "free" : "included";
@@ -29,7 +41,7 @@ export function handoffText(prev: RunnerStep): string {
     return isOneTimeLimit(prev)
       ? `Once ${label} spend reaches $${prev.spendLimit.usd.toLocaleString("en-US")} total`
       : `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;
-  return `When ${label} can't start the job`;
+  return null;
 }
 
 /**
@@ -45,7 +57,8 @@ export function nowhereToSpill(steps: RunnerStep[]): { after: string; machine: b
     ("limit" in step && !!step.limit) || ("spendLimit" in step && !!step.spendLimit);
   if (cloud.length === 0 || !cloud.every(capped)) return null;
   return {
-    after: handoffText(cloud.at(-1)!),
+    // Jobs that only wait too long there still go to it, so only its cap turns them away.
+    after: capText(cloud.at(-1)!)!,
     machine: on.some((step) => step.key === "machine"),
   };
 }
@@ -54,7 +67,7 @@ export function nowhereToSpill(steps: RunnerStep[]): { after: string; machine: b
  * Why a step can never take a job, or null when it can: the same provider earlier in the order
  * with the same kind of cap set at least as high has already passed on every job this one would
  * see ("Blacksmith to 90%, then Blacksmith to 50%"). A step turned off above doesn't
- * count.
+ * count, nor does one that also passes jobs on for their wait, unless this one does so as soon.
  */
 export function unreachableText(steps: RunnerStep[], index: number) {
   const step = steps[index]!;
@@ -63,7 +76,9 @@ export function unreachableText(steps: RunnerStep[], index: number) {
   if (!cap) return null;
   const above = steps.slice(0, index).some((prev) => {
     const prevCap = prev.key === step.key && !prev.skipped ? capOf(prev) : null;
-    return prevCap?.kind === cap.kind && prevCap.value >= cap.value;
+    if (prevCap?.kind !== cap.kind || prevCap.value < cap.value) return false;
+    const prevWait = maxWaitOf(prev);
+    return prevWait === undefined || (maxWaitOf(step) ?? Infinity) <= prevWait;
   });
   return above
     ? `Never reached: the ${RUNNER_LABELS[step.key]} step above has the same or a higher cap.`

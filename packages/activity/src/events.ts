@@ -126,6 +126,9 @@ export const SKIP_REASONS = [
   // RelayRunner turned off this method of using the provider for now (Admin › Providers): its
   // subscription labels, a connected key, or the balance. The job goes to the next step.
   "method_disabled",
+  // A step with a `maxWait`: several of the account's jobs on the provider had waited longer than
+  // it for a runner (in the step's `backlog`). When no later step can take the job, this one does.
+  "backed_up",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -134,7 +137,7 @@ export type SkipReason = (typeof SKIP_REASONS)[number];
  * routing outcomes, or null for a skip that only says how the job is set up (a step it didn't set
  * up, a public repo), which happens to every run of that job.
  */
-export type MoveReason = "machines" | "limit" | "unhealthy";
+export type MoveReason = "machines" | "limit" | "unhealthy" | "backlog";
 export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_configured: null,
   public_repo: null,
@@ -163,6 +166,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   github_refused: "limit",
   provider_spend_limit: "limit",
   method_disabled: null,
+  backed_up: "backlog",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -199,6 +203,10 @@ export const MinutesUsage = z.object({
   burnRatePerHour: z.number().nullable(),
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;
+
+// backed_up: how many of the account's jobs on the provider had waited longer than `minutes`.
+export const Backlog = z.object({ jobs: z.number(), minutes: z.number() });
+export type Backlog = z.infer<typeof Backlog>;
 
 // start_limit: the window of the provider's plan that ran out of job starts, and its size.
 export const StartWindow = z.enum(["minute", "hour", "day"]);
@@ -345,6 +353,8 @@ export const RouteWalk = z.object({
       providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),
       // provider_unhealthy: how many jobs in a row didn't start, and when the next trial goes.
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
+      // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
+      backlog: Backlog.optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),
       // no_size: the job's size, in vCPUs, and the platform its relay's `os` and `arch` asked

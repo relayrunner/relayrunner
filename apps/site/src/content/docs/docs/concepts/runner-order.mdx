@@ -109,6 +109,18 @@ When the provider gives you a new credit, choose **Reset to $0** in the same men
 
 A spend limit you set in Blacksmith itself works too: once Blacksmith refuses a job for it, the Router skips Blacksmith and sends the job on. See [When a provider's own spend limit is reached](/docs/concepts/routing#when-a-providers-own-spend-limit-is-reached).
 
+## Skip a step when jobs wait
+
+Every hosted provider limits how much you can run at once, such as jobs or vCPUs. Past that limit, new jobs queue there even when a later step has room. To send them on instead, open a hosted step's **⋯** menu on the **Router** page and pick a wait under **Skip when jobs wait**. It's off until you pick one. 10 minutes is a good start for GitHub-hosted, and 5 for other providers.
+
+Once 3 of your jobs have waited longer than that for a runner on the provider, new jobs go to the next step. The step takes jobs again when fewer than 3 are waiting that long.
+
+- **What counts.** Queued jobs on that provider from the same GitHub account, in runs that have a relay. macOS jobs count apart from Linux and Windows ones. A larger GitHub-hosted runner counts only jobs on its own label. Jobs waiting for an approval don't count until they're approved. A job stops counting an hour after it passes the wait, so in a longer backlog the step gets a few jobs again until 3 of those have waited too.
+- **Jobs already waiting stay.** Only new jobs go to the next step. Providers other than GitHub also have a limit of their own: the Router [ends a job after at most 10 minutes](/docs/concepts/routing#when-a-provider-cant-see-the-repo) there and routes it again, so a wait under 10 minutes works best.
+- **Nothing else can take the job.** It goes to the step anyway and waits there.
+
+Self-hosted steps don't have this setting, since busy machines already pass jobs to the next step. See [When every machine is busy](/docs/concepts/routing#when-every-machine-is-busy). From the CLI, add `:wait=10m` to a step in [`order set`](/docs/reference/cli#order).
+
 ## Relay limits
 
 [Plans](/docs/reference/pricing) are based on relays, not minutes. Each workspace can route up to 600 relays a minute. The Free plan also stops at 10,000 a day. The Paid plan includes 25,000 a day, and your jobs keep routing past that. Past a limit, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). To raise the daily limit, an owner or admin can upgrade under **Billing › Plan**. If you need more relays a minute, ask with **Feedback** in the dashboard.

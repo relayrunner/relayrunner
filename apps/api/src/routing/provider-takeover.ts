@@ -122,13 +122,21 @@ export function missed(state: RepoMiss | undefined, now: number, slow: boolean):
 export const pickupEnds = (state: RepoMiss, queuedAt: number) =>
   !state.slow || queuedAt >= state.missedAt;
 
-/** What a pick does with a provider for a repo: take it, take it as the trial, or skip it. */
+/**
+ * What a pick does with a provider for a repo: take it, take it as the trial, or skip it. A `peek`
+ * never answers a trial: one that's due still reads as skipped.
+ */
 export function missGate(
   state: RepoMiss | undefined,
   now: number,
+  peek = false,
 ): "ok" | "trial" | ProviderAccess {
   if (!state) return "ok";
-  if (now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS))
+  if (
+    !peek &&
+    now >= state.retryAt &&
+    (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS)
+  )
     return "trial";
   return { cause: state.slow ? "slow" : "missed", retryAt: state.retryAt };
 }

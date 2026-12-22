@@ -234,7 +234,7 @@ const COMMANDS: &[Command] = &[
             ),
             (
                 "<step>",
-                "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
+                "Use provider[:cap][:once][:wait=Nm][:skip], such as github:80%, github:wait=10m or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
             ),
         ],
     ),
