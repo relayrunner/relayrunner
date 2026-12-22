@@ -24,7 +24,9 @@ import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
-import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
+import { installActor } from "../operator/install-ping-queue.ts";
+import { pingUninstall } from "../operator/install-pings.ts";
+import { readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
 import {
@@ -637,8 +639,10 @@ async function recordInstallation(
         return null;
       });
       if (uninstall) {
-        await pingUninstall(env, uninstall);
-        await sendUninstallEvent(env, uninstall);
+        await Promise.all([
+          pingUninstall(env, db, message.installationId, uninstall, installActor(message)),
+          sendUninstallEvent(env, uninstall),
+        ]);
       }
       await forgetInstallation(env, db, message.installationId);
     }
@@ -658,7 +662,8 @@ async function recordInstallation(
     },
     observedAt,
   );
-  await ensureWorkspace(db, installation.id);
+  const created = message.event === "installation" && message.action === "created";
+  await ensureWorkspace(db, installation.id, created ? installActor(message) : undefined);
   // Whoever installed the App owns its workspace (#317).
   if (message.event === "installation" && message.action === "created" && message.senderId)
     await recordInstaller(db, installation.id, message.senderId);

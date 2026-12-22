@@ -148,7 +148,16 @@ describe("toWebhookMessage", () => {
         installation,
         sender: { id: 42, login: "octo" },
       }),
-    ).toMatchObject({ senderId: 42 });
+    ).toMatchObject({ senderId: 42, sender: { id: 42, login: "octo" }, enterprise: null });
+    // An org in an enterprise.
+    expect(
+      toWebhookMessage("installation", "d", {
+        action: "deleted",
+        installation,
+        sender: { id: 42, login: "octo" },
+        enterprise: { id: 5, slug: "acme-corp", name: "Acme Corp" },
+      }),
+    ).toMatchObject({ enterprise: { id: 5, name: "Acme Corp" } });
     expect(
       toWebhookMessage("installation", "d", { action: "created", installation }),
     ).toMatchObject({ senderId: null });
