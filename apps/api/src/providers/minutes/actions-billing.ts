@@ -57,8 +57,15 @@ import { GitHubAccessError, GitHubError } from "../../github/github-api.ts";
 import { appInstallationToken } from "../../github/github-app.ts";
 import { log } from "../../log.ts";
 import { isTransient } from "../../transient.ts";
+import { enterpriseTrialEnd } from "./enterprise-trial.ts";
 import { type DayUsage, projectMinutes } from "./minutes-projection.ts";
-import type { AccountUsage, AccountUsageReason } from "@relayrunner/api-types";
+import {
+  type AccountUsage,
+  type AccountUsageReason,
+  ENTERPRISE_QUOTA_MINUTES,
+  ENTERPRISE_TRIAL_QUOTA_MINUTES,
+  type MinutesProjection,
+} from "@relayrunner/api-types";
 
 /**
  * Included Actions minutes per plan. GitHub counts them in Linux 2-core minutes; other runners use
@@ -73,9 +80,6 @@ export const PLAN_QUOTA_MINUTES: Record<string, number> = {
 // Enterprise orgs share their enterprise's pooled quota, which an org-level read can't see. Shown
 // as "not available" until the App is installed on the enterprise too.
 const ENTERPRISE_PLANS = new Set(["enterprise", "business_plus"]);
-
-// Included Actions minutes for a GitHub Enterprise Cloud enterprise, shared by all its orgs.
-export const ENTERPRISE_QUOTA_MINUTES = 50_000;
 
 // USD per Linux 2-core minute (Nov 2026). Converts what a cycle's usage is worth into quota minutes,
 // so a macOS minute counts as the ~10 Linux minutes of quota it uses.
@@ -694,13 +698,17 @@ function logFailure(installationId: number, error: unknown) {
 /**
  * One installation's usage this cycle, or null when there's no such installation. `withProjection`
  * is the dashboard's and digest's read: it adds the run-out projection, and an enterprise's minutes
- * overage (routing's read leaves it 0).
+ * overage (routing's read leaves it 0). `trial` is the asking org's, when
+ * this reads its enterprise.
  */
 export async function accountUsage(
   db: Db,
   installationId: number,
   now = new Date(),
-  { withProjection = false } = {},
+  {
+    withProjection = false,
+    trial,
+  }: { withProjection?: boolean; trial?: Promise<Date | null> } = {},
 ): Promise<AccountUsage | null> {
   const [installation] = await db
     .select({
@@ -739,9 +747,15 @@ export async function accountUsage(
 
   // An org in an enterprise we read is judged against the enterprise's shared minutes.
   if (installation.enterpriseInstallationId !== null) {
+    // Read alongside the enterprise's usage, so routing doesn't wait on it.
+    const trial = enterpriseTrialEnd(db, installationId, now);
     // The org's own share is only read for the dashboard, alongside the enterprise's.
-    const [shared, orgUsedMinutes] = await Promise.all([
-      accountUsage(db, installation.enterpriseInstallationId, now, { withProjection }),
+    const [shared, trialEnd, orgUsedMinutes] = await Promise.all([
+      accountUsage(db, installation.enterpriseInstallationId, now, {
+        withProjection,
+        trial,
+      }),
+      trial,
       withProjection
         ? orgShareOfEnterprise(
             db,
@@ -759,6 +773,7 @@ export async function accountUsage(
         accountType: installation.accountType,
         spendApp,
         enterprise: shared.accountLogin,
+        enterpriseTrialEndsAt: trialEnd?.toISOString() ?? null,
         ...(orgUsedMinutes !== undefined && { orgUsedMinutes }),
       };
   }
@@ -768,7 +783,7 @@ export async function accountUsage(
   const plan = billing?.plan ?? null;
   const readThisCycle = !!billing?.readAt && billing.readAt >= start;
 
-  const [totals, readings, days] = await Promise.all([
+  const [totals, readings, days, trialEnd] = await Promise.all([
     // An enterprise's report spans every org's repos, so its routing reads take the totals the
     // last poll worked out rather than adding them up again on every job.
     enterprise
@@ -789,6 +804,7 @@ export async function accountUsage(
       )
       .orderBy(asc(schema.actionsUsageReading.readAt)),
     withProjection ? readDays(db, installationId, start) : null,
+    trial ?? null,
   ]);
 
   const reason: AccountUsageReason | null = billing?.failure
@@ -804,7 +820,9 @@ export async function accountUsage(
             : null;
 
   const quotaMinutes = enterprise
-    ? ENTERPRISE_QUOTA_MINUTES
+    ? trialEnd
+      ? ENTERPRISE_TRIAL_QUOTA_MINUTES
+      : ENTERPRISE_QUOTA_MINUTES
     : plan
       ? (PLAN_QUOTA_MINUTES[plan] ?? null)
       : null;
@@ -832,15 +850,26 @@ export async function accountUsage(
     ...(days && {
       projection: reason
         ? null
-        : projectMinutes({
-            days,
-            usedMinutes: totals.usedMinutes,
-            quotaMinutes,
-            cycleStart: start,
-            now,
-          }),
+        : withinTrial(
+            projectMinutes({
+              days,
+              usedMinutes: totals.usedMinutes,
+              quotaMinutes,
+              cycleStart: start,
+              now,
+            }),
+            trialEnd,
+          ),
     }),
   };
+}
+
+// A trial that ends before the reset gives way to the paid plan's minutes, so where the cycle is
+// headed is only known if the trial's minutes run out first.
+function withinTrial(projection: MinutesProjection | null, trialEnd: Date | null) {
+  if (!projection || !trialEnd || trialEnd >= new Date(projection.resetsAt)) return projection;
+  if (projection.outlook === "over") return projection;
+  return projection.runsOutAt && new Date(projection.runsOutAt) < trialEnd ? projection : null;
 }
 
 // The cycle's totals, added up from its stored rows.

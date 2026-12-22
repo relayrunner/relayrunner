@@ -9,10 +9,18 @@ use crate::jit_config;
 use crate::protocol::{JobState, JobUpdate, JobUsage};
 use crate::usage::{self, Source};
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+
+/// How long a runner gets to exit once GitHub says its job is over. It usually takes seconds.
+const ENDED_GRACE: Duration = Duration::from_secs(60);
+/// How long to wait for what should end at once: a killed runner, its output, its last sample.
+const WIND_DOWN: Duration = Duration::from_secs(10);
 
 const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
 // Only what the runner needs, so the CLI's own secrets don't reach workflow steps.
@@ -188,14 +196,20 @@ pub async fn run(
                 forward(s, prefix.clone(), false, watch)
             });
             let err = child.stderr.take().map(|s| forward(s, prefix, true, None));
-            let status = child.wait().await;
-            for task in [out, err].into_iter().flatten() {
-                let _ = task.await;
+            let mut output: Vec<_> = [out, err].into_iter().flatten().collect();
+            let status = wait(&mut child, &mut output, &run.ended, ENDED_GRACE).await;
+            if status.is_none() {
+                events::log(&format!(
+                    "Job {route_id}{slot_note} is over on GitHub, but its runner didn't exit. Stopping it."
+                ));
+                stop(&mut child, &output).await;
             }
             let usage = match sampler {
+                // A sample of a VM that hangs can hang too.
                 Some((stop, task)) => {
                     let _ = stop.send(());
-                    task.await.ok().flatten()
+                    let last = tokio::time::timeout(WIND_DOWN, task).await;
+                    last.ok().and_then(Result::ok).flatten()
                 }
                 None => None,
             };
@@ -206,15 +220,25 @@ pub async fn run(
                 ));
             }
             match status {
-                Ok(s) if s.success() => (update(JobState::Finished, None, usage), true),
-                Ok(s) => {
+                None => (
+                    update(
+                        JobState::Failed,
+                        Some(
+                            "The runner didn't exit after its job ended, so it was stopped".into(),
+                        ),
+                        usage,
+                    ),
+                    false,
+                ),
+                Some(Ok(s)) if s.success() => (update(JobState::Finished, None, usage), true),
+                Some(Ok(s)) => {
                     let message = match stop_signal(&s) {
                         Some(sig) => format!("The runner was stopped by {}", signal_name(sig)),
                         None => format!("The runner exited with {}", s.code().unwrap_or(-1)),
                     };
                     (update(JobState::Failed, Some(message), usage), false)
                 }
-                Err(e) => (update(JobState::Failed, Some(e.to_string()), usage), false),
+                Some(Err(e)) => (update(JobState::Failed, Some(e.to_string()), usage), false),
             }
         }
     };
@@ -249,6 +273,60 @@ pub async fn run(
         events::emit(&events::Event::JobEnd(entry));
     }
     report(result);
+}
+
+/// Waits for the runner to exit and its output to end, which something a job left running can hold
+/// open. None when it's still going `grace` after GitHub ended the job.
+async fn wait(
+    child: &mut Child,
+    output: &mut [JoinHandle<()>],
+    ended: &Notify,
+    grace: Duration,
+) -> Option<std::io::Result<ExitStatus>> {
+    let exit = async {
+        let status = child.wait().await;
+        for task in output {
+            let _ = task.await;
+        }
+        status
+    };
+    let overdue = async {
+        ended.notified().await;
+        tokio::time::sleep(grace).await;
+    };
+    tokio::select! {
+        status = exit => Some(status),
+        () = overdue => None,
+    }
+}
+
+/// Kills the runner with everything it started, and stops reading its output. A VM's runner is only
+/// the command attached to it: `isolated::cleanup` deletes the VM after.
+async fn stop(child: &mut Child, output: &[JoinHandle<()>]) {
+    // None once it exited, when only its output was still open.
+    if let Some(pid) = child.id() {
+        kill_tree(pid).await;
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(WIND_DOWN, child.wait()).await;
+    }
+    for task in output {
+        task.abort();
+    }
+}
+
+#[cfg(unix)]
+async fn kill_tree(root: u32) {
+    let processes = crate::sys::run("ps", &["-A", "-o", "pid=,ppid="]).await;
+    for pid in crate::usage::tree(&processes.unwrap_or_default(), root) {
+        // SAFETY: kill only sends a signal. `root` is our child and not reaped yet, so its pid
+        // can't be another process's.
+        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    }
+}
+
+#[cfg(windows)]
+async fn kill_tree(root: u32) {
+    crate::sys::run("taskkill", &["/T", "/F", "/PID", &root.to_string()]).await;
 }
 
 #[cfg(unix)]
@@ -410,6 +488,66 @@ mod tests {
         );
         assert_eq!(job_result("2026-11-18 01:02:03Z: Running job: test"), None);
         assert_eq!(job_result("Step completed with result: Failed"), None);
+    }
+
+    #[cfg(unix)]
+    fn runner(script: &str) -> (Child, Vec<JoinHandle<()>>) {
+        let mut child = Command::new("sh")
+            .args(["-c", script])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let out = forward(child.stdout.take().unwrap(), String::new(), false, None);
+        (child, vec![out])
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stops_a_runner_that_outlives_its_job() {
+        let pid_file = std::env::temp_dir().join(format!("rr-hung-{}", fastrand::u32(..)));
+        let script = format!("sleep 600 & echo $! > {}; wait", pid_file.display());
+        let (mut child, mut output) = runner(&script);
+        let ended = Notify::new();
+        ended.notify_one();
+        let grace = Duration::from_millis(300);
+        assert!(wait(&mut child, &mut output, &ended, grace).await.is_none());
+        stop(&mut child, &output).await;
+        assert!(child.try_wait().unwrap().is_some());
+        // What it started is gone too. A killed process whose parent died waits for init to reap it.
+        let started = std::fs::read_to_string(&pid_file).unwrap();
+        let state = crate::sys::run("ps", &["-o", "stat=", "-p", started.trim()]).await;
+        assert!(state.is_none_or(|s| s.starts_with('Z')));
+        std::fs::remove_file(&pid_file).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn gives_up_on_output_a_job_left_open() {
+        // The runner exits, and what it left behind keeps its output open.
+        let (mut child, mut output) = runner("sleep 5 & exit 0");
+        let ended = Notify::new();
+        ended.notify_one();
+        let grace = Duration::from_millis(300);
+        assert!(wait(&mut child, &mut output, &ended, grace).await.is_none());
+        stop(&mut child, &output).await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn leaves_a_runner_that_exits_in_time_alone() {
+        let (mut child, mut output) = runner("sleep 0.2; exit 3");
+        let ended = Notify::new();
+        ended.notify_one();
+        let status = wait(&mut child, &mut output, &ended, Duration::from_secs(30)).await;
+        assert_eq!(status.unwrap().unwrap().code(), Some(3));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_runner_whose_job_goes_on_is_never_stopped() {
+        let (mut child, mut output) = runner("sleep 0.5");
+        let status = wait(&mut child, &mut output, &Notify::new(), Duration::ZERO).await;
+        assert!(status.unwrap().unwrap().success());
     }
 
     #[test]

@@ -29,8 +29,10 @@ import {
   type MachineRunners,
   machineRunnersOf,
   machineStepLabel,
+  maxWaitOf,
   RUNNER_LABELS,
   stepMachineRunners,
+  takesMaxWait,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -749,6 +751,10 @@ function StepRow({
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
     unreachable,
+    // The row between two steps says the wait; the last step has no row after it.
+    maxWaitOf(step) !== undefined && index === count - 1
+      ? "Add a runner below this one to take new jobs while others wait here."
+      : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
 
@@ -832,6 +838,12 @@ function StepRow({
               {step.key === "machine" && (
                 <>
                   <MachineRunnersItems step={step} taken={takenRunners} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {takesMaxWait(step.key) && (
+                <>
+                  <MaxWaitItems step={step} onChange={onChange} />
                   <DropdownMenuSeparator />
                 </>
               )}
@@ -977,6 +989,55 @@ function MachineRunnersItems({
 }
 
 const BOTH_RUNNERS = "both";
+
+/**
+ * The waits the menu offers, in minutes. One saved another way (CLI, MCP) is listed too. Other
+ * providers get short ones, since the Router moves a job off them after 10 minutes at most.
+ */
+const waitPresets = (key: RunnerKey) => (key === "github" ? [5, 10, 15, 30] : [2, 5, 8]);
+const NO_MAX_WAIT = "never";
+
+/** How long jobs may wait at a hosted step before new ones go to the next, as radio items. */
+function MaxWaitItems({
+  step,
+  onChange,
+}: {
+  step: RunnerStep;
+  onChange: (step: RunnerStep) => void;
+}) {
+  const wait = maxWaitOf(step);
+  const presets = waitPresets(step.key);
+  const waits =
+    wait === undefined || presets.includes(wait)
+      ? presets
+      : [...presets, wait].sort((a, b) => a - b);
+  return (
+    <>
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+        Skip when jobs wait
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={wait === undefined ? NO_MAX_WAIT : String(wait)}
+        onValueChange={(next) =>
+          onChange(withMaxWait(step, next === NO_MAX_WAIT ? undefined : Number(next)))
+        }
+      >
+        <DropdownMenuRadioItem value={NO_MAX_WAIT}>Never</DropdownMenuRadioItem>
+        {waits.map((minutes) => (
+          <DropdownMenuRadioItem key={minutes} value={String(minutes)}>
+            Over {minutes} min
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </>
+  );
+}
+
+/** The step with `minutes` as its `maxWait`, or with none. */
+function withMaxWait(step: RunnerStep, minutes: number | undefined): RunnerStep {
+  const { maxWait: _, ...rest } = step as Extract<RunnerStep, { key: "github" }>;
+  return (minutes === undefined ? rest : { ...rest, maxWait: { minutes } }) as RunnerStep;
+}
 
 /** The step turned back on, with no `skipped` key left in the saved order. */
 function withoutSkipped(step: RunnerStep): RunnerStep {
@@ -1222,12 +1283,9 @@ function capOf(step: RunnerStep): Cap {
   return { kind: "none" };
 }
 
-/** The step with `cap` in place of its own, keeping whether it's turned off. */
+/** The step with `cap` in place of its own, and everything else as it was. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
-  const base = {
-    key: step.key,
-    ...(step.skipped ? { skipped: true as const } : {}),
-  };
+  const { limit: _, spendLimit: __, ...base } = step as Extract<RunnerStep, { key: "github" }>;
   if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
   if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
   if (cap.kind === "usd")

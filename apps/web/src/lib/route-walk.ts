@@ -1,6 +1,7 @@
 import {
   dollars,
   accessText,
+  backedUpText,
   fullText,
   minutesText,
   notSharedText,
@@ -124,6 +125,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return `${RUNNER_LABELS[key]} spend limit reached`;
     case "method_disabled":
       return `${RUNNER_LABELS[key]} not available right now`;
+    case "backed_up":
+      return step.backlog
+        ? `${step.backlog.jobs} jobs waiting over ${step.backlog.minutes} min on ${RUNNER_LABELS[key]}`
+        : `jobs waiting on ${RUNNER_LABELS[key]}`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -199,6 +204,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${providerSpendLimitText(RUNNER_LABELS[key])}, so the Router skips it until a trial job goes through`;
     case "method_disabled":
       return `${methodDisabledText(RUNNER_LABELS[key])}, so the job went to the next runner`;
+    case "backed_up":
+      return `${backedUpText(RUNNER_LABELS[key], step.backlog)}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }

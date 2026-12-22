@@ -237,7 +237,7 @@ describe("subscription webhooks", () => {
 
   test("tells operators once when a workspace subscribes, cancels, resumes or stops paying", async () => {
     const { workspace } = await workspaceWithCustomer("sub-pings", "cus_pings");
-    const ping = vi.spyOn(pings, "enqueueOperatorPing").mockResolvedValue();
+    const ping = vi.spyOn(pings, "enqueueOperatorPing").mockResolvedValue(true);
     const active = subscription(workspace.id, "active", "paid", "cus_pings");
     // Stripe sends several events for one change; each step delivers it twice.
     const heard = async (change: object) => {

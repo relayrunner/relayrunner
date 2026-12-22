@@ -70,6 +70,9 @@ export const HelloMessage = z.object({
   // True when this CLI reads `skipped` messages. The gateway only sends them to a machine that says
   // so, for the same reason.
   hearsSkipped: z.boolean().optional(),
+  // True when this CLI reads `job_ended` messages. The gateway only sends them to a machine that
+  // says so, for the same reason.
+  hearsJobEnded: z.boolean().optional(),
   // How many jobs the machine runs at once (`connect --concurrency`). Missing from CLIs older than
   // concurrency, which run one.
   slots: z.number().int().positive().max(1_000).optional(),
@@ -265,6 +268,17 @@ export const SkippedMessage = z.object({
   skipped: z.array(Skip),
 });
 
+// GitHub says the job a `run` message handed the machine is over. Its runner normally exits by
+// itself within seconds; one that doesn't holds the slot for as long as it hangs, so the CLI stops
+// it after a grace period. Sent when the job ends, and again after hello while the machine hasn't
+// said the runner is over. The CLI ignores a route it isn't running. Only to a CLI whose hello set
+// `hearsJobEnded`.
+export const JobEndedMessage = z.object({
+  v: version,
+  type: z.literal("job_ended"),
+  routeId,
+});
+
 export const GatewayMessage = z.discriminatedUnion("type", [
   RunMessage,
   ErrorMessage,
@@ -272,6 +286,7 @@ export const GatewayMessage = z.discriminatedUnion("type", [
   TokenMessage,
   WaitingMessage,
   SkippedMessage,
+  JobEndedMessage,
 ]);
 
 export type DeviceKind = z.infer<typeof DeviceKind>;
@@ -291,6 +306,7 @@ export type WaitingMessage = z.infer<typeof WaitingMessage>;
 export type QueueEntry = z.infer<typeof QueueEntry>;
 export type Skip = z.infer<typeof Skip>;
 export type SkippedMessage = z.infer<typeof SkippedMessage>;
+export type JobEndedMessage = z.infer<typeof JobEndedMessage>;
 export type GatewayMessage = z.infer<typeof GatewayMessage>;
 
 export type ParseResult<T> =

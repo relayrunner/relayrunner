@@ -1,5 +1,7 @@
 import { Building2Icon, RefreshCwIcon, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ENTERPRISE_QUOTA_MINUTES, ENTERPRISE_TRIAL_QUOTA_MINUTES } from "@relayrunner/api-types";
+import { type ReactNode, useEffect, useState } from "react";
+import { errorText } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
 import { githubInstallHref } from "@/lib/github";
 import {
@@ -7,13 +9,15 @@ import {
   type ActionsUsage,
   getActionsUsage,
   refreshActionsUsage,
-  paceText,
   needsSpendApp,
   SPEND_APP_INSTALL_URL,
   unavailableText,
 } from "@/lib/actions-usage";
+import { setEnterpriseTrial } from "@/lib/enterprise-trial";
+import { paceText } from "@/lib/minutes-pace";
 import { QuotaMeter } from "@/components/quota-meter";
 import { timeAgo } from "@/lib/machines";
+import { shortDate } from "@/lib/time-zone";
 import { cn, count as compactCount, percent } from "@/lib/utils";
 
 // One GitHub account's Actions minutes this month (#116, #117), and the alarm when GitHub has
@@ -43,7 +47,7 @@ export function useActionsUsage() {
       .then(setUsage, () => undefined)
       .finally(() => setRefreshing(false));
   };
-  return { usage, refresh, refreshing };
+  return { usage, setUsage, refresh, refreshing };
 }
 
 /** Red banner naming every account GitHub billed overage for this month. Null when none. */
@@ -82,11 +86,14 @@ export function ActionsMinutes({
   usage,
   onRefresh,
   refreshing = false,
+  children,
 }: {
   usage: AccountUsage;
   /** Reads GitHub billing again now. No button without it. */
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** Settings for these minutes, under the numbers. */
+  children?: ReactNode;
 }) {
   const unavailable = unavailableText(usage);
   const fix = fixLink(usage);
@@ -174,6 +181,66 @@ export function ActionsMinutes({
               </a>
             </>
           )}
+        </p>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/**
+ * Whether the org's enterprise is on a GitHub Enterprise trial, which includes fewer minutes than
+ * the paid plan. GitHub's API doesn't say, so an owner or admin does. `onChange` gets the minutes
+ * read again after a change.
+ */
+export function EnterpriseTrial({
+  workspaceId,
+  usage,
+  canEdit,
+  onChange,
+}: {
+  workspaceId: string;
+  usage: AccountUsage;
+  canEdit: boolean;
+  onChange: (usage: ActionsUsage) => void;
+}) {
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!usage.enterprise) return null;
+  const endsAt = usage.enterpriseTrialEndsAt;
+  const save = async (enabled: boolean) => {
+    setSaving(true);
+    setError(null);
+    try {
+      await setEnterpriseTrial(workspaceId, enabled);
+      onChange(await getActionsUsage());
+    } catch (caught) {
+      setError(errorText(caught));
+    } finally {
+      setSaving(false);
+    }
+  };
+  return (
+    <div className="grid gap-1 border-t pt-2 text-xs">
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          className="mt-px size-3.5 accent-[var(--color-go)]"
+          checked={!!endsAt}
+          disabled={!canEdit || saving}
+          onChange={(event) => void save(event.target.checked)}
+        />
+        {usage.enterprise} is on a GitHub Enterprise trial
+      </label>
+      <p className="pl-5.5 text-muted-foreground">
+        {endsAt
+          ? `Counts the trial's ${count(ENTERPRISE_TRIAL_QUOTA_MINUTES)} minutes until ${shortDate(Date.parse(endsAt))}, then the paid plan's ${count(ENTERPRISE_QUOTA_MINUTES)}.`
+          : `A trial includes ${count(ENTERPRISE_TRIAL_QUOTA_MINUTES)} minutes, not ${count(ENTERPRISE_QUOTA_MINUTES)}. GitHub doesn't tell RelayRunner about trials, so turn this on if you're on one.`}
+        {!canEdit && " An owner or admin can change this."}
+      </p>
+      {error && (
+        <p role="alert" className="pl-5.5 text-destructive">
+          {error}
         </p>
       )}
     </div>

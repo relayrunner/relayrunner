@@ -4,10 +4,18 @@
 /**
  * How a job reached its runner: the first step in the order that fits it, further down the order
  * because a step that fits couldn't take it (busy or paused machines, a minutes or spend limit, a
- * provider that stopped picking up jobs), queued for a slot on a full machine, or straight to its
+ * provider that stopped picking up jobs or had too many waiting), queued for a slot on a full machine, or straight to its
  * `runs-on` labels without the router.
  */
-export const FLOW_ROUTES = ["first", "machines", "limit", "unhealthy", "waited", "direct"] as const;
+export const FLOW_ROUTES = [
+  "first",
+  "machines",
+  "limit",
+  "unhealthy",
+  "backlog",
+  "waited",
+  "direct",
+] as const;
 
 export type FlowRoute = (typeof FLOW_ROUTES)[number];
 

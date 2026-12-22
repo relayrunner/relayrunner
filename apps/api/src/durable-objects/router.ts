@@ -117,6 +117,11 @@ import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { holdFits } from "../holds.ts";
 import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
+import {
+  backlogOn,
+  type QueuedOnProvider,
+  queuedOnProviders,
+} from "../routing/provider-backlog.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
   freeOnGitHub,
@@ -287,6 +292,9 @@ const GROUP_ACCESS_TTL_MS = 5 * 60_000;
 const OWNER_ACCESS_TTL_MS = 10 * 60_000;
 // How long a pick reuses an account's provider spend for spend limits.
 const SPEND_TTL_MS = 60_000;
+// How long a pick reuses the account's queued jobs, for steps with a `maxWait`. Waits are counted in
+// minutes, so a burst of picks can share one read.
+const BACKLOG_TTL_MS = 30_000;
 const LIMITS_TTL_MS = 60_000;
 // This object's relay count (UsageCount).
 const USAGE_KEY = "usage";
@@ -350,6 +358,8 @@ export class Router extends DurableObject<Env> {
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
+  // Each account's jobs waiting for a runner, by installation id, for steps with a `maxWait`.
+  private queuedJobs = new Recent<number, QueuedOnProvider[]>(1_000);
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
   // its relay count, read from storage once per wake.
   private limits = new Recent<string, UsageLimits>(1);
@@ -594,7 +604,7 @@ export class Router extends DurableObject<Env> {
       // Off: every hosted step takes its jobs, however they've been going.
       workspace?.skipUnhealthy === false
         ? undefined
-        : (key, label) => this.checkHealth(healthId(key, label)),
+        : (key, label, peek) => this.checkHealth(healthId(key, label), peek),
       // Also per account: a provider bills each GitHub org on its own.
       // Spend only grows as jobs finish, and a limit is a soft cap, so a minute-old read will do.
       (key, once) =>
@@ -632,8 +642,14 @@ export class Router extends DurableObject<Env> {
           : key === "jog"
             ? jogHeld(await jogBalance())
             : null,
-      (key) =>
-        this.checkAccess(key, job, workspace?.accountType ?? null, workspace?.accountLogin ?? null),
+      (key, peek) =>
+        this.checkAccess(
+          key,
+          job,
+          workspace?.accountType ?? null,
+          workspace?.accountLogin ?? null,
+          peek,
+        ),
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
       async (key, cpus) => this.sandboxPick(db, job, key, cpus),
@@ -647,6 +663,20 @@ export class Router extends DurableObject<Env> {
           () => readBoatPublicRepos(this.env, db, job.workspaceId, account),
         );
         return boatTakesPublicRun(setting, job);
+      },
+      // A provider's limits are per account, so its jobs from every repo count. Unread, no step is
+      // skipped for its wait.
+      async (key, label, minutes) => {
+        const now = Date.now();
+        try {
+          const queued = await this.queuedJobs.get(job.installationId, BACKLOG_TTL_MS, () =>
+            queuedOnProviders(db, job.installationId, now),
+          );
+          return backlogOn(queued, key, label, minutes, now);
+        } catch (error) {
+          this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
+          return null;
+        }
       },
     );
     const decision: RouteDecision =
@@ -1042,12 +1072,12 @@ export class Router extends DurableObject<Env> {
     await this.wakeIn(0);
   }
 
-  // Null when the runner type may take the job, marking it as the trial when it's due one; else
-  // why it's skipped.
-  private async checkHealth(id: string) {
+  // Null when the runner type may take the job, marking it as the trial when it's due one (never on
+  // a `peek`, for a job that goes elsewhere); else why it's skipped.
+  private async checkHealth(id: string, peek: boolean) {
     const state = await this.ctx.storage.get<LabelHealth>(HEALTH_KEY + id);
     const now = Date.now();
-    const gate = healthGate(state, now);
+    const gate = healthGate(state, now, peek);
     if (gate === "ok") return null;
     if (gate === "trial") {
       await this.ctx.storage.put(HEALTH_KEY + id, { ...state, trialAt: now });
@@ -1060,7 +1090,7 @@ export class Router extends DurableObject<Env> {
   }
 
   // Null when a hosted provider may take the repo's job, marking it as the repo's trial when it's
-  // due one; else why it can't. The installed-apps check only covers orgs (GitHub lists an org's
+  // due one (never on a `peek`); else why it can't. The installed-apps check only covers orgs (GitHub lists an org's
   // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
   // skips.
   private async checkAccess(
@@ -1068,6 +1098,7 @@ export class Router extends DurableObject<Env> {
     job: PickedJob,
     accountType: string | null,
     accountLogin: string | null,
+    peek: boolean,
   ): Promise<ProviderAccess | null> {
     if (accountType === "Organization" && accountLogin && APP_CHECKED.includes(key)) {
       const installed = await this.providerApps.get(
@@ -1092,7 +1123,7 @@ export class Router extends DurableObject<Env> {
     const id = MISS_KEY + missId(key, job.repositoryId);
     const state = await this.ctx.storage.get<RepoMiss>(id);
     const now = Date.now();
-    const gate = missGate(state, now);
+    const gate = missGate(state, now, peek);
     if (gate === "ok") return null;
     if (gate === "trial") {
       await this.ctx.storage.put(id, { ...state, trialAt: now });

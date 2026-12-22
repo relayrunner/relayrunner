@@ -83,6 +83,8 @@ interface SentRoute {
   claimAt?: number;
   // The machine said the runner is over (finished or failed), so it can't take the job.
   runnerGone?: boolean;
+  // GitHub said the job is over (jobEnded), but the machine hasn't said its runner is.
+  ended?: boolean;
 }
 
 const SENT_KEY = "sent:";
@@ -173,6 +175,7 @@ export class MachineLink extends DurableObject<Env> {
         const skipped = await this.skipped(session.machineId);
         if (skipped.length > 0 && ws.readyState === WebSocket.OPEN) ws.send(skippedFrame(skipped));
       }
+      if (outcome.state.hello.hearsJobEnded) await this.tellEnded(ws);
       if (outcome.state.hello.hearsWaiting) {
         const waiting = await this.waiting();
         if ((waiting.jobs > 0 || waiting.spilled.length > 0) && ws.readyState === WebSocket.OPEN)
@@ -546,6 +549,30 @@ export class MachineLink extends DurableObject<Env> {
   }
 
   /**
+   * GitHub says a job sent to this machine is over. The slot is only free once its runner exits, and
+   * one that hangs would hold it for hours, so the CLI hears about it and stops a runner that's
+   * still there after a grace period. Kept until the machine says the runner is over, so a CLI
+   * that's reconnecting hears it after its hello. Only for the job and runner last sent on the
+   * route: an earlier attempt's late webhook never stops the re-run on the same route.
+   */
+  async jobEnded(routeId: string, job: { jobId: number; runnerId: number }): Promise<void> {
+    const key = SENT_KEY + routeId;
+    const sent = await this.ctx.storage.get<SentRoute>(key);
+    if (!sent || sent.jobId !== job.jobId || sent.runner?.id !== job.runnerId) return;
+    await this.ctx.storage.put<SentRoute>(key, { ...sent, ended: true });
+    const ws = this.onlineSocket();
+    if (ws && attachment(ws)?.hello?.hearsJobEnded) ws.send(jobEndedFrame(routeId));
+  }
+
+  // Tells a CLI that just said hello which jobs ended while it may not have been listening.
+  private async tellEnded(ws: WebSocket) {
+    const sent = await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY });
+    for (const [key, route] of sent)
+      if (route.ended && ws.readyState === WebSocket.OPEN)
+        ws.send(jobEndedFrame(key.slice(SENT_KEY.length)));
+  }
+
+  /**
    * Tells the machine's CLI it was paused or resumed, if it's online. Routing reads the pause from
    * D1, so this is only so `relayrunner connect` can say so.
    */
@@ -742,6 +769,10 @@ export class MachineLink extends DurableObject<Env> {
       .set({ lastSeenAt: new Date() })
       .where(eq(schema.machine.id, machineId));
   }
+}
+
+function jobEndedFrame(routeId: string): string {
+  return encodeMessage({ v: PROTOCOL_VERSION, type: "job_ended", routeId });
 }
 
 function skippedFrame(skipped: Skip[]): string {

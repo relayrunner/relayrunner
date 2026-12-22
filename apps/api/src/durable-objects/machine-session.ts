@@ -50,6 +50,7 @@ export interface SessionState {
     | "rotatesToken"
     | "hearsWaiting"
     | "hearsSkipped"
+    | "hearsJobEnded"
     | "slots"
     | "isolated"
     | "vm"
@@ -122,6 +123,7 @@ export function handleFrame(
       rotatesToken,
       hearsWaiting,
       hearsSkipped,
+      hearsJobEnded,
       slots,
       isolated,
       vm,
@@ -140,6 +142,7 @@ export function handleFrame(
           rotatesToken,
           hearsWaiting,
           hearsSkipped,
+          hearsJobEnded,
           slots,
           isolated,
           vm,

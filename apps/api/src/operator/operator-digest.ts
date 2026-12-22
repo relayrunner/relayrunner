@@ -17,7 +17,7 @@ import { DURATION_MS, RAN } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, opsSlack, postToWebhook } from "./notify.ts";
+import { compactCount as count, esc, listed, opsSlack, postToWebhook } from "./notify.ts";
 import { testAccounts } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 
@@ -264,14 +264,11 @@ export async function collectDigest(
   };
 }
 
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const count = (n: number) => compact.format(n);
-
-function names(list: string[]) {
-  const shown = list.slice(0, NAMES_SHOWN).map((name) => `*${esc(name)}*`);
-  const more = list.length - shown.length;
-  return more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
-}
+const names = (list: string[]) =>
+  listed(
+    list.map((name) => `*${esc(name)}*`),
+    NAMES_SHOWN,
+  );
 
 /** "+29%" from the period before, "new" from nothing, or blank when there's nothing to compare. */
 function change(now: number, before: number) {

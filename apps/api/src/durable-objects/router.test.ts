@@ -147,6 +147,74 @@ describe("Router: jobs wait for a full machine", () => {
     expect(issues.results).toEqual([]);
   });
 
+  describe("a GitHub-hosted step with a longest wait", () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ github: ["ubuntu-latest"], depot: ["depot-ubuntu-24.04"] }),
+    });
+    beforeEach(async () => {
+      const steps = [{ key: "github", maxWait: { minutes: 10 } }, { key: "depot" }];
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps }))
+        .run();
+    });
+    // Jobs GitHub has had for `minutes`, in `status`.
+    const jobsWaiting = async (count: number, minutes: number, status = "queued") => {
+      for (let i = 0; i < count; i++)
+        await env.DB.prepare(
+          "insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, kind, name, labels, head_sha, status, github_created_at, created_at, updated_at) values (?1, 7, 1, 'leonel/cabal', 900, 1, 'job', 'test', '[\"ubuntu-24.04\"]', 'abc', ?2, ?3, ?3, ?3)",
+        )
+          .bind(1_000 + i + minutes * 100, status, Date.now() - minutes * 60_000)
+          .run();
+    };
+
+    test("sends new jobs to the next step while the account's jobs wait there", async () => {
+      await jobsWaiting(3, 12);
+      expect(await router.route(hosted(1))).toMatchObject({
+        runner: "depot-ubuntu-24.04",
+        skipped: [{ key: "github", reason: "backed_up", backlog: { jobs: 3, minutes: 10 } }],
+      });
+    });
+
+    test("keeps taking jobs while few wait, or they wait for something else", async () => {
+      await jobsWaiting(2, 12);
+      await jobsWaiting(5, 3);
+      await jobsWaiting(4, 20, "waiting");
+      await jobsWaiting(4, 25, "in_progress");
+      expect(await router.route(hosted(1))).toMatchObject({ step: "github", skipped: [] });
+    });
+
+    test("a job just let through by an approval hasn't waited yet", async () => {
+      await jobsWaiting(3, 30);
+      await env.DB.prepare("update workflow_job set updated_at = ?1").bind(Date.now()).run();
+      expect(await router.route(hosted(1))).toMatchObject({ step: "github", skipped: [] });
+    });
+
+    test("a job it passes on doesn't use up the provider's trial for the repo", async () => {
+      const steps = [{ key: "depot", maxWait: { minutes: 10 } }, { key: "github" }];
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps }))
+        .run();
+      await router.providerMissed("depot", 1, true);
+      const [[id, miss]] = [...(await state.ctx.storage.list({ prefix: "miss:" }))];
+      const due = { ...(miss as object), retryAt: Date.now() - 1 };
+      await state.ctx.storage.put(id, due);
+      await jobsWaiting(3, 12);
+      await env.DB.prepare("update workflow_job set labels = '[\"depot-ubuntu-24.04\"]'").run();
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "depot", reason: "provider_no_access" }],
+      });
+      expect(await state.ctx.storage.get(id)).toEqual(due);
+    });
+
+    test("takes jobs when the waits can't be read", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await env.DB.prepare("alter table workflow_job rename to workflow_job_gone").run();
+      expect(await router.route(hosted(1))).toMatchObject({ step: "github", skipped: [] });
+    });
+  });
+
   test("relays that arrive together each count", async () => {
     const hosted = (runId: number) => ({
       ...job(runId),

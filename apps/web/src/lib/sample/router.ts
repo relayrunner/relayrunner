@@ -102,6 +102,19 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // GitHub-hosted passes new jobs on while others wait too long there (?sample=max-wait).
+  if (sample === "max-wait")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "github", maxWait: { minutes: 10 } },
+          { key: "blacksmith", limit: { percent: 80 }, maxWait: { minutes: 5 } },
+          { key: "depot" },
+        ],
+      },
+      isDefault: false,
+    };
   // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
   if (sample === "low-balance")
     return {

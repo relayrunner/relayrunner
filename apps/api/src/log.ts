@@ -121,6 +121,8 @@ const API_EVENTS = [
   "operator.event_webhook_paused",
   "operator.event_subscriptions_unread",
   "operator.uninstall_ping_failed",
+  "operator.uninstall_usage_not_read",
+  "operator.install_ping_not_held",
   "operator.product_events_not_sent",
   "pick.actor_not_found",
   "pick.blocked",

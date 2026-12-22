@@ -5,13 +5,19 @@ import { sampleRouterAccounts } from "./router-setup.ts";
 
 /**
  * The workspace's GitHub account's minutes: one installation, so one account. The Router page's
- * `?sample=enterprise` and `?sample=personal` show an account of that kind instead, and
+ * `?sample=enterprise` and `?sample=personal` show an account of that kind instead,
+ * `?sample=enterprise-shared` and `?sample=enterprise-trial` one judged on its enterprise's minutes, and
  * `?sample=default` none.
  */
 export function sampleActionsUsage(): ActionsUsage {
   const sample = sampleParam();
   if (sample === "default") return { accounts: [] };
-  if (sample === "enterprise" || sample === "personal")
+  if (
+    sample === "enterprise" ||
+    sample === "enterprise-shared" ||
+    sample === "enterprise-trial" ||
+    sample === "personal"
+  )
     return { accounts: sampleRouterAccounts(sample) };
   const now = new Date();
   const cycleStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();

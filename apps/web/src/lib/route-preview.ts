@@ -6,6 +6,7 @@ import {
   turnedOffText,
   usedPercent,
 } from "@relayrunner/activity";
+import { billsPastQuota } from "@relayrunner/api-types";
 import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
@@ -236,7 +237,9 @@ export function previewRoute(
             : `${who} ${check.percent}% of included minutes, under the ${step.limit.percent}% limit`;
       }
     } else if (step.key === "github" && worst && worst.percent >= 100) {
-      reason = "Past the included minutes, so GitHub bills overage";
+      reason = billsPastQuota(worst.account)
+        ? "Past the included minutes, so GitHub bills overage"
+        : "Past the trial's included minutes, so GitHub may refuse jobs";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
       if (!counted(count))
