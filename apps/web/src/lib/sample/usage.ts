@@ -145,6 +145,7 @@ export function samplePlanUsage(): PlanUsage {
     plan: onPaid ? "paid" : "free",
     name: onPaid ? "Paid" : "Free",
     endsAt: canceled ? inDays(20) : trialEnd,
+    trial,
     ownLimits: false,
     billingAccount: paying,
     limits: onPaid ? paid : free,

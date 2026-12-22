@@ -1,8 +1,10 @@
 // The plan each workspace is on (the workspace_plan table). The plans themselves and their limits
 // are defined in @relayrunner/billing. A workspace with no row, or whose plan has ended, is on free.
-import { isPlanId, type PlanId } from "@relayrunner/billing";
+import type { PlanTrial } from "@relayrunner/api-types";
+import { isPlanId, type PlanId, PLANS } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
+import { billingState } from "./stripe-customer.ts";
 
 const table = schema.workspacePlan;
 
@@ -34,6 +36,14 @@ export function activePlan(
 
 /** When the trial an operator gave the workspace ends, or null when it isn't on one. */
 export const trialEndsAt = (plan: WorkspacePlan) => (plan.subscribed ? null : plan.endsAt);
+
+/** The trial the workspace is on, for the dashboard to say so. Null once it subscribes. */
+export async function workspaceTrial(db: Db, workspaceId: string): Promise<PlanTrial | null> {
+  const plan = await workspacePlan(db, workspaceId);
+  const endsAt = trialEndsAt(plan);
+  if (!endsAt || (await billingState(db, workspaceId)).subscribed) return null;
+  return { plan: PLANS[plan.plan].name, endsAt: endsAt.toISOString() };
+}
 
 /** The plan the workspace is on at `now`. Reads as free until the table's migration has run. */
 export async function workspacePlan(

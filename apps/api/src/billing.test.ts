@@ -349,12 +349,24 @@ describe("POST /api/billing", () => {
 
     const end = new Date(Math.floor(Date.now() / 1000) * 1000 + 14 * 24 * HOUR);
     expect(await onTrial(end)).toMatchObject({ firstCharge: end.toISOString() });
+    // Every page says so (the bar reads the workspace, the Plan page its usage).
+    const said = async () => {
+      const [current, usage] = await Promise.all(
+        ["/workspaces/current", "/usage/plan"].map(async (path) => {
+          const res = await testing.call(withRouter(), path, active);
+          return (await res.json()) as { trial: unknown };
+        }),
+      );
+      return [current!.trial, usage!.trial];
+    };
+    expect(await said()).toEqual([{ plan: "Paid", endsAt: end.toISOString() }, true]);
     expect(await checkoutBody()).toContain(`subscription_data[trial_end]=${end.getTime() / 1000}`);
     // Stripe refuses a trial that ends within 48 hours, so this one pays right away.
     expect(await onTrial(new Date(Date.now() + 47 * HOUR))).toMatchObject({ firstCharge: null });
     expect(await checkoutBody()).not.toContain("trial_end");
     // On the plan for good, so there's nothing to buy.
     expect(await onTrial(null)).toBeNull();
+    expect(await said()).toEqual([null, false]);
     // Already paying, even if an operator gave it a trial since: a second one would bill it twice.
     await env.DB.prepare(
       "update workspace_billing set subscription_status = 'active' where workspace_id = ?",
@@ -362,6 +374,7 @@ describe("POST /api/billing", () => {
       .bind(workspace.id)
       .run();
     expect(await onTrial(end)).toBeNull();
+    expect(await said()).toEqual([null, false]);
     const refused = await testing.call(env, "/billing/checkout", active, { plan: "paid" });
     expect(refused.status).toBe(409);
     expect(await refused.json()).toMatchObject({ error: { code: "ALREADY_SUBSCRIBED" } });

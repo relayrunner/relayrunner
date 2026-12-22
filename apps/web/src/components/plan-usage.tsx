@@ -1,6 +1,7 @@
 // A workspace's plan usage, on its own Settings › Plan and the operator's workspace page.
 import type { PlanUsage } from "@relayrunner/api-types";
 import { formatDate } from "@/lib/time-zone";
+import { trialEnd, trialTitle } from "@/lib/trial";
 import { cn, count, exact } from "@/lib/utils";
 
 /** This month's counts against the plan's limits, one row each. */
@@ -33,10 +34,15 @@ export function PlanMeters({ usage: { limits, meter } }: { usage: PlanUsage }) {
   );
 }
 
+/** "Paid plan", or "Free trial of Paid". */
+export const planTitle = ({ name, trial }: PlanUsage) =>
+  trial ? trialTitle(name) : `${name} plan`;
+
 /** "Ends 1/5/27. Custom limits apply to this workspace.", or "" when nothing applies. */
 export function planDetails(usage: PlanUsage) {
   const parts: string[] = [];
-  if (usage.endsAt) parts.push(`Ends ${formatDate(usage.endsAt)}.`);
+  if (usage.endsAt)
+    parts.push(`${usage.trial ? trialEnd(usage.endsAt) : `Ends ${formatDate(usage.endsAt)}`}.`);
   if (usage.ownLimits) parts.push("Custom limits apply to this workspace.");
   const { relaysPerDay, relaysPerDaySoft } = usage.limits;
   if (relaysPerDaySoft && relaysPerDay !== null)

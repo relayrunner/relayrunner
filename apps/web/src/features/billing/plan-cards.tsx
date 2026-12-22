@@ -1,31 +1,40 @@
 import { useRouteContext, useRouter } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { api, errorText } from "@/lib/api";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage } from "@/lib/roles";
+import { revalidateWorkspace } from "@/lib/session";
 import { useFlag } from "@/lib/use-flag";
 import type { PlanUsage } from "@/lib/usage";
 import { exact } from "@/lib/utils";
-import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
+import { monthName, PlanMeters, planDetails, planTitle } from "@/components/plan-usage";
 
 /** The workspace's plan, limits and usage this month, in Billing or Settings. */
 export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "done" }) {
-  const role = useRouteContext({ from: "/_authed/_workspace", select: (c) => c.current.role });
+  const { role, trial } = useRouteContext({
+    from: "/_authed/_workspace",
+    select: (c) => c.current,
+  });
   const launched = useFlag("billing");
   const billing = launched && canManage(role);
   // Stripe's webhook changes the plan a moment after Checkout, so look again until it has.
   const waiting = checkout === "done" && usage.upgrade !== null;
   const router = useRouter();
   useLiveRefresh(() => router.invalidate(), { intervalMs: 3000, enabled: waiting });
+  // Subscribing ends the trial, so the bar over the other pages goes too.
+  const trialChanged = usage.trial !== !!trial;
+  useEffect(() => {
+    if (trialChanged) void revalidateWorkspace();
+  }, [trialChanged]);
 
   return (
     <div className="grid gap-4">
       <Card className="py-4">
         <CardHeader className="flex flex-wrap items-center justify-between gap-3 px-4">
           <div className="grid gap-1.5">
-            <CardTitle className="text-sm">{usage.name} plan</CardTitle>
+            <CardTitle className="text-sm">{planTitle(usage)}</CardTitle>
             <CardDescription>
               {[planDetails(usage), planNote(usage, { waiting, launched, billing })]
                 .filter(Boolean)
@@ -89,7 +98,7 @@ function BillingButtons({ usage, waiting }: { usage: PlanUsage; waiting: boolean
             disabled={pending}
             onClick={() => open("/billing/checkout", { plan: "paid" })}
           >
-            {onTrial(usage) ? "Subscribe" : "Upgrade"}
+            {usage.trial ? "Subscribe" : "Upgrade"}
           </Button>
         )}
       </div>
@@ -105,13 +114,10 @@ function planNote(
 ) {
   if (waiting) return "Your subscription is starting. This page updates in a moment.";
   if (!usage.upgrade) return "";
-  if (onTrial(usage)) return launched ? trialNote(usage.upgrade, billing) : "";
+  if (usage.trial) return launched ? trialNote(usage.upgrade, billing) : "";
   if (!launched) return FREE_NOTE;
   return billing ? upgradeNote(usage.upgrade) : memberNote(usage.upgrade);
 }
-
-/** Whether the workspace is on a paid plan it hasn't subscribed to yet. */
-const onTrial = (usage: PlanUsage) => usage.upgrade !== null && usage.plan !== "free";
 
 /** How to stay on the plan after a trial, and when paying for it starts. */
 function trialNote({ name, firstCharge }: NonNullable<PlanUsage["upgrade"]>, billing: boolean) {

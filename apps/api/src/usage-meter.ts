@@ -58,6 +58,7 @@ export async function planUsage(
     plan: plan.plan,
     name: PLANS[plan.plan].name,
     endsAt: endsAt?.toISOString() ?? null,
+    trial: trialEnds !== null && !billing.subscribed,
     ownLimits: own,
     billingAccount: billing.account,
     limits: {
