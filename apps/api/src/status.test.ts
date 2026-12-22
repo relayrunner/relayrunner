@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { readStatusPage } from "./routes/status.ts";
+import { readStatusPage, STATUS_PAGE_URL, statusPageUrl } from "./routes/status.ts";
 
 const NOW = Date.parse("2026-11-25T16:00:00Z");
 
@@ -116,5 +116,22 @@ describe("readStatusPage", () => {
   test("ignores a monitor that is down, which the overall state already covers", () => {
     const body = page("downtime", [], [row("API health", "Monitor", "downtime")]);
     expect(readStatusPage(body, NOW).upstream).toEqual([]);
+  });
+});
+
+describe("statusPageUrl", () => {
+  test("reads RelayRunner's own page when unset", () => {
+    expect(statusPageUrl({})).toBe(STATUS_PAGE_URL);
+  });
+
+  test("reads the configured page, without a trailing slash", () => {
+    expect(statusPageUrl({ STATUS_PAGE_URL: "https://status.example.com/" })).toBe(
+      "https://status.example.com",
+    );
+  });
+
+  test("reads none when empty", () => {
+    expect(statusPageUrl({ STATUS_PAGE_URL: "" })).toBeNull();
+    expect(statusPageUrl({ STATUS_PAGE_URL: "  " })).toBeNull();
   });
 });

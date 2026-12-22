@@ -1,9 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRightIcon, HeartPulseIcon } from "lucide-react";
 import { api } from "@/lib/api";
+import { STATUS_PAGE_URL } from "@/lib/instance";
 import { cn } from "@/lib/utils";
-
-export const STATUS_URL = "https://status.relayrunner.dev";
 
 export type ServiceState = "operational" | "degraded" | "downtime" | "maintenance";
 
@@ -48,6 +47,8 @@ export function useServiceStatus(): ServiceStatus {
       ),
     refetchInterval: REFRESH_MS,
     staleTime: REFRESH_MS / 2,
+    // A dashboard built without a status page (lib/instance.ts) has nothing to show.
+    enabled: STATUS_PAGE_URL !== null,
   });
   const upstream = data?.upstream?.[0];
   // A state this build doesn't know reads as operational too, rather than a blank label.
@@ -73,13 +74,14 @@ export function StatusDot({ state, className }: { state: ServiceState; className
  */
 export function StatusLink({ className }: { className?: string }) {
   const { state, upstream } = useServiceStatus();
+  if (!STATUS_PAGE_URL) return null;
   const showUpstream = state === "operational" && upstream;
   const dot = showUpstream ? "degraded" : state;
   const title = showUpstream ? upstreamLabel(upstream) : LABELS[state];
   const label = showUpstream ? upstream.name : state === "operational" ? "Status" : LABELS[state];
   return (
     <a
-      href={STATUS_URL}
+      href={STATUS_PAGE_URL}
       title={title}
       className={cn(className, dot !== "operational" && "text-sidebar-accent-foreground")}
     >
@@ -101,11 +103,12 @@ export function StatusLink({ className }: { className?: string }) {
  */
 export function StatusBanner() {
   const { state, incident, upstream } = useServiceStatus();
+  if (!STATUS_PAGE_URL) return null;
   if (state === "operational") {
     if (!upstream) return null;
     return (
       <a
-        href={STATUS_URL}
+        href={STATUS_PAGE_URL}
         className="flex items-center gap-2.5 border-b border-run/30 bg-run/10 px-4 py-2 text-[13px] transition-colors hover:bg-run/15 sm:px-8"
       >
         <StatusDot state="degraded" />
@@ -125,7 +128,7 @@ export function StatusBanner() {
   }
   return (
     <a
-      href={STATUS_URL}
+      href={STATUS_PAGE_URL}
       className={cn(
         "flex items-center gap-2.5 border-b px-4 py-2 text-[13px] transition-colors sm:px-8",
         state === "downtime"

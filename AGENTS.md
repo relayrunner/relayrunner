@@ -41,6 +41,10 @@ Use a Cloudflare Flagship flag when unreleased work changes what existing users 
 
 To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/relayrunner-staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).
 
+## Self-hosting
+
+`pnpm self-host` builds a self-hosted deploy's Wrangler configs from the api, webhooks and web `wrangler.jsonc` files ([docs/self-hosting.md](docs/self-hosting.md)). When you add a top-level key, var, secret or container to one of them, add a rule for it in `apps/api/scripts/self-host-config.ts`: keep it, replace it with the deploy's own value, or drop it. Its test fails until you do, so production's values never reach a self-hosted deploy by default.
+
 ## Releasing the CLI
 
 A PR that changes what the `relayrunner` CLI (`apps/cli`), the Mac app (`apps/mac`) or the Provider API check (`providers/provider-check`) does for people who install it adds a changeset (`pnpm changeset`). Don't bump a `package.json` version by hand. Run `pnpm release:mac` only on a maintainer's explicit go, because it publishes the Mac app. See [.changeset/README.md](.changeset/README.md).

@@ -27,7 +27,7 @@ This is a pnpm workspace. The apps are deployed as Cloudflare Workers, except th
 | [`packages/machine-protocol`](packages/machine-protocol) | Messages between a connected machine and the gateway.                   |
 | [`packages/runner-order`](packages/runner-order)         | The runner order schema, defaults and labels.                           |
 
-Each app and package has its own README. Longer write-ups live in [`docs/`](docs): [Cloudflare Access](docs/cloudflare-access.md), the [GitHub App](docs/github-app.md) and the [pick runner](docs/architecture/pick-runner.md).
+Each app and package has its own README. Longer write-ups live in [`docs/`](docs): [Cloudflare Access](docs/cloudflare-access.md), the [GitHub App](docs/github-app.md), the [pick runner](docs/architecture/pick-runner.md) and [self-hosting](docs/self-hosting.md).
 
 ## Development
 
@@ -55,11 +55,12 @@ To run the stack locally, start the API and the dashboard (see [`apps/api`](apps
 
 Each place that reads local settings has an example to copy. The copies are gitignored.
 
-| Example                                                    | Copy to     | For                                                                         |
-| ---------------------------------------------------------- | ----------- | --------------------------------------------------------------------------- |
-| [`.env.example`](.env.example)                             | `.env`      | Cloudflare API credentials and the Access service token for admin commands. |
-| [`apps/api/.dev.vars.example`](apps/api/.dev.vars.example) | `.dev.vars` | The API's local secrets: Better Auth and the GitHub App's OAuth client.     |
-| [`apps/web/.env.example`](apps/web/.env.example)           | `.env`      | Where the dashboard's dev server proxies `/api`.                            |
+| Example                                                    | Copy to          | For                                                                             |
+| ---------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------- |
+| [`.env.example`](.env.example)                             | `.env`           | Cloudflare API credentials and the Access service token for admin commands.     |
+| [`apps/api/.dev.vars.example`](apps/api/.dev.vars.example) | `.dev.vars`      | The API's local secrets: Better Auth and the GitHub App's OAuth client.         |
+| [`apps/web/.env.example`](apps/web/.env.example)           | `.env`           | Where the dashboard's dev server proxies `/api`.                                |
+| [`self-host.example.json`](self-host.example.json)         | `self-host.json` | A self-hosted deploy's settings ([docs/self-hosting.md](docs/self-hosting.md)). |
 
 The webhooks Worker has none: its secrets live in the Secrets Store (see [`apps/webhooks`](apps/webhooks#run-it-locally)). The CLI reads `RELAYRUNNER_URL` and `RELAYRUNNER_HOME` from the shell (see [`apps/cli`](apps/cli)).
 

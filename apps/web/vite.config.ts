@@ -17,7 +17,9 @@ export default defineConfig(({ mode }) => {
       tanstackRouter({ target: "react", autoCodeSplitting: true }),
       react(),
       tailwindcss(),
-      cloudflare(),
+      // WRANGLER_CONFIG builds against another Wrangler config in this directory, such as the
+      // one `pnpm self-host` writes (docs/self-hosting.md).
+      cloudflare(env.WRANGLER_CONFIG ? { configPath: env.WRANGLER_CONFIG } : undefined),
     ],
     resolve: {
       alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },

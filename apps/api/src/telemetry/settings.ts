@@ -64,11 +64,30 @@ export async function telemetryView(db: Db, workspaceId: string) {
   return present(await load(db, workspaceId));
 }
 
+// RelayRunner's own domains. A self-hosted deploy adds its own hosts with instanceHosts.
+const OWN_DOMAINS = ["relayrunner.app", "relayrunner.dev"];
+
+/** This deploy's own hosts, from BETTER_AUTH_URL and DASHBOARD_URL. */
+export function instanceHosts(env: Pick<Env, "BETTER_AUTH_URL" | "DASHBOARD_URL">): string[] {
+  return [env.BETTER_AUTH_URL, env.DASHBOARD_URL].flatMap((url) => {
+    if (!url) return [];
+    try {
+      return [new URL(url).hostname.toLowerCase()];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /**
  * Why an endpoint can't be used, or null when it can: https only, a host name rather than an IP,
- * no credentials in the URL, and not RelayRunner itself.
+ * no credentials in the URL, and not RelayRunner itself (its own domains or `ownHosts`).
  */
-export function endpointProblem(endpoint: string, credentials = "in a header"): string | null {
+export function endpointProblem(
+  endpoint: string,
+  credentials = "in a header",
+  ownHosts: string[] = [],
+): string | null {
   let url: URL;
   try {
     url = new URL(endpoint);
@@ -82,7 +101,7 @@ export function endpointProblem(endpoint: string, credentials = "in a header"): 
   if (/^[\d.]+$/.test(host) || host.startsWith("[")) return "Use a host name, not an IP address";
   if (host === "localhost" || host.endsWith(".local") || !host.includes("."))
     return "The endpoint must be reachable on the internet";
-  if (["relayrunner.app", "relayrunner.dev"].some((d) => host === d || host.endsWith(`.${d}`)))
+  if ([...OWN_DOMAINS, ...ownHosts].some((d) => host === d || host.endsWith(`.${d}`)))
     return "The endpoint can't be RelayRunner itself";
   if (url.search || url.hash) return "Leave the query string out of the endpoint";
   return null;
@@ -117,7 +136,7 @@ export async function saveTelemetry(
   input: SaveInput,
 ): Promise<SaveResult> {
   const endpoint = input.endpoint.trim().replace(/\/+$/, "");
-  const problem = endpointProblem(endpoint);
+  const problem = endpointProblem(endpoint, undefined, instanceHosts(env));
   if (problem) return { ok: false, error: "TELEMETRY_ENDPOINT_INVALID", message: problem };
   const existing = await load(db, workspaceId);
   const saved = existing ? await openHeaders(env, existing) : {};

@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
+import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 
 // RelayRunner's own service status, for the dashboard's sidebar and banner and the site's footer.
@@ -10,6 +11,15 @@ import { log } from "../log.ts";
 // (a third-party row such as GitHub) that is having trouble. Public, like /api/health.
 
 export const STATUS_PAGE_URL = "https://status.relayrunner.dev";
+
+/**
+ * The status page to read: STATUS_PAGE_URL when set, RelayRunner's own when unset, and none when
+ * it's empty, as on a self-hosted deploy without one (docs/self-hosting.md).
+ */
+export function statusPageUrl(env: Pick<Env, "STATUS_PAGE_URL">): string | null {
+  if (env.STATUS_PAGE_URL === undefined) return STATUS_PAGE_URL;
+  return env.STATUS_PAGE_URL.trim().replace(/\/+$/, "") || null;
+}
 const CACHE_SECONDS = 60;
 
 export const SERVICE_STATES = ["operational", "degraded", "downtime", "maintenance"] as const;
@@ -100,8 +110,13 @@ export const statusRoutes = new Hono<AppEnv>().get("/", async (c) => {
   // The site reads this from relayrunner.dev, and the answer is the same public page for everyone.
   c.header("access-control-allow-origin", "*");
   let status: ServiceStatus = { state: null, incident: null, upstream: [] };
+  const page = statusPageUrl(c.env);
+  if (!page) {
+    c.header("cache-control", "public, max-age=300");
+    return c.json(status);
+  }
   try {
-    const res = await fetch(`${STATUS_PAGE_URL}/index.json`, {
+    const res = await fetch(`${page}/index.json`, {
       cf: { cacheTtl: CACHE_SECONDS, cacheEverything: true },
     });
     if (!res.ok) throw new Error(`status page answered ${res.status}`);
