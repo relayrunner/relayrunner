@@ -249,6 +249,10 @@ export const ERRORS = {
     status: 503,
     message: "This plan has no price yet. Try again later.",
   },
+  ALREADY_SUBSCRIBED: {
+    status: 409,
+    message: "This workspace already has a subscription. Choose Manage billing to change it.",
+  },
   BALANCE_TOP_UP_AMOUNT: {
     status: 400,
     message: "Add between $1 and $500 at a time, in whole dollars.",

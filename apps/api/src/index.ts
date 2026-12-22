@@ -10,7 +10,7 @@ import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
 import { enqueueJobRollups, JOB_ROLLUP_DIRTY_HOUR } from "./ingest/job-rollup.ts";
 import { applyMark, markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
-import { rebuildRunnerWaits, RUNNER_WAITS_HOUR } from "./ingest/runner-waits.ts";
+import { rebuildRunnerWaits, runnerWaitsDay } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
@@ -109,7 +109,8 @@ export default {
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
   // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
-  // workspace's alerts (src/alerts), then send the health alerts that are due. Hourly: alert when
+  // workspace's alerts (src/alerts), then send the health alerts that are due. Early each day it also
+  // rebuilds the last days' runner waits (src/ingest/runner-waits.ts). Hourly: alert when
   // webhook dead letters pile up, send routed usage from the job rollup to PostHog
   // (src/operator/routed-usage-events.ts), drop job timings, workflow runs and Activity rows past retention, reconcile
   // which orgs installed the Spend App (src/github/spend-app.ts) and which enterprises installed the App
@@ -125,6 +126,7 @@ export default {
     const db = createDb(env.DB);
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
+    const waitsDay = runnerWaitsDay(at);
     const tasks: Record<string, Promise<unknown>> = controller.cron === USAGE_CRON
       ? {
           ...healthAlertTasks(env, db, at),
@@ -135,6 +137,7 @@ export default {
           pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),
+          ...(waitsDay !== null && { rebuildRunnerWaits: rebuildRunnerWaits(db, waitsDay) }),
         }
       : controller.cron === PRICE_CRON
         ? { checkPrices: checkPrices(env, at) }
@@ -148,10 +151,6 @@ export default {
               purgeOldJobTimings: purgeOldJobTimings(db, at.getTime(), archive),
               rebuildJobCounts: rebuildJobCounts(db, at.getTime()),
               sendRoutedUsage: sendRoutedUsage(env, at),
-              // Rebuilds whole days before today, so once a day is enough.
-              ...(at.getUTCHours() === RUNNER_WAITS_HOUR && {
-                rebuildRunnerWaits: rebuildRunnerWaits(db, at.getTime()),
-              }),
               purgeOldWorkflowRuns: purgeOldWorkflowRuns(db, at.getTime(), archive),
               purgeOldActivity: purgeOldActivity(db),
               syncSpendInstallations: syncSpendInstallations(env, at),

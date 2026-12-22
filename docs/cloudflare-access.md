@@ -94,6 +94,7 @@ Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOO
 | Signups, installs, firsts, uninstalls               | Yes   | No    |
 | Runs that couldn't be routed                        | Yes   | No    |
 | Usage limits, outsized workspaces                   | Yes   | No    |
+| Top-ups, grants, refunds, plan subscriptions        | Yes   | No    |
 | Daily and weekly digests                            | Yes   | No    |
 
 Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first. Health alerts are split by who has to act (`operatorAudience` in `apps/api/src/operator/health-issues.ts`): only our own failing work is emailed, and when it works again that email gets a reply in the same conversation. The price check does the same when a price page reads again. Related emails share a made-up `References` id (`threadHeaders` in `packages/email/src/card.ts`) and the first email's subject after `Re: `, since Email Sending sets each Message-ID itself. A workspace's broken integration or machine already emailed its owners and admins, so operators see it in Slack and never hear that it cleared. Each line says what broke, for how long, and what it holds up.

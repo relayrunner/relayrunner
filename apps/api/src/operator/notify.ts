@@ -23,7 +23,7 @@ export const OPERATOR_ROUTES = {
   "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading or reads again
   feedback: { slack: true, email: true }, // from the dashboard, agents and machines
   grant: { slack: true, email: false }, // an operator granted balance credit, so the others see each one
-  funding: { slack: true, email: false }, // a member's top-up or an auto top-up was paid
+  funding: { slack: true, email: false }, // a top-up was paid, refunded or disputed, or a workspace subscribed to or canceled a plan
   // News: nothing to do. Emailing one needs an email template for it first.
   milestone: { slack: true, email: false }, // signups, installs, firsts, Mac app, evaluations, uninstalls
   unroutable: { slack: true, email: false }, // runs that couldn't be routed

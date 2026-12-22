@@ -1,3 +1,4 @@
+import type { PlanTrial } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
 
 /** A GitHub App installation: the org or personal account it's on and what it can see. */
@@ -32,6 +33,8 @@ export type CurrentWorkspace = {
   installations: Installation[];
   /** The runner provider this workspace speaks for, which gives it a Provider page. */
   provider: string | null;
+  /** The plan it's trying for free, or null. */
+  trial: PlanTrial | null;
 };
 
 export function getCurrentWorkspace() {

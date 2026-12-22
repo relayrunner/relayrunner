@@ -7,6 +7,7 @@
  * the write sites (activity log, picks, installs, evaluations) don't import the pings' queries.
  */
 import { env } from "cloudflare:workers";
+import type { PlanId } from "@relayrunner/billing";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 
@@ -25,6 +26,24 @@ export interface PaymentReversal {
   balance: boolean;
   /** When a dispute's evidence is due, in Unix seconds. */
   dueBy: number | null;
+}
+
+/**
+ * What happened to a workspace's plan subscription (src/billing.ts). `canceled` means it won't renew
+ * and the plan lasts until `endsAt`; `ended` is one that stopped without that notice, such as after
+ * failed payments. `at` is when we saw it, in Unix milliseconds.
+ */
+export interface PlanChange {
+  change: "subscribed" | "canceled" | "resumed" | "ended";
+  workspaceId: string;
+  subscriptionId: string;
+  plan: PlanId;
+  /** Stripe's status for the subscription, such as `active` or `unpaid`. */
+  status: string;
+  /** The monthly price in cents, or null when Stripe's price has no fixed amount. */
+  amountCents: number | null;
+  endsAt: number | null;
+  at: number;
 }
 
 export type OperatorPingMessage =
@@ -74,6 +93,8 @@ export type OperatorPingMessage =
   | { kind: "balance_funded"; creditId: string }
   // A payment was refunded or disputed, a top-up's or a plan's. Pinged for every workspace, ours too.
   | ({ kind: "payment_reversed" } & PaymentReversal)
+  // A workspace subscribed to a plan, or its subscription is ending. Pinged for every workspace, ours too.
+  | ({ kind: "plan_changed" } & PlanChange)
   // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
   | { kind: "text"; text: string };
 

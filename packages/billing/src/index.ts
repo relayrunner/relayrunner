@@ -11,9 +11,12 @@ export {
 export {
   checkoutUrl,
   createCustomer,
+  firstChargeAt,
+  keepsPlan,
   portalUrl,
   subscriptionCancelsAt,
   subscriptionPlan,
+  subscriptionPrice,
 } from "./checkout.ts";
 export {
   checkTopUpAmount,

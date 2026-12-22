@@ -5,7 +5,7 @@ import { type ReactNode, useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { GrantCreditDialog } from "@/components/admin-grant-credit-dialog";
 import { Count } from "@/components/count";
-import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
+import { monthName, PlanMeters, planDetails, planTitle } from "@/components/plan-usage";
 import { OptionPicker } from "@/components/range-picker";
 import { StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
@@ -403,7 +403,7 @@ function PlanCard({ plan }: { plan: PlanUsage | "loading" | "error" }) {
       ) : (
         <div className="grid gap-4">
           <p className="text-sm">
-            {plan.name} plan
+            {planTitle(plan)}
             <span className="text-muted-foreground">
               {" "}
               · {monthName(plan.meter.month)} (UTC){planDetails(plan) && ` · ${planDetails(plan)}`}
