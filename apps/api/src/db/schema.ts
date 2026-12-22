@@ -2855,6 +2855,8 @@ export const workspaceBilling = sqliteTable("workspace_billing", {
   stripeSubscriptionId: text("stripe_subscription_id"),
   // Stripe's subscription status, such as active, past_due or canceled.
   subscriptionStatus: text("subscription_status"),
+  // When a subscription someone canceled stops; null while it renews.
+  cancelsAt: integer("cancels_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 

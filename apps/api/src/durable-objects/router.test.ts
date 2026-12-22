@@ -127,6 +127,26 @@ describe("Router: jobs wait for a full machine", () => {
     expect(issue).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
   });
 
+  test("past the paid plan's soft daily limit, a job still runs on its usual step", async () => {
+    const { setWorkspacePlan } = await import("../workspace-plan.ts");
+    const { createDb } = await import("../db/index.ts");
+    await setWorkspacePlan(createDb(env.DB), "w1", {
+      plan: "paid",
+      endsAt: null,
+      operatorId: null,
+      reason: null,
+    });
+    const day = new Date().toISOString().slice(0, 10);
+    await state.ctx.storage.put("usage", { minute: 0, minuteCount: 0, day, dayCount: 25_000 });
+    running = 0;
+    expect(await router.route(job(1))).toMatchObject({ step: "machine" });
+    expect(await router.usage()).toMatchObject({ dayCount: 25_001, softLimitedDay: day });
+    expect(await router.usage()).not.toHaveProperty("limitedDay");
+    // The workspace isn't told its jobs were held back, since they weren't.
+    const issues = await env.DB.prepare("select key from health_issue").all();
+    expect(issues.results).toEqual([]);
+  });
+
   test("relays that arrive together each count", async () => {
     const hosted = (runId: number) => ({
       ...job(runId),

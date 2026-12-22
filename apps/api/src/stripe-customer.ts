@@ -2,7 +2,7 @@
 // (docs/stripe.md). Plan checkout and balance top-ups both use it.
 import { createCustomer, type Stripe } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
-import { isMissingTable, schema, type Db } from "./db/index.ts";
+import { isMissingColumn, isMissingTable, schema, type Db } from "./db/index.ts";
 
 const table = schema.workspaceBilling;
 
@@ -18,6 +18,31 @@ export async function stripeCustomerId(db: Db, workspaceId: string): Promise<str
   } catch (error) {
     if (isMissingTable(error)) return null;
     throw error;
+  }
+}
+
+/**
+ * Whether the workspace has a Stripe customer, and when its subscription stops: null while it renews.
+ */
+export async function billingState(
+  db: Db,
+  workspaceId: string,
+): Promise<{ account: boolean; cancelsAt: Date | null }> {
+  try {
+    const [row] = await db
+      .select({ cancelsAt: table.cancelsAt })
+      .from(table)
+      .where(eq(table.workspaceId, workspaceId))
+      .limit(1);
+    return {
+      account: !!row,
+      cancelsAt: row?.cancelsAt ?? null,
+    };
+  } catch (error) {
+    // Until the cancels_at migration has run.
+    if (!isMissingColumn(error) && !isMissingTable(error)) throw error;
+    const account = (await stripeCustomerId(db, workspaceId)) !== null;
+    return { account, cancelsAt: null };
   }
 }
 

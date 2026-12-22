@@ -119,7 +119,12 @@ describe("GET /api/usage/plan", () => {
       limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
       upgrade: {
         name: "Paid",
-        limits: { relaysPerMinute: 600, relaysPerDay: 25_000, jobsPerMonth: null },
+        limits: {
+          relaysPerMinute: 600,
+          relaysPerDay: 25_000,
+          relaysPerDaySoft: true,
+          jobsPerMonth: null,
+        },
       },
       meter: { relays: 0, routedJobs: 0, storedJobs: 0 },
     });
