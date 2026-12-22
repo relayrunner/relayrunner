@@ -275,6 +275,19 @@ export const githubEnterpriseOrganization = sqliteTable("github_enterprise_organ
   ...timestamps,
 });
 
+// Orgs whose enterprise is on a GitHub Enterprise Cloud trial, which includes fewer Actions minutes
+// than the paid plan. GitHub's API doesn't say an enterprise is on a trial, so an owner or admin
+// says so in Settings › GitHub (src/providers/minutes/enterprise-trial.ts).
+export const enterpriseTrial = sqliteTable("enterprise_trial", {
+  // The org's own installation, not the enterprise's: a workspace only answers for its own org.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // After this, the org is judged on the paid plan's minutes again.
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+  ...timestamps,
+});
+
 // A repository an installation can see, mirrored from GitHub so activity can name its repo and
 // tell public from private. RelayRunner doesn't manage repos and there is no opt-in: a job that
 // asks for `runs-on: relayrunner` from a connected installation is the opt-in. Rows are written by

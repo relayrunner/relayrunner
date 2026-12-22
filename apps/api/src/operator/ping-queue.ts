@@ -50,6 +50,19 @@ export interface PlanChange {
   at: number;
 }
 
+/**
+ * How long a workspace's routed jobs waited for a runner over a day (waiting-workspaces.ts). `jobs`
+ * counts the ones a runner took and the `neverRan` that ended without one after 15 minutes, both in
+ * `over15m` and `over1h` too. `step` is the runner order step most of the long waits were on.
+ */
+export interface LongWaits {
+  jobs: number;
+  over15m: number;
+  over1h: number;
+  neverRan: number;
+  step: string;
+}
+
 export type OperatorPingMessage =
   | { kind: "signup"; userId: string }
   | { kind: "install"; workspaceId: string }
@@ -92,6 +105,9 @@ export type OperatorPingMessage =
       totalRouted: number;
       jobs: number;
     }
+  // Many of a workspace's routed jobs waited over 15 minutes for a runner in the last 24 hours
+  // (src/operator/waiting-workspaces.ts): pinged at most once a day.
+  | ({ kind: "long_waits"; workspaceId: string; day: string } & LongWaits)
   // An operator granted balance credit (grant-credit.ts). Pinged for every workspace, ours too.
   | { kind: "credit_granted"; creditId: string; reason: string }
   // A paid top-up or auto top-up was credited (balance.ts writeCredit). Pinged for every workspace,

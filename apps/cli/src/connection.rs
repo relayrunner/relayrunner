@@ -8,12 +8,12 @@ use crate::protocol::{
     RunJob as JobInfo, Skip, parse_gateway,
 };
 use futures_util::{SinkExt, StreamExt};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{Notify, mpsc, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -52,6 +52,8 @@ pub struct Run {
     pub isolated: bool,
     /// Which job it is, when the gateway said.
     pub job: Option<JobInfo>,
+    /// Notified when the gateway says GitHub ended the job.
+    pub ended: Arc<Notify>,
 }
 
 pub type Report = Arc<dyn Fn(JobUpdate) + Send + Sync>;
@@ -91,7 +93,8 @@ struct Live {
 struct Conn {
     options: Options,
     token: String,
-    busy: BTreeSet<u32>,
+    /// The slots running a job, with its route and what to notify when GitHub ends it.
+    busy: BTreeMap<u32, (String, Arc<Notify>)>,
     pending: Vec<MachineMessage>,
     live: Live,
     jobs_tx: mpsc::UnboundedSender<FromJob>,
@@ -180,7 +183,7 @@ impl Conn {
 
     fn start_job(&mut self, run: Run) -> MachineMessage {
         let route_id = run.route_id.clone();
-        let slot = (1..).find(|s| !self.busy.contains(s)).unwrap();
+        let slot = (1..).find(|s| !self.busy.contains_key(s)).unwrap();
         if slot > self.options.hello.slots {
             let running = self.busy.len();
             say(
@@ -212,7 +215,7 @@ impl Conn {
         );
         self.live.jobs.push(route_id.clone());
         self.emit_state();
-        self.busy.insert(slot);
+        self.busy.insert(slot, (route_id, run.ended.clone()));
         let tx = self.jobs_tx.clone();
         let report_tx = tx.clone();
         let report: Report = Arc::new(move |u| {
@@ -224,6 +227,16 @@ impl Conn {
             let _ = tx.send(FromJob::Done(slot));
         });
         self.status()
+    }
+
+    /// GitHub ended a job: its runner gets a moment to exit before it's stopped (job.rs). A route
+    /// that isn't running here has nothing to stop.
+    fn job_ended(&self, route_id: &str) {
+        for (running, ended) in self.busy.values() {
+            if running == route_id {
+                ended.notify_one();
+            }
+        }
     }
 
     /// A job task's news: the message to send.
@@ -376,7 +389,7 @@ pub async fn run(options: Options) -> End {
     let mut conn = Conn {
         token: options.credentials.token.clone(),
         options,
-        busy: BTreeSet::new(),
+        busy: BTreeMap::new(),
         pending: Vec::new(),
         live: Live {
             link: "connecting",
@@ -536,7 +549,7 @@ async fn session(
                     }
                     Ok(GatewayMessage::Run { route_id, jit_config, isolated, job }) => {
                         let job = JobInfo::read(job);
-                        Some(conn.start_job(Run { route_id, jit_config, isolated, job }))
+                        Some(conn.start_job(Run { route_id, jit_config, isolated, job, ended: Arc::default() }))
                     }
                     Ok(GatewayMessage::Waiting { jobs, queue, spilled }) => {
                         conn.emit(Event::Waiting { jobs, queue, spilled });
@@ -544,6 +557,10 @@ async fn session(
                     }
                     Ok(GatewayMessage::Skipped { skipped }) => {
                         conn.emit(Event::Skipped { skipped });
+                        None
+                    }
+                    Ok(GatewayMessage::JobEnded { route_id }) => {
+                        conn.job_ended(&route_id);
                         None
                     }
                     Ok(GatewayMessage::Paused { paused, by }) => {

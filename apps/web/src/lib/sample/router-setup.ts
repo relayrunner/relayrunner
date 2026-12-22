@@ -4,7 +4,7 @@ import type { RouterSetup, RunnerGroupCheck } from "../router-setup.ts";
 
 /** Example GitHub accounts for the Router page's `VITE_AUTH_DISABLED=true` dev preview and tests. */
 export function sampleRouterAccounts(
-  kind: "team" | "enterprise" | "personal" = "team",
+  kind: "team" | "enterprise" | "enterprise-shared" | "enterprise-trial" | "personal" = "team",
 ): AccountUsage[] {
   const cycleStart = new Date(
     Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1),
@@ -32,6 +32,21 @@ export function sampleRouterAccounts(
         plan: "enterprise",
         quotaMinutes: null,
         usedMinutes: 31_400,
+      },
+    ];
+  if (kind === "enterprise-shared" || kind === "enterprise-trial")
+    return [
+      {
+        ...base,
+        status: "ok",
+        reason: null,
+        plan: "enterprise",
+        quotaMinutes: kind === "enterprise-trial" ? 3000 : 50_000,
+        usedMinutes: 2180,
+        enterprise: "acme-ent",
+        enterpriseTrialEndsAt:
+          kind === "enterprise-trial" ? new Date(Date.now() + 22 * 86_400_000).toISOString() : null,
+        orgUsedMinutes: 1640,
       },
     ];
   if (kind === "personal")

@@ -129,6 +129,24 @@ export type AccountUsageReason =
   | "not_read_yet"
   | "error";
 
+/** Included Actions minutes for a GitHub Enterprise Cloud enterprise, shared by all its orgs. */
+export const ENTERPRISE_QUOTA_MINUTES = 50_000;
+
+/**
+ * The same during a GitHub Enterprise Cloud trial
+ * (https://docs.github.com/en/enterprise-cloud@latest/admin/overview/setting-up-a-trial-of-github-enterprise-cloud).
+ */
+export const ENTERPRISE_TRIAL_QUOTA_MINUTES = 3000;
+
+/**
+ * Whether GitHub bills the account's jobs once its included minutes are used up. A trial's
+ * enterprise may have no billing set up, and GitHub may refuse its jobs instead: only billed
+ * overage says otherwise.
+ */
+export const billsPastQuota = (
+  usage: Pick<AccountUsage, "enterpriseTrialEndsAt" | "overageAmount">,
+) => !usage.enterpriseTrialEndsAt || usage.overageAmount > 0;
+
 /** One GitHub account's Actions usage this cycle, as GET /api/usage/actions and #117 read it. */
 export interface AccountUsage {
   installationId: number;
@@ -160,6 +178,9 @@ export interface AccountUsage {
   // The enterprise whose shared minutes these are (its slug), when the org is in one we read.
   // Every number above is then the enterprise's.
   enterprise: string | null;
+  // With `enterprise`: when its GitHub Enterprise trial stops counting, while an owner or admin has
+  // said it's on one. quotaMinutes is then the trial's. Null otherwise.
+  enterpriseTrialEndsAt?: string | null;
   // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
   // dashboard's reads (withProjection).
   orgUsedMinutes?: number;
