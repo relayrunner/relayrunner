@@ -3,6 +3,7 @@ import { STRIPE_API_VERSION, stripeClient, webhookCrypto } from "@relayrunner/bi
 import { app } from "./app.ts";
 import { createDb } from "./db/index.ts";
 import type { Env } from "./env.ts";
+import * as pings from "./operator/ping-queue.ts";
 import { billingState } from "./stripe-customer.ts";
 import * as testing from "./testing.ts";
 import { setWorkspacePlan } from "./workspace-plan.ts";
@@ -231,6 +232,44 @@ describe("subscription webhooks", () => {
       subscription: "sub_1",
     });
     expect(await planRow(workspace.id)).toMatchObject({ plan: "paid" });
+  });
+
+  test("tells operators once when a workspace subscribes, cancels, resumes or stops paying", async () => {
+    const { workspace } = await workspaceWithCustomer("sub-pings", "cus_pings");
+    const ping = vi.spyOn(pings, "enqueueOperatorPing").mockResolvedValue();
+    const active = subscription(workspace.id, "active", "paid", "cus_pings");
+    // Stripe sends several events for one change; each step delivers it twice.
+    const heard = async (change: object) => {
+      ping.mockClear();
+      stubStripe({ "/v1/subscriptions/sub_1": { ...active, ...change } });
+      await deliver("customer.subscription.updated", active);
+      await deliver("customer.subscription.updated", active);
+      return ping.mock.calls.map(([message]) => message);
+    };
+
+    expect(await heard({ status: "incomplete" })).toEqual([]);
+    expect(await heard({})).toEqual([
+      expect.objectContaining({
+        kind: "plan_changed",
+        change: "subscribed",
+        workspaceId: workspace.id,
+        plan: "paid",
+      }),
+    ]);
+    // A late payment keeps the plan, so there's nothing to say yet.
+    expect(await heard({ status: "past_due" })).toEqual([]);
+    expect(await heard({})).toEqual([]);
+    expect(await heard({ cancel_at: PERIOD_END })).toEqual([
+      expect.objectContaining({ change: "canceled", endsAt: PERIOD_END * 1000 }),
+    ]);
+    expect(await heard({})).toEqual([expect.objectContaining({ change: "resumed" })]);
+    expect(await heard({ status: "unpaid" })).toEqual([
+      expect.objectContaining({ change: "ended", status: "unpaid" }),
+    ]);
+    // A plan that was canceled ahead of time ends quietly: its end date was already announced.
+    await heard({ cancel_at: PERIOD_END });
+    expect(await heard({ status: "canceled", cancel_at: PERIOD_END })).toEqual([]);
+    ping.mockRestore();
   });
 
   test("ignores a price whose metadata names no plan", async () => {

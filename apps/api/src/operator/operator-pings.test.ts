@@ -351,6 +351,37 @@ describe("operator pings", () => {
     );
   });
 
+  test("pings each change to a plan subscription", async () => {
+    const { workspace: ws } = await workspace("Plan Co");
+    const change = {
+      kind: "plan_changed",
+      change: "subscribed",
+      workspaceId: ws.id,
+      subscriptionId: "sub_1",
+      plan: "paid",
+      status: "active",
+      amountCents: 1200,
+      endsAt: null,
+      at: 1767225600000,
+    } as const;
+    expect(await render(change)).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid for $12.00 a month.",
+    );
+    expect(await render({ ...change, amountCents: null })).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid.",
+    );
+    expect(await render({ ...change, change: "canceled", endsAt: 1767225600000 })).toBe(
+      ":calendar: *Plan Co* canceled Paid. It ends 2026-01-01.",
+    );
+    expect(await render({ ...change, change: "resumed" })).toBe(
+      ":repeat: *Plan Co* kept Paid after canceling. It renews again.",
+    );
+    expect(await render({ ...change, change: "ended", status: "unpaid" })).toBe(
+      ":x: *Plan Co*'s Paid subscription ended. Stripe has it as unpaid.",
+    );
+    expect(pingKey(change)).toBe("plan_changed:sub_1:subscribed:1767225600000");
+  });
+
   test("pings each evaluation started, and not one an operator started", async () => {
     const { workspace: ws, user } = await workspace("Eval Co");
     const id = await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));

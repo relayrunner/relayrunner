@@ -18,6 +18,9 @@ const RENEWAL_GRACE_MS = 3 * 24 * 60 * 60 * 1000;
 /** Subscription statuses that keep the plan: paid up, on trial, or retrying a failed payment. */
 const KEEPS_PLAN = new Set(["active", "trialing", "past_due"]);
 
+/** Whether a subscription in this status keeps its workspace on the plan. */
+export const keepsPlan = (status: string | null) => status !== null && KEEPS_PLAN.has(status);
+
 /** A new customer for a workspace. Its id goes in the customer's metadata, for the dashboard. */
 export async function createCustomer(
   stripe: Stripe,
@@ -88,9 +91,25 @@ export function subscriptionCancelsAt(subscription: Stripe.Subscription): Date |
 export function subscriptionPlan(
   subscription: Stripe.Subscription,
 ): { plan: PlanId; endsAt: Date } | null {
-  if (!KEEPS_PLAN.has(subscription.status)) return null;
+  if (!keepsPlan(subscription.status)) return null;
   const item = subscription.items.data[0];
-  const plan = item?.price.metadata?.plan;
-  if (!item || !isPlanId(plan) || plan === "free") return null;
-  return { plan, endsAt: new Date(item.current_period_end * 1000 + RENEWAL_GRACE_MS) };
+  const price = subscriptionPrice(subscription);
+  if (!item || !price) return null;
+  return {
+    plan: price.plan,
+    endsAt: new Date(item.current_period_end * 1000 + RENEWAL_GRACE_MS),
+  };
+}
+
+/**
+ * The plan a subscription's price is for and what it costs a month, whatever the subscription's
+ * status. Null when the price names no paid plan; `amountCents` is null without a fixed amount.
+ */
+export function subscriptionPrice(
+  subscription: Stripe.Subscription,
+): { plan: PlanId; amountCents: number | null } | null {
+  const price = subscription.items.data[0]?.price;
+  const plan = price?.metadata?.plan;
+  if (!price || !isPlanId(plan) || plan === "free") return null;
+  return { plan, amountCents: price.unit_amount ?? null };
 }

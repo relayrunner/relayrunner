@@ -5,9 +5,11 @@ import {
   type Stripe,
   type StripeEvent,
   type StripeHandler,
+  keepsPlan,
   stripeClient,
   subscriptionCancelsAt,
   subscriptionPlan,
+  subscriptionPrice,
 } from "@relayrunner/billing";
 import { and, eq, ne, or, sql } from "drizzle-orm";
 import { onAutoTopUpIntent, onSaveCardSession } from "./auto-top-up.ts";
@@ -16,6 +18,7 @@ import { onChargeRefunded, onDisputeClosed, onDisputeCreated } from "./reversals
 import { schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { log } from "./log.ts";
+import { enqueueOperatorPing, type PlanChange } from "./operator/ping-queue.ts";
 import { setWorkspacePlan, STRIPE_REASON } from "./workspace-plan.ts";
 
 const table = schema.workspaceBilling;
@@ -47,19 +50,45 @@ export async function syncSubscription(stripe: Stripe, db: Db, subscriptionId: s
     cancelsAt: subscriptionCancelsAt(subscription),
     updatedAt: new Date(),
   };
-  await db
-    .insert(table)
-    .values({ workspaceId, ...billing })
-    .onConflictDoUpdate({
-      target: table.workspaceId,
-      set: billing,
-      // One checkout sends several events: write only when something changed.
-      setWhere: or(
-        ne(table.stripeCustomerId, customerId),
-        sql`${table.stripeSubscriptionId} is not ${subscription.id}`,
-        sql`${table.subscriptionStatus} is not ${subscription.status}`,
-        sql`${table.cancelsAt} is not ${billing.cancelsAt?.getTime() ?? null}`,
-      ),
+  const [[before], written] = await db.batch([
+    db
+      .select({
+        stripeSubscriptionId: table.stripeSubscriptionId,
+        subscriptionStatus: table.subscriptionStatus,
+        cancelsAt: table.cancelsAt,
+      })
+      .from(table)
+      .where(eq(table.workspaceId, workspaceId))
+      .limit(1),
+    db
+      .insert(table)
+      .values({ workspaceId, ...billing })
+      .onConflictDoUpdate({
+        target: table.workspaceId,
+        set: billing,
+        // One checkout sends several events: write only when something changed.
+        setWhere: or(
+          ne(table.stripeCustomerId, customerId),
+          sql`${table.stripeSubscriptionId} is not ${subscription.id}`,
+          sql`${table.subscriptionStatus} is not ${subscription.status}`,
+          sql`${table.cancelsAt} is not ${billing.cancelsAt?.getTime() ?? null}`,
+        ),
+      })
+      .returning({ workspaceId: table.workspaceId }),
+  ]);
+  // Only the event that wrote the change tells operators, so a checkout's several events ping once.
+  const change = written.length > 0 ? subscriptionChange(before, billing) : null;
+  const price = subscriptionPrice(subscription);
+  if (change && price)
+    await enqueueOperatorPing({
+      kind: "plan_changed",
+      change,
+      workspaceId,
+      subscriptionId: subscription.id,
+      ...price,
+      status: subscription.status,
+      endsAt: billing.cancelsAt?.getTime() ?? null,
+      at: billing.updatedAt.getTime(),
     });
 
   const paid = subscriptionPlan(subscription);
@@ -80,6 +109,27 @@ export async function syncSubscription(stripe: Stripe, db: Db, subscriptionId: s
         eq(schema.workspacePlan.reason, STRIPE_REASON),
       ),
     );
+}
+
+type SubscriptionState = Pick<
+  typeof table.$inferSelect,
+  "stripeSubscriptionId" | "subscriptionStatus" | "cancelsAt"
+>;
+
+/** What operators hear about going from `before` to `after`, or null for nothing worth a ping. */
+function subscriptionChange(
+  before: SubscriptionState | undefined,
+  after: SubscriptionState,
+): PlanChange["change"] | null {
+  const had =
+    before?.stripeSubscriptionId === after.stripeSubscriptionId &&
+    keepsPlan(before.subscriptionStatus);
+  if (!keepsPlan(after.subscriptionStatus))
+    // One that was canceled ahead of time was already announced.
+    return had && !before?.cancelsAt ? "ended" : null;
+  if (!had) return "subscribed";
+  if (!before?.cancelsAt === !after.cancelsAt) return null;
+  return after.cancelsAt ? "canceled" : "resumed";
 }
 
 /** The workspace a subscription pays for: from its metadata (set at Checkout), else its customer. */

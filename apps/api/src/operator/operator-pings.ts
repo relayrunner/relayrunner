@@ -21,6 +21,7 @@
  * workspaces where everyone is a test account or an operator.
  */
 import { relaysPerWindow } from "@relayrunner/activity";
+import { PLANS } from "@relayrunner/billing";
 import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
@@ -48,7 +49,7 @@ import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
 import { dashboardUrl } from "../email.ts";
 import { log } from "../log.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, utcDayKey } from "../time.ts";
 
 export const PING_WINDOW_MS = 15 * 60 * 1000;
 
@@ -144,6 +145,7 @@ function noticeKind(
       return "grant";
     case "balance_funded":
     case "payment_reversed":
+    case "plan_changed":
       return "funding";
     default:
       return "milestone";
@@ -177,6 +179,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `balance_funded:${message.creditId}`;
     case "payment_reversed":
       return `payment_reversed:${message.objectId}:${message.reason}`;
+    case "plan_changed":
+      return `plan_changed:${message.subscriptionId}:${message.change}:${message.at}`;
     case "text":
     case "event_delivery":
       return null;
@@ -185,13 +189,19 @@ export function pingKey(message: OperatorPingMessage): string | null {
 
 /** A workspace's name for a ping, or null when it's gone or one of ours. */
 async function workspaceName(db: Db, workspaceId: string, exclusions: () => Promise<Exclusions>) {
+  const name = await anyWorkspaceName(db, workspaceId);
+  if (name === null || (await exclusions()).ours.has(workspaceId)) return null;
+  return name;
+}
+
+/** A workspace's name, ours included, or null when it's gone. */
+async function anyWorkspaceName(db: Db, workspaceId: string) {
   const [workspace] = await db
     .select({ name: schema.workspace.name })
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId))
     .limit(1);
-  if (!workspace || (await exclusions()).ours.has(workspaceId)) return null;
-  return workspace.name;
+  return workspace?.name ?? null;
 }
 
 /**
@@ -270,15 +280,11 @@ export async function renderOperatorPing(
 
     // Every refund and dispute, our own workspaces included: it's money going back.
     case "payment_reversed": {
-      const [workspace] = message.workspaceId
-        ? await db
-            .select({ name: schema.workspace.name })
-            .from(schema.workspace)
-            .where(eq(schema.workspace.id, message.workspaceId))
-            .limit(1)
-        : [];
       const where = message.workspaceId
-        ? named(message.workspaceId, workspace?.name ?? message.workspaceId)
+        ? named(
+            message.workspaceId,
+            (await anyWorkspaceName(db, message.workspaceId)) ?? message.workspaceId,
+          )
         : `customer ${esc(message.customerId ?? "unknown")}`;
       const amount = usdText(message.amountCents * 10_000);
       const what = message.balance ? "top-up" : "plan payment";
@@ -300,6 +306,32 @@ export async function renderOperatorPing(
           return `:white_check_mark: Won the dispute on a ${amount} ${what} for ${where}.${message.balance ? " The money went back on the balance." : ""}${balance}`;
         case "dispute_lost":
           return `:x: Lost the dispute on a ${amount} ${what} for ${where}.${balance}`;
+      }
+    }
+
+    // Every subscription, our own workspaces included: it's money coming in, or about to stop.
+    case "plan_changed": {
+      const where = named(
+        message.workspaceId,
+        (await anyWorkspaceName(db, message.workspaceId)) ?? message.workspaceId,
+      );
+      const plan = PLANS[message.plan].name;
+      switch (message.change) {
+        case "subscribed": {
+          const price =
+            message.amountCents === null
+              ? ""
+              : ` for ${usdText(message.amountCents * 10_000)} a month`;
+          return `:credit_card: ${where} subscribed to ${plan}${price}.`;
+        }
+        case "canceled": {
+          const ends = message.endsAt ? ` It ends ${utcDayKey(message.endsAt)}.` : "";
+          return `:calendar: ${where} canceled ${plan}.${ends}`;
+        }
+        case "resumed":
+          return `:repeat: ${where} kept ${plan} after canceling. It renews again.`;
+        case "ended":
+          return `:x: ${where}'s ${plan} subscription ended. Stripe has it as ${esc(message.status)}.`;
       }
     }
 

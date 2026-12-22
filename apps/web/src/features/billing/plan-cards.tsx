@@ -13,7 +13,8 @@ import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 /** The workspace's plan, limits and usage this month, in Billing or Settings. */
 export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "done" }) {
   const role = useRouteContext({ from: "/_authed/_workspace", select: (c) => c.current.role });
-  const billing = useFlag("billing") && canManage(role);
+  const launched = useFlag("billing");
+  const billing = launched && canManage(role);
   // Stripe's webhook changes the plan a moment after Checkout, so look again until it has.
   const waiting = checkout === "done" && usage.plan === "free";
   const router = useRouter();
@@ -26,7 +27,7 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
           <div className="grid gap-1.5">
             <CardTitle className="text-sm">{usage.name} plan</CardTitle>
             <CardDescription>
-              {[planDetails(usage), planNote(usage, { waiting, billing })]
+              {[planDetails(usage), planNote(usage, { waiting, launched, billing })]
                 .filter(Boolean)
                 .join(" ")}
             </CardDescription>
@@ -98,20 +99,29 @@ function BillingButtons({ usage }: { usage: PlanUsage }) {
 }
 
 /** What to say about changing plans, or "" when there's nothing to. */
-function planNote(usage: PlanUsage, { waiting, billing }: { waiting: boolean; billing: boolean }) {
+function planNote(
+  usage: PlanUsage,
+  { waiting, launched, billing }: { waiting: boolean; launched: boolean; billing: boolean },
+) {
   if (waiting) return "Payment received. Your plan changes in a moment.";
   if (!usage.upgrade) return "";
-  return billing ? upgradeNote(usage.upgrade) : FREE_NOTE;
+  if (!launched) return FREE_NOTE;
+  return billing ? upgradeNote(usage.upgrade) : memberNote(usage.upgrade);
 }
 
 /** What Upgrade gets the workspace. The price is on Stripe's page, since Stripe owns prices. */
 function upgradeNote({ name, limits }: NonNullable<PlanUsage["upgrade"]>) {
-  const relays =
-    limits.relaysPerDay === null
-      ? "as many relays a day as you need"
-      : `${exact(limits.relaysPerDay)} relays a day`;
   const past = limits.relaysPerDaySoft ? " Your jobs keep routing if you go past that." : "";
-  return `Upgrade to ${name} for ${relays}.${past} You'll see the monthly price before you pay.`;
+  return `Upgrade to ${name} for ${relaysADay(limits)}.${past} You'll see the monthly price before you pay.`;
 }
+
+/** The same for someone who can't upgrade the workspace themselves. */
+const memberNote = ({ name, limits }: NonNullable<PlanUsage["upgrade"]>) =>
+  `An owner or admin can upgrade to ${name} for ${relaysADay(limits)}.`;
+
+const relaysADay = ({ relaysPerDay }: PlanUsage["limits"]) =>
+  relaysPerDay === null
+    ? "as many relays a day as you need"
+    : `${exact(relaysPerDay)} relays a day`;
 
 const FREE_NOTE = "Paid plans are coming soon for high volume usage, in addition to the free plan.";
