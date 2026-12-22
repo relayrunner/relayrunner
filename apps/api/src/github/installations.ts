@@ -4,6 +4,7 @@ import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { runnerScope } from "./runners-api.ts";
 import { isExpired, renewingAccount } from "./user-tokens.ts";
+import { type InstallActor, queueInstallPing } from "../operator/install-ping-queue.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
@@ -76,8 +77,13 @@ export function enterpriseAvatarUrl(enterpriseId: number) {
  * URL or the `installation.created` webhook, whichever lands first) and renamed after the account
  * on every later call. One upsert on installation_id, so the two racing can't make two. Returns
  * the workspace id, or null if the installation hasn't been recorded (upsertInstallation first).
+ * `actor` is who installed it, when the `created` webhook says.
  */
-export async function ensureWorkspace(db: Db, installationId: number) {
+export async function ensureWorkspace(
+  db: Db,
+  installationId: number,
+  actor: InstallActor = { sender: null, enterprise: null },
+) {
   const installation = await findInstallation(db, installationId);
   // An enterprise install only reads its enterprise's billing (src/github/enterprise.ts): no workspace.
   if (!installation || installation.accountType === "Enterprise") return null;
@@ -104,8 +110,11 @@ export async function ensureWorkspace(db: Db, installationId: number) {
     if (!String(error).includes("workspace.slug")) throw error;
     [row] = (await upsert(`${fields.slug}-${installationId}`)) as [typeof row];
   }
-  // A workspace made just now: tell operators (the consumer posts it once).
-  if (row.createdAt.getTime() > Date.now() - NEW_WORKSPACE_MS)
+  // A workspace made just now: tell operators, along with related installs (the consumer posts it once).
+  if (
+    row.createdAt.getTime() > Date.now() - NEW_WORKSPACE_MS &&
+    !(await queueInstallPing(db, { kind: "install", workspaceId: row.id, ...actor }))
+  )
     await enqueueOperatorPing({ kind: "install", workspaceId: row.id });
   return row.id;
 }

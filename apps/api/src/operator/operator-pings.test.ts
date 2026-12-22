@@ -7,7 +7,6 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   collectOperatorPings,
-  FIRST_FRESH_MS,
   handleOperatorPingBatch,
   loadExclusions,
   operatorReasons,
@@ -15,9 +14,8 @@ import {
   pingKey,
   renderOperatorPing,
   sendOperatorPings,
-  uninstallPingText,
 } from "./operator-pings.ts";
-import type { OperatorPingMessage } from "./ping-queue.ts";
+import { FIRST_FRESH_MS, type OperatorPingMessage } from "./ping-queue.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import * as testing from "../testing.ts";
 
@@ -551,21 +549,6 @@ describe("operator pings", () => {
     expect(pings[0]).toMatch(
       /^:warning: \*Stuck Co\*: 2 runs couldn't be routed in the last 15 minutes\. Latest in <https:\/\/github\.com\/acme\/app\/actions\/runs\/\d+\|acme\/app>: "nothing fits: github not set"$/,
     );
-  });
-
-  test("writes an uninstall's ping before the workspace is forgotten", async () => {
-    const { workspace: ws } = await workspace("Gone Co");
-    const db = createDb(env.DB);
-    const [row] = await db
-      .select({ installationId: schema.workspace.installationId })
-      .from(schema.workspace)
-      .where(eq(schema.workspace.id, ws.id));
-    const at = Date.now() + 3 * 24 * 3_600_000;
-    expect(await uninstallPingText(env, db, row!.installationId, at)).toMatch(
-      /^:wastebasket: App uninstalled from the .+ after 3 days$/,
-    );
-    // Already gone (an operator delete): nothing to say.
-    expect(await uninstallPingText(env, db, 987_654_321, at)).toBeNull();
   });
 
   test("leaves out operators' signups and our own workspaces, but not a user's org with an operator in it", async () => {

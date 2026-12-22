@@ -4,7 +4,13 @@ import { ACCOUNT_MONTH_UNIT } from "../providers/connections/billing/types.ts";
 import type { Env } from "../env.ts";
 import { failedStep, recordJobTiming } from "./job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
-import { hostedRunner, rebuildRunnerWaits, waitBucket, waitKey } from "./runner-waits.ts";
+import {
+  hostedRunner,
+  rebuildRunnerWaits,
+  runnerWaitsDay,
+  waitBucket,
+  waitKey,
+} from "./runner-waits.ts";
 
 // runner_wait_day's key for a job's labels, or null when it isn't a hosted runner.
 function waitRunner(labels: string[], runnerGroupName: string | null) {
@@ -135,6 +141,16 @@ describe("runner waits", () => {
     expect(waitBucket(60 * 60_000)).toBe("over15m");
   });
 
+  test("rebuilds one of the last three days per 15-minute run, off the hour", () => {
+    const at = (time: string) => {
+      const day = runnerWaitsDay(new Date(`2026-12-22T${time}Z`));
+      return day && new Date(day).toISOString().slice(0, 10);
+    };
+    expect(
+      ["01:00", "01:15", "01:30", "01:45", "02:00", "02:15"].map((t) => at(`${t}:00`)),
+    ).toEqual([null, "2026-12-21", "2026-12-20", "2026-12-19", null, null]);
+  });
+
   test("counts each finished hosted job in its day and wait bucket, once a day", async () => {
     const { installationId } = await workspace();
     const day = Math.floor(Date.now() / DAY_MS) * DAY_MS - DAY_MS;
@@ -154,7 +170,9 @@ describe("runner waits", () => {
       waitMs: 2_000,
       completedAt: day,
     });
-    // Not counted: no runner took it, and a self-hosted runner.
+    // Not counted: the days either side, no runner took it, and a self-hosted runner.
+    await deliver(installationId, { completedAt: day - 1 });
+    await deliver(installationId, { completedAt: day + DAY_MS });
     await deliver(installationId, { runnerName: null, completedAt: day });
     await deliver(installationId, {
       labels: ["self-hosted"],
@@ -165,8 +183,8 @@ describe("runner waits", () => {
     // Nothing until a rebuild; a second one changes nothing.
     const db = createDb(env.DB);
     expect(await waitsFor(installationId)).toEqual([]);
-    await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);
-    await rebuildRunnerWaits(db, day + DAY_MS + 60 * 60_000);
+    await rebuildRunnerWaits(db, day);
+    await rebuildRunnerWaits(db, day);
     const rows = await waitsFor(installationId);
     expect(rows).toMatchObject([
       { provider: "blacksmith", platform: "linux", vcpus: 2, jobs: 1, under10s: 1 },
