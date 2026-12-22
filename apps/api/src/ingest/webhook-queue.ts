@@ -481,6 +481,13 @@ async function dispatchRoute(
       message.action === "completed" && router.dropWaiting(routeId, job),
     ]);
     if (machineId) await setJobMachine(db, message.job.id, machineId);
+    // Its runner may hang and keep the machine's slot, so the machine hears the job is over.
+    const { runnerId } = message.job;
+    if (machineId && runnerId && message.action === "completed")
+      await env.MACHINE_LINK.getByName(machineId).jobEnded(routeId, {
+        jobId: message.job.id,
+        runnerId,
+      });
     return { ...handled, machineId: machineId ?? undefined };
   }
   // A retried `queued` whose job has since ended (cancelled while GitHub refused runners, say)

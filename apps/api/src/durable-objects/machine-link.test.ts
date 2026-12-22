@@ -502,3 +502,84 @@ describe("MachineLink: sending a job to the machine", () => {
     expect(github.deleteRunner).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("MachineLink: jobs GitHub says are over", () => {
+  // `heard` is false for a CLI that hasn't said hello on this socket yet.
+  const socket = (hearsJobEnded?: boolean, heard = true) => {
+    let session: unknown = {
+      machineId: "m1",
+      connectedAt: Date.now(),
+      lastHeardAt: Date.now(),
+      ...(heard
+        ? { hello: { os: "macos", arch: "arm64", runnerVersion: "2.330.0", hearsJobEnded } }
+        : {}),
+    };
+    return {
+      readyState: WebSocket.OPEN,
+      send: vi.fn(),
+      deserializeAttachment: () => session,
+      serializeAttachment: (next: unknown) => {
+        session = next;
+      },
+    };
+  };
+
+  async function linkWith(ws?: ReturnType<typeof socket>) {
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => (ws ? [ws] : []) };
+    state.data.set("sent:r1", sent({ checkAt: undefined }));
+    return { state, link: new MachineLink(ctx as never, (await createTestEnv()) as never) };
+  }
+
+  const frames = (ws: ReturnType<typeof socket>) =>
+    ws.send.mock.calls.map(([frame]) => JSON.parse(frame as string));
+  const over = { v: 1, type: "job_ended", routeId: "r1" };
+
+  test("the CLI hears its job is over", async () => {
+    const ws = socket(true);
+    const { link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    expect(frames(ws)).toEqual([over]);
+  });
+
+  test("another attempt on the route, another runner or an unknown route isn't ended", async () => {
+    const ws = socket(true);
+    const { state, link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 41, runnerId: 99 });
+    await link.jobEnded("r1", { jobId: 42, runnerId: 98 });
+    await link.jobEnded("r2", { jobId: 42, runnerId: 99 });
+    expect(ws.send).not.toHaveBeenCalled();
+    expect(state.data.get("sent:r1")).not.toHaveProperty("ended");
+  });
+
+  test("a CLI that doesn't read job_ended isn't told", async () => {
+    const ws = socket();
+    const { link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    expect(ws.send).not.toHaveBeenCalled();
+  });
+
+  test("a CLI that was offline hears it after its hello", async () => {
+    const { state } = await linkWith();
+    const offline = new MachineLink(state.ctx as never, (await createTestEnv()) as never);
+    await offline.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    state.data.set("sent:r2", sent({ jobId: 43, checkAt: undefined }));
+
+    const ws = socket(true, false);
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    const link = new MachineLink(ctx as never, (await createTestEnv()) as never);
+    await link.webSocketMessage(
+      ws as never,
+      JSON.stringify({
+        v: 1,
+        type: "hello",
+        machineId: "m1",
+        os: "macos",
+        arch: "arm64",
+        runnerVersion: "2.330.0",
+        hearsJobEnded: true,
+      }),
+    );
+    expect(frames(ws)).toEqual([over]);
+  });
+});
