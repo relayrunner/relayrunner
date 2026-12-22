@@ -13,6 +13,10 @@ import { log } from "../log.ts";
 
 export const OPERATOR_PINGS_QUEUE = "relayrunner-operator-pings";
 
+// A workspace's first machine, first machine run or install is pinged only while this fresh, so a
+// machine reconnecting or a sign-in re-saving an old workspace doesn't announce it again.
+export const FIRST_FRESH_MS = 2 * 60 * 60 * 1000;
+
 /**
  * A payment's refund or dispute (src/reversals.ts). `balance` is true for a top-up's payment, whose
  * money came off the balance, and false for a plan's. `objectId` is the Refund's or Dispute's id.
@@ -49,6 +53,8 @@ export interface PlanChange {
 export type OperatorPingMessage =
   | { kind: "signup"; userId: string }
   | { kind: "install"; workspaceId: string }
+  // An install or uninstall's hold is over (install-ping-queue.ts): post it with those related to it.
+  | { kind: "install_group"; key: string }
   // A machine arrived in the workspace, or a run went to a machine there: the consumer pings only
   // the workspace's first.
   | { kind: "first_machine"; workspaceId: string }
@@ -95,23 +101,26 @@ export type OperatorPingMessage =
   | ({ kind: "payment_reversed" } & PaymentReversal)
   // A workspace subscribed to a plan, or its subscription is ending. Pinged for every workspace, ours too.
   | ({ kind: "plan_changed" } & PlanChange)
-  // Already written, for an uninstall: its workspace is gone by the time the consumer runs.
+  // Already written, for an uninstall that couldn't be held: its workspace is gone by the time the
+  // consumer runs.
   | { kind: "text"; text: string };
 
 /**
  * Queues a ping. Never throws, so a queue hiccup can't fail the signup, pick or install that
  * called it; a ping that can't be queued is logged and skipped. Does nothing where the Worker has
- * no queue binding (tests).
+ * no queue binding (tests). Returns false only when the queue refused it.
  */
-export async function enqueueOperatorPing(message: OperatorPingMessage) {
+export async function enqueueOperatorPing(message: OperatorPingMessage, delaySeconds?: number) {
   const queue = ((env ?? {}) as Partial<Env>).OPERATOR_PINGS;
-  if (!queue) return;
+  if (!queue) return true;
   try {
-    await queue.send(message);
+    await queue.send(message, { delaySeconds });
+    return true;
   } catch (error) {
     log.error("operator.ping_not_queued", "operator ping not queued", {
       kind: message.kind,
       error,
     });
+    return false;
   }
 }

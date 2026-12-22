@@ -35,6 +35,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   health_issue: "own",
   job_count_hour: "own",
   operator_ping_sent: "own",
+  operator_install_ping: "own",
 
   // Sign-in, sessions and keys. Staging makes its own; production's must never leave it.
   user: "own",

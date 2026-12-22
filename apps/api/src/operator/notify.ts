@@ -44,6 +44,21 @@ export function slackLink(url: string, text: string) {
   return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
 }
 
+/** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
+export function githubLink(path: string, text: string) {
+  return slackLink(`https://github.com/${encodeURI(path)}`, text);
+}
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+/** A count for a Slack message, such as 3K. */
+export const compactCount = (n: number) => compact.format(n);
+
+/** The first `max` items joined by commas, then "and N more". */
+export function listed(items: string[], max: number) {
+  const more = items.length - max;
+  return items.slice(0, max).join(", ") + (more > 0 ? ` and ${more} more` : "");
+}
+
 /** A workspace's page in the operator admin. */
 export const adminWorkspaceUrl = (dashboard: string, workspaceId: string) =>
   `${dashboard}/admin/workspaces/${encodeURIComponent(workspaceId)}`;

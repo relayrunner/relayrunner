@@ -4,7 +4,9 @@
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
  * a new signup, an App install, a workspace's first machine and its first run on a machine, its
  * first run on each cloud provider other than GitHub,
- * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall. The code
+ * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall.
+ * Installs and uninstalls wait a couple of minutes, so related ones go out together
+ * (src/operator/install-pings.ts). The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
@@ -35,15 +37,16 @@ import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { readBalance } from "../balance.ts";
 import { usdText } from "./grant-credit.ts";
 import {
-  adminWorkspaceUrl,
   esc,
+  githubLink,
   opsSlack,
   type OperatorNotice,
   postToWebhook,
-  slackLink,
   workspaceLink,
 } from "./notify.ts";
-import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
+import { groupText, postInstallGroup } from "./install-pings.ts";
+import { accountTypeOf, dropInstallPing, type Uninstall } from "./install-ping-queue.ts";
+import { FIRST_FRESH_MS, type OperatorPingMessage } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
@@ -54,15 +57,6 @@ import { DAY_MS, utcDayKey } from "../time.ts";
 export const PING_WINDOW_MS = 15 * 60 * 1000;
 
 const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
-
-// A workspace's first machine, first machine run or install is pinged only while this fresh, so a
-// machine reconnecting or a sign-in re-saving an old workspace doesn't announce it again.
-export const FIRST_FRESH_MS = 2 * 60 * 60 * 1000;
-
-/** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
-export function githubLink(path: string, text: string) {
-  return slackLink(`https://github.com/${encodeURI(path)}`, text);
-}
 
 /**
  * The test accounts' users, and the workspaces that are only theirs: everyone in it is a test
@@ -183,6 +177,7 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `plan_changed:${message.subscriptionId}:${message.change}:${message.at}`;
     case "text":
     case "event_delivery":
+    case "install_group":
       return null;
   }
 }
@@ -221,8 +216,10 @@ export async function renderOperatorPing(
     case "text":
       return message.text;
 
-    // Not a ping: handleOperatorPingBatch delivers it to the webhook before rendering.
+    // handleOperatorPingBatch delivers these before rendering: one goes to a webhook, and the other
+    // posts several held pings together.
     case "event_delivery":
+    case "install_group":
       return null;
 
     // Every grant, our own workspaces included: it's money, and the other operators should see it.
@@ -369,31 +366,15 @@ export async function renderOperatorPing(
       return `:wave: New signup: *${esc(user.name)}* (${esc(user.email)})`;
     }
 
-    case "install": {
-      const [install] = await db
-        .select({
-          id: schema.workspace.id,
-          createdAt: schema.workspace.createdAt,
-          login: schema.githubInstallation.accountLogin,
-          type: schema.githubInstallation.accountType,
-          selection: schema.githubInstallation.repositorySelection,
-        })
-        .from(schema.workspace)
-        .innerJoin(
-          schema.githubInstallation,
-          eq(schema.githubInstallation.id, schema.workspace.installationId),
-        )
-        .where(eq(schema.workspace.id, message.workspaceId))
-        .limit(1);
-      if (!install || !fresh(install.createdAt) || (await exclusions()).ours.has(install.id))
-        return null;
-      const kind = install.type === "Organization" ? "org" : "personal account";
-      const repos = install.selection === "all" ? "all repos" : "selected repos";
-      const admin = dashboard
-        ? `, ${slackLink(adminWorkspaceUrl(dashboard, install.id), "admin page")}`
-        : "";
-      return `:electric_plug: App installed on the ${kind} *${githubLink(install.login, install.login)}* (${repos}${admin})`;
-    }
+    // An install that couldn't be held for its group (install-ping-queue.ts).
+    case "install":
+      return groupText(
+        db,
+        [{ kind: "install", workspaceId: message.workspaceId, sender: null, enterprise: null }],
+        async () => (await exclusions()).ours,
+        dashboard,
+        now,
+      );
 
     // The workspace's first machine: its earliest arrival, while that's fresh.
     case "first_machine": {
@@ -726,12 +707,20 @@ export async function handleOperatorPingBatch(
     }
     const send = deliver(message.body);
     if (!send) {
+      if (message.body.kind === "install_group")
+        await dropInstallPing(db, message.body.key).catch(() => {});
       message.ack();
       continue;
     }
     const key = pingKey(message.body);
     let claimed = false;
     try {
+      if (message.body.kind === "install_group") {
+        const ours = async () => (await exclusions()).ours;
+        await postInstallGroup(db, message.body.key, send, ours, dashboard, now);
+        message.ack();
+        continue;
+      }
       if (key) {
         const [done] = await db
           .select({ key: sent.key })
@@ -891,19 +880,10 @@ export async function collectOperatorPings(
   return pings.sort((a, b) => a.at - b.at).map(({ key, text }) => ({ key, text }));
 }
 
-/** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
-export type Uninstall = {
-  workspaceId: string;
-  login: string;
-  accountType: "organization" | "personal";
-  /** Whole days it was installed. */
-  days: number;
-};
-
 /**
  * The installation an `installation.deleted` webhook is about to forget, or null when it stays
  * quiet: our own and test workspaces, and a workspace that's already gone (an operator delete).
- * The Slack ping (pingUninstall) and the PostHog event (product-events.ts) both use it.
+ * The Slack ping (install-pings.ts) and the PostHog event (product-events.ts) both use it.
  */
 export async function readUninstall(
   env: Env,
@@ -931,43 +911,9 @@ export async function readUninstall(
   return {
     workspaceId: install.id,
     login: install.login,
-    accountType: install.type === "Organization" ? "organization" : "personal",
+    accountType: accountTypeOf(install.type),
     days: Math.floor((now - install.createdAt.getTime()) / DAY_MS),
   };
-}
-
-/** The "App uninstalled" text for an installation about to be forgotten, or null (readUninstall). */
-export async function uninstallPingText(
-  env: Env,
-  db: Db,
-  installationId: number,
-  now = Date.now(),
-): Promise<string | null> {
-  const uninstall = await readUninstall(env, db, installationId, now);
-  return uninstall && uninstallText(uninstall);
-}
-
-function uninstallText({ login, accountType, days }: Uninstall) {
-  const kind = accountType === "organization" ? "org" : "personal account";
-  const when =
-    days === 0 ? "on the day it was installed" : `after ${days === 1 ? "1 day" : `${days} days`}`;
-  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(login, login)}* ${when}`;
-}
-
-/**
- * Queues "App uninstalled" before the installation is forgotten, rendered now since nothing of it
- * is left for the consumer to read afterwards. A failure is logged, never thrown, so the uninstall
- * still goes through.
- */
-export async function pingUninstall(env: Env, uninstall: Uninstall) {
-  if (!opsSlack(env, "milestone")) return false;
-  try {
-    await enqueueOperatorPing({ kind: "text", text: uninstallText(uninstall) });
-    return true;
-  } catch (error) {
-    log.error("operator.uninstall_ping_failed", "uninstall ping not sent", { error });
-    return false;
-  }
 }
 
 /**

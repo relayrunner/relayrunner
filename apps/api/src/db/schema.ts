@@ -19,6 +19,7 @@ import type {
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
+import type { InstallPing } from "../operator/install-ping-queue.ts";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
 import {
@@ -436,6 +437,16 @@ export const machine = sqliteTable(
 export const operatorPingSent = sqliteTable("operator_ping_sent", {
   key: text("key").primaryKey(),
   sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// App installs and uninstalls held a couple of minutes before their operator ping, so related ones
+// post together (src/operator/install-pings.ts). Rows go once posted. An uninstall's row carries what
+// the ping says, since its workspace is deleted, so there's no foreign key.
+export const operatorInstallPing = sqliteTable("operator_install_ping", {
+  // `install:<workspace id>` or `uninstall:<workspace id>`, its operator_ping_sent key once posted.
+  key: text("key").primaryKey(),
+  at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  data: text("data", { mode: "json" }).$type<InstallPing>().notNull(),
 });
 
 // When each person first ran the Mac app (a hello with macAppVersion from a machine they own), so
