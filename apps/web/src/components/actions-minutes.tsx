@@ -9,12 +9,12 @@ import {
   type ActionsUsage,
   getActionsUsage,
   refreshActionsUsage,
-  setEnterpriseTrial,
-  paceText,
   needsSpendApp,
   SPEND_APP_INSTALL_URL,
   unavailableText,
 } from "@/lib/actions-usage";
+import { setEnterpriseTrial } from "@/lib/enterprise-trial";
+import { paceText } from "@/lib/minutes-pace";
 import { QuotaMeter } from "@/components/quota-meter";
 import { timeAgo } from "@/lib/machines";
 import { shortDate } from "@/lib/time-zone";

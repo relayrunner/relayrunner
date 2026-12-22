@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type AccountUsage, type MinutesProjection, paceText } from "./actions-usage";
+import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
+import { paceText } from "./minutes-pace";
 import { setTimeZone } from "./time-zone";
 
 setTimeZone("UTC");
