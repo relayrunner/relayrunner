@@ -7,6 +7,7 @@ import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage } from "@/lib/roles";
 import { useFlag } from "@/lib/use-flag";
 import type { PlanUsage } from "@/lib/usage";
+import { exact } from "@/lib/utils";
 import { monthName, PlanMeters, planDetails } from "@/components/plan-usage";
 
 /** The workspace's plan, limits and usage this month, in Billing or Settings. */
@@ -20,9 +21,11 @@ export function PlanCards({ usage, checkout }: { usage: PlanUsage; checkout?: "d
 
   const note = waiting
     ? "Payment received. Your plan changes in a moment."
-    : usage.plan === "free" && !billing
-      ? FREE_NOTE
-      : "";
+    : !usage.upgrade
+      ? ""
+      : billing
+        ? upgradeNote(usage.upgrade)
+        : FREE_NOTE;
 
   return (
     <div className="grid gap-4">
@@ -98,6 +101,15 @@ function BillingButtons({ usage }: { usage: PlanUsage }) {
       {error && <p className="text-xs text-destructive">{error}</p>}
     </div>
   );
+}
+
+/** What Upgrade gets the workspace. The price is on Stripe's page, since Stripe owns prices. */
+function upgradeNote({ name, limits }: NonNullable<PlanUsage["upgrade"]>) {
+  const relays =
+    limits.relaysPerDay === null
+      ? "as many relays a day as you need"
+      : `up to ${exact(limits.relaysPerDay)} relays a day`;
+  return `Upgrade to ${name} to route ${relays}. You'll see the monthly price before you pay.`;
 }
 
 const FREE_NOTE = "Paid plans are coming soon for high volume usage, in addition to the free plan.";

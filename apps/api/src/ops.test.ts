@@ -277,7 +277,7 @@ describe("ops actions", () => {
 
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "pilot" });
     expect((await workspacePlan(db, id)).plan).toBe("paid");
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 25_000, jobsPerMonth: null });
 
     // An operator's own limits win over the plan's, and defaults goes back to the plan's.
     const router = {
@@ -288,7 +288,7 @@ describe("ops actions", () => {
     await confirmAct(op.token, "set_usage_limits", own, router);
     expect(await usageLimits(db, id)).toEqual({ minute: 10, day: 20, jobsPerMonth: 30 });
     await confirmAct(op.token, "set_usage_limits", { workspaceId: id, defaults: true }, router);
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 25_000, jobsPerMonth: null });
 
     // A trial ends on its own.
     const endsAt = new Date(Date.now() + 86_400_000).toISOString();

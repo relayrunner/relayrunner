@@ -225,11 +225,15 @@ export interface PlanUsage {
   ownLimits: boolean;
   /** Whether the workspace has a Stripe customer, so the billing portal can open. */
   billingAccount: boolean;
-  /** Null is no limit. */
-  limits: {
-    relaysPerMinute: number | null;
-    relaysPerDay: number | null;
-    jobsPerMonth: number | null;
-  };
+  limits: PlanUsageLimits;
+  /** The paid plan a workspace on free can move to; null when it's already on one. */
+  upgrade: { name: string; limits: PlanUsageLimits } | null;
   meter: UsageMeter;
+}
+
+/** Null is no limit. */
+export interface PlanUsageLimits {
+  relaysPerMinute: number | null;
+  relaysPerDay: number | null;
+  jobsPerMonth: number | null;
 }

@@ -57,6 +57,7 @@ export async function planUsage(
       relaysPerDay: limits.day,
       jobsPerMonth: limits.jobsPerMonth,
     },
+    upgrade: plan.plan === "free" ? PLANS.paid : null,
     meter,
   };
 }

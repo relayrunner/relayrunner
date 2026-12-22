@@ -27,7 +27,7 @@ export const PLANS: Record<PlanId, Plan> = {
   },
   paid: {
     name: "Paid",
-    limits: { relaysPerMinute: null, relaysPerDay: null, jobsPerMonth: null },
+    limits: { relaysPerMinute: 600, relaysPerDay: 25_000, jobsPerMonth: null },
   },
 };
 
