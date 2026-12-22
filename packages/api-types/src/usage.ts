@@ -214,6 +214,14 @@ export interface UsageMeter {
   storedJobs: number;
 }
 
+/** A plan the workspace is trying for free and hasn't subscribed to. */
+export interface PlanTrial {
+  /** The plan's name, such as "Paid". */
+  plan: string;
+  /** ISO. */
+  endsAt: string;
+}
+
 /** GET /api/usage/plan: the workspace's plan, the limits it counts against, and its meter. */
 export interface PlanUsage {
   plan: string;
@@ -221,13 +229,19 @@ export interface PlanUsage {
   name: string;
   /** When the plan ends (ISO), or null when it has no end or its subscription renews. */
   endsAt: string | null;
+  /** Whether that end is a free trial's, rather than a canceled subscription's. */
+  trial: boolean;
   /** Whether an operator set the workspace's own limits in place of its plan's. */
   ownLimits: boolean;
   /** Whether the workspace has a Stripe customer, so the billing portal can open. */
   billingAccount: boolean;
   limits: PlanUsageLimits;
-  /** The paid plan that would raise the workspace's limits, or null when none would. */
-  upgrade: { name: string; limits: PlanUsageLimits } | null;
+  /**
+   * The paid plan the workspace can subscribe to, or null when none would help. During a trial it's
+   * the plan to stay on, and `firstCharge` (ISO) is when the trial's free days run out; null is
+   * right away.
+   */
+  upgrade: { name: string; limits: PlanUsageLimits; firstCharge: string | null } | null;
   meter: UsageMeter;
 }
 

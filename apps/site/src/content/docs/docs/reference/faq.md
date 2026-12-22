@@ -5,7 +5,7 @@ description: Common questions about RelayRunner.
 
 ## Is RelayRunner free?
 
-Yes. It's open source, and the core routing will stay that way. We plan to add a paid tier later for advanced management, aimed at larger teams. Nothing you set up now will need to change.
+Yes, up to 10,000 relays a day. Past that, the Paid plan is $25 a month and includes 25,000 relays a day. Plans are based on relays, not minutes. RelayRunner is also open source, and the core routing will stay that way. See [Pricing](/docs/reference/pricing).
 
 ## Do I pay RelayRunner for runner minutes?
 

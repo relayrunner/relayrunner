@@ -90,6 +90,7 @@ See the [changelog](${abs(`/${CHANGELOG_ID}`)}) for every update and release.
 ## Links
 
 - [Docs](${abs("/docs")})
+- [Pricing](${abs("/docs/reference/pricing")}): free up to 10,000 relays a day. Plans go by relays, not minutes
 - [Docs for agents (llms.txt)](${abs("/llms.txt")})
 - [MCP server](${abs("/docs/reference/mcp")})
 - [API](${abs("/docs/reference/api")}) and its [OpenAPI spec](${abs("/openapi.json")})

@@ -55,6 +55,7 @@ describe("workspaces", () => {
       role: "owner",
       ownerPending: false,
       provider: null,
+      trial: null,
       installations: [expect.objectContaining({ id: workspace.installationId })],
     });
 

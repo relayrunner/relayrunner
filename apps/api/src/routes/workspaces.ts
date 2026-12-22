@@ -25,6 +25,7 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
+import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser, waitUntil } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
@@ -100,7 +101,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider] = await Promise.all([
+    const [installations, provider, trial] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
@@ -108,6 +109,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .orderBy(asc(schema.githubInstallation.accountLogin)),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
+      workspaceTrial(db, workspace.id),
     ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
@@ -121,6 +123,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       role,
       ownerPending,
       provider,
+      trial,
       installations: installations.map(present),
     });
   })
