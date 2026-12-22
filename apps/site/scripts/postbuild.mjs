@@ -6,7 +6,7 @@
 //   server's own card (apps/agents/src/server-card.ts); /.well-known/ai-catalog.json points there too.
 //   The OAuth discovery paths go to the dashboard's, the auth server the MCP server and API use
 //   (apps/api/src/auth/well-known.ts), for agents that look on the main domain first. /pricing goes
-//   to the FAQ's answer.
+//   to the Pricing docs page.
 //   /mac/download goes to the newest Mac app DMG, read from the Sparkle feed release.sh writes, so
 //   download links never name a version. /mac goes to the Mac app's docs page.
 // - _headers: long-lived caching for Astro's hashed files in /_astro/ (CSS, JS, fonts). Without
@@ -49,7 +49,7 @@ writeFileSync(
     "/.well-known/mcp/server-card.json https://agents.relayrunner.dev/mcp/server-card 302",
     `/.well-known/oauth-authorization-server ${AUTH_METADATA}/oauth-authorization-server/api/auth 302`,
     `/.well-known/openid-configuration ${AUTH_METADATA}/openid-configuration/api/auth 302`,
-    "/pricing /docs/reference/faq#is-relayrunner-free 302",
+    "/pricing /docs/reference/pricing 302",
     "",
   ].join("\n"),
 );
