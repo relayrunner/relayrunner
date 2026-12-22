@@ -1,14 +1,17 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   buildDigest,
   collectDigest,
+  decisionsQuery,
   digestContext,
   digestPeriods,
   type DigestCounts,
   formatDigest,
+  machineJobsQuery,
   previousPeriod,
   sendOperatorDigests,
   zoneMidnight,
@@ -201,6 +204,22 @@ describe("collectDigest", () => {
     expect(later.activeWorkspaces).toBe(1);
   });
 
+  test("reads only the period's machine jobs, and decisions from the index alone", async () => {
+    const db = createDb(env.DB);
+    const plan = async (query: ReturnType<typeof decisionsQuery>) =>
+      (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
+    expect(await plan(machineJobsQuery(day(1)))).toContainEqual(
+      expect.stringMatching(
+        /job_timing USING INDEX job_timing_machine_idx \(machine_id=\? AND completed_at>\? AND completed_at<\?\)/,
+      ),
+    );
+    expect(await plan(decisionsQuery(day(1)))).toContainEqual(
+      expect.stringMatching(
+        /route_decision USING COVERING INDEX route_decision_step_workspace_idx \(step=\? AND workspace_id=\? AND created_at>\? AND created_at<\?\)/,
+      ),
+    );
+  });
+
   test("test accounts are left out", async () => {
     const period = day(3);
     const at = new Date(period.since.getTime() + 1_000);
@@ -304,6 +323,13 @@ describe("formatDigest", () => {
       ["Machine CI minutes", "6.2K", "5K", "+25%"],
     ]);
     expect(blocks.map((block) => block.type)).toEqual(["section", "table", "section"]);
+    // Slack answers invalid_blocks to a null column setting.
+    expect((blocks[1] as { column_settings: unknown[] }).column_settings).toEqual([
+      {},
+      { align: "right" },
+      { align: "right" },
+      { align: "right" },
+    ]);
   });
 
   test("a quiet week is the table alone", () => {
@@ -354,6 +380,15 @@ describe("sendOperatorDigests", () => {
       ":sunrise: *Daily digest* · Sun, Nov 29",
       ":calendar: *Weekly digest* · Mon, Nov 23 to Sun, Nov 29",
     ]);
+  });
+
+  test("still posts the weekly digest when the daily one fails", async () => {
+    const fetcher = vi
+      .fn(async () => new Response("ok"))
+      .mockResolvedValueOnce(new Response("", { status: 500 }));
+    const withSlack = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.example.com/x" };
+    expect(await sendOperatorDigests(withSlack, new Date("2026-11-30T13:00:00Z"), fetcher)).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   test("falls back to the text when Slack refuses the blocks", async () => {

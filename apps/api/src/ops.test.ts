@@ -272,12 +272,17 @@ describe("ops actions", () => {
     const op = await operator("Plan Co", "plan-co");
     const db = createDb(env.DB);
     const id = op.workspace.id;
-    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, id)).toMatchObject({ plan: "free", endsAt: null });
     expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
 
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "pilot" });
     expect((await workspacePlan(db, id)).plan).toBe("paid");
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({
+      minute: 600,
+      day: 25_000,
+      jobsPerMonth: null,
+      daySoft: true,
+    });
 
     // An operator's own limits win over the plan's, and defaults goes back to the plan's.
     const router = {
@@ -288,7 +293,12 @@ describe("ops actions", () => {
     await confirmAct(op.token, "set_usage_limits", own, router);
     expect(await usageLimits(db, id)).toEqual({ minute: 10, day: 20, jobsPerMonth: 30 });
     await confirmAct(op.token, "set_usage_limits", { workspaceId: id, defaults: true }, router);
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({
+      minute: 600,
+      day: 25_000,
+      jobsPerMonth: null,
+      daySoft: true,
+    });
 
     // A trial ends on its own.
     const endsAt = new Date(Date.now() + 86_400_000).toISOString();
@@ -299,8 +309,13 @@ describe("ops actions", () => {
       (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt: past })).status,
     ).toBe(400);
 
+    // The reason that marks a subscription's rows isn't an operator's to use.
+    expect(
+      (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "stripe" })).status,
+    ).toBe(400);
+
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "free" });
-    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, id)).toMatchObject({ plan: "free", endsAt: null });
   });
 
   test("grants balance credit once per confirmed preview, shown as credit from RelayRunner", async () => {
@@ -352,7 +367,7 @@ describe("ops actions", () => {
   test("reads as free before the plan table's migration has run", async () => {
     const before = await testing.createTestEnv({ before: "20261210173000" });
     const db = createDb(before.DB);
-    expect(await workspacePlan(db, "any")).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, "any")).toMatchObject({ plan: "free", endsAt: null });
     expect(await usageLimits(db, "any")).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
   });
 

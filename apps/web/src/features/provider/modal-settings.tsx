@@ -390,7 +390,7 @@ function Sandboxes({
             onPick={setChoice}
             disabled={!manager}
             title="RelayRunner's runner image"
-            detail="GitHub's actions-runner image, with Docker and the cache tools. Nothing to maintain."
+            detail="GitHub's actions-runner image, with Docker, the cache tools and common CLIs such as kubectl and Helm. Nothing to maintain."
           />
           <ImageOption
             value="modal"

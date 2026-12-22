@@ -1,8 +1,8 @@
 // The Stripe customer a workspace pays through, one per workspace, kept in workspace_billing
 // (docs/stripe.md). Plan checkout and balance top-ups both use it.
-import { createCustomer, type Stripe } from "@relayrunner/billing";
+import { createCustomer, keepsPlan, type Stripe } from "@relayrunner/billing";
 import { eq } from "drizzle-orm";
-import { isMissingTable, schema, type Db } from "./db/index.ts";
+import { isMissingColumn, isMissingTable, schema, type Db } from "./db/index.ts";
 
 const table = schema.workspaceBilling;
 
@@ -18,6 +18,33 @@ export async function stripeCustomerId(db: Db, workspaceId: string): Promise<str
   } catch (error) {
     if (isMissingTable(error)) return null;
     throw error;
+  }
+}
+
+/**
+ * Whether the workspace has a Stripe customer, whether it has a subscription that pays for a plan
+ * (whatever plan an operator put it on since), and when that stops: null while it renews.
+ */
+export async function billingState(
+  db: Db,
+  workspaceId: string,
+): Promise<{ account: boolean; subscribed: boolean; cancelsAt: Date | null }> {
+  try {
+    const [row] = await db
+      .select({ status: table.subscriptionStatus, cancelsAt: table.cancelsAt })
+      .from(table)
+      .where(eq(table.workspaceId, workspaceId))
+      .limit(1);
+    return {
+      account: !!row,
+      subscribed: keepsPlan(row?.status ?? null),
+      cancelsAt: row?.cancelsAt ?? null,
+    };
+  } catch (error) {
+    // Until the cancels_at migration has run.
+    if (!isMissingColumn(error) && !isMissingTable(error)) throw error;
+    const account = (await stripeCustomerId(db, workspaceId)) !== null;
+    return { account, subscribed: false, cancelsAt: null };
   }
 }
 

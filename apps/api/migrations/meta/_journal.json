@@ -1100,6 +1100,13 @@
       "when": 1798675200000,
       "tag": "20261231000000_balance_adjustment",
       "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "6",
+      "when": 1798761600000,
+      "tag": "20270101000000_subscription_cancels_at",
+      "breakpoints": true
     }
   ]
 }

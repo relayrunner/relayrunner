@@ -85,6 +85,7 @@ import {
   countRouted,
   limitedOrder,
   overLimit,
+  overSoftLimit,
   type UsageCount,
   type UsageLimits,
   usageLimits,
@@ -692,7 +693,8 @@ export class Router extends DurableObject<Env> {
   /**
    * Counts the relay against the workspace's limits and says which one it's past, or null. The
    * day's first relay past a limit opens the workspace's usage health issue and pings operators;
-   * the first relay of a later day within its limits clears it.
+   * the first relay of a later day within its limits clears it. Past a soft daily limit, the relay
+   * still routes and only operators are pinged.
    */
   private async countRelay(db: Db, workspaceId: string, by: number) {
     try {
@@ -706,8 +708,19 @@ export class Router extends DurableObject<Env> {
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;
       else if (!over && told && told !== count.day) delete count.limitedDay;
+      const soft = overSoftLimit(count, limits);
+      const tellSoft = soft && count.softLimitedDay !== count.day;
+      if (tellSoft) count.softLimitedDay = count.day;
       this.count = count;
       await this.ctx.storage.put(USAGE_KEY, count);
+      if (tellSoft)
+        await enqueueOperatorPing({
+          kind: "usage_limited",
+          workspaceId,
+          day: count.day,
+          ...soft,
+          soft: true,
+        });
       if (count.limitedDay !== told) {
         if (over) this.log.warn("router.usage_limited", "workspace passed its relay limit", over);
         await Promise.all([

@@ -60,6 +60,7 @@ import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
 import { StatusBanner, StatusLink } from "@/components/service-status";
+import { TrialBanner } from "@/components/trial-banner";
 import { parseWorkflowParam } from "@/lib/workflow-ref";
 import {
   RUNNER_DEFAULT_RANGE,
@@ -71,13 +72,14 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkspaceMark, WorkspaceMenu } from "@/components/workspace-menu";
 import { setWorkspace } from "@/lib/analytics";
+import { api } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
 import { loadFlags } from "@/lib/flags";
 import { isGitHubOutcome } from "@/lib/github";
 import { FIXED_STATUS } from "@relayrunner/providers/catalog";
 import { catalogProviders, loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
 import { canManage, isOperator } from "@/lib/roles";
-import type { FlagKey } from "@relayrunner/api-types";
+import type { FlagKey, PlanUsage } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
@@ -112,6 +114,7 @@ const devWorkspace: CurrentWorkspace = {
   role: "owner",
   installations: [],
   provider: null,
+  trial: null,
 };
 
 // Pathless layout for pages that act on a workspace. Sends users without one to /welcome (installing
@@ -156,7 +159,11 @@ export const Route = createFileRoute("/_authed/_workspace")({
         loadFlags(devWorkspace.workspace.id),
         loadProviderCatalog(),
       ]);
-      return { current: devWorkspace, flags };
+      // `?sample=paid-trial` is on a trial, as its Plan page says (lib/sample/usage.ts).
+      const usage = authDisabled ? await api<PlanUsage>("/usage/plan") : null;
+      const trial = usage?.trial ? { plan: usage.name, endsAt: usage.endsAt! } : null;
+      const current = { ...devWorkspace, trial };
+      return { current, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
     const named = textParam((location.search as { workspace?: unknown }).workspace);
@@ -376,6 +383,7 @@ function WorkspaceLayout() {
           on long ones. */}
       <main className="flex min-w-0 flex-col">
         <StatusBanner />
+        {current.trial && <TrialBanner trial={current.trial} />}
         <div className="flex-1 p-4 sm:p-8">
           <OwnerPending current={current} />
           {/* From the click on another workspace until its page has loaded, so the old

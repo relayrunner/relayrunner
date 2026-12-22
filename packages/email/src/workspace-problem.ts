@@ -24,7 +24,13 @@ export type WorkspaceProblem =
       /** Their most common reason, such as "Blacksmith's free minutes are used up". */
       reason?: string;
     }
-  | { kind: "usage-limited"; window: "minute" | "day"; limit: number };
+  | {
+      kind: "usage-limited";
+      window: "minute" | "day";
+      limit: number;
+      /** The paid plan the workspace can buy to raise this limit, when there is one. */
+      upgrade?: { name: string; relaysPerDay: number };
+    };
 
 /**
  * A machine the Router stopped sending jobs to because they kept failing before they got going.
@@ -260,11 +266,15 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       const limit = ctx.limit.toLocaleString("en-US");
       const per = ctx.window === "day" ? "a day" : "a minute";
       const until = ctx.window === "day" ? "midnight UTC" : "the next minute";
+      const { upgrade } = ctx;
+      const more = upgrade
+        ? `The ${upgrade.name} plan includes ${upgrade.relaysPerDay.toLocaleString("en-US")} relays a day, and you can upgrade from the Plan page.`
+        : "If your workflows need a higher limit, tell us with Feedback in the dashboard.";
       return {
         title: `Your workspace passed its limit of ${limit} relays ${per}`,
-        body: `Until ${until}, only a GitHub-hosted step in your runner order takes your relay jobs. Without one, they can't be routed until then. Run details show which jobs it affected. If your workflows need a higher limit, tell us with Feedback in the dashboard.`,
-        url: page(ctx, "/router"),
-        label: "Open the Router",
+        body: `Until ${until}, only a GitHub-hosted step in your runner order takes your relay jobs. Without one, they can't be routed until then. Run details show which jobs it affected. ${more}`,
+        url: page(ctx, upgrade ? "/settings/plan" : "/router"),
+        label: upgrade ? "See your plan" : "Open the Router",
       };
     }
     case "log-bucket-paused":

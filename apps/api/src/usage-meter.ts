@@ -10,14 +10,15 @@
 // (recordUsageMonth): the month so far, and the month before's final totals while the Router still
 // holds them, so they last.
 import { sql } from "drizzle-orm";
-import { PLANS } from "@relayrunner/billing";
+import { firstChargeAt, PLANS } from "@relayrunner/billing";
 import type { PlanUsage, UsageMeter } from "@relayrunner/api-types";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
-import { stripeCustomerId } from "./stripe-customer.ts";
+import { billingState } from "./stripe-customer.ts";
 import type { Env } from "./env.ts";
 import { workspaceIdForInstallation } from "./github/installations.ts";
 import { finishedJobs } from "./ingest/job-counts.ts";
-import { limitsSource, type UsageCount } from "./routing/usage-limits.ts";
+import { limitsSource, type UsageCount, upgradeFor } from "./routing/usage-limits.ts";
+import { trialEndsAt } from "./workspace-plan.ts";
 import { utcDayKey, utcMonthBounds, utcMonthKey } from "./time.ts";
 
 /** The relays and routed jobs the Router counted in `month`: this month's, or the month before's. */
@@ -41,21 +42,34 @@ export async function planUsage(
   db: Db,
   workspace: { id: string; installationId: number },
 ): Promise<PlanUsage> {
-  const [{ limits, own, plan }, meter, customerId] = await Promise.all([
+  const [source, meter, billing] = await Promise.all([
     limitsSource(db, workspace.id),
     usageMeter(env, db, workspace),
-    stripeCustomerId(db, workspace.id),
+    billingState(db, workspace.id),
   ]);
+  const { limits, own, plan } = source;
+  // A subscription's own end is only a deadline for a late renewal: it ends once it's canceled.
+  const endsAt = plan.subscribed ? billing.cancelsAt : plan.endsAt;
+  // During a trial, the plan to stay on. A subscription keeps paying whatever an operator set since.
+  const trialEnds = trialEndsAt(plan);
+  const staysOn = trialEnds && !own ? PLANS[plan.plan] : null;
+  const upgrade = billing.subscribed ? null : (upgradeFor(source) ?? staysOn);
   return {
     plan: plan.plan,
     name: PLANS[plan.plan].name,
-    endsAt: plan.endsAt?.toISOString() ?? null,
+    endsAt: endsAt?.toISOString() ?? null,
+    trial: trialEnds !== null && !billing.subscribed,
     ownLimits: own,
-    billingAccount: customerId !== null,
+    billingAccount: billing.account,
     limits: {
       relaysPerMinute: limits.minute,
       relaysPerDay: limits.day,
+      relaysPerDaySoft: limits.daySoft ?? false,
       jobsPerMonth: limits.jobsPerMonth,
+    },
+    upgrade: upgrade && {
+      ...upgrade,
+      firstCharge: firstChargeAt(trialEnds)?.toISOString() ?? null,
     },
     meter,
   };

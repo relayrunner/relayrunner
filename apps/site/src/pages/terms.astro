@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Terms of Service</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.terms (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated November 9, 2026</p>
+      <p class="updated">Last updated December 22, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project run by its maintainers, not a company. These terms
@@ -77,9 +77,43 @@ const site = Astro.site!.origin;
       <p>
         The service is new and still changing. Features may change or go away, it may be unavailable
         at times, and we may shut it down. Keep a GitHub-hosted fallback in your relay jobs so CI
-        keeps running when RelayRunner can't route a job. The service is free during early access.
-        If we ever charge for it, we'll tell you before you're billed anything.
+        keeps running when RelayRunner can't route a job.
       </p>
+
+      <h2>Paid plans and payments</h2>
+      <p>
+        The service is free unless you choose a paid plan. You see a plan's price before you pay for
+        it, and nobody is moved to a paid plan without choosing one.
+      </p>
+      <ul>
+        <li>
+          A paid plan is a monthly subscription. It renews each month at the price you signed up
+          for, plus any tax that applies, until you cancel.
+        </li>
+        <li>
+          Each plan has usage limits, which your workspace's Plan page shows. Past the free plan's
+          daily limit, or any plan's limit per minute, your jobs may not be routed until it resets.
+          Past a paid plan's daily limit your jobs keep routing, and we may contact you if your usage
+          stays well above it. We don't charge extra for going past a limit.
+        </li>
+        <li>
+          You can cancel at any time with <strong>Manage billing</strong> on the Plan page. Your plan
+          stays active until the end of the month you've paid for, then your workspace goes back to
+          the free plan.
+        </li>
+        <li>
+          We don't refund part of a month unless the law requires it. If you think you were charged
+          by mistake, email <a href="mailto:privacy@relayrunner.app">privacy@relayrunner.app</a>.
+        </li>
+        <li>
+          Stripe processes payments and holds your card details, so we never see your full card
+          number. If a payment fails and isn't fixed, your workspace goes back to the free plan.
+        </li>
+        <li>
+          If we raise a plan's price or lower its limits, we'll email the workspace's owners and
+          admins at least 30 days before it applies to your subscription.
+        </li>
+      </ul>
 
       <h2>Your account</h2>
       <p>
