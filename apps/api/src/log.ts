@@ -58,6 +58,7 @@ const API_EVENTS = [
   "machine.health_not_recorded",
   // Everything else, by area.
   "account.deleted",
+  "usage.upgrade_unchecked",
   "account.github_grant_revoke_failed",
   "admin.dead_letter_discarded",
   "ops.action_applied",

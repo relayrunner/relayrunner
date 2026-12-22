@@ -46,13 +46,15 @@ export type OperatorPingMessage =
   // An operator's webhook subscription to the ops MCP server's events has something to deliver
   // (event-webhooks.ts): new feedback, or a replay after it subscribed.
   | { kind: "event_delivery"; subscriptionId: string }
-  // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day.
+  // A workspace passed its relay limit (src/routing/usage-limits.ts): pinged once per UTC day, and
+  // once more for a soft limit, past which its jobs keep routing.
   | {
       kind: "usage_limited";
       workspaceId: string;
       day: string;
       window: "minute" | "day";
       limit: number;
+      soft?: true;
     }
   // A workspace routed a large share of every routed job in the last 24 hours
   // (src/operator/outsized-workspaces.ts): pinged once per UTC day. `jobs` counts every finished job

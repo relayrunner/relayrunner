@@ -219,17 +219,23 @@ export interface PlanUsage {
   plan: string;
   /** The plan's name, such as "Free". */
   name: string;
-  /** When the plan ends (ISO), or null. */
+  /** When the plan ends (ISO), or null when it has no end or its subscription renews. */
   endsAt: string | null;
   /** Whether an operator set the workspace's own limits in place of its plan's. */
   ownLimits: boolean;
   /** Whether the workspace has a Stripe customer, so the billing portal can open. */
   billingAccount: boolean;
-  /** Null is no limit. */
-  limits: {
-    relaysPerMinute: number | null;
-    relaysPerDay: number | null;
-    jobsPerMonth: number | null;
-  };
+  limits: PlanUsageLimits;
+  /** The paid plan that would raise the workspace's limits, or null when none would. */
+  upgrade: { name: string; limits: PlanUsageLimits } | null;
   meter: UsageMeter;
+}
+
+/** Null is no limit. */
+export interface PlanUsageLimits {
+  relaysPerMinute: number | null;
+  relaysPerDay: number | null;
+  /** Whether jobs keep routing past the daily limit. */
+  relaysPerDaySoft: boolean;
+  jobsPerMonth: number | null;
 }

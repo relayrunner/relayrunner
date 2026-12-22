@@ -6,6 +6,11 @@
  * keeps happening.
  */
 import { UsageOver } from "@relayrunner/activity";
+import type { Db } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
+import { limitsSource, upgradeFor } from "../routing/usage-limits.ts";
+import { log } from "../log.ts";
 import type { HealthAlert, Outcome, WorkspaceAlert } from "../operator/health-issues.ts";
 
 const PREFIX = "usage-limit:";
@@ -33,6 +38,34 @@ export function usageLimitAlerts(alerts: HealthAlert[]): WorkspaceAlert[] {
       },
     ];
   });
+}
+
+/**
+ * The alerts, with the paid plan offered to each workspace past its daily limit that it would help
+ * and that can buy it (the `billing` flag). A workspace that can't be checked is told without it, so
+ * its email and the rest of the sweep's still go out.
+ */
+export function offerUpgrades(
+  env: Env,
+  db: Db,
+  alerts: WorkspaceAlert[],
+): Promise<WorkspaceAlert[]> {
+  return Promise.all(
+    alerts.map(async (alert) => {
+      const { problem, workspaceId } = alert;
+      if (problem.kind !== "usage-limited" || problem.window !== "day") return alert;
+      try {
+        if (!(await isWorkspaceFlagOn(env, "billing", workspaceId))) return alert;
+        const plan = upgradeFor(await limitsSource(db, workspaceId));
+        const relaysPerDay = plan?.limits.relaysPerDay;
+        if (!plan || !relaysPerDay) return alert;
+        return { ...alert, problem: { ...problem, upgrade: { name: plan.name, relaysPerDay } } };
+      } catch (error) {
+        log.warn("usage.upgrade_unchecked", "paid plan not offered", { workspaceId, error });
+        return alert;
+      }
+    }),
+  );
 }
 
 function parseOver(error: string) {

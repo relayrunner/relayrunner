@@ -33,11 +33,14 @@ export function PlanMeters({ usage: { limits, meter } }: { usage: PlanUsage }) {
   );
 }
 
-/** "Ends 1/5/27. Custom limits apply to this workspace.", or "" when neither applies. */
+/** "Ends 1/5/27. Custom limits apply to this workspace.", or "" when nothing applies. */
 export function planDetails(usage: PlanUsage) {
   const parts: string[] = [];
   if (usage.endsAt) parts.push(`Ends ${formatDate(usage.endsAt)}.`);
   if (usage.ownLimits) parts.push("Custom limits apply to this workspace.");
+  const { relaysPerDay, relaysPerDaySoft } = usage.limits;
+  if (relaysPerDaySoft && relaysPerDay !== null)
+    parts.push(`Includes ${exact(relaysPerDay)} relays a day. Your jobs keep routing past that.`);
   return parts.join(" ");
 }
 
