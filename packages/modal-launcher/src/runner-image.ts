@@ -31,7 +31,7 @@ const TOOLS: { name: string; url: string; sha256: string; path?: string }[] = [
   {
     name: "helm",
     url: "https://get.helm.sh/helm-v3.22.1-linux-amd64.tar.gz",
-    sha256: "HELM_SHA",
+    sha256: "896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea",
     path: "linux-amd64/helm",
   },
   {
