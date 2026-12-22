@@ -160,6 +160,9 @@ export interface AccountUsage {
   // The enterprise whose shared minutes these are (its slug), when the org is in one we read.
   // Every number above is then the enterprise's.
   enterprise: string | null;
+  // With `enterprise`: when its GitHub Enterprise trial stops counting, while an owner or admin has
+  // said it's on one. quotaMinutes is then the trial's. Null otherwise.
+  enterpriseTrialEndsAt?: string | null;
   // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
   // dashboard's reads (withProjection).
   orgUsedMinutes?: number;

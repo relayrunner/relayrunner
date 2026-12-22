@@ -44,6 +44,8 @@ An org in a GitHub enterprise shares the enterprise's Actions minutes, and GitHu
 
 That install only reads the enterprise's billing. It sees no repos, and your org installs keep doing the routing. Each org in the enterprise is then judged against the shared minutes.
 
+A [GitHub Enterprise trial](https://docs.github.com/en/enterprise-cloud@latest/admin/overview/setting-up-a-trial-of-github-enterprise-cloud) includes 3,000 minutes, not the paid plan's 50,000, and GitHub doesn't tell RelayRunner which one you have. During a trial, an owner or admin turns on **is on a GitHub Enterprise trial** in Settings > GitHub, in each org's workspace. It turns off by itself after 30 days. Turn it off sooner if you buy the plan.
+
 ## What it never gets
 
 The App can't read your code, beyond `relayrunner.yml`, and doesn't receive repository secrets. It reads a job's log through Actions read only to show why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. Jobs that run on your machines use GitHub's own runner, which talks to GitHub directly.

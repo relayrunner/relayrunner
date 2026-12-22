@@ -511,6 +511,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.skip_unhealthy"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
   }),
+  // Whether the org's GitHub enterprise is on a trial, which includes fewer Actions minutes.
+  z.object({
+    type: z.literal("settings.enterprise_trial"),
+    data: z.object({ ...changeData, enabled: z.boolean() }),
+  }),
   // Someone let their own agent change settings in this workspace, or stopped it (Settings →
   // Agents). `client` is the agent's app as it registered itself, such as "Claude Code".
   z.object({

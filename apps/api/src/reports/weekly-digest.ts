@@ -293,8 +293,11 @@ async function includedMinutes(
     name: counted.length > 1 ? `GitHub · ${account.accountLogin}` : "GitHub",
     used: account.usedMinutes,
     included: account.quotaMinutes!,
-    // GitHub bills an account past its quota; overageAmount says so even when usage lags.
-    billed: account.usedMinutes >= account.quotaMinutes! || account.overageAmount > 0,
+    // GitHub bills an account past its quota; overageAmount says so even when usage lags. Past a
+    // trial's, it bills only an enterprise that set up billing.
+    billed:
+      account.overageAmount > 0 ||
+      (!account.enterpriseTrialEndsAt && account.usedMinutes >= account.quotaMinutes!),
   }));
   const [installation] = await db
     .select({ id: schema.workspace.installationId })
@@ -369,7 +372,15 @@ export function digestChanges({
   priorWorkflows,
   unroutable,
 }: {
-  actions: Pick<ActionsAccount, "accountLogin" | "usedMinutes" | "quotaMinutes" | "projection">[];
+  actions: Pick<
+    ActionsAccount,
+    | "accountLogin"
+    | "usedMinutes"
+    | "quotaMinutes"
+    | "projection"
+    | "enterprise"
+    | "enterpriseTrialEndsAt"
+  >[];
   workflows: WorkflowRow[];
   priorWorkflows: WorkflowRow[];
   unroutable: number;
@@ -388,7 +399,9 @@ export function digestChanges({
     } else if (projection?.outlook === "over") {
       changes.push({
         lead: "You're past your GitHub included minutes.",
-        detail: `GitHub bills ${account.accountLogin}'s jobs on its runners until they reset ${dateLabel(projection.resetsAt)}.`,
+        detail: account.enterpriseTrialEndsAt
+          ? `${account.enterprise} is on a GitHub Enterprise trial, so GitHub may refuse ${account.accountLogin}'s jobs on its runners until they reset or it buys the plan.`
+          : `GitHub bills ${account.accountLogin}'s jobs on its runners until they reset ${dateLabel(projection.resetsAt)}.`,
         url: "/providers/github",
       });
     }

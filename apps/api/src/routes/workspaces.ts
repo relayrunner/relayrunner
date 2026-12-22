@@ -25,6 +25,8 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
+import { accountUsage } from "../providers/minutes/actions-billing.ts";
+import { setEnterpriseTrial } from "../providers/minutes/enterprise-trial.ts";
 import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
@@ -578,6 +580,33 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.skip_unhealthy", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Says the org's GitHub enterprise is on a trial, or no longer is
+  // (src/providers/minutes/enterprise-trial.ts). Owners and admins, like the order.
+  .put("/:id/enterprise-trial", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+    if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const usage = await accountUsage(c.var.db, installationId);
+    if (!usage?.enterprise)
+      throw new AppError("INVALID_REQUEST", {
+        message: "RelayRunner doesn't read a GitHub enterprise's minutes for this org.",
+      });
+    let endsAt = usage.enterpriseTrialEndsAt ?? null;
+    const previous = endsAt !== null;
+    // Turning it on again would push its end back, so a repeat changes nothing.
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: async () => {
+        const end = await setEnterpriseTrial(c.var.db, installationId, enabled);
+        endsAt = end?.toISOString() ?? null;
+      },
+      event: { type: "settings.enterprise_trial", data: { enabled } },
+    });
+    return c.json({ endsAt, previous });
   })
   // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars

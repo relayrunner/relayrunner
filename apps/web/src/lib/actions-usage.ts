@@ -20,6 +20,17 @@ export function refreshActionsUsage() {
   return api<ActionsUsage>("/usage/actions/refresh", { method: "POST", body: "{}" });
 }
 
+/**
+ * Says the org's GitHub enterprise is on a trial, or no longer is: a trial includes fewer minutes,
+ * and GitHub's API doesn't say. Owners and admins only.
+ */
+export async function setEnterpriseTrial(workspaceId: string, enabled: boolean) {
+  await api(`/workspaces/${encodeURIComponent(workspaceId)}/enterprise-trial`, {
+    method: "PUT",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 /** Whether a "while under N%" GitHub step can judge this account. */
 export const hasQuota = (account: AccountUsage) =>
   account.status === "ok" && account.quotaMinutes !== null;
@@ -67,8 +78,13 @@ export function paceText(usage: AccountUsage) {
   const reset = utcShortDate(projection.resetsAt);
   switch (projection.outlook) {
     case "runs_out":
+      // A trial has no billing to fall back on unless the enterprise sets it up.
+      if (usage.enterpriseTrialEndsAt)
+        return `At this pace, the trial's included minutes run out around ${shortDate(Date.parse(runsOutAt!))}, before the ${reset} reset.`;
       return `At this pace, included minutes run out around ${shortDate(Date.parse(runsOutAt!))}. GitHub bills jobs after that, until the ${reset} reset.`;
     case "over":
+      if (usage.enterpriseTrialEndsAt)
+        return "The trial's included minutes are used up, so GitHub may refuse jobs until they reset or you buy the plan.";
       return `At this pace, about ${exact(Math.round(projected - quota))} more billed min by the ${reset} reset.`;
     case "surplus":
       return `At this pace, about ${count(quota - projected)} of ${count(quota)} min go unused by the ${reset} reset.`;
