@@ -104,6 +104,13 @@ While the Router moves a stuck job, GitHub sometimes gives it another job that's
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
 
+A job stays in line past 10 minutes when the provider is only full and ending the job would do harm:
+
+- **The Router can't re-run the job's relay**, such as in a run where several relays routed jobs. Ending the job would only fail it, so it stays while the provider runs or starts your other jobs.
+- **Another run's job is waiting for the same runner label.** GitHub could hand the Router that job instead, so the job stays while the provider keeps starting jobs.
+
+The Router looks again every 10 minutes, and moves or ends the job once that's no longer true. New jobs in the repo skip the provider in the meantime. To send jobs on before a provider fills up, [limit its running jobs](/docs/concepts/runner-order#limit-running-jobs).
+
 The Router also skips Blacksmith and Groundbox for an organization that hasn't installed their GitHub App.
 
 To fix it, give the provider's GitHub App access to the repo in your GitHub settings.
