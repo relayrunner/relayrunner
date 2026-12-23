@@ -1743,22 +1743,10 @@ describe("Router: hosted providers that can't see the repo", () => {
     router = new Router(memoryState().ctx as never, env as unknown as Env);
   });
 
-  test("counts a job's long wait once, on a provider that's only full", async () => {
-    const running = (id: number, label: string) =>
-      env.DB.prepare(
-        "insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, runner_name, started_at, created_at, updated_at) values (?1, 7, 1, 'acme/one', ?1, 1, 'test', ?2, 'runner-1', ?3, ?3, ?3)",
-      )
-        .bind(id, JSON.stringify([label]), Date.now() - 60_000)
-        .run();
-    await running(1, "groundbox-2vcpu");
-    const waits = (key: "groundbox" | "checklane", label: string, again = false) =>
-      router.staysInLine(key, { installationId: 7, runId: 9, label }, false, again);
-    await waits("groundbox", "groundbox-2vcpu");
-    await waits("groundbox", "groundbox-2vcpu");
-    await waits("groundbox", "groundbox-2vcpu", true);
-    // Nothing runs there, so it's stuck rather than full.
-    await waits("checklane", "checklane-2vcpu");
+  test("counts jobs' long waits by provider", async () => {
+    await router.jobWaited("groundbox");
     await router.jobWaited("github");
+    await router.jobWaited("groundbox");
     expect(await router.longWaits()).toEqual([
       { key: "github", jobs: 1 },
       { key: "groundbox", jobs: 2 },

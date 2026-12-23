@@ -29,6 +29,11 @@ describe("limitSuggestion", () => {
     expect(limitSuggestion(steps, 0, waits)).toEqual(expected);
   });
 
+  test("not on to a provider that can't run jobs", () => {
+    const usable = (key: string) => key !== "github";
+    expect(limitSuggestion([depot, github], 0, waits, usable)).toEqual({ jobs: 12, next: false });
+  });
+
   test("only on the first of a provider's steps", () => {
     expect(limitSuggestion([depot, github, depot], 2, waits)).toBeNull();
     const off: RunnerStep = { ...depot, skipped: true };

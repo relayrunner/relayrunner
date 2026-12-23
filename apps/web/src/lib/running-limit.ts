@@ -33,12 +33,14 @@ export function planLimit(key: RunnerStep["key"], account: AccountUsage | null):
 /**
  * How many jobs waited long on the step's provider lately, when a running limit would send new ones
  * on, or null. A step that already passes jobs on while it's busy isn't suggested one, and of a
- * provider's steps only the first that's on is. `next`: whether a later step can take the jobs.
+ * provider's steps only the first that's on is. `next`: whether a later step can take the jobs,
+ * which `usable` says of its provider.
  */
 export function limitSuggestion(
   steps: RunnerStep[],
   index: number,
   waits: LongWait[],
+  usable: (key: RunnerStep["key"]) => boolean = () => true,
 ): { jobs: number; next: boolean } | null {
   const step = steps[index]!;
   const same = (other: RunnerStep) => other.key === step.key && !other.skipped;
@@ -48,6 +50,8 @@ export function limitSuggestion(
   if (jobs < KEEPS_WAITING_JOBS) return null;
   return {
     jobs,
-    next: steps.slice(index + 1).some((other) => !other.skipped && other.key !== step.key),
+    next: steps
+      .slice(index + 1)
+      .some((other) => !other.skipped && other.key !== step.key && usable(other.key)),
   };
 }

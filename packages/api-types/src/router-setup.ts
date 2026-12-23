@@ -60,7 +60,7 @@ export interface RunnerGroupCheck {
   blocked: { repositoryId: number; block: RunnerGroupBlock }[];
 }
 
-/** How many jobs waited over 10 minutes on a provider that was only full, in the last 7 days. */
+/** How many jobs waited over 10 minutes on a provider in the last 7 days. */
 export interface LongWait {
   key: HostedProviderId | "github";
   jobs: number;

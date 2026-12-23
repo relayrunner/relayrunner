@@ -314,7 +314,12 @@ export function RunnerOrderEditor({
                       step={step}
                       unreachable={unreachableText(steps, index)}
                       uncapped={uncappedGitHubText(steps, index, accounts)}
-                      waiting={limitSuggestion(steps, index, waits)}
+                      waiting={limitSuggestion(
+                        steps,
+                        index,
+                        waits,
+                        (key) => !appMissing(key, installedApps),
+                      )}
                       handoff={index > 0 ? handoffText(steps[index - 1]!) : null}
                       index={index}
                       count={steps.length}

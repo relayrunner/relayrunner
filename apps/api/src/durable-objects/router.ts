@@ -153,8 +153,8 @@ import { methodDisabledOrder } from "../routing/provider-methods.ts";
 import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
-import { addWait, countsWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
-import { isWorking, leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
+import { addWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
+import { leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -1539,25 +1539,21 @@ export class Router extends DurableObject<Env> {
 
   /**
    * Whether a job that waited out the slow-start wait on the provider is only in line there, so its
-   * takeover leaves it (leaveInLine). `rerun`: its relay would be re-run. `again`: the takeover
-   * asked before, so its wait is already counted.
+   * takeover leaves it (leaveInLine). `rerun`: its relay would be re-run.
    */
   async staysInLine(
     key: HostedProviderId,
     job: { installationId: number; runId: number; label: string },
     rerun: boolean,
-    again: boolean,
   ): Promise<boolean> {
     // A burst that queued together is checked together, so the read is shared.
     const jobs = await this.lineJobs.get(job.installationId, LINE_TTL_MS, () =>
       lineJobs(createDb(this.env.DB), job.installationId, Date.now()),
     );
-    if (!again && countsWait(job.label) && isWorking(jobs, key, job.label))
-      await this.jobWaited(key);
     return leaveInLine(jobs, key, job, rerun);
   }
 
-  /** Counts a job that waited long on a provider that was only full (src/routing/long-waits.ts). */
+  /** Counts a job that waited long on a provider (src/routing/long-waits.ts). */
   async jobWaited(key: HostedProviderId | "github"): Promise<void> {
     const days = (await this.ctx.storage.get<WaitDays>(LONG_WAIT_KEY + key)) ?? {};
     await this.ctx.storage.put(LONG_WAIT_KEY + key, addWait(days, Date.now()));

@@ -73,10 +73,6 @@ export async function lineJobs(db: Db, installationId: number, now: number): Pro
   });
 }
 
-/** Whether the provider is starting or running the account's other jobs, so it's full, not stuck. */
-export const isWorking = (jobs: LineJob[], key: HostedProviderId, label: string) =>
-  jobs.some((job) => job.state !== "waiting" && sharesLimits(key, label, job.label));
-
 /**
  * Whether the job stays in line instead of being ended. One whose relay will be re-run (`rerun`)
  * stays only while the provider starts jobs and another run's job waits on the same label, which
@@ -89,9 +85,9 @@ export function leaveInLine(
   job: { runId: number; label: string },
   rerun: boolean,
 ): boolean {
-  if (!rerun) return isWorking(jobs, key, job.label);
   const there = jobs.filter(({ label }) => sharesLimits(key, job.label, label));
   const starting = there.some(({ state }) => state === "started");
+  if (!rerun) return starting || there.some(({ state }) => state === "running");
   const label = job.label.toLowerCase();
   return (
     starting &&
