@@ -480,12 +480,12 @@ async function readRuns(db: Db, keys: number[][]) {
       accountType: installation.accountType,
     })
     .from(sql`json_each(${JSON.stringify(keys)}) as run`)
-    .innerJoin(
-      decision,
-      sql`${decision.repositoryId} = run.value ->> 0 and ${decision.runId} = run.value ->> 1`,
-    )
+    // A cross join makes SQLite start from the runs. With an inner join, production's planner read all of
+    // route_decision instead of using its index.
+    .crossJoin(decision)
     .leftJoin(repo, eq(repo.id, decision.repositoryId))
     .leftJoin(installation, eq(installation.id, repo.installationId))
+    .where(sql`${decision.repositoryId} = run.value ->> 0 and ${decision.runId} = run.value ->> 1`)
     .orderBy(desc(decision.runAttempt), decision.id);
   const names = await relayNames(
     db,
