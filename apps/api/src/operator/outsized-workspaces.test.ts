@@ -1,10 +1,12 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { usageLimitAlerts, usageLimitOutcome } from "../alerts/usage-issues.ts";
+import { offerUpgrades, usageLimitAlerts, usageLimitOutcome } from "../alerts/usage-issues.ts";
 import type { HealthAlert } from "./health-issues.ts";
 import { outsizedWorkspaces } from "./outsized-workspaces.ts";
 import { pingKey } from "./operator-pings.ts";
+import { setUsageLimits } from "../routing/usage-limits.ts";
+import { setWorkspacePlan } from "../workspace-plan.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -69,8 +71,52 @@ describe("usage-limit alerts", () => {
     expect(usageLimitOutcome("w1", null)).toEqual({ key: "usage-limit:w1", kind: "usage-limit" });
   });
 
+  test("offer the paid plan only where it can be bought and would raise the limit", async () => {
+    const db = createDb(env.DB);
+    const { cookie, user } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "limit-offer", "limit-offer");
+    const flagged = { ...env, FLAGS_ALL_ON: "on" } as Env;
+    const alert = (window: "day" | "minute", limit: number) => ({
+      workspaceId: workspace.id,
+      reminder: false,
+      problem: { kind: "usage-limited" as const, window, limit },
+    });
+    const day = alert("day", 10_000);
+    const offered = async (on: Env, input = day) => {
+      const [out] = await offerUpgrades(on, db, [input]);
+      return out!.problem.kind === "usage-limited" && out!.problem.upgrade;
+    };
+
+    expect(await offered(flagged)).toEqual({ name: "Paid", relaysPerDay: 25_000 });
+    expect(await offered(env)).toBeUndefined();
+    // A database that can't answer still leaves the alert to send.
+    const broken = createDb({
+      prepare: () => {
+        throw new Error("down");
+      },
+    } as unknown as D1Database);
+    expect(await offerUpgrades(flagged, broken, [day])).toEqual([day]);
+    expect(await offered(flagged, alert("minute", 600))).toBeUndefined();
+
+    const own = { minute: 600, day: 10_000, jobsPerMonth: null, operatorId: user.id, reason: null };
+    await setUsageLimits(db, workspace.id, own);
+    expect(await offered(flagged)).toBeUndefined();
+    await setUsageLimits(db, workspace.id, null);
+    await setWorkspacePlan(db, workspace.id, {
+      plan: "paid",
+      endsAt: null,
+      operatorId: null,
+      reason: null,
+    });
+    expect(await offered(flagged)).toBeUndefined();
+  });
+
   test("ping once per workspace a day", () => {
     const ping = { kind: "usage_limited", workspaceId: "w1", window: "day", limit: 1 } as const;
     expect(pingKey({ ...ping, day: "2026-12-08" })).toBe("usage_limited:w1:2026-12-08");
+    // A soft limit's ping still goes out on a day the minute's limit already sent one.
+    expect(pingKey({ ...ping, day: "2026-12-08", soft: true })).toBe(
+      "usage_limited:w1:2026-12-08:soft",
+    );
   });
 });

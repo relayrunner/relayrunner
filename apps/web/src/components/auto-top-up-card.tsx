@@ -95,7 +95,9 @@ export function AutoTopUpCard({
           <span className="font-medium">Auto top-up turned off on {formatDate(failed.at)}.</span>{" "}
           {failed.kind === "action_required"
             ? "Your bank asked you to confirm the payment. Add funds once to confirm the card, then turn auto top-up back on."
-            : `${failed.message} Save another card, or fix this one with your bank, then turn auto top-up back on.`}
+            : failed.kind === "reversed"
+              ? `${failed.message} Its money came off the balance. Turn auto top-up back on when you want it to charge the card again.`
+              : `${failed.message} Save another card, or fix this one with your bank, then turn auto top-up back on.`}
         </p>
       )}
     </Card>

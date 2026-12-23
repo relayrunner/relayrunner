@@ -23,12 +23,13 @@ export const OPERATOR_ROUTES = {
   "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading or reads again
   feedback: { slack: true, email: true }, // from the dashboard, agents and machines
   grant: { slack: true, email: false }, // an operator granted balance credit, so the others see each one
-  funding: { slack: true, email: false }, // a member's top-up or an auto top-up was paid
+  funding: { slack: true, email: false }, // a top-up was paid, refunded or disputed, or a workspace subscribed to or canceled a plan
   // News: nothing to do. Emailing one needs an email template for it first.
   milestone: { slack: true, email: false }, // signups, installs, firsts, Mac app, evaluations, uninstalls
   unroutable: { slack: true, email: false }, // runs that couldn't be routed
   "usage-limit": { slack: true, email: false }, // a workspace passed its relay limit
   outsized: { slack: true, email: false }, // a workspace routed a large share of all jobs
+  "long-waits": { slack: true, email: false }, // many of a workspace's routed jobs waited over 15 minutes
   digest: { slack: true, email: false }, // the daily and weekly digests
 } as const satisfies Record<string, Route> & Record<OperatorEmail["template"], Route>;
 
@@ -42,6 +43,21 @@ export function esc(text: string) {
 /** A Slack mrkdwn link, with `|` and `>` in the URL encoded so they can't end it early. */
 export function slackLink(url: string, text: string) {
   return `<${url.replace(/[|>]/g, encodeURIComponent)}|${esc(text)}>`;
+}
+
+/** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
+export function githubLink(path: string, text: string) {
+  return slackLink(`https://github.com/${encodeURI(path)}`, text);
+}
+
+const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
+/** A count for a Slack message, such as 3K. */
+export const compactCount = (n: number) => compact.format(n);
+
+/** The first `max` items joined by commas, then "and N more". */
+export function listed(items: string[], max: number) {
+  const more = items.length - max;
+  return items.slice(0, max).join(", ") + (more > 0 ? ` and ${more} more` : "");
 }
 
 /** A workspace's page in the operator admin. */

@@ -30,6 +30,7 @@ export const ROUTE_LABELS: Record<FlowRoute, string> = {
   machines: "Moved down: machines busy",
   limit: "Moved down: limit reached",
   unhealthy: "Moved down: provider not picking up",
+  backlog: "Moved down: jobs waiting too long",
   waited: "Waited for a machine",
   direct: "Skipped the router",
 };

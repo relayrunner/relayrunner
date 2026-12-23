@@ -16,7 +16,7 @@ A new service starts hidden: its jobs are recognized, but the Providers page doe
 
 ## Email us
 
-Send these to [feedback@relayrunner.app](mailto:feedback@relayrunner.app). A maintainer can recognize the labels the same day, with no deploy, and opens the pull request for routing.
+Send these to [feedback@relayrunner.dev](mailto:feedback@relayrunner.dev). A maintainer can recognize the labels the same day, with no deploy, and opens the pull request for routing.
 
 - The service's name, a one-line summary, and links to its docs and dashboard.
 - How its `runs-on` labels look, with an example, such as `acme-4vcpu-ubuntu-2404`.

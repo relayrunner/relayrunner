@@ -9,10 +9,9 @@
  * (jobRollupTask).
  * A run does at most this much, so it stays small however long an installation waited:
  *
- * 1. Builds forward from built_through. Behind today, that is one whole UTC day (a new installation
- *    starts at the oldest day job_timing holds whole, so this is the backfill). Otherwise it is the
- *    hours since built_through, plus the ROLLUP_REBUILD_HOURS before it again for jobs that finish
- *    a little late.
+ * 1. Builds forward from built_through to the end of its UTC day, or to the current hour today (a
+ *    new installation starts at the oldest day job_timing holds whole, so this is the backfill, a
+ *    day per run), plus the ROLLUP_REBUILD_HOURS before it again for jobs that finish a little late.
  * 2. Builds the next whole UTC day of job_detail_day (src/ingest/job-detail.ts), the same jobs per
  *    repo, workflow and job, a little behind the hours.
  * 3. Builds one dirty day again (src/ingest/job-rollup-dirty.ts), at both grains: a day whose jobs
@@ -31,9 +30,8 @@ import { sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import { DURATION_MS, OK, PICK, WAIT_MS } from "../reports/job-sql.ts";
+import { DURATION_MS, jobRoutingPick, OK, PICK, WAIT_MS } from "../reports/job-sql.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { jobRoutingPick } from "../reports/routed-jobs.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { addHistogram, type Histogram, histogramOf } from "./job-histogram.ts";
 import { purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
@@ -370,20 +368,18 @@ export async function runJobRollup(
   const today = utcDay(now);
   const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
   // An installation idle past job_timing's retention starts again from what it still holds.
-  let built = Math.max(Number(current.builtThrough), floor);
-  if (built < today) {
-    await rebuildJobRollup(db, installationId, built, built + DAY_MS, now);
-    built += DAY_MS;
-  } else {
-    await rebuildJobRollup(
-      db,
-      installationId,
-      Math.max(floor, built - ROLLUP_REBUILD_HOURS * HOUR_MS),
-      hour,
-      now,
-    );
-    built = hour;
-  }
+  let built = Math.min(Math.max(Number(current.builtThrough), floor), hour);
+  // To the end of built_through's day, and never past the current hour: hours marked built before
+  // they happen would stay empty.
+  const to = Math.min(utcDay(built) + DAY_MS, hour);
+  await rebuildJobRollup(
+    db,
+    installationId,
+    Math.max(floor, built - ROLLUP_REBUILD_HOURS * HOUR_MS),
+    to,
+    now,
+  );
+  built = to;
   // max(): a task retried alongside another never moves it back.
   await db
     .update(state)

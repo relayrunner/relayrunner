@@ -1,6 +1,5 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { identifyUser } from "@/lib/analytics";
-import { authDisabled } from "@/lib/auth-client";
 import { agreedSession } from "@/lib/legal";
 import { setTimeZone } from "@/lib/time-zone";
 
@@ -9,7 +8,10 @@ import { setTimeZone } from "@/lib/time-zone";
 // routes/_authed/_workspace/ additionally requires an active workspace.
 export const Route = createFileRoute("/_authed")({
   beforeLoad: async ({ location }) => {
-    if (authDisabled) return { user: null, session: null };
+    if (import.meta.env.SAMPLE_DATA) {
+      const { SAMPLE_USER } = await import("@/lib/sample/people");
+      return { user: SAMPLE_USER, session: null };
+    }
     const session = await agreedSession(location.href);
     if (!session) {
       throw redirect({ to: "/login", search: { redirect: location.href } });

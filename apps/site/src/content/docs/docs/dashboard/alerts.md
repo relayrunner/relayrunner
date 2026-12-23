@@ -8,7 +8,7 @@ Owners and admins of a workspace get an email when something in it needs a fix:
 - **Offline runners**: a shared runner that isn't a laptop, or a runner added from GitHub, stays offline for 15 minutes.
 - **Runner problems**: a shared runner has less than 5 GB of disk left or was removed on GitHub, or the Router skips a runner because its jobs keep failing in setup.
 - **Jobs that can't be routed**: 3 or more jobs in an hour find no runner in your order they can use. The email names the repos most of them came from and their most common reason, and the Router page's **Couldn't route** card shows every reason.
-- **Relay limits**: your workspace passes its [relay limit](/docs/concepts/runner-order#relay-limits) for the minute or the day. It shares the switch for jobs that can't be routed.
+- **Relay limits**: your workspace passes its [relay limit](/docs/concepts/runner-order#relay-limits) for the minute or, on the Free plan, the day. The email for the daily limit links to the Plan page, where you can upgrade. It shares the switch for jobs that can't be routed.
 - **Integration problems**: the GitHub App is paused, a provider rejects its API token, or a telemetry export or log archive paused.
 
 ## How often they arrive

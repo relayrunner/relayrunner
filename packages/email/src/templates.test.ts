@@ -227,7 +227,7 @@ describe("templates", () => {
     expect(reminder.subject).toBe("Reminder: Your telemetry export paused (Acme)");
   });
 
-  it("integration problem says a GitHub minutes limit is off and what fixes it", () => {
+  it("integration problem says a GitHub minutes limit can't be checked and what fixes it", () => {
     const email = renderWorkspaceProblemEmail({
       problems: [
         {
@@ -240,7 +240,7 @@ describe("templates", () => {
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
-    expect(email.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+    expect(email.subject).toBe("Your GitHub minutes limit can't be checked (Acme)");
     expect(email.text).toContain("Install the RelayRunner Spend App on acme to share its billing.");
     expect(email.text).toContain("https://app.example/settings/github");
   });
@@ -317,6 +317,27 @@ describe("templates", () => {
     expect(many.text).toContain("GitHub no longer lists old-box");
     // Email Sending only takes https unsubscribe links.
     expect(many.headers).toBeUndefined();
+  });
+
+  it("a passed relay limit asks for Feedback, or offers a plan that would raise it", () => {
+    const limited = { kind: "usage-limited", window: "day", limit: 10_000 } as const;
+    const render = (
+      problem: Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],
+    ) =>
+      renderWorkspaceProblemEmail({
+        problems: [problem],
+        workspace: "Acme",
+        dashboardUrl: "https://app.example",
+      }).text;
+    const plain = render(limited);
+    expect(plain).toContain("tell us with Feedback in the dashboard");
+    expect(plain).not.toContain("upgrade");
+    const offer = render({ ...limited, upgrade: { name: "Paid", relaysPerDay: 25_000 } });
+    expect(offer).toContain(
+      "The Paid plan includes 25,000 relays a day, and you can upgrade from the Plan page.",
+    );
+    expect(offer).toContain("https://app.example/settings/plan");
+    expect(offer).not.toContain("Feedback");
   });
 
   it("unroutable jobs link to the Router page", () => {
@@ -515,7 +536,7 @@ describe("templates", () => {
       expect(email.headers).toBeUndefined();
     });
 
-    it("says when a GitHub minutes limit wasn't applied, and how to fix it", () => {
+    it("says when a GitHub minutes limit couldn't be checked, and how to fix it", () => {
       const email = renderWeeklyDigestEmail({
         ...digest,
         allowances: [],
@@ -523,7 +544,7 @@ describe("templates", () => {
       });
       expect(email.html).toContain("Included minutes this month");
       expect(email.text).toContain(
-        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
+        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit couldn't be checked. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
       );
     });
 

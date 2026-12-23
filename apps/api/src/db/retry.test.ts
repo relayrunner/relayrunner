@@ -1,6 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTestD1 } from "../testing-d1.ts";
-import { isOverloaded, isRetryable, retryOverloadedReads } from "./retry.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createTestD1, overloadedD1 } from "../testing-d1.ts";
+import {
+  isOverloaded,
+  isRetryable,
+  outlastOverload,
+  retryOverloadedReads,
+  retryRepeatableWrite,
+  withoutOutlasting,
+} from "./retry.ts";
 
 const OVERLOADED = new Error("D1 DB is overloaded. Requests queued for too long.");
 
@@ -70,6 +77,56 @@ describe("retryOverloadedReads", () => {
     const d1 = retryOverloadedReads(createTestD1());
     const [first] = await d1.batch([d1.prepare("select ? as n").bind(7)]);
     expect(first!.results).toEqual([{ n: 7 }]);
+  });
+});
+
+describe("outlastOverload", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // One read while D1 is overloaded for `ms`.
+  async function read(ms: number, until?: number) {
+    const endsAt = Date.now() + ms;
+    const d1 = retryOverloadedReads(overloadedD1(createTestD1(), () => endsAt));
+    const result = outlastOverload(() => d1.prepare("select ? as n").bind(1).all(), until).catch(
+      (error: Error) => error.message,
+    );
+    await vi.runAllTimersAsync();
+    return result;
+  }
+
+  it("waits out an overload longer than a read's own retries", async () => {
+    expect(await read(30_000)).toMatchObject({ results: [{ n: 1 }] });
+  });
+
+  it("gives up after 4 minutes, or at the caller's deadline", async () => {
+    const startedAt = Date.now();
+    expect(await read(Infinity)).toContain("overloaded");
+    const tookMs = Date.now() - startedAt;
+    expect(tookMs).toBeGreaterThan(3.9 * 60_000);
+    expect(tookMs).toBeLessThan(4.5 * 60_000);
+    expect(await read(30_000, Date.now() + 5000)).toContain("overloaded");
+  });
+
+  it("keeps the short retries for a read the caller can do without", async () => {
+    const endsAt = Date.now() + 30_000;
+    const d1 = retryOverloadedReads(overloadedD1(createTestD1(), () => endsAt));
+    const startedAt = Date.now();
+    const result = outlastOverload(() =>
+      withoutOutlasting(() => d1.prepare("select 1").all()).catch(() => Date.now() - startedAt),
+    );
+    await vi.runAllTimersAsync();
+    expect(await result).toBeLessThan(5000);
+  });
+
+  it("retries a repeatable write too", async () => {
+    const write = vi.fn().mockRejectedValueOnce(OVERLOADED).mockResolvedValueOnce("saved");
+    const saved = retryRepeatableWrite<string>(write, "auto_job");
+    await vi.runAllTimersAsync();
+    expect(await saved).toBe("saved");
   });
 });
 

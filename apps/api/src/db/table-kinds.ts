@@ -35,6 +35,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   health_issue: "own",
   job_count_hour: "own",
   operator_ping_sent: "own",
+  operator_install_ping: "own",
 
   // Sign-in, sessions and keys. Staging makes its own; production's must never leave it.
   user: "own",
@@ -63,6 +64,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_usage_limit: "own",
   workspace_billing: "own",
   balance_credit: "own",
+  balance_adjustment: "own",
   auto_top_up: "own",
   receipt: "own",
   purchase: "own",
@@ -72,6 +74,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   workspace_ai_setting: "own",
   github_installation: "own",
   github_enterprise_organization: "own",
+  enterprise_trial: "own",
+  included_minutes: "own",
   github_repository: "own",
   run_history_import: "own",
   spend_installation: "own",

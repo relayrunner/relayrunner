@@ -114,6 +114,7 @@ export const SIDEBAR = [
     items: [
       "docs/reference/troubleshooting",
       "docs/reference/errors",
+      "docs/reference/pricing",
       "docs/reference/faq",
       // Built from apps/cli/CHANGELOG.md, apps/mac/CHANGELOG.md and src/content/changelog (src/lib/changelog.ts).
       "docs/changelog",

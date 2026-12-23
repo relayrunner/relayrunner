@@ -8,7 +8,16 @@ export {
   type StripeHandler,
   verifyStripeEvent,
 } from "./webhook.ts";
-export { checkoutUrl, createCustomer, portalUrl, subscriptionPlan } from "./checkout.ts";
+export {
+  checkoutUrl,
+  createCustomer,
+  firstChargeAt,
+  keepsPlan,
+  portalUrl,
+  subscriptionCancelsAt,
+  subscriptionPlan,
+  subscriptionPrice,
+} from "./checkout.ts";
 export {
   checkTopUpAmount,
   type ConfirmedTopUp,

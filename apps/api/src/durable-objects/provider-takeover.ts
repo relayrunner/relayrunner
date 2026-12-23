@@ -12,6 +12,8 @@ import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import {
   attemptJobs,
+  currentRunAttempt,
+  rerunFailedJobs,
   rerunJob,
   runAttemptStatus,
   runAttemptTriggeringActor,
@@ -20,7 +22,7 @@ import {
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
-import { isTakeoverRunner, takeoverRunnerName } from "../routing/labels.ts";
+import { isOtherTakeoverRunner, isTakeoverRunner, takeoverRunnerName } from "../routing/labels.ts";
 import {
   MAX_TAKEOVER_ATTEMPT,
   MAX_TAKEOVER_TRIES,
@@ -37,6 +39,7 @@ import {
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { missedRelay } from "../routing/retries.ts";
+import { strandedRunnerName } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -46,6 +49,7 @@ import {
   waitForJob,
 } from "../routing/runner-protocol.ts";
 import { traced } from "../tracing.ts";
+import { isTransient } from "../transient.ts";
 import { log } from "../log.ts";
 import {
   MAX_RATE_LIMIT_HOLDS,
@@ -63,7 +67,8 @@ export interface TakeoverWork {
   repositoryId: number;
   runId: number;
   runAttempt: number;
-  key: HostedProviderId | SandboxProviderId;
+  // "machine" only with `moved`, which never ends a job itself.
+  key: HostedProviderId | SandboxProviderId | "machine";
   label: string;
   // When GitHub queued the job (epoch ms).
   queuedAt: number;
@@ -73,6 +78,9 @@ export interface TakeoverWork {
   // Another takeover's runner ended this job by mistake, and it has no takeover of its own (its
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
+  // The Router is ending this job because the runner added from GitHub it was sent to didn't start
+  // it (Router.checkAdded): once its run finishes, its relay is re-run if StrandedJob ended the job.
+  moved?: { routeId: string; machineId: string; machineName: string };
 }
 
 type Phase = "takeover" | "rerun";
@@ -90,11 +98,20 @@ const RETRY_MS = 30_000;
 // run finishes re-runs its relay so the pick goes elsewhere.
 export class ProviderTakeover extends DurableObject<Env> {
   // Idempotent: a job is only watched once. True when this call started it. A routed job's own
-  // takeover replaces one started for it as a mistake, since it re-runs the relay instead.
+  // takeover replaces one started for it as a mistake, since it re-runs the relay instead. Told of
+  // a mistake after it started, it goes straight to the re-run: it may have stopped checking by
+  // then, when its own runner was offered another job in turn.
   async start(work: TakeoverWork): Promise<boolean> {
     const watched = await this.ctx.storage.get<TakeoverWork>("work");
-    if (watched && (work.mistaken || !watched.mistaken)) return false;
-    if (work.mistaken) {
+    if (watched && (work.mistaken || !watched.mistaken)) {
+      const told = work.mistaken && !watched.mistaken;
+      if (told && (await this.ctx.storage.get<Phase>("phase")) === "takeover") {
+        await this.ctx.storage.put({ failures: 0, endedByAnother: true });
+        await this.toRerun(watched);
+      }
+      return false;
+    }
+    if (work.mistaken || work.moved) {
       await this.ctx.storage.put({ work, phase: "rerun" satisfies Phase });
       await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
       return true;
@@ -175,12 +192,16 @@ export class ProviderTakeover extends DurableObject<Env> {
     if (job?.status !== "queued") {
       // Another job's takeover runner was offered this one and ended it: re-run the relay, but
       // the provider didn't miss it.
-      if (job?.runnerName && isTakeoverRunner(job.runnerName)) return this.toRerun(work);
+      if (job?.runnerName && isTakeoverRunner(job.runnerName)) {
+        if (isOtherTakeoverRunner(job.runnerName, work.jobId))
+          await this.ctx.storage.put("endedByAnother", true);
+        return this.toRerun(work);
+      }
       // A runner took it, so the provider can see the repo. One cancelled while queued says
       // nothing either way.
       // A machine leased through the balance says nothing about the provider's own GitHub App.
       if (job?.runnerName && !isSandboxProvider(work.key) && !sandboxOfLabels([work.label]))
-        await router.providerPicked(work.key, work.repositoryId, work.queuedAt);
+        await router.providerPicked(work.key as HostedProviderId, work.repositoryId, work.queuedAt);
       return job ? "picked_up" : "gone";
     }
     if (work.failed) {
@@ -231,6 +252,8 @@ export class ProviderTakeover extends DurableObject<Env> {
   // Once the run's attempt finishes, re-runs its relay (GitHub re-runs the jobs that need it with
   // it). Written to job_retry first, like an automatic retry, so a retry of the same attempt can't
   // also re-run it, and the retry's pick moves the provider that missed to the end of the order.
+  // A job another takeover ended by mistake is re-run even when no single relay routed it: its
+  // message says so.
   private async rerun(work: TakeoverWork) {
     const token = await workspaceInstallationToken(this.env, work.workspaceId, work.installationId);
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
@@ -239,15 +262,20 @@ export class ProviderTakeover extends DurableObject<Env> {
       await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
       return "waiting";
     }
-    if (work.mistaken) {
-      const error = await rerunJob(token, work.repo, work.jobId).catch(errorMessage);
-      return error ? `rerun_refused: ${error}` : "rerun";
+    if (work.moved) {
+      // The runner may have started the job after all.
+      const job = await workflowJobRunner(token, work.repo, work.jobId);
+      if (job?.runnerName !== strandedRunnerName(work.moved.routeId)) return "not_moved";
     }
+    const kind = work.moved ? "runner_start" : "provider_missed";
     const db = createDb(this.env.DB);
     const kept = await this.ctx.storage.get<number>("relay");
-    const relay = kept ? { id: kept } : await relayToRerun(this.env, work);
+    const relay = kept ? { id: kept } : work.mistaken ? null : await relayToRerun(this.env, work);
     // Several relays that routed jobs, or one that routed several: no single relay to re-run.
-    if (!relay) return "no_relay";
+    if (!relay)
+      return work.mistaken || (await this.ctx.storage.get<boolean>("endedByAnother"))
+        ? this.rerunMistaken(token, work)
+        : "no_relay";
     const triggeredBy = await runAttemptTriggeringActor(
       token,
       work.repo,
@@ -264,10 +292,10 @@ export class ProviderTakeover extends DurableObject<Env> {
         runAttempt: work.runAttempt,
         jobId: work.jobId,
         relayJobId: relay.id,
-        kind: "provider_missed",
+        kind,
         runner: "other",
         failedStep: work.key,
-        failedMachineId: null,
+        failedMachineId: work.moved?.machineId ?? null,
         triggeredById: triggeredBy?.id ?? null,
         triggeredByLogin: triggeredBy?.login ?? null,
         status: "pending",
@@ -296,12 +324,35 @@ export class ProviderTakeover extends DurableObject<Env> {
         runAttempt: work.runAttempt,
         workflow: work.workflow,
         job: work.jobName,
-        kind: "provider_missed",
+        kind,
         runner: "other",
-        failedOn: work.label,
+        failedOn: work.moved?.machineName ?? work.label,
       },
     });
     return "rerun";
+  }
+
+  // Re-runs a job another takeover ended by mistake, without a relay, on the label it had. It isn't
+  // written to job_retry, whose rows count toward the workspace's own retry limits. GitHub takes one
+  // re-run per attempt, so several jobs ended by mistake go together, with the run's other failed
+  // jobs, and the first of their takeovers to get here re-runs them all.
+  private async rerunMistaken(token: string, work: TakeoverWork) {
+    if ((await currentRunAttempt(token, work.repo, work.runId)) !== work.runAttempt)
+      return "already_rerun";
+    const jobs = await attemptJobs(token, work.repo, work.runId, work.runAttempt);
+    const mistaken = jobs.filter(
+      (job) =>
+        job.run_attempt === work.runAttempt &&
+        job.runner_name &&
+        isOtherTakeoverRunner(job.runner_name, job.id),
+    );
+    const error =
+      mistaken.length > 1
+        ? await rerunFailedJobs(token, work.repo, work.runId)
+        : await rerunJob(token, work.repo, work.jobId);
+    // GitHub is down for a moment: the alarm tries again.
+    if (error && /^5\d\d:/.test(error)) throw new Error(error);
+    return error ? `rerun_refused: ${error}` : "rerun";
   }
 }
 
@@ -341,7 +392,9 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
     const job = await client.claim(request);
     registered = false;
     if (!isJob(job, work)) {
-      await client.complete(job, "failed", { error: takenByMistakeMessage(work.key) });
+      await client.complete(job, "failed", {
+        error: takenByMistakeMessage(work.key as HostedProviderId | SandboxProviderId),
+      });
       await watchMistaken(env, token, work, job).catch((error) =>
         log.warn("takeover.mistaken_unwatched", "job taken by mistake not watched", {
           jobId: work.jobId,
@@ -385,9 +438,13 @@ const sameJobName = (offered: string, name: string) =>
 const MISTAKEN_LOOKUP_TRIES = 3;
 const MISTAKEN_LOOKUP_DELAY_MS = 5_000;
 
-// Starts a takeover that re-runs a job this one's runner ended by mistake. A routed job has its own
+// How long to wait before each new try at telling a job's takeover it was ended by mistake, when
+// Cloudflare fails the call.
+const START_RETRY_DELAYS_MS = [500, 2_000];
+
+// Has the takeover of a job this one's runner ended by mistake re-run it. A routed job has its own
 // takeover already (or gets one, which replaces this), and that re-runs its relay instead. A job
-// that names the provider's label itself has none, so without this nothing would re-run it.
+// that names the provider's label itself has none, so this starts one.
 async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: ClaimedJob) {
   const context = jobContext(job.message.contextData);
   if (!context || context.runAttempt >= MAX_TAKEOVER_ATTEMPT) return;
@@ -397,7 +454,7 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
   const repositoryId =
     context.repo === work.repo ? work.repositoryId : await repositoryIdOf(env, work, context.repo);
   if (repositoryId === null) throw new Error("repository not found");
-  await env.PROVIDER_TAKEOVER.getByName(takeoverName(ended.id)).start({
+  await startMistaken(env, {
     ...work,
     jobId: ended.id,
     jobName: ended.name,
@@ -410,6 +467,19 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
     failed: undefined,
     mistaken: true,
   });
+}
+
+// Nothing else re-runs the job if this fails, and `start` is safe to call twice.
+async function startMistaken(env: Env, work: TakeoverWork) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await env.PROVIDER_TAKEOVER.getByName(takeoverName(work.jobId)).start(work);
+    } catch (error) {
+      const delay = START_RETRY_DELAYS_MS[tries];
+      if (delay === undefined || !isTransient(error)) throw error;
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
 }
 
 // The job this takeover's runner ended: the one GitHub says ran on it or, while GitHub names no

@@ -11,6 +11,8 @@ export {
   type PullRequest,
   type CheckSuite,
   type WebhookApp,
+  type WebhookEnterprise,
+  type WebhookSender,
 } from "./message.ts";
 export const WEBHOOK_QUEUE = "relayrunner-github-webhooks";
 export const WEBHOOK_DLQ = "relayrunner-github-webhooks-dlq";

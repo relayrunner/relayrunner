@@ -24,13 +24,17 @@ import {
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_LABELS,
   MACHINE_RUNNERS,
   type MachineRunners,
   machineRunnersOf,
   machineStepLabel,
+  maxWaitOf,
   RUNNER_LABELS,
   stepMachineRunners,
+  takesMaxWait,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -735,7 +739,7 @@ function StepRow({
   const byBalance = method === "balance";
   const warning =
     (limited && isFreeMinutesProvider(step.key) && !byBalance
-      ? freeMinutesWarning(step.key, free)
+      ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
   const unapplied =
@@ -744,11 +748,19 @@ function StepRow({
     account &&
     account.status !== "ok" &&
     account.reason !== "not_read_yet"
-      ? `The cap isn't applied right now. ${unavailableText(account)}`
+      ? `${
+          isStrictLimit(step)
+            ? `The strict cap goes by the last count for up to ${STALE_MINUTES_HOURS} hours, then skips this step.`
+            : "The cap isn't applied right now."
+        } ${unavailableText(account)}`
       : null;
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
     unreachable,
+    // The row between two steps says the wait; the last step has no row after it.
+    maxWaitOf(step) !== undefined && index === count - 1
+      ? "Add a runner below this one to take new jobs while others wait here."
+      : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
 
@@ -832,6 +844,12 @@ function StepRow({
               {step.key === "machine" && (
                 <>
                   <MachineRunnersItems step={step} taken={takenRunners} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {takesMaxWait(step.key) && (
+                <>
+                  <MaxWaitItems step={step} onChange={onChange} />
                   <DropdownMenuSeparator />
                 </>
               )}
@@ -977,6 +995,55 @@ function MachineRunnersItems({
 }
 
 const BOTH_RUNNERS = "both";
+
+/**
+ * The waits the menu offers, in minutes. One saved another way (CLI, MCP) is listed too. Other
+ * providers get short ones, since the Router moves a job off them after 10 minutes at most.
+ */
+const waitPresets = (key: RunnerKey) => (key === "github" ? [5, 10, 15, 30] : [2, 5, 8]);
+const NO_MAX_WAIT = "never";
+
+/** How long jobs may wait at a hosted step before new ones go to the next, as radio items. */
+function MaxWaitItems({
+  step,
+  onChange,
+}: {
+  step: RunnerStep;
+  onChange: (step: RunnerStep) => void;
+}) {
+  const wait = maxWaitOf(step);
+  const presets = waitPresets(step.key);
+  const waits =
+    wait === undefined || presets.includes(wait)
+      ? presets
+      : [...presets, wait].sort((a, b) => a - b);
+  return (
+    <>
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+        Skip when jobs wait
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={wait === undefined ? NO_MAX_WAIT : String(wait)}
+        onValueChange={(next) =>
+          onChange(withMaxWait(step, next === NO_MAX_WAIT ? undefined : Number(next)))
+        }
+      >
+        <DropdownMenuRadioItem value={NO_MAX_WAIT}>Never</DropdownMenuRadioItem>
+        {waits.map((minutes) => (
+          <DropdownMenuRadioItem key={minutes} value={String(minutes)}>
+            Over {minutes} min
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </>
+  );
+}
+
+/** The step with `minutes` as its `maxWait`, or with none. */
+function withMaxWait(step: RunnerStep, minutes: number | undefined): RunnerStep {
+  const { maxWait: _, ...rest } = step as Extract<RunnerStep, { key: "github" }>;
+  return (minutes === undefined ? rest : { ...rest, maxWait: { minutes } }) as RunnerStep;
+}
 
 /** The step turned back on, with no `skipped` key left in the saved order. */
 function withoutSkipped(step: RunnerStep): RunnerStep {
@@ -1204,8 +1271,9 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
  */
 type Cap =
   | { kind: "free" }
-  | { kind: "zero" }
-  | { kind: "percent"; percent: number }
+  // `strict`: the step also passes jobs on while its minutes can't be read.
+  | { kind: "zero"; strict?: true }
+  | { kind: "percent"; percent: number; strict?: true }
   | { kind: "usd"; usd: number; once?: true }
   | { kind: "none" };
 
@@ -1213,8 +1281,8 @@ function capOf(step: RunnerStep): Cap {
   if (step.key === "machine") return { kind: "free" };
   if ("limit" in step && step.limit)
     return step.limit.percent >= 100
-      ? { kind: "zero" }
-      : { kind: "percent", percent: step.limit.percent };
+      ? { kind: "zero", strict: step.limit.strict }
+      : { kind: "percent", percent: step.limit.percent, strict: step.limit.strict };
   if ("spendLimit" in step && step.spendLimit) {
     const { usd, once } = step.spendLimit;
     return { kind: "usd", usd, once };
@@ -1222,14 +1290,13 @@ function capOf(step: RunnerStep): Cap {
   return { kind: "none" };
 }
 
-/** The step with `cap` in place of its own, keeping whether it's turned off. */
+/** The step with `cap` in place of its own, and everything else as it was. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
-  const base = {
-    key: step.key,
-    ...(step.skipped ? { skipped: true as const } : {}),
-  };
-  if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
-  if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
+  const { limit: _, spendLimit: __, ...base } = step as Extract<RunnerStep, { key: "github" }>;
+  if (cap.kind === "zero" || cap.kind === "percent") {
+    const percent = cap.kind === "zero" ? 100 : cap.percent;
+    return { ...base, limit: { percent, ...(cap.strict && { strict: true }) } } as RunnerStep;
+  }
   if (cap.kind === "usd")
     return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
   return base as RunnerStep;
@@ -1240,8 +1307,9 @@ type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 /** A cap as its cell reads: "$0", "$10", "80% of min", or "Free" for Self-hosted. */
 function capLabel(cap: Cap) {
   if (cap.kind === "free") return "Free";
-  if (cap.kind === "zero") return "$0";
-  if (cap.kind === "percent") return `${cap.percent}% of min`;
+  const strict = "strict" in cap && cap.strict ? " · strict" : "";
+  if (cap.kind === "zero") return `$0${strict}`;
+  if (cap.kind === "percent") return `${cap.percent}% of min${strict}`;
   if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}${cap.once ? " total" : ""}`;
   return "Unlimited";
 }
@@ -1393,6 +1461,10 @@ function CapMenu({
   // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
   const canOnce = options.usd && step.key !== "github";
   const once = cap.kind === "usd" && cap.once === true;
+  // A minutes limit can be strict: no count, no jobs.
+  const minutesCap = cap.kind === "zero" || cap.kind === "percent";
+  const strict = minutesCap && cap.strict === true;
+  const zeroCap: Cap = { kind: "zero", strict: strict || undefined };
   const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
@@ -1405,7 +1477,7 @@ function CapMenu({
     setText(raw);
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
-    if (value === 0 && options.zero.allowed) onPick({ kind: "zero" });
+    if (value === 0 && options.zero.allowed) onPick(zeroCap);
     else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
   const chip = (
@@ -1483,7 +1555,7 @@ function CapMenu({
             "$0",
             () => {
               setText("0");
-              onPick({ kind: "zero" });
+              onPick(zeroCap);
             },
             "zero",
           )}
@@ -1511,6 +1583,17 @@ function CapMenu({
           "none",
         )}
       </div>
+      {minutesCap && (
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-[var(--color-go)]"
+            checked={strict}
+            onChange={(event) => onPick({ ...cap, strict: event.target.checked || undefined })}
+          />
+          Skip {label} while its usage can't be read
+        </label>
+      )}
       {once && <SpendReset spent={total} onReset={onResetSpend} />}
       {options.soon && (
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
@@ -1615,26 +1698,28 @@ function DirectHover({ direct, children }: { direct: DirectMinutes; children: Re
 function freeMinutesWarning(
   provider: FreeMinutesProvider,
   free: FreeMinutes | null,
+  strict: boolean,
 ): { text: string; setUp: string | null } | null {
   const label = RUNNER_LABELS[provider];
-  const takesAll = `so ${label} takes every job until then.`;
+  // A strict limit passes jobs on while there's no count; any other lets them through.
+  const every = strict ? `the strict cap skips ${label}` : `${label} takes every job`;
   if (!free) return { text: `${label}'s free minutes couldn't be read.`, setUp: null };
   switch (free.reason) {
     case null:
       return null;
     case "not_connected":
       return {
-        text: `${label} isn't connected, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} isn't connected, so its free minutes aren't counted and ${every}.`,
         setUp: `Connect ${label}`,
       };
     case "not_synced":
       return {
-        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        text: `The first ${label} sync runs within the hour, so ${every} until then.`,
         setUp: null,
       };
     case "token_rejected":
       return {
-        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${every}.`,
         setUp: "Paste a new one",
       };
     case "sync_failed":
@@ -1644,7 +1729,7 @@ function freeMinutesWarning(
       };
     case "read_failed":
       return {
-        text: `${label}'s account couldn't be read just now, so ${label} takes jobs until it can be.`,
+        text: `${label}'s account couldn't be read just now, so ${every} until it can be.`,
         setUp: null,
       };
     case "no_free_minutes": {
@@ -1653,7 +1738,7 @@ function freeMinutesWarning(
           ? ` bills from its ${usd(free.balanceUsd)} of credit, so there are no free minutes to track.`
           : " has no free minutes to track.";
       return {
-        text: `${planName(provider, free)}${credit} Set a monthly spend cap to cap ${label}'s usage here.`,
+        text: `${planName(provider, free)}${credit}${strict ? ` The strict cap skips ${label}.` : ""} Set a monthly spend cap to cap ${label}'s usage here.`,
         setUp: null,
       };
     }

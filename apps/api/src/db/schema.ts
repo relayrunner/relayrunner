@@ -19,6 +19,7 @@ import type {
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
+import type { InstallPing } from "../operator/install-ping-queue.ts";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
 import {
@@ -274,6 +275,33 @@ export const githubEnterpriseOrganization = sqliteTable("github_enterprise_organ
   ...timestamps,
 });
 
+// Orgs whose enterprise is on a GitHub Enterprise Cloud trial, which includes fewer Actions minutes
+// than the paid plan. GitHub's API doesn't say an enterprise is on a trial, so an owner or admin
+// says so in Settings › GitHub (src/providers/minutes/enterprise-trial.ts).
+export const enterpriseTrial = sqliteTable("enterprise_trial", {
+  // The org's own installation, not the enterprise's: a workspace only answers for its own org.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // After this, the org is judged on the paid plan's minutes again.
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+  ...timestamps,
+});
+
+// The included Actions minutes a workspace says its GitHub account has, when they aren't the plan's
+// usual number: a custom deal, or GitHub changing its amounts. An owner or admin sets it in
+// Settings › GitHub (src/providers/minutes/included-minutes-setting.ts).
+export const includedMinutes = sqliteTable("included_minutes", {
+  // The org's own installation, not its enterprise's, as in enterprise_trial.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  minutes: integer("minutes").notNull(),
+  // The plan it was set for (IncludedMinutesSetting.plan). It stops counting on another plan.
+  plan: text("plan").notNull(),
+  ...timestamps,
+});
+
 // A repository an installation can see, mirrored from GitHub so activity can name its repo and
 // tell public from private. RelayRunner doesn't manage repos and there is no opt-in: a job that
 // asks for `runs-on: relayrunner` from a connected installation is the opt-in. Rows are written by
@@ -436,6 +464,16 @@ export const machine = sqliteTable(
 export const operatorPingSent = sqliteTable("operator_ping_sent", {
   key: text("key").primaryKey(),
   sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// App installs and uninstalls held a couple of minutes before their operator ping, so related ones
+// post together (src/operator/install-pings.ts). Rows go once posted. An uninstall's row carries what
+// the ping says, since its workspace is deleted, so there's no foreign key.
+export const operatorInstallPing = sqliteTable("operator_install_ping", {
+  // `install:<workspace id>` or `uninstall:<workspace id>`, its operator_ping_sent key once posted.
+  key: text("key").primaryKey(),
+  at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  data: text("data", { mode: "json" }).$type<InstallPing>().notNull(),
 });
 
 // When each person first ran the Mac app (a hello with macAppVersion from a machine they own), so
@@ -2855,6 +2893,8 @@ export const workspaceBilling = sqliteTable("workspace_billing", {
   stripeSubscriptionId: text("stripe_subscription_id"),
   // Stripe's subscription status, such as active, past_due or canceled.
   subscriptionStatus: text("subscription_status"),
+  // When a subscription someone canceled stops; null while it renews.
+  cancelsAt: integer("cancels_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
@@ -2882,9 +2922,10 @@ export const autoTopUp = sqliteTable("auto_top_up", {
   chargingUntil: integer("charging_until", { mode: "timestamp_ms" }),
   chargingAttemptId: text("charging_attempt_id"),
   chargingStartedAt: integer("charging_started_at", { mode: "timestamp_ms" }),
-  // Why the last refill didn't go through, which turned auto top-up off: "declined" or
-  // "action_required" (the bank asked to authenticate). Cleared when it's turned on again.
-  failure: text("failure", { enum: ["declined", "action_required"] }),
+  // Why auto top-up turned itself off: the last refill was "declined" or "action_required" (the
+  // bank asked to authenticate), or a balance payment was refunded or disputed ("reversed",
+  // src/reversals.ts). Cleared when it's turned on again.
+  failure: text("failure", { enum: ["declined", "action_required", "reversed"] }),
   failureMessage: text("failure_message"),
   failedAt: integer("failed_at", { mode: "timestamp_ms" }),
   updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
@@ -2935,6 +2976,34 @@ export const balanceCredit = sqliteTable(
   },
   (table) => [
     index("balance_credit_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
+// Money a payment's refund or dispute took off a workspace's balance, or a won dispute put back
+// (src/reversals.ts, docs/stripe.md): one row per refund, dispute or won dispute, never updated or
+// deleted. Only payments that credited the balance get one; a plan's payments don't touch it.
+// Like balance_credit, workspaceId has no foreign key, so it outlives a deleted workspace.
+export const balanceAdjustment = sqliteTable(
+  "balance_adjustment",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    // Millionths of a US dollar, signed: below zero for a refund or dispute, above for a won dispute.
+    amountMicros: integer("amount_micros").notNull(),
+    reason: text("reason", { enum: ["refund", "dispute", "dispute_won"] }).notNull(),
+    // The balance_credit the refunded or disputed payment wrote.
+    creditId: text("credit_id").notNull(),
+    // Makes writing one safe to repeat: the Refund's id, or `dispute:` / `dispute_won:` and the
+    // Dispute's id.
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    stripeChargeId: text("stripe_charge_id").notNull(),
+    // The Refund's or the Dispute's id.
+    stripeObjectId: text("stripe_object_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("balance_adjustment_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
 

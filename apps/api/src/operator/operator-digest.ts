@@ -8,7 +8,7 @@
  * Our own workspaces and test accounts are left out, as with the pings. Nothing is stored: each
  * digest is read from D1 when it's posted.
  */
-import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { type Db, createReplicaDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
@@ -17,7 +17,7 @@ import { DURATION_MS, RAN } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
-import { esc, opsSlack, postToWebhook } from "./notify.ts";
+import { compactCount as count, esc, listed, opsSlack, postToWebhook } from "./notify.ts";
 import { testAccounts } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 
@@ -125,6 +125,54 @@ export async function digestContext(
   };
 }
 
+/**
+ * Jobs routed in `period` per workspace and step (null when nothing fit). Seeks
+ * route_decision_step_workspace_idx once per step and workspace, so it's answered from the index
+ * alone; a range of route_decision_created_idx looks up every decision's row, seconds of D1 time for
+ * a week. The CTE hops the index from one distinct step to the next and ends on null, which is the
+ * step of the decisions nothing fit.
+ */
+export function decisionsQuery({ since, until }: Period) {
+  const table = schema.routeDecision;
+  return sql`
+    select ${table.workspaceId} as workspaceId, ${table.step} as step, count(*) as jobs
+    from (
+      with recursive steps(step) as (
+        select min(step) from route_decision
+        union all
+        select (select min(step) from route_decision where step > steps.step)
+        from steps where steps.step is not null
+      )
+      select step from steps
+    ) as steps
+    cross join ${schema.workspace}
+    cross join ${table}
+    where ${table.step} is steps.step and ${table.workspaceId} = ${schema.workspace.id}
+      and ${table.createdAt} >= ${since.getTime()} and ${table.createdAt} < ${until.getTime()}
+    group by ${table.workspaceId}, ${table.step}`;
+}
+
+/**
+ * Jobs that ran on machines in `period`, per workspace and machine. Starts from the machines, a
+ * range of job_timing_machine_idx each, so it reads only their jobs: by completed_at alone it would
+ * read every workspace's jobs, most of which never ran on a machine. `cross join` holds SQLite to
+ * that order.
+ */
+export function machineJobsQuery({ since, until }: Period) {
+  const job = schema.jobTiming;
+  return sql`
+    select ${schema.workspace.id} as workspaceId, ${job.machineId} as machineId,
+      count(*) as jobs, sum(${DURATION_MS}) as ms
+    from ${schema.machine}
+    cross join ${job}
+    cross join ${schema.workspace}
+    where ${job.machineId} = ${schema.machine.id} and ${job.machineId} is not null
+      and ${schema.workspace.installationId} = ${job.installationId}
+      and ${job.completedAt} >= ${since.getTime()} and ${job.completedAt} < ${until.getTime()}
+      and ${RAN}
+    group by ${schema.workspace.id}, ${job.machineId}`;
+}
+
 /** What happened in `period`, our own workspaces and test accounts left out. */
 export async function collectDigest(
   db: Db,
@@ -134,8 +182,6 @@ export async function collectDigest(
   const { ours, testUsers, names } = context;
   const theirs = <T extends { workspaceId: string }>(rows: T[]) =>
     rows.filter((row) => !ours.has(row.workspaceId));
-  const job = schema.jobTiming;
-  const decisions = schema.routeDecision;
 
   const [signups, installs, macApp, decided, machineJobs] = await Promise.all([
     db
@@ -160,26 +206,10 @@ export async function collectDigest(
         if (isMissingTable(error)) return [];
         throw error;
       }),
-    db
-      .select({
-        workspaceId: decisions.workspaceId,
-        step: decisions.step,
-        jobs: sql<number>`count(*)`,
-      })
-      .from(decisions)
-      .where(between(decisions.createdAt, period))
-      .groupBy(decisions.workspaceId, decisions.step),
-    db
-      .select({
-        workspaceId: schema.workspace.id,
-        machineId: job.machineId,
-        jobs: sql<number>`count(*)`,
-        ms: sql<number>`sum(${DURATION_MS})`,
-      })
-      .from(job)
-      .innerJoin(schema.workspace, eq(schema.workspace.installationId, job.installationId))
-      .where(and(between(job.completedAt, period), isNotNull(job.machineId), RAN))
-      .groupBy(schema.workspace.id, job.machineId),
+    db.all<{ workspaceId: string; step: string | null; jobs: number }>(decisionsQuery(period)),
+    db.all<{ workspaceId: string; machineId: string; jobs: number; ms: number }>(
+      machineJobsQuery(period),
+    ),
   ]);
 
   const person = (row: { id: string; role: string | null }) =>
@@ -234,14 +264,11 @@ export async function collectDigest(
   };
 }
 
-const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
-const count = (n: number) => compact.format(n);
-
-function names(list: string[]) {
-  const shown = list.slice(0, NAMES_SHOWN).map((name) => `*${esc(name)}*`);
-  const more = list.length - shown.length;
-  return more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
-}
+const names = (list: string[]) =>
+  listed(
+    list.map((name) => `*${esc(name)}*`),
+    NAMES_SHOWN,
+  );
 
 /** "+29%" from the period before, "new" from nothing, or blank when there's nothing to compare. */
 function change(now: number, before: number) {
@@ -334,7 +361,8 @@ export function formatDigest(
     { type: "section", text: { type: "mrkdwn", text: heading } },
     {
       type: "table",
-      column_settings: [null, { align: "right" }, { align: "right" }, { align: "right" }],
+      // Slack refuses the whole message for a null here; {} keeps a column's defaults.
+      column_settings: [{}, { align: "right" }, { align: "right" }, { align: "right" }],
       rows: [
         ["Metric", head![1]!, head![2]!, "Change"].map(cell),
         ...body.map(([label, ...numbers]) =>
@@ -367,17 +395,18 @@ export async function postDigest(url: string, digest: Digest, fetcher: typeof fe
   await postToWebhook(url, digest.text, fetcher);
 }
 
-/** One digest for `period`, with the period before it to compare. */
+/**
+ * One digest for `period`, with the period before it to compare. One period at a time: D1 runs one
+ * query at once and sheds everyone's when too much lands within a few seconds.
+ */
 export async function buildDigest(
   db: Db,
   kind: "daily" | "weekly",
   period: Period,
   context: DigestContext,
 ) {
-  const [now, before] = await Promise.all([
-    collectDigest(db, period, context),
-    collectDigest(db, previousPeriod(period), context),
-  ]);
+  const now = await collectDigest(db, period, context);
+  const before = await collectDigest(db, previousPeriod(period), context);
   return formatDigest(kind, period, now, before);
 }
 
@@ -395,15 +424,16 @@ export async function sendOperatorDigests(
   const db = createReplicaDb(env.DB);
   const context = await digestContext(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));
   const { day, week } = digestPeriods(at);
-  const digests = [buildDigest(db, "daily", day, context)];
-  if (week) digests.push(buildDigest(db, "weekly", week, context));
+  const digests: { kind: "daily" | "weekly"; period: Period }[] = [{ kind: "daily", period: day }];
+  if (week) digests.push({ kind: "weekly", period: week });
   let sent = 0;
-  for (const digest of digests) {
+  // The week's reads start once the day's digest is out, so they can't take it down with them.
+  for (const { kind, period } of digests) {
     try {
-      await postDigest(url, await digest, fetcher);
+      await postDigest(url, await buildDigest(db, kind, period, context), fetcher);
       sent += 1;
     } catch (error) {
-      log.error("operator.digest_not_sent", "operator digest not sent", { error });
+      log.error("operator.digest_not_sent", "operator digest not sent", { kind, error });
     }
   }
   return sent;

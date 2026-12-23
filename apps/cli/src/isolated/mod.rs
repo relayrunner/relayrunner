@@ -11,6 +11,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::time::Duration;
 
 const RUNNER_IMAGE: &str = "ghcr.io/actions/actions-runner";
 const RELEASES: &str = "https://github.com/apple/container/releases";
@@ -785,8 +786,11 @@ pub fn run_args(
     args
 }
 
+const DELETE_LIMIT: Duration = Duration::from_secs(60);
+
 /// Deletes a job's VM after a run that didn't end cleanly. The first delete can fail while the
-/// VM's processes are still being killed, so it gets a second try.
+/// VM's processes are still being killed, so it gets a second try. Neither try may hang: the job's
+/// slot isn't free until this returns.
 pub async fn cleanup(route_id: &str, isolation: &Arc<Isolation>) {
     let name = container_name(route_id);
     let delete = if isolation.sandbox.is_some() {
@@ -795,8 +799,11 @@ pub async fn cleanup(route_id: &str, isolation: &Arc<Isolation>) {
         "delete"
     };
     let args = [delete, "--force", name.as_str()];
-    if call(&args, Some(&isolation.debug), false).await.0 != Some(0) {
-        call(&args, Some(&isolation.debug), false).await;
+    for _ in 0..2 {
+        let call = call(&args, Some(&isolation.debug), false);
+        if let Ok((Some(0), _)) = tokio::time::timeout(DELETE_LIMIT, call).await {
+            return;
+        }
     }
 }
 

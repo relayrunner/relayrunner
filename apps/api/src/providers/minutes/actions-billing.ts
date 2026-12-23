@@ -28,11 +28,13 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
   notInArray,
   or,
   sql,
 } from "drizzle-orm";
 import { UNREAD_REASONS } from "@relayrunner/email";
+import { STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
 import { recordOverage } from "../../reports/activity.ts";
 import { createAuth } from "../../auth/auth.ts";
 import { changedRows, jsonStatements } from "../../db/changed-rows.ts";
@@ -57,8 +59,22 @@ import { GitHubAccessError, GitHubError } from "../../github/github-api.ts";
 import { appInstallationToken } from "../../github/github-app.ts";
 import { log } from "../../log.ts";
 import { isTransient } from "../../transient.ts";
+import { enterpriseTrialEnd } from "./enterprise-trial.ts";
+import {
+  accountQuotaPlan,
+  dropOldIncludedMinutes,
+  enterpriseQuotaPlan,
+  includedMinutesRow,
+  ownMinutes,
+} from "./included-minutes-setting.ts";
 import { type DayUsage, projectMinutes } from "./minutes-projection.ts";
-import type { AccountUsage, AccountUsageReason } from "@relayrunner/api-types";
+import {
+  type AccountUsage,
+  type AccountUsageReason,
+  ENTERPRISE_QUOTA_MINUTES,
+  ENTERPRISE_TRIAL_QUOTA_MINUTES,
+  type MinutesProjection,
+} from "@relayrunner/api-types";
 
 /**
  * Included Actions minutes per plan. GitHub counts them in Linux 2-core minutes; other runners use
@@ -74,9 +90,6 @@ export const PLAN_QUOTA_MINUTES: Record<string, number> = {
 // as "not available" until the App is installed on the enterprise too.
 const ENTERPRISE_PLANS = new Set(["enterprise", "business_plus"]);
 
-// Included Actions minutes for a GitHub Enterprise Cloud enterprise, shared by all its orgs.
-export const ENTERPRISE_QUOTA_MINUTES = 50_000;
-
 // USD per Linux 2-core minute (Nov 2026). Converts what a cycle's usage is worth into quota minutes,
 // so a macOS minute counts as the ~10 Linux minutes of quota it uses.
 export const LINUX_MINUTE_USD = 0.006;
@@ -87,7 +100,8 @@ export const BURN_WINDOW_MS = 2 * HOUR_MS;
 // Shorter than this between the first and last reading in the window gives no burn rate.
 const MIN_BURN_SPAN_MS = 10 * 60_000;
 export const READING_RETENTION_MS = 48 * HOUR_MS;
-// An account whose billing GitHub refused is read again after this long, or sooner once something
+// An account whose billing GitHub refused is read again after this long, about hourly while its last
+// good read is recent, or sooner once something
 // that could fix it happens: the installation changes (permissions accepted), the owner of a
 // personal account signs in again, or the org installs the Spend App.
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
@@ -132,8 +146,16 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
     gt(schema.spendInstallation.createdAt, checkedAt),
     gt(schema.account.updatedAt, checkedAt),
   );
-  // A read GitHub refused waits REFUSED_RETRY_MS.
+  // A read GitHub refused waits REFUSED_RETRY_MS, or about an hour while a strict minutes limit still
+  // trusts the last count: a refusal can pass, and the limit skips its step once that count is old.
+  // An owner who has to sign in again is waited for (above).
+  const passing = and(
+    gt(schema.actionsBilling.readAt, new Date(now.getTime() - STALE_MINUTES_HOURS * HOUR_MS)),
+    lt(checkedAt, new Date(now.getTime() - IDLE_POLL_MS)),
+    ne(schema.actionsBilling.failure, "sign_in_needed"),
+  );
   const retryDue = or(
+    passing,
     isNull(schema.actionsBilling.failure),
     notInArray(schema.actionsBilling.failure, REFUSALS),
     lt(checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),
@@ -443,6 +465,8 @@ export async function pollInstallation(
   ]);
 
   await saveDays(db, installation.id, dailyMinutes(items, privacy));
+  if (kind !== "enterprise" && plan.status === "fulfilled" && plan.value)
+    await dropOldIncludedMinutes(db, installation.id, plan.value, ENTERPRISE_PLANS.has(plan.value));
 
   // GitHub billed overage: the account went past its included minutes. The Activity log says so
   // once per cycle, and the dashboard shows a banner while overageAmount stays above 0 (#117).
@@ -694,13 +718,14 @@ function logFailure(installationId: number, error: unknown) {
 /**
  * One installation's usage this cycle, or null when there's no such installation. `withProjection`
  * is the dashboard's and digest's read: it adds the run-out projection, and an enterprise's minutes
- * overage (routing's read leaves it 0).
+ * overage (routing's read leaves it 0). `org` is the asking org's installation, when this reads its
+ * enterprise: the trial and included minutes its workspace set decide the quota.
  */
 export async function accountUsage(
   db: Db,
   installationId: number,
   now = new Date(),
-  { withProjection = false } = {},
+  { withProjection = false, org }: { withProjection?: boolean; org?: number } = {},
 ): Promise<AccountUsage | null> {
   const [installation] = await db
     .select({
@@ -741,7 +766,10 @@ export async function accountUsage(
   if (installation.enterpriseInstallationId !== null) {
     // The org's own share is only read for the dashboard, alongside the enterprise's.
     const [shared, orgUsedMinutes] = await Promise.all([
-      accountUsage(db, installation.enterpriseInstallationId, now, { withProjection }),
+      accountUsage(db, installation.enterpriseInstallationId, now, {
+        withProjection,
+        org: installationId,
+      }),
       withProjection
         ? orgShareOfEnterprise(
             db,
@@ -768,7 +796,7 @@ export async function accountUsage(
   const plan = billing?.plan ?? null;
   const readThisCycle = !!billing?.readAt && billing.readAt >= start;
 
-  const [totals, readings, days] = await Promise.all([
+  const [totals, readings, days, trialEnd, ownRow] = await Promise.all([
     // An enterprise's report spans every org's repos, so its routing reads take the totals the
     // last poll worked out rather than adding them up again on every job.
     enterprise
@@ -789,7 +817,25 @@ export async function accountUsage(
       )
       .orderBy(asc(schema.actionsUsageReading.readAt)),
     withProjection ? readDays(db, installationId, start) : null,
+    org === undefined ? null : enterpriseTrialEnd(db, org, now),
+    includedMinutesRow(db, org ?? installationId),
   ]);
+
+  // What a number set here is for. An org whose enterprise we can't read has none: its own usage
+  // says nothing about the minutes it shares.
+  const quotaPlan = enterprise
+    ? enterpriseQuotaPlan(installation.accountId)
+    : plan && ENTERPRISE_PLANS.has(plan)
+      ? null
+      : plan || billing?.readAt
+        ? accountQuotaPlan(plan, ownRow)
+        : null;
+  const planMinutes = enterprise
+    ? ENTERPRISE_QUOTA_MINUTES
+    : (PLAN_QUOTA_MINUTES[plan ?? ""] ?? null);
+  const own = ownMinutes(ownRow, quotaPlan);
+  // A trial's number is for its 30 days, so the workspace's own waits until it ends.
+  const quotaMinutes = trialEnd ? ENTERPRISE_TRIAL_QUOTA_MINUTES : (own ?? planMinutes);
 
   const reason: AccountUsageReason | null = billing?.failure
     ? (billing.failure as AccountUsageReason)
@@ -799,15 +845,10 @@ export async function accountUsage(
         ? null
         : plan && ENTERPRISE_PLANS.has(plan)
           ? "enterprise"
-          : !plan || !(plan in PLAN_QUOTA_MINUTES)
+          : quotaMinutes === null
             ? "unknown_plan"
             : null;
 
-  const quotaMinutes = enterprise
-    ? ENTERPRISE_QUOTA_MINUTES
-    : plan
-      ? (PLAN_QUOTA_MINUTES[plan] ?? null)
-      : null;
   return {
     installationId,
     accountLogin: installation.accountLogin,
@@ -829,18 +870,31 @@ export async function accountUsage(
     readAt: billing?.readAt?.toISOString() ?? null,
     spendApp,
     enterprise: null,
+    ...(org !== undefined && { enterpriseTrialEndsAt: trialEnd?.toISOString() ?? null }),
+    includedMinutes: quotaPlan ? { plan: quotaPlan, default: planMinutes, own } : null,
     ...(days && {
       projection: reason
         ? null
-        : projectMinutes({
-            days,
-            usedMinutes: totals.usedMinutes,
-            quotaMinutes,
-            cycleStart: start,
-            now,
-          }),
+        : withinTrial(
+            projectMinutes({
+              days,
+              usedMinutes: totals.usedMinutes,
+              quotaMinutes,
+              cycleStart: start,
+              now,
+            }),
+            trialEnd,
+          ),
     }),
   };
+}
+
+// A trial that ends before the reset gives way to the paid plan's minutes, or the workspace's own
+// number, so where the cycle is headed is only known if the trial's minutes run out first.
+function withinTrial(projection: MinutesProjection | null, trialEnd: Date | null) {
+  if (!projection || !trialEnd || trialEnd >= new Date(projection.resetsAt)) return projection;
+  if (projection.outlook === "over") return projection;
+  return projection.runsOutAt && new Date(projection.runsOutAt) < trialEnd ? projection : null;
 }
 
 // The cycle's totals, added up from its stored rows.

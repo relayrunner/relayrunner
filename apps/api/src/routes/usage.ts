@@ -67,7 +67,7 @@ export const usageRoutes = new Hono<AppEnv>()
     const filters = parseRunFilters(query);
     const [report, routed] = await Promise.all([
       usageReport(c.var.db, c.var.workspace.id, window, filters),
-      routedTotals(c.var.db, c.var.workspace.id, window, filters),
+      routedTotals(c.var.db, c.var.workspace, window, filters),
     ]);
     return c.json({ ...report, routed } satisfies UsageReport);
   })

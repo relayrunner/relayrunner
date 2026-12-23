@@ -56,10 +56,12 @@ import {
   type Tab,
   USAGE_TABS,
 } from "@/components/page-tabs";
+import { DemoNotice } from "@/components/demo-notice";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
 import { StatusBanner, StatusLink } from "@/components/service-status";
+import { TrialBanner } from "@/components/trial-banner";
 import { parseWorkflowParam } from "@/lib/workflow-ref";
 import {
   RUNNER_DEFAULT_RANGE,
@@ -71,13 +73,14 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkspaceMark, WorkspaceMenu } from "@/components/workspace-menu";
 import { setWorkspace } from "@/lib/analytics";
+import { api } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
 import { loadFlags } from "@/lib/flags";
 import { isGitHubOutcome } from "@/lib/github";
 import { FIXED_STATUS } from "@relayrunner/providers/catalog";
 import { catalogProviders, loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
 import { canManage, isOperator } from "@/lib/roles";
-import type { FlagKey } from "@relayrunner/api-types";
+import type { FlagKey, PlanUsage } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
@@ -101,17 +104,19 @@ const WorkflowSheet = lazy(() =>
   import("@/components/workflow-sheet").then((m) => ({ default: m.WorkflowSheet })),
 );
 
-const devWorkspace: CurrentWorkspace = {
+/** The workspace while sample data answers: the dev preview and the public demo. */
+const sampleWorkspace: CurrentWorkspace = {
   workspace: {
     id: "dev",
-    name: "Dev workspace",
-    slug: "dev",
-    logo: "https://github.com/relayrunner.png?size=96",
-    createdAt: new Date(0).toISOString(),
+    name: "Acme",
+    slug: "acme",
+    logo: null,
+    createdAt: "2026-09-14T00:00:00Z",
   },
   role: "owner",
   installations: [],
   provider: null,
+  trial: null,
 };
 
 // Pathless layout for pages that act on a workspace. Sends users without one to /welcome (installing
@@ -151,12 +156,15 @@ export const Route = createFileRoute("/_authed/_workspace")({
   },
   beforeLoad: async ({ context, location }) => {
     if (authDisabled || !context.session) {
-      // The dev preview's sample catalog labels some providers Verified or Community.
       const [flags] = await Promise.all([
-        loadFlags(devWorkspace.workspace.id),
+        loadFlags(sampleWorkspace.workspace.id),
         loadProviderCatalog(),
       ]);
-      return { current: devWorkspace, flags };
+      // `?sample=paid-trial` is on a trial, as its Plan page says (lib/sample/usage.ts).
+      const usage = authDisabled ? await api<PlanUsage>("/usage/plan") : null;
+      const trial = usage?.trial ? { plan: usage.name, endsAt: usage.endsAt! } : null;
+      const current = { ...sampleWorkspace, trial };
+      return { current, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
     const named = textParam((location.search as { workspace?: unknown }).workspace);
@@ -300,7 +308,7 @@ function WorkspaceLayout() {
   const { user, current } = Route.useRouteContext();
   const { runner, runnerRange, wf, wfRange } = Route.useSearch();
   const workflow = useMemo(() => parseWorkflowParam(wf), [wf]);
-  const showAdmin = authDisabled || isOperator(user);
+  const showAdmin = isOperator(user);
   const matchRoute = useMatchRoute();
   const inSettings = matchRoute({ to: "/settings", fuzzy: true });
   // The console's provider: the workspace's own, or the one an operator opened.
@@ -376,6 +384,8 @@ function WorkspaceLayout() {
           on long ones. */}
       <main className="flex min-w-0 flex-col">
         <StatusBanner />
+        {import.meta.env.DEMO && <DemoNotice />}
+        {current.trial && <TrialBanner trial={current.trial} />}
         <div className="flex-1 p-4 sm:p-8">
           <OwnerPending current={current} />
           {/* From the click on another workspace until its page has loaded, so the old
@@ -893,14 +903,17 @@ function SidebarFoot({
         item={{ to: "/settings", label: "Settings", icon: SettingsIcon }}
         collapsed={collapsed}
       />
-      <CollapsedTooltip label="Feedback" collapsed={collapsed}>
-        <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
-          <button type="button" className={cn(navLink, navItem, "w-full")}>
-            <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
-            <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
-          </button>
-        </FeedbackPopover>
-      </CollapsedTooltip>
+      {/* Nothing would receive it in the demo. */}
+      {!import.meta.env.DEMO && (
+        <CollapsedTooltip label="Feedback" collapsed={collapsed}>
+          <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
+            <button type="button" className={cn(navLink, navItem, "w-full")}>
+              <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+              <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
+            </button>
+          </FeedbackPopover>
+        </CollapsedTooltip>
+      )}
       <CollapsedTooltip label="Docs" collapsed={collapsed}>
         <a href={DOCS_URL} className={cn(navLink, navItem)}>
           <BookOpenIcon aria-hidden className="size-4 shrink-0" />

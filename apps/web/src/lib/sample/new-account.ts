@@ -20,7 +20,7 @@ import type {
 import type { RunnerPlatform } from "@relayrunner/providers";
 import { DAY_MS } from "@/lib/job-times";
 import { githubPerMinute } from "./overview";
-import { seededRandom } from "./shared";
+import { linuxPrice, seededRandom } from "./shared";
 
 const STAGES = {
   /** Installed a minute ago: the import is still reading GitHub. */
@@ -186,7 +186,8 @@ function dayEntries(stage: Stage, day: number, now: number): Entry[] {
       system,
       jobs: runs * share,
       failed: failed * share,
-      meanSec: provider === "github" ? meanSec : meanSec * 0.72,
+      // Faster on its own machine only: the providers are real, and these times are made up.
+      meanSec: provider === "machine" ? meanSec * 0.72 : meanSec,
       waitSec,
       minutes: runs * share * billed,
       cost: runs * share * billed * perMinute,
@@ -197,7 +198,7 @@ function dayEntries(stage: Stage, day: number, now: number): Entry[] {
     const rest = 1 - ROUTED.machine - ROUTED.blacksmith;
     return [
       on("machine", ROUTED.machine, 0, 4),
-      on("blacksmith", ROUTED.blacksmith, githubRate / 2, 6),
+      on("blacksmith", ROUTED.blacksmith, linuxPrice("blacksmith", vcpus) ?? 0, githubWait),
       on("github", rest, githubRate, githubWait),
     ];
   });

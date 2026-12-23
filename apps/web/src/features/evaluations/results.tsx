@@ -229,7 +229,7 @@ export function Results({
             value={clock(report.warm.ms)}
             detail={
               warm
-                ? `${warm.text} than ${clock(report.baseline.medianMs)} today`
+                ? `${warm.text} ${warm.pct === 0 ? "as" : "than"} ${clock(report.baseline.medianMs)} today`
                 : blocked
                   ? needsRun(clock(report.baseline.medianMs))
                   : partial !== null

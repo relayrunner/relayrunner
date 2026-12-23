@@ -25,6 +25,13 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
+import { accountUsage } from "../providers/minutes/actions-billing.ts";
+import { setEnterpriseTrial } from "../providers/minutes/enterprise-trial.ts";
+import {
+  isIncludedMinutes,
+  setIncludedMinutes,
+} from "../providers/minutes/included-minutes-setting.ts";
+import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
@@ -72,7 +79,11 @@ import {
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
-import type { AutoJobs, ProviderDisconnect } from "@relayrunner/api-types";
+import {
+  type AutoJobs,
+  MAX_INCLUDED_MINUTES,
+  type ProviderDisconnect,
+} from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -99,7 +110,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider] = await Promise.all([
+    const [installations, provider, trial] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
@@ -107,6 +118,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .orderBy(asc(schema.githubInstallation.accountLogin)),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
+      workspaceTrial(db, workspace.id),
     ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
@@ -120,6 +132,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       role,
       ownerPending,
       provider,
+      trial,
       installations: installations.map(present),
     });
   })
@@ -575,6 +588,55 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.skip_unhealthy", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Says the org's GitHub enterprise is on a trial, or no longer is
+  // (src/providers/minutes/enterprise-trial.ts). Owners and admins, like the order.
+  .put("/:id/enterprise-trial", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+    if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const usage = await accountUsage(c.var.db, installationId);
+    if (!usage?.enterprise)
+      throw new AppError("INVALID_REQUEST", {
+        message: "RelayRunner doesn't read a GitHub enterprise's minutes for this org.",
+      });
+    const previous = !!usage.enterpriseTrialEndsAt;
+    // Turning it on again would push its end back, so a repeat changes nothing.
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: () => setEnterpriseTrial(c.var.db, installationId, enabled),
+      event: { type: "settings.enterprise_trial", data: { enabled } },
+    });
+    return c.json({ enabled, previous });
+  })
+  // Sets the GitHub account's included minutes a month, or with null goes back to the plan's usual
+  // number (src/providers/minutes/included-minutes-setting.ts). Owners and admins, like the order.
+  .put("/:id/included-minutes", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { minutes?: unknown } | null;
+    const minutes = body?.minutes;
+    if (minutes !== null && !isIncludedMinutes(minutes))
+      throw new AppError("INVALID_REQUEST", {
+        message: `Included minutes are a whole number from 1 to ${MAX_INCLUDED_MINUTES.toLocaleString("en-US")}.`,
+      });
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const setting = (await accountUsage(c.var.db, installationId))?.includedMinutes;
+    if (!setting)
+      throw new AppError("INVALID_REQUEST", {
+        message:
+          "GitHub doesn't share the minutes this account uses yet, so there's nothing to count.",
+      });
+    const previous = setting.own;
+    await changeSetting(c, id, {
+      previous,
+      next: minutes,
+      write: () => setIncludedMinutes(c.var.db, installationId, setting.plan, minutes),
+      event: { type: "settings.included_minutes", data: { minutes } },
+    });
+    return c.json({ minutes, previous });
   })
   // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars

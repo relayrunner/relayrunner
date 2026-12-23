@@ -4,7 +4,9 @@
  * Most pings go out as they happen, through the operator-pings queue (src/operator/ping-queue.ts):
  * a new signup, an App install, a workspace's first machine and its first run on a machine, its
  * first run on each cloud provider other than GitHub,
- * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall. The code
+ * someone's first use of the Mac app, a provider evaluation started, feedback sent, and an uninstall.
+ * Installs and uninstalls wait a couple of minutes, so related ones go out together
+ * (src/operator/install-pings.ts). The code
  * that writes the row queues a message naming it; handleOperatorPingBatch reads the row back,
  * renders the ping and posts it. A failed post retries with backoff. Each ping is keyed by what it's
  * about (operator_ping_sent), so a repeated message, or a second machine arriving, posts nothing.
@@ -21,6 +23,7 @@
  * workspaces where everyone is a test account or an operator.
  */
 import { relaysPerWindow } from "@relayrunner/activity";
+import { PLANS } from "@relayrunner/billing";
 import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
@@ -34,34 +37,26 @@ import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { readBalance } from "../balance.ts";
 import { usdText } from "./grant-credit.ts";
 import {
-  adminWorkspaceUrl,
   esc,
+  githubLink,
   opsSlack,
   type OperatorNotice,
   postToWebhook,
-  slackLink,
   workspaceLink,
 } from "./notify.ts";
-import { type OperatorPingMessage, enqueueOperatorPing } from "./ping-queue.ts";
+import { groupText, postInstallGroup } from "./install-pings.ts";
+import { accountTypeOf, dropInstallPing, type Uninstall } from "./install-ping-queue.ts";
+import { FIRST_FRESH_MS, type OperatorPingMessage } from "./ping-queue.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
 import { dashboardUrl } from "../email.ts";
 import { log } from "../log.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, utcDayKey } from "../time.ts";
 
 export const PING_WINDOW_MS = 15 * 60 * 1000;
 
 const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
-
-// A workspace's first machine, first machine run or install is pinged only while this fresh, so a
-// machine reconnecting or a sign-in re-saving an old workspace doesn't announce it again.
-export const FIRST_FRESH_MS = 2 * 60 * 60 * 1000;
-
-/** A Slack mrkdwn link on GitHub, for a path such as `owner/repo/actions/runs/1`. */
-export function githubLink(path: string, text: string) {
-  return slackLink(`https://github.com/${encodeURI(path)}`, text);
-}
 
 /**
  * The test accounts' users, and the workspaces that are only theirs: everyone in it is a test
@@ -140,9 +135,13 @@ function noticeKind(
       return "usage-limit";
     case "outsized":
       return "outsized";
+    case "long_waits":
+      return "long-waits";
     case "credit_granted":
       return "grant";
     case "balance_funded":
+    case "payment_reversed":
+    case "plan_changed":
       return "funding";
     default:
       return "milestone";
@@ -167,27 +166,48 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "feedback_triage":
       return `${message.kind}:${message.feedbackId}`;
     case "usage_limited":
+      return `usage_limited:${message.workspaceId}:${message.day}${message.soft ? ":soft" : ""}`;
     case "outsized":
+    case "long_waits":
       return `${message.kind}:${message.workspaceId}:${message.day}`;
     case "credit_granted":
       return `credit_granted:${message.creditId}`;
     case "balance_funded":
       return `balance_funded:${message.creditId}`;
+    case "payment_reversed":
+      return `payment_reversed:${message.objectId}:${message.reason}`;
+    case "plan_changed":
+      return `plan_changed:${message.subscriptionId}:${message.change}:${message.at}`;
     case "text":
     case "event_delivery":
+    case "install_group":
       return null;
   }
 }
 
+/** What jobs on a runner order step wait for, such as "self-hosted machines". */
+function waitedFor(step: string) {
+  if (step === "machine") return "self-hosted machines";
+  if (step === "github") return "GitHub-hosted runners";
+  if (step === "unknown") return "a runner"; // the pick named no step
+  return `${esc(providerName(step))} runners`;
+}
+
 /** A workspace's name for a ping, or null when it's gone or one of ours. */
 async function workspaceName(db: Db, workspaceId: string, exclusions: () => Promise<Exclusions>) {
+  const name = await anyWorkspaceName(db, workspaceId);
+  if (name === null || (await exclusions()).ours.has(workspaceId)) return null;
+  return name;
+}
+
+/** A workspace's name, ours included, or null when it's gone. */
+async function anyWorkspaceName(db: Db, workspaceId: string) {
   const [workspace] = await db
     .select({ name: schema.workspace.name })
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId))
     .limit(1);
-  if (!workspace || (await exclusions()).ours.has(workspaceId)) return null;
-  return workspace.name;
+  return workspace?.name ?? null;
 }
 
 /**
@@ -202,13 +222,16 @@ export async function renderOperatorPing(
   dashboard?: string,
 ): Promise<string | null> {
   const named = (id: string, name: string) => workspaceLink({ id, name }, dashboard);
+  const n = (value: number) => value.toLocaleString("en-US");
   const fresh = (at: Date) => at.getTime() >= now - FIRST_FRESH_MS;
   switch (message.kind) {
     case "text":
       return message.text;
 
-    // Not a ping: handleOperatorPingBatch delivers it to the webhook before rendering.
+    // handleOperatorPingBatch delivers these before rendering: one goes to a webhook, and the other
+    // posts several held pings together.
     case "event_delivery":
+    case "install_group":
       return null;
 
     // Every grant, our own workspaces included: it's money, and the other operators should see it.
@@ -264,9 +287,68 @@ export async function renderOperatorPing(
       return `:moneybag: ${who} added ${amount} to ${where}'s balance. ${now}`;
     }
 
+    // Every refund and dispute, our own workspaces included: it's money going back.
+    case "payment_reversed": {
+      const where = message.workspaceId
+        ? named(
+            message.workspaceId,
+            (await anyWorkspaceName(db, message.workspaceId)) ?? message.workspaceId,
+          )
+        : `customer ${esc(message.customerId ?? "unknown")}`;
+      const amount = usdText(message.amountCents * 10_000);
+      const what = message.balance ? "top-up" : "plan payment";
+      const balance =
+        message.balance && message.workspaceId
+          ? ` Its balance is now ${usdText((await readBalance(db, message.workspaceId)).balanceMicros)}.`
+          : "";
+      const due = message.dueBy
+        ? ` Evidence is due ${new Date(message.dueBy * 1000).toISOString().slice(0, 10)}.`
+        : "";
+      switch (message.reason) {
+        case "refund":
+          return `:leftwards_arrow_with_hook: Refunded ${amount} of a ${what} for ${where}.${message.balance ? " It came off the balance and auto top-up is off." : ""}${balance}`;
+        case "dispute":
+          return `:rotating_light: A ${amount} ${what} for ${where} was disputed. Stripe took the money back.${message.balance ? " It came off the balance and auto top-up is off." : ""}${balance}${due} Respond in Stripe.`;
+        case "inquiry":
+          return `:mag: The bank opened an inquiry on a ${amount} ${what} for ${where}. Nothing was taken yet.${due} Respond in Stripe.`;
+        case "dispute_won":
+          return `:white_check_mark: Won the dispute on a ${amount} ${what} for ${where}.${message.balance ? " The money went back on the balance." : ""}${balance}`;
+        case "dispute_lost":
+          return `:x: Lost the dispute on a ${amount} ${what} for ${where}.${balance}`;
+      }
+    }
+
+    // Every subscription, our own workspaces included: it's money coming in, or about to stop.
+    case "plan_changed": {
+      const where = named(
+        message.workspaceId,
+        (await anyWorkspaceName(db, message.workspaceId)) ?? message.workspaceId,
+      );
+      const plan = PLANS[message.plan].name;
+      switch (message.change) {
+        case "subscribed": {
+          const price =
+            message.amountCents === null
+              ? ""
+              : ` for ${usdText(message.amountCents * 10_000)} a month`;
+          return `:credit_card: ${where} subscribed to ${plan}${price}.${message.status === "trialing" ? " The first payment is when their trial ends." : ""}`;
+        }
+        case "canceled": {
+          const ends = message.endsAt ? ` It ends ${utcDayKey(message.endsAt)}.` : "";
+          return `:calendar: ${where} canceled ${plan}.${ends}`;
+        }
+        case "resumed":
+          return `:repeat: ${where} kept ${plan} after canceling. It renews again.`;
+        case "ended":
+          return `:x: ${where}'s ${plan} subscription ended. Stripe has it as ${esc(message.status)}.`;
+      }
+    }
+
     case "usage_limited": {
       const name = await workspaceName(db, message.workspaceId, exclusions);
       if (!name) return null;
+      if (message.soft)
+        return `:chart_with_upwards_trend: ${named(message.workspaceId, name)} passed its soft limit of ${relaysPerWindow(message)}: its jobs keep routing`;
       return `:no_entry: ${named(message.workspaceId, name)} passed its limit of ${relaysPerWindow(message)}: its jobs run on GitHub-hosted until the window resets`;
     }
 
@@ -276,8 +358,16 @@ export async function renderOperatorPing(
       // A ping queued before routed counts existed has nothing to compare.
       if (message.routed === undefined) return null;
       const share = Math.round((message.routed / message.totalRouted) * 100);
-      const n = (value: number) => value.toLocaleString("en-US");
       return `:elephant: ${named(message.workspaceId, name)} routed ${share}% of all routed jobs in the last 24 hours (${n(message.routed)} of ${n(message.totalRouted)}; ${n(message.jobs)} jobs seen in all)`;
+    }
+
+    case "long_waits": {
+      const name = await workspaceName(db, message.workspaceId, exclusions);
+      if (!name) return null;
+      const share = Math.round((message.over15m / message.jobs) * 100);
+      const hour = message.over1h ? ` ${n(message.over1h)} waited over an hour.` : "";
+      const never = message.neverRan ? ` ${n(message.neverRan)} never started.` : "";
+      return `:hourglass_flowing_sand: ${named(message.workspaceId, name)} may be having trouble: ${n(message.over15m)} of ${n(message.jobs)} routed jobs (${share}%) waited over 15 minutes in the last 24 hours, mostly for ${waitedFor(message.step)}.${hour}${never}`;
     }
 
     case "signup": {
@@ -296,31 +386,15 @@ export async function renderOperatorPing(
       return `:wave: New signup: *${esc(user.name)}* (${esc(user.email)})`;
     }
 
-    case "install": {
-      const [install] = await db
-        .select({
-          id: schema.workspace.id,
-          createdAt: schema.workspace.createdAt,
-          login: schema.githubInstallation.accountLogin,
-          type: schema.githubInstallation.accountType,
-          selection: schema.githubInstallation.repositorySelection,
-        })
-        .from(schema.workspace)
-        .innerJoin(
-          schema.githubInstallation,
-          eq(schema.githubInstallation.id, schema.workspace.installationId),
-        )
-        .where(eq(schema.workspace.id, message.workspaceId))
-        .limit(1);
-      if (!install || !fresh(install.createdAt) || (await exclusions()).ours.has(install.id))
-        return null;
-      const kind = install.type === "Organization" ? "org" : "personal account";
-      const repos = install.selection === "all" ? "all repos" : "selected repos";
-      const admin = dashboard
-        ? `, ${slackLink(adminWorkspaceUrl(dashboard, install.id), "admin page")}`
-        : "";
-      return `:electric_plug: App installed on the ${kind} *${githubLink(install.login, install.login)}* (${repos}${admin})`;
-    }
+    // An install that couldn't be held for its group (install-ping-queue.ts).
+    case "install":
+      return groupText(
+        db,
+        [{ kind: "install", workspaceId: message.workspaceId, sender: null, enterprise: null }],
+        async () => (await exclusions()).ours,
+        dashboard,
+        now,
+      );
 
     // The workspace's first machine: its earliest arrival, while that's fresh.
     case "first_machine": {
@@ -653,12 +727,20 @@ export async function handleOperatorPingBatch(
     }
     const send = deliver(message.body);
     if (!send) {
+      if (message.body.kind === "install_group")
+        await dropInstallPing(db, message.body.key).catch(() => {});
       message.ack();
       continue;
     }
     const key = pingKey(message.body);
     let claimed = false;
     try {
+      if (message.body.kind === "install_group") {
+        const ours = async () => (await exclusions()).ours;
+        await postInstallGroup(db, message.body.key, send, ours, dashboard, now);
+        message.ack();
+        continue;
+      }
       if (key) {
         const [done] = await db
           .select({ key: sent.key })
@@ -818,19 +900,10 @@ export async function collectOperatorPings(
   return pings.sort((a, b) => a.at - b.at).map(({ key, text }) => ({ key, text }));
 }
 
-/** An installation about to be forgotten (the `installation.deleted` webhook), read once for every consumer. */
-export type Uninstall = {
-  workspaceId: string;
-  login: string;
-  accountType: "organization" | "personal";
-  /** Whole days it was installed. */
-  days: number;
-};
-
 /**
  * The installation an `installation.deleted` webhook is about to forget, or null when it stays
  * quiet: our own and test workspaces, and a workspace that's already gone (an operator delete).
- * The Slack ping (pingUninstall) and the PostHog event (product-events.ts) both use it.
+ * The Slack ping (install-pings.ts) and the PostHog event (product-events.ts) both use it.
  */
 export async function readUninstall(
   env: Env,
@@ -858,43 +931,9 @@ export async function readUninstall(
   return {
     workspaceId: install.id,
     login: install.login,
-    accountType: install.type === "Organization" ? "organization" : "personal",
+    accountType: accountTypeOf(install.type),
     days: Math.floor((now - install.createdAt.getTime()) / DAY_MS),
   };
-}
-
-/** The "App uninstalled" text for an installation about to be forgotten, or null (readUninstall). */
-export async function uninstallPingText(
-  env: Env,
-  db: Db,
-  installationId: number,
-  now = Date.now(),
-): Promise<string | null> {
-  const uninstall = await readUninstall(env, db, installationId, now);
-  return uninstall && uninstallText(uninstall);
-}
-
-function uninstallText({ login, accountType, days }: Uninstall) {
-  const kind = accountType === "organization" ? "org" : "personal account";
-  const when =
-    days === 0 ? "on the day it was installed" : `after ${days === 1 ? "1 day" : `${days} days`}`;
-  return `:wastebasket: App uninstalled from the ${kind} *${githubLink(login, login)}* ${when}`;
-}
-
-/**
- * Queues "App uninstalled" before the installation is forgotten, rendered now since nothing of it
- * is left for the consumer to read afterwards. A failure is logged, never thrown, so the uninstall
- * still goes through.
- */
-export async function pingUninstall(env: Env, uninstall: Uninstall) {
-  if (!opsSlack(env, "milestone")) return false;
-  try {
-    await enqueueOperatorPing({ kind: "text", text: uninstallText(uninstall) });
-    return true;
-  } catch (error) {
-    log.error("operator.uninstall_ping_failed", "uninstall ping not sent", { error });
-    return false;
-  }
 }
 
 /**

@@ -129,6 +129,37 @@ export type AccountUsageReason =
   | "not_read_yet"
   | "error";
 
+/** Included Actions minutes for a GitHub Enterprise Cloud enterprise, shared by all its orgs. */
+export const ENTERPRISE_QUOTA_MINUTES = 50_000;
+
+/**
+ * The same during a GitHub Enterprise Cloud trial
+ * (https://docs.github.com/en/enterprise-cloud@latest/admin/overview/setting-up-a-trial-of-github-enterprise-cloud).
+ */
+export const ENTERPRISE_TRIAL_QUOTA_MINUTES = 3000;
+
+/**
+ * Whether GitHub bills the account's jobs once its included minutes are used up. A trial's
+ * enterprise may have no billing set up, and GitHub may refuse its jobs instead: only billed
+ * overage says otherwise.
+ */
+export const billsPastQuota = (
+  usage: Pick<AccountUsage, "enterpriseTrialEndsAt" | "overageAmount">,
+) => !usage.enterpriseTrialEndsAt || usage.overageAmount > 0;
+
+/** The most included minutes a workspace can say its plan has. */
+export const MAX_INCLUDED_MINUTES = 10_000_000;
+
+/** An account's included minutes: the plan's usual number, and the workspace's own when it set one. */
+export interface IncludedMinutesSetting {
+  // What `own` was set for: the plan's name, or `enterprise:<account id>`. On another plan it
+  // doesn't count.
+  plan: string;
+  // What GitHub includes with the plan. Null for a plan we don't know.
+  default: number | null;
+  own: number | null;
+}
+
 /** One GitHub account's Actions usage this cycle, as GET /api/usage/actions and #117 read it. */
 export interface AccountUsage {
   installationId: number;
@@ -138,7 +169,8 @@ export interface AccountUsage {
   // Why it's not available; null when status is "ok".
   reason: AccountUsageReason | null;
   plan: string | null;
-  // From PLAN_QUOTA_MINUTES only. #117 applies its typed override on top.
+  // What the account's minutes are judged against: a trial's, else the workspace's own number, else
+  // the plan's. See `includedMinutes`.
   quotaMinutes: number | null;
   // Private-repo (and unknown-repo) Actions minutes this cycle, in Linux 2-core minutes.
   usedMinutes: number;
@@ -160,6 +192,12 @@ export interface AccountUsage {
   // The enterprise whose shared minutes these are (its slug), when the org is in one we read.
   // Every number above is then the enterprise's.
   enterprise: string | null;
+  // With `enterprise`: when its GitHub Enterprise trial stops counting, while an owner or admin has
+  // said it's on one. quotaMinutes is then the trial's. Null otherwise.
+  enterpriseTrialEndsAt?: string | null;
+  // The included minutes an owner or admin can change. Null when no number would help: the plan
+  // isn't known yet, or it's an enterprise's whose usage we can't read.
+  includedMinutes?: IncludedMinutesSetting | null;
   // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
   // dashboard's reads (withProjection).
   orgUsedMinutes?: number;
@@ -214,22 +252,42 @@ export interface UsageMeter {
   storedJobs: number;
 }
 
+/** A plan the workspace is trying for free and hasn't subscribed to. */
+export interface PlanTrial {
+  /** The plan's name, such as "Paid". */
+  plan: string;
+  /** ISO. */
+  endsAt: string;
+}
+
 /** GET /api/usage/plan: the workspace's plan, the limits it counts against, and its meter. */
 export interface PlanUsage {
   plan: string;
   /** The plan's name, such as "Free". */
   name: string;
-  /** When the plan ends (ISO), or null. */
+  /** When the plan ends (ISO), or null when it has no end or its subscription renews. */
   endsAt: string | null;
+  /** Whether that end is a free trial's, rather than a canceled subscription's. */
+  trial: boolean;
   /** Whether an operator set the workspace's own limits in place of its plan's. */
   ownLimits: boolean;
   /** Whether the workspace has a Stripe customer, so the billing portal can open. */
   billingAccount: boolean;
-  /** Null is no limit. */
-  limits: {
-    relaysPerMinute: number | null;
-    relaysPerDay: number | null;
-    jobsPerMonth: number | null;
-  };
+  limits: PlanUsageLimits;
+  /**
+   * The paid plan the workspace can subscribe to, or null when none would help. During a trial it's
+   * the plan to stay on, and `firstCharge` (ISO) is when the trial's free days run out; null is
+   * right away.
+   */
+  upgrade: { name: string; limits: PlanUsageLimits; firstCharge: string | null } | null;
   meter: UsageMeter;
+}
+
+/** Null is no limit. */
+export interface PlanUsageLimits {
+  relaysPerMinute: number | null;
+  relaysPerDay: number | null;
+  /** Whether jobs keep routing past the daily limit. */
+  relaysPerDaySoft: boolean;
+  jobsPerMonth: number | null;
 }

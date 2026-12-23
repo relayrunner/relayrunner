@@ -1,5 +1,5 @@
 import { Building2Icon, RefreshCwIcon, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { authDisabled } from "@/lib/auth-client";
 import { githubInstallHref } from "@/lib/github";
 import {
@@ -7,11 +7,11 @@ import {
   type ActionsUsage,
   getActionsUsage,
   refreshActionsUsage,
-  paceText,
   needsSpendApp,
   SPEND_APP_INSTALL_URL,
   unavailableText,
 } from "@/lib/actions-usage";
+import { paceText } from "@/lib/minutes-pace";
 import { QuotaMeter } from "@/components/quota-meter";
 import { timeAgo } from "@/lib/machines";
 import { cn, count as compactCount, percent } from "@/lib/utils";
@@ -43,7 +43,7 @@ export function useActionsUsage() {
       .then(setUsage, () => undefined)
       .finally(() => setRefreshing(false));
   };
-  return { usage, refresh, refreshing };
+  return { usage, setUsage, refresh, refreshing };
 }
 
 /** Red banner naming every account GitHub billed overage for this month. Null when none. */
@@ -82,11 +82,14 @@ export function ActionsMinutes({
   usage,
   onRefresh,
   refreshing = false,
+  children,
 }: {
   usage: AccountUsage;
   /** Reads GitHub billing again now. No button without it. */
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** Settings for these minutes, under the numbers. */
+  children?: ReactNode;
 }) {
   const unavailable = unavailableText(usage);
   const fix = fixLink(usage);
@@ -176,6 +179,7 @@ export function ActionsMinutes({
           )}
         </p>
       )}
+      {children}
     </div>
   );
 }
@@ -194,7 +198,9 @@ function fixLink(usage: AccountUsage) {
   return null;
 }
 
-const planName = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1).replace(/_/g, " ");
+/** A GitHub plan as people write it, such as "Team". */
+export const planName = (plan: string) =>
+  plan.charAt(0).toUpperCase() + plan.slice(1).replace(/_/g, " ");
 
 /**
  * Each connected account's included Actions minutes, for the GitHub provider page. Loads after the

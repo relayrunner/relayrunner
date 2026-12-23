@@ -137,7 +137,7 @@ export const ERRORS = {
   PROVIDER_NOT_LINKED: {
     status: 404,
     message:
-      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.app to link one.",
+      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.dev to link one.",
   },
   PROVIDER_WORKSPACE_TAKEN: {
     status: 409,
@@ -248,6 +248,10 @@ export const ERRORS = {
   STRIPE_PRICE_MISSING: {
     status: 503,
     message: "This plan has no price yet. Try again later.",
+  },
+  ALREADY_SUBSCRIBED: {
+    status: 409,
+    message: "This workspace already has a subscription. Choose Manage billing to change it.",
   },
   BALANCE_TOP_UP_AMOUNT: {
     status: 400,

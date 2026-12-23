@@ -1,97 +1,89 @@
 // Usage and free-check savings for the dev preview (lib/sample/answers.ts).
+import {
+  daysThisMonth,
+  groupLanes,
+  isRouted,
+  type Lane,
+  laneLengths,
+  PUBLIC_REPO,
+  RUNNERS,
+  sampleLanes,
+  sum,
+  tally,
+} from "./ledger";
+import { sampleParam } from "./param";
+import { JOINED } from "./people";
+import { DAY_MS } from "@/lib/job-times";
 import type { FreeCheckSavings, PlanUsage, UsageReport, UsageRow } from "@/lib/usage";
 
-const TOTAL_KEYS = [
-  "jobs",
-  "shortJobs",
-  "runSeconds",
-  "billedMinutes",
-  "shortBilledMinutes",
-  "cost",
-  "shortCost",
-  "roundingCost",
-] as const satisfies (keyof UsageReport["totals"])[];
+// The upper end, in seconds, of each bar in "How long jobs ran".
+const LENGTHS = [10, 30, 60, 120, 300, 600, 1800, null];
 
-/** Example usage over `days`. */
+// The share of a lane's runs that take from `over` up to `under` seconds.
+function shareWithin(lane: Lane, over: number, under: number | null) {
+  const lengths = laneLengths(lane);
+  return lengths.filter((s) => s >= over && s < (under ?? Infinity)).length / lengths.length;
+}
+
+/** Example usage over `days`: the sample's jobs (ledger.ts) by runner, repo and length. */
 export function sampleUsageReport(days: number): UsageReport {
-  const scale = days / 30;
-  const row = (
-    key: string,
-    label: string,
-    perMinute: number,
-    jobs: number,
-    shortJobs: number,
-    billedMinutes: number,
-  ): UsageRow => {
-    const j = Math.round(jobs * scale);
-    const s = Math.round(shortJobs * scale);
-    const b = Math.round(billedMinutes * scale);
+  const lanes = sampleLanes(days);
+  const short = (lane: Lane) => Math.round(lane.runs * shareWithin(lane, 0, 60));
+  const counters = (rows: Lane[]): UsageReport["totals"] => {
+    const { runs, runSeconds, minutes, cost } = tally(rows);
+    const perMinute = (lane: Lane) => (lane.minutes ? lane.cost / lane.minutes : 0);
+    return {
+      jobs: runs,
+      shortJobs: sum(rows, short),
+      runSeconds: Math.round(runSeconds),
+      billedMinutes: minutes,
+      shortBilledMinutes: sum(rows, short),
+      cost,
+      shortCost: sum(rows, (lane) => short(lane) * perMinute(lane)),
+      roundingCost: sum(rows, (lane) =>
+        Math.max(0, lane.cost - (lane.runSeconds / 60) * perMinute(lane)),
+      ),
+    };
+  };
+  const byRunner = groupLanes(lanes, (lane) => lane.runner.key).map(([key, rows]): UsageRow => {
+    const { label, provider, vcpus, perMinute } = rows[0]!.runner;
     return {
       key,
       label,
       perMinute,
-      jobs: j,
-      shortJobs: s,
-      runSeconds: b * 40,
-      billedMinutes: b,
-      shortBilledMinutes: s,
-      cost: b * perMinute,
-      shortCost: s * perMinute,
-      roundingCost: b * perMinute * 0.33,
+      ...(provider !== "machine" && { size: { vcpus } }),
+      ...counters(rows),
     };
-  };
-  const byRunner = [
-    row("github:macos", "macOS", 0.062, 120, 40, 900),
-    { ...row("github:linux-2-core", "ubuntu-latest", 0.006, 2400, 1500, 6200), size: { vcpus: 2 } },
-    {
-      ...row(
-        "blacksmith:blacksmith-4vcpu-ubuntu-2404",
-        "blacksmith-4vcpu-ubuntu-2404",
-        0.008,
-        600,
-        200,
-        1800,
-      ),
-      size: { vcpus: 4 },
-    },
-    row("self-hosted:default", "Self-hosted", 0, 300, 90, 1400),
-  ];
-  const totals = Object.fromEntries(
-    TOTAL_KEYS.map((key) => [key, byRunner.reduce((total, r) => total + r[key], 0)]),
-  ) as UsageReport["totals"];
-  // Everything but macOS went through the router.
-  const routed = {
-    jobs: totals.jobs - byRunner[0]!.jobs,
-    minutes: totals.billedMinutes - byRunner[0]!.billedMinutes,
-  };
+  });
+  const routed = tally(lanes.filter(isRouted));
+  // Every job since the workspace was made, longer ago than any window a page offers.
+  const daysKept = Math.round((Date.now() - JOINED.getTime()) / DAY_MS);
+  const kept = tally(sampleLanes(Math.max(days, daysKept)).filter(isRouted));
   return {
     days,
     shortJobSeconds: 60,
-    totals,
+    totals: counters(lanes),
     byRunner,
-    byRepository: [
-      { repository: "acme/app", private: true, jobs: 1800, shortJobs: 1100, shortCost: 8.9 },
-      { repository: "acme/docs", private: false, jobs: 400, shortJobs: 380, shortCost: 0 },
-    ],
-    lengths: (
-      [
-        [10, 260],
-        [30, 690],
-        [60, 680],
-        [120, 410],
-        [300, 380],
-        [600, 220],
-        [1800, 150],
-        [null, 30],
-      ] as const
-    ).map(([under, jobs]) => ({ under, jobs: Math.round(jobs * scale) })),
+    byRepository: groupLanes(lanes, (lane) => lane.repository)
+      .map(([repository, rows]) => {
+        const { jobs, shortJobs, shortCost } = counters(rows);
+        return { repository, private: repository !== PUBLIC_REPO, jobs, shortJobs, shortCost };
+      })
+      .toSorted((a, b) => b.shortCost - a.shortCost),
+    lengths: LENGTHS.map((under, i) => ({
+      under,
+      jobs: Math.round(
+        sum(lanes, (lane) => lane.runs * shareWithin(lane, LENGTHS[i - 1] ?? 0, under)),
+      ),
+    })),
     routed: {
-      ...routed,
-      prior: { jobs: Math.round(routed.jobs * 0.88), minutes: Math.round(routed.minutes * 0.91) },
+      jobs: routed.runs,
+      minutes: routed.minutes,
+      prior: { jobs: Math.round(routed.runs * 0.88), minutes: Math.round(routed.minutes * 0.91) },
       kept: {
-        since: Date.UTC(2026, 9, 3),
-        jobs: Math.round(routed.jobs * 2.4),
-        minutes: Math.round(routed.minutes * 2.3),
+        since: JOINED.getTime(),
+        jobs: kept.runs,
+        minutes: kept.minutes,
       },
     },
   };
@@ -99,7 +91,7 @@ export function sampleUsageReport(days: number): UsageReport {
 
 /** Example savings from the free checks over `days`. */
 export function sampleCheckSavings(days: number): FreeCheckSavings {
-  const perMinute = 0.006;
+  const { label, perMinute } = RUNNERS.github2;
   const title = Math.round(110 * (days / 30));
   const lint = Math.round(90 * (days / 30));
   // PR title checks in both repos, lint only in acme/app.
@@ -107,7 +99,7 @@ export function sampleCheckSavings(days: number): FreeCheckSavings {
   const app = title - docs + lint;
   return {
     days,
-    runner: { label: "ubuntu-latest", perMinute },
+    runner: { label, perMinute },
     checks: title + lint,
     savedCost: app * perMinute,
     byCheck: [
@@ -121,22 +113,43 @@ export function sampleCheckSavings(days: number): FreeCheckSavings {
   };
 }
 
-/** A free workspace partway through the month. */
+/** A free workspace partway through the month, or a paying one with `?sample=paid`. The paying one
+ * renews, or ends soon with `?sample=paid-canceled`. `?sample=paid-trial` is on a trial it can
+ * subscribe from. */
 export function samplePlanUsage(): PlanUsage {
   const now = new Date();
+  // Every routed job takes a relay, and a few take a second one when they're run again.
+  const routed = (days: number) => tally(sampleLanes(days).filter(isRouted)).runs;
+  const month = daysThisMonth(now);
+  const free = {
+    relaysPerMinute: 600,
+    relaysPerDay: 10_000,
+    relaysPerDaySoft: false,
+    jobsPerMonth: null,
+  };
+  const paid = { ...free, relaysPerDay: 25_000, relaysPerDaySoft: true };
+  const sample = sampleParam();
+  const canceled = sample === "paid-canceled";
+  const trial = sample === "paid-trial";
+  const paying = canceled || sample === "paid";
+  const onPaid = paying || trial;
+  const inDays = (days: number) => new Date(now.getTime() + days * 86_400_000).toISOString();
+  const trialEnd = trial ? inDays(14) : null;
   return {
-    plan: "free",
-    name: "Free",
-    endsAt: null,
+    plan: onPaid ? "paid" : "free",
+    name: onPaid ? "Paid" : "Free",
+    endsAt: canceled ? inDays(20) : trialEnd,
+    trial,
     ownLimits: false,
-    billingAccount: false,
-    limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
+    billingAccount: paying,
+    limits: onPaid ? paid : free,
+    upgrade: paying ? null : { name: "Paid", limits: paid, firstCharge: trialEnd },
     meter: {
       month: now.toISOString().slice(0, 7),
-      relays: 41_280,
-      relaysToday: 3_412,
-      routedJobs: 38_904,
-      storedJobs: 126_450,
+      relays: Math.round(routed(month) * 1.06),
+      relaysToday: Math.round(routed(1) * 1.06),
+      routedJobs: routed(month),
+      storedJobs: tally(sampleLanes(month)).runs,
     },
   };
 }

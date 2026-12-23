@@ -76,6 +76,10 @@ The Router page shows each runner type it's skipping, with a **Try again now** b
 
 **Re-run failed jobs** on GitHub sends a job straight back to the provider it had. If that provider fails it in setup again while the Router skips it, the relay runs again once the run finishes, so the job goes to the next step. This happens whether or not automatic retries are on.
 
+### When a provider starts jobs slowly
+
+A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
+
 ### When a machine keeps failing jobs in setup
 
 A self-hosted machine can stay online and idle while every job it takes fails in GitHub's **Set up job** step, for example when its disk is full. The Router watches for that on your connected machines and on runners you added from GitHub.
@@ -95,6 +99,8 @@ When no other step can take a job, the Router still sends it to the machine rath
 A hosted provider only runs jobs from repos its GitHub App can access. If its app is installed on **Selected repositories** without this repo, a job sent there would wait with nothing to pick it up.
 
 If a hosted provider doesn't pick a job up within a minute, the Router ends the job with a message that names the provider. Once the run finishes, it re-runs the relay, so the job goes to the next step in your runner order. The Activity page shows each of these retries. In a run with several relays, it re-runs only when one relay routed jobs and the others found no runner. A relay that routed [several jobs](/docs/reference/relay-inputs#several-jobs-from-one-relay) runs again only after **Re-run failed jobs**. Otherwise the job's message asks you to use **Re-run all jobs**.
+
+While the Router moves a stuck job, GitHub sometimes gives it another job that's waiting for the same runner label. The Router can't hand that job back, so it ends it with a message that says it was taken by mistake, and re-runs it once the run finishes. When no single relay can be re-run, the job goes back to the same provider. If several jobs in the run ended this way, the Router re-runs all of the run's failed jobs, including any that failed on their own.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
 

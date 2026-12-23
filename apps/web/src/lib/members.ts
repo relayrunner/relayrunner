@@ -25,6 +25,7 @@ function fail(error: { code?: string; message?: string } | null, fallback: strin
 }
 
 export async function getMembersData(workspaceId: string): Promise<MembersData> {
+  if (import.meta.env.SAMPLE_DATA) return (await import("@/lib/sample/people")).sampleMembers();
   const [members, counts] = await Promise.all([
     organization.listMembers({ query: { organizationId: workspaceId, limit: 200 } }),
     api<{ counts: Record<string, number> }>("/workspaces/current/machine-counts"),
@@ -37,6 +38,8 @@ export async function getMembersData(workspaceId: string): Promise<MembersData> 
 }
 
 export async function updateMemberRole(workspaceId: string, memberId: string, role: string) {
+  if (import.meta.env.SAMPLE_DATA)
+    return (await import("@/lib/sample/people")).setSampleRole(memberId, role);
   const { error } = await organization.updateMemberRole({
     organizationId: workspaceId,
     memberId,

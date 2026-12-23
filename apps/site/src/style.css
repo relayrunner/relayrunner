@@ -626,6 +626,15 @@ button {
 .section > .mac-preview {
   margin-top: clamp(28px, 4vw, 48px);
 }
+.shot-link {
+  display: block;
+}
+.shot-link .shot {
+  transition: border-color 0.15s;
+}
+.shot-link:hover .shot {
+  border-color: var(--go);
+}
 .panel {
   padding: clamp(18px, 2.5vw, 32px);
   border: 1px solid var(--line-soft);
