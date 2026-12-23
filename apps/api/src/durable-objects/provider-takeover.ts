@@ -222,9 +222,10 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "slow_start";
     }
     const relay = await relayToRerun(this.env, work);
-    if (slow && (await router.staysInLine(key, work, relay !== null))) {
+    const inLine = (await this.ctx.storage.get<boolean>("inLine")) ?? false;
+    if (slow && (await router.staysInLine(key, work, relay !== null, inLine))) {
       // New jobs go elsewhere, as after any slow start.
-      if (!(await this.ctx.storage.get<boolean>("inLine"))) {
+      if (!inLine) {
         await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
         await this.ctx.storage.put("inLine", true);
       }

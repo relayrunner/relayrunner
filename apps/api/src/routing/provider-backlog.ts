@@ -55,7 +55,7 @@ export async function queuedOnProviders(
 }
 
 // macOS runners have limits of their own everywhere, so a macOS backlog says nothing about Linux.
-const isMac = (label: string) => jobOs([label]) === "macos";
+export const isMac = (label: string) => jobOs([label]) === "macos";
 
 /** Whether a job on `other` shares the provider's limits with one the step sends to `label`. */
 export function sharesLimits(key: HostedProviderId | "github", label: string, other: string) {

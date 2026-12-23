@@ -153,7 +153,8 @@ import { methodDisabledOrder } from "../routing/provider-methods.ts";
 import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
-import { leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
+import { addWait, countsWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
+import { isWorking, leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -328,6 +329,8 @@ const HEALTH_KEY = "health:";
 // Each hosted provider that missed a job of a repo (src/routing/provider-takeover.ts), by missId.
 const MISS_KEY = "miss:";
 const SEEN_KEY = "seen:";
+// Each provider's long waits by day (src/routing/long-waits.ts), by its key.
+const LONG_WAIT_KEY = "long-wait:";
 // Each machine whose jobs keep failing in setup (src/routing/machine-health.ts), by machine id.
 const MACHINE_HEALTH_KEY = "machine-health:";
 // Each GitHub account GitHub refuses GitHub-hosted jobs for (src/routing/github-refusals.ts), by
@@ -1536,18 +1539,38 @@ export class Router extends DurableObject<Env> {
 
   /**
    * Whether a job that waited out the slow-start wait on the provider is only in line there, so its
-   * takeover leaves it (leaveInLine). `rerun`: its relay would be re-run.
+   * takeover leaves it (leaveInLine). `rerun`: its relay would be re-run. `again`: the takeover
+   * asked before, so its wait is already counted.
    */
   async staysInLine(
     key: HostedProviderId,
     job: { installationId: number; runId: number; label: string },
     rerun: boolean,
+    again: boolean,
   ): Promise<boolean> {
     // A burst that queued together is checked together, so the read is shared.
     const jobs = await this.lineJobs.get(job.installationId, LINE_TTL_MS, () =>
       lineJobs(createDb(this.env.DB), job.installationId, Date.now()),
     );
+    if (!again && countsWait(job.label) && isWorking(jobs, key, job.label))
+      await this.jobWaited(key);
     return leaveInLine(jobs, key, job, rerun);
+  }
+
+  /** Counts a job that waited long on a provider that was only full (src/routing/long-waits.ts). */
+  async jobWaited(key: HostedProviderId | "github"): Promise<void> {
+    const days = (await this.ctx.storage.get<WaitDays>(LONG_WAIT_KEY + key)) ?? {};
+    await this.ctx.storage.put(LONG_WAIT_KEY + key, addWait(days, Date.now()));
+  }
+
+  /** How many jobs waited long on each provider lately, for the Router page. */
+  async longWaits() {
+    const stored = await this.ctx.storage.list<WaitDays>({ prefix: LONG_WAIT_KEY });
+    const byKey = [...stored].map(
+      ([key, days]) =>
+        [key.slice(LONG_WAIT_KEY.length) as HostedProviderId | "github", days] as const,
+    );
+    return longWaits(byKey, Date.now());
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */

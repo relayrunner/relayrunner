@@ -501,12 +501,14 @@ describe("setup status", () => {
 describe("skipping runners that stop picking up jobs", () => {
   const cleared: string[] = [];
   const unhealthy = [{ key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: 1 }];
+  const waits = [{ key: "github", jobs: 12 }];
   const withRouter = () =>
     ({
       ...env,
       ROUTER: {
         getByName: () => ({
           unhealthy: async () => unhealthy,
+          longWaits: async () => waits,
           clearHealth: async (_key: string, label: string) => void cleared.push(label),
         }),
       },
@@ -526,7 +528,7 @@ describe("skipping runners that stop picking up jobs", () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Health", "health-toggle");
     const read = await request(`${workspace.id}/provider-health`, jar);
-    expect(await read.json()).toEqual({ enabled: true, unhealthy });
+    expect(await read.json()).toEqual({ enabled: true, unhealthy, waits });
 
     const off = await request(`${workspace.id}/provider-health`, jar, "PUT", { enabled: false });
     expect(await off.json()).toEqual({ enabled: false, previous: true });

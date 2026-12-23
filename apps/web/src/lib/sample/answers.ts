@@ -744,12 +744,25 @@ function sampleEvaluationById(id: string) {
   return sampleEvaluation(provider, 2);
 }
 
-// `?sample=unhealthy` on the page shows one runner type the Router skips.
+// `?sample=unhealthy` on the page shows one runner type the Router skips, and `?sample=waiting` jobs
+// that keep waiting on two providers.
 function sampleHealth(): ProviderHealth {
   const enabled = sampleSkipping();
-  if (sampleParam() !== "unhealthy") return { enabled, unhealthy: [] };
+  if (sampleParam() !== "unhealthy")
+    return {
+      enabled,
+      unhealthy: [],
+      waits:
+        sampleParam() === "waiting"
+          ? [
+              { key: "github", jobs: 1204 },
+              { key: "blacksmith", jobs: 38 },
+            ]
+          : [],
+    };
   return {
     enabled,
+    waits: [],
     unhealthy: [
       { key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: Date.now() + 8 * 60_000 },
     ],

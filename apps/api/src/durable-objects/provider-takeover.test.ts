@@ -240,6 +240,7 @@ describe("ProviderTakeover", () => {
         "groundbox",
         expect.objectContaining({ runId: 9 }),
         true,
+        false,
       );
       expect(runner.complete).not.toHaveBeenCalled();
       expect(state.alarm()).toBeGreaterThanOrEqual(before + 10 * 60_000);
@@ -247,6 +248,8 @@ describe("ProviderTakeover", () => {
       expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true, expect.any(Number));
       await takeover.alarm();
       expect(providerMissed).toHaveBeenCalledOnce();
+      // Nor is its wait counted again.
+      expect(staysInLine).toHaveBeenLastCalledWith("groundbox", expect.anything(), true, true);
       expect(runner.complete).not.toHaveBeenCalled();
 
       staysInLine.mockResolvedValue(false);
@@ -259,7 +262,7 @@ describe("ProviderTakeover", () => {
       await addRelay("success", "checklane-2vcpu");
       staysInLine.mockResolvedValue(true);
       await wait();
-      expect(staysInLine).toHaveBeenCalledWith("groundbox", expect.anything(), false);
+      expect(staysInLine).toHaveBeenCalledWith("groundbox", expect.anything(), false, false);
     });
 
     test("gets fresh rate limit holds at each check", async () => {

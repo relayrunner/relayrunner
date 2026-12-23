@@ -54,6 +54,7 @@ const API_EVENTS = [
   "router.usage_unchecked",
   "router.waiting_count_not_sent",
   "github.runners_unavailable",
+  "github.wait_not_counted",
   "github.apps_unavailable",
   "provider.health_trial",
   "provider.health_changed",

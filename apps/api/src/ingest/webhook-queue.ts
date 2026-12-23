@@ -55,6 +55,7 @@ import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
+import { noteGitHubWait } from "../routing/long-waits.ts";
 import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
 import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
@@ -288,6 +289,8 @@ export async function processWebhook(
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
       const stored = await storesJob(db, message, inRoutedRun);
+      // Reads the job's stored row, so it comes before the row says the job started.
+      if (inRoutedRun) await noteGitHubWait(env, db, message, lookup.workspaceId);
       const [, finished] = await Promise.all([
         recordWorkflowJob(db, message, isPick, inRoutedRun, lookup),
         stored ? recordJobTiming(db, message, lookup) : null,
