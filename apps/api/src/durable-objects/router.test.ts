@@ -5,6 +5,8 @@ import type { Env } from "../env.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
+import { outlastOverload } from "../db/retry.ts";
+import { overloadedD1 } from "../testing-d1.ts";
 
 // GitHub reads the Router makes itself: tests that need them set the answers.
 const github = vi.hoisted(() => ({
@@ -96,6 +98,42 @@ describe("Router: jobs wait for a full machine", () => {
     } as unknown as Env;
     state = memoryState();
     router = new Router(state.ctx as never, env);
+  });
+
+  test("waits out a D1 overload when the alarm started the read a pick needs", async () => {
+    await router.route({ ...job(1), ...relayInputs({ machine: ["self-hosted"] }) });
+    vi.useFakeTimers();
+    try {
+      const endsAt = Date.now() + 20_000;
+      const DB = overloadedD1(env.DB, () => endsAt);
+      const slow = new Router(state.ctx as never, { ...env, DB });
+      // The alarm sees to the job in line, with no relay of its own to answer.
+      const alarm = slow.alarm().catch(() => {});
+      const routed = slow.route({ ...job(2), ...relayInputs({ machine: ["self-hosted"] }) });
+      const outcome = routed.catch((error: Error) => error.message);
+      await vi.runAllTimersAsync();
+      await alarm;
+      expect(await outcome).toMatchObject({ waited: true });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("waits out a D1 overload and holds one machine for the job", async () => {
+    running = 0;
+    vi.useFakeTimers();
+    try {
+      const endsAt = Date.now() + 20_000;
+      const DB = overloadedD1(env.DB, () => endsAt);
+      const slow = new Router(state.ctx as never, { ...env, DB });
+      const routed = slow.route({ ...job(1), ...relayInputs({ machine: ["self-hosted"] }) });
+      await vi.runAllTimersAsync();
+      expect(await routed).toMatchObject({ step: "machine" });
+      expect([...state.data.keys()].filter((key) => key.startsWith("route:"))).toHaveLength(1);
+      expect(await slow.usage()).toMatchObject({ dayCount: 1 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
@@ -267,6 +305,32 @@ describe("Router: jobs wait for a full machine", () => {
     run.mockResolvedValueOnce("offline");
     await router.alarm();
     expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
+  });
+
+  test("a machine is noted as gone when it's seen gone, not when a slow drain began", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(waiting, queued(1, 41));
+    vi.useFakeTimers();
+    try {
+      const endsAt = Date.now() + 3 * 60_000;
+      const slow = new Router(
+        state.ctx as never,
+        {
+          ...env,
+          DB: overloadedD1(env.DB, () => endsAt),
+          MACHINE_LINK: {
+            getByName: () => ({ status: async () => ({ online: false }), setWaiting }),
+          },
+        } as unknown as Env,
+      );
+      const alarm = outlastOverload(() => slow.alarm());
+      await vi.runAllTimersAsync();
+      await alarm;
+      const { noMachineSince } = state.data.get(`wait:${waiting}`) as { noMachineSince: number };
+      expect(noMachineSince).toBeGreaterThanOrEqual(endsAt);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {

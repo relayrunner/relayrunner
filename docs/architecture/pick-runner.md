@@ -148,7 +148,11 @@ flowchart LR
   D --> X
 ```
 
-The PickRunner claims the job and completes it without running any steps. A job made only of `relayrunner/actions/checks/*` steps is answered as a check (`apps/api/src/checks/native-checks.ts`). Otherwise the workspace's Router picks a runner (see routing), and the relay completes with a `runner` output or fails with a reason. The decision is recorded for the Activity page. A JIT runner gets one job, so GitHub removes it afterwards. The PickRunner logs `relayrunner pick finished` with a `result`: `routed`, `no_runner`, `check_passed`, `check_failed`, `no-job` or `error`.
+The PickRunner claims the job and completes it without running any steps. A job made only of `relayrunner/actions/checks/*` steps is answered as a check (`apps/api/src/checks/native-checks.ts`). Otherwise the workspace's Router picks a runner (see routing), and the relay completes with a `runner` output or fails with a reason. The decision is recorded for the Activity page.
+
+GitHub hands a job over once, and the token that answers it is only in the PickRunner's memory, so a claimed job can't be left to a later try. GitHub ends a claimed job as failed after 10 minutes unless its runner renews it, which the PickRunner doesn't. While it picks, D1 reads are retried for up to 4 minutes instead of about a second (`outlastOverload` in `apps/api/src/db/retry.ts`), and the Router keeps to the same deadline. The Router is asked once per job, because asking again could hold a second machine. If the pick still fails, the job completes as failed with a message to re-run it, and a `pick.errored` line has the cause. That pick posts no **RelayRunner: couldn't route** check, because no decision was recorded for a re-run to clear it by. A deploy that stops the PickRunner after the claim still leaves the job in progress until GitHub ends it.
+
+A JIT runner gets one job, so GitHub removes it afterwards. The PickRunner logs `relayrunner pick finished` with a `result`: `routed`, `no_runner`, `check_passed`, `check_failed`, `no-job` or `error`.
 
 ## Who gets the job: labels and runner groups
 

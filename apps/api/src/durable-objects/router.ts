@@ -44,6 +44,7 @@ import {
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
+import { outlastOverload, withoutOutlasting } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
@@ -518,8 +519,9 @@ export class Router extends DurableObject<Env> {
    * Where the run's next job goes, walking the repository's runner order (src/routing/runner-orders.ts): a machine route's
    * `rr-<id>`, the job's own `github` label, or no runner and the reason. A GitHub step with a
    * minutes limit passes the job on once the job's account nears its included quota.
+   * `retryUntil` is the caller's deadline for retrying D1 reads (retryDeadline).
    */
-  async route(job: PickedJob): Promise<RouteDecision> {
+  async route(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
     const ids = {
       workspaceId: job.workspaceId,
       installationId: job.installationId,
@@ -538,7 +540,8 @@ export class Router extends DurableObject<Env> {
         },
         async (span) => {
           const startedAt = Date.now();
-          const decision = await this.decide(job);
+          // The relay is claimed by now, and asking again could hold a second machine for its job.
+          const decision = await outlastOverload(() => this.decide(job), retryUntil);
           logDecision(job, decision, Date.now() - startedAt);
           if (decision.runner !== null) await this.countRouted();
           span.setAttributes({
@@ -718,7 +721,7 @@ export class Router extends DurableObject<Env> {
         const now = Date.now();
         try {
           const queued = await this.queuedJobs.get(job.installationId, BACKLOG_TTL_MS, () =>
-            queuedOnProviders(db, job.installationId, now),
+            withoutOutlasting(() => queuedOnProviders(db, job.installationId, now)),
           );
           return backlogOn(queued, key, label, minutes, now);
         } catch (error) {
@@ -915,7 +918,8 @@ export class Router extends DurableObject<Env> {
         stuck.set(wants, none);
         if (pick && "full" in pick) busy.set(wants, pick.machineIds ?? []);
       }
-      if (await this.noMachine(entry, none, now)) continue;
+      // Now, not when the drain began: a D1 overload can hold it up for minutes.
+      if (await this.noMachine(entry, none, Date.now())) continue;
       left++;
       const queued: QueueEntry = {
         repo: entry.job.repo,
@@ -1529,16 +1533,19 @@ export class Router extends DurableObject<Env> {
   }
 
   // Whether the workspace skips runners that aren't working (on unless turned off), read again
-  // after a minute. A new pick reads it with the workspace (decide).
+  // after a minute. A new pick reads it with the workspace (decide). It outlasts an overload even
+  // when the alarm starts the read, since a claimed relay's pick may be waiting on the same one.
   private skipsUnhealthy(workspaceId: string) {
-    return this.skipSetting.get(workspaceId, SPEND_TTL_MS, async () => {
-      const [row] = await createDb(this.env.DB)
-        .select({ skip: schema.workspace.skipUnhealthyRunners })
-        .from(schema.workspace)
-        .where(eq(schema.workspace.id, workspaceId))
-        .limit(1);
-      return row?.skip !== false;
-    });
+    return this.skipSetting.get(workspaceId, SPEND_TTL_MS, () =>
+      outlastOverload(async () => {
+        const [row] = await createDb(this.env.DB)
+          .select({ skip: schema.workspace.skipUnhealthyRunners })
+          .from(schema.workspace)
+          .where(eq(schema.workspace.id, workspaceId))
+          .limit(1);
+        return row?.skip !== false;
+      }),
+    );
   }
 
   // Every machine failing jobs in setup or skipped for it, by machine id.
@@ -1865,7 +1872,10 @@ export class Router extends DurableObject<Env> {
       ];
     });
     if (idle.length === 0) return;
-    const queued = await queuedJobs(db, job.installationId, Date.now()).catch((error) => {
+    // Not waited for: the runners' idle status above would be out of date by then.
+    const queued = await withoutOutlasting(() =>
+      queuedJobs(db, job.installationId, Date.now()),
+    ).catch((error) => {
       this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
       return [];
     });
