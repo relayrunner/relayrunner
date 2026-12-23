@@ -28,7 +28,7 @@ import {
 } from "../routing/relay-batch.ts";
 import { isOverloaded, outlastOverload, retryDeadline } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
-import { recordPick, type PickRecord } from "../routing/route-decisions.ts";
+import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
@@ -450,15 +450,22 @@ export class PickRunner extends DurableObject<Env> {
                 pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
               }));
           const db = createDb(this.env.DB);
-          await Promise.all(
-            picks.map((pick) =>
-              recordPick(db, pick).catch((error) =>
-                log.error("pick.not_recorded", "pick not recorded", {
-                  jobId: work.jobId,
-                  error,
-                }),
-              ),
-            ),
+          const kept = await Promise.all(
+            picks.map(async (pick) => {
+              try {
+                const id = await recordPick(db, pick);
+                return id === null ? [] : [{ id, pickJobId: pick.pickJobId }];
+              } catch (error) {
+                log.error("pick.not_recorded", "pick not recorded", { jobId: work.jobId, error });
+                return [];
+              }
+            }),
+          );
+          await recordRelays(db, job.message.jobDisplayName || null, kept.flat()).catch((error) =>
+            log.warn("pick.relay_not_recorded", "pick's relay not recorded", {
+              jobId: work.jobId,
+              error,
+            }),
           );
         }
         // Whether the runner took the job it was made for: then nothing is left to start a

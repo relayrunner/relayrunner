@@ -204,6 +204,7 @@ export {
   AUTO_SIZES,
   type AutoSize,
   DEFAULT_AUTO_SIZE,
+  githubPublicVcpus,
   isAutoSize,
   labelForShape,
   labelForSize,

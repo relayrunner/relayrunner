@@ -9,6 +9,7 @@ export * from "./device.ts";
 export * from "./evaluations.ts";
 export * from "./failure-cause.ts";
 export * from "./flags.ts";
+export * from "./job-estimates.ts";
 export * from "./job-times.ts";
 export * from "./machine-disk.ts";
 export * from "./overview.ts";

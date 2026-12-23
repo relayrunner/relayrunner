@@ -135,6 +135,7 @@ const API_EVENTS = [
   "pick.evaluation",
   "pick.gave_up",
   "pick.not_recorded",
+  "pick.relay_not_recorded",
   "pick.pinned_job",
   "provider.actions_usage_failed",
   "provider.avrea_unreadable",
