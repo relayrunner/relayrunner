@@ -16,7 +16,9 @@
 // Database cost: a range of job_timing_installation_idx, each job looking up its pick by
 // route_decision_pick_idx (as router-flow.ts), then the latest picks by primary key. The range is
 // read a day at a time, so no statement holds up D1 for long, and a day that's over is kept for
-// DAY_MS. What they add up to is kept for HISTORY_MS. A workspace that routed nothing reads one row.
+// DAY_MS. What they add up to is kept for HISTORY_MS. Only repos the Router placed jobs in are read,
+// so a workspace that routed nothing reads a row per repo. Measured on D1 for a workspace with
+// 230,000 such jobs in the window: 6.5 seconds over the 30 days, 0.7 for the longest.
 import {
   type AutoJobRow,
   type JobEstimate,
@@ -27,6 +29,7 @@ import {
   type StepEstimate,
 } from "@relayrunner/api-types";
 import {
+  DEFAULT_AUTO_SIZE,
   githubPublicVcpus,
   isProviderLabel,
   labelOfEnvironment,
@@ -55,7 +58,7 @@ import {
   RUNNER_KEYS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
-import { and, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
@@ -66,7 +69,7 @@ import { isBatchPick } from "../routing/retries.ts";
 import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { environmentFor } from "./environments.ts";
-import { jobRoutingPick, matrixName, OK, windowWhere } from "./job-sql.ts";
+import { inWorkspace, jobRoutingPick, matrixName, OK, windowWhere } from "./job-sql.ts";
 import {
   addBucket,
   type Bucket,
@@ -98,6 +101,11 @@ const MAX_SPREAD = 0.5;
 // What every job on a machine counts as asking for. All machines are one runner here, since the
 // Router picks whichever is free, and a machine's one-time label (`rr-<id>`) says nothing more.
 const MACHINE_LABELS = ["self-hosted"];
+
+// `macos-15-intel`, `macos-15-large`, `macos-latest-xlarge`.
+const MAC_VARIANT = /^macos-.+-(intel|large|xlarge)$/i;
+// Why a walk passes a step on before it looks at what the job asked for (decideRoute).
+const BEFORE_INPUTS = ["usage_limit", "turned_off", "method_disabled"];
 
 /** A runner a job ran on: its environment, or `machine` for every self-hosted runner. */
 interface Lane {
@@ -166,6 +174,13 @@ function laneOf(labels: string[], group: string | null, isPublic: boolean): Keye
       ...(isLeaseProvider(oneJob.provider) && { leased: true }),
     };
   const platform = runnerPlatform(provider, labelOfEnvironment(env.key));
+  // Every macOS image is one environment, but Intel and the larger sizes are other machines.
+  const mac = provider === "github" ? labels.find((each) => MAC_VARIANT.test(each)) : undefined;
+  if (mac) {
+    const [, variant] = MAC_VARIANT.exec(mac)!;
+    const key = `${env.key}:${variant!.toLowerCase()}`;
+    return { ...lane, key, label: mac.toLowerCase(), vcpus: null, platform };
+  }
   // GitHub's standard runners are bigger in public repos, so they're another runner there.
   const bigger =
     isPublic && provider === "github" && platform && vcpus !== 1 && freeInPublicRepos(labels, group)
@@ -192,8 +207,13 @@ interface Row {
   samples: string | null;
 }
 
-/** The window's jobs by where they ran and how the Router placed them. */
-export const historyQuery = (workspaceId: string, since: Date, until?: number) => sql`
+/** The jobs of `repositoryIds` in the window, by where they ran and how the Router placed them. */
+export const historyQuery = (
+  workspaceId: string,
+  repositoryIds: number[],
+  since: Date,
+  until?: number,
+) => sql`
   with jobs as (
     select ${timing.repositoryId} as repository_id, ${timing.repositoryFullName} as repository,
       ${PUBLIC} as public, ${timing.workflowName} as workflow_name, ${timing.name} as name,
@@ -202,6 +222,7 @@ export const historyQuery = (workspaceId: string, since: Date, until?: number) =
       ${timing.completedAt} - ${timing.startedAt} as run_ms, ${jobRoutingPick} as pick
     from ${timing} left join ${repo} on ${repo.id} = ${timing.repositoryId}
     where ${windowWhere(workspaceId, since, until)}
+      and ${timing.repositoryId} in (select value from json_each(${JSON.stringify(repositoryIds)}))
   ), placed as (
     select jobs.*, ${decision.id} as pick_id, ${decision.step} as step,
       (select group_concat(json_extract(skip.value, '$.key'))
@@ -234,37 +255,40 @@ interface Collected {
   pick: number;
 }
 
-/** Whether the Router placed any of the workspace's jobs since `since`. */
-async function hasRouted(db: Db, workspaceId: string, since: number) {
+/**
+ * The workspace's repos with a pick, read from route_decision_pick_idx alone: a row per repo, however
+ * many picks each has. Most of a busy workspace's jobs can be in repos it doesn't route.
+ */
+export async function routedRepositories(db: Db, workspaceId: string) {
   const rows = await db
-    .select({ id: decision.id })
-    .from(decision)
+    .select({ id: repo.id })
+    .from(repo)
     .where(
       and(
-        eq(decision.workspaceId, workspaceId),
-        gte(decision.createdAt, new Date(since)),
-        isNotNull(decision.step),
+        inWorkspace(workspaceId, repo.installationId),
+        sql`exists (select 1 from ${decision} where ${decision.repositoryId} = ${repo.id})`,
       ),
     )
-    .limit(1);
-  return rows.length > 0;
+    .orderBy(repo.id);
+  return rows.map(({ id }) => id);
 }
 
 /** The rows of one UTC day, kept for a day once it's over (and its last jobs are in). */
-const readDay = (db: Db, workspaceId: string, day: number, now: number) =>
+const readDay = (db: Db, workspaceId: string, repositoryIds: number[], day: number, now: number) =>
   cached(
-    JSON.stringify(["job-estimates-day", workspaceId, day]),
+    JSON.stringify(["job-estimates-day", workspaceId, repositoryIds, day]),
     now > day + DAY_MS + HOUR_MS ? DAY_MS : HISTORY_MS,
-    () => db.all<Row>(historyQuery(workspaceId, new Date(day), day + DAY_MS)),
+    () => db.all<Row>(historyQuery(workspaceId, repositoryIds, new Date(day), day + DAY_MS)),
   );
 
 async function readHistory(db: Db, workspaceId: string, now: number): Promise<History> {
   const today = utcDay(now);
   const since = today - (ESTIMATE_DAYS - 1) * DAY_MS;
-  if (!(await hasRouted(db, workspaceId, since))) return { lanes: {}, ratios: {}, jobs: [] };
+  const repositoryIds = await routedRepositories(db, workspaceId);
+  if (repositoryIds.length === 0) return { lanes: {}, ratios: {}, jobs: [] };
   const rows: Row[] = [];
   for (let day = since; day <= today; day += DAY_MS)
-    rows.push(...(await readDay(db, workspaceId, day, now)));
+    rows.push(...(await readDay(db, workspaceId, repositoryIds, day, now)));
 
   const lanes: Record<string, Lane> = {};
   const jobs = new Map<string, Collected>();
@@ -390,8 +414,8 @@ async function latestPicks(db: Db, ids: number[]) {
     // Picks don't keep these providers' inputs, but the walk says whether it could use one.
     for (const key of SANDBOX_PROVIDER_IDS) {
       const skip = row.skipped.find((each) => each.key === key);
-      if (row.step === key || (skip && skip.reason !== "not_configured")) inputs[key] = [AUTO];
-      else if (!skip) unsure.push(key);
+      if (row.step !== key && (!skip || BEFORE_INPUTS.includes(skip.reason))) unsure.push(key);
+      else if (skip?.reason !== "not_configured") inputs[key] = [AUTO];
     }
     const seen = picks.get(row.id);
     if (!seen) {
@@ -412,7 +436,12 @@ async function latestPicks(db: Db, ids: number[]) {
  * the same rules as decideRoute's (src/routing/routing.ts), without the ones that change from run to
  * run, such as caps and room.
  */
-function runnerOn(lanes: History["lanes"], job: JobHistory, key: RunnerKey): KeyedLane | null {
+function runnerOn(
+  lanes: History["lanes"],
+  job: JobHistory,
+  key: RunnerKey,
+  size: number | null,
+): KeyedLane | null {
   const { isPublic, times } = job;
   // The provider's runner the job ran on most, among the ones that fit.
   const ranOn = (fits: (lane: Lane) => boolean = () => true): KeyedLane | null => {
@@ -427,7 +456,7 @@ function runnerOn(lanes: History["lanes"], job: JobHistory, key: RunnerKey): Key
     return labels.length === 0 || isPublic ? null : laneOf(MACHINE_LABELS, null, isPublic);
   if (isSandboxProvider(key)) {
     if (labels.length === 0 || isPublic) return null;
-    return ranOn() ?? sandboxFor(job, key);
+    return ranOn() ?? sandboxFor(job, key, size);
   }
 
   const [label] = labels;
@@ -453,13 +482,16 @@ function runnerOn(lanes: History["lanes"], job: JobHistory, key: RunnerKey): Key
   return wanted;
 }
 
-/** The sandbox the Router would make for a job: the size of the job's other runners. */
-function sandboxFor({ inputs, isPublic }: JobHistory, key: SandboxProviderId) {
+/**
+ * The sandbox the Router would make for a job: its size on the Router page, or without one the size
+ * of its other runners.
+ */
+function sandboxFor({ inputs, isPublic }: JobHistory, key: SandboxProviderId, size: number | null) {
   const others = Object.entries(inputs ?? {})
     .filter(([on, each]) => on !== "machine" && each.length === 1 && each[0] !== AUTO)
     .map(([on, each]) => laneOf(each, on === "github" ? GITHUB_HOSTED_GROUP : null, isPublic));
   if (others.some(({ platform }) => platform !== null && platform !== "linux")) return null;
-  const cpus = sandboxCpus(key, others.find(({ vcpus }) => vcpus)?.vcpus ?? undefined);
+  const cpus = sandboxCpus(key, size ?? others.find(({ vcpus }) => vcpus)?.vcpus ?? undefined);
   return cpus === null ? null : laneOf([sandboxLabel(key, cpus, "estimate")], null, isPublic);
 }
 
@@ -521,20 +553,26 @@ function estimate(
   return { runner: runner.label, ms: null, usd: rate === 0 ? 0 : null, basis: "none", runs: 0 };
 }
 
+/** What the Router page sets for the workspace's `auto` jobs, and the size of one it sets none for. */
+interface AutoSettings {
+  size: number;
+  jobs: AutoJobRow[];
+}
+
 /**
- * Whether a job is one its workspace sends to a runner of its own first, whatever the order. Goes by
- * today's setting, and by the job's name: one with a `name:` in its workflow isn't recognized.
+ * What the Router page sets for a job, or null for one whose relay names its runners. Goes by today's
+ * setting, and by the job's name: one with a `name:` in its workflow isn't recognized.
  */
-function goesFirstElsewhere(job: JobHistory, autoJobs: AutoJobRow[]) {
+function settingOf(job: JobHistory, autoJobs: AutoJobRow[]) {
   const relay = relayJobFor(matrixName(job.name) ?? job.name);
-  return autoJobs.some(
+  const setting = autoJobs.find(
     (auto) =>
-      auto.first !== null &&
       auto.pinned === null &&
       auto.repositoryId === job.repositoryId &&
       auto.workflow === job.workflow &&
       auto.relayJob === relay,
   );
+  return setting ?? null;
 }
 
 /** Estimates for the jobs that walk `order`, from what each of them did. */
@@ -543,20 +581,23 @@ export function estimateJobs(
   order: RunnerKey[],
   book: PriceBook,
   now: number,
-  autoJobs: AutoJobRow[] = [],
+  auto: AutoSettings = { size: DEFAULT_AUTO_SIZE, jobs: [] },
 ): Omit<JobEstimates, "days"> {
   const estimated = jobs.map((job) => {
     const steps: JobEstimate["steps"] = {};
     const lanes = new Map<string, string>();
+    const setting = settingOf(job, auto.jobs);
+    const size = setting && (setting.cpus ?? setting.size ?? auto.size);
     for (const key of order) {
-      const runner = runnerOn(history.lanes, job, key);
+      const runner = runnerOn(history.lanes, job, key, size);
       if (!runner) continue;
       lanes.set(key, runner.key);
       steps[key] = estimate(history, job, runner, book, now);
     }
     // An estimate is for one runner, so it says nothing about runs on the provider's others.
     const comparable = job.placed.filter(({ step, lane }) => lanes.get(step) === lane);
-    return { job, steps, comparable };
+    // A job with a first runner of its own goes there whatever the order.
+    return { job, steps, comparable: setting?.first ? [] : comparable };
   });
   return {
     order,
@@ -574,9 +615,7 @@ export function estimateJobs(
       .slice(0, MAX_JOBS),
     alternatives: orderAlternatives(
       order,
-      estimated
-        .filter(({ job }) => !goesFirstElsewhere(job, autoJobs))
-        .map(({ steps, comparable }) => ({ steps, placed: comparable })),
+      estimated.map(({ steps, comparable }) => ({ steps, placed: comparable })),
     ),
   };
 }
@@ -592,12 +631,17 @@ export async function jobEstimates(
   repositoryId?: number,
   now = Date.now(),
 ): Promise<JobEstimates> {
-  const [history, book, autoJobs, ownOrders] = await Promise.all([
+  const [history, book, autoJobs, [workspace], ownOrders] = await Promise.all([
     cached(JSON.stringify(["job-estimates", workspaceId]), HISTORY_MS, () =>
       readHistory(db, workspaceId, now),
     ),
     loadWorkspacePriceBook(db, { workspaceId }, now),
     listAutoJobs(db, workspaceId, now),
+    db
+      .select({ autoSize: schema.workspace.autoSize })
+      .from(schema.workspace)
+      .where(eq(schema.workspace.id, workspaceId))
+      .limit(1),
     listRepoRunnerOrders(db, workspaceId),
   ]);
   const own = new Set(ownOrders.map((each) => each.repositoryId));
@@ -610,6 +654,9 @@ export async function jobEstimates(
   });
   return {
     days: ESTIMATE_DAYS,
-    ...estimateJobs({ ...history, jobs }, activeKeys(order), book, now, autoJobs),
+    ...estimateJobs({ ...history, jobs }, activeKeys(order), book, now, {
+      size: workspace?.autoSize ?? DEFAULT_AUTO_SIZE,
+      jobs: autoJobs,
+    }),
   };
 }

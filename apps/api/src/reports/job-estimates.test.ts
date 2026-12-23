@@ -121,6 +121,57 @@ describe("job estimates", () => {
     expect(on(relayInputs({ github: ["macos-latest"], modal: ["auto"] }))).toBeUndefined();
   });
 
+  test("sizes a sandbox as the Router page sets it", () => {
+    const setting = {
+      id: 1,
+      repositoryId: 1,
+      repository: "acme/app",
+      workflowPath: ".github/workflows/ci.yml",
+      workflow: "CI",
+      relayJob: "relay-test",
+      size: 8,
+      cpus: null,
+      first: null,
+      pinned: null,
+      updatedAt: null,
+      lastSeenAt: NOW,
+    };
+    const inputs = relayInputs({ github: ["ubuntu-latest"], modal: ["auto"] });
+    const on = (size: number | null) =>
+      estimateJobs({ lanes, ratios: {}, jobs: [job({ inputs })] }, ["modal"], BASE_BOOK, NOW, {
+        size: 4,
+        jobs: [{ ...setting, size }],
+      }).jobs[0]!.steps.modal!.runner;
+    expect(on(8)).toBe("Modal 8 vCPU");
+    expect(on(null)).toBe("Modal 4 vCPU");
+  });
+
+  test("keeps larger macOS runners apart from the standard one", () => {
+    const mac = {
+      ...linux("github", "macOS", 3),
+      labels: ["macos-latest"],
+      platform: "macos" as const,
+    };
+    const times = {
+      "github:macos": { runs: 50, ms: 10 * MINUTE, varies: false },
+      machine: { runs: 20, ms: 4 * MINUTE, varies: false },
+    };
+    const inputs = relayInputs({ machine: ["self-hosted"], github: ["macos-latest-xlarge"] });
+    const placed = [{ step: "github", lane: "github:macos", passed: [], runs: 200 }];
+    const { jobs, alternatives } = estimateJobs(
+      {
+        lanes: { ...lanes, "github:macos": mac },
+        ratios: {},
+        jobs: [job({ inputs, times, placed })],
+      },
+      ["github", "machine"],
+      BASE_BOOK,
+      NOW,
+    );
+    expect(jobs[0]!.steps.github).toMatchObject({ runner: "macos-latest-xlarge", basis: "none" });
+    expect(alternatives).toEqual([]);
+  });
+
   test("goes by the job's own runs where its pick can't say", () => {
     const depot = { [DEPOT]: { runs: 9, ms: MINUTE, varies: false } };
     const on = (times: JobHistory["times"]) =>
@@ -287,7 +338,7 @@ describe("job estimates", () => {
         ["github", "machine"],
         BASE_BOOK,
         NOW,
-        [auto],
+        { size: 2, jobs: [auto] },
       );
       expect(answer.alternatives).toEqual([]);
       expect(answer.jobs).toHaveLength(1);
@@ -413,7 +464,9 @@ describe("GET /workspaces/:id/job-estimates", () => {
     const asked = (await (await testing.call(env, lite, cookie)).json()) as JobEstimates;
     expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
 
-    const { meta } = await db.run(historyQuery(workspaceId, new Date(NOW - 30 * 86_400_000)));
+    const { meta } = await db.run(
+      historyQuery(workspaceId, [8810], new Date(NOW - 30 * 86_400_000)),
+    );
     // A few rows a job: its own, its picks and the sorter.
     expect(meta.rows_read).toBeLessThan(count * 12);
   });
@@ -474,6 +527,25 @@ describe("GET /workspaces/:id/job-estimates", () => {
       basis: "runs",
       ms: 4 * MINUTE,
     });
+  });
+
+  test("doesn't take a sandbox step that was off for one the relay names", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("sandbox-off", 8815);
+    const mine = eq(schema.routeDecision.workspaceId, workspaceId);
+    const steps = { steps: [{ key: "modal" }, { key: "github" }] };
+    await testing.call(env, `/workspaces/${workspaceId}/runner-order`, cookie, steps, "PUT");
+    const modal = async (reason: string) => {
+      await db
+        .update(schema.routeDecision)
+        .set({ skipped: [{ key: "modal", reason }] })
+        .where(mine);
+      const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+      const { jobs } = (await res.json()) as JobEstimates;
+      return jobs.find(({ name }) => name === "e2e")!.steps.modal;
+    };
+    expect(await modal("sandbox_full")).toBeDefined();
+    expect(await modal("turned_off")).toBeUndefined();
+    expect(await modal("not_configured")).toBeUndefined();
   });
 
   test("follows the order it's asked about", async () => {
