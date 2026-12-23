@@ -1021,6 +1021,29 @@ export function retryOrder(
   return { ...order, steps: retry.runner === "same" ? [...failed, ...rest] : [...rest, ...failed] };
 }
 
+/**
+ * Whether a step after the last Self-hosted one is set up for the job and would take it: not turned
+ * off or refused, with a size for the job. A step with a limit doesn't count, since the limit may
+ * be used up.
+ */
+export function hasLaterStep(order: WalkOrder, job: RelayInputs): boolean {
+  const machine = order.steps.findLastIndex((step) => step.key === "machine");
+  return order.steps
+    .slice(machine + 1)
+    .some(
+      (step) =>
+        step.key !== "machine" &&
+        job[step.key].length === 1 &&
+        !unsized(job[step.key]) &&
+        !("limit" in step && step.limit) &&
+        !("spendLimit" in step && step.spendLimit) &&
+        !step.limited &&
+        !step.skipped &&
+        !step.methodDisabled &&
+        !step.githubRefused,
+    );
+}
+
 /** The skip for a step whose minutes limit passed the job on. */
 function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): SkippedStep {
   if (over.reason === "minutes_unknown") {

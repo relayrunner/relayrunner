@@ -319,6 +319,37 @@ describe("ProviderTakeover", () => {
     expect(await takeover.start(mistaken)).toBe(false);
   });
 
+  test("a job moved off an added runner has its relay re-run, once it ended for that", async () => {
+    const moved = {
+      ...work,
+      key: "machine" as const,
+      moved: { routeId: "abcdefabcdef", machineId: "gh1", machineName: "mini" },
+    };
+    expect(await takeover.start(moved)).toBe(true);
+    expect(state.data.get("phase")).toBe("rerun");
+    github.runAttemptStatus.mockResolvedValue("completed");
+    // The runner took it after all: nothing to re-run.
+    github.workflowJobRunner.mockResolvedValue({ status: "completed", runnerName: "mini" });
+    await takeover.alarm();
+    expect(github.rerunJob).not.toHaveBeenCalled();
+
+    await state.ctx.storage.put("relay", 41);
+    github.workflowJobRunner.mockResolvedValue({
+      status: "completed",
+      runnerName: "relayrunner-end-abcdefabcdef",
+    });
+    github.rerunJob.mockResolvedValue(null);
+    await takeover.alarm();
+    expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 41);
+    expect(await env.DB.prepare("select * from job_retry").first()).toMatchObject({
+      kind: "runner_start",
+      runner: "other",
+      failed_step: "machine",
+      failed_machine_id: "gh1",
+      status: "requested",
+    });
+  });
+
   test("a slow start that gets another job offered stops there", async () => {
     providerSeen.mockResolvedValue(true);
     runner.message = offered(9, "lint");

@@ -27,7 +27,7 @@ export interface StrandedWork {
   installationId: number;
   repo: string;
   reason: StrandedReason;
-  // The label the job is queued on, when it isn't the route's own `rr-<id>`: a paused added
+  // The label the job is queued on, when it isn't the route's own `rr-<id>`: an added
   // runner's `rr-runner-` label.
   label?: string;
 }
