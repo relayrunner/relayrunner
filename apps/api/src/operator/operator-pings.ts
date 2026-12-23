@@ -52,9 +52,11 @@ import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
 import { dashboardUrl } from "../email.ts";
 import { log } from "../log.ts";
-import { DAY_MS, utcDayKey } from "../time.ts";
+import { DAY_MS, HOUR_MS, utcDayKey } from "../time.ts";
 
 export const PING_WINDOW_MS = 15 * 60 * 1000;
+
+const D1_OVERLOAD_DOCS = "relayrunner/relayrunner/blob/main/docs/observability.md#d1-overloads";
 
 const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
 
@@ -133,6 +135,8 @@ function noticeKind(
       return "feedback";
     case "usage_limited":
       return "usage-limit";
+    case "d1_overload":
+      return "d1-overload";
     case "outsized":
       return "outsized";
     case "long_waits":
@@ -178,6 +182,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `payment_reversed:${message.objectId}:${message.reason}`;
     case "plan_changed":
       return `plan_changed:${message.subscriptionId}:${message.change}:${message.at}`;
+    case "d1_overload":
+      return `d1_overload:${Math.floor(message.at / HOUR_MS)}`;
     case "text":
     case "event_delivery":
     case "install_group":
@@ -227,6 +233,11 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    case "d1_overload": {
+      const time = new Date(message.at).toISOString().slice(11, 16);
+      return `:warning: The database (D1) was overloaded at ${time} UTC and turned queries away. Most reads and queued work retry by themselves. ${githubLink(D1_OVERLOAD_DOCS, "How to find the query behind it")}. Later overloads this hour aren't posted.`;
+    }
 
     // handleOperatorPingBatch delivers these before rendering: one goes to a webhook, and the other
     // posts several held pings together.

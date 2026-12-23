@@ -74,12 +74,16 @@ export const app = new Hono<AppEnv>().basePath("/api");
 // Every log line during a request carries its request id (Cloudflare's Ray ID), and the ids later
 // middleware learns, such as the user (annotate). Name each request's trace after the route it
 // matched (`GET /api/machines/:id`), so traces group by endpoint rather than by URL.
-app.use("*", (c, next) =>
-  withLogContext({ requestId: c.req.header("cf-ray") ?? crypto.randomUUID() }, async () => {
-    await next();
-    renameSpan(`${c.req.method} ${routePath(c, -1)}`);
-  }),
-);
+app.use("*", (c, next) => {
+  const work = `${c.req.method} ${routePath(c, -1)}`; // also on slow queries (src/db/watch.ts)
+  return withLogContext(
+    { requestId: c.req.header("cf-ray") ?? crypto.randomUUID(), work },
+    async () => {
+      await next();
+      renameSpan(work);
+    },
+  );
+});
 
 // Public routes. These never touch auth, and only the unsubscribe link touches D1.
 app.route("/health", healthRoutes);

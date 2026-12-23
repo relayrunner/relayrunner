@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
+import { tableOf, watchQuery } from "./watch.ts";
 
 // How long to wait before each retry of a read that D1 turned away. D1 sheds load in short bursts
 // (a few seconds), so the later tries usually land after it clears. A read gets the first two;
@@ -66,30 +67,44 @@ export const retryObjectCall = <T>(call: () => Promise<T>, object: string) => {
  * `d1` with its reads retried when D1 says it's overloaded or answers one of its transient errors
  * (isRetryable). Only SELECTs retry: D1 may have run a
  * write it reports as failed, and running it twice isn't safe. Statements stay D1's own objects,
- * with `bind` and the read methods replaced on each one, so `batch` still accepts them.
+ * with `bind` and the methods that run them replaced on each one, so `batch` still accepts them.
+ * Every query, write or batch that's slow or turned away is logged (watch.ts).
  */
 export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
-  // Drizzle and `prepare()` below only call these two.
-  return {
-    prepare: (sql: string) => withRetries(d1.prepare(sql), sql),
-    batch: (statements: D1PreparedStatement[]) => d1.batch(statements),
-  } as D1Database;
-}
+  const sqlOf = new WeakMap<D1PreparedStatement, string>();
+  const watch = <T>(sql: string, run: () => Promise<T>, statements?: number) =>
+    watchQuery(sql, run, { session: "getBookmark" in d1, statements });
 
-function withRetries(statement: D1PreparedStatement, sql: string): D1PreparedStatement {
-  if (!/^\s*select\b/i.test(sql)) return statement;
-  const bind = statement.bind.bind(statement);
-  statement.bind = (...values) => withRetries(bind(...values), sql);
-  for (const method of ["all", "raw", "first", "run"] as const) {
-    const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
-    (statement[method] as unknown) = (...args: unknown[]) =>
-      retry(
-        () => call(...args),
-        isRetryable,
-        readRetried(() => /\bfrom\s+"?(\w+)/i.exec(sql)?.[1]),
-      );
-  }
-  return statement;
+  const wrap = (statement: D1PreparedStatement, sql: string, isRead: boolean) => {
+    sqlOf.set(statement, sql);
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values) => wrap(bind(...values), sql, isRead);
+    for (const method of ["all", "raw", "first", "run"] as const) {
+      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+      (statement[method] as unknown) = (...args: unknown[]) => {
+        const run = () => watch(sql, () => call(...args));
+        if (!isRead) return run();
+        return retry(
+          run,
+          isRetryable,
+          readRetried(() => tableOf(sql)),
+        );
+      };
+    }
+    return statement;
+  };
+
+  // Drizzle and `prepare()` in index.ts only call these two.
+  return {
+    prepare: (sql: string) => wrap(d1.prepare(sql), sql, /^\s*select\b/i.test(sql)),
+    // Named by its first statement.
+    batch: (statements: D1PreparedStatement[]) =>
+      watch(
+        (statements[0] && sqlOf.get(statements[0])) ?? "",
+        () => d1.batch(statements),
+        statements.length,
+      ),
+  } as D1Database;
 }
 
 // No error object in either log line: one with a stack would raise a Workers Issue for work that may
