@@ -10,13 +10,12 @@
  * those wait for `completed`. Past the workspace's monthly job cap (job-cap.ts), everything does but
  * the jobs on a limited provider.
  */
-import { hostedProviderOf } from "@relayrunner/providers";
 import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
-import { isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
+import { stepKeyOf } from "../providers/catalog/cloud-providers.ts";
 import { Recent } from "../recent.ts";
 import { cached } from "../report-cache.ts";
 import { GITHUB_HOSTED_GROUP } from "../reports/runner-rates.ts";
@@ -130,9 +129,9 @@ async function onLimitedProvider(
   installationId: number,
   { labels, status }: JobMessage["job"],
 ) {
-  const label = labels[0]?.toLowerCase();
+  const [label] = labels;
   if (!label || labels.length !== 1 || !OCCUPYING_STATUSES.includes(status)) return false;
-  const provider = isGitHubHostedLabel(label) ? "github" : hostedProviderOf(label);
+  const provider = stepKeyOf(label);
   if (!provider) return false;
   const limited = await limitedProviders.get(installationId, CACHE_MS, () =>
     runningLimitProviders(db, installationId),

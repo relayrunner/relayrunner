@@ -49,6 +49,7 @@ const API_EVENTS = [
   "router.github_refusal_cleared",
   "router.spend_limited",
   "router.spend_limit_cleared",
+  "provider.wait_not_counted",
   "provider.spend_limit_not_checked",
   "github.refusal_not_checked",
   "router.usage_unchecked",

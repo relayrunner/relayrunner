@@ -4,6 +4,7 @@ import {
   RUNNER_LABELS,
   type RunnerStep,
   type RunningMax,
+  runningText,
   type RunningUnit,
 } from "@relayrunner/runner-order";
 import { useState } from "react";
@@ -29,16 +30,20 @@ import { withMaxRunning } from "@/lib/spend-caps";
 /** Sets how many vCPUs or jobs a hosted step runs at once before new jobs go to the next step. */
 export function RunningLimitDialog({
   step,
+  plan,
   onChange,
   onClose,
 }: {
   step: RunnerStep;
+  /** The account's own limit there, filled in until the step has one. Null when it isn't known. */
+  plan: RunningMax | null;
   onChange: (step: RunnerStep) => void;
   onClose: () => void;
 }) {
   const current = maxRunningOf(step);
-  const [text, setText] = useState(current ? String(current.limit) : "");
-  const [unit, setUnit] = useState<RunningUnit>(current?.unit ?? "vcpus");
+  const start = current ?? plan;
+  const [text, setText] = useState(start ? String(start.limit) : "");
+  const [unit, setUnit] = useState<RunningUnit>(start?.unit ?? "vcpus");
   const limit = Number(text);
   const valid = Number.isInteger(limit) && limit >= 1 && limit <= MAX_RUNNING;
   const save = (max: RunningMax | undefined) => {
@@ -58,8 +63,10 @@ export function RunningLimitDialog({
           <DialogHeader>
             <DialogTitle>Limit running jobs on {RUNNER_LABELS[step.key]}</DialogTitle>
             <DialogDescription>
-              Enter the most your {RUNNER_LABELS[step.key]} plan runs at once. When a new job
-              wouldn't fit, it goes to the next step.
+              {plan
+                ? `Your ${RUNNER_LABELS[step.key]} plan runs ${runningText(plan.limit, plan.unit)} at once. `
+                : `Enter the most your ${RUNNER_LABELS[step.key]} plan runs at once, from its pricing or limits page. `}
+              When a new job wouldn't fit, it goes to the next step.
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">

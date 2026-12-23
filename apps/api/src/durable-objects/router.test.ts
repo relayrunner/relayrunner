@@ -1743,6 +1743,16 @@ describe("Router: hosted providers that can't see the repo", () => {
     router = new Router(memoryState().ctx as never, env as unknown as Env);
   });
 
+  test("counts jobs' long waits by provider", async () => {
+    await router.jobWaited("groundbox");
+    await router.jobWaited("github");
+    await router.jobWaited("groundbox");
+    expect(await router.longWaits()).toEqual([
+      { key: "github", jobs: 1 },
+      { key: "groundbox", jobs: 2 },
+    ]);
+  });
+
   test("a provider whose App isn't installed on the org is skipped", async () => {
     github.orgAppSlugs.mockResolvedValue(["blacksmith-sh"]);
     const decision = await router.route(groundboxJob);
