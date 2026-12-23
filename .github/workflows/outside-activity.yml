@@ -3,7 +3,7 @@ name: Outside activity
 # Posts to #relayrunner-github in Slack when someone outside the team opens an issue or pull request
 # or comments on one. Kept the same in relayrunner/relayrunner and relayrunner/actions.
 #
-# Needs the org secret GITHUB_ACTIVITY_SLACK_WEBHOOK_URL, a Slack incoming webhook for the channel.
+# Needs the org secret OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL, a Slack incoming webhook for the channel.
 # Reviews on a fork's pull request aren't covered: GitHub gives those runs no secrets.
 on:
   issues:
@@ -36,7 +36,7 @@ jobs:
       # Reads the event from its file, so nothing a stranger wrote is ever part of the script.
       - name: Post
         env:
-          SLACK_WEBHOOK_URL: ${{ secrets.GITHUB_ACTIVITY_SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK_URL: ${{ secrets.OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL }}
         run: |
           jq '
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
