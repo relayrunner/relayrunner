@@ -4,7 +4,7 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
-import { createDb, type Db } from "./db/index.ts";
+import { createDb, createReplicaDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
@@ -133,7 +133,7 @@ export default {
           sweepPicks: sweepPicks(env),
           settleUnfinishedJobs: settleUnfinishedJobs(env, at.getTime()),
           sendOperatorPings: sendOperatorPings(env, at),
-          pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, db, at),
+          pingOutsizedWorkspaces: pingOutsizedWorkspaces(env, createReplicaDb(env.DB), at),
           pingWaitingWorkspaces: pingWaitingWorkspaces(env, db, at),
           sendProductEvents: sendProductEvents(env, at),
           sweepProviderHealth: sweepProviderHealth(env, at.getTime()),

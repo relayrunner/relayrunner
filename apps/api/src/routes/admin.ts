@@ -19,7 +19,7 @@ import { deleteUser, deleteWorkspaces } from "../operator/admin-delete.ts";
 import { adminBalance } from "../operator/grant-credit.ts";
 import { runOpsAction } from "../operator/ops-actions.ts";
 import type { AppEnv } from "../app.ts";
-import { createDb, type Db, schema } from "../db/index.ts";
+import { createDb, createReplicaDb, type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "../operator/internal-workspaces.ts";
 import { JOB_COUNT_RANGES, jobCountReport } from "../ingest/job-counts.ts";
 import { requireOperator, who } from "../middleware/admin.ts";
@@ -81,9 +81,11 @@ export const adminRoutes = new Hono<AppEnv>()
   // The provider console for any provider (provider-account.ts).
   .route("/provider-account/:provider", adminProviderAccountRoutes)
   .route("/stripe", adminStripeRoutes)
+  // Reports over every workspace's jobs read with createReplicaDb, so they can stay off the primary
+  // that webhooks use. Lists an operator changes from the same page stay on the primary.
   // Routing health across workspaces (src/operator/admin-routing.ts), over the last 24 hours or 7 days.
   .get("/routing", async (c) =>
-    c.json(await routingReport(c.env, createDb(c.env.DB), c.req.query("range"))),
+    c.json(await routingReport(c.env, createReplicaDb(c.env.DB), c.req.query("range"))),
   )
   .get("/users", async (c) => {
     const db = createDb(c.env.DB);
@@ -155,7 +157,7 @@ export const adminRoutes = new Hono<AppEnv>()
     const query = RoutedQuery.safeParse(c.req.query());
     if (!query.success) throw new AppError("INVALID_REQUEST");
     const range = query.data.range;
-    return c.json({ range, workspaces: await routedJobs(createDb(c.env.DB), range) });
+    return c.json({ range, workspaces: await routedJobs(createReplicaDb(c.env.DB), range) });
   })
   // One workspace (src/operator/admin-workspace.ts): members and machines, then its jobs chart and
   // GitHub rate limit, each read on its own so a slow one doesn't hold up the page.
@@ -167,7 +169,9 @@ export const adminRoutes = new Hono<AppEnv>()
   .get("/workspaces/:id/jobs", async (c) => {
     const query = WorkspaceJobsQuery.safeParse(c.req.query());
     if (!query.success) throw new AppError("INVALID_REQUEST");
-    return c.json(await workspaceJobsOverTime(createDb(c.env.DB), c.req.param("id"), query.data));
+    return c.json(
+      await workspaceJobsOverTime(createReplicaDb(c.env.DB), c.req.param("id"), query.data),
+    );
   })
   // Its Overview report and signals, the same ones its members get, so an operator helping with a
   // support question can open the workspace's Overview from the picker on that page.
@@ -223,7 +227,7 @@ export const adminRoutes = new Hono<AppEnv>()
     const query = JobsQuery.safeParse(c.req.query());
     if (!query.success) throw new AppError("INVALID_REQUEST");
     const { days, internal } = query.data;
-    const db = createDb(c.env.DB);
+    const db = createReplicaDb(c.env.DB);
     const [installations, ours] = await Promise.all([
       db
         .select({

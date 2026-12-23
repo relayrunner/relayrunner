@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
+import { recordPrimaryQueries } from "./testing-d1.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";
 
 let env: Env;
@@ -10,12 +11,12 @@ beforeAll(async () => {
   env = { ...(await testing.createTestEnv()), ...accessEnv };
 });
 
-async function call(path: string, cookie: string, init: RequestInit = {}, jwt = true) {
+async function call(path: string, cookie: string, init: RequestInit = {}, jwt = true, on = env) {
   const headers = new Headers(init.headers);
   headers.set("cookie", cookie);
   if (jwt) headers.set("Cf-Access-Jwt-Assertion", await accessJwt());
   if (init.body) headers.set("content-type", "application/json");
-  return app.request(`/api/admin${path}`, { ...init, headers }, env);
+  return app.request(`/api/admin${path}`, { ...init, headers }, on);
 }
 
 async function operator() {
@@ -52,6 +53,25 @@ describe("/api/admin", () => {
     };
     expect(week.buckets).toHaveLength(28);
     expect((await call("/routing?range=toString", op.cookie)).status).toBe(400);
+  });
+
+  test("reads reports through a session, and the lists operators change from the primary", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Hooli", "hooli-replica");
+    const { d1, queries } = recordPrimaryQueries(env.DB);
+    const jobTables = /\b(route_decision|workflow_job|job_count|job_timing)\b/;
+    const primary = { ...env, DB: d1 };
+    for (const path of [
+      "/routing",
+      "/workspaces/routed",
+      `/workspaces/${workspace.id}/jobs`,
+      "/jobs",
+    ])
+      expect((await call(path, op.cookie, {}, true, primary)).status, path).toBe(200);
+    expect(queries.filter((query) => jobTables.test(query))).toEqual([]);
+
+    expect((await call("/users", op.cookie, {}, true, primary)).status).toBe(200);
+    expect(queries).toContainEqual(expect.stringMatching(/from "user" left join/));
   });
 
   test("shows one workspace: members, machines, jobs over time", async () => {

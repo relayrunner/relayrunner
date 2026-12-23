@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
+import { recordPrimaryQueries } from "./testing-d1.ts";
 import { agentFlows } from "./testing-agent.ts";
 import { createDb } from "./db/index.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
@@ -114,6 +115,21 @@ describe("/api/ops", () => {
     expect(await json("/ops/integrations", op.token)).toEqual({ problems: expect.any(Array) });
     expect((await call("/ops/routing?range=7d", op.token)).status).toBe(200);
     expect((await call("/ops/routing?range=1y", op.token)).status).toBe(400);
+  });
+
+  test("reads its heavy reports through a session, off the primary where D1 can", async () => {
+    const op = await operator("Replica Ops", "replica-ops");
+    const { d1, queries } = recordPrimaryQueries(env.DB);
+    for (const path of ["/status", "/routing", "/digest?kind=weekly"]) {
+      const headers = { authorization: `Bearer ${op.token}` };
+      const response = await app.request(`/api/ops${path}`, { headers }, { ...env, DB: d1 });
+      expect(response.status, path).toBe(200);
+    }
+    // The operator's role is still read from the primary.
+    expect(queries).toContainEqual(expect.stringContaining('from "user"'));
+    expect(
+      queries.filter((query) => /\b(route_decision|workflow_job|job_timing)\b/.test(query)),
+    ).toEqual([]);
   });
 
   test("traces a routed run by job or run id", async () => {

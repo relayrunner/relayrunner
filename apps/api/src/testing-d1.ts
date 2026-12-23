@@ -121,6 +121,16 @@ function meta(changes: number, lastRowId: number) {
   };
 }
 
+/** `d1`, and the queries sent straight to the primary rather than through a session. */
+export function recordPrimaryQueries(d1: D1Database) {
+  const queries: string[] = [];
+  const prepare = (sql: string) => {
+    queries.push(sql);
+    return d1.prepare(sql);
+  };
+  return { d1: { ...d1, prepare } as D1Database, queries };
+}
+
 /** `d1`, turning every query away until `endsAt()`, as D1 does while it sheds load. */
 export function overloadedD1(d1: D1Database, endsAt: () => number): D1Database {
   const guard = (statement: D1PreparedStatement) => {

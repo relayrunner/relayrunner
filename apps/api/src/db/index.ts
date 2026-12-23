@@ -12,9 +12,10 @@ export type Db = ReturnType<typeof createDb>;
 /**
  * A D1 session that may read from a nearby read replica
  * (https://developers.cloudflare.com/d1/best-practices/read-replication/), for background work whose
- * reads can be a few seconds behind: the hourly signals, job types and digests. Writes still go to
- * the primary, and the session's later reads see them. Anything that reads a row another request
- * has just written stays on `createDb(env.DB)`.
+ * reads can be a few seconds behind: the hourly signals, job types and digests, and operators'
+ * reports. D1 picks the copy, often the primary when it's the nearest, so this is no reason to
+ * leave a slow query slow. Writes still go to the primary, and the session's later reads see them.
+ * Anything that reads a row another request has just written stays on `createDb(env.DB)`.
  */
 export function createReplicaDb(d1: D1Database) {
   return createDb(d1.withSession("first-unconstrained"));
