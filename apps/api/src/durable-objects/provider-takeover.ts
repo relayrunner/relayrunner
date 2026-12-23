@@ -37,6 +37,7 @@ import {
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { missedRelay } from "../routing/retries.ts";
+import { strandedRunnerName } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -63,7 +64,8 @@ export interface TakeoverWork {
   repositoryId: number;
   runId: number;
   runAttempt: number;
-  key: HostedProviderId | SandboxProviderId;
+  // "machine" only with `moved`, which never ends a job itself.
+  key: HostedProviderId | SandboxProviderId | "machine";
   label: string;
   // When GitHub queued the job (epoch ms).
   queuedAt: number;
@@ -73,6 +75,9 @@ export interface TakeoverWork {
   // Another takeover's runner ended this job by mistake, and it has no takeover of its own (its
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
+  // The Router is ending this job because the runner added from GitHub it was sent to didn't start
+  // it (Router.checkAdded): once its run finishes, its relay is re-run if StrandedJob ended the job.
+  moved?: { routeId: string; machineId: string; machineName: string };
 }
 
 type Phase = "takeover" | "rerun";
@@ -94,7 +99,7 @@ export class ProviderTakeover extends DurableObject<Env> {
   async start(work: TakeoverWork): Promise<boolean> {
     const watched = await this.ctx.storage.get<TakeoverWork>("work");
     if (watched && (work.mistaken || !watched.mistaken)) return false;
-    if (work.mistaken) {
+    if (work.mistaken || work.moved) {
       await this.ctx.storage.put({ work, phase: "rerun" satisfies Phase });
       await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
       return true;
@@ -180,7 +185,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       // nothing either way.
       // A machine leased through the balance says nothing about the provider's own GitHub App.
       if (job?.runnerName && !isSandboxProvider(work.key) && !sandboxOfLabels([work.label]))
-        await router.providerPicked(work.key, work.repositoryId, work.queuedAt);
+        await router.providerPicked(work.key as HostedProviderId, work.repositoryId, work.queuedAt);
       return job ? "picked_up" : "gone";
     }
     if (work.failed) {
@@ -243,6 +248,12 @@ export class ProviderTakeover extends DurableObject<Env> {
       const error = await rerunJob(token, work.repo, work.jobId).catch(errorMessage);
       return error ? `rerun_refused: ${error}` : "rerun";
     }
+    if (work.moved) {
+      // The runner may have started the job after all.
+      const job = await workflowJobRunner(token, work.repo, work.jobId);
+      if (job?.runnerName !== strandedRunnerName(work.moved.routeId)) return "not_moved";
+    }
+    const kind = work.moved ? "runner_start" : "provider_missed";
     const db = createDb(this.env.DB);
     const kept = await this.ctx.storage.get<number>("relay");
     const relay = kept ? { id: kept } : await relayToRerun(this.env, work);
@@ -264,10 +275,10 @@ export class ProviderTakeover extends DurableObject<Env> {
         runAttempt: work.runAttempt,
         jobId: work.jobId,
         relayJobId: relay.id,
-        kind: "provider_missed",
+        kind,
         runner: "other",
         failedStep: work.key,
-        failedMachineId: null,
+        failedMachineId: work.moved?.machineId ?? null,
         triggeredById: triggeredBy?.id ?? null,
         triggeredByLogin: triggeredBy?.login ?? null,
         status: "pending",
@@ -296,9 +307,9 @@ export class ProviderTakeover extends DurableObject<Env> {
         runAttempt: work.runAttempt,
         workflow: work.workflow,
         job: work.jobName,
-        kind: "provider_missed",
+        kind,
         runner: "other",
-        failedOn: work.label,
+        failedOn: work.moved?.machineName ?? work.label,
       },
     });
     return "rerun";
@@ -341,7 +352,9 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
     const job = await client.claim(request);
     registered = false;
     if (!isJob(job, work)) {
-      await client.complete(job, "failed", { error: takenByMistakeMessage(work.key) });
+      await client.complete(job, "failed", {
+        error: takenByMistakeMessage(work.key as HostedProviderId | SandboxProviderId),
+      });
       await watchMistaken(env, token, work, job).catch((error) =>
         log.warn("takeover.mistaken_unwatched", "job taken by mistake not watched", {
           jobId: work.jobId,

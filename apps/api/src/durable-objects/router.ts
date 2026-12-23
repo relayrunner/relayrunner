@@ -63,7 +63,7 @@ import {
 import { installationRunnerScope } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { runStartersForJobs } from "../ingest/job-starters.ts";
-import { clearJobMachine, setJobMachine } from "../ingest/jobs.ts";
+import { clearJobMachine, setJobMachine, startedJobStatus } from "../ingest/jobs.ts";
 import { findRepo } from "../github/repositories.ts";
 import { jobName } from "../reports/run-job.ts";
 import {
@@ -101,10 +101,13 @@ import { machineIssue } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
 export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
-import type { RetryPick } from "../routing/retries.ts";
+import { missedRelay, type RetryPick } from "../routing/retries.ts";
 import {
+  ADDED_CHECK_MS,
+  MAX_END_TRIES,
   MAX_REQUEUES,
   NO_MACHINE_GIVE_UP_MS,
+  NOT_STARTED_MS,
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
@@ -121,7 +124,13 @@ import {
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { holdFits } from "../holds.ts";
-import { claimedByQueued, type IdleAdded, queuedJobs } from "../routing/queued-jobs.ts";
+import {
+  claimedByQueued,
+  type IdleAdded,
+  othersQueuedOn,
+  queuedJobs,
+} from "../routing/queued-jobs.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
 import {
   backlogOn,
   type QueuedOnProvider,
@@ -145,12 +154,14 @@ import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
+  MAX_TAKEOVER_ATTEMPT,
   missed,
   missGate,
   pickupEnds,
   SEEN_TTL_MS,
   seenId,
   missId,
+  takeoverName,
   type RepoMiss,
 } from "../routing/provider-takeover.ts";
 import {
@@ -174,11 +185,13 @@ import {
   decideRoute,
   fits as fitsLabels,
   hasLabels,
+  hasLaterStep,
   fullMachines,
   queueTarget,
   readyMachines,
   retryOrder,
   heldSlots,
+  holdsMachine,
   isolatedLabels,
   machineCpus,
   machineLabels,
@@ -274,6 +287,22 @@ interface WaitingJob extends Waiting {
 interface StoredRoute extends Route {
   job?: PickedJob;
   requeues?: number;
+  unstarted?: Unstarted;
+}
+// On a route to one added runner's own label: what decides when its job stops waiting for that
+// runner (Router.checkAdded).
+interface Unstarted {
+  // The attempt its relay answered.
+  runAttempt: number;
+  // The runner was idle, and a later step could have taken the job.
+  fallback: boolean;
+  // When the job queued on the label, when it's next checked, and since when the runner has been
+  // offline.
+  queuedAt?: number;
+  checkAt?: number;
+  offlineSince?: number;
+  // How many times StrandedJob was sent to end it.
+  tries?: number;
 }
 // Each hosted provider runner type's health (src/routing/provider-health.ts), by healthId.
 const HEALTH_KEY = "health:";
@@ -599,8 +628,10 @@ export class Router extends DurableObject<Env> {
       spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
       catalog,
     );
+    const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
+    const fallback = hasLaterStep(walk, job);
     const walked = await decideRoute(
-      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited,
+      walk,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
@@ -608,6 +639,7 @@ export class Router extends DurableObject<Env> {
         const pick = await this.pickMachine(job, {
           ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
           runners,
+          fallback,
         });
         if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
           spilled.push(...pick.machineIds);
@@ -979,7 +1011,7 @@ export class Router extends DurableObject<Env> {
       reason: "not_started",
       requeues: moved.requeues,
     });
-    if (moved.requeues > MAX_REQUEUES) await this.end(moved.entry, "runner_failed");
+    if (moved.requeues > MAX_REQUEUES) await this.endWaiting(moved.entry, "runner_failed");
     else await this.drain();
   }
 
@@ -1008,19 +1040,35 @@ export class Router extends DurableObject<Env> {
       await this.ctx.storage.delete(WAIT_KEY + entry.id);
       return true;
     });
-    if (ended) await this.end(current, "no_machine");
+    if (ended) await this.endWaiting(current, "no_machine");
     return ended;
   }
 
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs
   // how it went).
-  private async end(entry: WaitingJob, reason: StrandedReason) {
-    await this.env.STRANDED_JOB.getByName(strandedJobName(entry.id, entry.jobId!)).start({
-      routeId: entry.id,
-      jobId: entry.jobId!,
-      installationId: entry.job.installationId,
-      repo: entry.job.repo,
+  private endWaiting({ id, jobId, job }: WaitingJob, reason: StrandedReason) {
+    return this.end({ id, jobId, installationId: job.installationId, repo: job.repo }, reason);
+  }
+
+  // `routingLabel`: the added runner's label the job is queued on, when it isn't the route's own.
+  private end(
+    {
+      id,
+      jobId,
+      installationId,
+      repo,
+      routingLabel,
+    }: Pick<Route, "id" | "jobId" | "installationId" | "repo" | "routingLabel">,
+    reason: StrandedReason,
+    tries = 1,
+  ) {
+    return this.env.STRANDED_JOB.getByName(strandedJobName(id, jobId!, tries)).start({
+      routeId: id,
+      jobId: jobId!,
+      installationId,
+      repo,
       reason,
+      ...(routingLabel && { label: routingLabel }),
     });
   }
 
@@ -1067,6 +1115,153 @@ export class Router extends DurableObject<Env> {
 
   async alarm() {
     await this.drain();
+    await this.checkAdded();
+  }
+
+  /**
+   * Ends jobs still queued on one added runner's own label that shouldn't keep waiting for it. The
+   * runner takes any job queued on its plain labels, so it can start another one first, and only
+   * it serves the label, so nothing else can take the job meanwhile.
+   *
+   * After NOT_STARTED_MS, a job another step could take is ended and its relay re-run
+   * (ProviderTakeover), so it goes there. A job with nowhere else to go, or whose relay can't be
+   * re-run, keeps waiting while the runner is online, and ends once it's been offline for
+   * NO_MACHINE_GIVE_UP_MS, like a job for a connected machine. Jobs on a pool label aren't checked:
+   * any of its runners can take them.
+   *
+   * A job stays watched until its webhooks say it started or ended, so one that StrandedJob
+   * couldn't end is tried again.
+   */
+  private async checkAdded(): Promise<void> {
+    const now = Date.now();
+    const watched = (await this.routes(now)).filter(
+      (route) => route.state === "dispatched" && route.unstarted?.checkAt !== undefined,
+    );
+    const workspaceId = this.ctx.id?.name;
+    if (watched.length === 0 || !workspaceId) return;
+    // The alarm also fires for the waiting line, so often none is due yet.
+    const due = watched.filter((route) => route.unstarted!.checkAt! <= now);
+    if (due.length > 0 && (await isWorkspaceFlagOn(this.env, "added-runner-timeout", workspaceId)))
+      for (const route of due) {
+        try {
+          await this.checkAddedJob(workspaceId, route, now);
+        } catch (error) {
+          this.log.warn("router.added_job_unchecked", "job on an added runner not checked", {
+            routeId: route.id,
+            error,
+          });
+        }
+      }
+    await this.wakeIn(ADDED_CHECK_MS);
+  }
+
+  private async checkAddedJob(workspaceId: string, route: StoredRoute, now: number) {
+    const unstarted = route.unstarted!;
+    const jobId = route.jobId!;
+    // Read again before each write: the job may have started since.
+    const update = async (change: Partial<StoredRoute>) => {
+      const current = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + route.id);
+      if (current?.state !== "dispatched") return false;
+      await this.ctx.storage.put(ROUTE_KEY + route.id, { ...current, ...change });
+      return true;
+    };
+    // Its later webhook can be handled before its `queued` one, and then never released the route.
+    if (await startedJobStatus(createDb(this.env.DB), jobId)) {
+      await update({ state: "done" });
+      return;
+    }
+    const offline = await this.addedOffline(route);
+    // GitHub couldn't say: an earlier offline reading stands.
+    const offlineSince =
+      offline === null
+        ? unstarted.offlineSince
+        : offline
+          ? (unstarted.offlineSince ?? now)
+          : undefined;
+    const reason = (await this.shouldMove(workspaceId, route, now))
+      ? "not_started"
+      : offline && now - offlineSince! >= NO_MACHINE_GIVE_UP_MS
+        ? "no_machine"
+        : null;
+    const tries = unstarted.tries ?? 0;
+    if (!reason || tries >= MAX_END_TRIES) {
+      await update({ unstarted: { ...unstarted, checkAt: now + ADDED_CHECK_MS, offlineSince } });
+      return;
+    }
+    // StrandedJob waits up to 2 minutes for the job, so give it time before trying again.
+    const next = { ...unstarted, checkAt: now + NOT_STARTED_MS, offlineSince, tries: tries + 1 };
+    if (!(await update({ unstarted: next }))) return;
+    this.log.info("router.added_job_ended", "ending a job its added runner didn't start", {
+      routeId: route.id,
+      machineId: route.machineId,
+      jobId,
+      reason,
+      tries: next.tries,
+    });
+    // First, so a job that ends always has its re-run on the way. It re-runs nothing unless
+    // StrandedJob ended the job.
+    if (reason === "not_started") await this.moveOff(workspaceId, route, now);
+    await this.end(route, reason, next.tries);
+  }
+
+  // Whether a job on an added runner's own label waited long enough to go to a later step, and can.
+  private async shouldMove(workspaceId: string, route: StoredRoute, now: number) {
+    const { fallback, queuedAt, runAttempt } = route.unstarted!;
+    if (!fallback || now - queuedAt! < NOT_STARTED_MS || runAttempt >= MAX_TAKEOVER_ATTEMPT)
+      return false;
+    // Off: the workspace wants its jobs to wait.
+    if (!(await this.skipsUnhealthy(workspaceId))) return false;
+    const { installationId, repositoryId, runId } = route;
+    const label = route.routingLabel!;
+    const db = createDb(this.env.DB);
+    // StrandedJob's runner takes whichever job GitHub offers it on the label, so it only goes in
+    // while this is the only one, counting a pick whose job is about to queue.
+    const sharesLabel = (await this.routes(now)).some(
+      (other) =>
+        other.state === "reserved" && other.routingLabel === label && holdsMachine(other, now),
+    );
+    if (sharesLabel || (await othersQueuedOn(db, installationId, label, route.jobId!, now)))
+      return false;
+    return (await missedRelay(db, repositoryId, runId, runAttempt, label)) !== null;
+  }
+
+  // Re-runs the job's relay once its run finishes, if StrandedJob ended the job.
+  private async moveOff(workspaceId: string, route: StoredRoute, now: number) {
+    const jobId = route.jobId!;
+    const named = await jobName(createDb(this.env.DB), jobId);
+    await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(jobId)).start({
+      jobId,
+      jobName: named?.name ?? "",
+      workflow: named?.workflow ?? null,
+      installationId: route.installationId,
+      workspaceId,
+      repo: route.repo,
+      repositoryId: route.repositoryId,
+      runId: route.runId,
+      runAttempt: route.unstarted!.runAttempt,
+      key: "machine",
+      label: route.routingLabel!,
+      queuedAt: now,
+      moved: { routeId: route.id, machineId: route.machineId, machineName: route.machineName },
+    });
+  }
+
+  // Whether GitHub lists an added runner as offline, or no longer lists it. Null when GitHub can't
+  // be asked.
+  private async addedOffline(route: Route): Promise<boolean | null> {
+    const [machine] = await createDb(this.env.DB)
+      .select({
+        githubRunnerId: schema.machine.githubRunnerId,
+        githubRepositoryId: schema.machine.githubRepositoryId,
+      })
+      .from(schema.machine)
+      .where(and(eq(schema.machine.id, route.machineId), isNull(schema.machine.revokedAt)))
+      .limit(1);
+    if (!machine) return true;
+    const scope = addedRunnerScope(machine, route.repo.split("/")[0], route.repo)!;
+    const list = await this.githubRunners(route.installationId, scope);
+    if (!list) return null;
+    return list.runners.find((r) => r.id === machine.githubRunnerId)?.status !== "online";
   }
 
   // Looks for free slots again within `ms`, unless an earlier look is already set.
@@ -1446,6 +1641,7 @@ export class Router extends DurableObject<Env> {
       ignoreHealth = false,
       runners: only = job.machineRunners,
       queue = false,
+      fallback = false,
     }: {
       rerun?: Rerun;
       waiting?: Waiting;
@@ -1453,6 +1649,8 @@ export class Router extends DurableObject<Env> {
       runners?: MachineRunners;
       // Every machine was full: queue the job on a busy runner added from GitHub (queueTarget).
       queue?: boolean;
+      // A later step could take the job (hasLaterStep).
+      fallback?: boolean;
     } = {},
   ): Promise<MachinePick> {
     const db = createDb(this.env.DB);
@@ -1624,6 +1822,7 @@ export class Router extends DurableObject<Env> {
       trials,
       queue,
       shared,
+      fallback,
     );
     if (reserved) return reserved;
     if (rateLimited) return { rateLimited: true };
@@ -1737,6 +1936,7 @@ export class Router extends DurableObject<Env> {
     queue = false,
     // The pool label the added runners that fit the job share (poolRunners).
     shared?: string,
+    fallback = false,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
@@ -1821,6 +2021,8 @@ export class Router extends DurableObject<Env> {
           runAttempt: (rerun ?? waitingNow)!.runAttempt,
         }),
         ...(routingLabel ? { routingLabel } : { job }),
+        ...(routingLabel &&
+          !shared && { unstarted: { runAttempt: job.runAttempt ?? 1, fallback } }),
         ...(waitingNow?.requeues && { requeues: waitingNow.requeues }),
         ...(os ? { os } : {}),
         ...(isolated ? { isolated: true } : {}),
@@ -1914,8 +2116,13 @@ export class Router extends DurableObject<Env> {
       );
     const route = routes[0];
     if (!route) return null;
-    const claimed: Route = { ...route, jobId: job.jobId, state: "dispatched" };
+    const claimed: StoredRoute = { ...route, jobId: job.jobId, state: "dispatched" };
+    // A redelivery keeps the time the job first queued.
+    const watch = route.unstarted && route.unstarted.queuedAt === undefined;
+    if (watch)
+      claimed.unstarted = { ...route.unstarted!, queuedAt: now, checkAt: now + ADDED_CHECK_MS };
     await this.ctx.storage.put(ROUTE_KEY + route.id, claimed);
+    if (watch) await this.wakeIn(ADDED_CHECK_MS);
     return claimed;
   }
 
@@ -1953,20 +2160,7 @@ export class Router extends DurableObject<Env> {
       Object.fromEntries(routes.map((r) => [ROUTE_KEY + r.id, { ...r, state: "done" }])),
     );
     await Promise.all(
-      routes.flatMap(({ id, jobId, installationId, repo, routingLabel }) =>
-        jobId === undefined
-          ? []
-          : [
-              this.env.STRANDED_JOB.getByName(strandedJobName(id, jobId)).start({
-                routeId: id,
-                jobId,
-                installationId,
-                repo,
-                reason: "paused",
-                label: routingLabel,
-              }),
-            ],
-      ),
+      routes.flatMap((route) => (route.jobId === undefined ? [] : [this.end(route, "paused")])),
     );
   }
 
@@ -2244,7 +2438,7 @@ export class Router extends DurableObject<Env> {
 
   // Every route still kept, after dropping the expired ones.
   private async routes(now: number) {
-    const stored = await this.ctx.storage.list<Route>({ prefix: ROUTE_KEY });
+    const stored = await this.ctx.storage.list<StoredRoute>({ prefix: ROUTE_KEY });
     const expired = [...stored].filter(([, r]) => now - r.createdAt > ROUTE_TTL_MS).map(([k]) => k);
     // delete() takes at most 128 keys at a time.
     if (expired.length) await this.ctx.storage.delete(expired.slice(0, 128));
