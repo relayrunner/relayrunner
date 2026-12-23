@@ -33,10 +33,10 @@ export const withoutOutlasting = <T>(work: () => Promise<T>) => deadline.run(0, 
 /** When the outlastOverload around the caller stops retrying, if there is one. */
 export const retryDeadline = () => deadline.getStore();
 
-/** Retries a write as reads are. Only for one that ends the same when D1 runs it twice. */
-export const retryRepeatableWrite = <T>(write: () => PromiseLike<T>, table: string) =>
+/** Retries work on D1 as reads are. Only for work that ends the same when it runs twice. */
+export const retryRepeatable = <T>(work: () => PromiseLike<T>, table: string) =>
   retry(
-    write,
+    work,
     isRetryable,
     readRetried(() => table),
   );
@@ -49,13 +49,15 @@ export const retryRepeatableWrite = <T>(write: () => PromiseLike<T>, table: stri
  */
 export const retryObjectCall = <T>(call: (again: boolean) => Promise<T>, object: string) => {
   let again = false;
+  const until = retryDeadline() ?? Infinity;
   return retry(
     () => {
       const answer = call(again);
       again = true;
       return answer;
     },
-    isObjectRetryable,
+    // Past the deadline there's no time for even the short retries: the object may have used it all.
+    (error) => Date.now() < until && isObjectRetryable(error),
     (attempt, error) =>
       log.warn("object.call_retried", "call to a Durable Object failed; retrying", {
         attempt,

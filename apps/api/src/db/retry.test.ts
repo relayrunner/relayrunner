@@ -5,7 +5,7 @@ import {
   isRetryable,
   outlastOverload,
   retryOverloadedReads,
-  retryRepeatableWrite,
+  retryRepeatable,
   retryObjectCall,
   withoutOutlasting,
 } from "./retry.ts";
@@ -125,7 +125,7 @@ describe("outlastOverload", () => {
 
   it("retries a repeatable write too", async () => {
     const write = vi.fn().mockRejectedValueOnce(OVERLOADED).mockResolvedValueOnce("saved");
-    const saved = retryRepeatableWrite<string>(write, "auto_job");
+    const saved = retryRepeatable<string>(write, "auto_job");
     await vi.runAllTimersAsync();
     expect(await saved).toBe("saved");
   });
@@ -151,6 +151,13 @@ describe("retryObjectCall", () => {
       Object.assign(new Error("something new"), { retryable: true }),
     ])
       expect(await call(error)).toEqual({ outcome: "answer", again: [false, true] });
+  });
+
+  it("stops at the deadline, with no short retries after it", async () => {
+    const object = vi.fn().mockRejectedValue(new Error("internal error; reference = abc123"));
+    const outcome = outlastOverload(() => retryObjectCall(object, "Router"), Date.now() - 1);
+    await expect(outcome).rejects.toThrow("internal error");
+    expect(object).toHaveBeenCalledTimes(1);
   });
 
   it("doesn't call an overloaded object again, or one that threw a bug", async () => {

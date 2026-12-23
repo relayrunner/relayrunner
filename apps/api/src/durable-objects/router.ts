@@ -44,7 +44,7 @@ import {
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
-import { OUTLAST_MS, outlastOverload, withoutOutlasting } from "../db/retry.ts";
+import { OUTLAST_MS, outlastOverload, retryRepeatable, withoutOutlasting } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
@@ -254,22 +254,19 @@ export interface PickedJob extends JobStarters, RelayInputs {
   // doesn't count toward relay limits again (RouteRequest.uncounted).
   batch?: true;
   uncounted?: true;
-  // Names this question, so the same one asked again (Router.route) gets the same answer.
-  askId?: string;
+  // The id (newRouteId) of whatever the pick takes for the job: a route, a place in line, or a
+  // sandbox's or lease's label. The caller makes it, so asking again (Router.route) takes the same one.
+  routeId?: string;
 }
 
-// An answer the Router gave, by the job's askId, for a caller that lost it and asks again. Kept
-// longer than any caller goes on asking.
-const ANSWER_KEY = "answer:";
-const ANSWER_TTL_MS = OUTLAST_MS + 2 * 60_000;
-interface KeptAnswer {
-  decision: RouteDecision;
-  at: number;
-}
-// What a pick stores before it has its answer: a machine's slot, a place in line or a sandbox's.
-// `askId` says which pick, so one that was cut off can be undone (undoAsk).
+// A pick the Router was asked for, by its routeId, for a caller that lost the answer and asks again.
+// Written once its relay is counted, and again with the decision. Kept longer than any caller goes
+// on asking.
+const ASKED_KEY = "asked:";
+const ASKED_TTL_MS = OUTLAST_MS + 2 * 60_000;
 interface Asked {
-  askId?: string;
+  at: number;
+  decision?: RouteDecision;
 }
 
 const ROUTE_KEY = "route:";
@@ -286,7 +283,7 @@ interface WaitingTold {
 // wakes it (release).
 const WAIT_POLL_MS = 10_000;
 
-interface WaitingJob extends Waiting, Asked {
+interface WaitingJob extends Waiting {
   job: PickedJob;
   // How many times the job went back in line after a machine didn't start it (requeueSent).
   requeues?: number;
@@ -301,7 +298,7 @@ interface WaitingJob extends Waiting, Asked {
 }
 // A route as the Router keeps it. A route to a connected machine keeps the job its pick was for,
 // so the job can go back in line if it never starts on the machine (requeue, requeueSent).
-interface StoredRoute extends Route, Asked {
+interface StoredRoute extends Route {
   job?: PickedJob;
   requeues?: number;
   unstarted?: Unstarted;
@@ -354,7 +351,7 @@ const USAGE_KEY = "usage";
 // how long a start waits for a full pool, plus a margin.
 const SANDBOX_KEY = "sandbox:";
 const SANDBOX_HOLD_MS = SANDBOX_TIMEOUT_MS + FULL_WAIT_MS + 5 * 60_000;
-interface SandboxHold extends Asked {
+interface SandboxHold {
   provider: SandboxProviderId;
   at: number;
 }
@@ -418,9 +415,9 @@ export class Router extends DurableObject<Env> {
   // API providers that keep failing to answer get a rest before the next pick asks again.
   private providerBackoff = new ProviderBackoff();
   private count: UsageCount | undefined;
-  // Picks being answered now, by askId, and when kept answers were last cleared out.
+  // Picks being answered now, by routeId, and when old ASKED_KEY entries were last cleared out.
   private answering = new Map<string, Promise<RouteDecision>>();
-  private answersClearedAt = 0;
+  private askedClearedAt = 0;
 
   /**
    * The installation's GitHub token, shared by every pick, takeover and machine job of the
@@ -540,85 +537,76 @@ export class Router extends DurableObject<Env> {
    * minutes limit passes the job on once the job's account nears its included quota.
    * `retryUntil` is the caller's deadline for retrying D1 reads (retryDeadline).
    *
-   * A caller whose call failed can ask again with the same `askId` and `again`: the job is routed
+   * A caller whose call failed can ask again with the same `routeId` and `again`: the job is routed
    * once, whether the first call never arrived, is still being answered, or was answered and lost.
    */
   async route(job: PickedJob, retryUntil?: number, again = false): Promise<RouteDecision> {
-    const { askId } = job;
-    if (!askId) return this.answer(job, retryUntil);
-    const current = this.answering.get(askId);
+    const { routeId } = job;
+    if (!routeId) return this.answer(job, retryUntil);
+    const current = this.answering.get(routeId);
     if (current) return current;
-    const answer = this.answerOnce(job, askId, retryUntil, again);
-    this.answering.set(askId, answer);
+    const answer = this.answerOnce(job, routeId, retryUntil, again);
+    this.answering.set(routeId, answer);
     try {
       return await answer;
     } finally {
-      this.answering.delete(askId);
+      this.answering.delete(routeId);
     }
   }
 
-  private async answerOnce(job: PickedJob, askId: string, retryUntil?: number, again = false) {
+  private async answerOnce(job: PickedJob, routeId: string, retryUntil?: number, again = false) {
     if (again) {
-      const kept = await this.ctx.storage.get<KeptAnswer>(ANSWER_KEY + askId);
-      const undone = kept ? 0 : await this.undoAsk(askId);
+      const asked = await this.ctx.storage.get<Asked>(ASKED_KEY + routeId);
       this.log.info("router.asked_again", "a pick asked again", {
+        routeId,
         repo: job.repo,
         runId: job.runId,
-        answered: Boolean(kept),
-        undone,
+        arrived: Boolean(asked),
+        answered: Boolean(asked?.decision),
       });
-      if (kept) return kept.decision;
+      if (asked?.decision) return asked.decision;
+      if (asked) {
+        await this.undoPick(routeId);
+        job = { ...job, uncounted: true };
+      }
     }
     const decision = await this.answer(job, retryUntil);
     // The caller has its answer either way, so a failure only matters if it's lost too.
-    await this.keepAnswer(askId, decision).catch((error) =>
-      this.log.warn("router.answer_not_kept", "a pick's answer not kept", { error }),
+    await this.keepAnswer(routeId, decision).catch((error) =>
+      this.log.warn("router.answer_not_kept", "a pick's answer not kept", { routeId, error }),
     );
     return decision;
   }
 
-  private async keepAnswer(askId: string, decision: RouteDecision) {
+  private async keepAnswer(routeId: string, decision: RouteDecision) {
     const now = Date.now();
-    await this.ctx.storage.put(ANSWER_KEY + askId, { decision, at: now } satisfies KeptAnswer);
-    if (now - this.answersClearedAt < ANSWER_TTL_MS) return;
-    this.answersClearedAt = now;
-    const kept = await this.ctx.storage.list<KeptAnswer>({ prefix: ANSWER_KEY });
-    const old = [...kept].filter(([, { at }]) => now - at > ANSWER_TTL_MS).map(([key]) => key);
+    await this.ctx.storage.put(ASKED_KEY + routeId, { at: now, decision } satisfies Asked);
+    if (now - this.askedClearedAt < ASKED_TTL_MS) return;
+    this.askedClearedAt = now;
+    const asked = await this.ctx.storage.list<Asked>({ prefix: ASKED_KEY });
+    const old = [...asked].filter(([, { at }]) => now - at > ASKED_TTL_MS).map(([key]) => key);
     // delete() takes at most 128 keys at a time.
     for (let i = 0; i < old.length; i += 128) await this.ctx.storage.delete(old.slice(i, i + 128));
   }
 
-  // Gives back what a pick took before it was cut off with no answer kept. Nobody got its label, so
-  // no job can be on it. Says how many things it gave back.
-  private async undoAsk(askId: string): Promise<number> {
-    const holds: StoredRoute[] = [];
-    let undone = 0;
-    // The line first: a drain that gives the waiting job a machine meanwhile turns it into a route.
-    for (const prefix of [WAIT_KEY, ROUTE_KEY, SANDBOX_KEY]) {
-      const stored = await this.ctx.storage.list<Asked & { jobId?: number }>({ prefix });
-      for (const [key, entry] of stored) {
-        if (entry.askId !== askId || entry.jobId !== undefined) continue;
-        await this.ctx.storage.delete(key);
-        undone++;
-        if (prefix === ROUTE_KEY) holds.push(entry as StoredRoute);
-      }
+  // Gives back the machine or place in line a pick took before it was cut off with no answer. Nobody
+  // got its label, so no job is on it. Any other hold (a sandbox's, a lease's, a
+  // machine's with no route stored yet) is taken again under the same id, or lapses.
+  private async undoPick(routeId: string) {
+    const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
+    await this.ctx.storage.delete([WAIT_KEY + routeId, ROUTE_KEY + routeId]);
+    // A runner added from GitHub has no MachineLink holding its slot.
+    if (!route || route.routingLabel) return;
+    const { machineId } = route;
+    try {
+      await this.env.MACHINE_LINK.getByName(machineId).dropHold(routeId);
+    } catch (error) {
+      this.log.warn("router.hold_not_dropped", "cut-off pick's machine hold not dropped", {
+        routeId,
+        machineId,
+        error,
+      });
     }
-    // A connected machine holds the slot too. It drops an unused hold by itself after a while.
-    await Promise.all(
-      holds
-        .filter((route) => !route.routingLabel)
-        .map(({ id, machineId }) =>
-          this.env.MACHINE_LINK.getByName(machineId)
-            .dropHold(id)
-            .catch((error: unknown) =>
-              this.log.warn("router.hold_not_dropped", "cut-off pick's machine hold not dropped", {
-                machineId,
-                error,
-              }),
-            ),
-        ),
-    );
-    return undone;
   }
 
   private async answer(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
@@ -708,7 +696,7 @@ export class Router extends DurableObject<Env> {
       // Jobs already waiting get a free slot before this one can.
       this.drain(),
       // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
-      this.countRelay(db, job.workspaceId, job.uncounted ? 0 : 1),
+      this.countRelay(db, job),
       // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
       freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
       this.spendLimits(),
@@ -855,7 +843,6 @@ export class Router extends DurableObject<Env> {
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
         at: Date.now(),
-        askId: job.askId,
       } satisfies SandboxHold);
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
@@ -878,14 +865,14 @@ export class Router extends DurableObject<Env> {
    * the first relay of a later day within its limits clears it. Past a soft daily limit, the relay
    * still routes and only operators are pinged.
    */
-  private async countRelay(db: Db, workspaceId: string, by: number) {
+  private async countRelay(db: Db, { workspaceId, routeId, uncounted }: PickedJob) {
     try {
       const [limits] = await Promise.all([
         this.limits.get(workspaceId, LIMITS_TTL_MS, () => usageLimits(db, workspaceId)),
         this.usage(),
       ]);
       // Read the count after the limits arrive: other relays may have counted while D1 answered.
-      const count = countRelay(this.count, Date.now(), by);
+      const count = countRelay(this.count, Date.now(), uncounted ? 0 : 1);
       const over = overLimit(count, limits);
       const told = count.limitedDay;
       if (over && told !== count.day) count.limitedDay = count.day;
@@ -894,7 +881,11 @@ export class Router extends DurableObject<Env> {
       const tellSoft = soft && count.softLimitedDay !== count.day;
       if (tellSoft) count.softLimitedDay = count.day;
       this.count = count;
-      await this.ctx.storage.put(USAGE_KEY, count);
+      // In one write, so a pick that asks again is never counted twice.
+      await this.ctx.storage.put({
+        [USAGE_KEY]: count,
+        ...(routeId && { [ASKED_KEY + routeId]: { at: Date.now() } satisfies Asked }),
+      });
       if (tellSoft)
         await enqueueOperatorPing({
           kind: "usage_limited",
@@ -967,11 +958,10 @@ export class Router extends DurableObject<Env> {
     });
     if (typeof queued === "string") return waitingDecision(decision, queued);
     const waiting: WaitingJob = {
-      id: newRouteId(),
+      id: job.routeId ?? newRouteId(),
       queuedAt: Date.now(),
       repositoryId: job.repositoryId,
       runId: job.runId,
-      askId: job.askId,
       job: runners ? { ...job, machineRunners: runners } : job,
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
@@ -1635,18 +1625,22 @@ export class Router extends DurableObject<Env> {
   }
 
   // Whether the workspace skips runners that aren't working (on unless turned off), read again
-  // after a minute. A new pick reads it with the workspace (decide). It outlasts an overload even
-  // when the alarm starts the read, since a claimed relay's pick may be waiting on the same one.
+  // after a minute. A new pick reads it with the workspace (decide). The read is shared, so it only
+  // gets short retries, and each caller goes on asking until its own deadline: a claimed relay's
+  // pick longer than the alarm.
   private skipsUnhealthy(workspaceId: string) {
-    return this.skipSetting.get(workspaceId, SPEND_TTL_MS, () =>
-      outlastOverload(async () => {
+    const read = () =>
+      withoutOutlasting(async () => {
         const [row] = await createDb(this.env.DB)
           .select({ skip: schema.workspace.skipUnhealthyRunners })
           .from(schema.workspace)
           .where(eq(schema.workspace.id, workspaceId))
           .limit(1);
         return row?.skip !== false;
-      }),
+      });
+    return retryRepeatable(
+      () => this.skipSetting.get(workspaceId, SPEND_TTL_MS, read),
+      "workspace",
     );
   }
 
@@ -2068,7 +2062,7 @@ export class Router extends DurableObject<Env> {
       if (waiting && !waitingNow) return null;
       const held = heldSlots(routes, now);
       const picked = lastPicked(routes);
-      const routeId = rerun?.routeId ?? waiting?.id ?? newRouteId();
+      const routeId = rerun?.routeId ?? waiting?.id ?? job.routeId ?? newRouteId();
       // The job behind the route, when it's already queued (a re-run, or a waiting job claimed).
       const jobId = rerun?.jobId ?? waitingNow?.jobId;
       // A re-run tries the machine it ran on first, then any other that fits. So does a retry,
@@ -2130,7 +2124,6 @@ export class Router extends DurableObject<Env> {
         repositoryId: job.repositoryId,
         runId: job.runId,
         createdAt: now,
-        askId: job.askId,
         // A re-run's or claimed waiting job is already queued, so it claims the route here.
         state: jobId === undefined ? "reserved" : "dispatched",
         ...(jobId !== undefined && { jobId }),
@@ -2510,20 +2503,21 @@ export class Router extends DurableObject<Env> {
     if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
-    const label = sandboxLabel(key, cpus, newRouteId());
-    const running = await this.sandboxesHeld(key);
+    const label = sandboxLabel(key, cpus, job.routeId ?? newRouteId());
+    const running = await this.sandboxesHeld(key, label);
     return running >= max ? { label, full: { running, max } } : label;
   }
 
   // The sandboxes this workspace's picks have sent to a provider that haven't ended yet. A hold its
   // runner never released (the job never queued) stops counting once no sandbox could still be
-  // waiting or running for it.
-  private async sandboxesHeld(key: SandboxProviderId) {
+  // waiting or running for it. `label` is the one being picked, held already when its pick asks again.
+  private async sandboxesHeld(key: SandboxProviderId, label: string) {
     const now = Date.now();
     const held = await this.ctx.storage.list<SandboxHold>({ prefix: SANDBOX_KEY });
     const stale = [...held].filter(([, hold]) => now - hold.at > SANDBOX_HOLD_MS).map(([k]) => k);
     for (let i = 0; i < stale.length; i += 128)
       await this.ctx.storage.delete(stale.slice(i, i + 128));
+    held.delete(SANDBOX_KEY + label);
     return [...held.values()].filter(
       (hold) => hold.provider === key && now - hold.at <= SANDBOX_HOLD_MS,
     ).length;

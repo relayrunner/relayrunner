@@ -58,6 +58,7 @@ describe("Router: jobs wait for a full machine", () => {
     async (_workspaceId: string, _jobs: { repo: string; since: number }[]) => {},
   );
   const spilled = vi.fn(async (_at: number) => {});
+  const dropHold = vi.fn(async (_routeId: string) => {});
   // How many jobs the machine was told wait on it, in order.
   const counts = () => setWaiting.mock.calls.map(([workspace, jobs]) => [workspace, jobs.length]);
 
@@ -92,7 +93,7 @@ describe("Router: jobs wait for a full machine", () => {
           run,
           setWaiting,
           spilled,
-          dropHold: async () => {},
+          dropHold,
         }),
       },
     } as unknown as Env;
@@ -137,10 +138,8 @@ describe("Router: jobs wait for a full machine", () => {
   });
 
   describe("a pick that asks again", () => {
-    const ask = (runId: number) => ({ ...job(runId), askId: `ask-${runId}` });
-    // The ids of the routes and places in line, which a job keeps when it goes from one to the other.
-    const held = () =>
-      [...state.data.keys()].flatMap((key) => /^(?:route|wait):(.+)/.exec(key)?.[1] ?? []);
+    const ask = (runId: number) => ({ ...job(runId), routeId: `00000000000${runId}` });
+    const held = () => [...state.data.keys()].filter((key) => /^(route|wait):/.test(key));
 
     test("gets the answer it lost, even from a restarted Router", async () => {
       running = 0;
@@ -167,24 +166,43 @@ describe("Router: jobs wait for a full machine", () => {
       expect(held()).toHaveLength(1);
     });
 
-    // Cut off after it took its machine or its place in line: no answer was kept.
+    // Cut off after it took its machine or its place in line, with no answer kept.
     test.each([
-      ["a machine", 0],
-      ["a place in line", 1],
-    ])("gives back %s a cut-off pick took", async (_, busy) => {
+      ["machine", 0],
+      ["place in line", 1],
+    ])("takes the same %s again after it was cut off, and counts once", async (_, busy) => {
       running = busy;
-      await router.route(ask(1));
-      await router.route(ask(2));
+      const first = await router.route(ask(1));
       const before = held();
-      state.data.delete("answer:ask-1");
+      state.data.set("asked:000000000001", { at: Date.now() });
+      dropHold.mockClear();
       const restarted = new Router(state.ctx as never, env);
-      const { runner } = await restarted.route(ask(1), undefined, true);
-      const after = held();
-      expect(after).toHaveLength(2);
-      // The other pick keeps its own, and the first's was replaced.
-      expect(after.filter((id) => before.includes(id))).toHaveLength(1);
-      expect(after).toContain(runner!.slice(3));
-      expect(before).not.toContain(runner!.slice(3));
+      expect(await restarted.route(ask(1), undefined, true)).toEqual(first);
+      expect(held()).toEqual(before);
+      expect(dropHold.mock.calls).toEqual(busy ? [] : [["000000000001"]]);
+      expect(await restarted.usage()).toMatchObject({ dayCount: 1 });
+    });
+
+    test("isn't counted again each time it fails on the way", async () => {
+      running = 0;
+      const lost = new Router(
+        state.ctx as never,
+        {
+          ...env,
+          MACHINE_LINK: {
+            getByName: () => ({
+              status: async () => {
+                throw new Error("internal error; reference = abc123");
+              },
+              setWaiting,
+            }),
+          },
+        } as unknown as Env,
+      );
+      for (const again of [false, true, true])
+        await expect(lost.route(ask(1), undefined, again)).rejects.toThrow("internal error");
+      expect(await router.route(ask(1), undefined, true)).toMatchObject({ step: "machine" });
+      expect(await router.usage()).toMatchObject({ dayCount: 1, monthCount: 1 });
     });
 
     test("old answers are cleared out", async () => {
@@ -192,8 +210,8 @@ describe("Router: jobs wait for a full machine", () => {
       vi.useFakeTimers({ now: Date.now() + 60 * 60_000 });
       try {
         await router.route(ask(2));
-        const kept = [...state.data.keys()].filter((key) => key.startsWith("answer:"));
-        expect(kept).toEqual(["answer:ask-2"]);
+        const kept = [...state.data.keys()].filter((key) => key.startsWith("asked:"));
+        expect(kept).toEqual(["asked:000000000002"]);
       } finally {
         vi.useRealTimers();
       }

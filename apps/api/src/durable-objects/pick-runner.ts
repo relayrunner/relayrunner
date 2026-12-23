@@ -37,6 +37,7 @@ import { recordJobStateFromGitHub, startedJobStatus } from "../ingest/jobs.ts";
 import {
   type JobContext,
   jobContext,
+  newRouteId,
   NO_RUNNER,
   noRunnerPage,
   type RouteDecision,
@@ -423,6 +424,12 @@ export class PickRunner extends DurableObject<Env> {
             ...pick,
             logs,
           };
+          // The answer may have taken minutes, and the token it started with may be about to expire.
+          token = await workspaceInstallationToken(
+            this.env,
+            work.workspaceId,
+            work.installationId,
+          ).catch(() => token!);
           // The pull request's checks list says why too, and a re-run that routes clears it. It runs
           // after the pick is done, and a failure only loses the check. Not for a pick that errored:
           // it has no recorded decision, so a re-run wouldn't know there's a check to clear.
@@ -861,8 +868,8 @@ async function routeJob(
       ...(context.router && { router: context.router }),
       ...(batch && { batch: true as const }),
       ...(!counts && { uncounted: true as const }),
-      // One id for every try, so the Router routes the job once even when its answer got lost.
-      askId: crypto.randomUUID(),
+      // The same for every try, so the Router routes the job once even when its answer got lost.
+      routeId: newRouteId(),
     };
     decisions.push(
       await retryObjectCall<RouteDecision>(

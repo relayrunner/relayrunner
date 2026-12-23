@@ -182,7 +182,12 @@ export async function apiProviderPick(
   env: Env,
   db: Db,
   provider: string,
-  job: Omit<LabelJob, "provider" | "label" | "cpus">,
+  {
+    routeId = newRouteId(),
+    ...job
+  }: Omit<LabelJob, "provider" | "label" | "cpus"> & {
+    routeId?: string;
+  },
   cpus: number,
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
@@ -196,7 +201,7 @@ export async function apiProviderPick(
   // pay for. A check that fails leaves the decision to the ProviderRunner.
   if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
     return { refused: { outcome: "balance_low" } };
-  const label = sandboxLabel(provider, cpus, newRouteId());
+  const label = sandboxLabel(provider, cpus, routeId);
   const picked: LabelJob = { ...job, provider, label, cpus };
   const fields = {
     provider,
