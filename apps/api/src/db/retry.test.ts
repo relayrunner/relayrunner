@@ -5,7 +5,8 @@ import {
   isRetryable,
   outlastOverload,
   retryOverloadedReads,
-  retryRepeatableWrite,
+  retryRepeatable,
+  retryObjectCall,
   withoutOutlasting,
 } from "./retry.ts";
 
@@ -102,12 +103,12 @@ describe("outlastOverload", () => {
     expect(await read(30_000)).toMatchObject({ results: [{ n: 1 }] });
   });
 
-  it("gives up after 4 minutes, or at the caller's deadline", async () => {
+  it("gives up after 8 minutes, or at the caller's deadline", async () => {
     const startedAt = Date.now();
     expect(await read(Infinity)).toContain("overloaded");
     const tookMs = Date.now() - startedAt;
-    expect(tookMs).toBeGreaterThan(3.9 * 60_000);
-    expect(tookMs).toBeLessThan(4.5 * 60_000);
+    expect(tookMs).toBeGreaterThan(7.9 * 60_000);
+    expect(tookMs).toBeLessThan(8.5 * 60_000);
     expect(await read(30_000, Date.now() + 5000)).toContain("overloaded");
   });
 
@@ -124,9 +125,50 @@ describe("outlastOverload", () => {
 
   it("retries a repeatable write too", async () => {
     const write = vi.fn().mockRejectedValueOnce(OVERLOADED).mockResolvedValueOnce("saved");
-    const saved = retryRepeatableWrite<string>(write, "auto_job");
+    const saved = retryRepeatable<string>(write, "auto_job");
     await vi.runAllTimersAsync();
     expect(await saved).toBe("saved");
+  });
+});
+
+describe("retryObjectCall", () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+  });
+  afterEach(() => vi.useRealTimers());
+
+  async function call(error: unknown) {
+    const object = vi.fn().mockRejectedValueOnce(error).mockResolvedValue("answer");
+    const outcome = retryObjectCall<string>(object, "Router").catch((error: unknown) => error);
+    await vi.runAllTimersAsync();
+    return { outcome: await outcome, calls: object.mock.calls.length };
+  }
+
+  it("calls again after a failure on Cloudflare's side, and says so", async () => {
+    for (const error of [
+      new Error("internal error; reference = abc123"),
+      Object.assign(new Error("something new"), { retryable: true }),
+    ])
+      expect(await call(error)).toEqual({ outcome: "answer", calls: 2 });
+  });
+
+  it("stops at the deadline, with no short retries after it", async () => {
+    const object = vi.fn().mockRejectedValue(new Error("internal error; reference = abc123"));
+    const outcome = outlastOverload(() => retryObjectCall(object, "Router"), Date.now() - 1);
+    await expect(outcome).rejects.toThrow("internal error");
+    expect(object).toHaveBeenCalledTimes(1);
+  });
+
+  it("doesn't call an overloaded object again, or one that threw a bug", async () => {
+    for (const error of [
+      Object.assign(new Error("Durable Object is overloaded. Too many requests queued."), {
+        retryable: true,
+        overloaded: true,
+      }),
+      new TypeError("x is not a function"),
+    ])
+      expect(await call(error)).toEqual({ outcome: error, calls: 1 });
   });
 });
 

@@ -214,10 +214,21 @@ export class ProviderRunner extends DurableObject<Env> {
 
   /**
    * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
-   * without asking the provider. The provider is asked once GitHub queues a job on the label.
+   * without asking the provider. The provider is asked once GitHub queues a job on the label. Asked
+   * again for the same run before that (a pick that lost its answer), the first hold stands.
    */
   async route(job: LabelJob): Promise<RouteAnswer> {
-    if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
+    const state = await this.read();
+    if (state) {
+      const again =
+        state.routeHold &&
+        state.job.repositoryId === job.repositoryId &&
+        state.job.runId === job.runId &&
+        state.job.runAttempt === job.runAttempt;
+      return again
+        ? { ok: true }
+        : { ok: false, refused: { outcome: "failed", code: "duplicate" } };
+    }
     const at = Date.now();
     const priced = await this.leasePrice(job, at);
     if ("refused" in priced) return { ok: false, refused: priced.refused };

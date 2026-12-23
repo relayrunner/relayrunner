@@ -78,7 +78,7 @@ The Router page shows each runner type it's skipping, with a **Try again now** b
 
 ### When a provider starts jobs slowly
 
-A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
+A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. If you know the limit, [set it on the step](/docs/concepts/runner-order#limit-running-jobs), and new jobs go to the next step once it's full. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
 
 ### When a machine keeps failing jobs in setup
 

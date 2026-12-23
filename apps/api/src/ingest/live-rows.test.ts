@@ -130,6 +130,31 @@ describe("storesJob", () => {
     expect(await storesJob(db, running, false)).toBe(true);
   });
 
+  test("keeps jobs on a provider some order limits, even with no relay", async () => {
+    const orders = (steps: object[]) => JSON.stringify({ steps: [...steps, { key: "machine" }] });
+    await db.insert(schema.workspace).values({
+      id: "w-limited",
+      installationId: INSTALLATION,
+      name: "Acme",
+      slug: "acme-limited",
+      runnerOrder: orders([{ key: "depot", maxRunning: { vcpus: 32 } }]),
+    });
+    await db.insert(schema.routerConfig).values({
+      workspaceId: "w-limited",
+      name: "lite",
+      runnerOrder: orders([{ key: "blacksmith", maxRunning: { jobs: 5 } }]),
+      updatedAt: new Date(now),
+    });
+    const depot = job(["depot-ubuntu-24.04-4"]);
+    expect(await storesJob(db, depot, false)).toBe(true);
+    expect(await storesJob(db, job(["blacksmith-4vcpu-ubuntu-2404"]), false)).toBe(true);
+    expect(await storesJob(db, job(["ubuntu-latest"]), false)).toBe(false);
+    // It uses nothing until someone approves it.
+    const waiting = { ...depot, job: { ...depot.job, status: "waiting" } };
+    expect(await storesJob(db, waiting, false)).toBe(false);
+    await db.delete(schema.workspace);
+  });
+
   test("always stores a finished job", async () => {
     const done = job(["ubuntu-latest"]);
     expect(await storesJob(db, { ...done, action: "completed" }, false)).toBe(true);

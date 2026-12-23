@@ -1,8 +1,10 @@
+import { runningText } from "@relayrunner/runner-order";
 import type {
   Backlog,
   MachineUnhealthy,
   ProviderAccess,
   ProviderHeld,
+  RunningLimit,
   SpendUsage,
   StartLimit,
   UsageOver,
@@ -62,6 +64,19 @@ export function backedUpText(provider: string, backlog: Backlog | undefined): st
   if (!backlog) return `jobs on ${provider} were waiting too long for a runner`;
   const { jobs, minutes } = backlog;
   return `${jobs} jobs on ${provider} had waited over ${minutes} ${minutes === 1 ? "minute" : "minutes"} for a runner`;
+}
+
+/**
+ * "your jobs on Depot were using 30 of the 32 vCPU this step allows and this one needs 4", for a
+ * running_limit skip.
+ */
+export function runningLimitText(provider: string, running: RunningLimit | undefined): string {
+  if (!running) return `your jobs on ${provider} were already using all this step allows`;
+  const { used, needs, limit, unit } = running;
+  if (unit === "jobs")
+    return `${provider} already had ${used} of the ${runningText(limit, unit)} this step allows`;
+  const text = `your jobs on ${provider} were using ${used} of the ${runningText(limit, unit)} this step allows`;
+  return used >= limit ? text : `${text} and this one needs ${needs}`;
 }
 
 /**

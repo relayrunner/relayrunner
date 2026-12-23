@@ -70,10 +70,11 @@ export const MAX_WAIT_MINUTES = 60;
 export const BACKED_UP_JOBS = 3;
 
 /**
- * Whether a provider's step can take a `maxWait`: GitHub-hosted and the hosted providers. A full
- * machine or sandbox pool already passes its jobs on.
+ * Whether a provider queues jobs past its own limits, so its step can take a `maxWait` and a
+ * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
+ * passes its jobs on.
  */
-export const takesMaxWait = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
 
 /** A step's `maxWait` in minutes, or undefined without one. */
 export const maxWaitOf = (step: RunnerStep) =>

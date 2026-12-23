@@ -708,7 +708,10 @@ describe("ProviderRunner", () => {
           state: "active",
         }),
       ]);
-      expect(await runner.route(job)).toEqual({
+      // A pick that lost the answer asks again: the one hold stands.
+      expect(await runner.route(job)).toEqual({ ok: true });
+      expect(await holds_()).toHaveLength(1);
+      expect(await runner.route({ ...job, runId: job.runId + 1 })).toEqual({
         ok: false,
         refused: { outcome: "failed", code: "duplicate" },
       });
