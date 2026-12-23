@@ -291,6 +291,7 @@ describe("a repo's own order through the API", () => {
       [order(), [{ key: "depot", limit: { percent: 80 } }], "limit"],
       [order(repos[0].fullName), [{ key: "machine", spendLimit: { usd: 5 } }], "spendLimit"],
       [order(), [{ key: "github", runners: "personal" }], "runners"],
+      [order(), [{ key: "machine", maxWait: { minutes: 10 } }], "maxWait"],
     ] as const) {
       const refused = await send(path, owner, "PUT", { steps });
       expect(refused.status).toBe(400);
@@ -301,11 +302,13 @@ describe("a repo's own order through the API", () => {
         },
       });
     }
+    const tooLong = [{ key: "github", maxWait: { minutes: 90 } }];
+    expect((await send(order(), owner, "PUT", { steps: tooLong })).status).toBe(400);
     expect(await events(workspace.id)).toEqual([]);
     // What each provider takes still saves.
     const steps = [
       { key: "machine", runners: "personal" },
-      { key: "github", limit: { percent: 80 } },
+      { key: "github", limit: { percent: 80 }, maxWait: { minutes: 10 } },
       { key: "depot" },
     ];
     const saved = await send(order(), owner, "PUT", { steps });

@@ -67,6 +67,8 @@ Each hosted step has a cap, set from the button on its card. Once the job's GitH
 
 A GitHub-hosted step can be capped at a share of included minutes, such as 80%. It then takes a job only while the job's GitHub account has used less than that share of its plan's included minutes this month. Each account is checked on its own.
 
+GitHub tells RelayRunner your plan, but not how many minutes come with it, so the limit uses the plan's usual number, such as 3,000 for Team. If yours is different, [set your own](/docs/reference/github-app#included-minutes).
+
 If GitHub won't share an account's minutes, the cap never blocks its jobs. The Router page shows when that's the case.
 
 An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises). If the enterprise is on a GitHub Enterprise trial, say so in Settings > GitHub, so the limit uses the trial's 3,000 minutes.
@@ -89,6 +91,10 @@ Once Checklane's free minutes and credit are both used, Checklane leaves new job
 
 A Jog step can be capped at a share of Jog's 5,000 free minutes a month, counted the same way as Checklane's: from the Jog jobs RelayRunner sees finish, in 2-vCPU minutes, with nothing to connect. Jog's 8 vCPU and larger runners cost a little less per vCPU, so their minutes count a little short. Jog only gives free minutes while the account has credit, and a job that starts with no credit left fails instead of waiting, so keep auto top-up on in Jog.
 
+## Avrea's free minutes
+
+An Avrea step can be capped at a share of Avrea's $12 monthly credit, such as 90%. The Router shows the credit as 3,000 minutes of Avrea's 2-vCPU Linux runner, so a bigger runner, or anything else the credit pays for, uses it faster. Connect Avrea first, on its Connection tab (**Providers › Avrea › Connection**), with an organization service token made with `--billing-usage`. The Router then reads the credit Avrea says is left right before it sends a job there, so the count is Avrea's own. Without a connection, or if Avrea stops accepting the token or can't be reached, an Avrea step takes every job it can, and the cap never blocks.
+
 ## Spend limits
 
 A hosted provider's step, apart from RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this calendar month (UTC). Spend is worked out from each finished job's minutes and the provider's list price, so it can differ a little from your bill, and jobs still running count once they finish.
@@ -108,6 +114,18 @@ Some providers give a credit once, such as at sign-up, instead of every month. T
 When the provider gives you a new credit, choose **Reset to $0** in the same menu. Spend from before the reset stops counting, and the step takes jobs again within a minute. Owners and admins can reset the spend, and each reset shows in **Activity**. GitHub-hosted steps can't be a one-time limit, since their spend is GitHub's monthly bill.
 
 A spend limit you set in Blacksmith itself works too: once Blacksmith refuses a job for it, the Router skips Blacksmith and sends the job on. See [When a provider's own spend limit is reached](/docs/concepts/routing#when-a-providers-own-spend-limit-is-reached).
+
+## Skip a step when jobs wait
+
+Every hosted provider limits how much you can run at once, such as jobs or vCPUs. Past that limit, new jobs queue there even when a later step has room. To send them on instead, open a hosted step's **⋯** menu on the **Router** page and pick a wait under **Skip when jobs wait**. It's off until you pick one. 10 minutes is a good start for GitHub-hosted, and 5 for other providers.
+
+Once 3 of your jobs have waited longer than that for a runner on the provider, new jobs go to the next step. The step takes jobs again when fewer than 3 are waiting that long.
+
+- **What counts.** Queued jobs on that provider from the same GitHub account, in runs that have a relay. macOS jobs count apart from Linux and Windows ones. A larger GitHub-hosted runner counts only jobs on its own label. Jobs waiting for an approval don't count until they're approved. A job stops counting an hour after it passes the wait, so in a longer backlog the step gets a few jobs again until 3 of those have waited too.
+- **Jobs already waiting stay.** Only new jobs go to the next step. Providers other than GitHub also have a limit of their own: the Router [ends a job after at most 10 minutes](/docs/concepts/routing#when-a-provider-cant-see-the-repo) there and routes it again, so a wait under 10 minutes works best.
+- **Nothing else can take the job.** It goes to the step anyway and waits there.
+
+Self-hosted steps don't have this setting, since busy machines already pass jobs to the next step. See [When every machine is busy](/docs/concepts/routing#when-every-machine-is-busy). From the CLI, add `:wait=10m` to a step in [`order set`](/docs/reference/cli#order).
 
 ## Relay limits
 

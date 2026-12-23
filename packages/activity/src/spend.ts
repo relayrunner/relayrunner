@@ -1,4 +1,5 @@
 import type {
+  Backlog,
   MachineUnhealthy,
   ProviderAccess,
   ProviderHeld,
@@ -54,6 +55,13 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
   if (access?.cause === "slow")
     return `${provider} didn't start this repo's last job within 10 minutes`;
   return `${provider} didn't pick up this repo's last job, so its GitHub App may not have access to the repo`;
+}
+
+/** "12 jobs on Depot had waited over 10 minutes for a runner", for a backed_up skip. */
+export function backedUpText(provider: string, backlog: Backlog | undefined): string {
+  if (!backlog) return `jobs on ${provider} were waiting too long for a runner`;
+  const { jobs, minutes } = backlog;
+  return `${jobs} jobs on ${provider} had waited over ${minutes} ${minutes === 1 ? "minute" : "minutes"} for a runner`;
 }
 
 /**

@@ -9,6 +9,7 @@ import {
   pollInstallation,
   REFUSED_RETRY_MS,
 } from "./actions-billing.ts";
+import { loadPools } from "../../reports/included-minutes.ts";
 import { minutesCheck } from "../../routing/minutes-rule.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { syncAppInstallations } from "../../github/enterprise.ts";
@@ -743,6 +744,176 @@ describe("enterprise", () => {
         await env.DB.exec("ALTER TABLE enterprise_trial_later RENAME TO enterprise_trial");
       }
     });
+
+    test("an own number is for the whole enterprise, and waits for the trial to end", async () => {
+      const { org, other, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 15);
+      expect((await setMinutes(org, 60_000)).status).toBe(200);
+      expect(await accountUsage(db, org.installationId)).toMatchObject({
+        quotaMinutes: 60_000,
+        usedMinutes: 2500,
+        includedMinutes: { default: 50_000, own: 60_000 },
+      });
+      // Another org's workspace answers for itself.
+      expect(await accountUsage(db, other.installationId)).toMatchObject({
+        quotaMinutes: 50_000,
+        includedMinutes: { default: 50_000, own: null },
+      });
+      await put(org, { enabled: true });
+      expect(await accountUsage(db, org.installationId)).toMatchObject({
+        quotaMinutes: 3000,
+        includedMinutes: { own: 60_000 },
+      });
+      await put(org, { enabled: false });
+      expect(await accountUsage(db, org.installationId)).toMatchObject({ quotaMinutes: 60_000 });
+    });
+  });
+});
+
+const setMinutes = (org: { workspaceId: string; cookie: string }, minutes: unknown) =>
+  testing.call(
+    env,
+    `/workspaces/${org.workspaceId}/included-minutes`,
+    org.cookie,
+    { minutes },
+    "PUT",
+  );
+
+describe("PUT /api/workspaces/:id/included-minutes", () => {
+  // Reads GitHub billing with the org on `plan`, 2,500 minutes used.
+  const poll = (org: Awaited<ReturnType<typeof connectedOrg>>, plan: string | undefined) => {
+    const now = new Date();
+    fakeGitHub({ plan, usage: [item(now.toISOString().slice(0, 10), "app", 2500)] });
+    return pollInstallation(
+      org.db,
+      "token",
+      { id: org.installationId, accountLogin: org.org, accountType: "Organization" },
+      now,
+    );
+  };
+
+  async function orgOn(plan: string) {
+    const org = await connectedOrg();
+    await poll(org, plan);
+    return org;
+  }
+
+  test("judges the account on its own number until it's reset", async () => {
+    const org = await orgOn("team");
+    const read = () => accountUsage(org.db, org.installationId);
+    expect(await read()).toMatchObject({
+      quotaMinutes: 3000,
+      includedMinutes: { plan: "team", default: 3000, own: null },
+    });
+    expect(minutesCheck(await read(), 80)).toMatchObject({ reason: "minutes_limit" });
+
+    const saved = await setMinutes(org, 5000);
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toEqual({ minutes: 5000, previous: null });
+    expect(await read()).toMatchObject({
+      quotaMinutes: 5000,
+      includedMinutes: { default: 3000, own: 5000 },
+    });
+    expect(minutesCheck(await read(), 80)).toBeNull();
+    const github = (await loadPools(org.db, org.installationId)).find(
+      (pool) => pool.provider === "github",
+    );
+    expect(github?.minutes).toBe(5000);
+
+    // Saving it again logs nothing.
+    await setMinutes(org, 5000);
+    expect(await (await setMinutes(org, null)).json()).toEqual({ minutes: null, previous: 5000 });
+    expect(await read()).toMatchObject({ quotaMinutes: 3000, includedMinutes: { own: null } });
+    const events = await org.db
+      .select({ type: schema.activityEvent.type, data: schema.activityEvent.data })
+      .from(schema.activityEvent)
+      .where(eq(schema.activityEvent.workspaceId, org.workspaceId));
+    expect(
+      events
+        .filter((event) => event.type === "settings.included_minutes")
+        .map((event) => (event.data as { minutes: number | null }).minutes),
+    ).toEqual([5000, null]);
+  });
+
+  test("stops counting once the account changes plan, and doesn't come back", async () => {
+    const org = await orgOn("team");
+    await setMinutes(org, 10_000);
+    await poll(org, "team");
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({ quotaMinutes: 10_000 });
+    await poll(org, "free");
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({
+      quotaMinutes: 2000,
+      includedMinutes: { plan: "free", default: 2000, own: null },
+    });
+    await poll(org, "team");
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({ quotaMinutes: 3000 });
+  });
+
+  test("keeps the number when GitHub leaves the plan out, and lets one be set", async () => {
+    const noPlan = (org: Awaited<ReturnType<typeof connectedOrg>>) =>
+      org.db
+        .update(schema.actionsBilling)
+        .set({ plan: null })
+        .where(eq(schema.actionsBilling.installationId, org.installationId));
+    const org = await orgOn("team");
+    await setMinutes(org, 10_000);
+    await noPlan(org);
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({
+      status: "ok",
+      quotaMinutes: 10_000,
+    });
+    const other = await orgOn("team");
+    await noPlan(other);
+    expect(await accountUsage(other.db, other.installationId)).toMatchObject({
+      reason: "unknown_plan",
+      quotaMinutes: null,
+    });
+    expect((await setMinutes(other, 7000)).status).toBe(200);
+    expect(await accountUsage(other.db, other.installationId)).toMatchObject({
+      status: "ok",
+      quotaMinutes: 7000,
+    });
+  });
+
+  test("gives a plan we don't know its minutes", async () => {
+    const org = await orgOn("custom");
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({
+      reason: "unknown_plan",
+      quotaMinutes: null,
+      includedMinutes: { plan: "custom", default: null, own: null },
+    });
+    await setMinutes(org, 8000);
+    expect(await accountUsage(org.db, org.installationId)).toMatchObject({
+      status: "ok",
+      reason: null,
+      quotaMinutes: 8000,
+    });
+  });
+
+  test("refuses bad numbers, an enterprise we can't read, a plain member and an outsider", async () => {
+    const org = await orgOn("team");
+    for (const bad of [0, -5, 2.5, "5000", 10_000_001, undefined])
+      expect((await setMinutes(org, bad)).status).toBe(400);
+    const unread = await orgOn("enterprise");
+    expect((await setMinutes(unread, 5000)).status).toBe(400);
+    expect((await setMinutes({ ...org, cookie: unread.cookie }, 5000)).status).toBe(404);
+    await org.db
+      .update(schema.workspaceMember)
+      .set({ role: "member" })
+      .where(eq(schema.workspaceMember.workspaceId, org.workspaceId));
+    expect((await setMinutes(org, 5000)).status).toBe(403);
+  });
+
+  test("reads the plan's minutes before the migration lands", async () => {
+    const org = await orgOn("team");
+    await env.DB.exec("ALTER TABLE included_minutes RENAME TO included_minutes_later");
+    try {
+      expect(await accountUsage(org.db, org.installationId)).toMatchObject({
+        status: "ok",
+        quotaMinutes: 3000,
+      });
+    } finally {
+      await env.DB.exec("ALTER TABLE included_minutes_later RENAME TO included_minutes");
+    }
   });
 });
 

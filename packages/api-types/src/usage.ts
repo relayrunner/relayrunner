@@ -147,6 +147,19 @@ export const billsPastQuota = (
   usage: Pick<AccountUsage, "enterpriseTrialEndsAt" | "overageAmount">,
 ) => !usage.enterpriseTrialEndsAt || usage.overageAmount > 0;
 
+/** The most included minutes a workspace can say its plan has. */
+export const MAX_INCLUDED_MINUTES = 10_000_000;
+
+/** An account's included minutes: the plan's usual number, and the workspace's own when it set one. */
+export interface IncludedMinutesSetting {
+  // What `own` was set for: the plan's name, or `enterprise:<account id>`. On another plan it
+  // doesn't count.
+  plan: string;
+  // What GitHub includes with the plan. Null for a plan we don't know.
+  default: number | null;
+  own: number | null;
+}
+
 /** One GitHub account's Actions usage this cycle, as GET /api/usage/actions and #117 read it. */
 export interface AccountUsage {
   installationId: number;
@@ -156,7 +169,8 @@ export interface AccountUsage {
   // Why it's not available; null when status is "ok".
   reason: AccountUsageReason | null;
   plan: string | null;
-  // From PLAN_QUOTA_MINUTES only. #117 applies its typed override on top.
+  // What the account's minutes are judged against: a trial's, else the workspace's own number, else
+  // the plan's. See `includedMinutes`.
   quotaMinutes: number | null;
   // Private-repo (and unknown-repo) Actions minutes this cycle, in Linux 2-core minutes.
   usedMinutes: number;
@@ -181,6 +195,9 @@ export interface AccountUsage {
   // With `enterprise`: when its GitHub Enterprise trial stops counting, while an owner or admin has
   // said it's on one. quotaMinutes is then the trial's. Null otherwise.
   enterpriseTrialEndsAt?: string | null;
+  // The included minutes an owner or admin can change. Null when no number would help: the plan
+  // isn't known yet, or it's an enterprise's whose usage we can't read.
+  includedMinutes?: IncludedMinutesSetting | null;
   // With `enterprise`: this org's own share of the enterprise's used minutes. Only on the
   // dashboard's reads (withProjection).
   orgUsedMinutes?: number;

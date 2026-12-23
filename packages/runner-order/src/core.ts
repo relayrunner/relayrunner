@@ -63,6 +63,22 @@ export const DEFAULT_SPEND_LIMIT_USD = 100;
 /** The hosted providers RelayRunner knows list prices for, so a spend limit can count spend. */
 export const SPEND_LIMIT_PROVIDERS = HOSTED_PROVIDER_IDS.filter(hasListPrices);
 
+/** The longest wait a step can allow before new jobs go to the next step, in minutes. */
+export const MAX_WAIT_MINUTES = 60;
+
+/** How many of an account's jobs must wait past a step's `maxWait` before new ones skip it. */
+export const BACKED_UP_JOBS = 3;
+
+/**
+ * Whether a provider's step can take a `maxWait`: GitHub-hosted and the hosted providers. A full
+ * machine or sandbox pool already passes its jobs on.
+ */
+export const takesMaxWait = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+
+/** A step's `maxWait` in minutes, or undefined without one. */
+export const maxWaitOf = (step: RunnerStep) =>
+  "maxWait" in step ? step.maxWait?.minutes : undefined;
+
 /** What a workspace that never saved an order gets: a free local machine, then GitHub-hosted. */
 export const DEFAULT_RUNNER_ORDER: RunnerOrder = {
   steps: [{ key: "machine" }, { key: "github" }],
@@ -84,6 +100,7 @@ export const MINUTES_LIMIT_PROVIDERS = [
   "groundbox",
   "checklane",
   "jog",
+  "avrea",
 ] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
@@ -92,7 +109,13 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane", "jog"] as const;
+export const FREE_MINUTES_PROVIDERS = [
+  "blacksmith",
+  "groundbox",
+  "checklane",
+  "jog",
+  "avrea",
+] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -112,6 +135,9 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   checklane: 3_000,
   // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
   jog: 5_000,
+  // Its $12 monthly credit, in minutes of its 2-vCPU Linux runner ($0.004), until its billing_usage
+  // connection says what's left. https://avrea.com/pricing
+  avrea: 3_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */
@@ -188,8 +214,10 @@ export function ruleText(step: RunnerStep) {
 export function stepText(step: RunnerStep) {
   const label = machineStepLabel(step);
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
+  const maxWait = maxWaitOf(step);
   const notes = [
     ...(limited ? [ruleText(step).toLowerCase()] : []),
+    ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
     ...(step.skipped ? ["turned off"] : []),
   ];
   return notes.length ? `${label} (${notes.join(", ")})` : label;

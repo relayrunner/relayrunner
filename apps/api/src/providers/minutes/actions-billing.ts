@@ -58,6 +58,13 @@ import { appInstallationToken } from "../../github/github-app.ts";
 import { log } from "../../log.ts";
 import { isTransient } from "../../transient.ts";
 import { enterpriseTrialEnd } from "./enterprise-trial.ts";
+import {
+  accountQuotaPlan,
+  dropOldIncludedMinutes,
+  enterpriseQuotaPlan,
+  includedMinutesRow,
+  ownMinutes,
+} from "./included-minutes-setting.ts";
 import { type DayUsage, projectMinutes } from "./minutes-projection.ts";
 import {
   type AccountUsage,
@@ -447,6 +454,8 @@ export async function pollInstallation(
   ]);
 
   await saveDays(db, installation.id, dailyMinutes(items, privacy));
+  if (kind !== "enterprise" && plan.status === "fulfilled" && plan.value)
+    await dropOldIncludedMinutes(db, installation.id, plan.value, ENTERPRISE_PLANS.has(plan.value));
 
   // GitHub billed overage: the account went past its included minutes. The Activity log says so
   // once per cycle, and the dashboard shows a banner while overageAmount stays above 0 (#117).
@@ -698,17 +707,14 @@ function logFailure(installationId: number, error: unknown) {
 /**
  * One installation's usage this cycle, or null when there's no such installation. `withProjection`
  * is the dashboard's and digest's read: it adds the run-out projection, and an enterprise's minutes
- * overage (routing's read leaves it 0). `trial` is the asking org's, when
- * this reads its enterprise.
+ * overage (routing's read leaves it 0). `org` is the asking org's installation, when this reads its
+ * enterprise: the trial and included minutes its workspace set decide the quota.
  */
 export async function accountUsage(
   db: Db,
   installationId: number,
   now = new Date(),
-  {
-    withProjection = false,
-    trial,
-  }: { withProjection?: boolean; trial?: Promise<Date | null> } = {},
+  { withProjection = false, org }: { withProjection?: boolean; org?: number } = {},
 ): Promise<AccountUsage | null> {
   const [installation] = await db
     .select({
@@ -747,15 +753,12 @@ export async function accountUsage(
 
   // An org in an enterprise we read is judged against the enterprise's shared minutes.
   if (installation.enterpriseInstallationId !== null) {
-    // Read alongside the enterprise's usage, so routing doesn't wait on it.
-    const trial = enterpriseTrialEnd(db, installationId, now);
     // The org's own share is only read for the dashboard, alongside the enterprise's.
-    const [shared, trialEnd, orgUsedMinutes] = await Promise.all([
+    const [shared, orgUsedMinutes] = await Promise.all([
       accountUsage(db, installation.enterpriseInstallationId, now, {
         withProjection,
-        trial,
+        org: installationId,
       }),
-      trial,
       withProjection
         ? orgShareOfEnterprise(
             db,
@@ -773,7 +776,6 @@ export async function accountUsage(
         accountType: installation.accountType,
         spendApp,
         enterprise: shared.accountLogin,
-        enterpriseTrialEndsAt: trialEnd?.toISOString() ?? null,
         ...(orgUsedMinutes !== undefined && { orgUsedMinutes }),
       };
   }
@@ -783,7 +785,7 @@ export async function accountUsage(
   const plan = billing?.plan ?? null;
   const readThisCycle = !!billing?.readAt && billing.readAt >= start;
 
-  const [totals, readings, days, trialEnd] = await Promise.all([
+  const [totals, readings, days, trialEnd, ownRow] = await Promise.all([
     // An enterprise's report spans every org's repos, so its routing reads take the totals the
     // last poll worked out rather than adding them up again on every job.
     enterprise
@@ -804,8 +806,25 @@ export async function accountUsage(
       )
       .orderBy(asc(schema.actionsUsageReading.readAt)),
     withProjection ? readDays(db, installationId, start) : null,
-    trial ?? null,
+    org === undefined ? null : enterpriseTrialEnd(db, org, now),
+    includedMinutesRow(db, org ?? installationId),
   ]);
+
+  // What a number set here is for. An org whose enterprise we can't read has none: its own usage
+  // says nothing about the minutes it shares.
+  const quotaPlan = enterprise
+    ? enterpriseQuotaPlan(installation.accountId)
+    : plan && ENTERPRISE_PLANS.has(plan)
+      ? null
+      : plan || billing?.readAt
+        ? accountQuotaPlan(plan, ownRow)
+        : null;
+  const planMinutes = enterprise
+    ? ENTERPRISE_QUOTA_MINUTES
+    : (PLAN_QUOTA_MINUTES[plan ?? ""] ?? null);
+  const own = ownMinutes(ownRow, quotaPlan);
+  // A trial's number is for its 30 days, so the workspace's own waits until it ends.
+  const quotaMinutes = trialEnd ? ENTERPRISE_TRIAL_QUOTA_MINUTES : (own ?? planMinutes);
 
   const reason: AccountUsageReason | null = billing?.failure
     ? (billing.failure as AccountUsageReason)
@@ -815,17 +834,10 @@ export async function accountUsage(
         ? null
         : plan && ENTERPRISE_PLANS.has(plan)
           ? "enterprise"
-          : !plan || !(plan in PLAN_QUOTA_MINUTES)
+          : quotaMinutes === null
             ? "unknown_plan"
             : null;
 
-  const quotaMinutes = enterprise
-    ? trialEnd
-      ? ENTERPRISE_TRIAL_QUOTA_MINUTES
-      : ENTERPRISE_QUOTA_MINUTES
-    : plan
-      ? (PLAN_QUOTA_MINUTES[plan] ?? null)
-      : null;
   return {
     installationId,
     accountLogin: installation.accountLogin,
@@ -847,6 +859,8 @@ export async function accountUsage(
     readAt: billing?.readAt?.toISOString() ?? null,
     spendApp,
     enterprise: null,
+    ...(org !== undefined && { enterpriseTrialEndsAt: trialEnd?.toISOString() ?? null }),
+    includedMinutes: quotaPlan ? { plan: quotaPlan, default: planMinutes, own } : null,
     ...(days && {
       projection: reason
         ? null
@@ -864,8 +878,8 @@ export async function accountUsage(
   };
 }
 
-// A trial that ends before the reset gives way to the paid plan's minutes, so where the cycle is
-// headed is only known if the trial's minutes run out first.
+// A trial that ends before the reset gives way to the paid plan's minutes, or the workspace's own
+// number, so where the cycle is headed is only known if the trial's minutes run out first.
 function withinTrial(projection: MinutesProjection | null, trialEnd: Date | null) {
   if (!projection || !trialEnd || trialEnd >= new Date(projection.resetsAt)) return projection;
   if (projection.outlook === "over") return projection;

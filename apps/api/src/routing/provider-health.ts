@@ -142,9 +142,10 @@ export const trialDue = (
 ): boolean =>
   now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS);
 
-export function healthGate(state: LabelHealth | undefined, now: number): HealthGate {
+/** What a pick does with a runner type. A `peek` never answers a trial, as with missGate. */
+export function healthGate(state: LabelHealth | undefined, now: number, peek = false): HealthGate {
   if (state?.trippedAt == null) return "ok";
-  if (trialDue(state, now)) return "trial";
+  if (!peek && trialDue(state, now)) return "trial";
   return { misses: state.misses, retryAt: state.retryAt };
 }
 

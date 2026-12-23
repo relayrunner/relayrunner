@@ -17,7 +17,9 @@ import {
   isFreeMinutesProvider,
   RETRY_RUNNERS,
   isRunnerKey,
+  MAX_WAIT_MINUTES,
   RUNNER_LABELS,
+  takesMaxWait,
   type RunnerKey,
 } from "./core.ts";
 
@@ -60,6 +62,20 @@ export const spendLimitSchema = z.object({
 });
 export type SpendLimit = z.infer<typeof spendLimitSchema>;
 
+/**
+ * How long a step's jobs may wait for a runner before new ones go to the next step: once
+ * BACKED_UP_JOBS of the account's jobs on that provider have waited longer than `minutes`, the
+ * Router passes the step over. When no later step can take a job, it goes to this one anyway. A step
+ * without one takes jobs however long they wait there.
+ */
+const maxWaitSchema = z.object({
+  minutes: z
+    .number()
+    .int("Use whole minutes.")
+    .min(1, `Pick a wait from 1 to ${MAX_WAIT_MINUTES} minutes.`)
+    .max(MAX_WAIT_MINUTES, `Pick a wait from 1 to ${MAX_WAIT_MINUTES} minutes.`),
+});
+
 type OtherHostedId = Exclude<HostedProviderId, FreeMinutesProvider>;
 const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
   (id): id is OtherHostedId => !isFreeMinutesProvider(id),
@@ -79,6 +95,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.literal("github"),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
     skipped,
   }),
   // Blacksmith and Groundbox: hosted providers whose free minutes RelayRunner can count, once
@@ -87,12 +104,14 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.enum(FREE_MINUTES_PROVIDERS),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
     skipped,
   }),
   // A hosted provider: it takes any job whose relay names one of its labels.
   z.object({
     key: z.enum(OTHER_HOSTED_IDS),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
     skipped,
   }),
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
@@ -159,8 +178,8 @@ export type RunnerOrder = z.infer<typeof runnerOrderSchema>;
 
 /**
  * Flags a field the step's provider doesn't take, which runnerOrderSchema would otherwise drop
- * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, or
- * `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
+ * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, a longest
+ * wait on Self-hosted or a sandbox provider, or `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
  * reading through runnerOrderSchema, which drops them.
  */
 export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx) {
@@ -168,7 +187,7 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
   if (!Array.isArray(steps)) return;
   steps.forEach((step: unknown, index) => {
     if (!step || typeof step !== "object") return;
-    const { key, limit, spendLimit, runners } = step as Record<string, unknown>;
+    const { key, limit, spendLimit, maxWait, runners } = step as Record<string, unknown>;
     if (!isRunnerKey(key)) return;
     const label = RUNNER_LABELS[key as RunnerKey];
     const flag = (field: string, message: string) =>
@@ -177,6 +196,8 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
       flag("limit", `${label} doesn't take a minutes limit.`);
     if (spendLimit !== undefined && key === "machine")
       flag("spendLimit", `${label} doesn't take a spend limit.`);
+    if (maxWait !== undefined && !takesMaxWait(key as RunnerKey))
+      flag("maxWait", `${label} doesn't take a longest wait.`);
     if (runners !== undefined && key !== "machine")
       flag("runners", `Only ${RUNNER_LABELS.machine} steps take runners.`);
   });

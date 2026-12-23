@@ -98,6 +98,28 @@ describe("capReached", () => {
   });
 });
 
+describe("steps with a longest wait", () => {
+  const maxWait = { minutes: 10 };
+  const limit = { percent: 90 };
+
+  test("a repeat below one is reached by the jobs it passes on", () => {
+    const steps: RunnerStep[] = [
+      { key: "blacksmith", limit, maxWait },
+      { key: "blacksmith", limit },
+      { key: "blacksmith", limit, maxWait },
+    ];
+    expect(unreachableText(steps, 1)).toBeNull();
+    expect(unreachableText(steps.slice(0, 1).concat(steps[2]!), 1)).toContain("Never reached");
+  });
+
+  test("the last one still takes waiting jobs, so only its cap leaves them nowhere to go", () => {
+    expect(nowhereToSpill([{ key: "boat", spendLimit: { usd: 10 }, maxWait }])?.after).toBe(
+      "Once $10 is spent on Boat",
+    );
+    expect(nowhereToSpill([{ key: "depot", maxWait }])).toBeNull();
+  });
+});
+
 describe("handoffText", () => {
   test("says what sends a job on, from how the step above is set up", () => {
     expect(handoffText({ key: "machine" })).toBe("When every runner is busy or offline");
@@ -113,6 +135,14 @@ describe("handoffText", () => {
     );
     expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
     expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");
+  });
+
+  test("says when waiting jobs send new ones on, beside a cap", () => {
+    const maxWait = { minutes: 10 };
+    expect(handoffText({ key: "depot", maxWait })).toBe("When jobs wait over 10 min on Depot");
+    expect(handoffText({ key: "boat", spendLimit: { usd: 50 }, maxWait })).toBe(
+      "Once $50 is spent on Boat, or jobs wait over 10 min",
+    );
   });
 });
 

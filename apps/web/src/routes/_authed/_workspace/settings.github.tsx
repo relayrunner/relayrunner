@@ -2,12 +2,8 @@ import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute } from "@tanstack/react-router";
 import { CircleCheck, ExternalLink, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import {
-  ActionsMinutes,
-  EnterpriseTrial,
-  OverageBanner,
-  useActionsUsage,
-} from "@/components/actions-minutes";
+import { ActionsMinutes, OverageBanner, useActionsUsage } from "@/components/actions-minutes";
+import { IncludedMinutesSettings } from "@/components/included-minutes-settings";
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { DOCS_URL } from "@/components/site-footer";
@@ -82,9 +78,9 @@ function GitHubSettingsPage() {
                   minutes={account}
                   onRefresh={authDisabled ? undefined : refresh}
                   refreshing={refreshing}
-                  trial={
+                  minutesSettings={
                     account && (
-                      <EnterpriseTrial
+                      <IncludedMinutesSettings
                         workspaceId={workspace.id}
                         usage={account}
                         canEdit={canManage(current.role)}
@@ -145,14 +141,14 @@ function ConnectedOrg({
   minutes,
   onRefresh,
   refreshing,
-  trial,
+  minutesSettings,
 }: {
   installation: Installation;
   minutes?: AccountUsage;
   onRefresh?: () => void;
   refreshing: boolean;
-  /** The enterprise trial setting, for an org in an enterprise. */
-  trial?: ReactNode;
+  /** How many minutes the account's plan includes, under what it used. */
+  minutesSettings?: ReactNode;
 }) {
   const { accountLogin, repositorySelection, suspendedAt, settingsUrl } = installation;
   const features = (installation.missingPermissions ?? []).map((m) => m.feature);
@@ -193,7 +189,7 @@ function ConnectedOrg({
           onRefresh={suspendedAt ? undefined : onRefresh}
           refreshing={refreshing}
         >
-          {trial}
+          {minutesSettings}
         </ActionsMinutes>
       )}
       <SectionBoundary>
