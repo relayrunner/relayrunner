@@ -5,16 +5,17 @@
 // A job's time on a runner is its own median there once FEW_RUNS runs back it. Without them it's
 // the job's median on another runner, scaled by how the two compare on the jobs both ran
 // (versusBaseline). Failing both, a runner with as many vCPUs is taken to be as fast, which is a
-// guess, so nothing is added up from it. The runner a step gives a job comes from the labels of the
-// job's latest pick, or from where it ran when the pick doesn't say. A matrix's legs are jobs of
-// their own, since each can be longer or ask for another runner than the rest. Prices are today's list prices, as the job's cost is worked out
+// guess, so nothing is added up from it. The runner a step gives a job comes from the labels its
+// relay asked for in its latest run (readAsked finds the relay), or from where it ran when the pick
+// doesn't say. A matrix's legs are jobs of their own, since each can be longer or ask for another
+// runner than the rest. Prices are today's list prices, as the job's cost is worked out
 // (src/ingest/job-cost.ts).
 //
 // Savings are orderAlternatives' (@relayrunner/api-types), over the runs that went to the runner a step's estimate is for: a run on
 // one the job no longer asks for has another price.
 //
 // Database cost: a range of job_timing_installation_idx, each job looking up its pick by
-// route_decision_pick_idx (as router-flow.ts), then the latest picks by primary key. The range is
+// route_decision_pick_idx (as router-flow.ts), then each job's recent picks by primary key. The range is
 // read a day at a time, so no statement holds up D1 for long, and a day that's over is kept for
 // DAY_MS. What they add up to is kept for HISTORY_MS. Only repos the Router placed jobs in are read,
 // so a workspace that routed nothing reads a row per repo. Measured on D1 for a workspace with
@@ -58,14 +59,15 @@ import {
   RUNNER_KEYS,
   type RunnerKey,
 } from "@relayrunner/runner-order";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, isNotNull, lte, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { cached } from "../report-cache.ts";
-import { listAutoJobs } from "../routing/auto-jobs.ts";
+import { listAutoJobs, relayJobOf } from "../routing/auto-jobs.ts";
 import { isBatchPick } from "../routing/retries.ts";
+import { relayNameOf } from "../routing/route-decisions.ts";
 import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { environmentFor } from "./environments.ts";
@@ -94,6 +96,9 @@ const installation = schema.githubInstallation;
 export const ESTIMATE_DAYS = 30;
 // How long the runs read for them are kept. Half an hour more or less doesn't move a month's medians.
 const HISTORY_MS = 30 * 60_000;
+// How many of a job's picks to look at to tell which relay is its own. They're of different days or
+// runners, so a few go a long way.
+const RECENT_PICKS = 10;
 // The most jobs to answer, busiest first. A matrix can have hundreds of legs.
 const MAX_JOBS = 100;
 // A job whose runs are usually further than this from its median, as a share of it, has no usual time.
@@ -147,6 +152,8 @@ export interface JobHistory {
   unsure: RunnerKey[];
   /** The router config that pick asked for. */
   router: string | null;
+  /** The relay that placed it, by its job in the workflow, or null when the pick doesn't say. */
+  relay: string | null;
 }
 
 export interface History {
@@ -252,7 +259,7 @@ function isUneven({ samples }: Bucket, medianMs: number) {
 interface Collected {
   job: JobHistory;
   buckets: Buckets;
-  pick: number;
+  picks: Set<number>;
 }
 
 /**
@@ -314,16 +321,17 @@ async function readHistory(db: Db, workspaceId: string, now: number): Promise<Hi
         inputs: null,
         unsure: [],
         router: null,
+        relay: null,
       },
       buckets: new Map(),
-      pick: 0,
+      picks: new Set(),
     };
     jobs.set(id, entry);
     // The days come oldest first, so this ends up as the repo is now.
     entry.job.isPublic = isPublic;
     addBucket(entry.buckets, lane, bucketOf(row));
     if (row.step === null || row.pick === null) continue;
-    entry.pick = Math.max(entry.pick, Number(row.pick));
+    entry.picks.add(Number(row.pick));
     const passed = row.passed?.split(",") ?? [];
     const { placed } = entry.job;
     // Each day has rows of its own.
@@ -335,17 +343,14 @@ async function readHistory(db: Db, workspaceId: string, now: number): Promise<Hi
   }
 
   const ratios = compareLanes([...jobs.values()].map(({ buckets }) => statsOf(buckets)));
-  // Jobs of one run often share a pick (see latestPicks).
-  const picks = await latestPicks(db, [
-    ...new Set([...jobs.values()].map(({ pick }) => pick).filter((pick) => pick > 0)),
-  ]);
-  for (const { job, buckets, pick } of jobs.values()) {
+  const askedFor = await readAsked(db, jobs);
+  for (const [id, { job, buckets }] of jobs) {
     for (const [lane, bucket] of buckets) {
       const { samples, medianMs } = statOf(bucket);
       if (medianMs !== null)
         job.times[lane] = { runs: samples, ms: medianMs, varies: isUneven(bucket, medianMs) };
     }
-    Object.assign(job, picks.get(pick));
+    Object.assign(job, askedFor.get(id));
   }
   // Only jobs the Router placed are shown. The rest have done their part in the ratios.
   return { lanes, ratios, jobs: [...jobs.values()].map(({ job }) => job).filter(isPlaced) };
@@ -371,19 +376,43 @@ function compareLanes(jobs: Record<string, Stat>[]) {
   return ratios;
 }
 
+/** What one relay asked for, as its pick kept it. */
+export interface RelayPick {
+  inputs: RelayInputs;
+  unsure: RunnerKey[];
+  router: string | null;
+  isPersonal: boolean;
+  /** The run attempt it picked in. */
+  attempt: number;
+  /** The relay's job in the workflow, such as `relay-test (node 24)`. Null when unknown. */
+  name: string | null;
+  /**
+   * What tells it from the run's other relays without a name. Only picks from before #1366 have none,
+   * so once ESTIMATE_DAYS have passed, relays can be compared by name alone.
+   */
+  asked: string;
+  /** Whether it got the runner of the pick it was read for. */
+  placed: boolean;
+}
+
 /**
- * What the jobs of each pick asked for, by the pick's id. A job is matched to its pick by the runner
- * it got (jobRoutingPick), so when several relays of a run got the same one, any of them could be the
- * job's: what they don't agree on is left `unsure`, and a job they'd send down different orders is
- * left out. One bound value, however many picks there are.
+ * The relays that could have placed the jobs of each pick, by the pick's id. A job is matched to its
+ * pick by the runner it got (jobRoutingPick), so when several relays of a run got the same one, it's
+ * any of them. With `wholeRun`, the run's other relays too. One bound value a query, however many
+ * picks there are.
  */
-async function latestPicks(db: Db, ids: number[]) {
-  const picks = new Map<number, Pick<JobHistory, "inputs" | "unsure" | "router" | "isPersonal">>();
+async function relayPicks(db: Db, ids: number[], wholeRun = false) {
+  const picks = new Map<number, RelayPick[]>();
   if (ids.length === 0) return picks;
   const twin = alias(decision, "twin");
+  const placed = sql`lower(${twin.runner}) = lower(${decision.runner})`;
   const rows = await db
     .select({
       id: decision.id,
+      twinId: twin.id,
+      runId: twin.runId,
+      runAttempt: twin.runAttempt,
+      placed: placed.mapWith(Boolean),
       step: twin.step,
       router: twin.router,
       skipped: twin.skipped,
@@ -399,13 +428,18 @@ async function latestPicks(db: Db, ids: number[]) {
       and(
         eq(twin.repositoryId, decision.repositoryId),
         eq(twin.runId, decision.runId),
-        eq(twin.runAttempt, decision.runAttempt),
-        sql`lower(${twin.runner}) = lower(${decision.runner})`,
+        // "Re-run failed jobs" sends a job back to the runner of an earlier attempt's pick.
+        lte(twin.runAttempt, decision.runAttempt),
+        wholeRun ? isNotNull(twin.runner) : placed,
       ),
     )
     .leftJoin(repo, eq(repo.id, decision.repositoryId))
     .leftJoin(installation, eq(installation.id, repo.installationId))
-    .where(sql`${decision.id} in (select value from json_each(${JSON.stringify(ids)}))`);
+    .where(
+      sql`${decision.id} in (select value from json_each(${JSON.stringify([...new Set(ids)])}))`,
+    )
+    .orderBy(desc(twin.runAttempt), twin.id);
+  const names = await relayNames(db, [...new Set(rows.map(({ twinId }) => twinId))]);
   for (const row of rows) {
     const inputs = relayInputs({ machine: row.machine, github: row.github, ...row.hosted });
     // A relay that routes several jobs never sends them to a machine.
@@ -417,18 +451,152 @@ async function latestPicks(db: Db, ids: number[]) {
       if (row.step !== key && (!skip || BEFORE_INPUTS.includes(skip.reason))) unsure.push(key);
       else if (skip?.reason !== "not_configured") inputs[key] = [AUTO];
     }
-    const seen = picks.get(row.id);
-    if (!seen) {
-      const isPersonal = row.accountType === "User";
-      picks.set(row.id, { inputs, unsure, router: row.router, isPersonal });
-    } else if (seen.router !== row.router) seen.inputs = null;
-    else if (seen.inputs) {
-      const { inputs: others } = seen;
-      const differ = RUNNER_KEYS.filter((key) => `${others[key]}` !== `${inputs[key]}`);
-      seen.unsure = [...new Set([...seen.unsure, ...unsure, ...differ])];
-    }
+    const pick: RelayPick = {
+      inputs,
+      unsure,
+      router: row.router,
+      isPersonal: row.accountType === "User",
+      attempt: row.runAttempt,
+      name: names.get(row.twinId) ?? relayNameOf(null, row.pickJobId),
+      // Some providers' labels carry the run's id.
+      asked: JSON.stringify([row.router, inputs.machine, row.github, row.hosted]).replaceAll(
+        String(row.runId),
+        "",
+      ),
+      placed: row.placed,
+    };
+    const twins = picks.get(row.id);
+    if (!twins) picks.set(row.id, [pick]);
+    // One that picked again since isn't where the job's runner came from.
+    else if (!twins.some((later) => later.attempt > pick.attempt && sameRelay(later, pick)))
+      twins.push(pick);
   }
   return picks;
+}
+
+/** Which relay each decision was for, by its id. Picks from before they were kept have none. */
+async function relayNames(db: Db, ids: number[]) {
+  const relay = schema.routeDecisionRelay;
+  try {
+    const rows = await db
+      .select()
+      .from(relay)
+      .where(sql`${relay.decisionId} in (select value from json_each(${JSON.stringify(ids)}))`);
+    return new Map(rows.map(({ decisionId, job }) => [decisionId, job]));
+  } catch (error) {
+    // Until the table's migration has run.
+    if (!isMissingTable(error)) throw error;
+    return new Map<number, string>();
+  }
+}
+
+// A job's `name:` is often its id in other words: `Unit tests` for `unit-tests`.
+const slug = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "-");
+
+/** A job's name in two: `test (node 24)` is `test` and ` (node 24)`. */
+function splitLeg(name: string): [id: string, leg: string] {
+  let open = 0;
+  // From the end, since a caller can have a leg too: `ci (linux) / test (node 24)`.
+  for (let at = name.endsWith(")") ? name.length - 1 : 0; at > 0; at -= 1) {
+    if (name[at] === ")") open += 1;
+    else if (name[at] === "(" && (open -= 1) === 0)
+      return name[at - 1] === " " ? [name.slice(0, at - 1), name.slice(at - 1)] : [name, ""];
+  }
+  return [name, ""];
+}
+
+/**
+ * The relays named as `relayrunner init` would for the job, a matrix's own leg over the others:
+ * `relay-test` for `test`, `ci / relay-test` for `ci / test`, and `relay-test-2` for a `test` whose
+ * `relay-test` was taken.
+ */
+export function relaysNamedFor(job: string, picks: RelayPick[]) {
+  const [id, leg] = splitLeg(job);
+  const at = id.lastIndexOf(" / ");
+  const start = at < 0 ? 0 : at + 3;
+  const relay = slug(`${id.slice(0, start)}relay-${id.slice(start)}`);
+  const named = picks.filter(({ name }) => {
+    const on = name === null ? "" : slug(splitLeg(name)[0]);
+    return on.startsWith(relay) && /^(-\d+)?$/.test(on.slice(relay.length));
+  });
+  const own = named.filter(({ name }) => leg !== "" && splitLeg(name!)[1] === leg);
+  return own.length > 0 ? own : named;
+}
+
+/** Whether two picks were for the same relay. One's name stays when what it asks for changes. */
+const sameRelay = (a: RelayPick, b: RelayPick) =>
+  a.name !== null && b.name !== null ? a.name === b.name : a.asked === b.asked;
+
+/**
+ * Which of `relays`, of a job's latest run, could be its own, given the relays that could have placed
+ * it in earlier runs: its own is one of them every time. A run with a relay that `latestRun` doesn't
+ * have says nothing, since the workflow has changed since and that one may have been the job's.
+ */
+export function narrow(relays: RelayPick[], latestRun: RelayPick[], earlier: RelayPick[][]) {
+  let left = relays;
+  for (const picks of earlier) {
+    if (!picks.every((pick) => latestRun.some((relay) => sameRelay(relay, pick)))) continue;
+    const both = left.filter((relay) => picks.some((pick) => sameRelay(relay, pick)));
+    if (both.length > 0) left = both;
+  }
+  return left;
+}
+
+/** What each job asked for, by its key in `jobs`, from the relays that could have placed it. */
+async function readAsked(db: Db, jobs: Map<string, Collected>) {
+  const recent = [...jobs].flatMap(([id, { job, picks }]) => {
+    const ids = [...picks].sort((a, b) => b - a).slice(0, RECENT_PICKS);
+    return ids.length > 0 ? [{ id, name: job.name, ids }] : [];
+  });
+  // Jobs of one run often share a pick.
+  const latest = await relayPicks(
+    db,
+    recent.map(({ ids }) => ids[0]!),
+  );
+  const routed = recent.flatMap(({ id, name, ids }) => {
+    const picks = latest.get(ids[0]!);
+    if (!picks) return [];
+    const named = relaysNamedFor(name, picks);
+    const relays = named.length > 0 ? named : picks;
+    return [{ id, ids, relays, settled: relays.every((relay) => sameRelay(relay, relays[0]!)) }];
+  });
+  // Most jobs are settled by their latest run, so only the others' earlier ones are read.
+  const runs = await relayPicks(
+    db,
+    routed.flatMap(({ settled, ids }) => (settled ? [] : ids)),
+    true,
+  );
+  return new Map(
+    routed.map(({ id, ids, relays, settled }) => {
+      if (settled) return [id, agreed(relays)];
+      const [latestRun = [], ...earlier] = ids.map((pick) => runs.get(pick) ?? []);
+      const placed = earlier.map((run) => run.filter((pick) => pick.placed));
+      return [id, agreed(narrow(relays, latestRun, placed))];
+    }),
+  );
+}
+
+/**
+ * What `relays` all asked for. What they don't agree on is left `unsure`, and a job they'd send down
+ * different orders has no inputs, so it's left out.
+ */
+function agreed(
+  relays: RelayPick[],
+): Pick<JobHistory, "inputs" | "unsure" | "router" | "isPersonal" | "relay"> {
+  const { inputs, router, isPersonal } = relays[0]!;
+  // The legs of a matrix are one job in the workflow, with one setting.
+  const [relay = null, ...others] = new Set(relays.map(({ name }) => name && relayJobOf(name)));
+  return {
+    inputs: relays.every((relay) => relay.router === router) ? inputs : null,
+    unsure: RUNNER_KEYS.filter((key) =>
+      relays.some(
+        (relay) => relay.unsure.includes(key) || `${relay.inputs[key]}` !== `${inputs[key]}`,
+      ),
+    ),
+    router,
+    isPersonal,
+    relay: others.length > 0 ? null : relay,
+  };
 }
 
 /**
@@ -561,10 +729,11 @@ interface AutoSettings {
 
 /**
  * What the Router page sets for a job, or null for one whose relay names its runners. Goes by today's
- * setting, and by the job's name: one with a `name:` in its workflow isn't recognized.
+ * setting, and by the job's name when its pick doesn't say which relay it was: one with a `name:` in
+ * its workflow isn't recognized then.
  */
 function settingOf(job: JobHistory, autoJobs: AutoJobRow[]) {
-  const relay = relayJobFor(matrixName(job.name) ?? job.name);
+  const relay = job.relay ?? relayJobFor(matrixName(job.name) ?? job.name);
   const setting = autoJobs.find(
     (auto) =>
       auto.pinned === null &&

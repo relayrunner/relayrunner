@@ -169,6 +169,8 @@ Under **Estimates**, the Router page shows how long a run of each job usually ta
 
 Each leg of a matrix has a row of its own.
 
+When several relays in a run get the same runner, the Router page tells which one is a job's by its name: `relay-test` for a job shown as `test`, as [`relayrunner init`](/docs/reference/cli) names them. Without a match, it goes by the runners the job got in other runs. A job it still can't match shows no estimate where those relays ask for different runners, unless it ran there itself. It has no row if they ask for different [router configs](#router-configs).
+
 When starting with another runner would have saved money or time, a line above the table says how much. It counts only jobs with solid estimates on both runners. Jobs a step had already passed on, such as when every machine was busy, stay where they went. It assumes the runner had room for the rest.
 
 Time is run time only, without the wait for a runner.

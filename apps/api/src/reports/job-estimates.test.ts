@@ -6,7 +6,15 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
-import { estimateJobs, type History, historyQuery, type JobHistory } from "./job-estimates.ts";
+import {
+  estimateJobs,
+  type History,
+  historyQuery,
+  type JobHistory,
+  narrow,
+  type RelayPick,
+  relaysNamedFor,
+} from "./job-estimates.ts";
 
 const NOW = Date.now();
 const MINUTE = 60_000;
@@ -46,6 +54,7 @@ function job(fields: Partial<JobHistory> = {}): JobHistory {
     }),
     unsure: [],
     router: null,
+    relay: null,
     ...fields,
   };
 }
@@ -346,6 +355,54 @@ describe("job estimates", () => {
   });
 });
 
+test("finds the relays named after a job", () => {
+  const of = (job: string, names: (string | null)[]) =>
+    relaysNamedFor(
+      job,
+      names.map((name) => ({ name }) as RelayPick),
+    ).map(({ name }) => name);
+  expect(of("test", ["relay-lint", "relay-test"])).toEqual(["relay-test"]);
+  expect(of("Unit tests", ["relay-lint", "relay-unit-tests"])).toEqual(["relay-unit-tests"]);
+  expect(of("ci / test", ["relay-test", "ci / relay-test"])).toEqual(["ci / relay-test"]);
+  // A leg's own relay, or the one in front of the whole matrix.
+  const legs = ["relay-test (node 22)", "relay-test (node 24)"];
+  expect(of("test (node 24)", legs)).toEqual(["relay-test (node 24)"]);
+  expect(of("test (node 24)", ["relay-lint", "relay-test"])).toEqual(["relay-test"]);
+  const called = [
+    "ci (linux) / relay-test (node 24)",
+    "ci (mac) / relay-test (node 24)",
+    "relay-ci",
+  ];
+  expect(of("ci (linux) / test (node 24)", called)).toEqual([called[0]]);
+  expect(of("test (a / b)", ["relay-test (a / b)", "relay-test (a / c)"])).toHaveLength(1);
+  // `init` numbers a relay whose name is taken, so it may be either.
+  const taken = ["relay-test", "relay-test-2", "relay-test-e2e"];
+  expect(of("test", taken)).toEqual(["relay-test", "relay-test-2"]);
+  expect(of("test", [null, "relay", "relay-lint"])).toEqual([]);
+});
+
+test("rules out relays by the runners a job got in earlier runs", () => {
+  const relay = (name: string | null, asked: string) => ({ name, asked }) as RelayPick;
+  const [a, b, c] = [relay("a", "2 vCPU"), relay("b", "4 vCPU"), relay("c", "8 vCPU")];
+  expect(
+    narrow(
+      [a, b],
+      [a, b, c],
+      [
+        [a, b, c],
+        [b, c],
+      ],
+    ),
+  ).toEqual([b]);
+  // By name when both have one, since what a relay asks for can change.
+  expect(narrow([a, b], [a, b], [[relay("b", "8 vCPU")]])).toEqual([b]);
+  expect(narrow([a, b], [a, b], [[relay(null, "4 vCPU")]])).toEqual([b]);
+  // `a` may be what `old` was, so that run doesn't leave only `b`.
+  expect(narrow([a, b], [a, b, c], [[relay("old", "2 vCPU"), b]])).toEqual([a, b]);
+  // The job had another relay's runner then, so it says nothing either.
+  expect(narrow([a, b], [a, b, c], [[c]])).toEqual([a, b]);
+});
+
 describe("GET /workspaces/:id/job-estimates", () => {
   let env: Env;
   let ids = 980_000;
@@ -471,31 +528,94 @@ describe("GET /workspaces/:id/job-estimates", () => {
     expect(meta.rows_read).toBeLessThan(count * 12);
   });
 
-  test("tells apart what picks that got the same runner asked for", async () => {
-    const { workspaceId, cookie, db } = await routedWorkspace("twins", 8813);
-    const [latest] = await db
+  // A workspace where e2e's runs had more relays, which got the same runner as its own.
+  async function twinRelays(slug: string, installationId: number) {
+    const { workspaceId, cookie, db } = await routedWorkspace(slug, installationId);
+    const own = await db
       .select()
       .from(schema.routeDecision)
       .where(
         and(eq(schema.routeDecision.workspaceId, workspaceId), isNull(schema.routeDecision.router)),
       )
       .orderBy(desc(schema.routeDecision.id))
-      .limit(1);
-    // Another relay of e2e's last run, which routes several jobs, and one that names Depot.
-    const { id: _id, ...twin } = latest!;
-    const add = (fields: Partial<Decision>) =>
-      db.insert(schema.routeDecision).values({ ...twin, ...fields });
-    await add({ pickJobId: "twin:e2e" });
-    await add({ pickJobId: "twin-2", hosted: { depot: ["depot-ubuntu-24.04"] } });
+      .limit(6);
+    const add = async (fields: Partial<Decision>, runs = own) => {
+      const added: typeof own = [];
+      for (const { id: _id, ...pick } of runs)
+        added.push(
+          ...(await db
+            .insert(schema.routeDecision)
+            .values({ ...pick, ...fields })
+            .returning()),
+        );
+      return added;
+    };
+    const keep = (picks: typeof own, job: string) =>
+      db.insert(schema.routeDecisionRelay).values(picks.map(({ id }) => ({ decisionId: id, job })));
     const read = async () => {
       const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
       return ((await res.json()) as JobEstimates).jobs.find(({ name }) => name === "e2e");
     };
-    // It may be the batch's, whose jobs never go to a machine.
+    return { own, add, keep, read };
+  }
+
+  test("leaves out what older picks that got the same runner don't agree on", async () => {
+    const { add, read } = await twinRelays("twins", 8813);
+    await add({ pickJobId: "twin-1", machine: [] });
+    await add({ pickJobId: "twin-2", hosted: { depot: ["depot-ubuntu-24.04"] } });
     expect(Object.keys((await read())!.steps)).toEqual(["github"]);
     // Nor is it clear which order it walks once one of them asks for a router config.
     await add({ pickJobId: "twin-3", router: "lite" });
     expect(await read()).toBeUndefined();
+  });
+
+  test("goes by the job's own relay when several got the same runner", async () => {
+    const { own, add, keep, read } = await twinRelays("own-relay", 8816);
+    const twin = await add({ pickJobId: "twin-1", machine: [], router: "lite" });
+    expect(await read()).toBeUndefined();
+    await keep(twin, "relay-lint");
+    await keep(own, "relay-e2e");
+    expect(Object.keys((await read())!.steps)).toEqual(["machine", "github"]);
+  });
+
+  test("rules out a relay that wasn't there in the job's other runs", async () => {
+    const { own, add, read } = await twinRelays("other-runs", 8820);
+    await add({ pickJobId: "twin-1", machine: [], router: "lite" }, own.slice(0, 1));
+    expect(Object.keys((await read())!.steps)).toEqual(["machine", "github"]);
+  });
+
+  test("counts the relays of the attempt a re-run job got its runner in", async () => {
+    const { own, add, keep, read } = await twinRelays("rerun", 8821);
+    await keep(own, "relay-browser");
+    // The other relay failed and picked again, and e2e went back to its first attempt's runner.
+    const [last] = own;
+    const lint = { pickJobId: "twin-1", machine: [] };
+    await keep(await add({ ...lint }, own), "relay-lint");
+    await keep(await add({ ...lint, runAttempt: 2 }, [last!]), "relay-lint");
+    await createDb(env.DB)
+      .update(schema.jobTiming)
+      .set({ runAttempt: 2 })
+      .where(and(eq(schema.jobTiming.runId, last!.runId), eq(schema.jobTiming.name, "e2e")));
+    expect(Object.keys((await read())!.steps)).toEqual(["github"]);
+  });
+
+  test("finds a job's entry in a relay that routed several, in older picks too", async () => {
+    const { add, read } = await twinRelays("batch-relay", 8818);
+    await add({ pickJobId: "twin:lint", router: "lite" });
+    // Its jobs never go to a machine.
+    await add({ pickJobId: "twin:e2e" });
+    expect(Object.keys((await read())!.steps)).toEqual(["github"]);
+  });
+
+  test("still answers before the relays' table is there", async () => {
+    const { add, read } = await twinRelays("no-table", 8819);
+    await add({ pickJobId: "twin-1", machine: [] });
+    await env.DB.prepare("alter table route_decision_relay rename to not_yet").run();
+    try {
+      expect(Object.keys((await read())!.steps)).toEqual(["github"]);
+    } finally {
+      await env.DB.prepare("alter table not_yet rename to route_decision_relay").run();
+    }
   });
 
   test("estimates a sandbox step from the runs there", async () => {
