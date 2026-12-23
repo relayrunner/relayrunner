@@ -17,12 +17,12 @@ import {
   isFreeMinutesProvider,
   RETRY_RUNNERS,
   isRunnerKey,
-  MAX_RUNNING,
   MAX_WAIT_MINUTES,
   queuesJobs,
   RUNNER_LABELS,
   type RunnerKey,
 } from "./core.ts";
+import { MAX_RUNNING } from "./running.ts";
 
 // The Zod schemas for a runner order and retry settings, and the readers for their stored
 // columns. Kept apart from core.ts so code that only needs the constants doesn't load Zod.

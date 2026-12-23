@@ -1,12 +1,6 @@
 // A step in words, for the Activity log. Apart from core.ts, which the dashboard's first load includes.
-import {
-  isOneTimeLimit,
-  isStrictLimit,
-  machineStepLabel,
-  maxRunningOf,
-  maxWaitOf,
-  runningText,
-} from "./core.ts";
+import { isOneTimeLimit, isStrictLimit, machineStepLabel, maxWaitOf } from "./core.ts";
+import { maxRunningOf, runningText } from "./running.ts";
 import type { RunnerStep } from "./schema.ts";
 
 /**
