@@ -28,6 +28,9 @@ const API_EVENTS = [
   "archive.send_failed",
   "webhook.dead_letter_not_archived",
   // The Router (src/durable-objects/router.ts).
+  "router.answer_not_kept",
+  "router.asked_again",
+  "router.hold_not_dropped",
   "router.requeued",
   "router.routed_uncounted",
   "router.machine_skipped",
@@ -198,6 +201,7 @@ const API_EVENTS = [
   "d1_cache.unreadable",
   "report_cache.put_failed",
   "d1.read_retried",
+  "object.call_retried",
   "auth.log",
   "flags.evaluation_failed",
   "admin.change",
