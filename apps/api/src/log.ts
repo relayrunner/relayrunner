@@ -131,6 +131,7 @@ const API_EVENTS = [
   "pick.check_saving_not_recorded",
   "pick.cleanup_failed",
   "pick.rate_limited",
+  "pick.errored",
   "pick.evaluation",
   "pick.gave_up",
   "pick.not_recorded",

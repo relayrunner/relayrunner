@@ -43,6 +43,7 @@ import { AppError } from "@relayrunner/errors";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { retryRepeatableWrite } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import {
   cancelRun,
@@ -273,19 +274,24 @@ async function adoptPushRun(
   sha: string,
   runId: number,
 ) {
-  const [row] = await db
-    .update(table)
-    .set({ runId, state: "running", attempt: 1, error: null })
-    .where(
-      and(
-        eq(table.repositoryId, repositoryId),
-        eq(table.workflowPath, workflowPath),
-        eq(table.headSha, sha.toLowerCase()),
-        eq(table.state, "waiting"),
-        isNull(table.runId),
-      ),
-    )
-    .returning({ id: table.id, provider: table.provider, label: table.label });
+  // Run twice, the second finds the run already adopted, which evaluationRunner looks up.
+  const [row] = await retryRepeatableWrite(
+    () =>
+      db
+        .update(table)
+        .set({ runId, state: "running", attempt: 1, error: null })
+        .where(
+          and(
+            eq(table.repositoryId, repositoryId),
+            eq(table.workflowPath, workflowPath),
+            eq(table.headSha, sha.toLowerCase()),
+            eq(table.state, "waiting"),
+            isNull(table.runId),
+          ),
+        )
+        .returning({ id: table.id, provider: table.provider, label: table.label }),
+    "evaluation",
+  );
   return row ?? null;
 }
 
