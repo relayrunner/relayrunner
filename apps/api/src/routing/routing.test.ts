@@ -1033,7 +1033,7 @@ describe("decideRoute", () => {
     expect(pick).not.toHaveBeenCalled();
     const decision = await decideRoute(machineFirst, { ...both, github: [], batch: true }, pick);
     expect(decision.runner === null && decision.reason).toBe(
-      "No runner available: machines don't take jobs from a relay that routes several jobs; give this job a relay of its own; `github` isn't set on this relay.",
+      "No runner available: machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`; `github` isn't set on this relay.",
     );
   });
 

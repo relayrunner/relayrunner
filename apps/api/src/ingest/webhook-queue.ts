@@ -55,6 +55,7 @@ import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
+import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
 import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
@@ -328,7 +329,12 @@ export async function processWebhook(
       await Promise.all([stored && recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
       // And its failing tests go in the pull request's comment, which never throws.
-      await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
+      // And a matrix GitHub never started shows in Activity and on the Router page.
+      await Promise.all([
+        retryFailedRun(env, message),
+        updateFailingTestsComment(env, message),
+        noteUnstartedMatrices(env, message),
+      ]);
       // An evaluation's attempt finished: start the next one, or finish it. A push that ran a
       // waiting evaluation's workflow may have added workflow_dispatch: try it again.
       await Promise.all([

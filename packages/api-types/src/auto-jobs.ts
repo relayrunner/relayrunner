@@ -24,8 +24,17 @@ export interface AutoJobRow {
   lastSeenAt: number;
 }
 
+/** A matrix GitHub didn't start in the job's last run, and the `count` its relay had. */
+export interface UnstartedMatrix {
+  count: number;
+  runId: number;
+  runAttempt: number;
+}
+
 /** An auto job as the dashboard reads it. */
 export interface AutoJob extends AutoJobRow {
+  /** Set when GitHub started none of the job's matrix in its last run. */
+  unstarted?: UnstartedMatrix;
   /** Whether the reader may change it: owners and admins, and anyone who can push to its repo. */
   canEdit: boolean;
 }

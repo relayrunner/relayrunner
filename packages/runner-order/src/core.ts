@@ -266,7 +266,7 @@ export const methodDisabledText = (provider: string) =>
 
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
 export const BATCH_RELAY_TEXT =
-  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
+  "machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`";
 
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers
