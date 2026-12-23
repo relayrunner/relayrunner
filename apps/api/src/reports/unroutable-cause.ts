@@ -135,6 +135,8 @@ function skipCause(skips: SkippedStep[], repos: string): string | null {
       return `${name} was running all its sandboxes`;
     case "backed_up":
       return `Jobs on ${name} were waiting too long for a runner`;
+    case "running_limit":
+      return `${name} was at the limit on running jobs you set`;
     case "turned_off":
       return `${name} was turned off in the runner order`;
     case "method_disabled":
