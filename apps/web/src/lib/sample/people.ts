@@ -5,9 +5,10 @@ import type { Session } from "@/lib/auth-client";
 
 export const ADA = { id: "sample-ada", name: "Ada", login: "ada-acme" };
 export const GRACE = { id: "sample-grace", name: "Grace", login: "grace-acme" };
-const LIN = { id: "sample-lin", name: "Lin", login: "lin-acme" };
+export const LIN = { id: "sample-lin", name: "Lin", login: "lin-acme" };
 
-const JOINED = new Date("2026-09-14T09:00:00Z");
+/** When the workspace was made. */
+export const JOINED = new Date("2026-09-14T09:00:00Z");
 
 /** Who the sample dashboard is signed in as: an operator in the dev preview, to show Admin. */
 export const SAMPLE_USER: Session["user"] = {
@@ -21,14 +22,22 @@ export const SAMPLE_USER: Session["user"] = {
   role: import.meta.env.DEMO ? null : "operator",
 };
 
+// Each member's role, until the page reloads.
+const roles = new Map([
+  [ADA, "owner"],
+  [GRACE, "admin"],
+  [LIN, "member"],
+]);
+
+/** Changes a member's role, by the member's id. */
+export function setSampleRole(memberId: string, role: string) {
+  for (const person of roles.keys())
+    if (`${person.id}-member` === memberId) roles.set(person, role);
+}
+
 export function sampleMembers(): MembersData {
-  const roles = [
-    [ADA, "owner"],
-    [GRACE, "admin"],
-    [LIN, "member"],
-  ] as const;
   return {
-    members: roles.map(([{ id, name }, role], i) => ({
+    members: [...roles].map(([{ id, name }, role], i) => ({
       id: `${id}-member`,
       userId: id,
       role,

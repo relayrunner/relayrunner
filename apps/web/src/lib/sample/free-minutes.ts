@@ -28,7 +28,7 @@ export function sampleFreeMinutes(provider: FreeMinutesProvider, connected: bool
             minutes: 640,
             jobs: [
               { repository: "acme/api", workflow: "Deploy", job: "migrate", minutes: 410 },
-              { repository: "acme/web", workflow: "Nightly", job: "e2e", minutes: 230 },
+              { repository: "acme/app", workflow: "Nightly", job: "e2e", minutes: 230 },
             ],
           },
         }

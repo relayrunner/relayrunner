@@ -1,5 +1,5 @@
 import { api } from "@/lib/api";
-import { authDisabled, organization } from "@/lib/auth-client";
+import { organization } from "@/lib/auth-client";
 
 // The Members page (#136) reads members and changes roles through Better Auth's stock organization
 // endpoints (/api/auth/organization/*); the gateway adds only machine counts. Who's a member comes
@@ -38,7 +38,8 @@ export async function getMembersData(workspaceId: string): Promise<MembersData> 
 }
 
 export async function updateMemberRole(workspaceId: string, memberId: string, role: string) {
-  if (authDisabled) return;
+  if (import.meta.env.SAMPLE_DATA)
+    return (await import("@/lib/sample/people")).setSampleRole(memberId, role);
   const { error } = await organization.updateMemberRole({
     organizationId: workspaceId,
     memberId,

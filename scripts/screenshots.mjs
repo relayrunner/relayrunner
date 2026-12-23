@@ -44,8 +44,8 @@ const STEPS = {
       .evaluateAll((els) => els.forEach((el) => el.style.setProperty("display", "none")));
   },
   history: async (page) => {
-    await page.getByText("fix(api): start a new pick runner").first().click();
-    await page.getByRole("dialog").getByText("Test", { exact: true }).first().click();
+    await page.getByText("fix(api): retry a payment that timed out").first().click();
+    await page.getByRole("dialog").getByText("test", { exact: true }).first().click();
   },
 };
 

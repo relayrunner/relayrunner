@@ -45,8 +45,16 @@ Everything in `apps/web/src/lib/sample` can show on the demo.
   first entry of `CHANGES` in `sample/answers.ts`. A control that can't do anything there, such as
   Feedback, is hidden.
 - **Answer each new change the page waits on**, such as a removal that expects the row to go, in
-  `CHANGES`. Keep what changed in memory, as `sample/router.ts` and `sample/machines.ts` do, so it
+  `CHANGES`. Keep what changed in memory, as `sample/machines.ts` and `sample/settings.ts` do, so it
   lasts until a reload.
+
+## One set of numbers
+
+Every count, minute and dollar comes from `sample/ledger.ts`: one list of 30 days of jobs and where
+each ran. Each page's sample adds up that list its own way, so the total on Overview is the total on
+Providers, and what the Router used is what Billing shows. To change what the workspace runs, change
+`JOBS` there. A new report should read `sampleLanes(days)` too, never numbers of its own.
+`sample/totals.test.ts` compares the pages.
 
 ## Released features
 

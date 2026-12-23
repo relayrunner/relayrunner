@@ -1,6 +1,8 @@
 // Connected machines for the dev preview (lib/sample/answers.ts), like GET /api/machines.
-import type { GitHubRunner, GitHubRunners, Machine } from "../machines.ts";
-import { sampleMachineJob } from "./live-jobs.ts";
+import type { GitHubRunner, GitHubRunners, Machine, MachineSharing } from "../machines.ts";
+import { RUNNERS } from "./ledger.ts";
+import { sampleMachineJobs } from "./live-jobs.ts";
+import { ADA } from "./people.ts";
 
 // The dev preview's machines, matching the sample reports' `machine:` keys.
 const SAMPLE_MACHINE: Machine = {
@@ -44,23 +46,18 @@ const SAMPLE_MACHINE: Machine = {
   },
 };
 
+// A machine running the sample's live jobs on it (live-jobs.ts).
+const busy = (key: string, slots: number): Pick<Machine, "status" | "job" | "jobs"> => {
+  const jobs = sampleMachineJobs(key);
+  return {
+    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots, running: jobs.length },
+    job: jobs[0],
+    jobs,
+  };
+};
+
 export const SAMPLE_MACHINES: Machine[] = [
-  // Running the sample live jobs' job on it (lib/live-jobs.ts).
-  {
-    ...SAMPLE_MACHINE,
-    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots: 4, running: 2 },
-    job: sampleMachineJob(),
-    jobs: [
-      sampleMachineJob(),
-      {
-        repository: "acme/app",
-        workflow: "CI",
-        name: "typecheck",
-        url: "https://github.com/acme/app/actions",
-        startedAt: new Date(Date.now() - 41_000).toISOString(),
-      },
-    ],
-  },
+  { ...SAMPLE_MACHINE, ...busy(RUNNERS.adaMbp.key, 4) },
   {
     ...SAMPLE_MACHINE,
     id: "sample-mini",
@@ -82,7 +79,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     },
     status: { online: false, state: null, connectedAt: null },
   },
-  // A big Linux box running 16 jobs at once, most of them busy.
+  // A big Linux box that can run 16 jobs at once.
   {
     ...SAMPLE_MACHINE,
     id: "sample-linux",
@@ -90,6 +87,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     sharing: "anyone",
     os: "linux",
     arch: "x64",
+    labels: ["self-hosted", "Linux", "X64"],
     device: {
       ...SAMPLE_MACHINE.device!,
       kind: "desktop",
@@ -102,26 +100,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     },
     macApp: null,
     runner: { version: "2.331.0", update: null, updateBy: null },
-    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots: 16, running: 11 },
-    jobs: [
-      "lint",
-      "typecheck",
-      "test (1/4)",
-      "test (2/4)",
-      "test (3/4)",
-      "test (4/4)",
-      "build",
-      "e2e (chromium)",
-      "e2e (webkit)",
-      "bench",
-      "docs",
-    ].map((name, i) => ({
-      repository: i < 9 ? "acme/app" : "acme/site",
-      workflow: "CI",
-      name,
-      url: "https://github.com/acme/app/actions",
-      startedAt: new Date(Date.now() - (i + 1) * 47_000).toISOString(),
-    })),
+    ...busy(RUNNERS.ciBox.key, 16),
   },
   {
     ...SAMPLE_MACHINE,
@@ -170,9 +149,39 @@ export const SAMPLE_MACHINES: Machine[] = [
   },
 ];
 
-// The machines as this page load has left them: removing one or adding a runner lasts until a reload.
+// The machines as this page load has left them: a change to them lasts until a reload.
 let machines = SAMPLE_MACHINES;
 export const sampleMachines = () => machines;
+
+/** What was done to the machines since the page loaded, for the Activity log. */
+export const machineChanges: {
+  at: string;
+  machine: Pick<Machine, "id" | "name">;
+  change: { paused: boolean } | { sharing: MachineSharing };
+}[] = [];
+
+function changeMachine(
+  id: string,
+  change: (typeof machineChanges)[number]["change"],
+  fields: Partial<Machine>,
+) {
+  machines = machines.map((each) => (each.id === id ? { ...each, ...fields } : each));
+  const machine = machines.find((each) => each.id === id)!;
+  machineChanges.push({ at: new Date().toISOString(), machine, change });
+  return { machine };
+}
+
+/** Pauses a machine, so new jobs skip it, or resumes it. */
+export const pauseSampleMachine = (id: string, paused: boolean) =>
+  changeMachine(
+    id,
+    { paused },
+    { paused: paused ? { at: new Date().toISOString(), by: ADA.name } : null },
+  );
+
+/** Sets whose jobs a machine takes. */
+export const shareSampleMachine = (id: string, sharing: MachineSharing) =>
+  changeMachine(id, { sharing }, { sharing });
 
 /** Revoking a machine, or taking it out of the workspace. */
 export function removeSampleMachine(id: string) {

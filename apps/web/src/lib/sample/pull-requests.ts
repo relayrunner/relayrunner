@@ -10,24 +10,25 @@ import {
   agentMatches,
 } from "@relayrunner/api-types";
 import { DAY_MS } from "@/lib/job-times";
+import { REPOSITORIES, sampleLanes, sum, tally } from "./ledger";
 import { ADA, GRACE } from "./people";
 import { seededRandom } from "./shared";
 
 const TITLES = [
-  "Add retry budget to the router",
+  "Add a retry budget to checkout",
   "Cache pnpm store between jobs",
   "Fix flaky checkout test",
   "Split e2e suite into shards",
   "Bump TypeScript to 7.1",
-  "Show queue wait on provider pages",
-  "Move billing poll to its own queue",
-  "docs: explain runner groups",
+  "Show delivery times on order pages",
+  "Send invoices from their own queue",
+  "docs: explain API keys",
   "Drop Node 22 from the matrix",
   "Speed up Docker layer cache",
-  "Rename workspace settings tabs",
+  "Rename the account settings tabs",
   "Add Windows build to release",
 ];
-const REPOS = ["acme/app", "acme/api", "acme/site"];
+const REPOS = ["acme/app", "acme/api", "acme/site"] as const;
 
 /** Example pull requests over a window, epoch ms, asked for as the API is (repo, sort, offset, limit). */
 export function samplePullRequests(
@@ -35,6 +36,14 @@ export function samplePullRequests(
   query: URLSearchParams,
 ): PullRequestReport {
   const days = Math.max(1, Math.round((to - from) / DAY_MS));
+  const lanes = sampleLanes(days);
+  // What each repo's jobs came to (ledger.ts), and what a minute of them cost.
+  const totals = new Map<string, { minutes: number; perMinute: number }>(
+    Object.keys(REPOSITORIES).map((repository) => {
+      const { minutes, cost } = tally(lanes.filter((lane) => lane.repository === repository));
+      return [repository, { minutes, perMinute: minutes ? cost / minutes : 0 }];
+    }),
+  );
   const random = seededRandom(days + 7);
   const count = Math.max(3, Math.round(days * 2.4));
   const pullRequests: PullRequestMinutes[] = Array.from({ length: count }, (_, i) => {
@@ -51,7 +60,7 @@ export function samplePullRequests(
       title: TITLES[i % TITLES.length]!,
       minutes,
       rerunMinutes: random() < 0.3 ? tenths(minutes * random() * 0.4) : 0,
-      cost: Math.round(Math.ceil(minutes * 1.15) * 6) / 1000,
+      cost: Math.round(minutes * totals.get(repository)!.perMinute * 1000) / 1000,
       commits,
       openedAt,
       mergedAt,
@@ -78,7 +87,11 @@ export function samplePullRequests(
   const repo = query.get("repo");
   const { agent } = parseRunFilters(Object.fromEntries(query));
   const keep = (row: { repository: string }) => !repo || row.repository === repo;
-  const outside = REPOS.map((repository, i) => ({ repository, minutes: days * (40 - i * 12) }));
+  // The rest of each repo's minutes, from pushes, schedules and older pull requests.
+  const outside = [...totals].map(([repository, { minutes }]) => {
+    const own = pullRequests.filter((pr) => pr.repository === repository);
+    return { repository, minutes: Math.max(0, tenths(minutes - sum(own, (pr) => pr.minutes))) };
+  });
   const shown = pullRequests.filter((pr) => keep(pr) && (!agent || agentMatches(agent, pr.agent)));
   return {
     ...pullRequestPage(shown, outside.filter(keep), {
@@ -86,7 +99,7 @@ export function samplePullRequests(
       offset: Number(query.get("offset")) || 0,
       limit: Number(query.get("limit")) || PULL_REQUEST_PAGE,
     }),
-    repositories: REPOS,
+    repositories: [...totals.keys()],
   };
 }
 
