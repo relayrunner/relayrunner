@@ -57,6 +57,18 @@ export async function queuedOnProviders(
 // macOS runners have limits of their own everywhere, so a macOS backlog says nothing about Linux.
 const isMac = (label: string) => jobOs([label]) === "macos";
 
+/** Whether a job on `other` shares the provider's limits with one the step sends to `label`. */
+export function sharesLimits(key: HostedProviderId | "github", label: string, other: string) {
+  const same = label.toLowerCase();
+  const theirs = other.toLowerCase();
+  // A larger GitHub runner has a name its owner chose, which only matches itself.
+  if (theirs === same) return true;
+  if (isMac(theirs) !== isMac(same)) return false;
+  return key === "github"
+    ? isGitHubHostedLabel(theirs) && isGitHubHostedLabel(same)
+    : hostedProviderOf(theirs) === key;
+}
+
 /**
  * The jobs that have waited past `minutes` on the provider a job would go to with `label`, or null
  * when fewer than BACKED_UP_JOBS have.
@@ -69,16 +81,11 @@ export function backlogOn(
   now: number,
 ): Backlog | null {
   const latest = now - minutes * 60_000;
-  const same = label.toLowerCase();
-  const jobs = queued.filter((job) => {
-    if (job.queuedAt > latest || job.queuedAt < latest - COUNTS_FOR_MS) return false;
-    const other = job.label.toLowerCase();
-    // A larger GitHub runner has a name its owner chose, which only matches itself.
-    if (other === same) return true;
-    if (isMac(other) !== isMac(same)) return false;
-    return key === "github"
-      ? isGitHubHostedLabel(other) && isGitHubHostedLabel(same)
-      : hostedProviderOf(other) === key;
-  }).length;
+  const jobs = queued.filter(
+    (job) =>
+      job.queuedAt <= latest &&
+      job.queuedAt >= latest - COUNTS_FOR_MS &&
+      sharesLimits(key, label, job.label),
+  ).length;
   return jobs >= BACKED_UP_JOBS ? { jobs, minutes } : null;
 }

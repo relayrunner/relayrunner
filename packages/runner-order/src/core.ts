@@ -69,15 +69,40 @@ export const MAX_WAIT_MINUTES = 60;
 /** How many of an account's jobs must wait past a step's `maxWait` before new ones skip it. */
 export const BACKED_UP_JOBS = 3;
 
+/** The highest `maxRunning` a step can set, in vCPUs or jobs. */
+export const MAX_RUNNING = 10_000;
+
 /**
- * Whether a provider's step can take a `maxWait`: GitHub-hosted and the hosted providers. A full
- * machine or sandbox pool already passes its jobs on.
+ * Whether a provider queues jobs past its own limits, so its step can take a `maxWait` and a
+ * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
+ * passes its jobs on.
  */
-export const takesMaxWait = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
 
 /** A step's `maxWait` in minutes, or undefined without one. */
 export const maxWaitOf = (step: RunnerStep) =>
   "maxWait" in step ? step.maxWait?.minutes : undefined;
+
+/** What a step's `maxRunning` counts. */
+export type RunningUnit = "vcpus" | "jobs";
+
+/** A step's `maxRunning`: the most its provider runs at once, in one unit. */
+export interface RunningMax {
+  limit: number;
+  unit: RunningUnit;
+}
+
+/** A step's `maxRunning` with its unit, or undefined without one. */
+export function maxRunningOf(step: RunnerStep): RunningMax | undefined {
+  const max = "maxRunning" in step ? step.maxRunning : undefined;
+  if (max?.vcpus !== undefined) return { limit: max.vcpus, unit: "vcpus" };
+  if (max?.jobs !== undefined) return { limit: max.jobs, unit: "jobs" };
+  return undefined;
+}
+
+/** "32 vCPU", "1 job" or "20 jobs": an amount of what a `maxRunning` counts. */
+export const runningText = (amount: number, unit: RunningUnit) =>
+  `${amount.toLocaleString("en-US")} ${unit === "vcpus" ? "vCPU" : amount === 1 ? "job" : "jobs"}`;
 
 /** What a workspace that never saved an order gets: a free local machine, then GitHub-hosted. */
 export const DEFAULT_RUNNER_ORDER: RunnerOrder = {

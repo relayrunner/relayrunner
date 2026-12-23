@@ -4,6 +4,7 @@ import {
   machineRunnersOf,
   orderMachineRunners,
   preferFirst,
+  queuesJobs,
   type RelayInputs,
   type RunnerKey,
   unknownRouterText,
@@ -137,6 +138,7 @@ import {
   type QueuedOnProvider,
   queuedOnProviders,
 } from "../routing/provider-backlog.ts";
+import { RunningRoom } from "../routing/running-limits.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
   freeOnGitHub,
@@ -351,6 +353,13 @@ const PICK_RUNNER_LIST_TTL_MS = 5_000;
 // and the Add runners dialog share it; the dialog's Rescan reads it fresh.
 const FOUND_LIST_TTL_MS = 10 * 60_000;
 
+// The provider's own label a pick sent its job to, or null. Machines and sandboxes, and hosted
+// runners leased on a label made for the job, keep counts of their own.
+function providerLabel(job: PickedJob, decision: RouteDecision): string | null {
+  if (decision.runner === null || !decision.step || !queuesJobs(decision.step)) return null;
+  return job[decision.step][0] === decision.runner ? decision.runner : null;
+}
+
 // A route to a pool label (poolRunners) rather than one runner's own label.
 const onPool = (route: Route) =>
   route.routingLabel !== undefined && isPoolLabel(route.routingLabel);
@@ -396,6 +405,8 @@ export class Router extends DurableObject<Env> {
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
   // Each account's jobs waiting for a runner, by installation id, for steps with a `maxWait`.
   private queuedJobs = new Recent<number, QueuedOnProvider[]>(1_000);
+  // What the workspace's jobs use of each provider, for steps with a `maxRunning`.
+  private runningRoom = new RunningRoom(this.ctx.storage);
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
   // its relay count, read from storage once per wake.
   private limits = new Recent<string, UsageLimits>(1);
@@ -561,7 +572,24 @@ export class Router extends DurableObject<Env> {
     );
   }
 
+  // Walks the order, then ends the hold the walk may have placed (RunningRoom), even if it failed.
   private async decide(job: PickedJob): Promise<RouteDecision> {
+    const pick = crypto.randomUUID();
+    let sentTo: string | null = null;
+    try {
+      const decision = await this.walkOrder(job, pick);
+      sentTo = providerLabel(job, decision);
+      return decision;
+    } finally {
+      try {
+        await this.runningRoom.settle(pick, job.runId, sentTo);
+      } catch (error) {
+        this.log.warn("router.running_hold_unsaved", "running hold not stored", { error });
+      }
+    }
+  }
+
+  private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
     // One Groundbox reading per workspace a minute; a failed read is tried again next job.
     const groundboxAccount = () =>
@@ -729,6 +757,18 @@ export class Router extends DurableObject<Env> {
           return null;
         }
       },
+      // Also per account. Unread, no step counts as full.
+      async (key, label, max) => {
+        try {
+          return await withoutOutlasting(() =>
+            this.runningRoom.check(db, pick, job, key, label, max),
+          );
+        } catch (error) {
+          this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+          return null;
+        }
+      },
+      () => this.runningRoom.release(pick),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null

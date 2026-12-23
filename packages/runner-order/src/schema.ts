@@ -17,9 +17,10 @@ import {
   isFreeMinutesProvider,
   RETRY_RUNNERS,
   isRunnerKey,
+  MAX_RUNNING,
   MAX_WAIT_MINUTES,
+  queuesJobs,
   RUNNER_LABELS,
-  takesMaxWait,
   type RunnerKey,
 } from "./core.ts";
 
@@ -79,6 +80,24 @@ const maxWaitSchema = z.object({
     .max(MAX_WAIT_MINUTES, `Pick a wait from 1 to ${MAX_WAIT_MINUTES} minutes.`),
 });
 
+const runningAmount = z
+  .number()
+  .int("Use a whole number.")
+  .min(1, `Pick a limit from 1 to ${MAX_RUNNING.toLocaleString("en-US")}.`)
+  .max(MAX_RUNNING, `Pick a limit from 1 to ${MAX_RUNNING.toLocaleString("en-US")}.`)
+  .optional();
+
+/**
+ * How much of a provider an account's unfinished jobs may use at once, in vCPUs or in jobs. The
+ * Router passes the step over when the next job wouldn't fit, so it's best set to the provider's
+ * own limit. When no later step can take a job, it goes to this one anyway and waits there.
+ */
+const maxRunningSchema = z
+  .object({ vcpus: runningAmount, jobs: runningAmount })
+  .refine(({ vcpus, jobs }) => (vcpus === undefined) !== (jobs === undefined), {
+    message: "Set the limit in vCPUs or in jobs, one of the two.",
+  });
+
 type OtherHostedId = Exclude<HostedProviderId, FreeMinutesProvider>;
 const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
   (id): id is OtherHostedId => !isFreeMinutesProvider(id),
@@ -99,6 +118,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
     maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // Blacksmith and Groundbox: hosted providers whose free minutes RelayRunner can count, once
@@ -108,6 +128,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
     maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // A hosted provider: it takes any job whose relay names one of its labels.
@@ -115,6 +136,7 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.enum(OTHER_HOSTED_IDS),
     spendLimit: spendLimitSchema.optional(),
     maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
@@ -182,7 +204,7 @@ export type RunnerOrder = z.infer<typeof runnerOrderSchema>;
 /**
  * Flags a field the step's provider doesn't take, which runnerOrderSchema would otherwise drop
  * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, a longest
- * wait on Self-hosted or a sandbox provider, or `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
+ * wait or a running limit on Self-hosted or a sandbox provider, or `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
  * reading through runnerOrderSchema, which drops them.
  */
 export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx) {
@@ -190,7 +212,10 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
   if (!Array.isArray(steps)) return;
   steps.forEach((step: unknown, index) => {
     if (!step || typeof step !== "object") return;
-    const { key, limit, spendLimit, maxWait, runners } = step as Record<string, unknown>;
+    const { key, limit, spendLimit, maxWait, maxRunning, runners } = step as Record<
+      string,
+      unknown
+    >;
     if (!isRunnerKey(key)) return;
     const label = RUNNER_LABELS[key as RunnerKey];
     const flag = (field: string, message: string) =>
@@ -199,8 +224,10 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
       flag("limit", `${label} doesn't take a minutes limit.`);
     if (spendLimit !== undefined && key === "machine")
       flag("spendLimit", `${label} doesn't take a spend limit.`);
-    if (maxWait !== undefined && !takesMaxWait(key as RunnerKey))
+    if (maxWait !== undefined && !queuesJobs(key as RunnerKey))
       flag("maxWait", `${label} doesn't take a longest wait.`);
+    if (maxRunning !== undefined && !queuesJobs(key as RunnerKey))
+      flag("maxRunning", `${label} doesn't take a limit on running jobs.`);
     if (runners !== undefined && key !== "machine")
       flag("runners", `Only ${RUNNER_LABELS.machine} steps take runners.`);
   });

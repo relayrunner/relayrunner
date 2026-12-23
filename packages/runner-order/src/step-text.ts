@@ -1,5 +1,12 @@
 // A step in words, for the Activity log. Apart from core.ts, which the dashboard's first load includes.
-import { isOneTimeLimit, isStrictLimit, machineStepLabel, maxWaitOf } from "./core.ts";
+import {
+  isOneTimeLimit,
+  isStrictLimit,
+  machineStepLabel,
+  maxRunningOf,
+  maxWaitOf,
+  runningText,
+} from "./core.ts";
 import type { RunnerStep } from "./schema.ts";
 
 /**
@@ -19,9 +26,11 @@ export function stepText(step: RunnerStep) {
   const label = machineStepLabel(step);
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
   const maxWait = maxWaitOf(step);
+  const running = maxRunningOf(step);
   const notes = [
     ...(limited ? [ruleText(step).toLowerCase()] : []),
     ...(isStrictLimit(step) ? ["skipped while usage is unknown"] : []),
+    ...(running ? [`up to ${runningText(running.limit, running.unit)} at once`] : []),
     ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
     ...(step.skipped ? ["turned off"] : []),
   ];
