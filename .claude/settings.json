@@ -1,8 +1,7 @@
 {
   "permissions": {
+    "ask": ["Bash(gh pr merge *)", "Bash(gh api *merge*)", "Bash(pnpm release:mac)"],
     "deny": [
-      "Bash(gh pr merge *)",
-      "Bash(gh api *merge*)",
       "Bash(git reset --hard*)",
       "Bash(git clean *)",
       "Bash(git stash drop *)",
@@ -10,7 +9,6 @@
       "Bash(*wrangler deploy*)",
       "Bash(*d1 migrations apply* --remote*)",
       "Bash(pnpm db:migrate:remote*)",
-      "Bash(pnpm release:mac)",
       "Bash(npm publish*)"
     ]
   },

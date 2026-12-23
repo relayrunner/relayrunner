@@ -1,7 +1,7 @@
 // How a skipped step's machines and minutes read, shared by the Router's failure message (the API)
 // and the Activity page's explanations (the dashboard).
-import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
-import type { FullMachine, MinutesUsage, NotSharedMachine } from "./events.ts";
+import { RUNNER_LABELS, type RunnerKey, STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
+import type { FullMachine, MinutesUnknown, MinutesUsage, NotSharedMachine } from "./events.ts";
 
 /** "a, b and c". */
 const list = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -40,6 +40,25 @@ const count = (n: number) => Math.round(n).toLocaleString("en-US");
 export const usedPercent = (minutes: Pick<MinutesUsage, "usedMinutes" | "quotaMinutes">) =>
   Math.floor((minutes.usedMinutes / minutes.quotaMinutes) * 100);
 
+const minutesKind = (key: RunnerKey) =>
+  key === "github" ? "included minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+
+/**
+ * Why a strict minutes limit skipped its step: "relayrunner's included minutes aren't known yet,
+ * so the strict limit skips GitHub-hosted until they are", or "… were last read over 6 hours ago,
+ * so the strict limit skips Blacksmith until they're read again".
+ */
+export function minutesUnknownText(
+  unknown: MinutesUnknown | undefined,
+  key: RunnerKey = "github",
+): string {
+  const kind = minutesKind(key);
+  const who = unknown?.account ? `${unknown.account}'s` : "this workspace's";
+  return unknown?.readAt
+    ? `${who} ${kind} were last read over ${STALE_MINUTES_HOURS} hours ago, so the strict limit skips ${RUNNER_LABELS[key]} until they're read again`
+    : `${who} ${kind} aren't known yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
+}
+
 /**
  * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for
  * another provider "relayrunner has used 2,450 of its 3,000 free Blacksmith minutes (82%), …".
@@ -52,7 +71,7 @@ export function minutesText(
   if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
   const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
   const free = key !== "github";
-  const kind = free ? `free ${RUNNER_LABELS[key]} minutes` : "included minutes";
+  const kind = minutesKind(key);
   const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
   return reason === "minutes_limit"
     ? `${used}, past the ${percent}% limit`

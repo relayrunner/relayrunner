@@ -69,7 +69,7 @@ A GitHub-hosted step can be capped at a share of included minutes, such as 80%. 
 
 GitHub tells RelayRunner your plan, but not how many minutes come with it, so the limit uses the plan's usual number, such as 3,000 for Team. If yours is different, [set your own](/docs/reference/github-app#included-minutes).
 
-If GitHub won't share an account's minutes, the cap never blocks its jobs. The Router page shows when that's the case.
+If GitHub won't share an account's minutes, the cap never blocks its jobs, unless it's [strict](#strict-minutes-limits). The Router page shows when that's the case.
 
 An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises). If the enterprise is on a GitHub Enterprise trial, say so in Settings > GitHub, so the limit uses the trial's 3,000 minutes.
 
@@ -79,7 +79,15 @@ With or without a cap, GitHub-hosted steps stop taking an account's jobs once Gi
 
 A Blacksmith step can be capped at a share of Blacksmith's 3,000 free minutes a month, such as 90%. Connect Blacksmith first, on its Connection tab (**Providers › Blacksmith › Connection**) or with `npx relayrunner blacksmith connect`, so its usage is counted. Usage syncs hourly, in the 2-vCPU minutes Blacksmith counts its free minutes in, so a 4-vCPU minute uses two.
 
-Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
+Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks (unless it's [strict](#strict-minutes-limits)) and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
+
+## Strict minutes limits
+
+A minutes limit normally lets jobs through while RelayRunner can't read the usage it checks: before the first read, after a read fails, or while a provider isn't connected. That keeps CI moving, but jobs can then run past a limit you meant to keep.
+
+To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+
+One failed read of GitHub's billing or Blacksmith's usage doesn't move your jobs: a strict step goes by the last count for up to 6 hours, then passes jobs on until it gets a new one. Groundbox's and Avrea's free minutes are read live, so their strict steps pass a job on whenever that read fails. A public repo's jobs on standard GitHub-hosted runners are free, so they still run while usage is unknown.
 
 ## Checklane's free minutes
 
@@ -143,13 +151,29 @@ Connect Groundbox on its Connection tab (**Providers › Groundbox › Connectio
 
 The Router also reads your Groundbox account before it sends a job there. Groundbox holds jobs at the spend caps you set in its dashboard, and on Free once the free minutes and credit are both used. When Groundbox would hold a job, the Router sends it to the next step so it doesn't wait.
 
-You can also set a minutes limit on a Groundbox step, such as 90% of its free minutes. Without a connection, or if Groundbox stops accepting the key or can't be reached, a Groundbox step takes every job it can, and the cap never blocks.
+You can also set a minutes limit on a Groundbox step, such as 90% of its free minutes. Without a connection, or if Groundbox stops accepting the key or can't be reached, a Groundbox step takes every job it can, and the cap never blocks unless it's [strict](#strict-minutes-limits).
 
 ## Job sizes
 
 Each routed job has a size, such as 2 or 4 vCPU, and every hosted step uses its runner of that size. To change one, find the workflow under **Workflows** on the Router page and pick a new size for the job. New jobs get the workspace's **Default size**, which starts at 2 vCPU. See [Auto sizes](/docs/reference/relay-inputs#auto-sizes).
 
 The same panel can send one job to a provider first. The rest of the order stays as its fallback.
+
+## Estimates
+
+Under **Estimates**, the Router page shows how long a run of each job usually takes on every runner in the order, and what it costs there. Point at a number to see what it's based on. The estimates never change where a job goes.
+
+- **A job that ran there at least 5 times.** Its usual time is the median of its successful runs from the past 30 days, 50 at most.
+- **A job that didn't.** Its time comes from another runner, adjusted for how the two compare on at least 3 jobs that ran on both. With too few of those, a runner with as many vCPUs is assumed to be as fast. That's a guess, so it's marked with **~**.
+- **Cost.** The runner's list price for that time, before included or free minutes. Self-hosted runners are free, and so are GitHub's standard runners in public repos.
+
+Each leg of a matrix has a row of its own.
+
+When several relays in a run get the same runner, the Router page tells which one is a job's by its name: `relay-test` for a job shown as `test`, as [`relayrunner init`](/docs/reference/cli) names them. Without a match, it goes by the runners the job got in other runs. A job it still can't match shows no estimate where those relays ask for different runners, unless it ran there itself. It has no row if they ask for different [router configs](#router-configs).
+
+When starting with another runner would have saved money or time, a line above the table says how much. It counts only jobs with solid estimates on both runners. Jobs a step had already passed on, such as when every machine was busy, stay where they went. It assumes the runner had room for the rest.
+
+Time is run time only, without the wait for a runner.
 
 ## One repo's own order
 

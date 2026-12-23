@@ -12,7 +12,7 @@
 // labels and hands them to the workspace's Router, which keeps the state (updateHealth).
 
 import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
-import { isTakeoverRunner, takeoverRunnerName } from "./labels.ts";
+import { isOtherTakeoverRunner, isTakeoverRunner } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
 import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
@@ -175,7 +175,7 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
     const key = hostedProviderOf(label);
     if (!key) continue;
     const takeover = row.runnerName !== null && isTakeoverRunner(row.runnerName);
-    if (takeover && row.runnerName !== takeoverRunnerName(row.id)) continue;
+    if (takeover && isOtherTakeoverRunner(row.runnerName!, row.id)) continue;
     const queuedAt = row.queuedAt.getTime();
     const ran = row.startedAt !== null && row.runnerName !== null && !takeover;
     const failedSetup = ran && !!row.runnerFailed;

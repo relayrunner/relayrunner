@@ -42,6 +42,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   not_provider_label: "label isn't the provider's",
   minutes_limit: "over the minutes limit",
   minutes_runway: "minutes running out",
+  minutes_unknown: "minutes unknown under a strict limit",
   provider_unhealthy: "not starting jobs",
   spend_limit: "over the spend limit",
   start_limit: "out of job starts",
@@ -107,6 +108,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
       return { label: "Check your runners", to: "/runners" };
     case "minutes_limit":
     case "minutes_runway":
+    case "minutes_unknown":
     case "spend_limit":
     case "github_refused":
       return provider === "github"

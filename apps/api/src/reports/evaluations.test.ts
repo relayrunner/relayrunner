@@ -110,6 +110,30 @@ test("a dispatched run waits for its evaluation's run id", async () => {
   expect(sleep).toHaveBeenCalledTimes(2);
 });
 
+test("a slow first lookup doesn't use up the wait for the run id", async () => {
+  await evaluation({ runId: null, state: "dispatching" });
+  let now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => now);
+  // The first lookup waits out a D1 overload.
+  const select = db.select.bind(db);
+  vi.spyOn(db, "select").mockImplementationOnce(((fields: never) => {
+    now += 60_000;
+    return select(fields);
+  }) as never);
+  const sleep = vi.fn(async () => {
+    await db
+      .update(schema.evaluation)
+      .set({ runId: 100, state: "running" })
+      .where(eq(schema.evaluation.id, "e1"));
+  });
+  try {
+    const pick = await evaluationRunner(db, 5, context(100, bot), { sleep, pollMs: 0 });
+    expect(pick?.evaluationId).toBe("e1");
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test("only an App's run waits, and not past the deadline", async () => {
   await evaluation({ runId: null, state: "dispatching" });
   const sleep = vi.fn(async () => undefined);

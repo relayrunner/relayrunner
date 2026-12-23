@@ -65,7 +65,11 @@ const LOGO_PROVIDERS = [
 // A runner cloud's logo, served from public/providers, on a plain tile.
 const logoLook = (id: string): ProviderLook => ({
   icon: (
-    <img src={`/providers/${id}.svg`} alt="" className="size-[70%] rounded-[3px] object-contain" />
+    <img
+      src={`${import.meta.env.BASE_URL}providers/${id}.svg`}
+      alt=""
+      className="size-[70%] rounded-[3px] object-contain"
+    />
   ),
   tile: "bg-raised-2 text-foreground",
   tint: "",
@@ -157,7 +161,13 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
   // Each job's label is a one-time `relayrunner-modal-<cpus>cpu-<id>`; its environment is named by
   // size instead (apps/api/src/reports/environments.ts).
   modal: {
-    icon: <img src="/providers/modal.svg" alt="" className="w-3/4 object-contain" />,
+    icon: (
+      <img
+        src={`${import.meta.env.BASE_URL}providers/modal.svg`}
+        alt=""
+        className="w-3/4 object-contain"
+      />
+    ),
     tile: "bg-[#101010] text-white",
     tint: "bg-foreground/4",
     bar: "bg-[#09af58]",

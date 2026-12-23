@@ -8,21 +8,32 @@ import type {
   ActivityResult,
 } from "@/lib/activity";
 import { relayInputs } from "@relayrunner/runner-order";
+import { machineChanges } from "./machines";
+import { ADA, GRACE } from "./people";
+import { SAMPLE_ORDER } from "./router";
+
+const REPO = "acme/app";
+const PUBLIC_REPO = "acme/docs";
+// One of the sample machines (machines.ts), so its links open it.
+const MAC = { id: "sample", name: "ada-mbp" };
+// Disconnected for good, so it's only in the log.
+const OLD_MAC = { id: "sample-old", name: "old-mini" };
 
 /** The Activity log's example entries, narrowed as the API would by `query`. */
 export function sampleActivityPage(query: ActivityQuery): ActivityPage {
   const at = (minutesAgo: number) => new Date(Date.now() - minutesAgo * 60_000).toISOString();
-  const runs = "https://github.com/relayrunner/relayrunner-ci-tests/actions/runs";
-  const atticus = { login: "atticoos", member: { id: "u1", name: "Atticus White" } };
-  const zach = { login: "zach", member: { id: "u2", name: "Zach Ross" } };
+  const runs = `https://github.com/${REPO}/actions/runs`;
+  const starter = ({ id, name, login }: typeof ADA) => ({ login, member: { id, name } });
+  const ada = starter(ADA);
+  const grace = starter(GRACE);
   const job = (id: number, minutesAgo: number, rest: Partial<ActivityJob>): ActivityJob => ({
     id,
     repositoryId: 1,
-    repository: "relayrunner/relayrunner-ci-tests",
+    repository: REPO,
     private: true,
     runId: id * 10,
     runAttempt: 1,
-    workflow: "RelayRunner dev",
+    workflow: "CI",
     name: "test",
     runner: { type: "github", label: "ubuntu-latest" },
     walk: null,
@@ -36,10 +47,9 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     completedAt: null,
     url: `${runs}/${id * 10}/job/${id}`,
     runUrl: `${runs}/${id * 10}`,
-    starters: { startedBy: atticus, rerunBy: null },
+    starters: { startedBy: ada, rerunBy: null },
     ...rest,
   });
-  const mac = { id: "m1", name: "Atticuss-MacBook-Pro.local" };
   const relay = relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] });
   const items: ActivityItem[] = [
     {
@@ -51,7 +61,8 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       machine: null,
       job: job(7, 0.02, {
         name: "test (macos)",
-        starters: { startedBy: zach, rerunBy: null },
+        runner: { type: "github", label: "macos-latest" },
+        starters: { startedBy: grace, rerunBy: null },
         runnerName: "GitHub Actions 15",
         status: "in_progress",
         startedAt: at(0.01),
@@ -61,7 +72,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
             {
               key: "machine",
               reason: "machine_not_shared",
-              notShared: [{ machine: mac.name, owner: "Atticus White" }],
+              notShared: [{ machine: MAC.name, owner: ADA.name }],
             },
           ],
           notInOrder: [],
@@ -72,57 +83,10 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     {
       id: 16,
       type: "machine.sharing_changed",
-      data: { machineName: mac.name, sharing: "anyone" },
+      data: { machineName: MAC.name, sharing: "anyone" },
       occurredAt: at(0.03),
-      actor: { id: "u1", name: "Atticus White" },
-      machine: mac,
-      job: null,
-    },
-    {
-      id: 15,
-      type: "job.routed",
-      data: {},
-      occurredAt: at(0.02),
-      actor: null,
-      machine: null,
-      job: job(7, 0.02, {
-        name: "build",
-        runner: { type: "machine", machineId: mac.id, name: mac.name },
-        runnerName: `${mac.name}-0123456789ab`,
-        status: "in_progress",
-        startedAt: at(0.01),
-        walk: {
-          step: "machine",
-          skipped: [
-            {
-              key: "github",
-              reason: "minutes_limit",
-              minutes: {
-                account: "relayrunner",
-                usedMinutes: 1640,
-                quotaMinutes: 2000,
-                percent: 80,
-                burnRatePerHour: 38,
-              },
-            },
-          ],
-          notInOrder: [],
-          ...relay,
-        },
-      }),
-    },
-    {
-      id: 14,
-      type: "minutes.overage",
-      data: {
-        account: "acme-labs",
-        installationId: 2,
-        cycleStart: new Date(Date.UTC(2026, 10, 1)).toISOString(),
-        netAmount: 0.67,
-      },
-      occurredAt: at(3),
-      actor: null,
-      machine: null,
+      actor: ada.member,
+      machine: MAC,
       job: null,
     },
     {
@@ -134,14 +98,15 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       machine: null,
       job: job(6, 0.05, {
         name: "test (macos)",
+        runner: { type: "github", label: "macos-latest" },
         runAttempt: 2,
-        starters: { startedBy: atticus, rerunBy: zach },
+        starters: { startedBy: ada, rerunBy: grace },
         runnerName: "GitHub Actions 14",
         status: "in_progress",
         startedAt: at(0.04),
         walk: {
           step: "github",
-          skipped: [{ key: "machine", reason: "machine_paused", paused: [mac.name] }],
+          skipped: [{ key: "machine", reason: "machine_paused", paused: [MAC.name] }],
           notInOrder: [],
           ...relayInputs({ machine: ["macOS", "ARM64"], github: ["macos-latest"] }),
         },
@@ -150,26 +115,26 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     {
       id: 12,
       type: "machine.paused",
-      data: { machineName: mac.name, via: "dashboard" },
+      data: { machineName: MAC.name, via: "dashboard" },
       occurredAt: at(0.15),
-      actor: { id: "u1", name: "Atticus White" },
-      machine: mac,
+      actor: ada.member,
+      machine: MAC,
       job: null,
     },
     {
       id: 103,
       type: "settings.job_size",
       data: {
-        repository: "relayrunner/relayrunner-ci-tests",
-        workflow: "RelayRunner dev",
+        repository: REPO,
+        workflow: "CI",
         job: "test",
-        size: 8,
+        size: 4,
         first: "machine",
         via: "agent",
         agent: "Claude",
       },
       occurredAt: at(4),
-      actor: { id: "u1", name: "Atticus White" },
+      actor: ada.member,
       machine: null,
       job: null,
     },
@@ -177,12 +142,12 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       id: 102,
       type: "settings.runner_order",
       data: {
-        steps: [{ key: "machine" }, { key: "github", limit: { percent: 80 } }, { key: "github" }],
+        ...SAMPLE_ORDER,
         via: "agent",
         agent: "Claude",
       },
       occurredAt: at(6),
-      actor: { id: "u1", name: "Atticus White" },
+      actor: ada.member,
       machine: null,
       job: null,
     },
@@ -191,33 +156,33 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       type: "settings.retries",
       data: { enabled: true, runner: "other", max: 1, via: "dashboard" },
       occurredAt: at(12),
-      actor: { id: "u2", name: "Zach Ross" },
+      actor: grace.member,
       machine: null,
       job: null,
     },
     {
       id: 11,
       type: "machine.resumed",
-      data: { machineName: mac.name, via: "cli" },
+      data: { machineName: MAC.name, via: "cli" },
       occurredAt: at(20),
       actor: null,
-      machine: mac,
+      machine: MAC,
       job: null,
     },
     {
       id: 10,
       type: "job.unroutable",
       data: {
-        repository: "relayrunner/relayrunner-ci-tests",
+        repository: REPO,
         runId: 90,
         runAttempt: 1,
-        workflow: "RelayRunner dev",
+        workflow: "CI",
         job: "relay",
-        reason: `No runner available: the only machine that fits, ${mac.name}, is paused.`,
+        reason: `No runner available: the only machine that fits, ${MAC.name}, is paused.`,
         walk: {
           step: null,
           skipped: [
-            { key: "machine", reason: "machine_paused", paused: [mac.name] },
+            { key: "machine", reason: "machine_paused", paused: [MAC.name] },
             { key: "github", reason: "not_configured" },
           ],
           notInOrder: [],
@@ -229,7 +194,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       machine: null,
       job: null,
       jobsNotRun: ["test (macos)", "deploy"],
-      starters: { startedBy: zach, rerunBy: null },
+      starters: { startedBy: grace, rerunBy: null },
     },
     {
       id: 9,
@@ -266,8 +231,8 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       actor: null,
       machine: null,
       job: job(4, 9, {
-        runner: { type: "machine", machineId: "m1", name: mac.name },
-        runnerName: "Atticus-s-MacBook-0123456789ab",
+        runner: { type: "machine", machineId: MAC.id, name: MAC.name },
+        runnerName: `${MAC.name}-0123456789ab`,
         status: "completed",
         conclusion: "success",
         startedAt: at(8.9),
@@ -283,10 +248,10 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       actor: null,
       machine: null,
       job: job(3, 0.2, {
-        workflow: "RelayRunner machine test",
+        workflow: "Mac tests",
         name: "machine",
-        runner: { type: "machine", machineId: "m1", name: mac.name },
-        runnerName: "Atticus-s-MacBook-0123456789ab",
+        runner: { type: "machine", machineId: MAC.id, name: MAC.name },
+        runnerName: `${MAC.name}-0123456789ab`,
         status: "in_progress",
         startedAt: at(0.1),
         walk: { step: "machine", skipped: [], notInOrder: [], ...relay },
@@ -295,19 +260,19 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     {
       id: 6,
       type: "machine.connected",
-      data: { machineName: mac.name, runnerVersion: "2.330.0" },
+      data: { machineName: MAC.name, runnerVersion: "2.330.0" },
       occurredAt: at(1),
       actor: null,
-      machine: mac,
+      machine: MAC,
       job: null,
     },
     {
       id: 5,
       type: "machine.disconnected",
-      data: { machineName: mac.name, reason: "timeout" },
+      data: { machineName: MAC.name, reason: "timeout" },
       occurredAt: at(25),
       actor: null,
-      machine: mac,
+      machine: MAC,
       job: null,
     },
     {
@@ -319,7 +284,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       machine: null,
       job: job(2, 38, {
         private: false,
-        repository: "relayrunner/actions",
+        repository: PUBLIC_REPO,
         runnerName: "GitHub Actions 7",
         status: "completed",
         conclusion: "success",
@@ -350,29 +315,29 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       }),
     },
     {
-      id: 14,
+      id: 18,
       type: "machine.revoked",
-      data: { machineName: "zach-studio" },
+      data: { machineName: OLD_MAC.name },
       occurredAt: at(14.9),
-      actor: { id: "u1", name: "Atticus White" },
-      machine: { id: "m2", name: "zach-studio" },
+      actor: ada.member,
+      machine: OLD_MAC,
       job: null,
     },
     {
-      id: 15,
+      id: 19,
       type: "member.removed",
-      data: { memberName: "Zach", left: false },
+      data: { memberName: "Max", left: false },
       occurredAt: at(15),
-      actor: { id: "u1", name: "Atticus White" },
+      actor: ada.member,
       machine: null,
       job: null,
     },
     {
-      id: 16,
+      id: 20,
       type: "member.joined",
-      data: { name: "Ada Lovelace", email: "ada@example.com", role: "admin" },
+      data: { name: GRACE.name, email: "grace@example.com", role: "admin" },
       occurredAt: at(20),
-      actor: { id: "u2", name: "Ada Lovelace" },
+      actor: grace.member,
       machine: null,
       job: null,
     },
@@ -381,7 +346,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       type: "check.completed",
       data: {
         check: "Lint",
-        repository: "relayrunner/relayrunner-ci-tests",
+        repository: REPO,
         repositoryId: 1,
         pullRequest: null,
         headSha: "4f9c2e1a7b",
@@ -398,12 +363,12 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       type: "check.completed",
       data: {
         check: "PR title",
-        repository: "relayrunner/relayrunner-ci-tests",
+        repository: REPO,
         repositoryId: 1,
         pullRequest: 42,
         headSha: "abc123",
         conclusion: "success",
-        url: "https://github.com/relayrunner/relayrunner-ci-tests/runs/1",
+        url: `https://github.com/${REPO}/runs/1`,
       },
       occurredAt: at(2),
       actor: null,
@@ -413,13 +378,80 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     {
       id: 2,
       type: "machine.enrolled",
-      data: { machineName: mac.name, os: "macos", arch: "arm64" },
+      data: { machineName: MAC.name, os: "macos", arch: "arm64" },
       occurredAt: at(60),
-      actor: { id: "u1", name: "Atticus White" },
-      machine: mac,
+      actor: ada.member,
+      machine: MAC,
       job: null,
     },
   ];
+  // What was done on this page since it loaded.
+  for (const [i, { at, machine, change }] of machineChanges.entries()) {
+    const base = {
+      id: 1000 + i,
+      occurredAt: at,
+      actor: ada.member,
+      machine: { id: machine.id, name: machine.name },
+      job: null,
+    };
+    const data = { machineName: machine.name, via: "dashboard" as const };
+    items.push(
+      "sharing" in change
+        ? { ...base, type: "machine.sharing_changed", data: { ...data, sharing: change.sharing } }
+        : { ...base, type: change.paused ? "machine.paused" : "machine.resumed", data },
+    );
+  }
+  // GitHub minutes running low, which don't fit the minutes the demo's Router page shows.
+  if (!import.meta.env.DEMO)
+    items.push(
+      {
+        id: 15,
+        type: "job.routed",
+        data: {},
+        occurredAt: at(0.02),
+        actor: null,
+        machine: null,
+        job: job(7, 0.02, {
+          name: "build",
+          runner: { type: "machine", machineId: MAC.id, name: MAC.name },
+          runnerName: `${MAC.name}-0123456789ab`,
+          status: "in_progress",
+          startedAt: at(0.01),
+          walk: {
+            step: "machine",
+            skipped: [
+              {
+                key: "github",
+                reason: "minutes_limit",
+                minutes: {
+                  account: "acme",
+                  usedMinutes: 1612,
+                  quotaMinutes: 2000,
+                  percent: 80,
+                  burnRatePerHour: 38,
+                },
+              },
+            ],
+            notInOrder: [],
+            ...relay,
+          },
+        }),
+      },
+      {
+        id: 14,
+        type: "minutes.overage",
+        data: {
+          account: "acme",
+          installationId: 2,
+          cycleStart: new Date(Date.UTC(2026, 10, 1)).toISOString(),
+          netAmount: 0.67,
+        },
+        occurredAt: at(3),
+        actor: null,
+        machine: null,
+        job: null,
+      },
+    );
   items.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   return {
     nextBefore: null,
@@ -459,7 +491,7 @@ function sampleResult(item: ActivityItem): ActivityResult | null {
 
 export function sampleActivityOptions(): ActivityOptions {
   return {
-    repositories: ["relayrunner/actions", "relayrunner/relayrunner-ci-tests"],
-    machines: [{ id: "m1", name: "Atticuss-MacBook-Pro.local" }],
+    repositories: [REPO, PUBLIC_REPO],
+    machines: [MAC],
   };
 }

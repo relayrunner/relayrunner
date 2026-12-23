@@ -38,6 +38,9 @@ export const minutesLimitSchema = z.object({
     .int()
     .min(1, "Pick a limit from 1 to 100%.")
     .max(100, "Pick a limit from 1 to 100%."),
+  // Strict: the step also passes a job on while the usage was never read, or was last read more
+  // than STALE_MINUTES_HOURS ago. Without it, a step whose usage isn't known takes the job.
+  strict: z.literal(true).optional(),
 });
 export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
 

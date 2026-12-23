@@ -120,3 +120,20 @@ function meta(changes: number, lastRowId: number) {
     size_after: 0,
   };
 }
+
+/** `d1`, turning every query away until `endsAt()`, as D1 does while it sheds load. */
+export function overloadedD1(d1: D1Database, endsAt: () => number): D1Database {
+  const guard = (statement: D1PreparedStatement) => {
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values) => guard(bind(...values));
+    for (const method of ["all", "raw", "first", "run"] as const) {
+      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+      (statement[method] as unknown) = async (...args: unknown[]) => {
+        if (Date.now() < endsAt()) throw new Error("D1_ERROR: D1 DB is overloaded.");
+        return call(...args);
+      };
+    }
+    return statement;
+  };
+  return { ...d1, prepare: (sql: string) => guard(d1.prepare(sql)) } as D1Database;
+}

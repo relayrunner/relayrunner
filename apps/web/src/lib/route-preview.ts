@@ -11,6 +11,9 @@ import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  isUsableCount,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
   machineStepLabel,
@@ -50,10 +53,10 @@ export type RoutePreview = {
   next: { title: string; why: string } | null;
 };
 
-/** The account whose minutes are furthest along, as a share of its quota. */
-export function mostUsed(accounts: AccountUsage[]) {
+/** The account whose minutes are furthest along, as a share of its quota, of those `judged`. */
+export function mostUsed(accounts: AccountUsage[], judged = hasQuota) {
   let worst: { account: AccountUsage; percent: number } | null = null;
-  for (const account of accounts.filter(hasQuota)) {
+  for (const account of accounts.filter(judged)) {
     const percent = usedPercent({
       usedMinutes: account.usedMinutes,
       quotaMinutes: account.quotaMinutes!,
@@ -133,6 +136,10 @@ function minutesVerdict(
 }
 
 const APP_MISSING = "Skipped · app not installed";
+const USAGE_UNKNOWN = "Skipped · usage unknown";
+
+const unknownText = (label: string) =>
+  `${label}'s usage can't be read or is over ${STALE_MINUTES_HOURS} hours old, so its strict limit skips it`;
 const TURNED_OFF = "Skipped · turned off";
 
 /** The rest of what the Router page knows about the workspace, for the steps that use it. */
@@ -179,7 +186,7 @@ export function previewRoute(
       ? TURNED_OFF
       : appMissing(step)
         ? APP_MISSING
-        : capReached(step, accounts, free, spend)
+        : capReached(step, accounts, free, spend, now)
           ? capUntil(step)
           : undefined;
   const verdicts: StepVerdict[] = [];
@@ -219,12 +226,20 @@ export function previewRoute(
       reason = accessText(label, { cause: "not_installed" });
       skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
-      if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
+      const strict = isStrictLimit(step);
+      const judged = strict
+        ? mostUsed(accounts, (account) => isUsableCount(account, true, now.getTime()))
+        : worst;
+      if (strict && !judged) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!judged) reason = "No minutes quota to check against, so GitHub takes it";
       else {
-        const who = many ? `${worst.account.accountLogin} has used` : "Used";
-        const quota = worst.account.quotaMinutes!;
+        const who = many ? `${judged.account.accountLogin} has used` : "Used";
+        const quota = judged.account.quotaMinutes!;
         const check = minutesVerdict(
-          { ...worst.account, quotaMinutes: quota },
+          { ...judged.account, quotaMinutes: quota },
           step.limit.percent,
           until,
         );
@@ -242,7 +257,16 @@ export function previewRoute(
         : "Past the trial's included minutes, so GitHub may refuse jobs";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      if (!counted(count))
+      if (
+        isStrictLimit(step) &&
+        // Paid from the balance, the provider's own free minutes don't count.
+        !viaBalance(step.key) &&
+        !isUsableCount(count, true, now.getTime())
+      ) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
         const check = minutesVerdict(count, step.limit.percent, until);

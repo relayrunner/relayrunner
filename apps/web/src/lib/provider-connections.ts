@@ -2,6 +2,7 @@ import type { BillingProviderId } from "@relayrunner/providers";
 import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
+import { SIGN_UP_URL } from "@/lib/demo";
 /** One provider on Settings → Providers (GET /api/providers/connections). Never the token. */
 export type ProviderConnection = {
   provider: BillingProviderId;
@@ -47,7 +48,9 @@ export const rejectedTokensQuery = queryOptions({
 
 /** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
 export const signInConnectUrl = (provider: BillingProviderId, next: string) =>
-  `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
+  import.meta.env.DEMO
+    ? SIGN_UP_URL
+    : `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
 
 export function connectProvider(provider: string, token: string, options: Record<string, string>) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, {

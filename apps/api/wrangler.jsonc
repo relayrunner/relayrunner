@@ -64,8 +64,8 @@
     // Sender for transactional email; must stay in send_email's allowed_sender_addresses below.
     "EMAIL_FROM": "noreply@send.relayrunner.app",
     // Agent feedback from the MCP server's send_feedback tool (src/operator/feedback.ts) is emailed here.
-    // An Email Routing rule on relayrunner.app forwards it to the team.
-    "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+    // A Google Workspace group on relayrunner.dev delivers it to the team.
+    "FEEDBACK_EMAIL": "feedback@relayrunner.dev",
     // #relayrunner-feedback: where the RelayRunner Ops bot posts feedback when SLACK_BOT_TOKEN is set
     // (src/operator/slack-feedback.ts). Staging leaves it out, so its feedback goes through the webhook if any.
     "FEEDBACK_SLACK_CHANNEL": "C0CTBQ6U86M",
@@ -392,7 +392,7 @@
         "DASHBOARD_URL": "https://staging.relayrunner.dev",
         // No MCP servers on staging; agent tokens still need a resource URL.
         "AGENTS_MCP_URL": "https://staging.relayrunner.dev/mcp",
-        "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+        "FEEDBACK_EMAIL": "feedback@relayrunner.dev",
         // The "RelayRunner Staging" GitHub App (docs/staging.md). Its client secret is the
         // GITHUB_APP_CLIENT_SECRET Worker secret on relayrunner-api-staging.
         "GITHUB_APP_SLUG": "relayrunner-staging",

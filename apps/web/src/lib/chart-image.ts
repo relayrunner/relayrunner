@@ -177,7 +177,7 @@ export async function chartImage(card: HTMLElement, scope: string): Promise<Blob
       filter: (node) => !(node instanceof Element && node.matches(SHARE_HIDDEN)),
       onCloneNode: addReset,
     }),
-    (logo ??= loadImage("/runner-head.svg")),
+    (logo ??= loadImage(`${import.meta.env.BASE_URL}runner-head.svg`)),
   ]);
 
   const canvas = document.createElement("canvas");

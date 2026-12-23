@@ -58,6 +58,14 @@ describe("unreachableText", () => {
       null,
     ]);
   });
+
+  test("a plain limit under a strict one still takes jobs while usage is unknown", () => {
+    const plain: RunnerStep = { key: "github", limit: { percent: 80 } };
+    const strict: RunnerStep = { key: "github", limit: { percent: 80, strict: true } };
+    expect(unreachableText([strict, plain], 1)).toBeNull();
+    expect(unreachableText([plain, strict], 1)).toContain("Never reached");
+    expect(unreachableText([strict, strict], 1)).toContain("Never reached");
+  });
 });
 
 describe("capReached", () => {

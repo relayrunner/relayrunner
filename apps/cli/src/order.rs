@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:wait=Nm][:skip], such as github:80%, runloft:$5, celesto:$10:once, github:wait=10m or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:strict][:wait=Nm][:skip], such as github:80%, github:80%:strict, runloft:$5, celesto:$10:once, github:wait=10m or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +29,9 @@ impl MachineRunners {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct MinutesLimit {
     percent: u64,
+    // A strict limit: the step also passes jobs on while its usage can't be read.
+    #[serde(default, skip_serializing_if = "is_false")]
+    strict: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -98,6 +101,11 @@ fn parse_step(value: &str) -> Result<Step, Error> {
                 Some(limit) if !limit.once => limit.once = true,
                 _ => return Err(usage("Put :once after a $N spend cap.")),
             }
+        } else if part == "strict" {
+            match step.limit.as_mut() {
+                Some(limit) if !limit.strict => limit.strict = true,
+                _ => return Err(usage("Put :strict after an N% minutes cap.")),
+            }
         } else if let Some(wait) = part.strip_prefix("wait=") {
             if step.max_wait.is_some() {
                 return Err(usage("Use :wait once per step."));
@@ -122,6 +130,7 @@ fn parse_step(value: &str) -> Result<Step, Error> {
             step.limit = Some(MinutesLimit {
                 percent: number(percent)
                     .ok_or_else(|| usage("Use a whole number followed by % for a minutes cap."))?,
+                strict: false,
             });
         } else if let Some(usd) = part.strip_prefix('$') {
             if step.limit.is_some() || step.spend_limit.is_some() {
@@ -303,7 +312,12 @@ fn describe_steps(steps: &[Step]) -> String {
                 step.key.clone()
             };
             let cap = if let Some(limit) = &step.limit {
-                format!("while under {}%", limit.percent)
+                let strict = if limit.strict {
+                    ", skipped while usage is unknown"
+                } else {
+                    ""
+                };
+                format!("while under {}%{strict}", limit.percent)
             } else if let Some(limit) = &step.spend_limit {
                 let per = if limit.once { " total" } else { "/mo" };
                 format!("while under ${}{per}", limit.usd)
@@ -789,6 +803,37 @@ mod tests {
             "celesto:once:$10",
             "celesto:$10:once:once",
             "github:80%:once",
+        ] {
+            assert!(parse_step(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn strict_limits_parse_round_trip_and_display() {
+        let step = parse_step("github:80%:strict:skip").unwrap();
+        assert_eq!(
+            step.limit,
+            Some(MinutesLimit {
+                percent: 80,
+                strict: true
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "github", "limit": { "percent": 80, "strict": true }, "skipped": true })
+        );
+        assert_eq!(
+            serde_json::to_value(parse_step("github:80%").unwrap()).unwrap(),
+            json!({ "key": "github", "limit": { "percent": 80 } })
+        );
+        assert!(
+            describe_steps(&[step]).contains("while under 80%, skipped while usage is unknown")
+        );
+        for bad in [
+            "github:strict",
+            "github:strict:80%",
+            "github:80%:strict:strict",
+            "celesto:$10:strict",
         ] {
             assert!(parse_step(bad).is_err(), "{bad}");
         }

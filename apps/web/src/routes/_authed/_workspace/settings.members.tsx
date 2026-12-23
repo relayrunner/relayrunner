@@ -9,21 +9,11 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { authDisabled } from "@/lib/auth-client";
-import {
-  getMembersData,
-  memberErrorMessage,
-  updateMemberRole,
-  type Member,
-  type MembersData,
-} from "@/lib/members";
+import { getMembersData, memberErrorMessage, updateMemberRole, type Member } from "@/lib/members";
 import { ROLE_LABELS, assignableRoles, canEditMember, canManage, type Role } from "@/lib/roles";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/members")({
-  loader: ({ context }): Promise<MembersData> =>
-    authDisabled
-      ? Promise.resolve({ members: [], machineCounts: {} })
-      : getMembersData(context.current.workspace.id),
+  loader: ({ context }) => getMembersData(context.current.workspace.id),
   component: MembersPage,
 });
 
@@ -31,7 +21,7 @@ function MembersPage() {
   const { current, user } = Route.useRouteContext();
   const data = Route.useLoaderData();
   const { workspace, role } = current;
-  const me = { role, userId: user?.id ?? "" };
+  const me = { role, userId: user.id };
   const manager = canManage(role);
 
   return (
