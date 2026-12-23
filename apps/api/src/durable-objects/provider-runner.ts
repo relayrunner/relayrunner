@@ -214,10 +214,21 @@ export class ProviderRunner extends DurableObject<Env> {
 
   /**
    * The pick's route, for queue-time provisioning: holds the lease's money and keeps the label,
-   * without asking the provider. The provider is asked once GitHub queues a job on the label.
+   * without asking the provider. The provider is asked once GitHub queues a job on the label. Asked
+   * again for the same run before that (a pick that lost its answer), the first hold stands.
    */
   async route(job: LabelJob): Promise<RouteAnswer> {
-    if (await this.read()) return { ok: false, refused: { outcome: "failed", code: "duplicate" } };
+    const state = await this.read();
+    if (state) {
+      const again =
+        state.routeHold &&
+        state.job.repositoryId === job.repositoryId &&
+        state.job.runId === job.runId &&
+        state.job.runAttempt === job.runAttempt;
+      return again
+        ? { ok: true }
+        : { ok: false, refused: { outcome: "failed", code: "duplicate" } };
+    }
     const at = Date.now();
     const priced = await this.leasePrice(job, at);
     if ("refused" in priced) return { ok: false, refused: priced.refused };
@@ -307,7 +318,11 @@ export class ProviderRunner extends DurableObject<Env> {
       // A route's job that was skipped never queues: its hold can go now, not at the run's end.
       const release =
         conclusion === "skipped" && !state.requests.length ? state.routeHold : undefined;
-      await this.write({ ...state, ended, ...(release && { routeHold: undefined }) });
+      await this.write({
+        ...state,
+        ended,
+        ...(release && { routeHold: undefined }),
+      });
       if (release) {
         await this.releaseHold(release, Date.now());
         log.info("provider_api.route_released", "the routed job was skipped", {
@@ -326,7 +341,10 @@ export class ProviderRunner extends DurableObject<Env> {
     // It ran on this runner when GitHub names it, even if `in_progress` never reached us. The user
     // pays for it however the job concluded, a cancel included.
     if (request.phase === "online" || sameName(runnerName, request.runnerName)) {
-      await updateRequest(db, request.requestId, { state: "ended", endedAt: new Date(now) });
+      await updateRequest(db, request.requestId, {
+        state: "ended",
+        endedAt: new Date(now),
+      });
       const release = await this.releaseAfterJob(state.job, now);
       return this.patch(request.requestId, () => ({
         phase: "done",
@@ -347,7 +365,10 @@ export class ProviderRunner extends DurableObject<Env> {
     const usage = { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 };
     const reason: CancelReason = conclusion === "cancelled" ? "job_cancelled" : "job_taken";
     await this.dropGithubRunner(state.job, request);
-    await updateRequest(db, request.requestId, { state: "cancelled", cancelReason: reason });
+    await updateRequest(db, request.requestId, {
+      state: "cancelled",
+      cancelReason: reason,
+    });
     await this.releaseHold(request.requestId, now);
     log.info("provider_api.cancel", "job ended before the provider runner took it", {
       ...ids(state.job, request),
@@ -405,7 +426,11 @@ export class ProviderRunner extends DurableObject<Env> {
       // Kept for the receipt; read again when it's written if this read fails.
       githubAccountOf(db, job.installationId).catch(() => null),
     ]);
-    if (!account) return { ok: false, refused: { outcome: "failed", code: "not_configured" } };
+    if (!account)
+      return {
+        ok: false,
+        refused: { outcome: "failed", code: "not_configured" },
+      };
     const requestId = newRequestId();
     const startedAt = Date.now();
     const spec: SandboxSpec = {
@@ -463,7 +488,10 @@ export class ProviderRunner extends DurableObject<Env> {
         error: errorMessage(error),
       });
       await this.releaseHold(requestId, Date.now());
-      return { ok: false, refused: { outcome: "failed", code: "record_unavailable" } };
+      return {
+        ok: false,
+        refused: { outcome: "failed", code: "record_unavailable" },
+      };
     }
     const request: Request = {
       requestId,
@@ -554,7 +582,11 @@ export class ProviderRunner extends DurableObject<Env> {
       late: !!queued,
       waitMs,
     });
-    return { ok: false, refused };
+    return {
+      ok: false,
+      refused,
+      retryAfterSeconds: result.refusal?.retryAfterSeconds ?? null,
+    };
   }
 
   // The request's hold: the route's, linked to the request, when the route still has one; else a
@@ -655,10 +687,17 @@ export class ProviderRunner extends DurableObject<Env> {
       answer = await this.launch(job, runner, queued, name);
       // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
       await this.env.ROUTER.getByName(job.workspaceId)
-        .providerAnswered(job.provider, answer.ok ? null : answer.refused)
+        .providerAnswered(
+          job.provider,
+          answer.ok ? null : answer.refused,
+          answer.ok ? null : answer.retryAfterSeconds,
+        )
         .catch(() => undefined);
     } catch (error) {
-      answer = { ok: false, refused: { outcome: "failed", code: "runner_unavailable" } };
+      answer = {
+        ok: false,
+        refused: { outcome: "failed", code: "runner_unavailable" },
+      };
       log.warn("provider_api.start", "couldn't start a runner for a late job", {
         provider: job.provider,
         label: job.label,
@@ -689,7 +728,13 @@ export class ProviderRunner extends DurableObject<Env> {
         ? {
             phase: "done",
             deadlineAt: undefined,
-            cancel: { reason: "not_online", firstAt: now, nextAt: now, tries: 0, unanswered: true },
+            cancel: {
+              reason: "not_online",
+              firstAt: now,
+              nextAt: now,
+              tries: 0,
+              unanswered: true,
+            },
           }
         : {},
     );
@@ -748,7 +793,9 @@ export class ProviderRunner extends DurableObject<Env> {
       : null;
     const running = status === null || status === "starting" || status === "running";
     if (running && now - (request.acceptedAt ?? request.startedAt) < ONLINE_CHECK_FOR_MS)
-      return this.patch(request.requestId, () => ({ checkAt: now + ONLINE_CHECK_EVERY_MS }));
+      return this.patch(request.requestId, () => ({
+        checkAt: now + ONLINE_CHECK_EVERY_MS,
+      }));
     log.warn("provider_api.stale", "provider runner online with no completed job", {
       ...ids(job, request),
       status,
@@ -763,7 +810,11 @@ export class ProviderRunner extends DurableObject<Env> {
       phase: "done",
       checkAt: undefined,
       took: true,
-      evidence: { jobId: request.job?.jobId ?? null, startedAt: null, completedAt: null },
+      evidence: {
+        jobId: request.job?.jobId ?? null,
+        startedAt: null,
+        completedAt: null,
+      },
       usage: { doneAt: now, nextAt: now, tries: 0 },
       ...(release && { release }),
     }));
@@ -937,7 +988,9 @@ export class ProviderRunner extends DurableObject<Env> {
       // receipt wait in storage until their inserts land.
       return this.patch(request.requestId, () => ({
         usage: undefined,
-        ...(facts && { receipt: { usage: facts, createdAt: now, nextAt: now, tries: 0 } }),
+        ...(facts && {
+          receipt: { usage: facts, createdAt: now, nextAt: now, tries: 0 },
+        }),
       }));
     }
     await this.patch(request.requestId, () => ({
@@ -1000,7 +1053,11 @@ export class ProviderRunner extends DurableObject<Env> {
       const priced =
         githubAccountId === null || !charged
           ? null
-          : receiptRow({ ...lease, githubAccountId, job: request.evidence ?? null });
+          : receiptRow({
+              ...lease,
+              githubAccountId,
+              job: request.evidence ?? null,
+            });
       // The charge never passes the lease's hold. Leases from before holds have no hold.
       const held = priced ? await holdAmount(db, request.requestId) : null;
       const sold =
@@ -1173,11 +1230,18 @@ const due = (at: number | undefined, now: number) => at !== undefined && at <= n
 
 // Reported usage above bound B isn't owed: it's recorded at the bound.
 function capAtBound(usage: FinalUsage, bound: number | null): FinalUsage {
-  const { ignored: _ignored, ...facts } = usage as FinalUsage & { ignored?: number };
+  const { ignored: _ignored, ...facts } = usage as FinalUsage & {
+    ignored?: number;
+  };
   if (bound === null) return facts;
   const max = decimalUnits(secondsDecimal(bound))!;
   if ((decimalUnits(facts.quantity) ?? 0n) <= max) return facts;
-  return { ...facts, quantity: secondsDecimal(bound), billedSeconds: bound, settled: "capped" };
+  return {
+    ...facts,
+    quantity: secondsDecimal(bound),
+    billedSeconds: bound,
+    settled: "capped",
+  };
 }
 
 // A lease whose usage never turned final settles at bound B, at its listed price.

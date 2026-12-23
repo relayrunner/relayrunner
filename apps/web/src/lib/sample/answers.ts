@@ -53,7 +53,7 @@ import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
 import { sampleJobEstimates } from "./job-estimates";
 import { sampleRouteOutcomes } from "./route-outcomes";
-import { sampleUnroutable } from "./unroutable";
+import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
 import {
@@ -504,7 +504,13 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
-  [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
+  [
+    /^\/workspaces\/[^/]+\/unroutable$/,
+    (_, q) => {
+      const { from, to } = windowOf(q);
+      return to - from > DAY_MS ? sampleUnroutable() : sampleRecentUnroutable();
+    },
+  ],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
   [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],
@@ -738,15 +744,24 @@ function sampleEvaluationById(id: string) {
   return sampleEvaluation(provider, 2);
 }
 
-// `?sample=unhealthy` on the page shows one runner type the Router skips.
+// `?sample=unhealthy` on the page shows one runner type the Router skips, and `?sample=waiting` jobs
+// that keep waiting on two providers.
 function sampleHealth(): ProviderHealth {
-  const enabled = sampleSkipping();
-  if (sampleParam() !== "unhealthy") return { enabled, unhealthy: [] };
+  const sample = sampleParam();
+  const retryAt = Date.now() + 8 * 60_000;
   return {
-    enabled,
-    unhealthy: [
-      { key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: Date.now() + 8 * 60_000 },
-    ],
+    enabled: sampleSkipping(),
+    unhealthy:
+      sample === "unhealthy"
+        ? [{ key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt }]
+        : [],
+    waits:
+      sample === "waiting"
+        ? [
+            { key: "github", jobs: 1204 },
+            { key: "blacksmith", jobs: 38 },
+          ]
+        : [],
   };
 }
 

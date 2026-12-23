@@ -10,6 +10,7 @@
 import { and, gte, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
 import { DAY_MS, utcDayKey } from "../time.ts";
 import { loadExclusions } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
@@ -21,23 +22,19 @@ export const OUTSIZED_MIN_ROUTED = 2_000;
 /** The workspaces past the share in the 24 hours before `at`, with their routed and seen jobs. */
 export async function outsizedWorkspaces(db: Db, at: Date, ignoredGithubIds: number[] = []) {
   const since = new Date(at.getTime() - DAY_MS);
-  const decisions = schema.routeDecision;
   const [rows, { ours }] = await Promise.all([
-    db
-      .select({ workspaceId: decisions.workspaceId, routed: sql<number>`count(*)` })
-      .from(decisions)
-      .where(gte(decisions.createdAt, since))
-      .groupBy(decisions.workspaceId),
+    db.all<DecisionCount>(decisionsQuery(since, at)),
     loadExclusions(db, ignoredGithubIds),
   ]);
-  const totalRouted = rows.reduce((sum, row) => sum + Number(row.routed), 0);
+  const byWorkspace = new Map<string, number>();
+  for (const { workspaceId, jobs } of rows)
+    byWorkspace.set(workspaceId, (byWorkspace.get(workspaceId) ?? 0) + jobs);
+  const totalRouted = rows.reduce((sum, row) => sum + row.jobs, 0);
   const heavy = new Map(
-    rows
-      .map((row) => [row.workspaceId, Number(row.routed)] as const)
-      .filter(
-        ([id, routed]) =>
-          !ours.has(id) && routed >= OUTSIZED_MIN_ROUTED && routed >= totalRouted * OUTSIZED_SHARE,
-      ),
+    [...byWorkspace].filter(
+      ([id, routed]) =>
+        !ours.has(id) && routed >= OUTSIZED_MIN_ROUTED && routed >= totalRouted * OUTSIZED_SHARE,
+    ),
   );
   if (!heavy.size) return [];
   const workspaces = await db

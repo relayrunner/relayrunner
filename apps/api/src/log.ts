@@ -13,7 +13,7 @@ import { BILLING_EVENTS } from "@relayrunner/billing/log";
 import { createLogger, type Level } from "@relayrunner/log";
 import type { Env } from "./env.ts";
 
-export { addLogContext, withLogContext } from "@relayrunner/log";
+export { addLogContext, logContext, withLogContext } from "@relayrunner/log";
 
 const API_EVENTS = [
   // Wide events: one per unit of work, with every field a chart groups or filters by.
@@ -28,6 +28,9 @@ const API_EVENTS = [
   "archive.send_failed",
   "webhook.dead_letter_not_archived",
   // The Router (src/durable-objects/router.ts).
+  "router.answer_not_kept",
+  "router.asked_again",
+  "router.hold_not_dropped",
   "router.requeued",
   "router.routed_uncounted",
   "router.machine_skipped",
@@ -37,6 +40,8 @@ const API_EVENTS = [
   "router.added_job_ended",
   "router.added_job_unchecked",
   "router.queued_jobs_unread",
+  "router.running_hold_unsaved",
+  "router.running_jobs_unread",
   "router.skip_not_sent",
   "router.spillover_not_sent",
   "router.usage_limited",
@@ -44,6 +49,7 @@ const API_EVENTS = [
   "router.github_refusal_cleared",
   "router.spend_limited",
   "router.spend_limit_cleared",
+  "provider.wait_not_counted",
   "provider.spend_limit_not_checked",
   "github.refusal_not_checked",
   "router.usage_unchecked",
@@ -115,6 +121,7 @@ const API_EVENTS = [
   "operator.alert_subjects_not_read",
   "operator.health_alerts",
   "operator.health_issues_not_recorded",
+  "operator.surge_not_read",
   "operator.digest_blocks_refused",
   "operator.digest_not_sent",
   "operator.ping_not_sent",
@@ -135,6 +142,8 @@ const API_EVENTS = [
   "pick.errored",
   "pick.evaluation",
   "pick.gave_up",
+  "pick.matrix_unchecked",
+  "pick.matrix_unstarted",
   "pick.not_recorded",
   "pick.relay_not_recorded",
   "pick.pinned_job",
@@ -199,6 +208,8 @@ const API_EVENTS = [
   "d1_cache.unreadable",
   "report_cache.put_failed",
   "d1.read_retried",
+  "d1.slow_query",
+  "object.call_retried",
   "auth.log",
   "flags.evaluation_failed",
   "admin.change",

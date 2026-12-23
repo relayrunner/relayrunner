@@ -31,12 +31,15 @@ import {
   type MachineRunners,
   machineRunnersOf,
   machineStepLabel,
+  maxRunningOf,
   maxWaitOf,
   RUNNER_LABELS,
+  queuesJobs,
+  runningText,
   stepMachineRunners,
-  takesMaxWait,
   type RunnerKey,
   type RunnerStep,
+  type RunningMax,
 } from "@relayrunner/runner-order";
 import {
   HOSTED_PROVIDER_IDS,
@@ -57,6 +60,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
+import { limitSuggestion, planLimit } from "@/lib/running-limit";
+import { RunningLimitDialog } from "@/components/running-limit-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -84,7 +89,14 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
+import {
+  handoffText,
+  nowhereToSpill,
+  uncappedGitHubText,
+  unreachableText,
+  withMaxRunning,
+  withMaxWait,
+} from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -93,6 +105,7 @@ import {
   noFreeMinutes,
 } from "@/lib/free-minutes";
 import { AppError } from "@relayrunner/errors";
+import type { LongWait } from "@relayrunner/api-types";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
@@ -127,6 +140,7 @@ export function RunnerOrderEditor({
   lowBalance = [],
   installedApps = null,
   spend = null,
+  waits = [],
   methods = false,
   above = null,
   below = null,
@@ -165,6 +179,8 @@ export function RunnerOrderEditor({
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
   spend?: ProviderSpend | null;
+  /** How many jobs waited long on each provider lately, for suggesting a running limit. */
+  waits?: LongWait[];
   /** Under each provider step, the usage method it runs through (behind `provider-api`). */
   methods?: boolean;
   /** Over the order and the aside: which order it is. */
@@ -298,6 +314,13 @@ export function RunnerOrderEditor({
                       id={id}
                       step={step}
                       unreachable={unreachableText(steps, index)}
+                      uncapped={uncappedGitHubText(steps, index, accounts)}
+                      waiting={limitSuggestion(
+                        steps,
+                        index,
+                        waits,
+                        (key) => !appMissing(key, installedApps),
+                      )}
                       handoff={index > 0 ? handoffText(steps[index - 1]!) : null}
                       index={index}
                       count={steps.length}
@@ -668,6 +691,8 @@ function StepRow({
   id,
   step,
   unreachable,
+  uncapped,
+  waiting,
   handoff,
   index,
   count,
@@ -693,6 +718,10 @@ function StepRow({
   step: RunnerStep;
   /** Why no job can reach this step, or null. */
   unreachable: string | null;
+  /** What a GitHub-hosted step risks without a cap, or null when it has one. */
+  uncapped: string | null;
+  /** Jobs that kept waiting there lately, when a running limit would help, or null. */
+  waiting: ReturnType<typeof limitSuggestion>;
   /** Above the row: what sends a job here from the step before, or null for the first step. */
   handoff: string | null;
   index: number;
@@ -731,6 +760,8 @@ function StepRow({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
+  const [limiting, setLimiting] = useState(false);
+  const running = maxRunningOf(step);
   const label = machineStepLabel(step);
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
   const skip = verdict?.skip ?? null;
@@ -742,6 +773,7 @@ function StepRow({
       ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
+  const plan = planLimit(step.key, account);
   const unapplied =
     limited &&
     step.key === "github" &&
@@ -753,13 +785,13 @@ function StepRow({
             ? `The strict cap goes by the last count for up to ${STALE_MINUTES_HOURS} hours, then skips this step.`
             : "The cap isn't applied right now."
         } ${unavailableText(account)}`
-      : null;
+      : uncapped;
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
     unreachable,
     // The row between two steps says the wait; the last step has no row after it.
-    maxWaitOf(step) !== undefined && index === count - 1
-      ? "Add a runner below this one to take new jobs while others wait here."
+    (running || maxWaitOf(step) !== undefined) && index === count - 1
+      ? "Add a runner below this one to take new jobs while this one is busy."
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
@@ -768,7 +800,11 @@ function StepRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("relative grid bg-card", isDragging && "z-10 shadow-lg ring-1 ring-ring/40")}
+      className={cn(
+        // One column that can shrink, so the notes wrap on a phone where the row above is wider.
+        "relative grid grid-cols-[minmax(0,1fr)] bg-card",
+        isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
+      )}
     >
       {handoff && (
         <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pl-[3.25rem] text-[11.5px] text-muted-foreground">
@@ -847,9 +883,15 @@ function StepRow({
                   <DropdownMenuSeparator />
                 </>
               )}
-              {takesMaxWait(step.key) && (
+              {queuesJobs(step.key) && (
                 <>
                   <MaxWaitItems step={step} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setLimiting(true)}>
+                    {running
+                      ? `Limited to ${runningText(running.limit, running.unit)}`
+                      : "Limit running jobs"}
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
               )}
@@ -880,12 +922,28 @@ function StepRow({
         ) : (
           <span />
         )}
+        {limiting && (
+          <RunningLimitDialog
+            step={step}
+            plan={plan}
+            onChange={onChange}
+            onClose={() => setLimiting(false)}
+          />
+        )}
       </div>
-      {(notes.length > 0 || warning || unapplied || balanceLow) && (
+      {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
         <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
+          {waiting && (
+            <WaitingNote
+              waiting={waiting}
+              plan={plan}
+              editable={editable}
+              onLimit={() => (plan ? onChange(withMaxRunning(step, plan)) : setLimiting(true))}
+            />
+          )}
           {(warning || unapplied) && (
             <p className="flex items-start gap-1.5">
               <TriangleAlertIcon
@@ -1037,12 +1095,6 @@ function MaxWaitItems({
       </DropdownMenuRadioGroup>
     </>
   );
-}
-
-/** The step with `minutes` as its `maxWait`, or with none. */
-function withMaxWait(step: RunnerStep, minutes: number | undefined): RunnerStep {
-  const { maxWait: _, ...rest } = step as Extract<RunnerStep, { key: "github" }>;
-  return (minutes === undefined ? rest : { ...rest, maxWait: { minutes } }) as RunnerStep;
 }
 
 /** The step turned back on, with no `skipped` key left in the saved order. */
@@ -1761,4 +1813,40 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
+}
+
+// Says that jobs keep waiting on a step, and offers a running limit once a later step can take them.
+function WaitingNote({
+  waiting,
+  plan,
+  editable,
+  onLimit,
+}: {
+  waiting: { jobs: number; next: boolean };
+  plan: RunningMax | null;
+  editable: boolean;
+  onLimit: () => void;
+}) {
+  const waited = `${waiting.jobs.toLocaleString("en-US")} jobs waited over 10 minutes here in the last 7 days.`;
+  if (!waiting.next)
+    return (
+      <p>
+        {waited} Add a runner below this one, then set a running limit here to send new jobs there
+        when this one is full.
+      </p>
+    );
+  const limit = plan && runningText(plan.limit, plan.unit);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <p className="min-w-0 flex-[1_1_16rem]">
+        {waited} {limit && `Your plan runs ${limit} at once. `}With a running limit, new jobs go to
+        the next step when this one is full.
+      </p>
+      {editable && (
+        <Button size="xs" variant="outline" onClick={onLimit}>
+          {limit ? `Limit to ${limit}` : "Set a limit"}
+        </Button>
+      )}
+    </div>
+  );
 }

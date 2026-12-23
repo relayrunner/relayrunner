@@ -43,7 +43,7 @@ import { AppError } from "@relayrunner/errors";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { retryRepeatableWrite } from "../db/retry.ts";
+import { retryRepeatable } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import {
   cancelRun,
@@ -275,7 +275,7 @@ async function adoptPushRun(
   runId: number,
 ) {
   // Run twice, the second finds the run already adopted, which evaluationRunner looks up.
-  const [row] = await retryRepeatableWrite(
+  const [row] = await retryRepeatable(
     () =>
       db
         .update(table)

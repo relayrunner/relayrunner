@@ -52,6 +52,7 @@ import {
   type ActivityStarters,
 } from "@/lib/activity";
 import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
+import { COUNT_DOCS } from "@/lib/auto-jobs";
 import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
@@ -99,6 +100,8 @@ function sentence(item: ActivityItem) {
       return "routed a job";
     case "job.unroutable":
       return "couldn't route a job";
+    case "job.matrix_unstarted":
+      return "routed a matrix that never started";
     case "job.retried":
       return "retried a job";
     case "check.completed":
@@ -269,6 +272,7 @@ const EVENT_ICONS = {
   "member.removed": UserMinus,
   "job.routed": Laptop,
   "job.unroutable": Ban,
+  "job.matrix_unstarted": Ban,
   "job.retried": RotateCw,
   "check.completed": CircleCheck,
   "member.joined": UserCheck,
@@ -779,6 +783,50 @@ export function UnroutableRow({
       )}{" "}
       <span className="text-destructive">couldn't run</span>{" "}
       <Reason text={failureText(data.reason)} tone="failure" toggle={toggle} />
+    </Row>
+  );
+}
+
+// A matrix the relay routed that GitHub never started: "CI / shards never started
+// may have more legs than its count, 4 · repo". GitHub gives no reason of its own,
+// so the row says what usually causes it.
+export function UnstartedMatrixRow({
+  item,
+  now,
+}: {
+  item: Extract<ActivityItem, { type: "job.matrix_unstarted" }>;
+  now: number;
+}) {
+  const { data } = item;
+  const [first] = data.jobs;
+  return (
+    <Row
+      icon={<Ban aria-label="Never started" className={`${ICON} text-destructive`} />}
+      at={item.occurredAt}
+      now={now}
+      cells={{ repo: <RepoCell repository={data.repository} /> }}
+    >
+      <WorkflowLink
+        repository={data.repository}
+        workflow={data.workflow}
+        fallback="Workflow"
+        className={QUIET}
+      />
+      <span className="text-muted-foreground"> / </span>
+      <RunLink run={data} className="font-medium hover:underline">
+        {jobNames(data.jobs.map((job) => job.name))}
+      </RunLink>{" "}
+      <span className="text-destructive">never started</span>{" "}
+      <a href={COUNT_DOCS} target="_blank" rel="noreferrer">
+        <Reason
+          tone="failure"
+          text={
+            data.jobs.length === 1 && first
+              ? `may have more legs than its count, ${first.count}`
+              : "one may have more legs than its count"
+          }
+        />
+      </a>
     </Row>
   );
 }

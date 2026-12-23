@@ -64,7 +64,7 @@ A runner you added from GitHub also takes jobs whose `runs-on` names its labels 
 
 - **Public repos never run on machines.** The self-hosted step is skipped for them.
 - **A provider missing from the runner order is never used**, even if the relay names it.
-- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay), where `count` gives each matrix leg its own hosted runner.
+- **One relay routes one job.** If two jobs share one relay's output and it picks a self-hosted machine, a sandbox or a provider paid from your balance, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay). A matrix has [its own setup](/docs/reference/relay-inputs#matrix-jobs).
 
 ## When a provider stops picking up jobs
 
@@ -78,7 +78,7 @@ The Router page shows each runner type it's skipping, with a **Try again now** b
 
 ### When a provider starts jobs slowly
 
-A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
+A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. If you know the limit, [set it on the step](/docs/concepts/runner-order#limit-running-jobs), and new jobs go to the next step once it's full. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
 
 ### When a machine keeps failing jobs in setup
 
@@ -103,6 +103,13 @@ If a hosted provider doesn't pick a job up within a minute, the Router ends the 
 While the Router moves a stuck job, GitHub sometimes gives it another job that's waiting for the same runner label. The Router can't hand that job back, so it ends it with a message that says it was taken by mistake, and re-runs it once the run finishes. When no single relay can be re-run, the job goes back to the same provider. If several jobs in the run ended this way, the Router re-runs all of the run's failed jobs, including any that failed on their own.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
+
+A job stays in line past 10 minutes when the provider is only full and ending the job would do harm:
+
+- **The Router can't re-run the job's relay**, such as in a run where several relays routed jobs. Ending the job would only fail it, so it stays while the provider runs or starts your other jobs.
+- **Another run's job is waiting for the same runner label.** GitHub could hand the Router that job instead, so the job stays while the provider keeps starting jobs.
+
+The Router looks again every 10 minutes, and moves or ends the job once that's no longer true. New jobs in the repo skip the provider in the meantime. To send jobs on before a provider fills up, [limit its running jobs](/docs/concepts/runner-order#limit-running-jobs).
 
 The Router also skips Blacksmith and Groundbox for an organization that hasn't installed their GitHub App.
 

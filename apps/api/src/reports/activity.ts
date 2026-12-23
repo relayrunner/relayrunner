@@ -140,7 +140,11 @@ const JOB_RESULTS: Record<ActivityResult, SQL | undefined> = {
 const RESULTS: Record<ActivityResult, SQL | undefined> = {
   ...JOB_RESULTS,
   passed: or(JOB_RESULTS.passed, isCheck("success")),
-  failed: or(JOB_RESULTS.failed, isCheck("failure"), eq(table.type, "job.unroutable")),
+  failed: or(
+    JOB_RESULTS.failed,
+    isCheck("failure"),
+    inArray(table.type, ["job.unroutable", "job.matrix_unstarted"]),
+  ),
 };
 
 /**

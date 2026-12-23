@@ -85,7 +85,10 @@ test("cron tasks each record their own outcome and the first failure still throw
   const db = createDb((await createTestEnv()).DB);
   for (let run = 0; run < 3; run++)
     await expect(
-      runCronTasks(db, { good: Promise.resolve(), bad: Promise.reject(new Error("nope")) }),
+      runCronTasks(db, {
+        good: () => Promise.resolve(),
+        bad: () => Promise.reject(new Error("nope")),
+      }),
     ).rejects.toThrow("nope");
   expect(await takeHealthAlerts(db)).toMatchObject([{ key: "cron:bad", error: "nope" }]);
 });

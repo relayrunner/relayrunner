@@ -358,14 +358,28 @@ describe("templates", () => {
           count: 4,
           repos: ["acme/api", "acme/web"],
           reason: "Blacksmith's free minutes are used up",
+          cause: { text: "Blacksmith was over its minutes limit", count: 3 },
         },
       ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
+    expect(email.subject).toBe(
+      "Blacksmith was over its minutes limit, so 3 jobs couldn't run (Acme)",
+    );
     expect(email.text).toContain(
       "In the last hour, 4 jobs found no runner in your order they could use, mostly in acme/api and acme/web. The most common reason was: Blacksmith's free minutes are used up. The Router page shows every reason.",
     );
+  });
+
+  it("unroutable jobs that piled up count from the last email", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [{ kind: "jobs-unroutable", count: 126, more: true }],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("126 more jobs couldn't be routed (Acme)");
+    expect(email.text).toContain("Since our last email, 126 more jobs found no runner");
   });
 
   const failure = {

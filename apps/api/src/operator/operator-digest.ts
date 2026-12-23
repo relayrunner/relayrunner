@@ -14,6 +14,7 @@ import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { currentProviders } from "../providers/catalog/provider-catalog.ts";
 import { DURATION_MS, RAN } from "../reports/job-sql.ts";
+import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
@@ -126,33 +127,6 @@ export async function digestContext(
 }
 
 /**
- * Jobs routed in `period` per workspace and step (null when nothing fit). Seeks
- * route_decision_step_workspace_idx once per step and workspace, so it's answered from the index
- * alone; a range of route_decision_created_idx looks up every decision's row, seconds of D1 time for
- * a week. The CTE hops the index from one distinct step to the next and ends on null, which is the
- * step of the decisions nothing fit.
- */
-export function decisionsQuery({ since, until }: Period) {
-  const table = schema.routeDecision;
-  return sql`
-    select ${table.workspaceId} as workspaceId, ${table.step} as step, count(*) as jobs
-    from (
-      with recursive steps(step) as (
-        select min(step) from route_decision
-        union all
-        select (select min(step) from route_decision where step > steps.step)
-        from steps where steps.step is not null
-      )
-      select step from steps
-    ) as steps
-    cross join ${schema.workspace}
-    cross join ${table}
-    where ${table.step} is steps.step and ${table.workspaceId} = ${schema.workspace.id}
-      and ${table.createdAt} >= ${since.getTime()} and ${table.createdAt} < ${until.getTime()}
-    group by ${table.workspaceId}, ${table.step}`;
-}
-
-/**
  * Jobs that ran on machines in `period`, per workspace and machine. Starts from the machines, a
  * range of job_timing_machine_idx each, so it reads only their jobs: by completed_at alone it would
  * read every workspace's jobs, most of which never ran on a machine. `cross join` holds SQLite to
@@ -206,7 +180,7 @@ export async function collectDigest(
         if (isMissingTable(error)) return [];
         throw error;
       }),
-    db.all<{ workspaceId: string; step: string | null; jobs: number }>(decisionsQuery(period)),
+    db.all<DecisionCount>(decisionsQuery(period.since, period.until)),
     db.all<{ workspaceId: string; machineId: string; jobs: number; ms: number }>(
       machineJobsQuery(period),
     ),
