@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 
 // How long to wait before each retry of a read that D1 turned away. D1 sheds load in short bursts
@@ -44,25 +45,19 @@ export const retryRepeatable = <T>(work: () => PromiseLike<T>, table: string) =>
 /**
  * Calls another Durable Object until it answers or the outlastOverload around the caller stops
  * retrying, when the call fails on Cloudflare's side. `call` has to get a new stub each time (a
- * failed one stays broken), and may reach the object more than once: `again` is true after the
- * first try.
+ * failed one stays broken), and may reach the object more than once.
  */
-export const retryObjectCall = <T>(call: (again: boolean) => Promise<T>, object: string) => {
-  let again = false;
+export const retryObjectCall = <T>(call: () => Promise<T>, object: string) => {
   const until = retryDeadline() ?? Infinity;
   return retry(
-    () => {
-      const answer = call(again);
-      again = true;
-      return answer;
-    },
+    call,
     // Past the deadline there's no time for even the short retries: the object may have used it all.
     (error) => Date.now() < until && isObjectRetryable(error),
     (attempt, error) =>
       log.warn("object.call_retried", "call to a Durable Object failed; retrying", {
         attempt,
         object,
-        reason: error instanceof Error ? error.message : String(error),
+        reason: errorMessage(error),
       }),
   );
 };

@@ -142,7 +142,7 @@ describe("retryObjectCall", () => {
     const object = vi.fn().mockRejectedValueOnce(error).mockResolvedValue("answer");
     const outcome = retryObjectCall<string>(object, "Router").catch((error: unknown) => error);
     await vi.runAllTimersAsync();
-    return { outcome: await outcome, again: object.mock.calls.map(([again]) => again) };
+    return { outcome: await outcome, calls: object.mock.calls.length };
   }
 
   it("calls again after a failure on Cloudflare's side, and says so", async () => {
@@ -150,7 +150,7 @@ describe("retryObjectCall", () => {
       new Error("internal error; reference = abc123"),
       Object.assign(new Error("something new"), { retryable: true }),
     ])
-      expect(await call(error)).toEqual({ outcome: "answer", again: [false, true] });
+      expect(await call(error)).toEqual({ outcome: "answer", calls: 2 });
   });
 
   it("stops at the deadline, with no short retries after it", async () => {
@@ -168,7 +168,7 @@ describe("retryObjectCall", () => {
       }),
       new TypeError("x is not a function"),
     ])
-      expect(await call(error)).toEqual({ outcome: error, again: [false] });
+      expect(await call(error)).toEqual({ outcome: error, calls: 1 });
   });
 });
 

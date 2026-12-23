@@ -416,7 +416,7 @@ export class Router extends DurableObject<Env> {
   private providerBackoff = new ProviderBackoff();
   private count: UsageCount | undefined;
   // Picks being answered now, by routeId, and when old ASKED_KEY entries were last cleared out.
-  private answering = new Map<string, Promise<RouteDecision>>();
+  private answering = new Recent<string, RouteDecision>();
   private askedClearedAt = 0;
 
   /**
@@ -537,38 +537,31 @@ export class Router extends DurableObject<Env> {
    * minutes limit passes the job on once the job's account nears its included quota.
    * `retryUntil` is the caller's deadline for retrying D1 reads (retryDeadline).
    *
-   * A caller whose call failed can ask again with the same `routeId` and `again`: the job is routed
-   * once, whether the first call never arrived, is still being answered, or was answered and lost.
+   * Asked again with the same `routeId`, by a caller whose call failed, it routes the job once,
+   * whether the first call never arrived, is still being answered, or was answered and lost.
    */
-  async route(job: PickedJob, retryUntil?: number, again = false): Promise<RouteDecision> {
-    const { routeId } = job;
-    if (!routeId) return this.answer(job, retryUntil);
-    const current = this.answering.get(routeId);
-    if (current) return current;
-    const answer = this.answerOnce(job, routeId, retryUntil, again);
-    this.answering.set(routeId, answer);
-    try {
-      return await answer;
-    } finally {
-      this.answering.delete(routeId);
-    }
+  async route(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
+    const routeId = job.routeId ?? newRouteId();
+    return this.answering.get(
+      routeId,
+      Infinity,
+      () => this.answerOnce({ ...job, routeId }, routeId, retryUntil),
+      () => false,
+    );
   }
 
-  private async answerOnce(job: PickedJob, routeId: string, retryUntil?: number, again = false) {
-    if (again) {
-      const asked = await this.ctx.storage.get<Asked>(ASKED_KEY + routeId);
+  private async answerOnce(job: PickedJob, routeId: string, retryUntil?: number) {
+    const asked = await this.ctx.storage.get<Asked>(ASKED_KEY + routeId);
+    if (asked) {
       this.log.info("router.asked_again", "a pick asked again", {
         routeId,
         repo: job.repo,
         runId: job.runId,
-        arrived: Boolean(asked),
-        answered: Boolean(asked?.decision),
+        answered: Boolean(asked.decision),
       });
-      if (asked?.decision) return asked.decision;
-      if (asked) {
-        await this.undoPick(routeId);
-        job = { ...job, uncounted: true };
-      }
+      if (asked.decision) return asked.decision;
+      await this.undoPick(routeId);
+      job = { ...job, uncounted: true };
     }
     const decision = await this.answer(job, retryUntil);
     // The caller has its answer either way, so a failure only matters if it's lost too.
@@ -585,16 +578,26 @@ export class Router extends DurableObject<Env> {
     this.askedClearedAt = now;
     const asked = await this.ctx.storage.list<Asked>({ prefix: ASKED_KEY });
     const old = [...asked].filter(([, { at }]) => now - at > ASKED_TTL_MS).map(([key]) => key);
-    // delete() takes at most 128 keys at a time.
-    for (let i = 0; i < old.length; i += 128) await this.ctx.storage.delete(old.slice(i, i + 128));
+    await this.deleteKeys(old);
   }
 
-  // Gives back the machine or place in line a pick took before it was cut off with no answer. Nobody
-  // got its label, so no job is on it. Any other hold (a sandbox's, a lease's, a
-  // machine's with no route stored yet) is taken again under the same id, or lapses.
+  // delete() takes at most 128 keys at a time.
+  private async deleteKeys(keys: string[]) {
+    for (let i = 0; i < keys.length; i += 128)
+      await this.ctx.storage.delete(keys.slice(i, i + 128));
+  }
+
+  // Gives back the machine, sandbox or place in line a pick took before it was cut off with no
+  // answer. Nobody got its label, so no job is on it. A lease's hold, or a machine's with no route
+  // stored yet, is taken again under the same id, or lapses.
   private async undoPick(routeId: string) {
     const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
-    await this.ctx.storage.delete([WAIT_KEY + routeId, ROUTE_KEY + routeId]);
+    const sandboxes = await this.ctx.storage.list({ prefix: SANDBOX_KEY });
+    await this.deleteKeys([
+      WAIT_KEY + routeId,
+      ROUTE_KEY + routeId,
+      ...[...sandboxes.keys()].filter((key) => key.endsWith(routeId)),
+    ]);
     // A runner added from GitHub has no MachineLink holding its slot.
     if (!route || route.routingLabel) return;
     const { machineId } = route;
@@ -983,9 +986,7 @@ export class Router extends DurableObject<Env> {
     if (line.length < stored.size) {
       const live = new Set(line.map((entry) => WAIT_KEY + entry.id));
       const expired = [...stored.keys()].filter((key) => !live.has(key));
-      // delete() takes at most 128 keys at a time.
-      for (let i = 0; i < expired.length; i += 128)
-        await this.ctx.storage.delete(expired.slice(i, i + 128));
+      await this.deleteKeys(expired);
     }
     // Per set of machines a job wants that took none: true when none of them is online (the job
     // ends after a while), false when they're only busy (it waits).
@@ -2504,20 +2505,18 @@ export class Router extends DurableObject<Env> {
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, job.routeId ?? newRouteId());
-    const running = await this.sandboxesHeld(key, label);
+    const running = await this.sandboxesHeld(key);
     return running >= max ? { label, full: { running, max } } : label;
   }
 
   // The sandboxes this workspace's picks have sent to a provider that haven't ended yet. A hold its
   // runner never released (the job never queued) stops counting once no sandbox could still be
-  // waiting or running for it. `label` is the one being picked, held already when its pick asks again.
-  private async sandboxesHeld(key: SandboxProviderId, label: string) {
+  // waiting or running for it.
+  private async sandboxesHeld(key: SandboxProviderId) {
     const now = Date.now();
     const held = await this.ctx.storage.list<SandboxHold>({ prefix: SANDBOX_KEY });
     const stale = [...held].filter(([, hold]) => now - hold.at > SANDBOX_HOLD_MS).map(([k]) => k);
-    for (let i = 0; i < stale.length; i += 128)
-      await this.ctx.storage.delete(stale.slice(i, i + 128));
-    held.delete(SANDBOX_KEY + label);
+    await this.deleteKeys(stale);
     return [...held.values()].filter(
       (hold) => hold.provider === key && now - hold.at <= SANDBOX_HOLD_MS,
     ).length;

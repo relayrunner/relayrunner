@@ -288,7 +288,6 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
     expect(route.mock.calls.length).toBeGreaterThan(2);
     expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
-    expect(route.mock.calls.map(([, , again]) => again).slice(0, 3)).toEqual([false, true, true]);
     // Nothing for Workers Issues to alert on.
     expect(console.error).not.toHaveBeenCalled();
   });

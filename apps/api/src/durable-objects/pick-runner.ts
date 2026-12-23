@@ -873,7 +873,7 @@ async function routeJob(
     };
     decisions.push(
       await retryObjectCall<RouteDecision>(
-        async (again) => env.ROUTER.getByName(workspaceId).route(job, retryDeadline(), again),
+        async () => env.ROUTER.getByName(workspaceId).route(job, retryDeadline()),
         "Router",
       ),
     );
