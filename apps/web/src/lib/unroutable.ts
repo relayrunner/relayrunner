@@ -1,39 +1,9 @@
-// Why jobs couldn't route (GET /api/workspaces/:id/unroutable), for the Router page, and the
-// words for each reason, which Admin › Routing shares. The Overview warns about the last day's.
+// The words and fixes for why jobs couldn't route (lib/unroutable-report.ts), for the Router page
+// and Admin › Routing, and the Overview's warning.
 import type { SkipReason } from "@relayrunner/activity";
 import { RUNNER_KEYS, RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import { DOCS_URL } from "@/components/site-footer";
-import { api } from "@/lib/api";
-import { pageQuery } from "@/lib/query";
-import { DAY_MS } from "@/lib/job-times";
-import { startOfDay } from "@/lib/time-zone";
-
-import type {
-  ReasonKey,
-  SetupReason,
-  UnroutableReason,
-  UnroutableReport,
-} from "@relayrunner/api-types";
-export type { UnroutableReason, UnroutableReport };
-
-export const UNROUTABLE_DAYS = 7;
-
-/** The last UNROUTABLE_DAYS days, today included, from the reader's midnight. */
-export function getUnroutable(workspaceId: string, now = Date.now()) {
-  return readUnroutable(workspaceId, startOfDay(now, 1 - UNROUTABLE_DAYS), now);
-}
-
-const readUnroutable = (workspaceId: string, from: number, to: number) =>
-  api<UnroutableReport>(
-    `/workspaces/${encodeURIComponent(workspaceId)}/unroutable?from=${from}&to=${to}`,
-  );
-
-/** The past 24 hours, for the Overview's warning. Not since midnight, so last night's still show. */
-export const recentUnroutableQuery = (workspaceId: string) =>
-  pageQuery(["unroutable", workspaceId, "24h"], () => {
-    const now = Date.now();
-    return readUnroutable(workspaceId, now - DAY_MS, now);
-  });
+import type { ReasonKey, SetupReason, UnroutableReport } from "@relayrunner/api-types";
 
 const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   no_machine: "no machine online and idle",

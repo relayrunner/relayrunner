@@ -12,7 +12,6 @@ import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { isOperator } from "@/lib/roles";
 import { type RangeSearch, rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
 import { type RangeOptions, rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
-import { recentUnroutableQuery } from "@/lib/unroutable";
 
 // As far back as the API's job rollup keeps hours (JOB_ROLLUP_HOURLY_DAYS).
 const RANGES: RangeOptions = {
@@ -31,17 +30,8 @@ export const Route = createFileRoute("/_authed/_workspace/overview")({
     workspace: textParam(search.workspace),
   }),
   loaderDeps: ({ search }) => search,
-  loader: async ({ context, deps }) => {
-    const workspace = pickedWorkspace(context.user, deps);
-    const [report] = await Promise.all([
-      loadPage(overviewQuery(ranges.rangeOf(deps), workspace)),
-      // Read with the page so the warning doesn't push it down later. The page works without it.
-      workspace
-        ? null
-        : loadPage(recentUnroutableQuery(context.current.workspace.id)).catch(() => null),
-    ]);
-    return report;
-  },
+  loader: ({ context, deps }) =>
+    loadPage(overviewQuery(ranges.rangeOf(deps), pickedWorkspace(context.user, deps))),
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
   component: OverviewPage,
@@ -94,11 +84,7 @@ function OverviewPage() {
           This is another workspace's Overview. Links to other pages open your own workspace.
         </p>
       )}
-      {!workspace && (
-        <SectionBoundary>
-          <UnroutableWarning workspaceId={current.workspace.id} />
-        </SectionBoundary>
-      )}
+      {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
       {report.totals.jobs === 0 ? (
         <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
           No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees them

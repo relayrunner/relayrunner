@@ -2,7 +2,8 @@
 // /api/workspaces/:id/unroutable.
 import { startOfDay } from "../time-zone";
 import { sampleParam } from "./param.ts";
-import { UNROUTABLE_DAYS, type UnroutableReport } from "../unroutable.ts";
+import type { UnroutableReport } from "@relayrunner/api-types";
+import { UNROUTABLE_DAYS } from "../unroutable-report.ts";
 
 const HOUR = 3_600_000;
 

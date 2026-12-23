@@ -1,6 +1,7 @@
 // The Router page's "Couldn't route" line, in the rail under the week of routing: how many jobs
 // found nowhere to run this week, opening to one row per reason that links to
 // where it's fixed. Hidden while every job found a runner.
+import type { UnroutableReason } from "@relayrunner/api-types";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ChevronDownIcon } from "lucide-react";
@@ -8,14 +9,9 @@ import { useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { timeAgo } from "@/lib/activity";
 import { plural } from "@/lib/job-times";
-import {
-  getUnroutable,
-  reasonAlone,
-  reasonCode,
-  reasonFix,
-  type UnroutableReason,
-  UNROUTABLE_DAYS,
-} from "@/lib/unroutable";
+import { reasonAlone, reasonCode, reasonFix } from "@/lib/unroutable";
+import { getUnroutable, UNROUTABLE_DAYS } from "@/lib/unroutable-report";
+import { startOfDay } from "@/lib/time-zone";
 import { cn, exact } from "@/lib/utils";
 import { RAIL_ASIDE, RAIL_HEADING } from "@/components/rail-text";
 
@@ -29,7 +25,11 @@ export function UnroutableCard({
   // The page works without it, so a failed read shows nothing.
   const { data: report } = useQuery({
     queryKey: ["unroutable", workspaceId],
-    queryFn: () => getUnroutable(workspaceId),
+    // From the reader's midnight, today included.
+    queryFn: () => {
+      const now = Date.now();
+      return getUnroutable(workspaceId, startOfDay(now, 1 - UNROUTABLE_DAYS), now);
+    },
   });
   const [open, setOpen] = useState(false);
   if (!report || report.reasons.length === 0) return null;
