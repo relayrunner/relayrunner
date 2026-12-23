@@ -143,7 +143,7 @@ export class ContainerRunner extends DurableObject<Env> {
     const lifetimeMs = now - launched.startedAt;
     const running = container?.running ?? false;
     let token: string | undefined;
-    let runner: RunnerState = "idle";
+    let runner: RunnerState = "unknown";
     try {
       token = await this.token(launched.installationId);
       // An exited container needs no status, only the runner's cleanup.
