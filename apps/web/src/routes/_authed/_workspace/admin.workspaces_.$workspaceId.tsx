@@ -234,7 +234,7 @@ function JobsCard({
       : zoneFormat({ hour: "numeric" }).format(start);
   return (
     <Section
-      title="Jobs"
+      title="Relays"
       action={
         <OptionPicker label="Range" options={RANGE_OPTIONS} value={jobs.range} onChange={onRange} />
       }
@@ -534,7 +534,7 @@ const rangeText = (range: WorkspaceRange) =>
   ({ "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" })[range];
 
 const share = (part: number, whole: number) =>
-  whole ? `${((part / whole) * 100).toFixed(1).replace(/\.0$/, "")}% of jobs` : "0% of jobs";
+  whole ? `${((part / whole) * 100).toFixed(1).replace(/\.0$/, "")}% of relays` : "0% of relays";
 
 function resetsIn(reset: string, now = Date.now()) {
   const minutes = Math.ceil((new Date(reset).getTime() - now) / 60_000);
