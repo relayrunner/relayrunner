@@ -1589,8 +1589,12 @@ export class Router extends DurableObject<Env> {
    * What an API provider answered when a ProviderRunner asked it for a runner at queue time,
    * counted toward the provider's backoff, which the pick checks before routing to it.
    */
-  async providerAnswered(provider: string, refused: ProviderRefusal | null) {
-    this.providerBackoff.record(provider, refused);
+  async providerAnswered(
+    provider: string,
+    refused: ProviderRefusal | null,
+    retryAfterSeconds?: number | null,
+  ) {
+    this.providerBackoff.record(provider, refused, Date.now(), retryAfterSeconds);
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */

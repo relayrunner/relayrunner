@@ -38,7 +38,10 @@ export interface MintedRunner {
   jitConfig: string;
 }
 
-export type StartAnswer = { ok: true; priceKey: string } | { ok: false; refused: ProviderRefusal };
+export type StartAnswer =
+  | { ok: true; priceKey: string }
+  // retryAfterSeconds: how long the provider said to wait before asking again, when it said.
+  | { ok: false; refused: ProviderRefusal; retryAfterSeconds?: number | null };
 
 /** A queue-time route's answer: the hold fits and the label is kept, or why not. */
 export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };
@@ -89,29 +92,70 @@ export function startRefusal(result: StartResult & { ok: false }): ProviderRefus
 const BACKOFF_AFTER = 3;
 const BACKOFF_FIRST_MS = 60_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
+// A provider that says it's full (a start limit, no ready machine) is skipped at once, for the wait
+// it names, or this long when it names none.
+const FULL_WAIT_MS = 30_000;
 
-/** Failures in a row per provider, in the Router's memory: lost on restart, which is fine. */
+/**
+ * Per provider, in the Router's memory (lost on restart, which is fine): failures in a row, and
+ * until when the Router skips it. A full provider (a start or concurrency limit, no ready machine)
+ * is skipped for the wait it gave, up to ten minutes, so jobs go on to the next step instead of
+ * being sent there to be refused when GitHub queues them. A refusal for one job's size or plan
+ * (cannot_serve, payment_required) says nothing about the next job, so it clears the count.
+ */
 export class ProviderBackoff {
-  private state = new Map<string, { failures: number; until: number }>();
+  // full: the code of the full answer that set `until`, when one did.
+  private state = new Map<string, { failures: number; until: number; full?: string }>();
 
   blocked(provider: string, now = Date.now()) {
     return (this.state.get(provider)?.until ?? 0) > now;
   }
 
-  record(provider: string, refused: ProviderRefusal | null, now = Date.now()) {
-    const failed =
-      refused !== null &&
-      (refused.outcome === "no_answer" ||
-        refused.outcome === "failed" ||
-        refused.outcome === "unauthorized");
-    if (!failed) {
+  /** Why the Router skips the provider now: still full, or backing off after failures. */
+  skipReason(provider: string): ProviderRefusal {
+    const full = this.state.get(provider)?.full;
+    return full !== undefined
+      ? { outcome: "full", code: full }
+      : { outcome: "failed", code: "backing_off" };
+  }
+
+  record(
+    provider: string,
+    refused: ProviderRefusal | null,
+    now = Date.now(),
+    retryAfterSeconds?: number | null,
+  ) {
+    if (refused === null) {
       this.state.delete(provider);
       return;
     }
-    const failures = (this.state.get(provider)?.failures ?? 0) + 1;
-    const over = failures - BACKOFF_AFTER;
+    const failures = this.state.get(provider)?.failures ?? 0;
+    if (refused.outcome === "full") {
+      const said =
+        typeof retryAfterSeconds === "number" && retryAfterSeconds >= 0
+          ? retryAfterSeconds * 1000
+          : FULL_WAIT_MS;
+      const until = now + Math.min(said, BACKOFF_MAX_MS);
+      const current = this.state.get(provider);
+      if (current && current.until > until) return;
+      this.state.set(provider, {
+        failures,
+        until,
+        full: refused.code ?? "full",
+      });
+      return;
+    }
+    if (
+      refused.outcome !== "no_answer" &&
+      refused.outcome !== "failed" &&
+      refused.outcome !== "unauthorized"
+    ) {
+      this.state.delete(provider);
+      return;
+    }
+    const over = failures + 1 - BACKOFF_AFTER;
     const until = over >= 0 ? now + Math.min(BACKOFF_FIRST_MS * 2 ** over, BACKOFF_MAX_MS) : 0;
-    this.state.set(provider, { failures, until });
+    this.state.set(provider, { failures: failures + 1, until });
   }
 }
 
@@ -147,15 +191,19 @@ export async function apiProviderPick(
     deps.account ?? ((env, db, workspaceId) => providerConnection(env, db, provider, workspaceId))
   )(env, db, job.workspaceId).catch(() => null);
   if (!account) return null;
-  if (deps.backoff.blocked(provider, now()))
-    return { refused: { outcome: "failed", code: "backing_off" } };
+  if (deps.backoff.blocked(provider, now())) return { refused: deps.backoff.skipReason(provider) };
   // The ProviderRunner places the hold for real; this only saves waking it for a lease nobody can
   // pay for. A check that fails leaves the decision to the ProviderRunner.
   if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
     return { refused: { outcome: "balance_low" } };
   const label = sandboxLabel(provider, cpus, newRouteId());
   const picked: LabelJob = { ...job, provider, label, cpus };
-  const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
+  const fields = {
+    provider,
+    label,
+    workspaceId: job.workspaceId,
+    repo: job.repo,
+  };
 
   // No runner and no provider call yet: those wait for GitHub to queue the job.
   const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
@@ -163,7 +211,10 @@ export async function apiProviderPick(
       ...fields,
       error: errorMessage(error),
     });
-    return { ok: false, refused: { outcome: "failed", code: "route_failed" } };
+    return {
+      ok: false,
+      refused: { outcome: "failed", code: "route_failed" },
+    };
   });
   return routed.ok ? label : { refused: routed.refused };
 }

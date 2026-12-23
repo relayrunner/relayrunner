@@ -47,12 +47,20 @@ describe("apiProviderPick", () => {
 
     expect(pick).toMatch(/^relayrunner-mock-2cpu-[0-9a-f]{12}$/);
     expect(deps.route).toHaveBeenCalledWith(
-      expect.objectContaining({ label: pick, provider: "mock", cpus: 2, runId: 100 }),
+      expect.objectContaining({
+        label: pick,
+        provider: "mock",
+        cpus: 2,
+        runId: 100,
+      }),
     );
   });
 
   test("a route that can't be kept skips the step", async () => {
-    deps.route.mockResolvedValue({ ok: false, refused: { outcome: "balance_low" } });
+    deps.route.mockResolvedValue({
+      ok: false,
+      refused: { outcome: "balance_low" },
+    });
     expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
       refused: { outcome: "balance_low" },
     });
@@ -87,6 +95,19 @@ describe("apiProviderPick", () => {
     });
     expect(deps.route).not.toHaveBeenCalled();
   });
+
+  test("skips a provider that said it's full, with its code, until its wait is over", async () => {
+    deps.backoff.record("mock", { outcome: "full", code: "rate_limited" }, 1_000, 60);
+    deps.now = () => 2_000;
+
+    expect(await apiProviderPick(env, db, "mock", job, 2, deps)).toEqual({
+      refused: { outcome: "full", code: "rate_limited" },
+    });
+    expect(deps.route).not.toHaveBeenCalled();
+
+    deps.now = () => 61_000;
+    expect(typeof (await apiProviderPick(env, db, "mock", job, 2, deps))).toBe("string");
+  });
 });
 
 describe("ProviderBackoff", () => {
@@ -106,13 +127,47 @@ describe("ProviderBackoff", () => {
     expect(backoff.blocked("mock", 600_000)).toBe(false);
   });
 
-  test("a refusal that isn't a failure, or a success, clears it", () => {
+  test("a success, or a refusal for one job (its size, its plan), clears it", () => {
     const backoff = new ProviderBackoff();
     for (let i = 0; i < 3; i++) backoff.record("mock", noAnswer, 0);
     backoff.record("mock", null, 1);
     expect(backoff.blocked("mock", 1)).toBe(false);
-    for (let i = 0; i < 3; i++) backoff.record("mock", { outcome: "full" }, 0);
-    expect(backoff.blocked("mock", 0)).toBe(false);
+    for (let i = 0; i < 3; i++) backoff.record("mock", noAnswer, 0);
+    backoff.record("mock", { outcome: "cannot_serve", code: "size_unavailable" }, 1);
+    expect(backoff.blocked("mock", 1)).toBe(false);
+    for (let i = 0; i < 3; i++) backoff.record("mock", noAnswer, 0);
+    backoff.record("mock", { outcome: "payment_required", code: "quota_exceeded" }, 1);
+    expect(backoff.blocked("mock", 1)).toBe(false);
+  });
+
+  test("skips a full provider at once, for the wait it named", () => {
+    const backoff = new ProviderBackoff();
+    backoff.record("boat", { outcome: "full", code: "rate_limited" }, 0, 412);
+    expect(backoff.blocked("boat", 411_999)).toBe(true);
+    expect(backoff.skipReason("boat")).toEqual({
+      outcome: "full",
+      code: "rate_limited",
+    });
+    expect(backoff.blocked("boat", 412_000)).toBe(false);
+  });
+
+  test("a full provider with no wait is skipped 30 seconds; a long wait is capped at ten minutes", () => {
+    const backoff = new ProviderBackoff();
+    backoff.record("boat", { outcome: "full", code: "limit_reached" }, 0);
+    expect(backoff.blocked("boat", 29_999)).toBe(true);
+    expect(backoff.blocked("boat", 30_000)).toBe(false);
+    backoff.record("boat", { outcome: "full", code: "rate_limited" }, 0, 3_600);
+    expect(backoff.blocked("boat", 599_999)).toBe(true);
+    expect(backoff.blocked("boat", 600_000)).toBe(false);
+  });
+
+  test("a shorter wait doesn't cut a longer one short, and a success ends it", () => {
+    const backoff = new ProviderBackoff();
+    backoff.record("boat", { outcome: "full", code: "rate_limited" }, 0, 300);
+    backoff.record("boat", { outcome: "full", code: "no_ready_machine" }, 1_000, 5);
+    expect(backoff.blocked("boat", 200_000)).toBe(true);
+    backoff.record("boat", null, 200_000);
+    expect(backoff.blocked("boat", 200_000)).toBe(false);
   });
 });
 
@@ -127,7 +182,13 @@ describe("startRefusal", () => {
     [429, null, { outcome: "full", code: "rate_limited" }],
     [
       422,
-      { error: { code: "unsupported", outcome: "failed", detail_code: "size_unavailable" } },
+      {
+        error: {
+          code: "unsupported",
+          outcome: "failed",
+          detail_code: "size_unavailable",
+        },
+      },
       { outcome: "cannot_serve", code: "size_unavailable" },
     ],
     [
