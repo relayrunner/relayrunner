@@ -38,6 +38,12 @@ When the App asks for a new permission, GitHub emails your account's owners and 
 | Email addresses | Read   | Your email at sign-in.                                     |
 | Plan            | Read   | A personal account's Actions usage, for the minutes limit. |
 
+## Included minutes
+
+GitHub shares your plan and the minutes you've used, but not how many your plan includes. The dashboard uses the plan's usual number: 2,000 a month for Free, 3,000 for Pro and Team, and 50,000 for Enterprise Cloud. If you have a different deal with GitHub, an owner or admin can click **Change** next to **Included minutes** in Settings > GitHub and enter your number.
+
+[Minutes limits](/docs/concepts/runner-order#the-minutes-limit), the dashboard and the weekly email all use it. Check it against your billing page on GitHub first: if it's higher than what GitHub gives you, jobs keep going to GitHub after it starts billing. The usual number stays next to yours, and **Reset** goes back to it. Your number only counts on the GitHub plan you set it for, so if you move to another plan, set it again.
+
 ## Enterprises
 
 An org in a GitHub enterprise shares the enterprise's Actions minutes, and GitHub only reports those to the enterprise. To use a minutes limit there, an enterprise owner installs the App on the enterprise too: open [the install page](https://github.com/apps/relayrunner/installations/new) and pick the enterprise. Settings > GitHub links there when it's needed.
@@ -45,6 +51,8 @@ An org in a GitHub enterprise shares the enterprise's Actions minutes, and GitHu
 That install only reads the enterprise's billing. It sees no repos, and your org installs keep doing the routing. Each org in the enterprise is then judged against the shared minutes.
 
 A [GitHub Enterprise trial](https://docs.github.com/en/enterprise-cloud@latest/admin/overview/setting-up-a-trial-of-github-enterprise-cloud) includes 3,000 minutes, not the paid plan's 50,000, and GitHub doesn't tell RelayRunner which one you have. During a trial, an owner or admin turns on **is on a GitHub Enterprise trial** in Settings > GitHub, in each org's workspace. It turns off by itself after 30 days. Turn it off sooner if you buy the plan.
+
+If your enterprise has a different number of minutes, [set it](#included-minutes) to the total for the whole enterprise. It only changes the workspace you set it in, so do the same in each org's.
 
 ## What it never gets
 

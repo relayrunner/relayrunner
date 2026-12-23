@@ -6,8 +6,8 @@ import { sampleRouterAccounts } from "./router-setup.ts";
 /**
  * The workspace's GitHub account's minutes: one installation, so one account. The Router page's
  * `?sample=enterprise` and `?sample=personal` show an account of that kind instead,
- * `?sample=enterprise-shared` and `?sample=enterprise-trial` one judged on its enterprise's minutes, and
- * `?sample=default` none.
+ * `?sample=enterprise-shared` and `?sample=enterprise-trial` one judged on its enterprise's minutes,
+ * `?sample=own-minutes` one whose included minutes the workspace set, and `?sample=default` none.
  */
 export function sampleActionsUsage(): ActionsUsage {
   const sample = sampleParam();
@@ -23,6 +23,7 @@ export function sampleActionsUsage(): ActionsUsage {
   const cycleStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1)).toISOString();
   const readAt = new Date(now.getTime() - 6 * 60_000).toISOString();
   const resetsAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+  const own = sample === "own-minutes" ? 5000 : null;
   const inDays = (days: number) => new Date(now.getTime() + days * 86_400_000).toISOString();
   const base = {
     accountType: "Organization",
@@ -42,16 +43,17 @@ export function sampleActionsUsage(): ActionsUsage {
         status: "ok",
         reason: null,
         plan: "free",
-        quotaMinutes: 2000,
+        quotaMinutes: own ?? 2000,
+        includedMinutes: { plan: "free", default: 2000, own },
         usedMinutes: 1640,
         netAmount: 0,
         overageAmount: 0,
         burnRatePerHour: 38,
         projection: {
-          outlook: "runs_out",
+          outlook: own ? "surplus" : "runs_out",
           minutesPerDay: 140,
           projectedMinutes: 2480,
-          runsOutAt: inDays(2.6),
+          runsOutAt: own ? null : inDays(2.6),
           resetsAt,
         },
       },

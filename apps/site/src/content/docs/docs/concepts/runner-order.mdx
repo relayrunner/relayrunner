@@ -67,6 +67,8 @@ Each hosted step has a cap, set from the button on its card. Once the job's GitH
 
 A GitHub-hosted step can be capped at a share of included minutes, such as 80%. It then takes a job only while the job's GitHub account has used less than that share of its plan's included minutes this month. Each account is checked on its own.
 
+GitHub tells RelayRunner your plan, but not how many minutes come with it, so the limit uses the plan's usual number, such as 3,000 for Team. If yours is different, [set your own](/docs/reference/github-app#included-minutes).
+
 If GitHub won't share an account's minutes, the cap never blocks its jobs. The Router page shows when that's the case.
 
 An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises). If the enterprise is on a GitHub Enterprise trial, say so in Settings > GitHub, so the limit uses the trial's 3,000 minutes.

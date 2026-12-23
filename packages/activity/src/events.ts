@@ -526,6 +526,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.enterprise_trial"),
     data: z.object({ ...changeData, enabled: z.boolean() }),
   }),
+  // The GitHub account's included Actions minutes a month, or null for the plan's usual number.
+  z.object({
+    type: z.literal("settings.included_minutes"),
+    data: z.object({ ...changeData, minutes: z.number().nullable() }),
+  }),
   // Someone let their own agent change settings in this workspace, or stopped it (Settings →
   // Agents). `client` is the agent's app as it registered itself, such as "Claude Code".
   z.object({
