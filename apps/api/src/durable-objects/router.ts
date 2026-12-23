@@ -153,6 +153,7 @@ import { methodDisabledOrder } from "../routing/provider-methods.ts";
 import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
+import { leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -320,6 +321,8 @@ interface Unstarted {
   // How many times StrandedJob was sent to end it.
   tries?: number;
 }
+// How long takeovers share a read of the account's jobs in line.
+const LINE_TTL_MS = 15_000;
 // Each hosted provider runner type's health (src/routing/provider-health.ts), by healthId.
 const HEALTH_KEY = "health:";
 // Each hosted provider that missed a job of a repo (src/routing/provider-takeover.ts), by missId.
@@ -418,6 +421,8 @@ export class Router extends DurableObject<Env> {
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
   // Each account's jobs waiting for a runner, by installation id, for steps with a `maxWait`.
   private queuedJobs = new Recent<number, QueuedOnProvider[]>(1_000);
+  // Each account's jobs that say how a provider's line moves, by installation id.
+  private lineJobs = new Recent<number, LineJob[]>(10);
   // What the workspace's jobs use of each provider, for steps with a `maxRunning`.
   private runningRoom = new RunningRoom(this.ctx.storage);
   // The workspace's relay limits (src/routing/usage-limits.ts), read at most once a minute, and
@@ -1485,12 +1490,19 @@ export class Router extends DurableObject<Env> {
   }
 
   /**
-   * A job of the repo waited on the provider with no runner and was taken over. `slow`: the
+   * A job of the repo that queued at `queuedAt` waited on the provider with no runner. `slow`: the
    * provider can see the repo, and didn't start the job within the slow-start wait.
    */
-  async providerMissed(key: HostedProviderId, repositoryId: number, slow = false): Promise<void> {
+  async providerMissed(
+    key: HostedProviderId,
+    repositoryId: number,
+    slow: boolean,
+    queuedAt: number,
+  ): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
-    const state = missed(await this.ctx.storage.get<RepoMiss>(id), Date.now(), slow);
+    const before = await this.ctx.storage.get<RepoMiss>(id);
+    const state = missed(before, Date.now(), slow, queuedAt);
+    if (state === before) return;
     await this.ctx.storage.put(id, state);
     // One that may not see the repo gets the minute again on its next job, not the slow-start wait.
     if (!slow) await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
@@ -1520,6 +1532,22 @@ export class Router extends DurableObject<Env> {
       provider: key,
       repositoryId,
     });
+  }
+
+  /**
+   * Whether a job that waited out the slow-start wait on the provider is only in line there, so its
+   * takeover leaves it (leaveInLine). `rerun`: its relay would be re-run.
+   */
+  async staysInLine(
+    key: HostedProviderId,
+    job: { installationId: number; runId: number; label: string },
+    rerun: boolean,
+  ): Promise<boolean> {
+    // A burst that queued together is checked together, so the read is shared.
+    const jobs = await this.lineJobs.get(job.installationId, LINE_TTL_MS, () =>
+      lineJobs(createDb(this.env.DB), job.installationId, Date.now()),
+    );
+    return leaveInLine(jobs, key, job, rerun);
   }
 
   /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */
