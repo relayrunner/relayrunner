@@ -183,6 +183,19 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // Hosted steps that pass new jobs on once they're full (?sample=max-running).
+  if (sample === "max-running")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "namespace", maxRunning: { vcpus: 32 }, spendLimit: { usd: 50 } },
+          { key: "depot", maxRunning: { jobs: 20 }, maxWait: { minutes: 5 } },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
   // Strict minutes limits, with GitHub's last read failed (?sample=strict, ?sample=strict-stale).
   if (sample === "strict" || sample === "strict-stale")
     return {

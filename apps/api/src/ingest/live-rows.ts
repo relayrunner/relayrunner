@@ -4,19 +4,25 @@
  * finished rows. Earlier ones (`queued`, `in_progress`, `requested`) only give the Runs page a live
  * view, at about twice the writes, so they're stored only for what RelayRunner acts on: picks and
  * every job in a run with one (Activity, the Router, provider takeovers), jobs on RelayRunner's own
- * labels, jobs on runners added from GitHub (their Runners page card), and runs of workflows that
- * routed lately. Most jobs a connected repo runs are other runners' CI in runs with no relay, and
- * those wait for `completed`. Past the workspace's monthly job cap (job-cap.ts), everything does.
+ * labels, jobs on runners added from GitHub (their Runners page card), jobs on a provider a runner
+ * order step limits with `maxRunning` (they use up the same room), and runs of workflows that routed
+ * lately. Most jobs a connected repo runs are other runners' CI in runs with no relay, and
+ * those wait for `completed`. Past the workspace's monthly job cap (job-cap.ts), everything does but
+ * the jobs on a limited provider.
  */
+import { hostedProviderOf } from "@relayrunner/providers";
 import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
+import { isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
 import { Recent } from "../recent.ts";
 import { GITHUB_HOSTED_GROUP } from "../reports/runner-rates.ts";
 import { usesContainerRunner } from "../routing/container-runner.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
+import { runningLimitProviders } from "../routing/runner-orders.ts";
+import { OCCUPYING_STATUSES } from "../routing/running-limits.ts";
 import { DAY_MS } from "../time.ts";
 import { pastJobCap } from "./job-cap.ts";
 import { runHasPick } from "./jobs.ts";
@@ -26,12 +32,13 @@ type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
 // How long a workflow counts as routed after its last pick.
 const ROUTED_WORKFLOW_DAYS = 7;
-// How long this isolate reuses an installation's added runners and routed workflows. The routed
+// How long this isolate reuses an installation's added runners, limited providers and routed workflows. The routed
 // workflows read a week of picks (thousands of rows for a busy installation), so they're kept
 // longer. Until a copy expires, a newly routed workflow's runs show on the Runs page once they finish.
 const CACHE_MS = 5 * 60_000;
 const ROUTED_CACHE_MS = 15 * 60_000;
 const addedRunners = new Recent<number, { name: string; repositoryId: number | null }[]>(10_000);
+const limitedProviders = new Recent<number, Set<string>>(10_000);
 const routedWorkflows = new Recent<number, Set<string>>(10_000);
 
 /** Whether a job delivery is stored. `inRoutedRun`: it's a pick, or its run has one. */
@@ -43,7 +50,9 @@ export async function storesJob(
   const { installationId } = message;
   if (message.action === "completed" || installationId === null) return true;
   const live = inRoutedRun || ownLabels(message.job.labels) || (await onAddedRunner(db, message));
-  return live && !(await pastJobCap(db, installationId));
+  if (live && !(await pastJobCap(db, installationId))) return true;
+  // Even past the cap: without these rows the Router would send jobs to a full provider.
+  return onLimitedProvider(db, installationId, message.job);
 }
 
 /**
@@ -73,6 +82,7 @@ export async function storesRun(db: Db, message: RunMessage, now = Date.now()): 
 /** Forgets what this isolate read, for tests. */
 export function forgetLiveRows() {
   addedRunners.clear();
+  limitedProviders.clear();
   routedWorkflows.clear();
 }
 
@@ -104,6 +114,24 @@ async function onAddedRunner(db: Db, { installationId, job, repository }: JobMes
       runner.name === job.runnerName &&
       (runner.repositoryId === null || runner.repositoryId === repository.id),
   );
+}
+
+// Whether the job runs on a provider some step limits with `maxRunning`: jobs that name a provider
+// themselves count toward its limit too (src/routing/running-limits.ts). One held back by an approval
+// or a concurrency group uses nothing yet.
+async function onLimitedProvider(
+  db: Db,
+  installationId: number,
+  { labels, status }: JobMessage["job"],
+) {
+  const label = labels[0]?.toLowerCase();
+  if (!label || labels.length !== 1 || !OCCUPYING_STATUSES.includes(status)) return false;
+  const provider = isGitHubHostedLabel(label) ? "github" : hostedProviderOf(label);
+  if (!provider) return false;
+  const limited = await limitedProviders.get(installationId, CACHE_MS, () =>
+    runningLimitProviders(db, installationId),
+  );
+  return limited.has(provider);
 }
 
 async function routedWorkflow(

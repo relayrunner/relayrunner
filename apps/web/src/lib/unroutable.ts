@@ -54,6 +54,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   provider_spend_limit: "provider's own spend limit reached",
   method_disabled: "not available through RelayRunner right now",
   backed_up: "jobs waiting too long for a runner",
+  running_limit: "no room left under the step's limit",
   not_in_order: "not in the runner order",
 };
 

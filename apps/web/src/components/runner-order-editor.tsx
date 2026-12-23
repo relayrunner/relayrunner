@@ -31,10 +31,12 @@ import {
   type MachineRunners,
   machineRunnersOf,
   machineStepLabel,
+  maxRunningOf,
   maxWaitOf,
   RUNNER_LABELS,
+  queuesJobs,
+  runningText,
   stepMachineRunners,
-  takesMaxWait,
   type RunnerKey,
   type RunnerStep,
 } from "@relayrunner/runner-order";
@@ -57,6 +59,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
+import { RunningLimitDialog } from "@/components/running-limit-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -84,7 +87,13 @@ import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/h
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
+import {
+  handoffText,
+  nowhereToSpill,
+  uncappedGitHubText,
+  unreachableText,
+  withMaxWait,
+} from "@/lib/spend-caps";
 import {
   counted,
   type DirectMinutes,
@@ -298,6 +307,7 @@ export function RunnerOrderEditor({
                       id={id}
                       step={step}
                       unreachable={unreachableText(steps, index)}
+                      uncapped={uncappedGitHubText(steps, index, accounts)}
                       handoff={index > 0 ? handoffText(steps[index - 1]!) : null}
                       index={index}
                       count={steps.length}
@@ -668,6 +678,7 @@ function StepRow({
   id,
   step,
   unreachable,
+  uncapped,
   handoff,
   index,
   count,
@@ -693,6 +704,8 @@ function StepRow({
   step: RunnerStep;
   /** Why no job can reach this step, or null. */
   unreachable: string | null;
+  /** What a GitHub-hosted step risks without a cap, or null when it has one. */
+  uncapped: string | null;
   /** Above the row: what sends a job here from the step before, or null for the first step. */
   handoff: string | null;
   index: number;
@@ -731,6 +744,8 @@ function StepRow({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
+  const [limiting, setLimiting] = useState(false);
+  const running = maxRunningOf(step);
   const label = machineStepLabel(step);
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
   const skip = verdict?.skip ?? null;
@@ -753,13 +768,13 @@ function StepRow({
             ? `The strict cap goes by the last count for up to ${STALE_MINUTES_HOURS} hours, then skips this step.`
             : "The cap isn't applied right now."
         } ${unavailableText(account)}`
-      : null;
+      : uncapped;
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
     unreachable,
     // The row between two steps says the wait; the last step has no row after it.
-    maxWaitOf(step) !== undefined && index === count - 1
-      ? "Add a runner below this one to take new jobs while others wait here."
+    (running || maxWaitOf(step) !== undefined) && index === count - 1
+      ? "Add a runner below this one to take new jobs while this one is busy."
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
@@ -847,9 +862,15 @@ function StepRow({
                   <DropdownMenuSeparator />
                 </>
               )}
-              {takesMaxWait(step.key) && (
+              {queuesJobs(step.key) && (
                 <>
                   <MaxWaitItems step={step} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setLimiting(true)}>
+                    {running
+                      ? `Limited to ${runningText(running.limit, running.unit)}`
+                      : "Limit running jobs"}
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
               )}
@@ -879,6 +900,9 @@ function StepRow({
           </DropdownMenu>
         ) : (
           <span />
+        )}
+        {limiting && (
+          <RunningLimitDialog step={step} onChange={onChange} onClose={() => setLimiting(false)} />
         )}
       </div>
       {(notes.length > 0 || warning || unapplied || balanceLow) && (
@@ -1037,12 +1061,6 @@ function MaxWaitItems({
       </DropdownMenuRadioGroup>
     </>
   );
-}
-
-/** The step with `minutes` as its `maxWait`, or with none. */
-function withMaxWait(step: RunnerStep, minutes: number | undefined): RunnerStep {
-  const { maxWait: _, ...rest } = step as Extract<RunnerStep, { key: "github" }>;
-  return (minutes === undefined ? rest : { ...rest, maxWait: { minutes } }) as RunnerStep;
 }
 
 /** The step turned back on, with no `skipped` key left in the saved order. */

@@ -135,6 +135,12 @@ describe("runnerOrderSchema", () => {
     expect(issues([{ key: "machine", maxWait: { minutes: 10 } }])).toEqual([
       { path: ["steps", 0, "maxWait"], message: "Self-hosted doesn't take a longest wait." },
     ]);
+    expect(issues([{ key: "machine", maxRunning: { jobs: 5 } }])).toEqual([
+      {
+        path: ["steps", 0, "maxRunning"],
+        message: "Self-hosted doesn't take a limit on running jobs.",
+      },
+    ]);
     expect(issues([{ key: "github", runners: "personal" }])).toEqual([
       { path: ["steps", 0, "runners"], message: "Only Self-hosted steps take runners." },
     ]);
@@ -157,6 +163,20 @@ describe("runnerOrderSchema", () => {
     expect(stepText({ key: "github", limit: { percent: 80 }, maxWait: { minutes: 10 } })).toBe(
       "GitHub-hosted (while under 80%, skipped when jobs wait over 10 min)",
     );
+  });
+
+  test("GitHub-hosted and hosted providers take a running limit in vCPUs or jobs", () => {
+    const valid = (step: object) =>
+      runnerOrderSchema.safeParse({ steps: [step, { key: "machine" }] }).success;
+    for (const key of ["github", "blacksmith", "depot"])
+      for (const maxRunning of [{ vcpus: 32 }, { jobs: 20 }])
+        expect(valid({ key, maxRunning })).toBe(true);
+    for (const maxRunning of [{}, { vcpus: 32, jobs: 20 }, { vcpus: 0 }, { jobs: 2.5 }])
+      expect(valid({ key: "github", maxRunning })).toBe(false);
+    expect(stepText({ key: "depot", maxRunning: { vcpus: 32 }, maxWait: { minutes: 5 } })).toBe(
+      "Depot (up to 32 vCPU at once, skipped when jobs wait over 5 min)",
+    );
+    expect(stepText({ key: "depot", maxRunning: { jobs: 1 } })).toBe("Depot (up to 1 job at once)");
   });
 
   test("a limit is a whole percent from 1 to 100", () => {
