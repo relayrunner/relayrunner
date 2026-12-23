@@ -19,7 +19,7 @@ import { type AlertSubject, alertSubjects } from "./alert-subjects.ts";
 import { adminWorkspaceUrl, esc, notifyOperators, workspaceLink } from "./notify.ts";
 import { hasUnroutableSurge } from "../alerts/unroutable-surge.ts";
 import { DAY_MS } from "../time.ts";
-import { log } from "../log.ts";
+import { log, withLogContext } from "../log.ts";
 
 /**
  * Failures in a row before anyone hears: three runs of a cron task; both tries of a queued task in
@@ -176,12 +176,12 @@ function failureUpsert(db: Db, outcome: Outcome, now: Date) {
 }
 
 /**
- * Waits for the cron's tasks, which run side by side, records each one's outcome under
- * `cron:<name>`, and throws the first failure once all have finished.
+ * Runs the cron's tasks side by side, records each one's outcome under `cron:<name>`, and throws
+ * the first failure once all have finished.
  */
-export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown>>) {
+export async function runCronTasks(db: Db, tasks: Record<string, () => Promise<unknown>>) {
   const names = Object.keys(tasks);
-  const results = await Promise.allSettled(Object.values(tasks));
+  const results = await Promise.allSettled(names.map((name) => cronWork(name, tasks[name]!)));
   await recordOutcomes(
     db,
     results.map((result, index) => ({
@@ -193,6 +193,10 @@ export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown
   const failed = results.find((result) => result.status === "rejected");
   if (failed) throw failed.reason;
 }
+
+/** Runs one cron task with its name on its log lines, so a slow query says which task ran it. */
+export const cronWork = <T>(name: string, run: () => Promise<T>) =>
+  withLogContext({ work: `cron:${name}` }, async () => run());
 
 export type HealthAlert = {
   key: string;

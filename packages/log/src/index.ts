@@ -67,6 +67,9 @@ export function addLogContext(fields: Fields) {
   if (store) Object.assign(store, defined(fields));
 }
 
+/** The fields every line logged here gets from the context. */
+export const logContext = (): Readonly<Fields> => context.getStore() ?? {};
+
 /**
  * A logger for one Worker. `config` is read on the first line, not at import, so it can read
  * bindings that only exist once the Worker runs.

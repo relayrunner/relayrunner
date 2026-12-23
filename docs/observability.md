@@ -99,6 +99,31 @@ sum by (stage) (count_over_time({service_name="relayrunner-api"} |= "pick.finish
 quantile_over_time(0.95, {service_name="relayrunner-api"} |= "pick.finished" | json | result=~"routed|no_runner|check_passed|check_failed" | unwrap queuedForMs [15m])
 ```
 
+### D1 overloads
+
+D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
+
+`d1.slow_query` (`apps/api/src/db/watch.ts`) is written for every query that took a second or more, and for every one turned away. Only 5% of traces are kept, so use these lines to find the cause:
+
+| Field        | Meaning                                                                                                                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `work`       | What ran it: `GET /api/usage`, `webhook:workflow_job`, `task:signals`, `cron:sweepPicks`, or a span's name such as `pick.run`. Without one, the invocation's entrypoint names the Durable Object |
+| `result`     | `ok`, `overloaded` or `failed`                                                                                                                                                                   |
+| `startedAt`  | When it was sent                                                                                                                                                                                 |
+| `durationMs` | How long it took, counting its wait behind other queries                                                                                                                                         |
+| `session`    | `true` when it went through a D1 session, so a read replica may have run it. The primary often does instead, so don't rule these out. `servedByPrimary` says which, when D1's answer did         |
+| `query`      | The SQL, without its values. `table` is the first table it names, and `statements` counts a batch's                                                                                              |
+
+1. List the lines from 30 seconds before the first `overloaded` one to the end of the burst, sorted by `startedAt`.
+2. The cause is usually the earliest line with a long `durationMs`, sent before the others started to wait. The lines that start after it and end with it were waiting.
+3. The `overloaded` lines show what was affected, by `work`. `http.request_failed`, `webhook.dead_lettered`, `installation_task.dropped` and `pick.errored` in the same minutes show work that didn't recover.
+
+```logql
+{service_name="relayrunner-api"} |= "d1.slow_query" | json | line_format "{{.startedAt}} {{.durationMs}}ms {{.result}} {{.work}} {{.query}}"
+```
+
+If no line starts before the burst, the cause didn't go through `createDb`: look at migrations, and at queries someone ran by hand.
+
 ### Installation tokens
 
 GitHub lets the App mint 2,000 installation tokens an hour across every installation, and blocks new tokens for a while past that. A token lasts an hour and is reused until 5 minutes before it expires. Picks, takeovers and machine jobs get it from their workspace's Router (`apps/api/src/github/workspace-token.ts`), which holds it in memory, so mints run about one per active installation per hour rather than one per job. Each mint logs `github.installation_token_minted`. A mint GitHub refuses for its limit logs `github.installation_token_limited` and holds back every mint in that isolate until GitHub's `retry-after` (else a minute), using the last token while it has a minute left.

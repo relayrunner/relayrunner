@@ -13,7 +13,7 @@ import { BILLING_EVENTS } from "@relayrunner/billing/log";
 import { createLogger, type Level } from "@relayrunner/log";
 import type { Env } from "./env.ts";
 
-export { addLogContext, withLogContext } from "@relayrunner/log";
+export { addLogContext, logContext, withLogContext } from "@relayrunner/log";
 
 const API_EVENTS = [
   // Wide events: one per unit of work, with every field a chart groups or filters by.
@@ -207,6 +207,7 @@ const API_EVENTS = [
   "d1_cache.unreadable",
   "report_cache.put_failed",
   "d1.read_retried",
+  "d1.slow_query",
   "object.call_retried",
   "auth.log",
   "flags.evaluation_failed",

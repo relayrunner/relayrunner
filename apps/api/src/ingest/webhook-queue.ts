@@ -215,6 +215,7 @@ function looseBody(msg: Message<WebhookMessage>) {
 function webhookContext(msg: Message<WebhookMessage>) {
   const body = looseBody(msg);
   return {
+    work: `webhook:${body.event}`,
     requestId: body.deliveryId,
     deliveryId: body.deliveryId,
     installationId: body.installationId ?? undefined,
