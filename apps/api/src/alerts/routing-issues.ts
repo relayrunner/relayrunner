@@ -8,17 +8,22 @@
  * A paused GitHub App fails every relay too, but it has its own email
  * (src/operator/integration-issues.ts), so those relays don't count here.
  */
-import { and, eq, gte, inArray } from "drizzle-orm";
+import { and, desc, eq, gt, gte, type SQL } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { HOUR_MS } from "../time.ts";
-import { leadReason } from "../reports/unroutable.ts";
+import { byReason, mainCause } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
-import { type HealthAlert, recordSweep, type WorkspaceAlert } from "../operator/health-issues.ts";
+import {
+  type HealthAlert,
+  recordSweep,
+  unroutableKey,
+  unroutableWorkspace,
+  type WorkspaceAlert,
+} from "../operator/health-issues.ts";
+import { countsAsUnroutable } from "./unroutable-surge.ts";
 
 /** Relays that couldn't route in the last hour before anyone hears. */
 const UNROUTABLE_THRESHOLD = 3;
-
-const PREFIX = "unroutable:";
 
 /** Each workspace's relays that couldn't route since `from`, leaving out a paused App's. */
 async function unroutableCounts(db: Db, from: Date) {
@@ -29,8 +34,7 @@ async function unroutableCounts(db: Db, from: Date) {
     .where(and(eq(event.type, "job.unroutable"), gte(event.occurredAt, from)));
   const counts = new Map<string, number>();
   for (const { workspaceId, data } of rows) {
-    const reason = leadReason(data);
-    if (!reason || reason.reason === "install_suspended") continue;
+    if (!countsAsUnroutable(data)) continue;
     counts.set(workspaceId, (counts.get(workspaceId) ?? 0) + 1);
   }
   return counts;
@@ -42,7 +46,7 @@ export async function sweepUnroutable(db: Db, now = new Date()) {
   const failing = [...counts]
     .filter(([, count]) => count >= UNROUTABLE_THRESHOLD)
     .map(([workspaceId, count]) => ({
-      key: PREFIX + workspaceId,
+      key: unroutableKey(workspaceId),
       kind: "unroutable" as const,
       error: String(count),
     }));
@@ -52,7 +56,7 @@ export async function sweepUnroutable(db: Db, now = new Date()) {
 /**
  * The unroutable-jobs problems due to be told (from sendHealthAlerts), each with the repos most of
  * the last hour's failed relays came from and their most common reason, so the email says where
- * to look.
+ * to look. One sent because jobs piled up covers everything since the last email instead.
  */
 export async function unroutableAlerts(
   db: Db,
@@ -61,44 +65,50 @@ export async function unroutableAlerts(
 ): Promise<WorkspaceAlert[]> {
   const due = alerts.flatMap((alert) =>
     alert.kind === "unroutable" && alert.state === "failing"
-      ? [{ ...alert, workspaceId: alert.key.slice(PREFIX.length) }]
+      ? [{ ...alert, workspaceId: unroutableWorkspace(alert.key) }]
       : [],
   );
   if (!due.length) return [];
+  const hourAgo = new Date(now.getTime() - HOUR_MS);
   const event = schema.activityEvent;
-  const rows = await db
-    .select({ workspaceId: event.workspaceId, data: event.data })
-    .from(event)
-    .where(
-      and(
-        eq(event.type, "job.unroutable"),
-        gte(event.occurredAt, new Date(now.getTime() - HOUR_MS)),
-        inArray(
-          event.workspaceId,
-          due.map((alert) => alert.workspaceId),
-        ),
-      ),
-    );
-  const byWorkspace = Map.groupBy(rows, (row) => row.workspaceId);
-  return due.map(({ workspaceId, reminder, error }) => {
-    const data = (byWorkspace.get(workspaceId) ?? []).map((row) => row.data);
-    const repos = mostCommon(
-      data.flatMap((row) => (typeof row.repository === "string" ? [row.repository] : [])),
-    ).slice(0, 2);
-    const [reason] = mostCommon(
-      data.flatMap((row) => (typeof row.reason === "string" ? [noRunnerLead(row.reason)] : [])),
-    );
-    return {
-      workspaceId,
-      reminder,
-      problem: {
-        kind: "jobs-unroutable" as const,
-        count: Number(error) || 0,
-        repos,
-        ...(reason && { reason }),
-      },
-    };
-  });
+  // One small index range each, so a busy workspace's surge doesn't widen the others' reads.
+  const read = async (workspaceId: string, since: SQL) => {
+    const rows = await db
+      .select({ data: event.data, occurredAt: event.occurredAt })
+      .from(event)
+      .where(and(eq(event.workspaceId, workspaceId), eq(event.type, "job.unroutable"), since))
+      .orderBy(desc(event.occurredAt));
+    return rows.filter((row) => countsAsUnroutable(row.data));
+  };
+  return Promise.all(
+    due.map(async ({ workspaceId, reminder, error, surgeSince }) => {
+      const rows = await read(
+        workspaceId,
+        surgeSince ? gt(event.occurredAt, surgeSince) : gte(event.occurredAt, hourAgo),
+      );
+      const repos = mostCommon(
+        rows.flatMap(({ data }) => (typeof data.repository === "string" ? [data.repository] : [])),
+      ).slice(0, 2);
+      const reasons = byReason(rows);
+      const cause = mainCause(reasons, rows.length);
+      // In the words of its latest job, since each job's has its own numbers.
+      const message = reasons[0]?.jobs[0]?.row.data.reason;
+      return {
+        workspaceId,
+        // News, not a reminder.
+        reminder: reminder && !surgeSince,
+        problem: {
+          kind: "jobs-unroutable" as const,
+          // What the check counted, for jobs too old to read by now.
+          count: rows.length || Number(error) || 0,
+          ...(surgeSince && { more: true }),
+          repos,
+          ...(typeof message === "string" && { reason: noRunnerLead(message) }),
+          ...(cause && { cause }),
+        },
+      };
+    }),
+  );
 }
 
 // The values that appear most, most first.

@@ -53,7 +53,7 @@ import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
 import { sampleJobEstimates } from "./job-estimates";
 import { sampleRouteOutcomes } from "./route-outcomes";
-import { sampleUnroutable } from "./unroutable";
+import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
 import {
@@ -504,7 +504,13 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
   ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
-  [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
+  [
+    /^\/workspaces\/[^/]+\/unroutable$/,
+    (_, q) => {
+      const { from, to } = windowOf(q);
+      return to - from > DAY_MS ? sampleUnroutable() : sampleRecentUnroutable();
+    },
+  ],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
   [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],

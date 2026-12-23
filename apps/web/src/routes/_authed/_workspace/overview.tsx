@@ -4,6 +4,7 @@ import { PageHeader } from "@/components/page-header";
 import { TimeRangePicker } from "@/components/range-picker";
 import { Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
 import { Headlines, Trends } from "@/features/overview/trends";
+import { UnroutableWarning } from "@/features/overview/unroutable-warning";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
 import { requireFlagRoute } from "@/lib/flags";
 import { getOverview } from "@/lib/overview";
@@ -83,6 +84,7 @@ function OverviewPage() {
           This is another workspace's Overview. Links to other pages open your own workspace.
         </p>
       )}
+      {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
       {report.totals.jobs === 0 ? (
         <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
           No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees them
