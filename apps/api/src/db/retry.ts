@@ -8,7 +8,7 @@ const RETRY_DELAYS_MS = [300, 1000, 2000, 4000, 8000];
 const SHORT_RETRIES = 2;
 // GitHub ends a claimed job as failed after 10 minutes without a renewal, which we don't send. This
 // leaves the rest of that time to route a relay's jobs and answer.
-const OUTLAST_MS = 4 * 60_000;
+export const OUTLAST_MS = 4 * 60_000;
 
 const deadline = new AsyncLocalStorage<number>();
 

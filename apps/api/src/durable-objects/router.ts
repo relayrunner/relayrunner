@@ -721,7 +721,7 @@ export class Router extends DurableObject<Env> {
         const now = Date.now();
         try {
           const queued = await this.queuedJobs.get(job.installationId, BACKLOG_TTL_MS, () =>
-            queuedOnProviders(db, job.installationId, now),
+            withoutOutlasting(() => queuedOnProviders(db, job.installationId, now)),
           );
           return backlogOn(queued, key, label, minutes, now);
         } catch (error) {
@@ -918,7 +918,8 @@ export class Router extends DurableObject<Env> {
         stuck.set(wants, none);
         if (pick && "full" in pick) busy.set(wants, pick.machineIds ?? []);
       }
-      if (await this.noMachine(entry, none, now)) continue;
+      // Now, not when the drain began: a D1 overload can hold it up for minutes.
+      if (await this.noMachine(entry, none, Date.now())) continue;
       left++;
       const queued: QueueEntry = {
         repo: entry.job.repo,

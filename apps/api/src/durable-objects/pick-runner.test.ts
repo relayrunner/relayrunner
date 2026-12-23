@@ -200,7 +200,13 @@ describe("a claimed relay while D1 is overloaded", () => {
 
   // The overload starts once the runner has the job.
   async function run(outageMs: number, steps: unknown[] = []) {
+    await start(outageMs, { steps })();
+  }
+
+  // The same, to look at it midway: the runner waits `waitMs` for its job, and the result finishes it.
+  function start(outageMs: number, { steps = [] as unknown[], waitMs = 0 } = {}) {
     runner.claim.mockImplementation(async () => {
+      if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
       endsAt = Date.now() + outageMs;
       return {
         message: {
@@ -213,8 +219,10 @@ describe("a claimed relay while D1 is overloaded", () => {
       };
     });
     const alarm = pick.alarm();
-    await vi.runAllTimersAsync();
-    await alarm;
+    return async () => {
+      await vi.runAllTimersAsync();
+      await alarm;
+    };
   }
 
   test("waits out a short one, and routes the job once", async () => {
@@ -243,6 +251,13 @@ describe("a claimed relay while D1 is overloaded", () => {
     const claimedAt = Date.now();
     await run(60 * 60_000);
     expect(answeredAt - claimedAt).toBeLessThan(5 * 60_000);
+  });
+
+  test("still counts as running while it waits, so the sweep leaves its runner alone", async () => {
+    const finish = start(10 * 60_000, { waitMs: 4 * 60_000 });
+    await vi.advanceTimersByTimeAsync(7 * 60_000);
+    expect(await pick.active()).toBe(true);
+    await finish();
   });
 
   test("ends a check that couldn't run", async () => {

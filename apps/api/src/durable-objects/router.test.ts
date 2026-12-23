@@ -5,6 +5,7 @@ import type { Env } from "../env.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
+import { outlastOverload } from "../db/retry.ts";
 import { overloadedD1 } from "../testing-d1.ts";
 
 // GitHub reads the Router makes itself: tests that need them set the answers.
@@ -304,6 +305,32 @@ describe("Router: jobs wait for a full machine", () => {
     run.mockResolvedValueOnce("offline");
     await router.alarm();
     expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
+  });
+
+  test("a machine is noted as gone when it's seen gone, not when a slow drain began", async () => {
+    const waiting = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(waiting, queued(1, 41));
+    vi.useFakeTimers();
+    try {
+      const endsAt = Date.now() + 3 * 60_000;
+      const slow = new Router(
+        state.ctx as never,
+        {
+          ...env,
+          DB: overloadedD1(env.DB, () => endsAt),
+          MACHINE_LINK: {
+            getByName: () => ({ status: async () => ({ online: false }), setWaiting }),
+          },
+        } as unknown as Env,
+      );
+      const alarm = outlastOverload(() => slow.alarm());
+      await vi.runAllTimersAsync();
+      await alarm;
+      const { noMachineSince } = state.data.get(`wait:${waiting}`) as { noMachineSince: number };
+      expect(noMachineSince).toBeGreaterThanOrEqual(endsAt);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   test("the busy machine hears how many jobs wait for it, and when none do", async () => {

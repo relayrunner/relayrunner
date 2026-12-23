@@ -492,7 +492,8 @@ export async function evaluationRunner(
   context: Pick<JobContext, "runId" | "runAttempt" | "workflowPath" | "startedBy" | "sha">,
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
-  const deadline = Date.now() + waitMs;
+  // Set after the first look, which can take minutes while D1 is overloaded.
+  let deadline: number | undefined;
   // The evaluation that has this run, or undefined when none has it yet.
   const byRun = async () => {
     const row = await db
@@ -525,6 +526,7 @@ export async function evaluationRunner(
       const now = await byRun();
       if (now !== undefined) return now;
     }
+    deadline ??= Date.now() + waitMs;
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db
       .select({ id: table.id })
