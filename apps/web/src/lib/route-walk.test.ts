@@ -55,6 +55,22 @@ describe("walkSummary", () => {
     );
   });
 
+  test("says how many jobs were waiting when a step passed one on", () => {
+    const backlog = { jobs: 12, minutes: 10 };
+    const moved = walk({
+      step: "depot",
+      skipped: [{ key: "github", reason: "backed_up", backlog }],
+      depot: ["depot-ubuntu-24.04"],
+    });
+    expect(walkSummary(moved)).toEqual({
+      text: "12 jobs waiting over 10 min on GitHub-hosted",
+      tone: "fallback",
+    });
+    expect(walkLines(moved, "depot-ubuntu-24.04")[0]?.text).toBe(
+      "12 jobs on GitHub-hosted had waited over 10 minutes for a runner, so the job went to the next runner",
+    );
+  });
+
   test("names the paused machines", () => {
     const paused = (names: string[]) =>
       walk({

@@ -55,6 +55,7 @@ import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
 import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
+import { exact } from "@/lib/utils";
 import { plural } from "@/lib/job-times";
 import { ordersText } from "@/features/provider/disconnect";
 
@@ -188,6 +189,10 @@ function settingsSentence(item: ActivityItem) {
       return item.data.enabled
         ? "said the GitHub enterprise is on a trial"
         : "said the GitHub enterprise is no longer on a trial";
+    case "settings.included_minutes":
+      return item.data.minutes === null
+        ? "went back to the plan's usual included GitHub minutes"
+        : `set the included GitHub minutes to ${exact(item.data.minutes)} a month`;
     case "settings.agent_writes":
       return item.data.enabled
         ? `let ${item.data.client} change settings`
@@ -280,6 +285,7 @@ const EVENT_ICONS = {
   "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
   "settings.enterprise_trial": Hourglass,
+  "settings.included_minutes": Hourglass,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,
   "settings.job_logs": ScrollText,

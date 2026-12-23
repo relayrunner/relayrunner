@@ -23,6 +23,11 @@ import {
   LINUX_MINUTE_USD,
   PLAN_QUOTA_MINUTES,
 } from "../providers/minutes/actions-billing.ts";
+import {
+  accountQuotaPlan,
+  includedMinutesRow,
+  ownMinutes,
+} from "../providers/minutes/included-minutes-setting.ts";
 import type { JobOs } from "./runner-rates.ts";
 
 /** One allowance a provider gives each month. */
@@ -75,20 +80,26 @@ const poolOf = (provider: string, allowance: Allowance): Pool => ({
 });
 
 /**
- * The installation's allowances: GitHub's by the plan its billing read last found (none for an
- * enterprise's or an unknown plan), and each runner cloud's, with `plans` naming the plan a
- * provider says the workspace is on.
+ * The installation's allowances: GitHub's by the plan its billing read last found, or the number the
+ * workspace set for it (none for an enterprise's, or an unknown plan with no number set), and each
+ * runner cloud's, with `plans` naming the plan a provider says the workspace is on.
  */
 export async function loadPools(
   db: Db,
   installationId: number,
   plans: Partial<Record<string, string | null>> = {},
 ): Promise<Pool[]> {
-  const [billing] = await db
-    .select({ plan: schema.actionsBilling.plan })
-    .from(schema.actionsBilling)
-    .where(eq(schema.actionsBilling.installationId, installationId));
-  const github = billing?.plan ? PLAN_QUOTA_MINUTES[billing.plan] : undefined;
+  const [[billing], ownRow] = await Promise.all([
+    db
+      .select({ plan: schema.actionsBilling.plan })
+      .from(schema.actionsBilling)
+      .where(eq(schema.actionsBilling.installationId, installationId)),
+    includedMinutesRow(db, installationId),
+  ]);
+  const plan = billing?.plan;
+  const github =
+    ownMinutes(ownRow, accountQuotaPlan(plan, ownRow)) ??
+    (plan ? PLAN_QUOTA_MINUTES[plan] : undefined);
   const clouds = Object.keys(PLANS).flatMap((provider) =>
     includedAllowances(provider, plans[provider]).map((a) => poolOf(provider, a)),
   );

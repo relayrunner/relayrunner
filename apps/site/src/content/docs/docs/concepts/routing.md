@@ -76,6 +76,10 @@ The Router page shows each runner type it's skipping, with a **Try again now** b
 
 **Re-run failed jobs** on GitHub sends a job straight back to the provider it had. If that provider fails it in setup again while the Router skips it, the relay runs again once the run finishes, so the job goes to the next step. This happens whether or not automatic retries are on.
 
+### When a provider starts jobs slowly
+
+A provider at its limit still starts jobs, only later, so the Router doesn't count it as stopped. To send new jobs to the next step while others wait there, set how long they may wait on that step. See [Skip a step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
+
 ### When a machine keeps failing jobs in setup
 
 A self-hosted machine can stay online and idle while every job it takes fails in GitHub's **Set up job** step, for example when its disk is full. The Router watches for that on your connected machines and on runners you added from GitHub.

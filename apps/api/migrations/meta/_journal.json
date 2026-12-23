@@ -1125,8 +1125,15 @@
     {
       "idx": 160,
       "version": "6",
-      "when": 1798934400001,
-      "tag": "20270103010000_rollup_usage_sent",
+      "when": 1799020800000,
+      "tag": "20270104000000_included_minutes",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1799020800001,
+      "tag": "20270104010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

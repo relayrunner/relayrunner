@@ -288,6 +288,20 @@ export const enterpriseTrial = sqliteTable("enterprise_trial", {
   ...timestamps,
 });
 
+// The included Actions minutes a workspace says its GitHub account has, when they aren't the plan's
+// usual number: a custom deal, or GitHub changing its amounts. An owner or admin sets it in
+// Settings › GitHub (src/providers/minutes/included-minutes-setting.ts).
+export const includedMinutes = sqliteTable("included_minutes", {
+  // The org's own installation, not its enterprise's, as in enterprise_trial.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  minutes: integer("minutes").notNull(),
+  // The plan it was set for (IncludedMinutesSetting.plan). It stops counting on another plan.
+  plan: text("plan").notNull(),
+  ...timestamps,
+});
+
 // A repository an installation can see, mirrored from GitHub so activity can name its repo and
 // tell public from private. RelayRunner doesn't manage repos and there is no opt-in: a job that
 // asks for `runs-on: relayrunner` from a connected installation is the opt-in. Rows are written by

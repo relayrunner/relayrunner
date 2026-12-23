@@ -44,6 +44,7 @@ export function sampleRouterAccounts(
         quotaMinutes: kind === "enterprise-trial" ? 3000 : 50_000,
         usedMinutes: 2180,
         enterprise: "acme-ent",
+        includedMinutes: { plan: "enterprise:9", default: 50_000, own: null },
         enterpriseTrialEndsAt:
           kind === "enterprise-trial" ? new Date(Date.now() + 22 * 86_400_000).toISOString() : null,
         orgUsedMinutes: 1640,

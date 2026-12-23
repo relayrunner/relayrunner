@@ -49,6 +49,7 @@ import {
   type RunnerOrder,
   type FreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
+  maxWaitOf,
   type MachineRunners,
 } from "@relayrunner/runner-order";
 import type {
@@ -728,6 +729,8 @@ export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLower
 export type { SkipReason } from "@relayrunner/activity";
 import {
   accessText,
+  backedUpText,
+  type Backlog,
   fullText,
   heldText,
   minutesText,
@@ -790,6 +793,8 @@ export interface SkippedStep {
   unhealthy?: Unhealthy;
   // machine_unhealthy: the machines that fit but keep failing jobs in setup.
   unhealthyMachines?: MachineUnhealthy[];
+  // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
+  backlog?: Backlog;
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
   // usage_limit: the workspace's relay limit it passed.
@@ -855,7 +860,8 @@ export type SandboxPick = (
   | null
 >;
 export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
-export type AccessCheck = (key: HostedProviderId) => Promise<ProviderAccess | null>;
+// With `peek`, it never does: a provider whose trial is due still says why it's skipped.
+export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<ProviderAccess | null>;
 
 // Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
 // public repo's job, by its account's setting (src/providers/connections/boat-public-repos.ts).
@@ -868,8 +874,21 @@ export type FreeMinutesCheck = (key: FreeMinutesProvider) => Promise<MinutesUsag
 export type Unhealthy = NonNullable<RouteWalk["skipped"][number]["unhealthy"]>;
 
 // Whether a hosted provider's runner type may take the job (src/routing/provider-health.ts): null, or
-// why it's skipped. Asking may let the job through as the runner type's trial.
-export type HealthCheck = (key: HostedProviderId, label: string) => Promise<Unhealthy | null>;
+// why it's skipped. Asking may let the job through as the runner type's trial, unless it's a `peek`.
+export type HealthCheck = (
+  key: HostedProviderId,
+  label: string,
+  peek: boolean,
+) => Promise<Unhealthy | null>;
+
+// Whether the account's jobs on a provider are waiting past a step's `maxWait`
+// (src/routing/provider-backlog.ts): null when they aren't or that can't be read. `label` is the
+// job's own label there.
+export type BacklogCheck = (
+  key: HostedProviderId | "github",
+  label: string,
+  minutes: number,
+) => Promise<Backlog | null>;
 
 // What the machine step's pick found: a route label, every matching machine paused, no matching
 // machine taking this job's starter, every online one that fits full, GitHub's API limit keeping
@@ -1008,7 +1027,9 @@ export function retryOrder(
  * step with a minutes limit is reached. `starts` asks whether a hosted provider's plan has job
  * starts left (Boat's do), and `held` whether it would hold the job (Groundbox's connection says),
  * once its step is about to take the job. `publicRepos` says whether a provider that refuses public
- * repos by default allows this one's job (Boat's account setting does).
+ * repos by default allows this one's job (Boat's account setting does). `backlog` reads how many of
+ * the account's jobs have waited past a step's `maxWait`, and is only called when a step with one is
+ * about to take the job. A backed-up step still takes the job when no other step can.
  */
 export async function decideRoute(
   order: WalkOrder,
@@ -1026,6 +1047,7 @@ export async function decideRoute(
   access: AccessCheck = async () => null,
   sandbox: SandboxPick = async () => null,
   publicRepos: PublicRepoCheck = async () => false,
+  backlog: BacklogCheck = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -1034,6 +1056,13 @@ export async function decideRoute(
   const minutesOf = (key: FreeMinutesProvider) => {
     if (!freeMinutes.has(key)) freeMinutes.set(key, providerMinutes(key));
     return freeMinutes.get(key)!;
+  };
+  // The jobs waiting past a step's `maxWait`, or null when there are few or it has none.
+  const backlogAt = async (step: WalkOrder["steps"][number], label: string) => {
+    const minutes = maxWaitOf(step);
+    return minutes === undefined
+      ? null
+      : backlog(step.key as HostedProviderId | "github", label, minutes);
   };
   // The first sandbox step that was full, to wait on when no later step takes the job.
   let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
@@ -1090,6 +1119,11 @@ export async function decideRoute(
             skipped.push({ key, reason: "spend_limit", spend });
             continue;
           }
+        }
+        const waiting = await backlogAt(step, job.github[0]);
+        if (waiting) {
+          skipped.push({ key, reason: "backed_up", backlog: waiting });
+          continue;
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
@@ -1156,7 +1190,9 @@ export async function decideRoute(
         // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
         // A provider that only missed the repo lately (or was slow to start its job) is checked
         // against its limits too, so it can still take the job when nothing else can (below).
-        const cannot = await access(key);
+        // Read first: a job the backlog passes on mustn't use up the provider's trial.
+        const waiting = await backlogAt(step, labels[0]);
+        const cannot = await access(key, waiting !== null);
         if (cannot && cannot.cause === "not_installed") {
           // Without its GitHub App, the workspace can still use the provider through the balance.
           if (step.balance) {
@@ -1201,11 +1237,19 @@ export async function decideRoute(
           skipped.push({ key, reason: "provider_no_access", access: cannot });
           continue;
         }
-        const unhealthy = await health(key, labels[0]);
-        if (!unhealthy) return { runner: labels[0], step: key, skipped, notInOrder };
-        skipped.push({ key, reason: "provider_unhealthy", unhealthy });
+        const unhealthy = await health(key, labels[0], waiting !== null);
+        if (unhealthy) skipped.push({ key, reason: "provider_unhealthy", unhealthy });
+        else if (waiting) skipped.push({ key, reason: "backed_up", backlog: waiting });
+        else return { runner: labels[0], step: key, skipped, notInOrder };
       }
     }
+  }
+  // Nothing else took a job a backed-up step passed on: it waits in that queue, as it would without
+  // the step's `maxWait`.
+  const queued = skipped.findIndex((step) => step.reason === "backed_up");
+  if (queued >= 0) {
+    const { key } = skipped[queued];
+    return { runner: job[key][0], step: key, skipped: skipped.slice(0, queued), notInOrder };
   }
   // Nothing later took a job a full sandbox pool passed on: it waits for a free sandbox there, as
   // the provider's runner retries the start until one frees up (src/durable-objects/sandbox-runner.ts).
@@ -1283,6 +1327,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       platform,
       usage,
       refused,
+      backlog,
     }) => {
       switch (reason) {
         case "not_configured":
@@ -1348,6 +1393,9 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return providerSpendLimitText(RUNNER_LABELS[key]);
         case "method_disabled":
           return methodDisabledText(RUNNER_LABELS[key]);
+        // Never the reason nothing fit: a backed-up step takes the job when no other step can.
+        case "backed_up":
+          return backedUpText(RUNNER_LABELS[key], backlog);
       }
     },
   );
@@ -1362,6 +1410,7 @@ const RANK: Record<MoveReason | "setup", number> = {
   limit: 0,
   machines: 1,
   unhealthy: 1,
+  backlog: 1,
   setup: 2,
 };
 // A step the relay doesn't set explains the least: it's only the reason when nothing else is.

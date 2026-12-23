@@ -45,7 +45,7 @@ export function unavailableText(account: AccountUsage): string | null {
     case "sign_in_needed":
       return `GitHub only shows a personal account's minutes to its owner. ${account.accountLogin} needs to be a member of this workspace and sign in to RelayRunner again.`;
     case "unknown_plan":
-      return `RelayRunner doesn't know the included minutes for the ${account.plan ?? "account's"} plan, so a minutes limit can't judge it.`;
+      return `GitHub doesn't say how many minutes ${account.plan ? `the ${account.plan}` : "this account's"} plan includes. An owner or admin can set the number in Settings > GitHub, so a minutes limit can use it.`;
     case "not_read_yet":
       return "Not read yet. RelayRunner reads billing every 15 minutes.";
     case "error":

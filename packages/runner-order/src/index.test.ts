@@ -12,6 +12,7 @@ import {
   resolveAutoInputs,
   type RunnerOrder,
   runnerOrderSchema,
+  stepText,
 } from "./index.ts";
 
 describe("runnerOrderSchema", () => {
@@ -131,6 +132,9 @@ describe("runnerOrderSchema", () => {
     expect(issues([{ key: "github" }, { key: "machine", spendLimit: { usd: 5 } }])).toEqual([
       { path: ["steps", 1, "spendLimit"], message: "Self-hosted doesn't take a spend limit." },
     ]);
+    expect(issues([{ key: "machine", maxWait: { minutes: 10 } }])).toEqual([
+      { path: ["steps", 0, "maxWait"], message: "Self-hosted doesn't take a longest wait." },
+    ]);
     expect(issues([{ key: "github", runners: "personal" }])).toEqual([
       { path: ["steps", 0, "runners"], message: "Only Self-hosted steps take runners." },
     ]);
@@ -141,6 +145,18 @@ describe("runnerOrderSchema", () => {
         { key: "depot", spendLimit: { usd: 5 } },
       ]),
     ).toBeUndefined();
+  });
+
+  test("GitHub-hosted and hosted providers take a longest wait of 1 to 60 minutes", () => {
+    const valid = (step: object) =>
+      runnerOrderSchema.safeParse({ steps: [step, { key: "machine" }] }).success;
+    for (const key of ["github", "blacksmith", "depot"])
+      expect(valid({ key, maxWait: { minutes: 10 } })).toBe(true);
+    for (const minutes of [0, 61, 2.5])
+      expect(valid({ key: "github", maxWait: { minutes } })).toBe(false);
+    expect(stepText({ key: "github", limit: { percent: 80 }, maxWait: { minutes: 10 } })).toBe(
+      "GitHub-hosted (while under 80%, skipped when jobs wait over 10 min)",
+    );
   });
 
   test("a limit is a whole percent from 1 to 100", () => {
