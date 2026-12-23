@@ -26,8 +26,7 @@ export default defineConfig(({ mode, command }) => {
   return {
     ...(demo && {
       base: "/demo/",
-      // Served from the folder above, so the files' paths match their addresses.
-      build: { outDir: "dist-demo/demo", emptyOutDir: true },
+      build: { outDir: "dist-demo" },
     }),
     define: { "import.meta.env.DEMO": demo, "import.meta.env.SAMPLE_DATA": sampleData },
     plugins: [
