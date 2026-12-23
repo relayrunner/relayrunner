@@ -1,5 +1,5 @@
 // Connected machines for the dev preview (lib/sample/answers.ts), like GET /api/machines.
-import type { Machine } from "../machines.ts";
+import type { GitHubRunner, GitHubRunners, Machine } from "../machines.ts";
 import { sampleMachineJob } from "./live-jobs.ts";
 
 // The dev preview's machines, matching the sample reports' `machine:` keys.
@@ -169,3 +169,61 @@ export const SAMPLE_MACHINES: Machine[] = [
     status: { online: true, state: "idle", connectedAt: null },
   },
 ];
+
+// The machines as this page load has left them: removing one or adding a runner lasts until a reload.
+let machines = SAMPLE_MACHINES;
+export const sampleMachines = () => machines;
+
+/** Revoking a machine, or taking it out of the workspace. */
+export function removeSampleMachine(id: string) {
+  machines = machines.filter((machine) => machine.id !== id);
+  return { removed: id };
+}
+
+/** Adds runners from sampleGithubRunners, each like build-01. */
+export function addSampleRunners(ids: number[]) {
+  const like = SAMPLE_MACHINES.find((machine) => machine.id === "sample-github")!;
+  const added = sampleGithubRunners()
+    .runners.filter((runner) => ids.includes(runner.id) && !runner.machineId)
+    .map((runner): Machine => ({
+      ...like,
+      id: `sample-github-${runner.id}`,
+      name: runner.name,
+      labels: runner.labels,
+      github: { ...like.github!, repo: null, runnerId: runner.id },
+      status: { online: runner.status === "online", state: "idle", connectedAt: null },
+    }));
+  machines = [...machines, ...added];
+  return { added, skipped: [] };
+}
+
+/** The org's self-hosted runners on GitHub: build-01, added already, and two that could be. */
+export function sampleGithubRunners() {
+  const runner = (id: number, name: string, rest: Partial<GitHubRunner> = {}): GitHubRunner => ({
+    id,
+    name,
+    os: "linux",
+    arch: "x64",
+    status: "online",
+    busy: false,
+    labels: ["self-hosted", "Linux", "X64"],
+    access: "Default group · all private repos",
+    repo: null,
+    blocked: null,
+    machineId: machines.find((machine) => machine.github?.runnerId === id)?.id ?? null,
+    lastJobAt: new Date(Date.now() - id * 3_600_000).toISOString(),
+    ...rest,
+  });
+  return {
+    installationId: 1,
+    org: "acme",
+    personal: false,
+    runners: [
+      runner(7, "build-01"),
+      runner(8, "build-02", { busy: true }),
+      runner(9, "build-03", { status: "offline" }),
+    ],
+    moreRepos: false,
+    repoNotFound: false,
+  } satisfies GitHubRunners;
+}

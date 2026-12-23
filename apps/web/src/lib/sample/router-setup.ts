@@ -1,6 +1,7 @@
 import type { AccountUsage } from "../actions-usage.ts";
 import type { AutoJob, AutoJobs } from "../auto-jobs.ts";
 import type { RouterSetup, RunnerGroupCheck } from "../router-setup.ts";
+import { ADA } from "./people.ts";
 
 /** Example GitHub accounts for the Router page's `VITE_AUTH_DISABLED=true` dev preview and tests. */
 export function sampleRouterAccounts(
@@ -44,6 +45,7 @@ export function sampleRouterAccounts(
         quotaMinutes: kind === "enterprise-trial" ? 3000 : 50_000,
         usedMinutes: 2180,
         enterprise: "acme-ent",
+        includedMinutes: { plan: "enterprise:9", default: 50_000, own: null },
         enterpriseTrialEndsAt:
           kind === "enterprise-trial" ? new Date(Date.now() + 22 * 86_400_000).toISOString() : null,
         orgUsedMinutes: 1640,
@@ -53,7 +55,7 @@ export function sampleRouterAccounts(
     return [
       {
         ...base,
-        accountLogin: "octocat",
+        accountLogin: ADA.login,
         accountType: "User",
         spendApp: null,
         status: "not_available",

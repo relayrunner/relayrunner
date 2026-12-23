@@ -75,6 +75,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   github_installation: "own",
   github_enterprise_organization: "own",
   enterprise_trial: "own",
+  included_minutes: "own",
   github_repository: "own",
   run_history_import: "own",
   spend_installation: "own",

@@ -11,6 +11,8 @@ import { routeTree } from "./routeTree.gen";
 export function getRouter() {
   const router = createRouter({
     routeTree,
+    // "/", or "/demo/" in the public demo (vite.config.ts).
+    basepath: import.meta.env.BASE_URL,
     defaultPreload: "intent",
     scrollRestoration: true,
     // Every route gets its own error boundary, so one page failing leaves the rest of the app up.

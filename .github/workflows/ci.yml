@@ -18,8 +18,9 @@ permissions:
   contents: read
 
 jobs:
-  # Asks RelayRunner where to run `check` and `cli`: any provider in the workspace's Router with a
-  # Linux runner, at the job's size from the Router page. The repo is public, so it never gets a machine.
+  # Asks RelayRunner where to run `check`, `demo` and `cli`: any provider in the workspace's Router
+  # with a Linux runner, at the job's size from the Router page. The repo is public, so it never gets
+  # a machine.
   relay:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
@@ -67,6 +68,50 @@ jobs:
       # A changeset naming anything but the CLI or the Mac app would stop the
       # Release workflow after merge, so catch it here.
       - run: pnpm changeset:lint
+
+  # The public demo (docs/demo.md): builds the dashboard on sample data and opens every page in a
+  # browser. Its own job, so the browser's install doesn't hold up `check`.
+  demo:
+    name: Check the public demo
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    env:
+      HUSKY: "0"
+    steps:
+      - uses: useblacksmith/checkout@v1
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit; HEAD^1 is the base, for the check below.
+          fetch-depth: 2
+      # Pull requests that leave the dashboard alone skip its steps. Main always runs them.
+      - name: Check for dashboard changes
+        id: web
+        if: github.event_name == 'pull_request'
+        run: |
+          if git diff --quiet HEAD^1 HEAD -- apps/web packages providers pnpm-lock.yaml \
+            scripts/demo-check.mjs .github/workflows/ci.yml; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: pnpm/action-setup@v6
+        if: steps.web.outputs.changed != 'false'
+      - uses: actions/setup-node@v6
+        if: steps.web.outputs.changed != 'false'
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+        if: steps.web.outputs.changed != 'false'
+      - name: Build the demo and install a browser
+        if: steps.web.outputs.changed != 'false'
+        run: |
+          pnpm exec playwright install --with-deps --only-shell chromium &
+          browser=$!
+          pnpm --filter @relayrunner/web build:demo
+          wait "$browser"
+      - run: node scripts/demo-check.mjs
+        if: steps.web.outputs.changed != 'false'
 
   # The CLI, which npm ships and the Mac menu bar app bundles. Its own job, beside `check`, so
   # its Rust build doesn't wait behind the TypeScript checks. It needs Node but not pnpm.

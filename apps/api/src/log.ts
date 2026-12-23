@@ -134,6 +134,7 @@ const API_EVENTS = [
   "pick.not_recorded",
   "pick.pinned_job",
   "provider.actions_usage_failed",
+  "provider.avrea_unreadable",
   "provider.boat_connect_failed",
   "provider.boat_ci_unreadable",
   "provider.boat_limits_unreadable",

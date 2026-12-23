@@ -1,7 +1,10 @@
 // GET /api/usage/breakdown in the dev preview: a month of CI with a weekday rhythm, split by
 // operating system, provider, job type or repo, enough for the share cards.
 import { DAY_MS } from "@/lib/job-times";
-import { seededRandom } from "./shared";
+import { linuxPrice, seededRandom } from "./shared";
+
+// The list price of a provider's 2 vCPU Linux runner.
+const price = (provider: string) => linuxPrice(provider, 2) ?? 0;
 
 // Each cut's rows as shares of the minutes, with the USD a minute costs on each.
 const CUTS: Record<string, { key: string; share: number; perMinute: number }[]> = {
@@ -12,10 +15,10 @@ const CUTS: Record<string, { key: string; share: number; perMinute: number }[]> 
   ],
   provider: [
     { key: "github", share: 0.38, perMinute: 0.016 },
-    { key: "blacksmith", share: 0.28, perMinute: 0.004 },
+    { key: "blacksmith", share: 0.28, perMinute: price("blacksmith") },
     { key: "machine", share: 0.18, perMinute: 0 },
-    { key: "depot", share: 0.12, perMinute: 0.004 },
-    { key: "namespace", share: 0.04, perMinute: 0.004 },
+    { key: "depot", share: 0.12, perMinute: price("depot") },
+    { key: "namespace", share: 0.04, perMinute: price("namespace") },
   ],
   job_type: [
     { key: "test", share: 0.38, perMinute: 0.01 },

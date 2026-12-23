@@ -66,7 +66,8 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider_/e
 ```
 
 Hiding UI isn't protection on its own, so guard the feature's API routes too. In the dev preview
-without sign-in (`VITE_AUTH_DISABLED=true`), every flag is on.
+without sign-in (`VITE_AUTH_DISABLED=true`), every flag is on. In the [public demo](demo.md), only the
+flags in `DEMO_FLAGS` (`apps/web/src/lib/demo.ts`) are.
 
 ## Targeting
 
@@ -129,3 +130,7 @@ Once a feature is on for everyone and working:
 1. Remove the key from `FLAG_KEYS`. TypeScript then points at every remaining check.
 2. Delete the checks, keeping the code path for "on", and deploy.
 3. Delete the flag in Flagship.
+
+The [public demo](demo.md) keeps its own list of released flags, `DEMO_FLAGS` in
+`apps/web/src/lib/demo.ts`. Add a flag there when it goes on for everyone, and take it out when you
+retire it.

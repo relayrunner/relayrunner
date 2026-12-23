@@ -1,5 +1,15 @@
 # relayrunner
 
+## 0.40.0
+
+### Minor Changes
+
+- ca062bc: `relayrunner order set` takes `:wait=Nm` on a hosted step, such as `github:wait=10m`: new jobs go to the next step while 3 or more have waited longer than that on the provider. `order` shows each step's wait.
+
+### Patch Changes
+
+- ce642d0: Stop a runner that's still running a minute after GitHub says its job ended, so it no longer keeps a job slot busy for hours.
+
 ## 0.39.0
 
 ### Minor Changes

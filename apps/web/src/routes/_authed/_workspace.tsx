@@ -56,6 +56,7 @@ import {
   type Tab,
   USAGE_TABS,
 } from "@/components/page-tabs";
+import { DemoNotice } from "@/components/demo-notice";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
@@ -103,12 +104,13 @@ const WorkflowSheet = lazy(() =>
   import("@/components/workflow-sheet").then((m) => ({ default: m.WorkflowSheet })),
 );
 
-const devWorkspace: CurrentWorkspace = {
+/** The workspace while sample data answers: the dev preview and the public demo. */
+const sampleWorkspace: CurrentWorkspace = {
   workspace: {
     id: "dev",
-    name: "Dev workspace",
-    slug: "dev",
-    logo: "https://github.com/relayrunner.png?size=96",
+    name: "Acme",
+    slug: "acme",
+    logo: null,
     createdAt: new Date(0).toISOString(),
   },
   role: "owner",
@@ -154,15 +156,14 @@ export const Route = createFileRoute("/_authed/_workspace")({
   },
   beforeLoad: async ({ context, location }) => {
     if (authDisabled || !context.session) {
-      // The dev preview's sample catalog labels some providers Verified or Community.
       const [flags] = await Promise.all([
-        loadFlags(devWorkspace.workspace.id),
+        loadFlags(sampleWorkspace.workspace.id),
         loadProviderCatalog(),
       ]);
       // `?sample=paid-trial` is on a trial, as its Plan page says (lib/sample/usage.ts).
       const usage = authDisabled ? await api<PlanUsage>("/usage/plan") : null;
       const trial = usage?.trial ? { plan: usage.name, endsAt: usage.endsAt! } : null;
-      const current = { ...devWorkspace, trial };
+      const current = { ...sampleWorkspace, trial };
       return { current, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
@@ -307,7 +308,7 @@ function WorkspaceLayout() {
   const { user, current } = Route.useRouteContext();
   const { runner, runnerRange, wf, wfRange } = Route.useSearch();
   const workflow = useMemo(() => parseWorkflowParam(wf), [wf]);
-  const showAdmin = authDisabled || isOperator(user);
+  const showAdmin = isOperator(user);
   const matchRoute = useMatchRoute();
   const inSettings = matchRoute({ to: "/settings", fuzzy: true });
   // The console's provider: the workspace's own, or the one an operator opened.
@@ -383,6 +384,7 @@ function WorkspaceLayout() {
           on long ones. */}
       <main className="flex min-w-0 flex-col">
         <StatusBanner />
+        {import.meta.env.DEMO && <DemoNotice />}
         {current.trial && <TrialBanner trial={current.trial} />}
         <div className="flex-1 p-4 sm:p-8">
           <OwnerPending current={current} />
@@ -901,14 +903,17 @@ function SidebarFoot({
         item={{ to: "/settings", label: "Settings", icon: SettingsIcon }}
         collapsed={collapsed}
       />
-      <CollapsedTooltip label="Feedback" collapsed={collapsed}>
-        <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
-          <button type="button" className={cn(navLink, navItem, "w-full")}>
-            <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
-            <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
-          </button>
-        </FeedbackPopover>
-      </CollapsedTooltip>
+      {/* Nothing would receive it in the demo. */}
+      {!import.meta.env.DEMO && (
+        <CollapsedTooltip label="Feedback" collapsed={collapsed}>
+          <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
+            <button type="button" className={cn(navLink, navItem, "w-full")}>
+              <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+              <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
+            </button>
+          </FeedbackPopover>
+        </CollapsedTooltip>
+      )}
       <CollapsedTooltip label="Docs" collapsed={collapsed}>
         <a href={DOCS_URL} className={cn(navLink, navItem)}>
           <BookOpenIcon aria-hidden className="size-4 shrink-0" />

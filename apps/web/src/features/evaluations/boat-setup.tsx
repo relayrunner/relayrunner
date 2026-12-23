@@ -12,9 +12,9 @@ import {
   BOAT_BILLING_URL,
   BOAT_CI_URL,
   type BoatReadiness,
-  boatConnectUrl,
   getBoatReadiness,
 } from "@/lib/boat-readiness";
+import { signInConnectUrl } from "@/lib/provider-connections";
 import { cn } from "@/lib/utils";
 
 // Quicker than the other setup checks: the person is usually waiting on this one, and each read is
@@ -122,7 +122,7 @@ function BoatChecklist({ readiness, editable }: { readiness: BoatReadiness; edit
   const connectButton = (label: string) =>
     editable ? (
       <Button size="sm" asChild>
-        <a href={boatConnectUrl(next)}>
+        <a href={signInConnectUrl("boat", next)}>
           {label}
           <ArrowUpRightIcon className="size-3.5" />
         </a>

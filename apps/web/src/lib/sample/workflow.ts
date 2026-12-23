@@ -1,24 +1,28 @@
 // Made-up workflow reports for the dev preview (lib/sample/answers.ts): CI in acme/app on GitHub,
 // a laptop, Blacksmith (from an evaluation and routed runs) and a container.
 import type { WorkflowReport, WorkflowRunner, WorkflowRunPoint } from "@relayrunner/api-types";
+import { BASE_BOOK, listRate } from "@relayrunner/providers";
 import { DAY_MS } from "@/lib/job-times";
 import { seededRandom } from "./shared.ts";
 
 const LINUX = "github:linux-2-core";
 const MAC = "machine:sample";
-const BLACKSMITH = "blacksmith:blacksmith-4vcpu-ubuntu-2404";
+const BLACKSMITH_LABEL = "blacksmith-2vcpu-ubuntu-2404";
+const BLACKSMITH = `blacksmith:${BLACKSMITH_LABEL}`;
 const CONTAINER = "container";
 
 // Each runner's usual seconds per job, its price per minute and its usual seconds
 // waiting for a runner.
 const JOBS = ["test", "typecheck", "lint", "build"] as const;
+const HOSTED = { seconds: [190, 92, 41, 125], wait: 9 };
 const PLAN: Record<
   string,
   { seconds: number[]; rate: number; wait: number; skip?: (typeof JOBS)[number] }
 > = {
-  [LINUX]: { seconds: [190, 92, 41, 125], rate: 0.006, wait: 9 },
+  [LINUX]: { ...HOSTED, rate: 0.006 },
   [MAC]: { seconds: [81, 38, 12, 52], rate: 0, wait: 2 },
-  [BLACKSMITH]: { seconds: [104, 55, 22, 70], rate: 0.008, wait: 4 },
+  // As fast as GitHub's runner of the same size (docs/demo.md), at its own list price.
+  [BLACKSMITH]: { ...HOSTED, rate: listRate(BASE_BOOK, "blacksmith", BLACKSMITH_LABEL) ?? 0 },
   // Containers aren't sent the build.
   [CONTAINER]: { seconds: [168, 84, 24, 0], rate: 0.0028, wait: 14, skip: "build" },
 };
@@ -41,9 +45,9 @@ const ENVIRONMENTS: Record<
   },
   [BLACKSMITH]: {
     key: BLACKSMITH,
-    label: "blacksmith-4vcpu-ubuntu-2404",
+    label: BLACKSMITH_LABEL,
     detail: "Blacksmith",
-    size: { vcpus: 4, memoryGb: 16 },
+    size: { vcpus: 2, memoryGb: 8 },
   },
   [CONTAINER]: {
     key: CONTAINER,

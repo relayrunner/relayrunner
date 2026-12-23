@@ -230,9 +230,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           </SectionBoundary>
         )}
 
-        {view === "connection" && search.for && user && search.for !== user.id && (
-          <OtherAccountNotice />
-        )}
+        {view === "connection" && search.for && search.for !== user.id && <OtherAccountNotice />}
         {view === "connection" && (
           <ConnectionTab
             workspaceId={current.workspace.id}

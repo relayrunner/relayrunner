@@ -22,6 +22,10 @@ export function sampleStat(
   };
 }
 
+// GitHub's 2 vCPU runner and Blacksmith's take as long as each other here, so the public demo claims
+// no speed for a real provider (docs/demo.md).
+const HOSTED_2VCPU_S = 108;
+
 /** Example report for `VITE_AUTH_DISABLED=true` dev builds, which have no API. */
 export function sampleJobTimes(days: number): JobTimesReport {
   const stat = sampleStat;
@@ -29,7 +33,7 @@ export function sampleJobTimes(days: number): JobTimesReport {
   const mac = "machine:sample";
   const container = "container";
   const macos = "github:macos";
-  const blacksmith = "blacksmith:blacksmith-4vcpu-ubuntu-2404";
+  const blacksmith = "blacksmith:blacksmith-2vcpu-ubuntu-2404";
   return {
     days,
     trend: hasTrend(days),
@@ -43,7 +47,7 @@ export function sampleJobTimes(days: number): JobTimesReport {
         label: "ubuntu-latest",
         detail: "GitHub-hosted",
         size: { vcpus: 2, memoryGb: 8 },
-        stat: stat(108, 50, 412),
+        stat: stat(HOSTED_2VCPU_S, 50, 412),
         missed: 0,
         versus: null,
       },
@@ -93,12 +97,12 @@ export function sampleJobTimes(days: number): JobTimesReport {
       },
       {
         key: blacksmith,
-        label: "blacksmith-4vcpu-ubuntu-2404",
+        label: "blacksmith-2vcpu-ubuntu-2404",
         detail: "Blacksmith",
-        size: { vcpus: 4, memoryGb: 16 },
-        stat: stat(56, 31, 33),
+        size: { vcpus: 2, memoryGb: 8 },
+        stat: stat(HOSTED_2VCPU_S, 31, 33),
         missed: 0,
-        versus: { ratio: 0.55, sharedJobs: 4 },
+        versus: { ratio: 1, sharedJobs: 4 },
       },
       {
         key: macos,

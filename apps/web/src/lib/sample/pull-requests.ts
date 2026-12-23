@@ -10,6 +10,7 @@ import {
   agentMatches,
 } from "@relayrunner/api-types";
 import { DAY_MS } from "@/lib/job-times";
+import { ADA, GRACE } from "./people";
 import { seededRandom } from "./shared";
 
 const TITLES = [
@@ -56,7 +57,7 @@ export function samplePullRequests(
       mergedAt,
       closedAt: mergedAt,
       firstRunAt: Math.max(from, openedAt),
-      author: i % 4 === 3 ? "hubot" : "octocat",
+      author: i % 4 === 3 ? GRACE.login : ADA.login,
       // Some from coding agents, a few with two, and one only by its branch name.
       agent: runAgent(
         i % 5 === 0 ? "claude,codex" : i % 3 === 0 ? "claude" : null,

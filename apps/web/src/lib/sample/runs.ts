@@ -10,6 +10,7 @@ import {
 import { relayInputs } from "@relayrunner/runner-order";
 import type { RouteWalk } from "../route-walk";
 import { SAMPLE_FAILED_JOB } from "./evaluations";
+import { ADA, GRACE } from "./people";
 import type { Environment, TypicalTime } from "../job-times";
 import type {
   HistoryJob,
@@ -26,8 +27,8 @@ import type {
 /** A made-up commit sha for sample data, the same for the same number. */
 export const sampleSha = (n: number) =>
   `${((n * 2_654_435_761) >>> 0).toString(16).padStart(8, "0")}${"0".repeat(32)}`;
-/** Made-up GitHub accounts for sample data. */
-export const sampleActor = (n: number) => (n % 3 === 0 ? "hubot" : "octocat");
+/** Who started sample run `n`. */
+export const sampleActor = (n: number) => (n % 3 === 0 ? GRACE.login : ADA.login);
 
 /** An example failure for a sample job. */
 export function sampleJobFailure(jobId?: number): JobFailure {
@@ -67,7 +68,7 @@ export function sampleJobFailure(jobId?: number): JobFailure {
       "##[group]Run pnpm check",
       "pnpm check",
       "##[endgroup]",
-      "> relayrunner@ check /home/runner/work/app/app",
+      "> app@ check /home/runner/work/app/app",
       "> pnpm lint && pnpm typecheck",
       "",
       "src/routes/runs.ts(49,7): error TS18047: 'user' is possibly 'null'.",

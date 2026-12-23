@@ -36,6 +36,11 @@ import {
   type JogReading,
   readJogBalance,
 } from "../providers/connections/jog-account.ts";
+import {
+  type AvreaReading,
+  avreaMinutes,
+  readAvreaMinutes,
+} from "../providers/connections/avrea-account.ts";
 import { DurableObject } from "cloudflare:workers";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -355,6 +360,7 @@ export class Router extends DurableObject<Env> {
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private jog = new Recent<string, JogReading>(1_000);
+  private avrea = new Recent<string, AvreaReading>(1_000);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -541,6 +547,14 @@ export class Router extends DurableObject<Env> {
         () => readJogBalance(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // The same for Avrea's free minutes, when the workspace connected Avrea.
+    const avreaReading = () =>
+      this.avrea.get(
+        job.workspaceId,
+        ACCOUNT_TTL_MS,
+        () => readAvreaMinutes(this.env, db, job.workspaceId),
+        (reading) => reading.ok || reading.reason !== "read_failed",
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -618,6 +632,8 @@ export class Router extends DurableObject<Env> {
       // are the job's own account's, from its spend, which a minute-old read covers.
       async (key) => {
         if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
+        // Only Avrea's own count: without a connection, its step's limit doesn't hold jobs back.
+        if (key === "avrea") return avreaMinutes(await avreaReading());
         if (key === "jog") {
           const live = jogMinutes(await jogBalance());
           if (live) return live;

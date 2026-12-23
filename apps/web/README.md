@@ -31,6 +31,9 @@ pnpm --dir apps/web dev       # http://localhost:5179
 Set `VITE_AUTH_DISABLED=true` to skip the sign-in guard and render pages
 without the API running (dev builds only).
 
+`pnpm --dir apps/web build:demo` builds the public demo, the dashboard on sample data. See
+[docs/demo.md](../../docs/demo.md).
+
 ## Layout
 
 - `src/router.tsx` exports `getRouter()`, the shape TanStack Start expects, so a
