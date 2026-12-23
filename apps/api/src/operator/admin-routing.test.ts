@@ -55,6 +55,10 @@ describe("unroutableReasons", () => {
         walk: null,
       }),
     ).toEqual([{ kind: "setup", provider: null, reason: "install_suspended" }]);
+    expect(unroutableReasons({ walk: { skipped: [], notInOrder: [], router: "lite" } })).toEqual([
+      { kind: "setup", provider: null, reason: "unknown_router" },
+    ]);
+    expect(unroutableReasons({ walk: { skipped: [], notInOrder: [] } })).toEqual([]);
   });
 });
 

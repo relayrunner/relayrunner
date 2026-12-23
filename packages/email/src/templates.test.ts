@@ -358,11 +358,15 @@ describe("templates", () => {
           count: 4,
           repos: ["acme/api", "acme/web"],
           reason: "Blacksmith's free minutes are used up",
+          cause: { text: "Blacksmith was over its minutes limit", count: 3 },
         },
       ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
+    expect(email.subject).toBe(
+      "Blacksmith was over its minutes limit, so 3 jobs couldn't run (Acme)",
+    );
     expect(email.text).toContain(
       "In the last hour, 4 jobs found no runner in your order they could use, mostly in acme/api and acme/web. The most common reason was: Blacksmith's free minutes are used up. The Router page shows every reason.",
     );

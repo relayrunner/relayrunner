@@ -58,6 +58,7 @@ export function sampleUnroutable(now = Date.now()): UnroutableReport {
     from: startOfDay(now, 1 - UNROUTABLE_DAYS),
     to: now,
     failed: reasons.reduce((n, r) => n + r.count, 0),
+    cause: { text: "build-mac was paused", count: reasons[0]!.count },
     reasons,
   };
 }
@@ -68,17 +69,21 @@ export function sampleUnroutable(now = Date.now()): UnroutableReport {
  */
 export function sampleRecentUnroutable(now = Date.now()): UnroutableReport {
   const [paused, minutes] = sampleUnroutable(now).reasons;
-  const reasons =
-    sampleParam() === "unroutable"
-      ? [
-          { ...minutes!, count: 121, latest: { ...minutes!.latest, at: now - 40 * 60_000 } },
-          { ...paused!, count: 12 },
-        ]
-      : [{ ...paused!, count: 2 }];
+  const limited = sampleParam() === "unroutable";
+  const reasons = limited
+    ? [
+        { ...minutes!, count: 121, latest: { ...minutes!.latest, at: now - 40 * 60_000 } },
+        { ...paused!, count: 12 },
+      ]
+    : [{ ...paused!, count: 2 }];
   return {
     from: now - 24 * HOUR,
     to: now,
     failed: reasons.reduce((n, r) => n + r.count, 0),
+    cause: {
+      text: limited ? "GitHub-hosted was over its minutes limit" : "build-mac was paused",
+      count: reasons[0]!.count,
+    },
     reasons,
   };
 }

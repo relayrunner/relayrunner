@@ -4,11 +4,11 @@
 //
 // Database cost: one statement, a range of activity_event_type_idx (the workspace, `job.unroutable`,
 // the window).
-import type { SkipReason } from "@relayrunner/activity";
 import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { topSkip } from "../routing/routing.ts";
+import { type SkippedStep, topSkip } from "../routing/routing.ts";
 import type { Window } from "./report-window.ts";
+import { unroutableCause } from "./unroutable-cause.ts";
 import type {
   FailureReason,
   SetupReason,
@@ -25,21 +25,71 @@ export function setupReason(message: string): SetupReason {
   return "other";
 }
 
-type Walk = { skipped?: { key: string; reason: SkipReason }[] } | null;
+type Walk = { skipped?: SkippedStep[]; router?: string } | null;
 
-/** The reason one failed relay is counted under, from its `job.unroutable` event data. */
-export function leadReason(data: Record<string, unknown>): FailureReason | null {
+/** The reason one failed relay is counted under, and its skip, from its `job.unroutable` data. */
+function lead(
+  data: Record<string, unknown>,
+): { reason: FailureReason; skip: SkippedStep | null; router?: string } | null {
   const walk = (data.walk ?? null) as Walk;
   if (!walk) {
     const message = typeof data.reason === "string" ? data.reason : "";
-    return { kind: "setup", provider: null, reason: setupReason(message) };
+    return { reason: { kind: "setup", provider: null, reason: setupReason(message) }, skip: null };
   }
-  const top = topSkip(walk.skipped ?? []);
-  return top ? { kind: "routing", provider: top.key, reason: top.reason } : null;
+  const skip = topSkip(walk.skipped ?? []);
+  if (skip) return { reason: { kind: "routing", provider: skip.key, reason: skip.reason }, skip };
+  // No steps walked, and the config the relay asked for: there's none by that name.
+  if (walk.router)
+    return {
+      reason: { kind: "setup", provider: null, reason: "unknown_router" },
+      skip: null,
+      router: walk.router,
+    };
+  return null;
 }
+
+export const leadReason = (data: Record<string, unknown>) => lead(data)?.reason ?? null;
 
 const str = (value: unknown) => (typeof value === "string" ? value : null);
 const num = (value: unknown) => (typeof value === "number" ? value : null);
+
+type FailedRow = { data: Record<string, unknown>; occurredAt: Date };
+
+/**
+ * Failed relays by the reason each is counted under, most first. `rows` are newest first, so each
+ * reason's first row is its latest job.
+ */
+export function byReason<Row extends FailedRow>(rows: Row[]) {
+  const jobs = rows.flatMap((row) => {
+    const found = lead(row.data);
+    // A walk with nothing skipped: an empty runner order, which the Router page already says.
+    return found ? [{ row, ...found }] : [];
+  });
+  return [...Map.groupBy(jobs, ({ reason }) => `${reason.provider}:${reason.reason}`).values()]
+    .map((jobs) => ({ reason: jobs[0]!.reason, jobs }))
+    .sort((a, b) => b.jobs.length - a.jobs.length);
+}
+
+/**
+ * The most common reason in words that start a headline, and how many jobs it stopped, for the
+ * Overview's warning and the alert email's title. Null when it stopped under half of the `failed`
+ * jobs, since leading with a few of them would make the problem look smaller than it is.
+ */
+export function mainCause(
+  [main]: ReturnType<typeof byReason>,
+  failed: number,
+): UnroutableReport["cause"] {
+  if (!main || main.jobs.length * 2 < failed) return null;
+  const text = unroutableCause(
+    main.reason,
+    main.jobs.map(({ row, skip, router }) => ({
+      skip,
+      router,
+      repository: str(row.data.repository),
+    })),
+  );
+  return text ? { text, count: main.jobs.length } : null;
+}
 
 export async function unroutableReport(
   db: Db,
@@ -60,19 +110,17 @@ export async function unroutableReport(
     )
     .orderBy(desc(event.occurredAt));
 
-  // Newest first, so each reason's first row is its latest job.
-  const reasons = new Map<string, UnroutableReason>();
-  for (const { data, occurredAt } of rows) {
-    const reason = leadReason(data);
-    // A walk with nothing skipped: an empty runner order, which the Router page already says.
-    if (!reason) continue;
-    const key = `${reason.provider}:${reason.reason}`;
-    const known = reasons.get(key);
-    if (known) known.count += 1;
-    else
-      reasons.set(key, {
+  const reasons = byReason(rows);
+  return {
+    from: window.from,
+    to: window.to,
+    failed: rows.length,
+    cause: mainCause(reasons, rows.length),
+    reasons: reasons.map(({ reason, jobs }): UnroutableReason => {
+      const { data, occurredAt } = jobs[0]!.row;
+      return {
         ...reason,
-        count: 1,
+        count: jobs.length,
         latest: {
           at: occurredAt.getTime(),
           repository: str(data.repository),
@@ -81,13 +129,7 @@ export async function unroutableReport(
           workflow: str(data.workflow),
           job: str(data.job),
         },
-      });
-  }
-
-  return {
-    from: window.from,
-    to: window.to,
-    failed: rows.length,
-    reasons: [...reasons.values()].sort((a, b) => b.count - a.count),
+      };
+    }),
   };
 }

@@ -18,7 +18,13 @@ const report = (...reasons: [FailureReason, number, number][]): UnroutableReport
   from: 0,
   to: 100,
   failed: reasons.reduce((n, [, count]) => n + count, 0),
-  reasons: reasons.map(([reason, count, at]) => ({ ...reason, count, latest: latest(at) })),
+  cause: reasons[0] ? { text: "Something broke", count: reasons[0][1] } : null,
+  reasons: reasons.map(([reason, count, at]) => ({
+    ...reason,
+    count,
+    cause: "Something broke",
+    latest: latest(at),
+  })),
 });
 const routing = (
   provider: string,
@@ -35,19 +41,19 @@ describe("unroutableWarning", () => {
     expect(unroutableWarning(report([routing("github", "no_size"), 2, 5]))).toBeNull();
   });
 
-  test("leads with the most common reason, and the latest job of any reason", () => {
+  test("leads with the most common cause and the jobs it stopped, and counts the rest", () => {
     expect(
       unroutableWarning(
         report(
-          [routing("blacksmith", "minutes_limit"), 121, 5],
+          [routing("blacksmith", "minutes_limit"), 1121, 5],
           [routing("machine", "machine_paused"), 12, 9],
         ),
       ),
     ).toEqual({
-      failed: 133,
-      reason: "over the minutes limit (Blacksmith)",
-      latestAt: 9,
-      fix: { label: "Check the limit", to: "/router" },
+      title: "Something broke, so 1.1K jobs couldn't run",
+      latestAt: 5,
+      others: 12,
+      fix: { label: "Change the limit", to: "/router" },
     });
   });
 
@@ -60,21 +66,22 @@ describe("unroutableWarning", () => {
     expect(fix(routing("machine", "public_repo"))).toMatchObject({ to: "/router" });
   });
 
-  test("words a setup problem mid-sentence", () => {
-    const reason = (key: FailureReason) => unroutableWarning(report([key, 3, 5]))?.reason;
-    expect(reason({ kind: "setup", provider: null, reason: "no_repo_access" })).toBe(
-      "no access to the repo",
-    );
-    expect(reason({ kind: "setup", provider: null, reason: "install_suspended" })).toBe(
-      "GitHub App install suspended",
-    );
+  test("only counts the jobs when no one cause leads", () => {
+    const mixed = report([routing("github", "no_size"), 2, 5], [routing("depot", "no_size"), 2, 9]);
+    expect(unroutableWarning({ ...mixed, cause: null })).toEqual({
+      title: "4 jobs couldn't run",
+      latestAt: 9,
+      others: 0,
+      fix: { label: "See every reason", to: "/router" },
+    });
   });
 
-  test("still warns when every job met an empty runner order", () => {
-    expect(unroutableWarning({ ...report(), failed: 4 })).toMatchObject({
-      failed: 4,
-      reason: null,
-      fix: { to: "/router" },
+  test("points at the runner order when every job met an empty one", () => {
+    expect(unroutableWarning({ ...report(), failed: 4 })).toEqual({
+      title: "4 jobs couldn't run",
+      latestAt: null,
+      others: 0,
+      fix: { label: "Check the runner order", to: "/router" },
     });
   });
 });

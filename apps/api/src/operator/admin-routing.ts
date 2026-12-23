@@ -57,11 +57,15 @@ type Walk = { skipped?: { key: string; reason: string }[]; notInOrder?: string[]
 /** The distinct reasons one failed relay gives, from its `job.unroutable` event data. */
 export function unroutableReasons(data: Record<string, unknown>): ReasonKey[] {
   const walk = (data.walk ?? null) as Walk;
-  if (!walk) return [leadReason(data) as ReasonKey];
   const reasons = [
-    ...(walk.skipped ?? []).map((step) => ({ provider: step.key, reason: step.reason })),
-    ...(walk.notInOrder ?? []).map((key) => ({ provider: key, reason: "not_in_order" })),
+    ...(walk?.skipped ?? []).map((step) => ({ provider: step.key, reason: step.reason })),
+    ...(walk?.notInOrder ?? []).map((key) => ({ provider: key, reason: "not_in_order" })),
   ];
+  // It stopped before the runner order, for a setup problem. Nothing for an empty order.
+  if (reasons.length === 0) {
+    const setup = leadReason(data);
+    return setup ? [setup] : [];
+  }
   const seen = new Set<string>();
   return reasons
     .filter(({ provider, reason }) => {

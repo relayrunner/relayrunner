@@ -8,9 +8,10 @@
  * A paused GitHub App fails every relay too, but it has its own email
  * (src/operator/integration-issues.ts), so those relays don't count here.
  */
-import { and, eq, gt, gte, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, gte, type SQL } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { HOUR_MS } from "../time.ts";
+import { byReason, mainCause } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
 import {
   type HealthAlert,
@@ -73,33 +74,37 @@ export async function unroutableAlerts(
   // One small index range each, so a busy workspace's surge doesn't widen the others' reads.
   const read = async (workspaceId: string, since: SQL) => {
     const rows = await db
-      .select({ data: event.data })
+      .select({ data: event.data, occurredAt: event.occurredAt })
       .from(event)
-      .where(and(eq(event.workspaceId, workspaceId), eq(event.type, "job.unroutable"), since));
-    return rows.map((row) => row.data).filter(countsAsUnroutable);
+      .where(and(eq(event.workspaceId, workspaceId), eq(event.type, "job.unroutable"), since))
+      .orderBy(desc(event.occurredAt));
+    return rows.filter((row) => countsAsUnroutable(row.data));
   };
   return Promise.all(
     due.map(async ({ workspaceId, reminder, error, surgeSince }) => {
-      const data = await read(
+      const rows = await read(
         workspaceId,
         surgeSince ? gt(event.occurredAt, surgeSince) : gte(event.occurredAt, hourAgo),
       );
       const repos = mostCommon(
-        data.flatMap((row) => (typeof row.repository === "string" ? [row.repository] : [])),
+        rows.flatMap(({ data }) => (typeof data.repository === "string" ? [data.repository] : [])),
       ).slice(0, 2);
-      const [reason] = mostCommon(
-        data.flatMap((row) => (typeof row.reason === "string" ? [noRunnerLead(row.reason)] : [])),
-      );
+      const reasons = byReason(rows);
+      const cause = mainCause(reasons, rows.length);
+      // In the words of its latest job, since each job's has its own numbers.
+      const message = reasons[0]?.jobs[0]?.row.data.reason;
       return {
         workspaceId,
         // News, not a reminder.
         reminder: reminder && !surgeSince,
         problem: {
           kind: "jobs-unroutable" as const,
-          count: surgeSince ? data.length : Number(error) || 0,
+          // What the check counted, for jobs too old to read by now.
+          count: rows.length || Number(error) || 0,
           ...(surgeSince && { more: true }),
           repos,
-          ...(reason && { reason }),
+          ...(typeof message === "string" && { reason: noRunnerLead(message) }),
+          ...(cause && { cause }),
         },
       };
     }),

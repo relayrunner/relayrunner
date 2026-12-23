@@ -3,6 +3,7 @@
 import type { SkipReason } from "@relayrunner/activity";
 import { RUNNER_KEYS, RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import { DOCS_URL } from "@/components/site-footer";
+import { plural } from "@/lib/job-times";
 import type { ReasonKey, SetupReason, UnroutableReport } from "@relayrunner/api-types";
 
 const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
@@ -43,6 +44,7 @@ const SETUP_REASONS: Record<SetupReason, string> = {
   no_repo_access: "No access to the repo",
   runner_group: "Runner group leaves the repo out",
   unreadable_job: "Couldn't read the job",
+  unknown_router: "No router config by that name",
   other: "Other setup problem",
 };
 
@@ -76,9 +78,12 @@ export type ReasonFix =
   | { label: string };
 
 const RELAY_DOCS = `${DOCS_URL}/reference/relay-inputs`;
+const ROUTERS_DOCS = `${DOCS_URL}/concepts/runner-order#router-configs`;
 
 export function reasonFix(reason: ReasonKey): ReasonFix | null {
   if (reason.kind === "setup") {
+    if (reason.reason === "unknown_router")
+      return { label: "See router configs", href: ROUTERS_DOCS };
     if (reason.reason === "unreadable_job" || reason.reason === "other") return null;
     return { label: "Check GitHub access", to: "/settings/github" };
   }
@@ -127,31 +132,41 @@ const WARN_AT = 3;
 /** The Overview's warning, or null while fewer than WARN_AT jobs couldn't run. */
 export function unroutableWarning(report: UnroutableReport | undefined) {
   if (!report || report.failed < WARN_AT) return null;
+  const { failed, cause, reasons } = report;
   // Most first. None when every job met an empty runner order.
-  const [main] = report.reasons;
+  const [main] = reasons;
+  if (!main || !cause)
+    return {
+      title: `${jobs(failed)} couldn't run`,
+      latestAt: main ? Math.max(...reasons.map((reason) => reason.latest.at)) : null,
+      others: 0,
+      fix: main ? ({ label: "See every reason", to: "/router" } as const) : ROUTER_FIX,
+    };
   return {
-    failed: report.failed,
-    reason: main ? mainReasonText(main) : null,
-    latestAt: main ? Math.max(...report.reasons.map((reason) => reason.latest.at)) : null,
-    fix: main ? fixFromElsewhere(main) : ROUTER_FIX,
+    title: `${cause.text}, so ${jobs(cause.count)} couldn't run`,
+    latestAt: main.latest.at,
+    others: failed - cause.count,
+    fix: fixFromElsewhere(main),
   };
 }
+
+const jobs = (count: number) => plural(count, "job");
 
 const ROUTER_FIX = { label: "Check the runner order", to: "/router" } as const;
 
 /** reasonFix for a page other than the Router, where what's fixed in the runner order needs a link. */
 function fixFromElsewhere(reason: ReasonKey) {
-  // The limit itself is set on its step of the runner order.
-  if (reason.reason === "minutes_limit" || reason.reason === "spend_limit")
-    return { label: "Check the limit", to: "/router" } as const;
+  switch (reason.reason) {
+    // The limit itself is set on its step of the runner order.
+    case "minutes_limit":
+    case "spend_limit":
+      return { label: "Change the limit", to: "/router" } as const;
+    case "machine_paused":
+      return { label: "Resume on Runners", to: "/runners" } as const;
+    case "no_size":
+    case "turned_off":
+      return { label: "Change the runner order", to: "/router" } as const;
+  }
   const fix = reasonFix(reason);
-  if (!fix) return ROUTER_FIX;
-  return "to" in fix || "href" in fix ? fix : { ...fix, to: "/router" as const };
-}
-
-/** "over the minutes limit (Blacksmith)", or a setup problem's own words, to read mid-sentence. */
-function mainReasonText(reason: ReasonKey) {
-  const text = reasonAlone(reason);
-  if (reason.kind === "routing") return `${text} (${providerName(reason.provider)})`;
-  return text.startsWith("GitHub") ? text : text.charAt(0).toLowerCase() + text.slice(1);
+  return fix && ("to" in fix || "href" in fix) ? fix : ROUTER_FIX;
 }

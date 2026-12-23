@@ -1,5 +1,5 @@
-// The Overview's warning that jobs found no runner in the past 24 hours: how many, the most common
-// reason, and where to fix it. Nothing while only a job or two did (lib/unroutable.ts).
+// The Overview's warning that jobs found no runner in the past 24 hours: what's wrong, how many
+// jobs it stopped, and where to fix it. Nothing while only a job or two did (lib/unroutable.ts).
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
@@ -23,7 +23,7 @@ export function UnroutableWarning({ workspaceId }: { workspaceId: string }) {
   });
   const warning = unroutableWarning(data);
   if (!warning) return null;
-  const { failed, reason, latestAt, fix } = warning;
+  const { title, latestAt, others, fix } = warning;
   return (
     <section
       aria-label="Jobs that couldn't run"
@@ -32,12 +32,12 @@ export function UnroutableWarning({ workspaceId }: { workspaceId: string }) {
       <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
       <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <div className="min-w-0">
-          <p className="font-medium">{plural(failed, "job")} couldn't run in the past 24 hours</p>
+          <p className="font-medium">{title}</p>
           <p className="text-muted-foreground">
-            {reason
-              ? `Most common reason: ${reason}.`
-              : "No runner in your runner order could take them."}
-            {latestAt !== null && ` Latest ${timeAgo(latestAt)}.`}
+            {latestAt === null
+              ? "In the past 24 hours, no step in your runner order could take them."
+              : `In the past 24 hours, latest ${timeAgo(latestAt)}.`}
+            {others > 0 && ` ${plural(others, "more job")} couldn't run for other reasons.`}
           </p>
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1">

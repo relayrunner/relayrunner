@@ -50,7 +50,7 @@ async function setup() {
   const sweep = async (at: Date) => {
     await sweepRunners(env, db, at);
     await sweepUnroutable(db, at);
-    await alertWorkspaces(env, db, await takeHealthAlerts(db, at));
+    await alertWorkspaces(env, db, await takeHealthAlerts(db, at), at);
   };
   return { env, db, send, status, githubRunners, workspace, connected, sweep };
 }
@@ -124,7 +124,7 @@ test("emails when jobs keep failing to route in the last hour", async () => {
   await unroutable();
   await sweep(at);
   expect(send.mock.calls.map(([message]) => message.subject)).toEqual([
-    "3 jobs couldn't be routed (Acme)",
+    "GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
   ]);
   // Where they came from and why, so the email says where to look.
   expect(send.mock.calls[0]![0].text).toContain(
@@ -155,7 +155,9 @@ test("emails again once a lot more jobs fail to route, in place of the first rem
   const subjects = () => send.mock.calls.map(([message]) => message.subject);
   await unroutable(7, at(-1));
   await sweep(at(0));
-  expect(subjects()).toEqual(["7 jobs couldn't be routed (Acme)"]);
+  expect(subjects()).toEqual([
+    "GitHub-hosted was over its minutes limit, so 7 jobs couldn't run (Acme)",
+  ]);
 
   // Five times the 7 it said is 35.
   await unroutable(34, at(10), "Blacksmith is out of minutes");
@@ -163,7 +165,9 @@ test("emails again once a lot more jobs fail to route, in place of the first rem
   expect(subjects()).toHaveLength(1);
   await unroutable(1, at(20), "Blacksmith is out of minutes");
   await sweep(at(30));
-  expect(subjects()[1]).toBe("35 more jobs couldn't be routed (Acme)");
+  expect(subjects()[1]).toBe(
+    "GitHub-hosted was over its minutes limit, so 35 more jobs couldn't run (Acme)",
+  );
   expect(send.mock.calls[1]![0].text).toContain(
     "Since our last email, 35 more jobs found no runner in your order they could use, mostly in acme/api. The most common reason was: Blacksmith is out of minutes.",
   );
@@ -177,7 +181,9 @@ test("emails again once a lot more jobs fail to route, in place of the first rem
   expect(subjects()).toHaveLength(2);
   await unroutable(3, at(4 * day + 29));
   await sweep(at(4 * day + 30));
-  expect(subjects()[2]).toBe("Reminder: 3 jobs couldn't be routed (Acme)");
+  expect(subjects()[2]).toBe(
+    "Reminder: GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
+  );
 });
 
 test("emails when GitHub stops listing a runner added from it, and stays quiet while GitHub can't be asked", async () => {
