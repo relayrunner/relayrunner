@@ -7,8 +7,7 @@
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { matrixName, PICK } from "../reports/job-sql.ts";
-import { jobRoutingPick } from "../reports/routed-jobs.ts";
+import { jobRoutingPick, matrixName, PICK } from "../reports/job-sql.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { oldestRollupDay } from "./job-rollup-dirty.ts";
 import {

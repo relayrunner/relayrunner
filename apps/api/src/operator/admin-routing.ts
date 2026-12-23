@@ -6,14 +6,18 @@
  * `job.unroutable` (relays that failed, with or without a walk down the runner order), and
  * workflow_job (when each job on a machine's `rr-` label was queued and started). Our own
  * workspaces and test accounts' are left out, as in the operator pings.
+ *
+ * The big reads run one after another and sum or filter in SQL: D1 runs one query at a time, and
+ * reading every workspace's jobs at once held up webhooks for seconds.
  */
-import { and, eq, gte } from "drizzle-orm";
+import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { testAccounts } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
+import { DAY_MS, HOUR_MS } from "../time.ts";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
 import { leadReason } from "../reports/unroutable.ts";
 import type {
@@ -24,8 +28,6 @@ import type {
   RoutingRange,
   RoutingWorkspace,
 } from "@relayrunner/api-types";
-
-const HOUR_MS = 60 * 60 * 1000;
 
 export const ROUTING_RANGES = {
   "24h": { ms: 24 * HOUR_MS, bucketMs: HOUR_MS },
@@ -133,7 +135,7 @@ export async function routingHealth(
   const decision = schema.routeDecision;
   const event = schema.activityEvent;
   const job = schema.workflowJob;
-  const [workspaces, internal, tests, decisions, failures, jobs] = await Promise.all([
+  const [workspaces, internal, tests] = await Promise.all([
     db
       .select({
         id: schema.workspace.id,
@@ -144,32 +146,47 @@ export async function routingHealth(
       .from(schema.workspace),
     internalWorkspaceIds(db),
     testAccounts(db, options.ignoredGithubIds ?? []),
-    db
-      .select({
-        workspaceId: decision.workspaceId,
-        step: decision.step,
-        waitedAt: decision.waitedAt,
-        createdAt: decision.createdAt,
-      })
-      .from(decision)
-      .where(gte(decision.createdAt, new Date(from))),
-    db
-      .select({ workspaceId: event.workspaceId, data: event.data, occurredAt: event.occurredAt })
-      .from(event)
-      .where(and(eq(event.type, "job.unroutable"), gte(event.occurredAt, new Date(from)))),
-    // Jobs queued up to a route's lifetime before the window can still be waiting in it.
-    db
-      .select({
-        installationId: job.installationId,
-        labels: job.labels,
-        status: job.status,
-        createdAt: job.githubCreatedAt,
-        startedAt: job.startedAt,
-        completedAt: job.completedAt,
-      })
-      .from(job)
-      .where(and(eq(job.kind, "job"), gte(job.githubCreatedAt, new Date(from - ROUTE_TTL_MS)))),
   ]);
+  // A relay that couldn't route is counted from its event, which setup failures have too.
+  const bucketSql = sql<number>`cast((${decision.createdAt} - ${from}) / ${bucketMs} as integer)`;
+  const decisions = await db
+    .select({
+      workspaceId: decision.workspaceId,
+      bucket: bucketSql.as("bucket"),
+      relays: sql<number>`count(*)`,
+      queued: sql<number>`count(${decision.waitedAt})`,
+    })
+    .from(decision)
+    .where(and(gte(decision.createdAt, new Date(from)), isNotNull(decision.step)))
+    .groupBy(decision.workspaceId, sql`bucket`);
+  const failures = await db
+    .select({ workspaceId: event.workspaceId, data: event.data, occurredAt: event.occurredAt })
+    .from(event)
+    .where(and(eq(event.type, "job.unroutable"), gte(event.occurredAt, new Date(from))));
+  // Jobs queued up to a route's lifetime before the window can still be waiting in it. A day at a
+  // time, so other queries get a turn in between.
+  const jobs = [];
+  for (let start = from - ROUTE_TTL_MS; start < to; start += DAY_MS)
+    jobs.push(
+      ...(await db
+        .select({
+          installationId: job.installationId,
+          status: job.status,
+          createdAt: job.githubCreatedAt,
+          startedAt: job.startedAt,
+          completedAt: job.completedAt,
+        })
+        .from(job)
+        .where(
+          and(
+            eq(job.kind, "job"),
+            gte(job.githubCreatedAt, new Date(start)),
+            lt(job.githubCreatedAt, new Date(Math.min(start + DAY_MS, to))),
+            // A label of a machine's, in the labels' JSON. Few jobs have one: the rest stay in D1.
+            sql`instr(${job.labels}, ${`"${ROUTE_LABEL_PREFIX}`}) > 0`,
+          ),
+        )),
+    );
 
   const counted = (id: string) => !internal.has(id) && !tests.workspaces.has(id);
   const byInstallation = new Map(workspaces.map((w) => [w.installationId, w.id]));
@@ -200,19 +217,16 @@ export async function routingHealth(
   let routed = 0;
   let queued = 0;
   for (const row of decisions) {
-    // A relay that couldn't route is counted from its event, which setup failures have too.
-    if (row.step === null || !counted(row.workspaceId)) continue;
-    const bucket = buckets[bucketOf(row.createdAt.getTime())];
+    if (!counted(row.workspaceId)) continue;
+    const bucket = buckets[row.bucket];
     const t = tally(row.workspaceId);
-    t.relays += 1;
-    if (row.waitedAt) {
-      queued += 1;
-      t.queued += 1;
-      if (bucket) bucket.queued += 1;
-    } else {
-      routed += 1;
-      if (bucket) bucket.routed += 1;
-    }
+    t.relays += row.relays;
+    t.queued += row.queued;
+    queued += row.queued;
+    routed += row.relays - row.queued;
+    if (!bucket) continue;
+    bucket.queued += row.queued;
+    bucket.routed += row.relays - row.queued;
   }
 
   const reasonCounts = new Map<string, ReasonCount>();
@@ -240,7 +254,6 @@ export async function routingHealth(
   for (const row of jobs) {
     const workspaceId = byInstallation.get(row.installationId);
     if (!workspaceId || !counted(workspaceId)) continue;
-    if (!row.labels.some((label) => label.startsWith(ROUTE_LABEL_PREFIX))) continue;
     const createdAt = row.createdAt.getTime();
     const startedAt = row.startedAt?.getTime() ?? null;
     // A job cancelled before any runner took it stops waiting when it completes.
