@@ -36,7 +36,7 @@ Or paste this into Claude Code, Codex or Cursor and your agent does the setup:
 ${setupPrompt(site!)}
 \`\`\`
 
-See the dashboard with made-up data in the [demo](${abs("/demo")}), without signing in.
+See the dashboard in the [demo](${abs("/demo")}).
 
 ## Personal runners
 
