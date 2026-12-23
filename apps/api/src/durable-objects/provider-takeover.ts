@@ -93,9 +93,10 @@ const RETRY_MS = 30_000;
 // One per routed job on a hosted provider's label (src/routing/provider-takeover.ts), addressed by
 // takeoverName. A minute after the job queued it asks GitHub whether a runner took it. If one did,
 // the provider can see the repo. If not, and the provider ran a job of the repo lately, it asks
-// again every minute up to SLOW_START_MS. Then, it acts as a one-job runner on the job's label, claims the
-// job and fails it with the reason, tells the Router the provider missed the repo, and once the
-// run finishes re-runs its relay so the pick goes elsewhere.
+// again every minute up to SLOW_START_MS. Past that, a job in line on a full provider may stay
+// there (Router.staysInLine), checked again every SLOW_START_MS. Otherwise it acts as a one-job
+// runner on the job's label, claims the job and fails it with the reason, tells the Router the
+// provider missed the repo, and once the run finishes re-runs its relay so the pick goes elsewhere.
 export class ProviderTakeover extends DurableObject<Env> {
   // Idempotent: a job is only watched once. True when this call started it. A routed job's own
   // takeover replaces one started for it as a mistake, since it re-runs the relay instead. Told of
@@ -221,6 +222,17 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "slow_start";
     }
     const relay = await relayToRerun(this.env, work);
+    if (slow && (await router.staysInLine(key, work, relay !== null))) {
+      // New jobs go elsewhere, as after any slow start.
+      if (!(await this.ctx.storage.get<boolean>("inLine"))) {
+        await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
+        await this.ctx.storage.put("inLine", true);
+      }
+      // It may wait for hours, so each check gets the rate limit holds of its own.
+      await this.ctx.storage.put("rateLimitHolds", 0);
+      await this.ctx.storage.setAlarm(Date.now() + SLOW_START_MS);
+      return "in_line";
+    }
     const ended = await endJob(this.env, token, work, slow, relay !== null);
     if (ended === "took_other") {
       // GitHub offered the runner a job that queued since, not this one, and that job is re-run
@@ -234,7 +246,7 @@ export class ProviderTakeover extends DurableObject<Env> {
       return "took_other";
     }
     if (ended !== "ended") return ended;
-    await router.providerMissed(key, work.repositoryId, slow);
+    await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
     return this.toRerun(work, relay);
   }
 
@@ -244,7 +256,7 @@ export class ProviderTakeover extends DurableObject<Env> {
   private async toRerun(work: TakeoverWork, relay?: { id: number } | null) {
     if (work.runAttempt >= MAX_TAKEOVER_ATTEMPT || relay === null) return "ended_no_rerun";
     if (relay) await this.ctx.storage.put("relay", relay.id);
-    await this.ctx.storage.put("phase", "rerun" satisfies Phase);
+    await this.ctx.storage.put({ phase: "rerun" satisfies Phase, endedAt: Date.now() });
     await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
     return "ended";
   }
@@ -258,7 +270,8 @@ export class ProviderTakeover extends DurableObject<Env> {
     const token = await workspaceInstallationToken(this.env, work.workspaceId, work.installationId);
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
     if (status !== "completed") {
-      if (Date.now() - work.queuedAt > RERUN_GIVE_UP_MS) return "gave_up";
+      const since = (await this.ctx.storage.get<number>("endedAt")) ?? work.queuedAt;
+      if (Date.now() - since > RERUN_GIVE_UP_MS) return "gave_up";
       await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
       return "waiting";
     }
