@@ -56,6 +56,13 @@ describe("apiProviderPick", () => {
     );
   });
 
+  test("the same routeId gives the same label, so asking again takes no second hold", async () => {
+    const asked = { ...job, routeId: "0123456789ab" };
+    expect(await apiProviderPick(env, db, "mock", asked, 2, deps)).toBe(
+      "relayrunner-mock-2cpu-0123456789ab",
+    );
+  });
+
   test("a route that can't be kept skips the step", async () => {
     deps.route.mockResolvedValue({
       ok: false,

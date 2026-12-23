@@ -58,6 +58,7 @@ describe("Router: jobs wait for a full machine", () => {
     async (_workspaceId: string, _jobs: { repo: string; since: number }[]) => {},
   );
   const spilled = vi.fn(async (_at: number) => {});
+  const dropHold = vi.fn(async (_routeId: string) => {});
   // How many jobs the machine was told wait on it, in order.
   const counts = () => setWaiting.mock.calls.map(([workspace, jobs]) => [workspace, jobs.length]);
 
@@ -92,7 +93,7 @@ describe("Router: jobs wait for a full machine", () => {
           run,
           setWaiting,
           spilled,
-          dropHold: async () => {},
+          dropHold,
         }),
       },
     } as unknown as Env;
@@ -134,6 +135,80 @@ describe("Router: jobs wait for a full machine", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  describe("a pick that asks again", () => {
+    const ask = (runId: number) => ({ ...job(runId), routeId: `00000000000${runId}` });
+    const held = () => [...state.data.keys()].filter((key) => /^(route|wait):/.test(key));
+
+    test("gets the answer it lost, even from a restarted Router", async () => {
+      running = 0;
+      const first = await router.route(ask(1));
+      const restarted = new Router(state.ctx as never, env);
+      expect(await restarted.route(ask(1))).toEqual(first);
+      expect(held()).toHaveLength(1);
+      expect(await restarted.usage()).toMatchObject({ dayCount: 1, monthRouted: 1 });
+    });
+
+    test("shares the answer still being worked out", async () => {
+      running = 0;
+      const [first, second] = await Promise.all([router.route(ask(1)), router.route(ask(1))]);
+      expect(second).toEqual(first);
+      expect(held()).toHaveLength(1);
+    });
+
+    // Cut off after it took its machine or its place in line, with no answer kept.
+    test.each([
+      ["machine", 0],
+      ["place in line", 1],
+    ])("takes the same %s again after it was cut off, and counts once", async (_, busy) => {
+      running = busy;
+      const first = await router.route(ask(1));
+      const before = held();
+      state.data.set("asked:000000000001", { at: Date.now() });
+      state.data.set("sandbox:relayrunner-e2b-2cpu-000000000001", { at: Date.now() });
+      dropHold.mockClear();
+      const restarted = new Router(state.ctx as never, env);
+      expect(await restarted.route(ask(1))).toEqual(first);
+      expect(held()).toEqual(before);
+      expect([...state.data.keys()].some((key) => key.startsWith("sandbox:"))).toBe(false);
+      expect(dropHold.mock.calls).toEqual(busy ? [] : [["000000000001"]]);
+      expect(await restarted.usage()).toMatchObject({ dayCount: 1 });
+    });
+
+    test("isn't counted again each time it fails on the way", async () => {
+      running = 0;
+      const lost = new Router(
+        state.ctx as never,
+        {
+          ...env,
+          MACHINE_LINK: {
+            getByName: () => ({
+              status: async () => {
+                throw new Error("internal error; reference = abc123");
+              },
+              setWaiting,
+            }),
+          },
+        } as unknown as Env,
+      );
+      for (let tries = 0; tries < 3; tries++)
+        await expect(lost.route(ask(1))).rejects.toThrow("internal error");
+      expect(await router.route(ask(1))).toMatchObject({ step: "machine" });
+      expect(await router.usage()).toMatchObject({ dayCount: 1, monthCount: 1 });
+    });
+
+    test("old answers are cleared out", async () => {
+      await router.route(ask(1));
+      vi.useFakeTimers({ now: Date.now() + 60 * 60_000 });
+      try {
+        await router.route(ask(2));
+        const kept = [...state.data.keys()].filter((key) => key.startsWith("asked:"));
+        expect(kept).toEqual(["asked:000000000002"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
@@ -562,7 +637,7 @@ describe("Router: jobs wait for a full machine", () => {
     const decision = await router.route(job(1));
     expect(decision).toMatchObject({ step: "machine", skipped: [], notInOrder: [] });
     expect(decision.runner).toMatch(/^rr-[0-9a-f]{12}$/);
-    expect([...state.data.keys()].filter((key) => key !== "usage")).toEqual([
+    expect([...state.data.keys()].filter((key) => /^(route|wait):/.test(key))).toEqual([
       `wait:${decision.runner!.slice(3)}`,
     ]);
     expect(state.alarm()).not.toBeNull();
@@ -1453,7 +1528,10 @@ describe("Router: a machine that goes offline after the pick", () => {
       repo: "leonel/cabal",
       reason: "runner_failed",
     });
-    expect([...state.data.keys()].filter((key) => key.includes(routeId))).toEqual([]);
+    // Only the kept answer (asked:) is left.
+    expect([`route:${routeId}`, `wait:${routeId}`].filter((key) => state.data.has(key))).toEqual(
+      [],
+    );
   });
 
   test("a job with no machine online ends after 5 minutes", async () => {
