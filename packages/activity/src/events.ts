@@ -678,6 +678,23 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       failedOn: z.string().nullable(),
     }),
   }),
+  // GitHub failed a run without starting a matrix the relay routed with `count`, which it does when
+  // the matrix has more legs than `count` (apps/api/src/routing/unstarted-matrix.ts). `jobs` are the
+  // matrices by their name in the relay's `jobs`, with the `count` each had.
+  z.object({
+    type: z.literal("job.matrix_unstarted"),
+    data: z.object({
+      repository: z.string(),
+      repositoryId: z.number(),
+      runId: z.number(),
+      runAttempt: z.number(),
+      workflow: z.string().nullable(),
+      workflowPath: z.string().nullable(),
+      jobs: z.array(z.object({ name: z.string(), count: z.number() })),
+      // When the relay picked their runners, in ms. A later pick of the job means it ran again.
+      routedAt: z.number(),
+    }),
+  }),
   // GitHub billed Actions overage for a connected account this cycle: its usage went past the
   // included quota (#117). Logged once per account per billing cycle, by the billing poll.
   // `netAmount` is the USD billed so far when the poll first saw it.

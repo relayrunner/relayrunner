@@ -77,6 +77,7 @@ import {
   plannedSizesSchema,
   setAutoJob,
 } from "../routing/auto-jobs.ts";
+import { lastUnstarted } from "../routing/unstarted-matrix.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
@@ -363,17 +364,24 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const id = c.req.param("id");
     const { db, role, user } = c.var;
     const [row, jobs] = await Promise.all([settings(db, id), listAutoJobs(db, id)]);
-    const editable = canManage(role)
-      ? null
-      : await editableRepos(
-          c.env,
-          db,
-          user!.id,
-          jobs.map((job) => job.repositoryId),
-        );
+    const [editable, unstarted] = await Promise.all([
+      canManage(role)
+        ? null
+        : editableRepos(
+            c.env,
+            db,
+            user!.id,
+            jobs.map((job) => job.repositoryId),
+          ),
+      lastUnstarted(db, id, jobs),
+    ]);
     return c.json({
       size: row.autoSize,
-      jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
+      jobs: jobs.map((job) => ({
+        ...job,
+        canEdit: !editable || editable.has(job.repositoryId),
+        ...(unstarted.has(job.id) && { unstarted: unstarted.get(job.id) }),
+      })),
     } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.

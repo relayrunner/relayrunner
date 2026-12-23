@@ -64,7 +64,7 @@ A runner you added from GitHub also takes jobs whose `runs-on` names its labels 
 
 - **Public repos never run on machines.** The self-hosted step is skipped for them.
 - **A provider missing from the runner order is never used**, even if the relay names it.
-- **One relay routes one job.** If two jobs or a matrix share one relay's output, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay), where `count` gives each matrix leg its own hosted runner.
+- **One relay routes one job.** If two jobs share one relay's output and it picks a self-hosted machine, a sandbox or a provider paid from your balance, only the first runs. Give each job its own relay, or route several jobs from one relay with [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay). A matrix has [its own setup](/docs/reference/relay-inputs#matrix-jobs).
 
 ## When a provider stops picking up jobs
 

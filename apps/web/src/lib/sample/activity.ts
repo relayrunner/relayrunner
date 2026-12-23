@@ -197,6 +197,24 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       starters: { startedBy: grace, rerunBy: null },
     },
     {
+      id: 40,
+      type: "job.matrix_unstarted",
+      data: {
+        repository: REPO,
+        repositoryId: 2,
+        runId: 88,
+        runAttempt: 1,
+        workflow: "E2E",
+        workflowPath: ".github/workflows/e2e.yml",
+        jobs: [{ name: "e2e", count: 4 }],
+        routedAt: Date.now() - 56 * 60_000,
+      },
+      occurredAt: at(55),
+      actor: null,
+      machine: null,
+      job: null,
+    },
+    {
       id: 9,
       type: "job.routed",
       data: {},
@@ -476,7 +494,7 @@ function sampleMatches(item: ActivityItem, query: ActivityQuery) {
 }
 
 function sampleResult(item: ActivityItem): ActivityResult | null {
-  if (item.type === "job.unroutable") return "failed";
+  if (item.type === "job.unroutable" || item.type === "job.matrix_unstarted") return "failed";
   const conclusion = item.job
     ? item.job.conclusion
     : "conclusion" in item.data
