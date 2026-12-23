@@ -128,8 +128,9 @@ export interface InstallationSummary {
 
 // Which GitHub App the delivery came from. Absent means the main RelayRunner App; "checks" is the
 // separate, opt-in RelayRunner Checks App (lint check runs) and "spend" the opt-in RelayRunner
-// Spend App (org billing). Each posts to its own webhook path.
-export type WebhookApp = "checks" | "spend";
+// Spend App (org billing). "org" isn't an App: it's the webhook on our own GitHub org, for outside
+// activity on our repos. Each posts to its own webhook path.
+export type WebhookApp = "checks" | "spend" | "org";
 
 // A check suite GitHub asks an App to run, on a push or a "Re-run all checks" click.
 export interface CheckSuite {
@@ -138,6 +139,22 @@ export interface CheckSuite {
   headBranch: string | null;
   // Open pull requests whose head is this commit, by number. Empty for forks and plain pushes.
   pullRequests: number[];
+}
+
+/** Something a person outside the team did on one of our repos (outside-activity.ts). */
+export interface OutsideActivity {
+  did: "opened" | "reopened" | "commented" | "reviewed";
+  author: WebhookSender;
+  on: "issue" | "pull_request";
+  number: number;
+  /** The issue's or pull request's title. */
+  title: string;
+  /** The issue, pull request, comment or review itself. */
+  url: string;
+  /** The start of what they wrote, as Markdown. "" when they wrote nothing. */
+  body: string;
+  /** For a review: "approved", "changes_requested" or "commented". */
+  reviewState: string | null;
 }
 
 interface Base {
@@ -206,7 +223,12 @@ export type WebhookMessage =
   // Someone revoked the App's authorization to act as them (GitHub › Settings › Applications), so
   // their sign-in tokens stop working. GitHub sends it to every App whatever it subscribes to; it
   // has no installation. The only action is `revoked`.
-  | (Base & { event: "github_app_authorization"; senderId: number });
+  | (Base & { event: "github_app_authorization"; senderId: number })
+  | (Base & {
+      event: "outside_activity";
+      repository: { id: number; fullName: string };
+      activity: OutsideActivity;
+    });
 
 // The pull_request actions that give a PR a new title, description or head commit, and `closed`,
 // which says whether and when it merged. `edited` counts only when the title or description
@@ -519,7 +541,7 @@ function relayStarted(action: unknown, labels: string[]) {
   );
 }
 
-function stringOrNull(value: unknown) {
+export function stringOrNull(value: unknown) {
   return typeof value === "string" ? value : null;
 }
 
@@ -528,7 +550,7 @@ const numberOrNull = (value: unknown) => (typeof value === "number" ? value : nu
 /** A GitHub account's login, from a user object. */
 const loginOf = (user: unknown) => (isRecord(user) ? stringOrNull(user.login) : null);
 
-function isRecord(value: unknown): value is Record<string, any> {
+export function isRecord(value: unknown): value is Record<string, any> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 

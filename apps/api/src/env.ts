@@ -49,6 +49,9 @@ export interface Env extends AccessEnv {
   SLACK_BOT_TOKEN?: string;
   SLACK_SIGNING_SECRET?: string;
   FEEDBACK_SLACK_CHANNEL?: string;
+  // The channel id the same bot posts outside activity on our GitHub repos to
+  // (src/operator/outside-activity.ts; wrangler.jsonc vars). Unset, it goes to the ops Slack.
+  GITHUB_SLACK_CHANNEL?: string;
   // Test accounts that aren't operators, left out of operator pings: GitHub user ids,
   // comma-separated (wrangler.jsonc vars).
   OPERATOR_PINGS_IGNORE_GITHUB_IDS?: string;

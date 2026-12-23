@@ -32,6 +32,7 @@ import { clip } from "./feedback.ts";
 import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 import { deliverWebhookEvents } from "./event-webhooks.ts";
 import { feedbackBot, postFeedback } from "./slack-feedback.ts";
+import { outsideActivityPost, outsideActivityText } from "./outside-activity.ts";
 import { feedbackRoutine, fireRoutine, triageText } from "./feedback-routine.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { readBalance } from "../balance.ts";
@@ -137,6 +138,8 @@ function noticeKind(
       return "outsized";
     case "long_waits":
       return "long-waits";
+    case "outside_activity":
+      return "outside-activity";
     case "credit_granted":
       return "grant";
     case "balance_funded":
@@ -178,6 +181,8 @@ export function pingKey(message: OperatorPingMessage): string | null {
       return `payment_reversed:${message.objectId}:${message.reason}`;
     case "plan_changed":
       return `plan_changed:${message.subscriptionId}:${message.change}:${message.at}`;
+    case "outside_activity":
+      return `outside_activity:${message.deliveryId}`;
     case "text":
     case "event_delivery":
     case "install_group":
@@ -227,6 +232,9 @@ export async function renderOperatorPing(
   switch (message.kind) {
     case "text":
       return message.text;
+
+    case "outside_activity":
+      return outsideActivityText(db, message.repo, message.activity);
 
     // handleOperatorPingBatch delivers these before rendering: one goes to a webhook, and the other
     // posts several held pings together.
@@ -693,7 +701,8 @@ export async function handleOperatorPingBatch(
   const bot = feedbackBot(env);
   const db = createDb(env.DB);
   // Where a message goes: the triage routine for `feedback_triage`; feedback as the Slack bot when
-  // it's set up (slack-feedback.ts), so a ✅ on it can mark it addressed; the ops Slack for the rest
+  // it's set up (slack-feedback.ts), so a ✅ on it can mark it addressed; outside activity as the bot
+  // in its own channel (outside-activity.ts); the ops Slack for the rest
   // when their kind goes there (notify.ts). Null when that destination isn't set up.
   const deliver = (message: Exclude<OperatorPingMessage, { kind: "event_delivery" }>) => {
     if (message.kind === "feedback_triage")
@@ -701,7 +710,9 @@ export async function handleOperatorPingBatch(
     if (message.kind === "feedback" && bot)
       return (text: string) => postFeedback(bot, db, message.feedbackId, text, fetcher);
     const slack = opsSlack(env, noticeKind(message));
-    return slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
+    const post = slack ? (text: string) => postToWebhook(slack, text, fetcher) : null;
+    if (message.kind === "outside_activity") return outsideActivityPost(env, post, fetcher);
+    return post;
   };
   const dashboard = dashboardUrl(env);
   let loaded: Promise<Exclusions> | undefined;

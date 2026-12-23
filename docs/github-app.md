@@ -70,6 +70,18 @@ An org that hasn't accepted the main App's Organization Administration (Read) ge
 | Workflow run                            | Run titles, triggers and status for the History page.                                                                                                   |
 | Pull request                            | The PR title check.                                                                                                                                     |
 
+## Outside activity on our repos
+
+A webhook on the `relayrunner` GitHub org itself, not on an App, tells operators when someone outside the team opens or reopens an issue or pull request, comments, or submits a review. It covers every repo in the org, new ones included. It isn't part of the App because an Issues permission would ask every customer's installation to accept it.
+
+The webhooks Worker drops org members, repo collaborators and bots (`packages/github-webhooks/src/outside-activity.ts`), and the API posts the rest to #relayrunner-github as the RelayRunner Ops Slack bot (`apps/api/src/operator/outside-activity.ts`). If the bot can't post there, the message goes to the ops Slack instead.
+
+To set it up:
+
+1. Generate a secret with `openssl rand -hex 32` and save it in the Secrets Store as `GITHUB_ORG_WEBHOOK_SECRET`: `npx wrangler secrets-store secret create eac3493b9fef4234a832f5f3fdcc8a41 --name GITHUB_ORG_WEBHOOK_SECRET --scopes workers --remote`. Do this before the webhooks Worker deploys with the binding.
+2. Invite the bot to the channel named by `GITHUB_SLACK_CHANNEL` in `apps/api/wrangler.jsonc`: `/invite @RelayRunner Ops`.
+3. In the org's settings, under **Webhooks**, add one with the payload URL `https://webhooks.relayrunner.app/api/webhooks/github-org`, content type `application/json` and the same secret. Choose **Let me select individual events** and pick Issues, Issue comments, Pull requests and Pull request reviews. Turn off Pushes.
+
 ## Sign-in
 
 Better Auth uses the App's OAuth client as its GitHub provider (`GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`), so signing in to RelayRunner is authorizing the App. The callback URL is `<BETTER_AUTH_URL>/api/auth/callback/github`. The user token from sign-in lists the user's installations (`GET /user/installations`), which decides which workspaces they're a member of (`apps/api/src/github/memberships.ts`), and reads a personal account's billing (above).

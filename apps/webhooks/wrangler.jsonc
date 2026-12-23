@@ -14,7 +14,7 @@
   // and each would be another public, unprotected hostname.
   "preview_urls": false,
   // Custom domain on relayrunner.app, kept there after the move to relayrunner.dev:
-  // https://webhooks.relayrunner.app/api/webhooks/github (and -checks, -spend). All three GitHub
+  // https://webhooks.relayrunner.app/api/webhooks/github (and -checks, -spend, -org). All three GitHub
   // Apps post here, so it doesn't move.
   "routes": [{ "pattern": "webhooks.relayrunner.app", "custom_domain": true }],
   // Workers Logs, traces and Issues (errors grouped per Worker). Wrangler deploys overwrite
@@ -39,7 +39,7 @@
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // Locally, `wrangler dev` reads a local store: seed it once with
   //   wrangler secrets-store secret create eac3493b9fef4234a832f5f3fdcc8a41 --name GITHUB_WEBHOOK_SECRET --scopes workers
-  // (and the same for GITHUB_CHECK_WEBHOOK_SECRET and GITHUB_SPEND_WEBHOOK_SECRET).
+  // (and the same for GITHUB_CHECK_WEBHOOK_SECRET, GITHUB_SPEND_WEBHOOK_SECRET and GITHUB_ORG_WEBHOOK_SECRET).
   "secrets_store_secrets": [
     // The main RelayRunner App, at /api/webhooks/github.
     {
@@ -59,12 +59,18 @@
       "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
       "secret_name": "GITHUB_SPEND_WEBHOOK_SECRET",
     },
+    // The relayrunner org's own webhook (outside activity on our repos), at /api/webhooks/github-org.
+    {
+      "binding": "GITHUB_ORG_WEBHOOK_SECRET",
+      "store_id": "eac3493b9fef4234a832f5f3fdcc8a41",
+      "secret_name": "GITHUB_ORG_WEBHOOK_SECRET",
+    },
   ],
 
   // The staging copy, relayrunner-webhooks-staging (docs/staging.md). The staging dashboard
   // forwards https://staging.relayrunner.dev/api/webhooks/github here over its service binding, so
   // it needs no domain of its own. Only the staging App posts to it; the Checks and Spend Apps
-  // have no staging twins yet.
+  // and the org webhook have no staging twins.
   "env": {
     "staging": {
       "routes": [],

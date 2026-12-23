@@ -24,6 +24,7 @@ import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
+import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import { installActor } from "../operator/install-ping-queue.ts";
 import { pingUninstall } from "../operator/install-pings.ts";
 import { readUninstall } from "../operator/operator-pings.ts";
@@ -262,6 +263,18 @@ export async function processWebhook(
     // Throws to retry: check runs that never open leave the pull request without its lint.
     if (target) await startLintChecks(env, target);
     return { handler: "checks_app", lint: target !== null };
+  }
+  // The org's own webhook: outside activity on our repos, for the operators' Slack.
+  if (message.event === "outside_activity") {
+    const { deliveryId, repository, activity } = message;
+    const ping = {
+      kind: "outside_activity",
+      deliveryId,
+      repo: repository.fullName,
+      activity,
+    } as const;
+    if (!(await enqueueOperatorPing(ping))) throw new Error("outside activity not queued");
+    return { handler: "outside_activity" };
   }
   switch (message.event) {
     case "workflow_job": {

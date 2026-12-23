@@ -16,6 +16,7 @@
 import { tracing } from "cloudflare:workers";
 import { AppError, type ErrorCode } from "@relayrunner/errors";
 import {
+  toOutsideActivityMessage,
   toWebhookMessage,
   verifyGitHubSignature,
   type WebhookApp,
@@ -24,10 +25,11 @@ import {
 
 export interface Env {
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
-  // Secrets Store bindings; read with get(). One per GitHub App.
+  // Secrets Store bindings; read with get(). One per GitHub App, and one for our org's own webhook.
   GITHUB_WEBHOOK_SECRET: SecretsStoreSecret;
   GITHUB_CHECK_WEBHOOK_SECRET: SecretsStoreSecret;
   GITHUB_SPEND_WEBHOOK_SECRET: SecretsStoreSecret;
+  GITHUB_ORG_WEBHOOK_SECRET: SecretsStoreSecret;
 }
 
 // The paths GitHub posts to, one per App, each signed with that App's own secret and taking only
@@ -37,9 +39,11 @@ export interface Env {
 // Worker forwards /api/webhooks/* here over a service binding; this Worker's own workers.dev URL
 // and custom domain answer the same paths.
 interface Route {
-  secret: "GITHUB_WEBHOOK_SECRET" | "GITHUB_CHECK_WEBHOOK_SECRET" | "GITHUB_SPEND_WEBHOOK_SECRET";
+  secret: Exclude<keyof Env, "WEBHOOK_QUEUE">;
   events: ReadonlySet<WebhookMessage["event"]>;
   app?: WebhookApp;
+  // Reads a delivery into a queue message; toWebhookMessage unless the path says otherwise.
+  parse?: typeof toWebhookMessage;
 }
 const ROUTES: Record<string, Route> = {
   "/api/webhooks/github": {
@@ -66,6 +70,14 @@ const ROUTES: Record<string, Route> = {
     secret: "GITHUB_SPEND_WEBHOOK_SECRET",
     events: new Set(["installation"]),
     app: "spend",
+  },
+  // The webhook on the relayrunner org itself, not an App's: issues, pull requests, comments and
+  // reviews from people outside the team, for operators to hear about in Slack.
+  "/api/webhooks/github-org": {
+    secret: "GITHUB_ORG_WEBHOOK_SECRET",
+    events: new Set(["outside_activity"]),
+    app: "org",
+    parse: toOutsideActivityMessage,
   },
 };
 
@@ -108,7 +120,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     // A signed body that isn't JSON: nothing to act on.
   }
 
-  const parsed = toWebhookMessage(event, deliveryId, payload);
+  const parsed = (route.parse ?? toWebhookMessage)(event, deliveryId, payload);
   const message = parsed && route.events.has(parsed.event) ? { ...parsed, app } : null;
   const summary = {
     app,

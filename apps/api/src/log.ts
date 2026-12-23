@@ -116,6 +116,7 @@ const API_EVENTS = [
   "operator.digest_blocks_refused",
   "operator.digest_not_sent",
   "operator.ping_not_sent",
+  "operator.outside_activity_fell_back",
   "operator.ping_not_queued",
   "operator.event_webhook_failed",
   "operator.event_webhook_paused",

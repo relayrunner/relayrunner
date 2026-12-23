@@ -16,6 +16,8 @@ Two GitHub Apps post here, each to its own path and signed with its own Secrets 
 | `/api/webhooks/github`        | RelayRunner (routing, PR title check)   | `GITHUB_WEBHOOK_SECRET`       |
 | `/api/webhooks/github-checks` | RelayRunner Checks (opt-in lint checks) | `GITHUB_CHECK_WEBHOOK_SECRET` |
 
+The `relayrunner` org's own webhook posts to `/api/webhooks/github-org`, signed with `GITHUB_ORG_WEBHOOK_SECRET`. It carries outside activity on our repos, which the API posts to Slack ([docs/github-app.md](../../docs/github-app.md#outside-activity-on-our-repos)).
+
 Messages from the Checks App carry `app: "checks"`, so the consumer never runs the main App's work on them; it starts lint check runs for them instead.
 
 It is separate from the API so that API deploys, and bugs in processing, never change what GitHub sees. While the API is broken, messages wait and retry (30 seconds, doubling, up to about half an hour in total) instead of failing deliveries. Keep this Worker small: it should rarely need a deploy.

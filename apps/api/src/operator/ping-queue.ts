@@ -8,6 +8,7 @@
  */
 import { env } from "cloudflare:workers";
 import type { PlanId } from "@relayrunner/billing";
+import type { OutsideActivity } from "@relayrunner/github-webhooks";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 
@@ -117,6 +118,8 @@ export type OperatorPingMessage =
   | ({ kind: "payment_reversed" } & PaymentReversal)
   // A workspace subscribed to a plan, or its subscription is ending. Pinged for every workspace, ours too.
   | ({ kind: "plan_changed" } & PlanChange)
+  // Someone outside the team opened, commented on or reviewed something on one of our repos.
+  | { kind: "outside_activity"; deliveryId: string; repo: string; activity: OutsideActivity }
   // Already written, for an uninstall that couldn't be held: its workspace is gone by the time the
   // consumer runs.
   | { kind: "text"; text: string };

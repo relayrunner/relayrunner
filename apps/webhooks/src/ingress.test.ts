@@ -5,6 +5,7 @@ import { handleRequest, type Env } from "./ingress.ts";
 const secret = "test-secret";
 const checksSecret = "checks-secret";
 const spendSecret = "spend-secret";
+const orgSecret = "org-secret";
 
 class FakeQueue {
   sent: WebhookMessage[] = [];
@@ -46,6 +47,7 @@ function setup(envOverrides: Partial<Env> = {}, path = "/api/webhooks/github") {
     GITHUB_WEBHOOK_SECRET: storeSecret(secret),
     GITHUB_CHECK_WEBHOOK_SECRET: storeSecret(checksSecret),
     GITHUB_SPEND_WEBHOOK_SECRET: storeSecret(spendSecret),
+    GITHUB_ORG_WEBHOOK_SECRET: storeSecret(orgSecret),
     WEBHOOK_QUEUE: queue,
     ...envOverrides,
   } as unknown as Env;
@@ -280,6 +282,53 @@ describe("Spend App", () => {
       "x-hub-signature-256": await sign(workflowJob, spendSecret),
     });
     expect(response.status).toBe(202);
+    expect(queue.sent).toHaveLength(0);
+  });
+});
+
+describe("the org's own webhook", () => {
+  const orgPath = "/api/webhooks/github-org";
+  const comment = (association: string) =>
+    JSON.stringify({
+      action: "created",
+      sender: { id: 5, login: "octo" },
+      repository: { id: 1, full_name: "acme/app" },
+      issue: { number: 12, title: "Add a thing" },
+      comment: {
+        html_url: "https://github.com/acme/app/issues/12#issuecomment-1",
+        body: "I can help",
+        author_association: association,
+        user: { id: 5, login: "octo", type: "User" },
+      },
+    });
+  const deliver = async (body: string, signingSecret = orgSecret) => {
+    const { post, queue } = setup({}, orgPath);
+    const response = await post(body, {
+      "x-github-event": "issue_comment",
+      "x-github-delivery": "d-4",
+      "x-hub-signature-256": await sign(body, signingSecret),
+    });
+    return { status: response.status, sent: queue.sent };
+  };
+
+  test("queues an outsider's comment and drops a member's", async () => {
+    const outside = await deliver(comment("NONE"));
+    expect(outside.status).toBe(202);
+    expect(outside.sent).toEqual([
+      expect.objectContaining({ app: "org", event: "outside_activity", deliveryId: "d-4" }),
+    ]);
+    expect(await deliver(comment("MEMBER"))).toEqual({ status: 202, sent: [] });
+  });
+
+  test("refuses the main App's secret", async () => {
+    expect(await deliver(comment("NONE"), secret)).toEqual({ status: 401, sent: [] });
+  });
+
+  test("the main App's path ignores the same comment", async () => {
+    const { post, queue } = setup();
+    const body = comment("NONE");
+    const headers = { "x-github-event": "issue_comment", "x-hub-signature-256": await sign(body) };
+    expect((await post(body, headers)).status).toBe(202);
     expect(queue.sent).toHaveLength(0);
   });
 });
