@@ -1,16 +1,17 @@
 /**
  * Routing health for Admin › Routing: how relays ended across every workspace (got a runner right
  * away, queued for a full machine, or couldn't route), why they couldn't, and how long jobs waited
- * for a machine. Reads tables we already keep, each through an index over the window:
- * route_decision (relays that got a runner, and whether they waited), activity_event's
- * `job.unroutable` (relays that failed, with or without a walk down the runner order), and
- * workflow_job (when each job on a machine's `rr-` label was queued and started). Our own
- * workspaces and test accounts' are left out, as in the operator pings.
+ * for a machine. Reads tables we already keep: route_decision (relays that got a runner, and
+ * whether they waited), activity_event's `job.unroutable` (relays that failed, with or without a
+ * walk down the runner order), and workflow_job (when each job on a machine's `rr-` label was
+ * queued and started). Our own workspaces and test accounts' are left out, as in the operator pings.
  *
- * The big reads run one after another and sum or filter in SQL: D1 runs one query at a time, and
- * reading every workspace's jobs at once held up webhooks for seconds.
+ * Database cost: D1 runs one query at a time, so a slow one here holds up webhooks. The reads run
+ * one after another, each over a day or less, so others get a turn in between. The decisions are
+ * read per workspace from route_decision_step_workspace_idx, and the jobs by date from
+ * workflow_job_kind_created_idx.
  */
-import { and, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
+import { and, eq, gte, lt, type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { testAccounts } from "./operator-pings.ts";
@@ -18,6 +19,7 @@ import { parseGithubIds } from "./test-accounts.ts";
 import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
 import { DAY_MS, HOUR_MS } from "../time.ts";
+import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
 import { leadReason } from "../reports/unroutable.ts";
 import type {
@@ -33,6 +35,10 @@ export const ROUTING_RANGES = {
   "24h": { ms: 24 * HOUR_MS, bucketMs: HOUR_MS },
   "7d": { ms: 7 * 24 * HOUR_MS, bucketMs: 6 * HOUR_MS },
 } as const satisfies Record<RoutingRange, { ms: number; bucketMs: number }>;
+
+// Shorter than the other reads' day, since every workspace's jobs are read to find the ones on a
+// machine's label.
+const JOBS_SLICE_MS = 3 * HOUR_MS;
 
 /**
  * routingHealth for a range given as a query value (24 hours by default), leaving out the test
@@ -123,6 +129,55 @@ export function peakWaiting(
   return peaks;
 }
 
+/**
+ * The relays from `from` up to `to` that queued for a full machine, per workspace and bucket. Only
+ * the machine step queues, and only its decisions' rows are looked up.
+ */
+export function queuedQuery(from: number, to: number, bucket: SQL) {
+  const { routeDecision: decision, workspace } = schema;
+  return sql`
+    select ${decision.workspaceId} as workspaceId, ${bucket} as bucket, count(*) as jobs
+    from ${workspace} cross join ${decision}
+    where ${decision.step} = 'machine' and ${decision.workspaceId} = ${workspace.id}
+      and ${decision.createdAt} >= ${from} and ${decision.createdAt} < ${to}
+      and ${decision.waitedAt} is not null
+    group by 1, 2`;
+}
+
+/**
+ * The jobs queued from `from` up to `to` on a machine's label. By the job's own date, since re-running
+ * a run's failed jobs queues new ones with no new relay decision.
+ */
+export function machineJobsQuery(db: Db, from: number, to: number) {
+  const job = schema.workflowJob;
+  return db
+    .select({
+      installationId: job.installationId,
+      status: job.status,
+      createdAt: job.githubCreatedAt,
+      startedAt: job.startedAt,
+      completedAt: job.completedAt,
+    })
+    .from(job)
+    .where(
+      and(
+        eq(job.kind, "job"),
+        gte(job.githubCreatedAt, new Date(from)),
+        lt(job.githubCreatedAt, new Date(to)),
+        // A label of a machine's, in the labels' JSON. Few jobs have one: the rest stay in D1.
+        sql`instr(${job.labels}, ${`"${ROUTE_LABEL_PREFIX}`}) > 0`,
+      ),
+    );
+}
+
+type QueuedCount = Omit<DecisionCount, "step">;
+
+/** `from` to `to` in steps of `stepMs`, one read each, so other queries get a turn in between. */
+function* slices(from: number, to: number, stepMs: number) {
+  for (let start = from; start < to; start += stepMs)
+    yield [start, Math.min(start + stepMs, to)] as const;
+}
+
 export async function routingHealth(
   db: Db,
   range: RoutingRange,
@@ -136,9 +191,7 @@ export async function routingHealth(
   const bucketCount = ms / bucketMs;
   const bucketOf = (at: number) => Math.floor((at - from) / bucketMs);
 
-  const decision = schema.routeDecision;
   const event = schema.activityEvent;
-  const job = schema.workflowJob;
   const [workspaces, internal, tests] = await Promise.all([
     db
       .select({
@@ -151,46 +204,23 @@ export async function routingHealth(
     internalWorkspaceIds(db),
     testAccounts(db, options.ignoredGithubIds ?? []),
   ]);
-  // A relay that couldn't route is counted from its event, which setup failures have too.
-  const bucketSql = sql<number>`cast((${decision.createdAt} - ${from}) / ${bucketMs} as integer)`;
-  const decisions = await db
-    .select({
-      workspaceId: decision.workspaceId,
-      bucket: bucketSql.as("bucket"),
-      relays: sql<number>`count(*)`,
-      queued: sql<number>`count(${decision.waitedAt})`,
-    })
-    .from(decision)
-    .where(and(gte(decision.createdAt, new Date(from)), isNotNull(decision.step)))
-    .groupBy(decision.workspaceId, sql`bucket`);
   const failures = await db
     .select({ workspaceId: event.workspaceId, data: event.data, occurredAt: event.occurredAt })
     .from(event)
     .where(and(eq(event.type, "job.unroutable"), gte(event.occurredAt, new Date(from))));
-  // Jobs queued up to a route's lifetime before the window can still be waiting in it. A day at a
-  // time, so other queries get a turn in between.
-  const jobs = [];
-  for (let start = from - ROUTE_TTL_MS; start < to; start += DAY_MS)
-    jobs.push(
-      ...(await db
-        .select({
-          installationId: job.installationId,
-          status: job.status,
-          createdAt: job.githubCreatedAt,
-          startedAt: job.startedAt,
-          completedAt: job.completedAt,
-        })
-        .from(job)
-        .where(
-          and(
-            eq(job.kind, "job"),
-            gte(job.githubCreatedAt, new Date(start)),
-            lt(job.githubCreatedAt, new Date(Math.min(start + DAY_MS, to))),
-            // A label of a machine's, in the labels' JSON. Few jobs have one: the rest stay in D1.
-            sql`instr(${job.labels}, ${`"${ROUTE_LABEL_PREFIX}`}) > 0`,
-          ),
-        )),
+  const decisions: DecisionCount[] = [];
+  const waited: QueuedCount[] = [];
+  const bucketSql = sql`cast((${schema.routeDecision.createdAt} - ${from}) / ${bucketMs} as integer)`;
+  for (const [start, end] of slices(from, to, DAY_MS)) {
+    decisions.push(
+      ...(await db.all<DecisionCount>(decisionsQuery(new Date(start), new Date(end), bucketSql))),
     );
+    waited.push(...(await db.all<QueuedCount>(queuedQuery(start, end, bucketSql))));
+  }
+  // Jobs queued up to a route's lifetime before the window can still be waiting in it.
+  const jobs = [];
+  for (const [start, end] of slices(from - ROUTE_TTL_MS, to, JOBS_SLICE_MS))
+    jobs.push(...(await machineJobsQuery(db, start, end)));
 
   const counted = (id: string) => !internal.has(id) && !tests.workspaces.has(id);
   const byInstallation = new Map(workspaces.map((w) => [w.installationId, w.id]));
@@ -221,16 +251,23 @@ export async function routingHealth(
   let routed = 0;
   let queued = 0;
   for (const row of decisions) {
-    if (!counted(row.workspaceId)) continue;
+    // A relay that couldn't route is counted from its event below, which setup failures have too.
+    if (row.step === null || !counted(row.workspaceId)) continue;
+    tally(row.workspaceId).relays += row.jobs;
+    routed += row.jobs;
     const bucket = buckets[row.bucket];
-    const t = tally(row.workspaceId);
-    t.relays += row.relays;
-    t.queued += row.queued;
-    queued += row.queued;
-    routed += row.relays - row.queued;
+    if (bucket) bucket.routed += row.jobs;
+  }
+  // The decisions include the ones that queued: move those over.
+  for (const row of waited) {
+    if (!counted(row.workspaceId)) continue;
+    tally(row.workspaceId).queued += row.jobs;
+    queued += row.jobs;
+    routed -= row.jobs;
+    const bucket = buckets[row.bucket];
     if (!bucket) continue;
-    bucket.queued += row.queued;
-    bucket.routed += row.relays - row.queued;
+    bucket.queued += row.jobs;
+    bucket.routed -= row.jobs;
   }
 
   const reasonCounts = new Map<string, ReasonCount>();
