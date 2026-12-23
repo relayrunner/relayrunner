@@ -8,13 +8,13 @@
 
 import type { LongWait } from "@relayrunner/api-types";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { type HostedProviderId, hostedProviderOf } from "@relayrunner/providers";
+import type { HostedProviderId } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
-import { isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
-import { DAY_MS } from "../time.ts";
+import { stepKeyOf } from "../providers/catalog/cloud-providers.ts";
+import { DAY_MS, utcDay } from "../time.ts";
 import { isMac } from "./provider-backlog.ts";
 import { SLOW_START_MS } from "./provider-takeover.ts";
 import { pickedLabel } from "./route-decisions.ts";
@@ -24,18 +24,17 @@ type JobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
 // How many UTC days count, today included.
 const COUNTED_DAYS = 7;
 
-/** One provider's long waits, by UTC day (days since the epoch). */
+/** One provider's long waits, by the UTC midnight starting each day. */
 export type WaitDays = Record<number, number>;
 
-const dayOf = (now: number) => Math.floor(now / DAY_MS);
-
 const counted = (days: WaitDays, now: number) =>
-  Object.entries(days).filter(([day]) => Number(day) > dayOf(now) - COUNTED_DAYS);
+  Object.entries(days).filter(([day]) => Number(day) > utcDay(now) - COUNTED_DAYS * DAY_MS);
 
 /** The days with one more wait today, without those too old to count. */
 export function addWait(days: WaitDays, now: number): WaitDays {
   const kept: WaitDays = Object.fromEntries(counted(days, now));
-  kept[dayOf(now)] = (kept[dayOf(now)] ?? 0) + 1;
+  const today = utcDay(now);
+  kept[today] = (kept[today] ?? 0) + 1;
   return kept;
 }
 
@@ -50,13 +49,6 @@ export function longWaits(
   });
 }
 
-// macOS runners have a limit of their own on most providers, and a step's one number would hold back
-// its Linux jobs too, so their waits say nothing about it.
-function providerOf(label: string) {
-  if (isMac(label)) return null;
-  return isGitHubHostedLabel(label.toLowerCase()) ? "github" : hostedProviderOf(label);
-}
-
 /**
  * The provider a routed job that just started had waited over SLOW_START_MS on, or null. The job's
  * stored row must still say `queued`, so this comes before the delivery is stored, and a redelivery
@@ -69,7 +61,9 @@ async function waitedOn(db: Db, { action, job, repository }: JobMessage) {
   const startedAt = Date.parse(job.startedAt ?? "");
   // Most jobs start soon after GitHub made them, and need no read.
   if (!(startedAt - Date.parse(job.createdAt) > SLOW_START_MS)) return null;
-  const key = providerOf(label);
+  // macOS runners have a limit of their own on most providers, and a step's one number would hold
+  // back its Linux jobs too, so their waits say nothing about it.
+  const key = isMac(label) ? null : stepKeyOf(label);
   if (!key) return null;
   const t = schema.workflowJob;
   const [row] = await db

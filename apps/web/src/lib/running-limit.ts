@@ -40,11 +40,11 @@ export function limitSuggestion(
   steps: RunnerStep[],
   index: number,
   waits: LongWait[],
-  usable: (key: RunnerStep["key"]) => boolean = () => true,
+  usable: (key: RunnerStep["key"]) => boolean,
 ): { jobs: number; next: boolean } | null {
   const step = steps[index]!;
   const same = (other: RunnerStep) => other.key === step.key && !other.skipped;
-  if (step.skipped || steps.findIndex(same) !== index) return null;
+  if (steps.findIndex(same) !== index) return null;
   if (steps.some((s) => same(s) && (maxRunningOf(s) || maxWaitOf(s) !== undefined))) return null;
   const jobs = waits.find((wait) => wait.key === step.key)?.jobs ?? 0;
   if (jobs < KEEPS_WAITING_JOBS) return null;

@@ -39,6 +39,7 @@ import {
   stepMachineRunners,
   type RunnerKey,
   type RunnerStep,
+  type RunningMax,
 } from "@relayrunner/runner-order";
 import {
   HOSTED_PROVIDER_IDS,
@@ -936,26 +937,12 @@ function StepRow({
             <p key={note}>{note}</p>
           ))}
           {waiting && (
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <p className="min-w-0 flex-[1_1_16rem]">
-                {`${waiting.jobs.toLocaleString("en-US")} jobs waited over 10 minutes here in the last 7 days. `}
-                {plan &&
-                  waiting.next &&
-                  `Your plan runs ${runningText(plan.limit, plan.unit)} at once. `}
-                {waiting.next
-                  ? "With a running limit, new jobs go to the next step when this one is full."
-                  : "Add a runner below this one, then set a running limit here to send new jobs there when this one is full."}
-              </p>
-              {editable && waiting.next && (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={() => (plan ? onChange(withMaxRunning(step, plan)) : setLimiting(true))}
-                >
-                  {plan ? `Limit to ${runningText(plan.limit, plan.unit)}` : "Set a limit"}
-                </Button>
-              )}
-            </div>
+            <WaitingNote
+              waiting={waiting}
+              plan={plan}
+              editable={editable}
+              onLimit={() => (plan ? onChange(withMaxRunning(step, plan)) : setLimiting(true))}
+            />
           )}
           {(warning || unapplied) && (
             <p className="flex items-start gap-1.5">
@@ -1826,4 +1813,40 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
+}
+
+// Says that jobs keep waiting on a step, and offers a running limit once a later step can take them.
+function WaitingNote({
+  waiting,
+  plan,
+  editable,
+  onLimit,
+}: {
+  waiting: { jobs: number; next: boolean };
+  plan: RunningMax | null;
+  editable: boolean;
+  onLimit: () => void;
+}) {
+  const waited = `${waiting.jobs.toLocaleString("en-US")} jobs waited over 10 minutes here in the last 7 days.`;
+  if (!waiting.next)
+    return (
+      <p>
+        {waited} Add a runner below this one, then set a running limit here to send new jobs there
+        when this one is full.
+      </p>
+    );
+  const limit = plan && runningText(plan.limit, plan.unit);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <p className="min-w-0 flex-[1_1_16rem]">
+        {waited} {limit && `Your plan runs ${limit} at once. `}With a running limit, new jobs go to
+        the next step when this one is full.
+      </p>
+      {editable && (
+        <Button size="xs" variant="outline" onClick={onLimit}>
+          {limit ? `Limit to ${limit}` : "Set a limit"}
+        </Button>
+      )}
+    </div>
+  );
 }

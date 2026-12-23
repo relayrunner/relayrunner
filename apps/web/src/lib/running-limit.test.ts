@@ -26,7 +26,7 @@ describe("limitSuggestion", () => {
     ["the next step is the same provider", [depot, depot], { jobs: 12, next: false }],
     ["few jobs waited", [github, depot], null],
   ])("%s", (_name, steps, expected) => {
-    expect(limitSuggestion(steps, 0, waits)).toEqual(expected);
+    expect(limitSuggestion(steps, 0, waits, () => true)).toEqual(expected);
   });
 
   test("not on to a provider that can't run jobs", () => {
@@ -35,9 +35,12 @@ describe("limitSuggestion", () => {
   });
 
   test("only on the first of a provider's steps", () => {
-    expect(limitSuggestion([depot, github, depot], 2, waits)).toBeNull();
+    expect(limitSuggestion([depot, github, depot], 2, waits, () => true)).toBeNull();
     const off: RunnerStep = { ...depot, skipped: true };
-    expect(limitSuggestion([off, depot, github], 1, waits)).toEqual({ jobs: 12, next: true });
+    expect(limitSuggestion([off, depot, github], 1, waits, () => true)).toEqual({
+      jobs: 12,
+      next: true,
+    });
   });
 });
 
