@@ -17,3 +17,7 @@ export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}$
 
 /** Whether a runner is one a takeover registered (for this job or another). */
 export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);
+
+/** Whether the runner that took a job is another job's takeover, which ended it by mistake. */
+export const isOtherTakeoverRunner = (name: string, jobId: number) =>
+  isTakeoverRunner(name) && name !== takeoverRunnerName(jobId);

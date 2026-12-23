@@ -78,7 +78,8 @@ export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boo
 
 /**
  * The error on a job a takeover's runner was offered in place of the one it came for. It's re-run
- * once the run finishes: a routed job by its relay, any other by itself.
+ * once the run finishes: a routed job by its relay when a single one routed it, any other by itself
+ * or with the run's other failed jobs.
  */
 export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId): string {
   return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
