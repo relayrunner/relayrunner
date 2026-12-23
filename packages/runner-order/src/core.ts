@@ -226,6 +226,11 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 
+/** The providers an order can send jobs to, first to last, each once: steps turned off don't count. */
+export const activeKeys = (order: RunnerOrder): RunnerKey[] => [
+  ...new Set(order.steps.filter((step) => !step.skipped).map((step) => step.key)),
+];
+
 /** Whether a step's spend limit is a one-time limit, which never starts over by itself. */
 export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;

@@ -175,7 +175,7 @@ const JOBS: SampleJob[] = [
 export const PUBLIC_REPO = "acme/docs";
 
 // How the workspace's own machines compare with a hosted runner.
-const MACHINE_SPEED = 0.55;
+export const MACHINE_SPEED = 0.55;
 
 // How much longer or shorter than usual a job's runs take: 20 runs in order, the 10th and 11th
 // around its usual time and the 18th 1.6 times it.

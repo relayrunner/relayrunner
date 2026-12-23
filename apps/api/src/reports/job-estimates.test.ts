@@ -1,0 +1,516 @@
+import type { JobEstimates } from "@relayrunner/api-types";
+import { BASE_BOOK, SKIPS_PERSONAL_ACCOUNTS, SKIPS_PUBLIC_REPOS } from "@relayrunner/providers";
+import { relayInputs, RUNNER_EXAMPLES } from "@relayrunner/runner-order";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { beforeAll, describe, expect, test } from "vitest";
+import { createDb, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import * as testing from "../testing.ts";
+import { estimateJobs, type History, historyQuery, type JobHistory } from "./job-estimates.ts";
+
+const NOW = Date.now();
+const MINUTE = 60_000;
+const GITHUB = "github:linux-2-core";
+const DEPOT = "depot:depot-ubuntu-24.04";
+const githubRate = BASE_BOOK.usd("github", "linux-2-core", NOW)!;
+
+const linux = (provider: string, label: string, vcpus: number | null) => ({
+  labels: provider === "machine" ? ["self-hosted"] : [label],
+  group: provider === "github" ? "GitHub Actions" : null,
+  provider,
+  label,
+  vcpus,
+  platform: provider === "machine" ? null : ("linux" as const),
+});
+
+const lanes: History["lanes"] = {
+  machine: linux("machine", "Self-hosted", null),
+  [GITHUB]: linux("github", "ubuntu-latest", 2),
+  [DEPOT]: linux("depot", "depot-ubuntu-24.04", 2),
+};
+
+function job(fields: Partial<JobHistory> = {}): JobHistory {
+  return {
+    repositoryId: 1,
+    repository: "acme/app",
+    isPublic: false,
+    isPersonal: false,
+    workflow: "CI",
+    name: "test",
+    times: { [GITHUB]: { runs: 20, ms: 10 * MINUTE, varies: false } },
+    placed: [{ step: "github", lane: GITHUB, passed: [], runs: 100 }],
+    inputs: relayInputs({
+      machine: ["self-hosted"],
+      github: ["ubuntu-latest"],
+      depot: ["depot-ubuntu-24.04"],
+    }),
+    unsure: [],
+    router: null,
+    ...fields,
+  };
+}
+
+const run = (jobs: JobHistory[], ratios: History["ratios"] = {}) =>
+  estimateJobs({ lanes, ratios, jobs }, ["github", "machine", "depot"], BASE_BOOK, NOW);
+
+describe("job estimates", () => {
+  test("uses the job's own runs once there are enough", () => {
+    const [{ steps }] = run([job()]).jobs;
+    expect(steps.github).toEqual({
+      runner: "ubuntu-latest",
+      ms: 10 * MINUTE,
+      usd: 10 * githubRate,
+      basis: "runs",
+      runs: 20,
+    });
+  });
+
+  test("scales another runner's time by how the two compare", () => {
+    const ratios = { machine: { [GITHUB]: { ratio: 0.5, sharedJobs: 4 } } };
+    // Two runs of its own are too few to go on.
+    const times = {
+      ...job().times,
+      machine: { runs: 2, ms: 30 * MINUTE, varies: false },
+    };
+    const [{ steps }] = run([job({ times })], ratios).jobs;
+    expect(steps.machine).toEqual({
+      runner: "Self-hosted",
+      ms: 5 * MINUTE,
+      usd: 0,
+      basis: "speed",
+      runs: 20,
+      from: "ubuntu-latest",
+      sharedJobs: 4,
+    });
+  });
+
+  test("guesses from a runner of the same size, and from nothing else", () => {
+    const same = run([job()]).jobs[0]!.steps;
+    expect(same.depot).toMatchObject({ basis: "size", from: "ubuntu-latest", ms: 10 * MINUTE });
+    expect(same.depot!.usd).toBeGreaterThan(0);
+    // A machine's size isn't known, but it's free however long the job takes.
+    expect(same.machine).toMatchObject({ basis: "none", ms: null, usd: 0 });
+    const bigger = { ...job().inputs!, depot: ["depot-ubuntu-24.04-4"] };
+    expect(run([job({ inputs: bigger })]).jobs[0]!.steps.depot).toMatchObject({
+      basis: "none",
+      ms: null,
+      usd: null,
+    });
+  });
+
+  test("leaves out steps the job can't run on", () => {
+    const inputs = relayInputs({ github: ["ubuntu-latest"], depot: ["auto"] });
+    expect(Object.keys(run([job({ inputs })]).jobs[0]!.steps)).toEqual(["github"]);
+    // Public repos never run on machines, and GitHub's standard runners are free there.
+    const open = run([job({ isPublic: true })]).jobs[0]!.steps;
+    expect(open.machine).toBeUndefined();
+    expect(open.github!.usd).toBe(0);
+  });
+
+  test("sizes a sandbox as the job's other runners, whatever its input says", () => {
+    const inputs = relayInputs({ github: ["ubuntu-latest"], modal: ["auto"] });
+    const on = (inputs: JobHistory["inputs"], isPublic = false) =>
+      estimateJobs(
+        { lanes, ratios: {}, jobs: [job({ inputs, isPublic })] },
+        ["modal"],
+        BASE_BOOK,
+        NOW,
+      ).jobs[0]?.steps.modal;
+    expect(on(inputs)).toMatchObject({ runner: "Modal 2 vCPU", basis: "size", ms: 10 * MINUTE });
+    expect(on(inputs, true)).toBeUndefined();
+    expect(on(relayInputs({ github: ["macos-latest"], modal: ["auto"] }))).toBeUndefined();
+  });
+
+  test("goes by the job's own runs where its pick can't say", () => {
+    const depot = { [DEPOT]: { runs: 9, ms: MINUTE, varies: false } };
+    const on = (times: JobHistory["times"]) =>
+      run([job({ times, unsure: ["depot"] })]).jobs[0]!.steps.depot;
+    expect(on(depot)).toMatchObject({ basis: "runs", ms: MINUTE });
+    expect(on(job().times)).toBeUndefined();
+  });
+
+  test("keeps a personal account's jobs off providers that only serve organizations", () => {
+    const key = SKIPS_PERSONAL_ACCOUNTS[0]!;
+    const inputs = relayInputs({ github: ["ubuntu-latest"], [key]: [RUNNER_EXAMPLES[key]] });
+    const on = (isPersonal: boolean) =>
+      estimateJobs(
+        { lanes, ratios: {}, jobs: [job({ inputs, isPersonal })] },
+        ["github", key],
+        BASE_BOOK,
+        NOW,
+      ).jobs[0]!.steps[key];
+    expect(on(false)).toBeDefined();
+    expect(on(true)).toBeUndefined();
+  });
+
+  test("prices a larger GitHub runner", () => {
+    const large = "github:ubuntu-24.04-16core";
+    const [{ steps }] = estimateJobs(
+      {
+        lanes: { ...lanes, [large]: linux("github", "ubuntu-24.04-16core", 16) },
+        ratios: {},
+        jobs: [
+          job({
+            inputs: relayInputs({ github: ["ubuntu-24.04-16core"] }),
+            times: { [large]: { runs: 50, ms: 10 * MINUTE, varies: false } },
+          }),
+        ],
+      },
+      ["github"],
+      BASE_BOOK,
+      NOW,
+    ).jobs;
+    expect(steps.github).toMatchObject({ basis: "runs", ms: 10 * MINUTE });
+    expect(steps.github!.usd).toBeGreaterThan(10 * githubRate);
+  });
+
+  test("never takes a 2 vCPU runner to be as fast as GitHub's in a public repo", () => {
+    const key = `${GITHUB}:public`;
+    const bigger = { ...lanes, [key]: { ...linux("github", "ubuntu-latest", 4) } };
+    const times = { [key]: { runs: 50, ms: 10 * MINUTE, varies: false } };
+    const on = (label: string) => {
+      const inputs = relayInputs({ github: ["ubuntu-latest"], depot: [label] });
+      return estimateJobs(
+        { lanes: bigger, ratios: {}, jobs: [job({ inputs, times, isPublic: true })] },
+        ["github", "depot"],
+        BASE_BOOK,
+        NOW,
+      ).jobs[0]!.steps;
+    };
+    expect(on("depot-ubuntu-24.04").github).toMatchObject({ basis: "runs", usd: 0 });
+    expect(on("depot-ubuntu-24.04").depot).toMatchObject({ basis: "none", ms: null });
+    expect(on("depot-ubuntu-24.04-4").depot).toMatchObject({ basis: "size", ms: 10 * MINUTE });
+  });
+
+  test("has no price for a runner paid from the balance", () => {
+    const leased = { ...linux("depot", "Depot 4 vCPU", 4), leased: true as const };
+    const times = { "depot:4cpu": { runs: 9, ms: MINUTE, varies: false } };
+    const [{ steps }] = estimateJobs(
+      { lanes: { ...lanes, "depot:4cpu": leased }, ratios: {}, jobs: [job({ times })] },
+      ["depot"],
+      BASE_BOOK,
+      NOW,
+    ).jobs;
+    expect(steps.depot).toMatchObject({ runner: "Depot 4 vCPU", ms: MINUTE, usd: null });
+  });
+
+  test("keeps public repos off a provider that skips them, unless the job ran there", () => {
+    const boat = SKIPS_PUBLIC_REPOS[0]!;
+    const label = RUNNER_EXAMPLES[boat];
+    const inputs = relayInputs({ github: ["ubuntu-latest"], [boat]: [label] });
+    const on = (times: JobHistory["times"]) =>
+      estimateJobs(
+        { lanes, ratios: {}, jobs: [job({ inputs, isPublic: true, times })] },
+        [boat],
+        BASE_BOOK,
+        NOW,
+      ).jobs[0]?.steps[boat];
+    expect(on(job().times)).toBeUndefined();
+    const ran = { [`${boat}:${label}`]: { runs: 9, ms: MINUTE, varies: false } };
+    expect(on(ran)).toMatchObject({ basis: "runs", ms: MINUTE });
+  });
+
+  test("has no price for a runner it can't price", () => {
+    const inputs = relayInputs({ github: ["our-big-runner"] });
+    const times = { "other:our-big-runner": { runs: 9, ms: MINUTE, varies: false } };
+    const history = { ...lanes, "other:our-big-runner": linux("other", "our-big-runner", null) };
+    const only = job({ inputs, times });
+    const [{ steps }] = estimateJobs(
+      { lanes: history, ratios: {}, jobs: [only] },
+      ["github"],
+      BASE_BOOK,
+      NOW,
+    ).jobs;
+    expect(steps.github).toMatchObject({ runner: "our-big-runner", ms: MINUTE, usd: null });
+  });
+
+  describe("another order", () => {
+    const measured = {
+      ...job().times,
+      machine: { runs: 20, ms: 4 * MINUTE, varies: false },
+    };
+
+    test("adds up what the runs would have saved", () => {
+      const { alternatives } = run([job({ times: measured })]);
+      expect(alternatives).toEqual([
+        {
+          first: "machine",
+          runs: 100,
+          usdSaved: expect.closeTo(1000 * githubRate, 6),
+          msSaved: 600 * MINUTE,
+        },
+      ]);
+    });
+
+    test("leaves runs a step already passed on where they went", () => {
+      const placed = [
+        { step: "github", lane: GITHUB, passed: ["machine"], runs: 90 },
+        { step: "github", lane: GITHUB, passed: [], runs: 10 },
+        { step: "machine", lane: "machine", passed: [], runs: 50 },
+      ];
+      expect(run([job({ times: measured, placed })]).alternatives[0]).toMatchObject({ runs: 10 });
+    });
+
+    test("leaves out runs on another runner than the estimate's", () => {
+      const placed = [
+        { step: "github", lane: "github:macos", passed: [], runs: 200 },
+        { step: "github", lane: GITHUB, passed: [], runs: 10 },
+      ];
+      expect(run([job({ times: measured, placed })]).alternatives[0]).toMatchObject({ runs: 10 });
+    });
+
+    test("never counts a guess or uneven times", () => {
+      // Depot is only guessed from GitHub's size, and the machine has nothing.
+      expect(run([job()]).alternatives).toEqual([]);
+      const uneven = { ...measured, machine: { ...measured.machine, varies: true } };
+      expect(run([job({ times: uneven })]).alternatives).toEqual([]);
+    });
+
+    test("leaves out a job set to its own first runner", () => {
+      const auto = {
+        id: 1,
+        repositoryId: 1,
+        repository: "acme/app",
+        workflowPath: ".github/workflows/ci.yml",
+        workflow: "CI",
+        relayJob: "relay-test",
+        size: null,
+        cpus: null,
+        first: "github" as const,
+        pinned: null,
+        updatedAt: null,
+        lastSeenAt: NOW,
+      };
+      const only = job({ times: measured });
+      const answer = estimateJobs(
+        { lanes, ratios: {}, jobs: [only] },
+        ["github", "machine"],
+        BASE_BOOK,
+        NOW,
+        [auto],
+      );
+      expect(answer.alternatives).toEqual([]);
+      expect(answer.jobs).toHaveLength(1);
+    });
+  });
+});
+
+describe("GET /workspaces/:id/job-estimates", () => {
+  let env: Env;
+  let ids = 980_000;
+  type Timing = typeof schema.jobTiming.$inferInsert;
+  type Decision = typeof schema.routeDecision.$inferInsert;
+
+  beforeAll(async () => {
+    env = await testing.createTestEnv();
+  });
+
+  // A workspace whose jobs ran six times each on GitHub and on a machine.
+  async function routedWorkspace(slug: string, installationId: number) {
+    const { cookie: signedIn } = await testing.signIn(env);
+    const { workspace, cookie } = await testing.createWorkspace(env, signedIn, slug, slug);
+    const db = createDb(env.DB);
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: installationId,
+      accountLogin: `${slug}-org`,
+      accountType: "Organization",
+    });
+    await testing.useInstallation(env, workspace.id, installationId);
+    await db.insert(schema.githubRepository).values({
+      id: installationId,
+      installationId,
+      fullName: `acme/${slug}`,
+      private: true,
+      githubStateAt: new Date(),
+    });
+    const timings: Timing[] = [];
+    const picks: Decision[] = [];
+    const runJob = (name: string, on: "github" | "machine", minutes: number, router?: string) => {
+      ids += 1;
+      const completed = NOW - 3_600_000;
+      const runner = on === "github" ? "ubuntu-latest" : `rr-${ids}`;
+      timings.push({
+        id: ids,
+        installationId,
+        repositoryId: installationId,
+        repositoryFullName: `acme/${slug}`,
+        runId: ids,
+        runAttempt: 1,
+        workflowName: "CI",
+        name,
+        labels: [runner],
+        conclusion: "success",
+        runnerName: "runner",
+        machineId: null,
+        runnerGroupName: on === "github" ? "GitHub Actions" : "Default",
+        startedAt: new Date(completed - minutes * MINUTE),
+        completedAt: new Date(completed),
+      });
+      picks.push({
+        workspaceId: workspace.id,
+        repositoryId: installationId,
+        runId: ids,
+        runAttempt: 1,
+        pickJobId: `pick-${ids}`,
+        step: on,
+        runner,
+        // GitHub had the job after a full machine passed it on, every other time.
+        skipped: on === "github" && ids % 2 ? [{ key: "machine", reason: "machine_full" }] : [],
+        notInOrder: [],
+        machine: ["self-hosted"],
+        github: ["ubuntu-latest"],
+        createdAt: new Date(completed - 3_600_000),
+        ...(router && { router }),
+      });
+    };
+    for (let i = 0; i < 6; i += 1)
+      for (const name of ["lint", "build", "test (node 22)", "test (node 24)"]) {
+        runJob(name, "github", 10);
+        runJob(name, "machine", 4);
+      }
+    // Ran only on GitHub, so its time on a machine comes from the others.
+    for (let i = 0; i < 6; i += 1) runJob("e2e", "github", 20);
+    for (let i = 0; i < 6; i += 1) runJob("nightly", "github", 20, "lite");
+    for (let i = 0; i < timings.length; i += 5) {
+      await db.insert(schema.jobTiming).values(timings.slice(i, i + 5));
+      await db.insert(schema.routeDecision).values(picks.slice(i, i + 4));
+      if (picks[i + 4]) await db.insert(schema.routeDecision).values(picks[i + 4]!);
+    }
+    return { workspaceId: workspace.id, cookie, db, count: timings.length };
+  }
+
+  test("estimates every job on every step, from its own runs and the others'", async () => {
+    const { workspaceId, cookie, db, count } = await routedWorkspace("estimates", 8810);
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as JobEstimates;
+    expect(body.order).toEqual(["machine", "github"]);
+    // A job that asks for a router config walks another order.
+    expect(body.jobs.map(({ name, runs }) => [name, runs])).toEqual([
+      ["build", 12],
+      ["lint", 12],
+      ["test (node 22)", 12],
+      ["test (node 24)", 12],
+      ["e2e", 6],
+    ]);
+    const e2e = body.jobs[4]!.steps;
+    expect(e2e.github).toMatchObject({ basis: "runs", ms: 20 * MINUTE, runs: 6 });
+    expect(e2e.machine).toMatchObject({ basis: "speed", ms: 8 * MINUTE, usd: 0, sharedJobs: 4 });
+    // GitHub first takes longer and costs more, so there's nothing to say about it.
+    expect(body.alternatives).toEqual([]);
+
+    // That order's own estimates, once the workspace has it.
+    const lite = `/workspaces/${workspaceId}/job-estimates?router=lite`;
+    expect((await testing.call(env, lite, cookie)).status).toBe(404);
+    await testing.call(
+      env,
+      `/workspaces/${workspaceId}/runner-order?router=lite`,
+      cookie,
+      { steps: [{ key: "github" }] },
+      "PUT",
+    );
+    const asked = (await (await testing.call(env, lite, cookie)).json()) as JobEstimates;
+    expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
+
+    const { meta } = await db.run(historyQuery(workspaceId, new Date(NOW - 30 * 86_400_000)));
+    // A few rows a job: its own, its picks and the sorter.
+    expect(meta.rows_read).toBeLessThan(count * 12);
+  });
+
+  test("tells apart what picks that got the same runner asked for", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("twins", 8813);
+    const [latest] = await db
+      .select()
+      .from(schema.routeDecision)
+      .where(
+        and(eq(schema.routeDecision.workspaceId, workspaceId), isNull(schema.routeDecision.router)),
+      )
+      .orderBy(desc(schema.routeDecision.id))
+      .limit(1);
+    // Another relay of e2e's last run, which routes several jobs, and one that names Depot.
+    const { id: _id, ...twin } = latest!;
+    const add = (fields: Partial<Decision>) =>
+      db.insert(schema.routeDecision).values({ ...twin, ...fields });
+    await add({ pickJobId: "twin:e2e" });
+    await add({ pickJobId: "twin-2", hosted: { depot: ["depot-ubuntu-24.04"] } });
+    const read = async () => {
+      const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+      return ((await res.json()) as JobEstimates).jobs.find(({ name }) => name === "e2e");
+    };
+    // It may be the batch's, whose jobs never go to a machine.
+    expect(Object.keys((await read())!.steps)).toEqual(["github"]);
+    // Nor is it clear which order it walks once one of them asks for a router config.
+    await add({ pickJobId: "twin-3", router: "lite" });
+    expect(await read()).toBeUndefined();
+  });
+
+  test("estimates a sandbox step from the runs there", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("sandboxed", 8814);
+    const mine = eq(schema.routeDecision.workspaceId, workspaceId);
+    for (const pick of await db.select().from(schema.routeDecision).where(mine)) {
+      if (pick.step !== "machine") continue;
+      const label = `relayrunner-modal-4cpu-${String(pick.runId).padStart(8, "0")}`;
+      await db
+        .update(schema.routeDecision)
+        .set({ step: "modal", runner: label })
+        .where(eq(schema.routeDecision.id, pick.id));
+      await db
+        .update(schema.jobTiming)
+        .set({ labels: [label] })
+        .where(eq(schema.jobTiming.id, pick.runId));
+    }
+    await testing.call(
+      env,
+      `/workspaces/${workspaceId}/runner-order`,
+      cookie,
+      { steps: [{ key: "modal" }, { key: "github" }] },
+      "PUT",
+    );
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+    const { jobs } = (await res.json()) as JobEstimates;
+    expect(jobs.find(({ name }) => name === "lint")!.steps.modal).toMatchObject({
+      runner: "Modal 4 vCPU",
+      basis: "runs",
+      ms: 4 * MINUTE,
+    });
+  });
+
+  test("follows the order it's asked about", async () => {
+    const { workspaceId, cookie } = await routedWorkspace("reordered", 8811);
+    const saved = await testing.call(
+      env,
+      `/workspaces/${workspaceId}/runner-order`,
+      cookie,
+      { steps: [{ key: "github" }, { key: "machine" }] },
+      "PUT",
+    );
+    expect(saved.status).toBe(200);
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+    const { order, alternatives } = (await res.json()) as JobEstimates;
+    expect(order).toEqual(["github", "machine"]);
+    // Half of GitHub's runs came after a full machine had passed them on: those stay.
+    expect(alternatives).toHaveLength(1);
+    expect(alternatives[0]!.first).toBe("machine");
+    expect(alternatives[0]!.runs).toBeGreaterThan(0);
+    expect(alternatives[0]!.runs).toBeLessThan(30);
+    expect(alternatives[0]!.usdSaved).toBeGreaterThan(0);
+  });
+
+  test("answers no jobs for a workspace that routed nothing", async () => {
+    const { cookie: signedIn } = await testing.signIn(env);
+    const { workspace, cookie } = await testing.createWorkspace(env, signedIn, "idle", "idle");
+    const res = await testing.call(env, `/workspaces/${workspace.id}/job-estimates`, cookie);
+    expect(await res.json()).toMatchObject({ jobs: [], alternatives: [] });
+  });
+
+  test("is for the workspace's members", async () => {
+    const { workspaceId } = await routedWorkspace("private", 8812);
+    const { cookie: stranger } = await testing.signIn(env);
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, stranger);
+    expect([403, 404]).toContain(res.status);
+    expect((await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, "")).status).toBe(
+      401,
+    );
+  });
+});
