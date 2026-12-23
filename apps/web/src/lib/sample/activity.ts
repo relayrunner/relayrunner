@@ -207,6 +207,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
         workflow: "E2E",
         workflowPath: ".github/workflows/e2e.yml",
         jobs: [{ name: "e2e", count: 4 }],
+        routedAt: Date.now() - 56 * 60_000,
       },
       occurredAt: at(55),
       actor: null,

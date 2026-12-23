@@ -42,7 +42,7 @@ Open the job on the Activity page and choose **Show why**. Each skipped step has
 
 ## Only the first job ran
 
-Two jobs, or a matrix, share one relay's output, and the relay picked a self-hosted machine, which takes one job. Give each job its own relay. For a matrix, see [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs).
+Two jobs, or a matrix, share one relay's output, and the relay picked a self-hosted machine, a sandbox or a provider paid from your balance. Each of those takes one job per relay. Give each job its own relay. For a matrix, see [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs).
 
 ## The run failed and my matrix never started
 

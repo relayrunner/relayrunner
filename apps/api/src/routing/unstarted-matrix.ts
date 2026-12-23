@@ -12,7 +12,7 @@
 import type { ActivityEvent } from "@relayrunner/activity";
 import type { AutoJobRow, UnstartedMatrix } from "@relayrunner/api-types";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, desc, eq, gte, isNotNull, notInArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, isNotNull, lte, notInArray, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { type AttemptJob, attemptJobs } from "../github/actions-api.ts";
@@ -58,8 +58,8 @@ const isLegOf = (job: string, name: string) => splitLeg(job)[0].split(" / ").at(
 /**
  * The matrices of a failed run that GitHub never started, from the run's jobs. None when a job
  * failed or was cancelled, since that explains the run. Legs with a `name:` of their own don't carry
- * their entry's name, so in a run with several matrices, one is left out when a job no entry
- * explains ran on its runner. A run's only matrix is the one that failed it either way.
+ * their entry's name, so a matrix is left out when as many jobs that no entry explains ran on its
+ * runners as it has legs.
  */
 export function unstartedMatrices(
   matrices: RoutedMatrix[],
@@ -71,31 +71,52 @@ export function unstartedMatrices(
   return matrices.filter(
     ({ name, runners }) =>
       !jobs.some((job) => isLegOf(job.name, name)) &&
-      (matrices.length === 1 ||
-        !unexplained.some((job) => job.labels.some((label) => runners.includes(label)))),
+      unexplained.filter((job) => job.labels.some((label) => runners.includes(label))).length <
+        runners.length,
   );
 }
 
-/** On a run's `completed` webhook: logs the matrices it routed that GitHub never started. */
+/**
+ * On a run's `completed` webhook: logs the matrices it routed that GitHub never started. A failure
+ * is only logged: the entry explains the run, and the webhook has more to do.
+ */
 export async function noteUnstartedMatrices(env: Env, message: WorkflowRunMessage) {
+  try {
+    await findUnstarted(env, message);
+  } catch (error) {
+    log.warn("pick.matrix_unchecked", "couldn't check a failed run for unstarted matrices", {
+      repo: message.repository.fullName,
+      runId: message.run.id,
+      runAttempt: message.run.runAttempt,
+      error: String(error),
+    });
+  }
+}
+
+async function findUnstarted(env: Env, message: WorkflowRunMessage) {
   const { run, repository, installationId } = message;
   if (message.action !== "completed" || run.conclusion !== "failure" || !installationId) return;
   const db = createDb(env.DB);
-  const picks = await db
+  // "Re-run failed jobs" keeps the relay of an earlier attempt, and with it that attempt's picks.
+  const attempts = await db
     .select({
       workspaceId: decisions.workspaceId,
       pickJobId: decisions.pickJobId,
       runner: decisions.runner,
+      runAttempt: decisions.runAttempt,
+      createdAt: decisions.createdAt,
     })
     .from(decisions)
     .where(
       and(
         eq(decisions.repositoryId, repository.id),
         eq(decisions.runId, run.id),
-        eq(decisions.runAttempt, run.runAttempt),
+        lte(decisions.runAttempt, run.runAttempt),
         isNotNull(decisions.runner),
       ),
     );
+  const newest = Math.max(...attempts.map((pick) => pick.runAttempt));
+  const picks = attempts.filter((pick) => pick.runAttempt === newest);
   const matrices = routedMatrices(picks);
   if (matrices.length === 0) return;
   const { workspaceId } = picks[0]!;
@@ -145,6 +166,7 @@ export async function noteUnstartedMatrices(env: Env, message: WorkflowRunMessag
       workflow: run.workflowName,
       workflowPath: run.workflowPath?.split("@")[0] ?? null,
       jobs: unstarted.map(({ name, runners }) => ({ name, count: runners.length })),
+      routedAt: Math.max(...picks.map((pick) => pick.createdAt.getTime())),
     },
   });
   log.info("pick.matrix_unstarted", "GitHub never started a routed matrix", {
@@ -187,7 +209,7 @@ export async function lastUnstarted(db: Db, workspaceId: string, autoJobs: AutoJ
           each.repositoryId === data.repositoryId &&
           each.relayJob === `relay-${name}` &&
           (each.workflowPath === data.workflowPath || each.workflowPath === data.workflow) &&
-          each.lastSeenAt <= row.occurredAt.getTime(),
+          each.lastSeenAt <= data.routedAt,
       );
       if (job && !found.has(job.id))
         found.set(job.id, { count, runId: data.runId, runAttempt: data.runAttempt });

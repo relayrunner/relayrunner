@@ -691,6 +691,8 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       workflow: z.string().nullable(),
       workflowPath: z.string().nullable(),
       jobs: z.array(z.object({ name: z.string(), count: z.number() })),
+      // When the relay picked their runners, in ms. A later pick of the job means it ran again.
+      routedAt: z.number(),
     }),
   }),
   // GitHub billed Actions overage for a connected account this cycle: its usage went past the

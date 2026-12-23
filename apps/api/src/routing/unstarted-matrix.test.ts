@@ -60,11 +60,11 @@ describe("unstartedMatrices", () => {
       expect(names([job("lint", conclusion)])).toEqual([]);
   });
 
-  test("a job with a name of its own on the matrix's runner may be a leg", () => {
-    const named = job("Shard one", "success", ["a"]);
-    expect(names([named])).toEqual(["e2e"]);
-    // Nothing else could have failed a run with one matrix.
-    expect(unstartedMatrices([shards], [named])).toEqual([shards]);
+  test("jobs with names of their own on a matrix's runners may be its legs", () => {
+    const named = (name: string) => job(name, "success", ["a"]);
+    expect(names([named("Shard one"), named("Shard two")])).toEqual(["e2e"]);
+    // One other job on the same label isn't a matrix of two.
+    expect(names([named("lint")])).toEqual(["shards", "e2e"]);
   });
 });
 
@@ -175,6 +175,7 @@ describe("noteUnstartedMatrices", () => {
           workflow: "CI",
           workflowPath: WORKFLOW,
           jobs: [{ name: "shards", count: 2 }],
+          routedAt: expect.any(Number),
         },
       },
     ]);
@@ -196,13 +197,41 @@ describe("noteUnstartedMatrices", () => {
     expect((await routerJob(ws))?.unstarted).toBeUndefined();
   });
 
-  test("a run with a failed job, that passed, or of another attempt logs nothing", async () => {
+  test("a pick made before the failed run ended clears it too", async () => {
+    const ws = await setup();
+    await createDb(env.DB)
+      .update(schema.routeDecision)
+      .set({ createdAt: new Date(Date.now() - 600_000) })
+      .where(eq(schema.routeDecision.repositoryId, ws.repositoryId));
+    github([]);
+    await noteUnstartedMatrices(env, finished(ws));
+    expect(await logged(ws)).toHaveLength(1);
+    expect((await routerJob(ws))?.unstarted).toBeUndefined();
+  });
+
+  test("a re-run of the failed jobs uses the picks of the attempt before", async () => {
+    const ws = await setup();
+    github([]);
+    await noteUnstartedMatrices(env, finished(ws, { runAttempt: 2 }));
+    expect(await logged(ws)).toMatchObject([{ data: { runAttempt: 2 } }]);
+  });
+
+  test("GitHub failing doesn't fail the webhook", async () => {
+    const ws = await setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("no", { status: 403 })),
+    );
+    await noteUnstartedMatrices(env, finished(ws));
+    expect(await logged(ws)).toEqual([]);
+  });
+
+  test("a run with a failed job, or that passed, logs nothing", async () => {
     const ws = await setup();
     github([job("lint", "failure")]);
     await noteUnstartedMatrices(env, finished(ws));
     const asked = github([]);
     await noteUnstartedMatrices(env, finished(ws, { conclusion: "success" }));
-    await noteUnstartedMatrices(env, finished(ws, { runAttempt: 2 }));
     expect(asked).not.toHaveBeenCalled();
     expect(await logged(ws)).toEqual([]);
   });

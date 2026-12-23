@@ -254,6 +254,6 @@ When every leg reads the same relay's `runner`, the Router picks once and every 
 
 ## Good to know
 
-- **One relay per job, or one for several with `jobs`.** When jobs share one relay's `runner` output and the relay picks a self-hosted machine, only the first one runs. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
+- **One relay per job, or one for several with `jobs`.** When jobs share one relay's `runner` output and the relay picks a self-hosted machine, a sandbox or a provider paid from your balance, only the first one runs. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
 - **It shows as `relay-<job> / RelayRunner`** in the workflow run, and finishes in about a second.
 - **No minutes.** The relay runs on `runs-on: relayrunner`, which needs no runner. Don't give any runner of your own the `relayrunner` label, or it may take relays instead.

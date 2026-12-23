@@ -140,6 +140,7 @@ const API_EVENTS = [
   "pick.errored",
   "pick.evaluation",
   "pick.gave_up",
+  "pick.matrix_unchecked",
   "pick.matrix_unstarted",
   "pick.not_recorded",
   "pick.relay_not_recorded",
