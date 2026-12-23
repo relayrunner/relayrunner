@@ -2,7 +2,7 @@ import type { JobEstimates } from "@relayrunner/api-types";
 import { BASE_BOOK, SKIPS_PERSONAL_ACCOUNTS, SKIPS_PUBLIC_REPOS } from "@relayrunner/providers";
 import { relayInputs, RUNNER_EXAMPLES } from "@relayrunner/runner-order";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
@@ -664,6 +664,42 @@ describe("GET /workspaces/:id/job-estimates", () => {
       expect(Object.keys((await read())!.steps)).toEqual(["github"]);
     } finally {
       await env.DB.prepare("alter table not_yet rename to route_decision_relay").run();
+    }
+  });
+
+  test("never reads the whole decisions table, whatever its statistics say", async () => {
+    const { add, read } = await twinRelays("plans", 8824);
+    // The two relays differ, so the job's earlier runs are read too.
+    await add({ pickJobId: "twin-1", machine: [] });
+    // Statistics from when the table was small make a full read look cheap.
+    await env.DB.exec("analyze");
+    await env.DB.exec(
+      "update sqlite_stat1 set stat = '10 10 10 1 1' where idx = 'route_decision_pick_idx'",
+    );
+    await env.DB.exec("analyze sqlite_schema");
+    const prepare = vi.spyOn(env.DB, "prepare");
+    try {
+      expect(await read()).toBeDefined();
+      const queries = new Set(prepare.mock.calls.map(([query]) => query));
+      const plans = new Map<string, string[]>();
+      for (const query of queries) {
+        if (!query.includes("route_decision")) continue;
+        const plan = await env.DB.prepare(`explain query plan ${query}`)
+          .bind(...(query.match(/\?/g) ?? []).map(() => null))
+          .all<{ detail: string }>();
+        plans.set(
+          query,
+          plan.results.map(({ detail }) => detail),
+        );
+      }
+      expect([...plans.keys()].some((query) => query.includes("as run cross join"))).toBe(true);
+      expect([...plans.values()].flat()).not.toContainEqual(
+        expect.stringMatching(/^SCAN (route_decision|route_decision_relay|d|a)\b/),
+      );
+    } finally {
+      prepare.mockRestore();
+      await env.DB.exec("delete from sqlite_stat1");
+      await env.DB.exec("analyze sqlite_schema");
     }
   });
 

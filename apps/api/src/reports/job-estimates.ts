@@ -408,6 +408,9 @@ interface PickedRun {
 /**
  * The relays behind each pick's run, by the pick's id. Each run is read once, however many of its
  * picks are asked for, and each query has one bound value.
+ *
+ * Database cost: the cross joins make SQLite start from the list and look each entry up. Without them
+ * its planner can read all of route_decision instead, however few entries there are.
  */
 async function pickedRuns(db: Db, ids: number[]) {
   const runs = new Map<number, PickedRun>();
@@ -420,10 +423,9 @@ async function pickedRuns(db: Db, ids: number[]) {
       attempt: decision.runAttempt,
       runner: decision.runner,
     })
-    .from(decision)
-    .where(
-      sql`${decision.id} in (select value from json_each(${JSON.stringify([...new Set(ids)])}))`,
-    );
+    .from(sql`json_each(${JSON.stringify([...new Set(ids)])}) as pick`)
+    .crossJoin(decision)
+    .where(sql`${decision.id} = pick.value`);
   const keyOf = (pick: { repositoryId: number; runId: number }) =>
     `${pick.repositoryId}:${pick.runId}`;
   const byRun = await readRuns(db, [
@@ -480,8 +482,6 @@ async function readRuns(db: Db, keys: number[][]) {
       accountType: installation.accountType,
     })
     .from(sql`json_each(${JSON.stringify(keys)}) as run`)
-    // A cross join makes SQLite start from the runs. With an inner join, production's planner read all of
-    // route_decision instead of using its index.
     .crossJoin(decision)
     .leftJoin(repo, eq(repo.id, decision.repositoryId))
     .leftJoin(installation, eq(installation.id, repo.installationId))
@@ -536,9 +536,10 @@ async function relayNames(db: Db, ids: number[]) {
   const relay = schema.routeDecisionRelay;
   try {
     const rows = await db
-      .select()
-      .from(relay)
-      .where(sql`${relay.decisionId} in (select value from json_each(${JSON.stringify(ids)}))`);
+      .select({ decisionId: relay.decisionId, job: relay.job })
+      .from(sql`json_each(${JSON.stringify(ids)}) as pick`)
+      .crossJoin(relay)
+      .where(sql`${relay.decisionId} = pick.value`);
     return new Map(rows.map(({ decisionId, job }) => [decisionId, job]));
   } catch (error) {
     // Until the table's migration has run.
