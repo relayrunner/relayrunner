@@ -1,7 +1,7 @@
 import type { JobEstimates } from "@relayrunner/api-types";
 import { BASE_BOOK, SKIPS_PERSONAL_ACCOUNTS, SKIPS_PUBLIC_REPOS } from "@relayrunner/providers";
 import { relayInputs, RUNNER_EXAMPLES } from "@relayrunner/runner-order";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -356,11 +356,11 @@ describe("job estimates", () => {
 });
 
 test("finds the relays named after a job", () => {
-  const of = (job: string, names: (string | null)[]) =>
-    relaysNamedFor(
-      job,
-      names.map((name) => ({ name }) as RelayPick),
-    ).map(({ name }) => name);
+  const of = (job: string, names: (string | null)[]) => named(job, names, names);
+  const named = (job: string, placed: (string | null)[], run: (string | null)[]) => {
+    const picks = (all: (string | null)[]) => all.map((name) => ({ name }) as RelayPick);
+    return relaysNamedFor(job, { run: picks(run), placed: picks(placed) }).map(({ name }) => name);
+  };
   expect(of("test", ["relay-lint", "relay-test"])).toEqual(["relay-test"]);
   expect(of("Unit tests", ["relay-lint", "relay-unit-tests"])).toEqual(["relay-unit-tests"]);
   expect(of("ci / test", ["relay-test", "ci / relay-test"])).toEqual(["ci / relay-test"]);
@@ -378,6 +378,9 @@ test("finds the relays named after a job", () => {
   // `init` numbers a relay whose name is taken, so it may be either.
   const taken = ["relay-test", "relay-test-2", "relay-test-e2e"];
   expect(of("test", taken)).toEqual(["relay-test", "relay-test-2"]);
+  expect(named("test", ["relay-test-2"], taken)).toEqual(["relay-test-2"]);
+  // Nothing took the name, so that's the relay of a job called `test-2`.
+  expect(of("test", ["relay", "relay-test-2"])).toEqual([]);
   expect(of("test", [null, "relay", "relay-lint"])).toEqual([]);
 });
 
@@ -597,6 +600,52 @@ describe("GET /workspaces/:id/job-estimates", () => {
       .set({ runAttempt: 2 })
       .where(and(eq(schema.jobTiming.runId, last!.runId), eq(schema.jobTiming.name, "e2e")));
     expect(Object.keys((await read())!.steps)).toEqual(["github"]);
+  });
+
+  test("leaves out a relay that got another runner when the run was re-run", async () => {
+    const { own, add, keep, read } = await twinRelays("full-rerun", 8822);
+    await keep(own, "relay-browser");
+    const lint = { pickJobId: "twin-1", router: "lite" };
+    await keep(await add(lint), "relay-lint");
+    const last = own.slice(0, 1);
+    await keep(await add({ runAttempt: 2 }, last), "relay-browser");
+    await keep(await add({ ...lint, runAttempt: 2, runner: "depot-x" }, last), "relay-lint");
+    await createDb(env.DB)
+      .update(schema.jobTiming)
+      .set({ runAttempt: 2 })
+      .where(and(eq(schema.jobTiming.runId, last[0]!.runId), eq(schema.jobTiming.name, "e2e")));
+    expect(Object.keys((await read())!.steps)).toEqual(["machine", "github"]);
+  });
+
+  test("uses the Router page's setting for one job of a relay in a called workflow", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("called-batch", 8823);
+    const steps = { steps: [{ key: "modal" }, { key: "github" }] };
+    await testing.call(env, `/workspaces/${workspaceId}/runner-order`, cookie, steps, "PUT");
+    const skipped = [{ key: "modal", reason: "sandbox_full" }];
+    const picks = await db
+      .update(schema.routeDecision)
+      .set({ pickJobId: "pick:e2e", skipped })
+      .where(
+        sql`${schema.routeDecision.runId} in (select run_id from job_timing
+          where repository_id = 8823 and name = 'e2e')`,
+      )
+      .returning();
+    await db
+      .insert(schema.routeDecisionRelay)
+      .values(picks.map(({ id }) => ({ decisionId: id, job: "ci / relay-e2e" })));
+    await db.insert(schema.autoJob).values({
+      workspaceId,
+      repositoryId: 8823,
+      repository: "acme/called-batch",
+      workflowPath: ".github/workflows/ci.yml",
+      workflow: "CI",
+      relayJob: "relay-e2e",
+      size: 8,
+      lastSeenAt: new Date(),
+    });
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+    const { jobs } = (await res.json()) as JobEstimates;
+    expect(jobs.find(({ name }) => name === "e2e")!.steps.modal!.runner).toBe("Modal 8 vCPU");
   });
 
   test("finds a job's entry in a relay that routed several, in older picks too", async () => {
