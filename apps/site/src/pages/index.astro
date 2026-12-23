@@ -134,7 +134,6 @@ const structuredData = {
         </p>
         <div class="hero-actions">
           <a class="btn-go btn-lg" href="https://app.relayrunner.dev">Get started with GitHub</a>
-          <a class="btn-ghost btn-lg" href="/demo">See the demo</a>
           <button class="cmd" type="button" data-copy-inline="npx relayrunner connect">
             <span aria-hidden="true">$</span> <code>npx relayrunner connect</code>
             <span class="visually-hidden">Copy command</span>
@@ -239,6 +238,26 @@ const structuredData = {
             </ol>
           </div>
         </div>
+      </section>
+
+      <!-- Dashboard: the picture opens the same page in the public demo -->
+      <section class="section wrap" id="dashboard" aria-labelledby="dashboard-h">
+        <div class="split-head">
+          <h2 id="dashboard-h">See every runner and queued job <span class="hl">in one place.</span></h2>
+          <div>
+            <p class="body">
+              Know what's running and waiting right now, how busy each runner is, and what needs
+              you. Try it with made-up data, without signing in.
+            </p>
+            <a class="feature-link" href="/demo">Explore the demo →</a>
+          </div>
+        </div>
+        <a class="shot-link" href="/demo/runners" aria-label="Open the Runners page in the demo">
+          <Screenshot
+            name="runners"
+            alt="The Runners page: running, idle and offline counts, a Needs attention list, jobs running now and queued, and each self-hosted runner."
+          />
+        </a>
       </section>
 
       <!-- Your machine -->
@@ -568,19 +587,6 @@ const structuredData = {
           </p>
           <a class="feature-link" href="/docs/reference/mcp">MCP server →</a>
         </div>
-      </section>
-
-      <!-- Dashboard -->
-      <section class="section wrap" aria-labelledby="dashboard-h">
-        <h2 id="dashboard-h">See every runner and queued job <span class="hl">in one place.</span></h2>
-        <p class="body">
-          Know what's running and waiting right now, how busy each runner is, and what needs you.
-        </p>
-        <Screenshot
-          name="runners"
-          alt="The Runners page: running, idle and offline counts, a Needs attention list, jobs running now and queued, and each self-hosted runner."
-        />
-        <a class="feature-link" href="/demo">See the demo →</a>
       </section>
 
       <!-- Safety -->
