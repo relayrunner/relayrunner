@@ -149,16 +149,6 @@ describe("/api/admin", () => {
     const month = (await (await call("/workspaces/routed?range=30d", op.cookie)).json()) as Routed;
     expect(month.workspaces[workspace.id]).toEqual({ routed: 4, machine: 2, notRouted: 1 });
     expect((await call("/workspaces/routed?range=1y", op.cookie)).status).toBe(400);
-
-    // Reads a range of route_decision_created_idx, not the whole table.
-    const plan = await env.DB.prepare(
-      "explain query plan select workspace_id, count(step), sum(step = 'machine'), sum(step is null) from route_decision where created_at >= ?1 and created_at < ?2 group by workspace_id",
-    )
-      .bind(now - 7 * 86_400_000, now)
-      .all<{ detail: string }>();
-    expect(plan.results.map((row) => row.detail).join("\n")).toContain(
-      "route_decision_created_idx (created_at>? AND created_at<?)",
-    );
   });
 
   test("lists users and workspaces", async () => {

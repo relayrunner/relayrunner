@@ -18,12 +18,13 @@ import { type Db, schema } from "../db/index.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
 import { Recent } from "../recent.ts";
+import { cached } from "../report-cache.ts";
 import { GITHUB_HOSTED_GROUP } from "../reports/runner-rates.ts";
 import { usesContainerRunner } from "../routing/container-runner.ts";
 import { routeIdFromLabels } from "../routing/routing.ts";
 import { runningLimitProviders } from "../routing/runner-orders.ts";
 import { OCCUPYING_STATUSES } from "../routing/running-limits.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, HOUR_MS } from "../time.ts";
 import { pastJobCap } from "./job-cap.ts";
 import { runHasPick } from "./jobs.ts";
 
@@ -32,11 +33,16 @@ type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
 // How long a workflow counts as routed after its last pick.
 const ROUTED_WORKFLOW_DAYS = 7;
-// How long this isolate reuses an installation's added runners, limited providers and routed workflows. The routed
-// workflows read a week of picks (thousands of rows for a busy installation), so they're kept
-// longer. Until a copy expires, a newly routed workflow's runs show on the Runs page once they finish.
+// How long this isolate reuses an installation's added runners, limited providers and routed
+// workflows. Until a copy expires, a newly routed workflow's runs show on the Runs page once they
+// finish.
 const CACHE_MS = 5 * 60_000;
 const ROUTED_CACHE_MS = 15 * 60_000;
+// The week of picks behind the routed workflows is thousands of rows for a busy installation, so
+// isolates share one read of it for this long, and each adds only the picks since.
+const ROUTED_WEEK_CACHE_MS = 6 * HOUR_MS;
+// How far before the week's read the later picks start, for webhooks that came in late.
+const LATE_PICK_MS = HOUR_MS;
 const addedRunners = new Recent<number, { name: string; repositoryId: number | null }[]>(10_000);
 const limitedProviders = new Recent<number, Set<string>>(10_000);
 const routedWorkflows = new Recent<number, Set<string>>(10_000);
@@ -142,20 +148,39 @@ async function routedWorkflow(
   now: number,
 ) {
   const workflows = await routedWorkflows.get(installationId, ROUTED_CACHE_MS, async () => {
-    const j = schema.workflowJob;
-    const rows = await db
-      .selectDistinct({ repositoryId: j.repositoryId, workflowName: j.workflowName })
-      .from(j)
-      .where(
-        and(
-          eq(j.installationId, installationId),
-          eq(j.kind, "pick"),
-          gte(j.githubCreatedAt, new Date(now - ROUTED_WORKFLOW_DAYS * DAY_MS)),
+    const week = await cached(
+      `routed-workflows:${installationId}`,
+      ROUTED_WEEK_CACHE_MS,
+      async () => ({
+        readAt: now,
+        workflows: await workflowsRoutedSince(
+          db,
+          installationId,
+          now - ROUTED_WORKFLOW_DAYS * DAY_MS,
         ),
-      );
-    return new Set(rows.map((row) => workflowKey(row.repositoryId, row.workflowName)));
+      }),
+    );
+    // Just read here, so nothing is later.
+    if (week.readAt === now) return new Set(week.workflows);
+    const later = await workflowsRoutedSince(db, installationId, week.readAt - LATE_PICK_MS);
+    return new Set([...week.workflows, ...later]);
   });
   return workflows.has(workflowKey(repositoryId, workflowName));
+}
+
+async function workflowsRoutedSince(db: Db, installationId: number, since: number) {
+  const j = schema.workflowJob;
+  const rows = await db
+    .selectDistinct({ repositoryId: j.repositoryId, workflowName: j.workflowName })
+    .from(j)
+    .where(
+      and(
+        eq(j.installationId, installationId),
+        eq(j.kind, "pick"),
+        gte(j.githubCreatedAt, new Date(since)),
+      ),
+    );
+  return rows.map((row) => workflowKey(row.repositoryId, row.workflowName));
 }
 
 const workflowKey = (repositoryId: number, workflowName: string | null) =>

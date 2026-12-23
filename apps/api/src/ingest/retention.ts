@@ -28,6 +28,7 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
     select id from ${activityEvent} not indexed
     where ${activityEvent.occurredAt} >= ${cutoff.getTime()}
     order by id limit 1`);
+  // Only events past retention are read for the first of each workspace: a later first isn't going.
   const events = firstKept
     ? await purgeBefore(
         db,
@@ -36,6 +37,7 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
         firstKept.id,
         sql`${activityEvent.id} not in (select min(${activityEvent.id}) from ${activityEvent}
           where ${inArray(activityEvent.type, ["machine.enrolled", "machine.connected"])}
+            and ${activityEvent.occurredAt} < ${cutoff.getTime()}
           group by ${activityEvent.workspaceId})`,
       )
     : 0;
@@ -45,7 +47,8 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
     routeDecision.createdAt,
     cutoff,
     sql`${routeDecision.id} not in (select min(${routeDecision.id}) from ${routeDecision}
-      where ${routeDecision.step} = 'machine' group by ${routeDecision.workspaceId})`,
+      where ${routeDecision.step} = 'machine' and ${routeDecision.createdAt} < ${cutoff.getTime()}
+      group by ${routeDecision.workspaceId})`,
   );
   return jobs + events + decisions;
 }

@@ -6,7 +6,6 @@ import type { Env } from "../env.ts";
 import {
   buildDigest,
   collectDigest,
-  decisionsQuery,
   digestContext,
   digestPeriods,
   type DigestCounts,
@@ -16,6 +15,7 @@ import {
   sendOperatorDigests,
   zoneMidnight,
 } from "./operator-digest.ts";
+import { decisionsQuery } from "../routing/route-decisions.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 
@@ -206,14 +206,14 @@ describe("collectDigest", () => {
 
   test("reads only the period's machine jobs, and decisions from the index alone", async () => {
     const db = createDb(env.DB);
-    const plan = async (query: ReturnType<typeof decisionsQuery>) =>
+    const plan = async (query: ReturnType<typeof machineJobsQuery>) =>
       (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
     expect(await plan(machineJobsQuery(day(1)))).toContainEqual(
       expect.stringMatching(
         /job_timing USING INDEX job_timing_machine_idx \(machine_id=\? AND completed_at>\? AND completed_at<\?\)/,
       ),
     );
-    expect(await plan(decisionsQuery(day(1)))).toContainEqual(
+    expect(await plan(decisionsQuery(day(1).since, day(1).until))).toContainEqual(
       expect.stringMatching(
         /route_decision USING COVERING INDEX route_decision_step_workspace_idx \(step=\? AND workspace_id=\? AND created_at>\? AND created_at<\?\)/,
       ),
