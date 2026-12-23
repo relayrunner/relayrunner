@@ -7,13 +7,14 @@ import { log } from "../log.ts";
 const RETRY_DELAYS_MS = [300, 1000, 2000, 4000, 8000];
 const SHORT_RETRIES = 2;
 // GitHub ends a claimed job as failed after 10 minutes without a renewal, which we don't send. This
-// leaves the rest of that time to route a relay's jobs and answer.
-export const OUTLAST_MS = 4 * 60_000;
+// leaves the rest of that time to route a relay's jobs and answer. With the 4 minutes a pick runner
+// may wait for its job, it also stays under the 15 minutes Cloudflare gives an alarm.
+export const OUTLAST_MS = 8 * 60_000;
 
 const deadline = new AsyncLocalStorage<number>();
 
 /**
- * Runs `work` with its D1 reads retried for up to 4 minutes instead of about a second, for work
+ * Runs `work` with its D1 reads retried for up to 8 minutes instead of about a second, for work
  * that can't start over, such as routing a job GitHub has already handed over. Only the read that
  * failed is tried again, so nothing `work` has done is repeated. Inside another one, it keeps that
  * one's deadline. Another Durable Object doesn't see the deadline: pass it on (retryDeadline) for
@@ -34,7 +35,35 @@ export const retryDeadline = () => deadline.getStore();
 
 /** Retries a write as reads are. Only for one that ends the same when D1 runs it twice. */
 export const retryRepeatableWrite = <T>(write: () => PromiseLike<T>, table: string) =>
-  retry(write, () => table);
+  retry(
+    write,
+    isRetryable,
+    readRetried(() => table),
+  );
+
+/**
+ * Calls another Durable Object until it answers or the outlastOverload around the caller stops
+ * retrying, when the call fails on Cloudflare's side. `call` has to get a new stub each time (a
+ * failed one stays broken), and may reach the object more than once: `again` is true after the
+ * first try.
+ */
+export const retryObjectCall = <T>(call: (again: boolean) => Promise<T>, object: string) => {
+  let again = false;
+  return retry(
+    () => {
+      const answer = call(again);
+      again = true;
+      return answer;
+    },
+    isObjectRetryable,
+    (attempt, error) =>
+      log.warn("object.call_retried", "call to a Durable Object failed; retrying", {
+        attempt,
+        object,
+        reason: error instanceof Error ? error.message : String(error),
+      }),
+  );
+};
 
 /**
  * `d1` with its reads retried when D1 says it's overloaded or answers one of its transient errors
@@ -59,27 +88,35 @@ function withRetries(statement: D1PreparedStatement, sql: string): D1PreparedSta
     (statement[method] as unknown) = (...args: unknown[]) =>
       retry(
         () => call(...args),
-        () => /\bfrom\s+"?(\w+)/i.exec(sql)?.[1],
+        isRetryable,
+        readRetried(() => /\bfrom\s+"?(\w+)/i.exec(sql)?.[1]),
       );
   }
   return statement;
 }
 
-async function retry<T>(query: () => PromiseLike<T>, table: () => string | undefined) {
+// No error object in either log line: one with a stack would raise a Workers Issue for work that may
+// still succeed.
+const readRetried = (table: () => string | undefined) => (attempt: number, error: unknown) =>
+  log.warn("d1.read_retried", "D1 read failed; retrying", {
+    attempt,
+    reason: isOverloaded(error) ? "overloaded" : "transient",
+    table: table(),
+  });
+
+async function retry<T>(
+  work: () => PromiseLike<T>,
+  retryable: (error: unknown) => boolean,
+  retried: (attempt: number, error: unknown) => void,
+) {
   for (let attempt = 0; ; attempt++) {
     try {
-      return await query();
+      return await work();
     } catch (error) {
       const again = attempt < SHORT_RETRIES || Date.now() < (deadline.getStore() ?? 0);
-      if (!again || !isRetryable(error)) throw error;
+      if (!again || !retryable(error)) throw error;
       const delay = RETRY_DELAYS_MS[attempt] ?? RETRY_DELAYS_MS.at(-1)!;
-      // No error object here: a line with a stack would raise a Workers Issue for a read that
-      // may still succeed.
-      log.warn("d1.read_retried", "D1 read failed; retrying", {
-        attempt: attempt + 1,
-        reason: isOverloaded(error) ? "overloaded" : "transient",
-        table: table(),
-      });
+      retried(attempt + 1, error);
       await new Promise((resolve) => setTimeout(resolve, delay * (0.75 + Math.random() / 2)));
     }
   }
@@ -101,6 +138,14 @@ export const isRetryable = (error: unknown) =>
     error,
     /D1 DB is overloaded|internal error; reference|network connection lost|transient issue|object to be reset|reset because its code was updated/i,
   );
+
+// A Durable Object call that failed on Cloudflare's side: marked `retryable`, or one of the messages
+// D1 shares, since the mark is lost when the error comes through another object. Not an overloaded
+// object, which Cloudflare says not to call again.
+function isObjectRetryable(error: unknown) {
+  const { retryable, overloaded } = (error ?? {}) as { retryable?: boolean; overloaded?: boolean };
+  return !overloaded && (retryable === true || isRetryable(error));
+}
 
 /**
  * Whether the error, or one of its causes, matches: Drizzle wraps the database's own error as the

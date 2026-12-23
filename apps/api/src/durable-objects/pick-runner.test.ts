@@ -235,7 +235,7 @@ describe("a claimed relay while D1 is overloaded", () => {
   });
 
   test("ends the job with the reason after a long one", async () => {
-    await run(10 * 60_000);
+    await run(20 * 60_000);
     expect(route).not.toHaveBeenCalled();
     expect(runner.complete).toHaveBeenCalledTimes(1);
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
@@ -250,12 +250,12 @@ describe("a claimed relay while D1 is overloaded", () => {
     runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));
     const claimedAt = Date.now();
     await run(60 * 60_000);
-    expect(answeredAt - claimedAt).toBeLessThan(5 * 60_000);
+    expect(answeredAt - claimedAt).toBeLessThan(9 * 60_000);
   });
 
   test("still counts as running while it waits, so the sweep leaves its runner alone", async () => {
-    const finish = start(10 * 60_000, { waitMs: 4 * 60_000 });
-    await vi.advanceTimersByTimeAsync(7 * 60_000);
+    const finish = start(20 * 60_000, { waitMs: 4 * 60_000 });
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
     expect(await pick.active()).toBe(true);
     await finish();
   });
@@ -270,11 +270,44 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
   });
 
-  test("never asks the Router twice, even when its answer is lost", async () => {
-    route.mockRejectedValue(new Error("Network connection lost."));
+  // The Router's object can't be reached for `ms` once the runner has the job.
+  function unreachableRouter(ms: number) {
+    const decision = { runner: "ubuntu-latest", step: "github", skipped: [], notInOrder: [] };
+    route.mockImplementation(async () => {
+      if (Date.now() < endsAt + ms) throw new Error("internal error; reference = abc123");
+      return decision;
+    });
+  }
+
+  test("asks again, as the same question, while the Router can't be reached", async () => {
+    unreachableRouter(5 * 60_000);
+    await run(0);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
+      outputs: { runner: "ubuntu-latest" },
+    });
+    expect(route.mock.calls.length).toBeGreaterThan(2);
+    expect(new Set(route.mock.calls.map(([job]) => job.askId)).size).toBe(1);
+    expect(route.mock.calls.map(([, , again]) => again).slice(0, 3)).toEqual([false, true, true]);
+    // Nothing for Workers Issues to alert on.
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  test("ends the job in time when the Router stays unreachable", async () => {
+    unreachableRouter(Infinity);
+    let answeredAt = Infinity;
+    runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));
+    const claimedAt = Date.now();
+    await run(0);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", expect.anything());
+    expect(answeredAt - claimedAt).toBeLessThan(9 * 60_000);
+  });
+
+  test("ends the job at once when the Router fails for another reason", async () => {
+    route.mockRejectedValue(new Error("x is not a function"));
     await run(0);
     expect(route).toHaveBeenCalledTimes(1);
-    expect(runner.complete).toHaveBeenCalledTimes(1);
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", expect.anything());
   });
 });

@@ -136,6 +136,70 @@ describe("Router: jobs wait for a full machine", () => {
     }
   });
 
+  describe("a pick that asks again", () => {
+    const ask = (runId: number) => ({ ...job(runId), askId: `ask-${runId}` });
+    // The ids of the routes and places in line, which a job keeps when it goes from one to the other.
+    const held = () =>
+      [...state.data.keys()].flatMap((key) => /^(?:route|wait):(.+)/.exec(key)?.[1] ?? []);
+
+    test("gets the answer it lost, even from a restarted Router", async () => {
+      running = 0;
+      const first = await router.route(ask(1));
+      const restarted = new Router(state.ctx as never, env);
+      expect(await restarted.route(ask(1), undefined, true)).toEqual(first);
+      expect(held()).toHaveLength(1);
+      expect(await restarted.usage()).toMatchObject({ dayCount: 1, monthRouted: 1 });
+    });
+
+    test("shares the answer still being worked out", async () => {
+      running = 0;
+      const [first, second] = await Promise.all([
+        router.route(ask(1)),
+        router.route(ask(1), undefined, true),
+      ]);
+      expect(second).toEqual(first);
+      expect(held()).toHaveLength(1);
+    });
+
+    test("is routed when the first call never arrived", async () => {
+      running = 0;
+      expect(await router.route(ask(1), undefined, true)).toMatchObject({ step: "machine" });
+      expect(held()).toHaveLength(1);
+    });
+
+    // Cut off after it took its machine or its place in line: no answer was kept.
+    test.each([
+      ["a machine", 0],
+      ["a place in line", 1],
+    ])("gives back %s a cut-off pick took", async (_, busy) => {
+      running = busy;
+      await router.route(ask(1));
+      await router.route(ask(2));
+      const before = held();
+      state.data.delete("answer:ask-1");
+      const restarted = new Router(state.ctx as never, env);
+      const { runner } = await restarted.route(ask(1), undefined, true);
+      const after = held();
+      expect(after).toHaveLength(2);
+      // The other pick keeps its own, and the first's was replaced.
+      expect(after.filter((id) => before.includes(id))).toHaveLength(1);
+      expect(after).toContain(runner!.slice(3));
+      expect(before).not.toContain(runner!.slice(3));
+    });
+
+    test("old answers are cleared out", async () => {
+      await router.route(ask(1));
+      vi.useFakeTimers({ now: Date.now() + 60 * 60_000 });
+      try {
+        await router.route(ask(2));
+        const kept = [...state.data.keys()].filter((key) => key.startsWith("answer:"));
+        expect(kept).toEqual(["answer:ask-2"]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
+
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
     const { setUsageLimits } = await import("../routing/usage-limits.ts");
     const { createDb } = await import("../db/index.ts");

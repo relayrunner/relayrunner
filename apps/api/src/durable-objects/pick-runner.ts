@@ -26,7 +26,7 @@ import {
   legName,
   relayBatch,
 } from "../routing/relay-batch.ts";
-import { isOverloaded, outlastOverload, retryDeadline } from "../db/retry.ts";
+import { isOverloaded, outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";
@@ -78,6 +78,7 @@ import {
   claimedJobId,
 } from "../routing/pick-attempts.ts";
 import { log, withLogContext } from "../log.ts";
+import type { PickedJob } from "./router.ts";
 import {
   MAX_RATE_LIMIT_HOLDS,
   rateLimitHoldDelayMs,
@@ -836,35 +837,37 @@ async function routeJob(
           error: String(error),
         }),
       );
-  const router = env.ROUTER.getByName(workspaceId);
   const decisions: RouteDecision[] = [];
   // One at a time, so each leg sees the slots and caps the one before it took.
   for (let leg = 0; leg < legs; leg++) {
     // Only a relay's first leg counts toward the workspace's relay limits.
     const counts = counted && leg === 0;
+    const job: PickedJob = {
+      workspaceId,
+      installationId,
+      repositoryId: repo.id,
+      repo: context.repo,
+      runId: context.runId,
+      ...relayInputs(context),
+      private: repo.private,
+      startedBy: context.startedBy,
+      triggeredBy: context.triggeredBy,
+      runAttempt: context.runAttempt,
+      retry,
+      size: auto?.size,
+      first: auto?.first,
+      platform: auto?.platform,
+      cpus: context.shape?.cpus,
+      ...(context.router && { router: context.router }),
+      ...(batch && { batch: true as const }),
+      ...(!counts && { uncounted: true as const }),
+      // One id for every try, so the Router routes the job once even when its answer got lost.
+      askId: crypto.randomUUID(),
+    };
     decisions.push(
-      await router.route(
-        {
-          workspaceId,
-          installationId,
-          repositoryId: repo.id,
-          repo: context.repo,
-          runId: context.runId,
-          ...relayInputs(context),
-          private: repo.private,
-          startedBy: context.startedBy,
-          triggeredBy: context.triggeredBy,
-          runAttempt: context.runAttempt,
-          retry,
-          size: auto?.size,
-          first: auto?.first,
-          platform: auto?.platform,
-          cpus: context.shape?.cpus,
-          ...(context.router && { router: context.router }),
-          ...(batch && { batch: true as const }),
-          ...(!counts && { uncounted: true as const }),
-        },
-        retryDeadline(),
+      await retryObjectCall<RouteDecision>(
+        async (again) => env.ROUTER.getByName(workspaceId).route(job, retryDeadline(), again),
+        "Router",
       ),
     );
   }
