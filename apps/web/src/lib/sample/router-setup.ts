@@ -1,6 +1,17 @@
 import type { AccountUsage } from "../actions-usage.ts";
 import type { AutoJob, AutoJobs } from "../auto-jobs.ts";
 import type { RouterSetup, RunnerGroupCheck } from "../router-setup.ts";
+import {
+  groupLanes,
+  isRouted,
+  PUBLIC_REPO,
+  REPOSITORIES,
+  sampleLanes,
+  tally,
+  workflowOf,
+  workflowRuns,
+} from "./ledger.ts";
+import { ADA } from "./people.ts";
 
 /** Example GitHub accounts for the Router page's `VITE_AUTH_DISABLED=true` dev preview and tests. */
 export function sampleRouterAccounts(
@@ -54,7 +65,7 @@ export function sampleRouterAccounts(
     return [
       {
         ...base,
-        accountLogin: "octocat",
+        accountLogin: ADA.login,
         accountType: "User",
         spendApp: null,
         status: "not_available",
@@ -79,66 +90,48 @@ export function sampleRouterAccounts(
   ];
 }
 
-/** Example repos and workflows for the Router page's `VITE_AUTH_DISABLED=true` dev preview. */
+/** The sample's repos and the workflows in them (ledger.ts), routed or not. */
 export function sampleRouterSetup(): RouterSetup {
-  const job = (name: string, runs: number, minutes: number, legs = 1) => ({
-    name,
-    legs,
-    label: "ubuntu-latest",
-    runs,
-    minutes,
-  });
-  const workflow = (
-    repositoryId: number,
-    repository: string,
-    name: string,
-    jobs: ReturnType<typeof job>[],
-    routedRuns = 0,
-  ) => ({
-    repositoryId,
-    repository,
-    workflow: name,
-    runs: Math.max(...jobs.map((j) => j.runs)),
-    routedRuns,
-    jobs,
-  });
+  const days = 14;
+  const lanes = sampleLanes(days);
   return {
-    days: 14,
-    workflows: [
-      workflow(3, "acme/api", "CI", [
-        job("test", 420, 6),
-        job("lint", 420, 1),
-        job("e2e", 410, 9, 3),
-      ]),
-      workflow(3, "acme/api", "Release", [job("publish", 12, 3)]),
-      workflow(4, "acme/web", "CI", [job("build", 310, 4), job("test", 310, 3)]),
-      workflow(4, "acme/web", "Preview", [job("deploy-preview", 290, 2)]),
-      workflow(5, "acme/docs", "Build", [job("build", 60, 2)]),
-      workflow(1, "acme/app", "CI", [job("lint", 212, 1), job("test", 212, 7)], 208),
-      workflow(2, "acme/site", "Preview", [job("build", 63, 3)], 63),
-    ],
-    labels: [
-      { key: "blacksmith", label: "blacksmith-2vcpu-ubuntu-2404", jobs: 1_180 },
-      { key: "blacksmith", label: "blacksmith-4vcpu-ubuntu-2404", jobs: 640 },
-    ],
-    repos: [
-      { id: 3, fullName: "acme/api", private: true },
-      { id: 1, fullName: "acme/app", private: true },
-      { id: 5, fullName: "acme/docs", private: false },
-      { id: 2, fullName: "acme/site", private: true },
-      { id: 4, fullName: "acme/web", private: true },
-      { id: 6, fullName: "acme/worker", private: true },
-    ],
+    days,
+    workflows: groupLanes(lanes, workflowOf).map(([, rows]) => {
+      const { repository, workflow } = rows[0]!;
+      const jobs = groupLanes(rows, (lane) => lane.job).map(([name, each]) => ({
+        name,
+        legs: 1,
+        label: each.some(isRouted) ? "ubuntu-latest" : each[0]!.runner.label,
+        runs: tally(each).runs,
+        minutes: Math.max(1, Math.round(each[0]!.seconds / 60)),
+      }));
+      const runs = workflowRuns(rows);
+      return {
+        repositoryId: REPOSITORIES[repository],
+        repository,
+        workflow,
+        runs,
+        routedRuns: rows.some(isRouted) ? runs : 0,
+        jobs,
+      };
+    }),
+    labels: groupLanes(
+      lanes.filter((lane) => lane.runner.provider === "blacksmith"),
+      (lane) => lane.runner.label,
+    ).map(([label, rows]) => ({ key: "blacksmith", label, jobs: tally(rows).runs })),
+    repos: Object.entries(REPOSITORIES)
+      .map(([fullName, id]) => ({ id, fullName, private: fullName !== PUBLIC_REPO }))
+      .toSorted((a, b) => a.fullName.localeCompare(b.fullName)),
     accessUrl: "https://github.com/organizations/acme/settings/installations/1",
   };
 }
 
-/** A Default runner group that leaves acme/web out, for the dev preview's "Route a repo" sheet. */
+/** A Default runner group that leaves acme/infra out, for the dev preview's "Route a repo" sheet. */
 export function sampleRunnerGroupCheck(): RunnerGroupCheck {
   return {
     groupName: "Default",
     settingsUrl: "https://github.com/organizations/acme/settings/actions/runner-groups/1",
-    blocked: [{ repositoryId: 4, block: "not_selected" }],
+    blocked: [{ repositoryId: REPOSITORIES["acme/infra"], block: "not_selected" }],
   };
 }
 
@@ -166,24 +159,24 @@ export function sampleAutoJobs(): AutoJobs {
     jobs: [
       job(1, "relay-lint"),
       job(2, "relay-typecheck"),
-      job(3, "relay-test", { size: 8, updatedAt: now - 2 * 86_400_000 }),
+      job(3, "relay-test", { size: 4, updatedAt: now - 2 * 86_400_000 }),
       job(4, "relay-build", { size: 4, first: "blacksmith" }),
-      job(5, "relay", {
+      job(5, "relay-e2e", {
         workflowPath: ".github/workflows/e2e.yml",
         workflow: "E2E",
         cpus: 16,
+        first: "blacksmith",
       }),
-      job(6, "relay-build-ios", {
-        workflowPath: ".github/workflows/ios.yml",
-        workflow: "iOS",
-        size: 4,
-        first: "groundbox",
+      job(6, "relay-build-simulator", {
+        repositoryId: REPOSITORIES["acme/ios"],
+        repository: "acme/ios",
+        pinned: ["depot"],
       }),
-      job(7, "relay-docker-image", {
-        repositoryId: 2,
-        repository: "acme/site",
-        workflowPath: ".github/workflows/preview.yml",
-        workflow: "Preview",
+      job(7, "relay-image", {
+        repositoryId: REPOSITORIES["acme/api"],
+        repository: "acme/api",
+        workflowPath: ".github/workflows/docker.yml",
+        workflow: "Docker",
         pinned: ["blacksmith"],
       }),
     ],

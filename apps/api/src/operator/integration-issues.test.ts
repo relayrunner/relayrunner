@@ -96,7 +96,7 @@ test("emails a workspace's owners when its GitHub minutes limit can't be applied
   expect(await checkIntegrations(env, db, at)).toBe(1);
   await alertWorkspaces(env, db, await takeHealthAlerts(db, at));
   const [message] = send.mock.calls[0]!;
-  expect(message.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+  expect(message.subject).toBe("Your GitHub minutes limit can't be checked (Acme)");
   expect(message.text).toContain("Install the RelayRunner Spend App on acme-minutes");
 
   // Reading the minutes again clears it.

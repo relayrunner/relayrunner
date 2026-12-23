@@ -75,6 +75,10 @@ export const SKIP_REASONS = [
   // A GitHub step with a minutes limit: under the limit, but fewer quota minutes are left than
   // about two hours of the account's recent burn, which billing's lag could use up (#117).
   "minutes_runway",
+  // A step with a strict minutes limit: the usage it checks was never read, or its last read is
+  // more than STALE_MINUTES_HOURS old, so the step passes the job on rather than guess (in the
+  // step's `unknownMinutes`).
+  "minutes_unknown",
   // A hosted provider's runner type that stopped picking up jobs: its last few jobs waited with no
   // runner, so the Router skips it until a trial job starts (apps/api/src/routing/provider-health.ts).
   "provider_unhealthy",
@@ -152,6 +156,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_provider_label: null,
   minutes_limit: "limit",
   minutes_runway: "limit",
+  minutes_unknown: "limit",
   provider_unhealthy: "unhealthy",
   machine_unhealthy: "machines",
   spend_limit: "limit",
@@ -203,6 +208,11 @@ export const MinutesUsage = z.object({
   burnRatePerHour: z.number().nullable(),
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;
+
+// Whose minutes a strict limit couldn't go by (blank when they were never read), and when they were
+// last read (ISO), if ever.
+export const MinutesUnknown = z.object({ account: z.string(), readAt: z.string().nullable() });
+export type MinutesUnknown = z.infer<typeof MinutesUnknown>;
 
 // backed_up: how many of the account's jobs on the provider had waited longer than `minutes`.
 export const Backlog = z.object({ jobs: z.number(), minutes: z.number() });
@@ -319,6 +329,8 @@ export const RouteWalk = z.object({
       full: z.array(FullMachine).optional(),
       // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick.
       minutes: MinutesUsage.optional(),
+      // minutes_unknown: whose usage a strict limit couldn't go by, and when it was last read.
+      unknownMinutes: MinutesUnknown.optional(),
       // spend_limit: the job's account's spend on the provider this month.
       spend: SpendUsage.optional(),
       // start_limit: the plan window with no job starts left.

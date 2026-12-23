@@ -60,7 +60,13 @@ import type {
   MachineUnhealthy,
   NotSharedMachine,
 } from "@relayrunner/activity";
-import { minutesCheck, type MinutesSkip, type MinutesUsage } from "./minutes-rule.ts";
+import { freeOnGitHub } from "./github-refusals.ts";
+import {
+  minutesCheck,
+  type MinutesSkip,
+  type MinutesUnknown,
+  type MinutesUsage,
+} from "./minutes-rule.ts";
 import { context, dictionary, scalar } from "./pipeline-context.ts";
 import type { AccountUsage } from "@relayrunner/api-types";
 
@@ -734,6 +740,7 @@ import {
   fullText,
   heldText,
   minutesText,
+  minutesUnknownText,
   MOVE_REASONS,
   notSharedText,
   type MoveReason,
@@ -766,6 +773,8 @@ export interface SkippedStep {
   // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick, or for
   // Blacksmith the workspace's Blacksmith organization and its free minutes.
   minutes?: Omit<MinutesSkip, "reason">;
+  // minutes_unknown: whose usage a strict limit couldn't read, and when it last was.
+  unknownMinutes?: Omit<MinutesUnknown, "reason">;
   // spend_limit: the job's GitHub account's spend on the provider this month, or against its
   // one-time limit (`once`).
   spend?: SpendUsage;
@@ -1013,6 +1022,39 @@ export function retryOrder(
 }
 
 /**
+ * Whether a step after the last Self-hosted one is set up for the job and would take it: not turned
+ * off or refused, with a size for the job. A step with a limit doesn't count, since the limit may
+ * be used up.
+ */
+export function hasLaterStep(order: WalkOrder, job: RelayInputs): boolean {
+  const machine = order.steps.findLastIndex((step) => step.key === "machine");
+  return order.steps
+    .slice(machine + 1)
+    .some(
+      (step) =>
+        step.key !== "machine" &&
+        job[step.key].length === 1 &&
+        !unsized(job[step.key]) &&
+        !("limit" in step && step.limit) &&
+        !("spendLimit" in step && step.spendLimit) &&
+        !step.limited &&
+        !step.skipped &&
+        !step.methodDisabled &&
+        !step.githubRefused,
+    );
+}
+
+/** The skip for a step whose minutes limit passed the job on. */
+function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): SkippedStep {
+  if (over.reason === "minutes_unknown") {
+    const { reason, ...unknownMinutes } = over;
+    return { key, reason, unknownMinutes };
+  }
+  const { reason, ...minutes } = over;
+  return { key, reason, minutes };
+}
+
+/**
  * Walks the order top to bottom. A step whose provider the job didn't configure is skipped, and a
  * provider the job configures but the order leaves out is never tried. `pickMachine` is only
  * called when the machine step is reached and may run; it returns the route label, the paused
@@ -1101,12 +1143,11 @@ export async function decideRoute(
       else if (step.githubRefused)
         skipped.push({ key, reason: "github_refused", githubRefused: step.githubRefused });
       else {
-        const over = step.limit
-          ? minutesCheck(await (usage ??= githubUsage()), step.limit.percent)
-          : null;
-        if (over) {
-          const { reason, ...minutes } = over;
-          skipped.push({ key, reason, minutes });
+        const over = step.limit ? minutesCheck(await (usage ??= githubUsage()), step.limit) : null;
+        // A public repo's standard runner uses no included minutes, so not knowing them is no reason to
+        // pass its jobs on.
+        if (over && !(over.reason === "minutes_unknown" && freeOnGitHub(job))) {
+          skipped.push(minutesSkip(key, over));
           continue;
         }
         if (step.spendLimit) {
@@ -1205,10 +1246,9 @@ export async function decideRoute(
           continue;
         }
         if ("limit" in step && step.limit) {
-          const over = minutesCheck(await minutesOf(step.key), step.limit.percent);
+          const over = minutesCheck(await minutesOf(step.key), step.limit);
           if (over) {
-            const { reason, ...minutes } = over;
-            skipped.push({ key, reason, minutes });
+            skipped.push(minutesSkip(key, over));
             continue;
           }
         }
@@ -1319,6 +1359,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       full = [],
       unhealthyMachines = [],
       minutes,
+      unknownMinutes,
       spend,
       starts,
       held,
@@ -1365,6 +1406,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         case "minutes_limit":
         case "minutes_runway":
           return minutesText(reason, minutes, key);
+        case "minutes_unknown":
+          return minutesUnknownText(unknownMinutes, key);
         case "spend_limit":
           return spendText(RUNNER_LABELS[key], spend);
         case "start_limit":

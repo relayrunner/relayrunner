@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { minutesCheck, type MinutesUsage } from "../../routing/minutes-rule.ts";
 import { blacksmithDirectMinutes, blacksmithMinutes } from "./blacksmith-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
@@ -65,9 +66,11 @@ describe("blacksmithMinutes", () => {
     });
     const rejected = await workspace();
     await connect(rejected, { failure: "token_rejected" });
-    expect(await blacksmithMinutes(createDb(env.DB), rejected, now)).toMatchObject({
-      status: "not_available",
-      reason: "token_rejected",
+    const usage: MinutesUsage = await blacksmithMinutes(createDb(env.DB), rejected, now);
+    expect(usage).toMatchObject({ status: "not_available", reason: "token_rejected" });
+    // Its count isn't read, so a strict limit mustn't take it for no minutes used.
+    expect(minutesCheck(usage, { percent: 80, strict: true }, now)).toMatchObject({
+      reason: "minutes_unknown",
     });
   });
 
@@ -107,6 +110,7 @@ describe("blacksmithMinutes", () => {
       burnRatePerHour: 60,
       cycleStart: "2026-11-01T00:00:00.000Z",
       syncedAt: new Date(now - hour).toISOString(),
+      readAt: new Date(now - hour).toISOString(),
     });
   });
 

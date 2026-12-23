@@ -59,6 +59,7 @@ import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
 import { reposStale, trySyncRepositories } from "../github/repo-sync.ts";
+import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
@@ -581,6 +582,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // What each routed job should take and cost on every step of the workspace's order, or with
+  // `?repo=` or `?router=` of that one's, and what another order would have saved
+  // (src/reports/job-estimates.ts).
+  .get("/:id/job-estimates", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { repo, name } = await orderTarget(db, id, c.req.query("repo"), c.req.query("router"));
+    const order = name
+      ? await routerConfigOrder(db, id, name)
+      : await resolveRunnerOrder(db, id, repo?.id);
+    // Only a router config can be missing: a repo without its own order uses the workspace's.
+    if (!order) throw noRouterConfig(name ?? "");
+    return c.json(await jobEstimates(db, id, order, repo?.id));
   })
   // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
   .get("/:id/unroutable", requireUser, requireMember, async (c) => {

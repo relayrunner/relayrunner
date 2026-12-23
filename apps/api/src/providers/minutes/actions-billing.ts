@@ -28,11 +28,13 @@ import {
   isNotNull,
   isNull,
   lt,
+  ne,
   notInArray,
   or,
   sql,
 } from "drizzle-orm";
 import { UNREAD_REASONS } from "@relayrunner/email";
+import { STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
 import { recordOverage } from "../../reports/activity.ts";
 import { createAuth } from "../../auth/auth.ts";
 import { changedRows, jsonStatements } from "../../db/changed-rows.ts";
@@ -98,7 +100,8 @@ export const BURN_WINDOW_MS = 2 * HOUR_MS;
 // Shorter than this between the first and last reading in the window gives no burn rate.
 const MIN_BURN_SPAN_MS = 10 * 60_000;
 export const READING_RETENTION_MS = 48 * HOUR_MS;
-// An account whose billing GitHub refused is read again after this long, or sooner once something
+// An account whose billing GitHub refused is read again after this long, about hourly while its last
+// good read is recent, or sooner once something
 // that could fix it happens: the installation changes (permissions accepted), the owner of a
 // personal account signs in again, or the org installs the Spend App.
 export const REFUSED_RETRY_MS = 6 * HOUR_MS;
@@ -143,8 +146,16 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
     gt(schema.spendInstallation.createdAt, checkedAt),
     gt(schema.account.updatedAt, checkedAt),
   );
-  // A read GitHub refused waits REFUSED_RETRY_MS.
+  // A read GitHub refused waits REFUSED_RETRY_MS, or about an hour while a strict minutes limit still
+  // trusts the last count: a refusal can pass, and the limit skips its step once that count is old.
+  // An owner who has to sign in again is waited for (above).
+  const passing = and(
+    gt(schema.actionsBilling.readAt, new Date(now.getTime() - STALE_MINUTES_HOURS * HOUR_MS)),
+    lt(checkedAt, new Date(now.getTime() - IDLE_POLL_MS)),
+    ne(schema.actionsBilling.failure, "sign_in_needed"),
+  );
   const retryDue = or(
+    passing,
     isNull(schema.actionsBilling.failure),
     notInArray(schema.actionsBilling.failure, REFUSALS),
     lt(checkedAt, new Date(now.getTime() - REFUSED_RETRY_MS)),

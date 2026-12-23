@@ -61,7 +61,7 @@ export type WeeklyDigestInput = {
   allowances: DigestAllowance[];
   /**
    * GitHub accounts whose minutes can't be read while a GitHub step has a minutes limit, so the
-   * limit isn't being applied.
+   * limit can't be checked.
    */
   unreadMinutes: UnreadGitHubMinutes[];
   limits: DigestLimit[];
@@ -192,9 +192,9 @@ function providerRows(input: WeeklyDigestInput, colors: Map<string, string>) {
     .join("")}</table>`;
 }
 
-/** A GitHub account whose minutes limit isn't being applied, and what fixes it. */
+/** A GitHub account whose minutes limit can't be checked, and what fixes it. */
 const unreadText = (account: UnreadGitHubMinutes) =>
-  `${account.account}'s GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. ${githubMinutesFix(account)}`;
+  `${account.account}'s GitHub minutes couldn't be read, so the GitHub step's minutes limit couldn't be checked. ${githubMinutesFix(account)}`;
 
 function unreadRows(lines: string[]) {
   return lines

@@ -28,7 +28,8 @@ let loading: { workspaceId: string; promise: Promise<Flags> } | undefined;
  * The flags for the workspace layout's guard: the copy for `workspaceId` when there is one (read
  * again in the background once it's old), else read from the API. A failed read never blocks a
  * page: every flag reads as off, and the next navigation asks again. The dev preview without
- * sign-in (VITE_AUTH_DISABLED) turns every flag on, to show what's behind them (lib/sample).
+ * sign-in (VITE_AUTH_DISABLED) turns every flag on, to show what's behind them, and the public demo
+ * only the released ones (DEMO_FLAGS in lib/demo.ts).
  */
 export function loadFlags(workspaceId: string): Promise<Flags> {
   if (cached?.workspaceId === workspaceId) {

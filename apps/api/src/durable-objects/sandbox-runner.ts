@@ -255,7 +255,7 @@ export class SandboxRunner extends DurableObject<Env> {
       else logStep("status unavailable", launched, { error: status.message });
     }
     let token: string | undefined;
-    let runner: RunnerState = "idle";
+    let runner: RunnerState = "unknown";
     try {
       token = await this.token(launched.installationId);
       if (running) {

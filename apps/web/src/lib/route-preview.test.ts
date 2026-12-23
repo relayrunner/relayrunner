@@ -109,6 +109,51 @@ describe("previewRoute", () => {
     expect(preview.next?.title).toBe("GitHub-hosted");
   });
 
+  test("a strict limit skips its step while the usage it checks is unknown or stale", () => {
+    const github = [{ key: "github" as const, limit: { percent: 80, strict: true as const } }];
+    const skipped = {
+      state: "skipped",
+      reason:
+        "GitHub-hosted's usage can't be read or is over 6 hours old, so its strict limit skips it",
+      skip: "Skipped · usage unknown",
+    };
+    expect(previewRoute(github, [], sampleRouterAccounts("enterprise")).steps[0]).toEqual(skipped);
+    const readAt = (iso: string) => used(100).map((account) => ({ ...account, readAt: iso }));
+    const fresh = previewRoute(github, [], readAt("2026-11-30T11:00:00Z"), {}, { now });
+    expect(fresh.steps[0]?.state).toBe("next");
+    const stale = previewRoute(github, [], readAt("2026-11-30T03:00:00Z"), {}, { now });
+    expect(stale.steps[0]).toEqual(skipped);
+    // A read that failed since goes by the last count, for as long as it's fresh.
+    const failed = (iso: string) =>
+      readAt(iso).map((account) => ({
+        ...account,
+        status: "not_available" as const,
+        reason: "error" as const,
+      }));
+    const kept = previewRoute(github, [], failed("2026-11-30T11:00:00Z"), {}, { now });
+    expect(kept.steps[0]?.state).toBe("next");
+    const old = previewRoute(github, [], failed("2026-11-30T03:00:00Z"), {}, { now });
+    expect(old.steps[0]).toEqual(skipped);
+    const blacksmith = [
+      { key: "blacksmith" as const, limit: { percent: 80, strict: true as const } },
+    ];
+    const unsynced = previewRoute(blacksmith, [], [], {
+      blacksmith: sampleFreeMinutes("blacksmith", false),
+    });
+    expect(unsynced.steps[0]).toMatchObject({ state: "skipped", skip: "Skipped · usage unknown" });
+    const synced = { ...sampleFreeMinutes("blacksmith", true), usedMinutes: 100 };
+    const behind = (readAt: string) =>
+      previewRoute(blacksmith, [], [], { blacksmith: { ...synced, readAt } }, { now }).steps[0];
+    expect(behind("2026-11-30T11:00:00Z")?.state).toBe("next");
+    expect(behind("2026-11-30T03:00:00Z")?.skip).toBe("Skipped · usage unknown");
+    // Paid from the balance, the provider's own free minutes don't count.
+    const groundbox = [
+      { key: "groundbox" as const, limit: { percent: 80, strict: true as const } },
+    ];
+    const paid = previewRoute(groundbox, [], [], {}, { viaBalance: () => true });
+    expect(paid.steps[0]?.state).toBe("next");
+  });
+
   test("nothing takes the job when every step passes it on", () => {
     expect(previewRoute([{ key: "machine" }], [], []).next).toBeNull();
   });

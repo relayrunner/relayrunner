@@ -27,6 +27,20 @@ export const RAN_ON_RUNNER = sql`${table.startedAt} is not null and ${table.runn
 // like on the Usage page; only successes give times.
 export const RAN = sql`${RAN_ON_RUNNER} and not ${PICK}`;
 
+/**
+ * The route_decision id of the pick that routed a job_timing row, or null: the first pick of the
+ * job's run attempt that answered one of its labels, or with no pick in that attempt, of the latest
+ * earlier attempt that has one. Reads route_decision_pick_idx.
+ */
+export const jobRoutingPick = sql`(select d.id from route_decision as d
+  where d.repository_id = ${table.repositoryId} and d.run_id = ${table.runId} and d.runner is not null
+    and d.run_attempt = (select max(a.run_attempt) from route_decision as a
+      where a.repository_id = ${table.repositoryId} and a.run_id = ${table.runId}
+        and a.run_attempt <= ${table.runAttempt})
+    and exists (select 1 from json_each(${table.labels}) as label
+      where lower(label.value) = lower(d.runner))
+  order by d.id limit 1)`;
+
 export const OK = sql`coalesce(${table.conclusion} = 'success', 0)`;
 /** A job that failed or timed out. Cancelled jobs are neither this nor OK. */
 export const FAILED = sql`coalesce(${table.conclusion} in ('failure', 'timed_out'), 0)`;

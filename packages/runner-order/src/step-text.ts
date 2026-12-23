@@ -1,0 +1,29 @@
+// A step in words, for the Activity log. Apart from core.ts, which the dashboard's first load includes.
+import { isOneTimeLimit, isStrictLimit, machineStepLabel, maxWaitOf } from "./core.ts";
+import type { RunnerStep } from "./schema.ts";
+
+/**
+ * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
+ * "While under $10 total" (a one-time limit), "No cap".
+ */
+function ruleText(step: RunnerStep) {
+  if (step.key === "machine") return "When available";
+  if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
+  if ("spendLimit" in step && step.spendLimit)
+    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
+  return "No cap";
+}
+
+/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
+export function stepText(step: RunnerStep) {
+  const label = machineStepLabel(step);
+  const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
+  const maxWait = maxWaitOf(step);
+  const notes = [
+    ...(limited ? [ruleText(step).toLowerCase()] : []),
+    ...(isStrictLimit(step) ? ["skipped while usage is unknown"] : []),
+    ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
+    ...(step.skipped ? ["turned off"] : []),
+  ];
+  return notes.length ? `${label} (${notes.join(", ")})` : label;
+}

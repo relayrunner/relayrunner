@@ -30,6 +30,7 @@ import {
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
+import { retryRepeatableWrite } from "../db/retry.ts";
 import type { JobContext } from "./routing.ts";
 import type { AutoJobRow } from "@relayrunner/api-types";
 import { loadStoredPriceFiles } from "../providers/prices/listed-prices.ts";
@@ -77,29 +78,33 @@ export async function autoPick(
   const shape = hasShape(context.shape) ? context.shape : null;
   const cpus = shape?.cpus ?? null;
   const [[setting], [workspace], files] = await Promise.all([
-    db
-      .insert(table)
-      .values({
-        workspaceId: job.workspaceId,
-        repositoryId: job.repositoryId,
-        repository: context.repo,
-        workflowPath: context.workflowPath ?? context.workflow ?? "",
-        workflow: context.workflow,
-        relayJob: job.relayJob,
-        cpus,
-        pinned: null,
-        lastSeenAt: new Date(now),
-      })
-      .onConflictDoUpdate({
-        target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
-        set: {
-          repository: context.repo,
-          workflow: context.workflow,
-          ...(context.onDefaultBranch && { cpus, pinned: null }),
-          lastSeenAt: new Date(now),
-        },
-      })
-      .returning({ size: table.size, first: table.first }),
+    retryRepeatableWrite(
+      () =>
+        db
+          .insert(table)
+          .values({
+            workspaceId: job.workspaceId,
+            repositoryId: job.repositoryId,
+            repository: context.repo,
+            workflowPath: context.workflowPath ?? context.workflow ?? "",
+            workflow: context.workflow,
+            relayJob: job.relayJob,
+            cpus,
+            pinned: null,
+            lastSeenAt: new Date(now),
+          })
+          .onConflictDoUpdate({
+            target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
+            set: {
+              repository: context.repo,
+              workflow: context.workflow,
+              ...(context.onDefaultBranch && { cpus, pinned: null }),
+              lastSeenAt: new Date(now),
+            },
+          })
+          .returning({ size: table.size, first: table.first }),
+      "auto_job",
+    ),
     db
       .select({ autoSize: schema.workspace.autoSize })
       .from(schema.workspace)

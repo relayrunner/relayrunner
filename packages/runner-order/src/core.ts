@@ -143,6 +143,38 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
 /** A step's minutes limit, if it's a provider that takes one and has one. */
 export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limit : undefined);
 
+/**
+ * Whether a step's minutes limit is strict: it also passes jobs on while the usage is unknown, or
+ * its last count is older than STALE_MINUTES_HOURS.
+ */
+export const isStrictLimit = (step: RunnerStep) => minutesLimitOf(step)?.strict === true;
+
+/** How old a minutes count may be before a strict limit stops trusting it. */
+export const STALE_MINUTES_HOURS = 6;
+
+/**
+ * Whether a strict limit still trusts a count last read at `readAt` (ISO). A read that failed since
+ * doesn't matter: the poll tries again, and until then the last count is the best there is.
+ */
+const isFreshCount = (readAt: string | null, now: number) =>
+  readAt !== null && now - Date.parse(readAt) <= STALE_MINUTES_HOURS * 60 * 60_000;
+
+/**
+ * Whether a minutes limit can judge a step by this usage, for the Router and the dashboard's preview
+ * of it. A strict limit goes by the count's age, whether or not a read failed since. A plain limit
+ * goes by the last read: an old count still counts, since it only ever undercounts. `readAt` is left
+ * out for a count that's always current.
+ */
+export const isUsableCount = <
+  T extends { status: string; quotaMinutes: number | null; readAt?: string | null },
+>(
+  usage: T | null | undefined,
+  strict: boolean,
+  now: number,
+): usage is T & { quotaMinutes: number } =>
+  !!usage?.quotaMinutes &&
+  (strict && usage.readAt !== undefined ? isFreshCount(usage.readAt, now) : usage.status === "ok");
+
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
   key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
@@ -194,34 +226,14 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 
+/** The providers an order can send jobs to, first to last, each once: steps turned off don't count. */
+export const activeKeys = (order: RunnerOrder): RunnerKey[] => [
+  ...new Set(order.steps.filter((step) => !step.skipped).map((step) => step.key)),
+];
+
 /** Whether a step's spend limit is a one-time limit, which never starts over by itself. */
 export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;
-
-/**
- * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
- * "While under $10 total" (a one-time limit), "No cap".
- */
-export function ruleText(step: RunnerStep) {
-  if (step.key === "machine") return "When available";
-  if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
-  if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
-  return "No cap";
-}
-
-/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
-export function stepText(step: RunnerStep) {
-  const label = machineStepLabel(step);
-  const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
-  const maxWait = maxWaitOf(step);
-  const notes = [
-    ...(limited ? [ruleText(step).toLowerCase()] : []),
-    ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
-    ...(step.skipped ? ["turned off"] : []),
-  ];
-  return notes.length ? `${label} (${notes.join(", ")})` : label;
-}
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>

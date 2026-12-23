@@ -46,7 +46,8 @@ export type UnhealthyMachineProblem = {
 
 /**
  * A GitHub account whose minutes can't be read for a reason someone has to fix, while a GitHub
- * step has a minutes limit: the Router can't judge the limit, so it lets jobs through.
+ * step has a minutes limit: the Router can't judge the limit, so it lets jobs through,
+ * or passes them on if the limit is strict.
  */
 export type UnreadGitHubMinutes = {
   account: string;
@@ -202,8 +203,8 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       };
     case "github-minutes-unread":
       return {
-        title: "Your GitHub minutes limit isn't being applied",
-        body: `${ctx.account}'s GitHub minutes can't be read, so the GitHub step's minutes limit is off for now and its jobs keep going to GitHub-hosted runners however many included minutes are left. ${githubMinutesFix(ctx)}`,
+        title: "Your GitHub minutes limit can't be checked",
+        body: `${ctx.account}'s GitHub minutes can't be read, so the GitHub step's minutes limit can't be checked. Its jobs keep going to GitHub-hosted runners however many included minutes are left, unless the limit is strict: then they skip the step. ${githubMinutesFix(ctx)}`,
         url: page(ctx, "/settings/github"),
         label: "Open GitHub settings",
       };

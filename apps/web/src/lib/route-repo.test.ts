@@ -1,5 +1,4 @@
 import { expect, test } from "vitest";
-import { sampleRouterSetup } from "./sample/router-setup.ts";
 import {
   defaultPicks,
   firstRouted,
@@ -9,9 +8,64 @@ import {
   routePrompt,
   sizable,
 } from "./route-repo.ts";
+import type { RouterSetup } from "./router-setup.ts";
+
+// Two repos routed, three with workflows left to route, and one with no recent runs.
+function routerSetup(): RouterSetup {
+  const job = (name: string, runs: number, minutes: number, legs = 1) => ({
+    name,
+    legs,
+    label: "ubuntu-latest",
+    runs,
+    minutes,
+  });
+  const workflow = (
+    repositoryId: number,
+    repository: string,
+    name: string,
+    jobs: ReturnType<typeof job>[],
+    routedRuns = 0,
+  ) => ({
+    repositoryId,
+    repository,
+    workflow: name,
+    runs: Math.max(...jobs.map((j) => j.runs)),
+    routedRuns,
+    jobs,
+  });
+  return {
+    days: 14,
+    workflows: [
+      workflow(3, "acme/api", "CI", [
+        job("test", 420, 6),
+        job("lint", 420, 1),
+        job("e2e", 410, 9, 3),
+      ]),
+      workflow(3, "acme/api", "Release", [job("publish", 12, 3)]),
+      workflow(4, "acme/web", "CI", [job("build", 310, 4), job("test", 310, 3)]),
+      workflow(4, "acme/web", "Preview", [job("deploy-preview", 290, 2)]),
+      workflow(5, "acme/docs", "Build", [job("build", 60, 2)]),
+      workflow(1, "acme/app", "CI", [job("lint", 212, 1), job("test", 212, 7)], 208),
+      workflow(2, "acme/site", "Preview", [job("build", 63, 3)], 63),
+    ],
+    labels: [
+      { key: "blacksmith", label: "blacksmith-2vcpu-ubuntu-2404", jobs: 1_180 },
+      { key: "blacksmith", label: "blacksmith-4vcpu-ubuntu-2404", jobs: 640 },
+    ],
+    repos: [
+      { id: 3, fullName: "acme/api", private: true },
+      { id: 1, fullName: "acme/app", private: true },
+      { id: 5, fullName: "acme/docs", private: false },
+      { id: 2, fullName: "acme/site", private: true },
+      { id: 4, fullName: "acme/web", private: true },
+      { id: 6, fullName: "acme/worker", private: true },
+    ],
+    accessUrl: "https://github.com/organizations/acme/settings/installations/1",
+  };
+}
 
 test("lists repos left to route, busiest first, and counts the routed ones", () => {
-  const progress = repoProgress(sampleRouterSetup());
+  const progress = repoProgress(routerSetup());
   expect(progress.left.map((repo) => [repo.name, repo.private])).toEqual([
     ["acme/api", true],
     ["acme/web", true],
@@ -22,7 +76,7 @@ test("lists repos left to route, busiest first, and counts the routed ones", () 
 });
 
 test("counts a repo as routed once any workflow routes, and still offers what's left", () => {
-  const setup = sampleRouterSetup();
+  const setup = routerSetup();
   // acme/api's CI goes through a relay; its Release stays on GitHub.
   setup.workflows = setup.workflows.map((w) =>
     w.repository === "acme/api" && w.workflow === "CI" ? { ...w, routedRuns: 400 } : w,
@@ -33,7 +87,7 @@ test("counts a repo as routed once any workflow routes, and still offers what's 
 });
 
 test("starts with jobs that ship something unchecked", () => {
-  const [api] = repoProgress(sampleRouterSetup()).left;
+  const [api] = repoProgress(routerSetup()).left;
   if (!api) throw new Error("no repo left");
   expect(pickedJobs(api, defaultPicks(api))).toEqual([
     { workflow: "CI", job: "test" },
@@ -76,7 +130,7 @@ test("sizes only jobs the Router can size and init can name", () => {
 });
 
 test("spots a repo's first routed run in the workflows it routed", () => {
-  const progress = repoProgress(sampleRouterSetup());
+  const progress = repoProgress(routerSetup());
   // acme/app (1) is routed; acme/api (3) isn't yet.
   expect(firstRouted(progress, 1, null)).not.toBeNull();
   expect(firstRouted(progress, 1, ["Nope"])).toBeNull();

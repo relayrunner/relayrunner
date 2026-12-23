@@ -26,9 +26,9 @@ import {
   legName,
   relayBatch,
 } from "../routing/relay-batch.ts";
-import { isOverloaded } from "../db/retry.ts";
+import { isOverloaded, outlastOverload, retryDeadline } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
-import { recordPick, type PickRecord } from "../routing/route-decisions.ts";
+import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
@@ -50,7 +50,12 @@ import {
   type StepLog,
   uploadJobLogs,
 } from "../reports/job-logs.ts";
-import { jobSteps, nativeFreeCheck, nativeVerdict } from "../checks/native-checks.ts";
+import {
+  type CheckResult,
+  jobSteps,
+  nativeFreeCheck,
+  nativeVerdict,
+} from "../checks/native-checks.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
 import { annotate, traced } from "../tracing.ts";
 import { dashboardUrl } from "../email.ts";
@@ -293,6 +298,8 @@ export class PickRunner extends DurableObject<Env> {
       stage = "claim";
       const job = request ? await client.claim(request) : null;
       if (job) {
+        // GitHub hands a job over once, and only this run can answer it. Whatever goes wrong while
+        // working out the answer has to end the job as failed, or it stays in progress.
         stage = "answer";
         const startedAt = new Date();
         let lintLog: Record<string, unknown> | undefined;
@@ -324,6 +331,11 @@ export class PickRunner extends DurableObject<Env> {
             };
             stepLines = [];
           },
+        }).catch((error: unknown) => {
+          logUnanswered(work, error);
+          const reason = `RelayRunner had a problem and couldn't run this check. ${RERUN}`;
+          const result: CheckResult = { ok: false, reason };
+          return { checks: [], result };
         });
         if (native) {
           // A native check: answer it here instead of routing it. Nothing runs on a VM.
@@ -362,13 +374,22 @@ export class PickRunner extends DurableObject<Env> {
                 }),
             );
         } else {
-          const picked = await pickRunner(
-            this.env,
-            token,
-            work.installationId,
-            job.message.contextData,
-            job.message.jobDisplayName,
-          );
+          const picked = await outlastOverload(() =>
+            pickRunner(
+              this.env,
+              token!,
+              work.installationId,
+              job.message.contextData,
+              job.message.jobDisplayName,
+            ),
+          ).catch((error: unknown) => {
+            logUnanswered(work, error);
+            return {
+              runner: null,
+              reason: `${NO_RUNNER}: RelayRunner had a problem and couldn't pick one. ${RERUN}`,
+              errored: true,
+            };
+          });
           // A relay with `jobs` keeps a decision per job it routed (src/routing/relay-batch.ts).
           const { record, records, ...pick } = {
             record: undefined,
@@ -402,9 +423,10 @@ export class PickRunner extends DurableObject<Env> {
             logs,
           };
           // The pull request's checks list says why too, and a re-run that routes clears it. It runs
-          // after the pick is done, and a failure only loses the check.
+          // after the pick is done, and a failure only loses the check. Not for a pick that errored:
+          // it has no recorded decision, so a re-run wouldn't know there's a check to clear.
           const target = routeCheckTarget(job.message.contextData);
-          if (target)
+          if (target && !("errored" in pick))
             this.ctx.waitUntil(
               updateRouteCheck(this.env, token, target, pick.runner === null ? pick : null, {
                 fix,
@@ -428,15 +450,22 @@ export class PickRunner extends DurableObject<Env> {
                 pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
               }));
           const db = createDb(this.env.DB);
-          await Promise.all(
-            picks.map((pick) =>
-              recordPick(db, pick).catch((error) =>
-                log.error("pick.not_recorded", "pick not recorded", {
-                  jobId: work.jobId,
-                  error,
-                }),
-              ),
-            ),
+          const kept = await Promise.all(
+            picks.map(async (pick) => {
+              try {
+                const id = await recordPick(db, pick);
+                return id === null ? [] : [{ id, pickJobId: pick.pickJobId }];
+              } catch (error) {
+                log.error("pick.not_recorded", "pick not recorded", { jobId: work.jobId, error });
+                return [];
+              }
+            }),
+          );
+          await recordRelays(db, job.message.jobDisplayName || null, kept.flat()).catch((error) =>
+            log.warn("pick.relay_not_recorded", "pick's relay not recorded", {
+              jobId: work.jobId,
+              error,
+            }),
           );
         }
         // Whether the runner took the job it was made for: then nothing is left to start a
@@ -564,8 +593,8 @@ export class PickRunner extends DurableObject<Env> {
     return state?.status ?? null;
   }
 
-  // GitHub failed (a 5xx, during an incident) before a runner could wait for the job: try again
-  // with backoff, on the same attempt. The next runner checks the job still needs one first.
+  // GitHub or D1 failed for a moment: try again with backoff, on the same attempt. The next runner
+  // first checks the job is still queued, so this does nothing for a job already claimed.
   private async retryTransient(work: PickWork, attempt: number, retries: number) {
     await this.ctx.storage.put({ work, attempt, transientRetries: retries });
     await this.ctx.storage.setAlarm(Date.now() + transientRetryDelayMs(retries));
@@ -616,6 +645,16 @@ export class PickRunner extends DurableObject<Env> {
 // How long the relay has been queued on GitHub, for time-to-claim and stuck-relay panels.
 function queuedFor(work: PickWork) {
   return work.queuedAt ? { queuedForMs: Math.max(0, Date.now() - work.queuedAt) } : {};
+}
+
+const RERUN = "Re-run the failed jobs to try again.";
+
+function logUnanswered(work: PickWork, error: unknown) {
+  log.error("pick.errored", "claimed job failed: no answer for it", {
+    jobId: work.jobId,
+    repo: work.repo,
+    error,
+  });
 }
 
 function logCleanupError(step: string, work: PickWork, error: unknown) {
@@ -804,26 +843,29 @@ async function routeJob(
     // Only a relay's first leg counts toward the workspace's relay limits.
     const counts = counted && leg === 0;
     decisions.push(
-      await router.route({
-        workspaceId,
-        installationId,
-        repositoryId: repo.id,
-        repo: context.repo,
-        runId: context.runId,
-        ...relayInputs(context),
-        private: repo.private,
-        startedBy: context.startedBy,
-        triggeredBy: context.triggeredBy,
-        runAttempt: context.runAttempt,
-        retry,
-        size: auto?.size,
-        first: auto?.first,
-        platform: auto?.platform,
-        cpus: context.shape?.cpus,
-        ...(context.router && { router: context.router }),
-        ...(batch && { batch: true as const }),
-        ...(!counts && { uncounted: true as const }),
-      }),
+      await router.route(
+        {
+          workspaceId,
+          installationId,
+          repositoryId: repo.id,
+          repo: context.repo,
+          runId: context.runId,
+          ...relayInputs(context),
+          private: repo.private,
+          startedBy: context.startedBy,
+          triggeredBy: context.triggeredBy,
+          runAttempt: context.runAttempt,
+          retry,
+          size: auto?.size,
+          first: auto?.first,
+          platform: auto?.platform,
+          cpus: context.shape?.cpus,
+          ...(context.router && { router: context.router }),
+          ...(batch && { batch: true as const }),
+          ...(!counts && { uncounted: true as const }),
+        },
+        retryDeadline(),
+      ),
     );
   }
   await pinned;

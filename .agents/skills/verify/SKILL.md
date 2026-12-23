@@ -20,6 +20,7 @@ Open the page you changed at `http://localhost:5179` with Playwright. Sample dat
 
 - Look at the changed page in light and dark mode, and at a phone width (390px).
 - Try the case that should fail or show nothing: empty data, a long name, a missing value.
+- The same sample data is the [public demo](../../../docs/demo.md). After changing it, or adding a page or a `GET`, run `pnpm --filter @relayrunner/web build:demo && node scripts/demo-check.mjs`.
 - Upload screenshots with the Uploads MCP or CLI and attach them to the PR. Never commit them.
 
 ## Site and docs (`apps/site`)

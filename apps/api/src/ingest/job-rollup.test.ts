@@ -4,7 +4,7 @@ import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { jobRoutingPick } from "../reports/routed-jobs.ts";
+import { jobRoutingPick } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { histogramBucket } from "./job-histogram.ts";

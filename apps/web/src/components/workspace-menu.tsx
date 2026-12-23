@@ -23,7 +23,7 @@ import {
 } from "@/lib/workspace-enterprises";
 import { clearWorkspaceCaches } from "@/lib/workspace-cache";
 
-type MenuUser = { name: string; email: string; image?: string | null } | null;
+type MenuUser = { name: string; email: string; image?: string | null };
 
 /**
  * Who you're signed in as, which workspace you're in, and sign out.
@@ -51,8 +51,7 @@ export function WorkspaceMenu({
   };
   // Read when the sidebar renders rather than when the menu opens, so the list is there by the
   // time someone clicks.
-  const { data } = useListOrganizations();
-  const workspaces = authDisabled ? devWorkspaces : (data ?? []);
+  const workspaces = useWorkspaces();
   // Which enterprise each is in, read alongside the list so the menu opens already grouped.
   const { data: enterprises } = useQuery({
     queryKey: ["workspace-enterprises"],
@@ -114,9 +113,7 @@ export function WorkspaceMenu({
         <WorkspaceMark name={workspace.name} logo={workspace.logo} className="size-8 text-sm" />
         <span className={cn("grid min-w-0 flex-1 leading-tight", compact && "hidden")}>
           <span className="truncate text-[15px] font-semibold">{workspace.name}</span>
-          <span className="truncate text-xs text-muted-foreground">
-            {user?.name ?? "Dev (auth disabled)"}
-          </span>
+          <span className="truncate text-xs text-muted-foreground">{user.name}</span>
         </span>
         <ChevronsUpDownIcon
           aria-hidden
@@ -124,25 +121,21 @@ export function WorkspaceMenu({
         />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-64">
-        {user && (
-          <>
-            <DropdownMenuLabel className="flex items-center gap-2.5 py-2 font-normal">
-              <UserAvatar user={user} />
-              <span className="grid min-w-0 leading-tight">
-                <span className="truncate font-medium">{user.name}</span>
-                <span className="truncate text-xs text-muted-foreground">{user.email}</span>
-              </span>
-            </DropdownMenuLabel>
-            <DropdownMenuSeparator />
-          </>
-        )}
+        <DropdownMenuLabel className="flex items-center gap-2.5 py-2 font-normal">
+          <UserAvatar user={user} />
+          <span className="grid min-w-0 leading-tight">
+            <span className="truncate font-medium">{user.name}</span>
+            <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+          </span>
+        </DropdownMenuLabel>
+        <DropdownMenuSeparator />
         <WorkspaceList
           workspaces={workspaces}
           enterprises={enterprises?.workspaces ?? []}
           current={workspace.id}
           onSelect={switchTo}
         />
-        {user && (
+        {!authDisabled && (
           <>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onSelect={handleSignOut}>
@@ -156,13 +149,22 @@ export function WorkspaceMenu({
   );
 }
 
-// The `VITE_AUTH_DISABLED=true` dev preview's switcher: its one workspace, and two orgs with no
-// avatar in one enterprise (lib/sample/answers.ts).
-const devWorkspaces = [
-  { id: "dev", name: "Dev workspace", logo: "https://github.com/relayrunner.png?size=96" },
-  { id: "dev-org", name: "acme-labs", logo: null },
-  { id: "dev-org-2", name: "acme-tools", logo: null },
+// The dev preview's switcher: its one workspace, and two orgs with no avatar in one enterprise
+// (lib/sample/answers.ts). The public demo has only the one, since there's nothing to switch to.
+const sampleWorkspaces = [
+  { id: "dev", name: "Acme", logo: null },
+  ...(import.meta.env.DEMO
+    ? []
+    : [
+        { id: "dev-org", name: "acme-labs", logo: null },
+        { id: "dev-org-2", name: "acme-tools", logo: null },
+      ]),
 ];
+
+// Chosen once, when the module loads, so every render calls the same hooks.
+const useWorkspaces: () => { id: string; name: string; logo?: string | null }[] = authDisabled
+  ? () => sampleWorkspaces
+  : () => useListOrganizations().data ?? [];
 
 /**
  * The user's workspaces, one per GitHub account the App is installed on, plus "Add an

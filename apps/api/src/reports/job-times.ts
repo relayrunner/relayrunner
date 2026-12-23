@@ -220,15 +220,15 @@ export function parseSamples(text: string | null): Sample[] {
   });
 }
 
-type Buckets = Map<string, Bucket>;
+export type Buckets = Map<string, Bucket>;
 
-function add(buckets: Buckets, envKey: string, bucket: Bucket) {
+export function addBucket(buckets: Buckets, envKey: string, bucket: Bucket) {
   const into = buckets.get(envKey) ?? emptyBucket();
   mergeInto(into, bucket);
   buckets.set(envKey, into);
 }
 
-function stats(buckets: Buckets, prior?: Buckets): Record<string, Stat> {
+export function statsOf(buckets: Buckets, prior?: Buckets): Record<string, Stat> {
   return Object.fromEntries(
     [...buckets].map(([key, bucket]) => [key, statOf(bucket, prior?.get(key))]),
   );
@@ -265,9 +265,9 @@ function collect(rows: WindowRow[], envs: Map<string, Environment>) {
       };
       workflows.set(id, workflow);
     }
-    add(totals, env.key, bucket);
+    addBucket(totals, env.key, bucket);
     const jobBuckets = workflow.jobs.get(row.name) ?? new Map();
-    add(jobBuckets, env.key, bucket);
+    addBucket(jobBuckets, env.key, bucket);
     workflow.jobs.set(row.name, jobBuckets);
   }
   return { totals, workflows };
@@ -277,7 +277,8 @@ function collect(rows: WindowRow[], envs: Map<string, Environment>) {
 function matrixBuckets(jobs: Map<string, Buckets> | undefined, base: string) {
   const merged: Buckets = new Map();
   for (const [name, buckets] of jobs ?? [])
-    if (matrixName(name) === base) for (const [key, bucket] of buckets) add(merged, key, bucket);
+    if (matrixName(name) === base)
+      for (const [key, bucket] of buckets) addBucket(merged, key, bucket);
   return merged;
 }
 
@@ -361,14 +362,14 @@ export async function jobTimesReport(
       const type = types(workflow.repositoryId, workflow.workflow, name);
       const row: JobRow = {
         name,
-        byEnvironment: stats(buckets, priorJobs?.get(name)),
+        byEnvironment: statsOf(buckets, priorJobs?.get(name)),
         ...(type && { type }),
       };
       leafStats.push(row.byEnvironment);
       const base = matrixName(name);
       if (base) {
         const matrix = matrices.get(base) ?? { buckets: new Map(), legs: [] as JobRow[] };
-        for (const [key, bucket] of buckets) add(matrix.buckets, key, bucket);
+        for (const [key, bucket] of buckets) addBucket(matrix.buckets, key, bucket);
         matrix.legs.push(row);
         matrices.set(base, matrix);
       } else leaves.set(name, row);
@@ -380,7 +381,7 @@ export async function jobTimesReport(
         leaves.set(base, {
           name: base,
           ...(matrix.legs[0].type && { type: matrix.legs[0].type }),
-          byEnvironment: stats(matrix.buckets, priorJobs && matrixBuckets(priorJobs, base)),
+          byEnvironment: statsOf(matrix.buckets, priorJobs && matrixBuckets(priorJobs, base)),
           legs: sortByRuns(matrix.legs),
         });
     }
@@ -756,7 +757,7 @@ export async function typicalJobTimes(
       name: row.name,
       environment,
     });
-    if (wanted.has(key)) add(buckets, key, bucketOf(row));
+    if (wanted.has(key)) addBucket(buckets, key, bucketOf(row));
   }
   for (const [key, bucket] of buckets) {
     const stat = statOf(bucket);

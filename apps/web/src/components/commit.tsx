@@ -10,6 +10,7 @@ import { GitCommitHorizontalIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { UserAvatar } from "@/components/workspace-menu";
+import { authDisabled } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";
 
 /** A commit's short sha, as GitHub shows it. */
@@ -36,8 +37,9 @@ export function GithubUser({
   );
 }
 
+// The people in sample data have no GitHub account, and a stranger may own the name: show initials.
 const githubAvatar = (login: string) =>
-  `https://github.com/${encodeURIComponent(login)}.png?size=32`;
+  authDisabled ? null : `https://github.com/${encodeURIComponent(login)}.png?size=32`;
 
 const AVATAR = "size-4 shrink-0 rounded-full text-[8px]";
 

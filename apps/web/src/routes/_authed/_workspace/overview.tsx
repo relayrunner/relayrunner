@@ -5,7 +5,6 @@ import { TimeRangePicker } from "@/components/range-picker";
 import { Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
 import { Headlines, Trends } from "@/features/overview/trends";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
-import { authDisabled } from "@/lib/auth-client";
 import { requireFlagRoute } from "@/lib/flags";
 import { getOverview } from "@/lib/overview";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
@@ -38,14 +37,14 @@ export const Route = createFileRoute("/_authed/_workspace/overview")({
 });
 
 /** The workspace an operator picked, or undefined for the signed-in one. */
-function pickedWorkspace(user: { role?: string | null } | null, search: OverviewSearch) {
-  return authDisabled || isOperator(user) ? search.workspace : undefined;
+function pickedWorkspace(user: { role?: string | null }, search: OverviewSearch) {
+  return isOperator(user) ? search.workspace : undefined;
 }
 
 function OverviewPage() {
   const search = Route.useSearch();
   const { user, current } = Route.useRouteContext();
-  const operator = authDisabled || isOperator(user);
+  const operator = isOperator(user);
   const range = ranges.rangeOf(search);
   const workspace = pickedWorkspace(user, search);
   const setSearch = useSetSearch<OverviewSearch>();
