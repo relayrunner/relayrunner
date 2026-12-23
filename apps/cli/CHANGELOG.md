@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.41.0
+
+### Minor Changes
+
+- fbf6bd1: `relayrunner order set` takes `:strict` after an `N%` cap, such as `github:80%:strict`, so the step passes jobs on while its usage can't be read.
+
 ## 0.40.0
 
 ### Minor Changes
