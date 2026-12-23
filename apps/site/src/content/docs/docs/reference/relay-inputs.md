@@ -151,7 +151,7 @@ jobs:
 
 - `count` gives a matrix job one runner per leg, as a list. Read a leg's runner with `strategy.job-index`. See [Matrix jobs](#matrix-jobs).
 - Every job gets its runner when the relay runs, so put the relay where all of its jobs are about to start. A job that starts much later can get a runner your runner order wouldn't pick by then.
-- Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own. For a matrix, see [Matrix jobs](#matrix-jobs).
+- Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own.
 - If any job has no runner, the relay fails with each job's reason, and none of its jobs start.
 - Each job shows on the Router page as `relay-<job>`, where a relay of its own would be, so a size you set there applies either way.
 - Automatic retries skip jobs routed this way. After **Re-run failed jobs**, a job that went back to a provider the Router now skips runs the relay again, which re-runs all of its jobs.
@@ -254,6 +254,6 @@ When every leg reads the same relay's `runner`, the Router picks once and every 
 
 ## Good to know
 
-- **One relay per job, or one for several with `jobs`.** When jobs share one relay's `runner` output and the relay picks a self-hosted machine, only the first one runs. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay). For a matrix, see [Matrix jobs](#matrix-jobs).
+- **One relay per job, or one for several with `jobs`.** When jobs share one relay's `runner` output and the relay picks a self-hosted machine, only the first one runs. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
 - **It shows as `relay-<job> / RelayRunner`** in the workflow run, and finishes in about a second.
 - **No minutes.** The relay runs on `runs-on: relayrunner`, which needs no runner. Don't give any runner of your own the `relayrunner` label, or it may take relays instead.

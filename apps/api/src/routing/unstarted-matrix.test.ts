@@ -35,6 +35,9 @@ test("routedMatrices groups an attempt's picks by the entry whose legs they are"
       pick("e2e (1)", null),
     ]),
   ).toEqual([{ name: "shards", runners: ["a", "b"] }]);
+  // Two relays with an entry of the same name routed two matrices.
+  const other = { pickJobId: `other:shards (1)`, runner: "c" };
+  expect(routedMatrices([pick("shards (1)", "a"), other])).toHaveLength(2);
 });
 
 describe("unstartedMatrices", () => {
@@ -49,7 +52,7 @@ describe("unstartedMatrices", () => {
   });
 
   test("knows a leg in a called workflow, and a matrix GitHub skipped", () => {
-    expect(names([job("ci / shards (1)"), job("e2e", "skipped")])).toEqual([]);
+    expect(names([job("ci / shards (a / b)"), job("e2e", "skipped")])).toEqual([]);
   });
 
   test("a job that failed, was cancelled or hasn't ended explains the run", () => {

@@ -263,7 +263,7 @@ function JobRow({
                 run={{ repositoryId: job.repositoryId, ...job.unstarted }}
                 className="underline underline-offset-2 hover:text-foreground"
               >
-                the last run
+                a recent run
               </RunLink>
               . Check that it has no more legs than{" "}
               <a
