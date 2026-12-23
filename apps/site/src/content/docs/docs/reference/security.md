@@ -63,4 +63,4 @@ When a hosted provider never picks up a job routed to it, RelayRunner claims tha
 
 ## Report a vulnerability
 
-Email [security@relayrunner.app](mailto:security@relayrunner.app).
+Email [security@relayrunner.dev](mailto:security@relayrunner.dev).
