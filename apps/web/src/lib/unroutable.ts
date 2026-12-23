@@ -1,9 +1,11 @@
 // Why jobs couldn't route (GET /api/workspaces/:id/unroutable), for the Router page, and the
-// words for each reason, which Admin › Routing shares.
+// words for each reason, which Admin › Routing shares. The Overview warns about the last day's.
 import type { SkipReason } from "@relayrunner/activity";
 import { RUNNER_KEYS, RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import { DOCS_URL } from "@/components/site-footer";
 import { api } from "@/lib/api";
+import { pageQuery } from "@/lib/query";
+import { DAY_MS } from "@/lib/job-times";
 import { startOfDay } from "@/lib/time-zone";
 
 import type {
@@ -18,11 +20,20 @@ export const UNROUTABLE_DAYS = 7;
 
 /** The last UNROUTABLE_DAYS days, today included, from the reader's midnight. */
 export function getUnroutable(workspaceId: string, now = Date.now()) {
-  const from = startOfDay(now, 1 - UNROUTABLE_DAYS);
-  return api<UnroutableReport>(
-    `/workspaces/${encodeURIComponent(workspaceId)}/unroutable?from=${from}&to=${now}`,
-  );
+  return readUnroutable(workspaceId, startOfDay(now, 1 - UNROUTABLE_DAYS), now);
 }
+
+const readUnroutable = (workspaceId: string, from: number, to: number) =>
+  api<UnroutableReport>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/unroutable?from=${from}&to=${to}`,
+  );
+
+/** The past 24 hours, for the Overview's warning. Not since midnight, so last night's still show. */
+export const recentUnroutableQuery = (workspaceId: string) =>
+  pageQuery(["unroutable", workspaceId, "24h"], () => {
+    const now = Date.now();
+    return readUnroutable(workspaceId, now - DAY_MS, now);
+  });
 
 const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   no_machine: "no machine online and idle",
@@ -71,12 +82,17 @@ const isRunnerKey = (key: string): key is RunnerKey =>
 const providerName = (key: string) =>
   isRunnerKey(key) ? RUNNER_LABELS[key] : key.charAt(0).toUpperCase() + key.slice(1);
 
+/** The reason without its provider: "no machine online and idle", or a setup problem's own words. */
+export const reasonAlone = (reason: ReasonKey) =>
+  reason.kind === "setup"
+    ? SETUP_REASONS[reason.reason]
+    : (ROUTING_REASONS[reason.reason as SkipReason] ?? reason.reason.replaceAll("_", " "));
+
 /** "Self-hosted: no machine online and idle", or a setup problem's own words. */
-export function reasonText(reason: ReasonKey) {
-  if (reason.kind === "setup") return SETUP_REASONS[reason.reason];
-  const text = ROUTING_REASONS[reason.reason as SkipReason] ?? reason.reason.replaceAll("_", " ");
-  return `${providerName(reason.provider)}: ${text}`;
-}
+export const reasonText = (reason: ReasonKey) =>
+  reason.kind === "setup"
+    ? reasonAlone(reason)
+    : `${providerName(reason.provider)}: ${reasonAlone(reason)}`;
 
 /** The reason's code, as the API and logs spell it. */
 export const reasonCode = (reason: ReasonKey) =>
@@ -133,4 +149,39 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     default:
       return null;
   }
+}
+
+/** Jobs that couldn't run in a day before the Overview warns, the same number as the alert email's. */
+const WARN_AT = 3;
+
+/** The Overview's warning, or null while fewer than WARN_AT jobs couldn't run. */
+export function unroutableWarning(report: UnroutableReport | undefined) {
+  if (!report || report.failed < WARN_AT) return null;
+  // Most first. None when every job met an empty runner order.
+  const [main] = report.reasons;
+  return {
+    failed: report.failed,
+    reason: main ? mainReasonText(main) : null,
+    latestAt: main ? Math.max(...report.reasons.map((reason) => reason.latest.at)) : null,
+    fix: main ? fixFromElsewhere(main) : ROUTER_FIX,
+  };
+}
+
+const ROUTER_FIX = { label: "Check the runner order", to: "/router" } as const;
+
+/** reasonFix for a page other than the Router, where what's fixed in the runner order needs a link. */
+function fixFromElsewhere(reason: ReasonKey) {
+  // The limit itself is set on its step of the runner order.
+  if (reason.reason === "minutes_limit" || reason.reason === "spend_limit")
+    return { label: "Check the limit", to: "/router" } as const;
+  const fix = reasonFix(reason);
+  if (!fix) return ROUTER_FIX;
+  return "to" in fix || "href" in fix ? fix : { ...fix, to: "/router" as const };
+}
+
+/** "over the minutes limit (Blacksmith)", or a setup problem's own words, to read mid-sentence. */
+function mainReasonText(reason: ReasonKey) {
+  const text = reasonAlone(reason);
+  if (reason.kind === "routing") return `${text} (${providerName(reason.provider)})`;
+  return text.startsWith("GitHub") ? text : text.charAt(0).toLowerCase() + text.slice(1);
 }

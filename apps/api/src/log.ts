@@ -115,6 +115,7 @@ const API_EVENTS = [
   "operator.alert_subjects_not_read",
   "operator.health_alerts",
   "operator.health_issues_not_recorded",
+  "operator.surge_not_read",
   "operator.digest_blocks_refused",
   "operator.digest_not_sent",
   "operator.ping_not_sent",

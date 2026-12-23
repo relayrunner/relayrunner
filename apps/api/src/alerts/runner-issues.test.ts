@@ -132,6 +132,54 @@ test("emails when jobs keep failing to route in the last hour", async () => {
   );
 });
 
+test("emails again once a lot more jobs fail to route, in place of the first reminder", async () => {
+  const { env, send, workspace, sweep } = await setup();
+  const start = new Date();
+  const at = (minutes: number) => new Date(start.getTime() + minutes * MIN);
+  const unroutable = (count: number, when: Date, reason = "GitHub-hosted is past its limit") =>
+    env.DB.batch(
+      Array.from({ length: count }, () =>
+        env.DB.prepare(
+          "insert into activity_event (workspace_id, type, data, occurred_at) values (?1, 'job.unroutable', ?2, ?3)",
+        ).bind(
+          workspace.id,
+          JSON.stringify({
+            repository: "acme/api",
+            reason: `No runner available: ${reason}.`,
+            walk: { skipped: [{ key: "github", reason: "minutes_limit" }] },
+          }),
+          when.getTime(),
+        ),
+      ),
+    );
+  const subjects = () => send.mock.calls.map(([message]) => message.subject);
+  await unroutable(7, at(-1));
+  await sweep(at(0));
+  expect(subjects()).toEqual(["7 jobs couldn't be routed (Acme)"]);
+
+  // Five times the 7 it said is 35.
+  await unroutable(34, at(10), "Blacksmith is out of minutes");
+  await sweep(at(15));
+  expect(subjects()).toHaveLength(1);
+  await unroutable(1, at(20), "Blacksmith is out of minutes");
+  await sweep(at(30));
+  expect(subjects()[1]).toBe("35 more jobs couldn't be routed (Acme)");
+  expect(send.mock.calls[1]![0].text).toContain(
+    "Since our last email, 35 more jobs found no runner in your order they could use, mostly in acme/api. The most common reason was: Blacksmith is out of minutes.",
+  );
+
+  // Only one: the next is the second reminder, 4 days on.
+  await unroutable(400, at(40));
+  await sweep(at(45));
+  const day = 24 * 60;
+  await unroutable(3, at(2 * day + 29));
+  await sweep(at(2 * day + 30));
+  expect(subjects()).toHaveLength(2);
+  await unroutable(3, at(4 * day + 29));
+  await sweep(at(4 * day + 30));
+  expect(subjects()[2]).toBe("Reminder: 3 jobs couldn't be routed (Acme)");
+});
+
 test("emails when GitHub stops listing a runner added from it, and stays quiet while GitHub can't be asked", async () => {
   const { env, send, githubRunners, workspace, sweep } = await setup();
   await env.DB.prepare(

@@ -10,9 +10,9 @@ import { timeAgo } from "@/lib/activity";
 import { plural } from "@/lib/job-times";
 import {
   getUnroutable,
+  reasonAlone,
   reasonCode,
   reasonFix,
-  reasonText,
   type UnroutableReason,
   UNROUTABLE_DAYS,
 } from "@/lib/unroutable";
@@ -78,12 +78,10 @@ export function UnroutableCard({
   );
 }
 
-// "Machine paused" from "Self-hosted: machine paused": the row's mark already names the runner.
+// "Machine paused": the row's mark already names the runner.
 function shortText(reason: UnroutableReason) {
-  const text = reasonText(reason);
-  const at = text.indexOf(": ");
-  const tail = at === -1 ? text : text.slice(at + 2);
-  return tail.charAt(0).toUpperCase() + tail.slice(1);
+  const text = reasonAlone(reason);
+  return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
 const ROW = "group -mx-2 flex items-center gap-2 rounded-md px-2 py-1 text-sm";

@@ -1,0 +1,59 @@
+// The Overview's warning that jobs found no runner in the past 24 hours: how many, the most common
+// reason, and where to fix it. Nothing while only a job or two did (lib/unroutable.ts).
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { TriangleAlertIcon } from "lucide-react";
+import { timeAgo } from "@/lib/activity";
+import { plural } from "@/lib/job-times";
+import { recentUnroutableQuery, unroutableWarning } from "@/lib/unroutable";
+
+const LINK = "font-medium underline underline-offset-2";
+
+export function UnroutableWarning({ workspaceId }: { workspaceId: string }) {
+  // The page works without it, so a failed read shows nothing.
+  const { data } = useQuery(recentUnroutableQuery(workspaceId));
+  const warning = unroutableWarning(data);
+  if (!warning) return null;
+  const { failed, reason, latestAt, fix } = warning;
+  return (
+    <section
+      aria-label="Jobs that couldn't run"
+      className="mb-4 flex items-start gap-2.5 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm"
+    >
+      <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-destructive" />
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-6 gap-y-2">
+        <div className="min-w-0">
+          <p className="font-medium">{plural(failed, "job")} couldn't run in the past 24 hours</p>
+          <p className="text-muted-foreground">
+            {reason
+              ? `Most common reason: ${reason}.`
+              : "No runner in your runner order could take them."}
+            {latestAt !== null && ` Latest ${timeAgo(latestAt)}.`}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-x-4 gap-y-1">
+          {"href" in fix ? (
+            <a href={fix.href} target="_blank" rel="noreferrer" className={LINK}>
+              {fix.label}
+            </a>
+          ) : (
+            <Link
+              to={fix.to}
+              params={"provider" in fix ? { provider: fix.provider } : undefined}
+              className={LINK}
+            >
+              {fix.label}
+            </Link>
+          )}
+          <Link
+            to="/activity"
+            search={{ type: "job", result: "failed", days: 1 }}
+            className="text-muted-foreground underline underline-offset-2 hover:text-foreground"
+          >
+            See failed jobs
+          </Link>
+        </div>
+      </div>
+    </section>
+  );
+}

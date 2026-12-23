@@ -368,6 +368,16 @@ describe("templates", () => {
     );
   });
 
+  it("unroutable jobs that piled up count from the last email", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [{ kind: "jobs-unroutable", count: 126, more: true }],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("126 more jobs couldn't be routed (Acme)");
+    expect(email.text).toContain("Since our last email, 126 more jobs found no runner");
+  });
+
   const failure = {
     name: "Acme",
     id: "acme",

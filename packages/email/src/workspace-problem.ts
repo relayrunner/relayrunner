@@ -19,6 +19,8 @@ export type WorkspaceProblem =
   | {
       kind: "jobs-unroutable";
       count: number;
+      /** `count` is the jobs since the last email about this, not the last hour's. */
+      more?: boolean;
       /** The repos most of them came from, most first. */
       repos?: string[];
       /** Their most common reason, such as "Blacksmith's free minutes are used up". */
@@ -250,9 +252,9 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       };
     case "jobs-unroutable":
       return {
-        title: `${ctx.count} jobs couldn't be routed`,
+        title: `${ctx.count} ${ctx.more ? "more " : ""}jobs couldn't be routed`,
         body: [
-          `In the last hour, ${ctx.count} jobs found no runner in your order they could use${
+          `${ctx.more ? "Since our last email" : "In the last hour"}, ${ctx.count} ${ctx.more ? "more " : ""}jobs found no runner in your order they could use${
             ctx.repos?.length ? `, mostly in ${ctx.repos.join(" and ")}` : ""
           }.`,
           ctx.reason ? `The most common reason was: ${ctx.reason}.` : "",
