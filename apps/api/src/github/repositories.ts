@@ -109,7 +109,9 @@ export const MAX_RUNNER_REPOS = 100;
 /**
  * The private repos an installation still sees, where a repo runner could take jobs (machines
  * never take a public repo's jobs), up to one past MAX_RUNNER_REPOS so callers can tell there are
- * more. `id`, or `fullName` in any case, narrows it to one repo.
+ * more. Most recently pushed first (byLastPush), so a big account's searched repos are the ones
+ * in use, with archived repos after the rest. `id`, or
+ * `fullName` in any case, narrows it to one repo.
  */
 export function privateRepos(
   db: Db,
@@ -130,7 +132,7 @@ export function privateRepos(
           : sql`lower(${schema.githubRepository.fullName}) = ${fullName.toLowerCase()}`,
       ),
     )
-    .orderBy(asc(schema.githubRepository.fullName))
+    .orderBy(sql`coalesce(${schema.githubRepository.archived}, 0)`, ...byLastPush())
     .limit(MAX_RUNNER_REPOS + 1);
 }
 
