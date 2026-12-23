@@ -28,7 +28,7 @@ export function sampleUnroutable(now = Date.now()): UnroutableReport {
       provider: "github",
       reason: "minutes_limit",
       count: 4,
-      latest: latest(20, "acme/app", "Release", "build"),
+      latest: latest(20, "acme/site", "Preview", "build"),
     },
     {
       kind: "routing",
@@ -42,14 +42,14 @@ export function sampleUnroutable(now = Date.now()): UnroutableReport {
       provider: "github",
       reason: "no_size",
       count: 1,
-      latest: latest(50, "acme/api", "Nightly", "e2e"),
+      latest: latest(50, "acme/api", "Docker", "image"),
     },
     {
       kind: "setup",
       provider: null,
       reason: "no_repo_access",
       count: 1,
-      latest: latest(80, "acme/docs", "Deploy", "publish"),
+      latest: latest(80, "acme/infra", "Terraform", "plan"),
     },
   ];
   return {

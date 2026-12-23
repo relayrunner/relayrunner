@@ -111,7 +111,7 @@ const sampleWorkspace: CurrentWorkspace = {
     name: "Acme",
     slug: "acme",
     logo: null,
-    createdAt: new Date(0).toISOString(),
+    createdAt: "2026-09-14T00:00:00Z",
   },
   role: "owner",
   installations: [],
