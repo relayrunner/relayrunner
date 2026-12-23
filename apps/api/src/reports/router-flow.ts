@@ -1,7 +1,7 @@
 // The Usage page's flow chart: each repo's jobs, by how the router placed them and the provider and
 // runner size that ran them, in jobs, billed minutes and estimated cost.
 //
-// A job went through the router when a pick routed it (src/reports/routed-jobs.ts); that pick says whether it took the first step that fit, moved down the order
+// A job went through the router when a pick routed it (src/reports/job-sql.ts); that pick says whether it took the first step that fit, moved down the order
 // (and why, as on the Router page's outcomes), or queued for a machine. Every other job that ran
 // skipped the router: its labels named a runner directly. Picks are left out, as on the rest of the
 // page.
@@ -26,13 +26,12 @@ import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
-import { BILLED_MINUTES, windowWhere } from "./job-sql.ts";
+import { BILLED_MINUTES, jobRoutingPick, windowWhere } from "./job-sql.ts";
 import { jobPerMinute, PUBLIC } from "./provider-report.ts";
 import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
 import { moveReason } from "./route-outcomes.ts";
 import { cents, pricePeriods } from "./runner-rates.ts";
-import { jobRoutingPick } from "./routed-jobs.ts";
 import { jobFilterSql } from "./run-filters.ts";
 
 const job = schema.jobTiming;

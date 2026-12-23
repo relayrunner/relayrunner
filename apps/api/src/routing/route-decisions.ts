@@ -282,7 +282,7 @@ export async function pickedLabel(
 
 /**
  * The Router step that sent a job where it ran (`machine`, `github`, a provider key), or null when
- * no pick routed it. As jobRoutingPick (src/reports/routed-jobs.ts), the routed jobs the Router and
+ * no pick routed it. As jobRoutingPick (src/reports/job-sql.ts), the routed jobs the Router and
  * Usage pages count: the first pick of the latest attempt with picks, at or before the job's, that
  * answered one of the job's labels.
  */

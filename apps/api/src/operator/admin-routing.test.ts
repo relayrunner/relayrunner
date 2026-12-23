@@ -188,6 +188,8 @@ describe("routingHealth", () => {
       machineJob(at(5 * MIN), null),
       // On GitHub-hosted: not a machine job.
       machineJob(at(HOUR), at(HOUR - 20 * MIN), ["ubuntu-latest"]),
+      // Five days ago, for the 7-day range.
+      machineJob(at(5 * 24 * HOUR), at(5 * 24 * HOUR - 30 * MIN)),
     ]);
 
     const health = await routingHealth(db, "24h", { now });
@@ -229,5 +231,10 @@ describe("routingHealth", () => {
         topReason: { kind: "routing", provider: "machine", reason: "no_machine" },
       },
     ]);
+
+    // 7 days of 6-hour buckets reads the jobs a day at a time, and every day's count.
+    const week = await routingHealth(db, "7d", { now });
+    expect(week.buckets).toHaveLength(28);
+    expect(week.totals).toMatchObject({ relays: 7, routed: 2, p95WaitMs: 30 * MIN, waitingNow: 1 });
   });
 });
