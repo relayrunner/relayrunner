@@ -1,6 +1,7 @@
 import type { AccountUsage } from "../actions-usage.ts";
 import type { AutoJob, AutoJobs } from "../auto-jobs.ts";
 import type { RouterSetup, RunnerGroupCheck } from "../router-setup.ts";
+import { ADA } from "./people.ts";
 
 /** Example GitHub accounts for the Router page's `VITE_AUTH_DISABLED=true` dev preview and tests. */
 export function sampleRouterAccounts(
@@ -53,7 +54,7 @@ export function sampleRouterAccounts(
     return [
       {
         ...base,
-        accountLogin: "octocat",
+        accountLogin: ADA.login,
         accountType: "User",
         spendApp: null,
         status: "not_available",

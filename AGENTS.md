@@ -37,6 +37,8 @@ The API answers every failure with a code from `@relayrunner/errors`: `throw new
 
 Use a Cloudflare Flagship flag when unreleased work changes what existing users see or how their CI behaves, or carries real risk, so it can merge and deploy before anyone sees it. Low-risk additions that change nothing until someone opts in, such as a new setting, don't need one. Guard both the API and the dashboard, following [docs/feature-flags.md](docs/feature-flags.md). Don't create or change flags in Flagship unless a maintainer asks.
 
+The dashboard's sample data (`apps/web/src/lib/sample`) is also a public demo: use made-up names, claim nothing about a real provider beyond its list price, and give a new `GET` a sample answer. See [docs/demo.md](docs/demo.md).
+
 ## Staging
 
 To try a branch end to end before it merges (webhooks, Durable Objects, containers, migrations), add the `deploy:staging` label to its PR. The Staging workflow deploys it to https://staging.relayrunner.dev and comments when it's live; push to `relayrunner/relayrunner-staging-ci-tests` to run jobs through it. Add `staging:reset` to start from a fresh database. When you add a D1 table, list it in `apps/api/src/db/table-kinds.ts`; when you add a binding to a `wrangler.jsonc`, add it to that file's `env.staging` too, or note why staging leaves it out. See [docs/staging.md](docs/staging.md).

@@ -22,12 +22,6 @@ const SITE_BASE = `http://localhost:${SITE_PORT}`;
 const README_DIR = ".github/readme";
 const SITE_DIR = "apps/site/public/screenshots";
 
-/** The dev build's own labels, swapped for the demo workspace's. */
-const SWAPS = [
-  ["Dev workspace", "Acme"],
-  ["Dev (auth disabled)", "acme-labs"],
-];
-
 /** Hides the closest `selector` around the given text, so a marketing shot isn't a wall of warnings. */
 const hideAround = (page, text, selector) =>
   page
@@ -83,11 +77,7 @@ const start = (filter, args, env = {}) =>
     detached: true,
   });
 
-function prepare(swaps) {
-  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    for (const [from, to] of swaps) node.nodeValue = node.nodeValue.replaceAll(from, to);
-  }
+function prepare() {
   // Operator pages show in dev builds but not to anyone using the dashboard.
   document.querySelector('nav[aria-label="Admin"]')?.style.setProperty("display", "none");
   // The dashboard's own footer links are noise in a screenshot.
@@ -128,7 +118,7 @@ try {
       await page.waitForLoadState("networkidle");
       // Lets charts and sheet transitions settle.
       await sleep(1500);
-      await page.evaluate(prepare, SWAPS);
+      await page.evaluate(prepare);
       const image = sharp(await page.screenshot());
       const file = `${name}-${scheme}`;
       await Promise.all([

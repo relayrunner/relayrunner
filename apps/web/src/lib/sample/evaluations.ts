@@ -10,6 +10,7 @@ import {
   type RecentEvaluation,
   type Split,
 } from "../evaluations.ts";
+import { linuxPrice } from "./shared.ts";
 
 const s = (seconds: number) => seconds * 1000;
 const split = (wait: number, run: number): Split => ({
@@ -60,7 +61,19 @@ export const SAMPLE_HISTORY_WORKFLOWS: EvaluationWorkflow[] = SAMPLE_WORKFLOWS.m
     : { ...w, runs: 0, baselineRuns: 0, medianMs: null, relayed: null },
 );
 
-const SAMPLE_JOBS: [string, Split, Split, Split][] = [
+// List prices per minute: GitHub's 4 vCPU runner today, and the provider's 4 vCPU size.
+const TODAY_RATE = linuxPrice("github", 4) ?? 0;
+const providerRate = (provider: string) => linuxPrice(provider, 4);
+/** A job's cost: its running minutes, rounded up, at `rate`. */
+const jobUsd = (split: Split | null, rate: number | null) =>
+  split && rate !== null ? Math.ceil(split.runMs / 60_000) * rate : null;
+
+// Today on 4 vCPU GitHub-hosted runners: 14 billed minutes.
+const TODAY = { ms: 520_000, waitMs: 12_000, usd: 14 * TODAY_RATE };
+
+// Each job today, then on the provider with a cold and a warm cache.
+type SampleJob = [name: string, today: Split, cold: Split, warm: Split];
+const EXAMPLE_JOBS: SampleJob[] = [
   ["lint", split(9, 62), split(6, 58), split(4, 31)],
   ["typecheck", split(11, 94), split(7, 88), split(4, 52)],
   ["unit tests", split(14, 336), split(8, 301), split(5, 188)],
@@ -68,17 +81,24 @@ const SAMPLE_JOBS: [string, Split, Split, Split][] = [
   ["e2e smoke", split(41, 251), split(9, 262), split(6, 171)],
 ];
 
-// List prices per minute: GitHub's 4 vCPU runner today, and the provider's 4 vCPU size.
-const TODAY_RATE = 0.016;
-const SAMPLE_RATE = 0.012;
-/** A job's cost: its running minutes, rounded up, at `rate`. */
-const jobUsd = (split: Split | null, rate: number) =>
-  split ? Math.ceil(split.runMs / 60_000) * rate : null;
-
-const SAMPLE_RUN_MS = [475, 310, 298, 304, 301].map(s);
-
-// List-price cost of each run: 18 billed minutes cold, 11 warm, at 4 vCPU.
-const SAMPLE_RUN_USD = [0.216, 0.132, 0.132, 0.132, 0.132];
+// The provider's runs: how long each took, the minutes it billed, and the cold and warm medians.
+// The public demo names real providers beside made-up times, so there every run takes as long as
+// today and only the list price differs.
+const SAMPLE = import.meta.env.DEMO
+  ? {
+      jobs: EXAMPLE_JOBS.map(([name, today]): SampleJob => [name, today, today, today]),
+      runMs: [522, 521, 518, 522, 520].map(s),
+      runMinutes: [14, 14, 14, 14, 14],
+      coldWaitMs: TODAY.waitMs,
+      warm: { ms: TODAY.ms, waitMs: TODAY.waitMs },
+    }
+  : {
+      jobs: EXAMPLE_JOBS,
+      runMs: [475, 310, 298, 304, 301].map(s),
+      runMinutes: [18, 11, 11, 11, 11],
+      coldWaitMs: 7_000,
+      warm: { ms: 302_000, waitMs: 5_000 },
+    };
 
 /** A made-up evaluation: `done` attempts finished, the next one running. */
 export function sampleEvaluation(
@@ -88,7 +108,9 @@ export function sampleEvaluation(
   stopped = false,
 ) {
   const vcpus = 4;
-  const attempts: Attempt[] = SAMPLE_RUN_MS.map((ms, i) => {
+  const rate = providerRate(provider);
+  const runUsd = (run: number) => (rate === null ? null : SAMPLE.runMinutes[run]! * rate);
+  const attempts: Attempt[] = SAMPLE.runMs.map((ms, i) => {
     const attempt = i + 1;
     const status =
       attempt <= done ? "done" : attempt === done + 1 && !stopped ? "running" : "waiting";
@@ -97,21 +119,18 @@ export function sampleEvaluation(
       status,
       conclusion: status === "done" ? "success" : null,
       ms: status === "done" ? ms : null,
-      usd: status === "done" ? SAMPLE_RUN_USD[i]! : null,
+      usd: status === "done" ? runUsd(i) : null,
       jobs:
         status === "waiting"
           ? []
-          : SAMPLE_JOBS.map(([name, , cold, warm], j) => ({
+          : SAMPLE.jobs.map(([name, , cold, warm], j) => ({
               id: 9000 + attempt * 10 + j,
               failedStep: null,
               name,
               status: status === "done" || j < 2 ? "done" : j === 2 ? "running" : "queued",
               conclusion: status === "done" || j < 2 ? "success" : null,
               split: status === "done" || j < 2 ? (attempt === 1 ? cold : warm) : null,
-              usd:
-                status === "done" || j < 2
-                  ? jobUsd(attempt === 1 ? cold : warm, SAMPLE_RATE)
-                  : null,
+              usd: status === "done" || j < 2 ? jobUsd(attempt === 1 ? cold : warm, rate) : null,
               onProvider: true,
             })),
     };
@@ -146,25 +165,27 @@ export function sampleEvaluation(
             conclusion: null,
           }))
         : attempts,
-    // Today on 4 vCPU GitHub-hosted runners: 14 billed minutes at $0.016, so the sample reads as a saving.
-    baseline: { from: "default_branch", runs: 20, medianMs: 520_000, waitMs: 12_000, usd: 0.224 },
+    baseline: {
+      from: "default_branch",
+      runs: 20,
+      medianMs: TODAY.ms,
+      waitMs: TODAY.waitMs,
+      usd: TODAY.usd,
+    },
     cold:
       done >= 1
-        ? { ms: SAMPLE_RUN_MS[0]!, waitMs: 7_000, usd: SAMPLE_RUN_USD[0]! }
+        ? { ms: SAMPLE.runMs[0]!, waitMs: SAMPLE.coldWaitMs, usd: runUsd(0) }
         : { ms: null, waitMs: null, usd: null },
-    warm:
-      done >= 2
-        ? { ms: 302_000, waitMs: 5_000, usd: 0.132 }
-        : { ms: null, waitMs: null, usd: null },
-    jobs: SAMPLE_JOBS.map(([name, baseline, cold, warm]) => ({
+    warm: done >= 2 ? { ...SAMPLE.warm, usd: runUsd(1) } : { ms: null, waitMs: null, usd: null },
+    jobs: SAMPLE.jobs.map(([name, baseline, cold, warm]) => ({
       name,
       baseline,
       cold: done >= 1 ? cold : null,
       warm: done >= 2 ? warm : null,
       usd: {
         baseline: jobUsd(baseline, TODAY_RATE),
-        cold: done >= 1 ? jobUsd(cold, SAMPLE_RATE) : null,
-        warm: done >= 2 ? jobUsd(warm, SAMPLE_RATE) : null,
+        cold: done >= 1 ? jobUsd(cold, rate) : null,
+        warm: done >= 2 ? jobUsd(warm, rate) : null,
       },
       onProvider: true,
     })),
@@ -175,6 +196,21 @@ const DAY = 86_400_000;
 
 /** Sample evaluations for the dev preview: one running, one done, and one stopped and since adopted. */
 export function sampleEvaluations(provider: string): RecentEvaluation[] {
+  return recentEvaluations(provider).map(asLong);
+}
+
+// In the public demo, a run as long on the provider as before, at its list price.
+function asLong(evaluation: RecentEvaluation): RecentEvaluation {
+  if (!import.meta.env.DEMO) return evaluation;
+  const rate = providerRate(evaluation.provider);
+  return {
+    ...evaluation,
+    ms: evaluation.baselineMs,
+    usd: rate === null ? null : ((evaluation.baselineUsd ?? 0) * rate) / TODAY_RATE,
+  };
+}
+
+function recentEvaluations(provider: string): RecentEvaluation[] {
   const now = Date.now();
   const base = {
     provider,
@@ -184,8 +220,8 @@ export function sampleEvaluations(provider: string): RecentEvaluation[] {
     workflow: "CI",
     vcpus: 4,
     runs: EVALUATION_RUNS,
-    baselineMs: 520_000,
-    baselineUsd: 0.224,
+    baselineMs: TODAY.ms,
+    baselineUsd: TODAY.usd,
     routedRuns: 0,
   };
   return [
@@ -236,7 +272,7 @@ export function sampleEvaluations(provider: string): RecentEvaluation[] {
 /** The Evaluations tab's full list: the recent ones, then older ones months back. */
 export function sampleAllEvaluations(provider: string): RecentEvaluation[] {
   const now = Date.now();
-  const recent = sampleEvaluations(provider);
+  const recent = recentEvaluations(provider);
   const older = [
     {
       days: 41,
@@ -295,7 +331,7 @@ export function sampleAllEvaluations(provider: string): RecentEvaluation[] {
       routedRuns: o.routedRuns,
       createdAt: now - o.days * DAY,
     })),
-  ];
+  ].map(asLong);
 }
 
 /** The sample failed job's id; one more is the provider refusing it in its own setup. */
@@ -318,7 +354,7 @@ export function sampleFailedEvaluation(provider: string, passed: number, refused
           conclusion: "failure",
           ms: s(refused ? 21 : 168),
           usd: null,
-          jobs: SAMPLE_JOBS.map(([name, , cold, warm], j) => {
+          jobs: SAMPLE.jobs.map(([name, , cold, warm], j) => {
             const bad = name === "unit tests";
             const jobSplit = bad
               ? split(refused ? 9 : 8, refused ? 6 : 142)
@@ -332,7 +368,7 @@ export function sampleFailedEvaluation(provider: string, passed: number, refused
               conclusion: bad ? "failure" : "success",
               failedStep: bad ? (refused ? "2. Set up runner" : "6. Run pnpm check") : null,
               split: jobSplit,
-              usd: jobUsd(jobSplit, SAMPLE_RATE),
+              usd: jobUsd(jobSplit, providerRate(provider)),
               onProvider: true,
             };
           }),

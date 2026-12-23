@@ -26,20 +26,26 @@ const cents = (usd: number) => Math.round(usd * 1000) / 1000;
 
 const sum = <T>(list: T[], pick: (item: T) => number) => list.reduce((n, x) => n + pick(x), 0);
 
-// A sample runner type: `jobs` jobs around `medianS` seconds, 3% of them failed.
+// How long a job takes by the runner's vCPUs, whoever runs it. The numbers are made up and the
+// providers are real, so none is faster, quicker to start or more reliable than another here: only
+// their list prices differ. The public demo shows these pages (docs/demo.md).
+const HOSTED_SECONDS: Record<number, number> = { 2: 228, 4: 150, 8: 96, 16: 65 };
+
+// A sample runner type: `jobs` jobs, 3% of them failed, around the seconds its size takes. A runner
+// of no known size takes 5 minutes.
 function sampleRunner(
   provider: ProviderId,
   label: string,
   detail: string,
   jobs: number,
-  medianS: number,
 ): ProviderRunner {
+  const size = runnerSize(provider, provider === "github" ? "linux-2-core" : label);
+  const medianS = HOSTED_SECONDS[size?.vcpus ?? 0] ?? 302;
   const billedMinutes = jobs * Math.ceil(medianS / 60);
   const perMinute =
     provider === "github"
       ? githubRate(BASE_BOOK, "linux-2-core")
       : listRate(BASE_BOOK, provider, label);
-  const size = runnerSize(provider, provider === "github" ? "linux-2-core" : label);
   return {
     // The API keys GitHub runners by their rate.
     key: `${provider}:${provider === "github" ? "linux-2-core" : label}`,
@@ -50,9 +56,8 @@ function sampleRunner(
     failures: Math.round(jobs * 0.03),
     billedMinutes,
     waits: jobs,
-    // Machines you host start everything at once; clouds start most jobs within a minute.
-    quickStarts: Math.round(jobs * (provider === "github" ? 0.97 : 0.92)),
-    runnerFailures: Math.round(jobs * (provider === "github" ? 0 : 0.004)),
+    quickStarts: Math.round(jobs * 0.95),
+    runnerFailures: Math.round(jobs * 0.002),
     perMinute,
     cost: perMinute === null ? 0 : cents(billedMinutes * perMinute),
     unpricedJobs: perMinute === null ? jobs : 0,
@@ -62,15 +67,15 @@ function sampleRunner(
 
 const SAMPLE_RUNNERS: Partial<Record<ProviderId, ProviderRunner[]>> = {
   blacksmith: [
-    sampleRunner("blacksmith", "blacksmith-4vcpu-ubuntu-2404", "Blacksmith", 872, 228),
-    sampleRunner("blacksmith", "blacksmith-2vcpu-ubuntu-2404", "Blacksmith", 410, 130),
-    sampleRunner("blacksmith", "blacksmith-8vcpu-ubuntu-2404", "Blacksmith", 281, 365),
-    sampleRunner("blacksmith", "blacksmith-16vcpu-ubuntu-2404-arm", "Blacksmith", 40, 552),
+    sampleRunner("blacksmith", "blacksmith-2vcpu-ubuntu-2404", "Blacksmith", 872),
+    sampleRunner("blacksmith", "blacksmith-4vcpu-ubuntu-2404", "Blacksmith", 410),
+    sampleRunner("blacksmith", "blacksmith-8vcpu-ubuntu-2404", "Blacksmith", 281),
+    sampleRunner("blacksmith", "blacksmith-16vcpu-ubuntu-2404-arm", "Blacksmith", 40),
   ],
-  github: [sampleRunner("github", "ubuntu-latest", "GitHub-hosted", 410, 128)],
-  depot: [sampleRunner("depot", "depot-ubuntu-24.04", "Depot", 96, 400)],
-  ubicloud: [sampleRunner("ubicloud", "ubicloud-standard-2", "Ubicloud", 174, 332)],
-  other: [sampleRunner("other", "gpu-runner", "Self-hosted", 57, 302)],
+  github: [sampleRunner("github", "ubuntu-latest", "GitHub-hosted", 410)],
+  depot: [sampleRunner("depot", "depot-ubuntu-24.04", "Depot", 96)],
+  ubicloud: [sampleRunner("ubicloud", "ubicloud-standard-2", "Ubicloud", 174)],
+  other: [sampleRunner("other", "gpu-runner", "Self-hosted", 57)],
 };
 
 function sampleTotals(list: ProviderRunner[]): ProviderCounts & { stat: Stat } {

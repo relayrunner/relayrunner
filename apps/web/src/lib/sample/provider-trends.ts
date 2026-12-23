@@ -1,13 +1,16 @@
 // A provider's percentile trends for the dev preview (lib/sample/answers.ts), like GET
 // /api/providers/:provider/trends.
-import type { Environment } from "../job-times";
 import { DAY_MS } from "../job-times";
 import { startOfDay } from "../time-zone";
 import type { Percentiles, ProviderTrends } from "../provider-trends.ts";
+import type { ProviderRunner } from "../providers.ts";
 
-/** Dev preview: made-up days for the sample runners, with a slow patch mid-range. */
+/**
+ * Made-up days for the sample runners, each around its own median from the page's table, with a slow
+ * patch mid-range. Every runner waits and fails as much as the others, whoever the provider is.
+ */
 export function sampleProviderTrends(
-  runners: (Environment & { jobs: number })[],
+  runners: ProviderRunner[],
   days: number,
   now = Date.now(),
 ): ProviderTrends {
@@ -38,9 +41,9 @@ export function sampleProviderTrends(
         return {
           start,
           jobs,
-          runnerFailures: busy > 1 && r === 0 ? Math.ceil(jobs * 0.04) : i % 5 === r ? 1 : 0,
-          wait: jobs >= 3 ? spread(Math.round((4_000 + r * 3_000) * busy * wobble)) : null,
-          run: jobs >= 3 ? spread(Math.round((150_000 + r * 60_000) * wobble)) : null,
+          runnerFailures: Math.round(jobs * (busy > 1 ? 0.02 : 0.002)),
+          wait: jobs >= 3 ? spread(Math.round(4_000 * busy * wobble)) : null,
+          run: jobs >= 3 ? spread(Math.round((runner.stat.medianMs ?? 0) * wobble)) : null,
         };
       }),
     })),

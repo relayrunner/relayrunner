@@ -5,45 +5,82 @@
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
 // `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
-import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  DEFAULT_RUNNER_ORDER,
+  type FreeMinutesProvider,
+  type RunnerOrder,
+} from "@relayrunner/runner-order";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
 import type { RouterConfigOrder, RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
 import { sampleParam } from "./param.ts";
+import { sampleRouterSetup } from "./router-setup.ts";
 
-/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. `?router=lite` is the one router config. */
+// The orders saved so far, until the page reloads. acme/site starts with its own, and `lite` is the
+// one router config. `null` is the workspace's before anyone saves it, which `?sample=` picks.
+const saved: {
+  workspace: RunnerOrder | null;
+  repos: Map<string, RunnerOrder>;
+  routers: Map<string, RunnerOrder>;
+} = {
+  workspace: null,
+  repos: new Map([
+    ["acme/site", { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] }],
+  ]),
+  routers: new Map([
+    ["lite", { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] }],
+  ]),
+};
+
+const repositoryId = (repo: string) =>
+  sampleRouterSetup().repos.find(({ fullName }) => fullName === repo)?.id ?? 1;
+
+/** The workspace's order, a repo's (its own, or the workspace's), or a router config's. */
 export function sampleRunnerOrder(
   repo: string | null,
   name: string | null = null,
 ): RunnerOrderResponse | RepoRunnerOrder | RouterConfigOrder {
-  const workspace = sampleWorkspaceOrder();
-  if (name === "lite")
+  if (name) {
+    const order = saved.routers.get(name);
+    if (!order) throw new Error(`No router config named ${name}`);
+    return { order, isDefault: false, scope: "router", name, canEdit: true };
+  }
+  const workspace = saved.workspace
+    ? { order: saved.workspace, isDefault: false }
+    : sampleWorkspaceOrder();
+  if (repo) {
+    const own = saved.repos.get(repo);
     return {
-      order: { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] },
-      isDefault: false,
-      scope: "router",
-      name,
-      canEdit: true,
-    };
-  if (name) throw new Error(`No router config named ${name}`);
-  if (repo === "acme/site")
-    return {
-      order: { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
-      isDefault: false,
-      scope: "repository",
+      ...(own ? { order: own, isDefault: false } : workspace),
+      scope: own ? "repository" : "workspace",
       repository: repo,
-      repositoryId: 2,
+      repositoryId: repositoryId(repo),
       canEdit: true,
     };
-  if (repo)
-    return { ...workspace, scope: "workspace", repository: repo, repositoryId: 1, canEdit: true };
+  }
   return {
     ...workspace,
-    ownOrders: [{ repositoryId: 2, repository: "acme/site" }],
-    routerConfigs: [{ name: "lite" }],
+    ownOrders: [...saved.repos.keys()].map((repository) => ({
+      repositoryId: repositoryId(repository),
+      repository,
+    })),
+    routerConfigs: [...saved.routers.keys()].map((router) => ({ name: router })),
   };
+}
+
+/** Saves an order as the API would, or removes a repo's or router config's with `null`. */
+export function saveSampleOrder(
+  repo: string | null,
+  name: string | null,
+  order: RunnerOrder | null,
+) {
+  const [orders, key] = name ? [saved.routers, name] : [saved.repos, repo];
+  if (!key) saved.workspace = order;
+  else if (order) orders.set(key, order);
+  else orders.delete(key);
+  return order || !name ? sampleRunnerOrder(repo, name) : { router: name };
 }
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {

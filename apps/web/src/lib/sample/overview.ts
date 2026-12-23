@@ -9,9 +9,9 @@ import type {
   OverviewSkipReason,
   OverviewTotals,
 } from "@relayrunner/api-types";
-import { BASE_BOOK, githubMatch, type RunnerPlatform } from "@relayrunner/providers";
+import { BASE_BOOK, githubMatch, listRate, type RunnerPlatform } from "@relayrunner/providers";
 import { DAY_MS } from "@/lib/job-times";
-import { hasTrend, seededRandom } from "./shared";
+import { hasTrend, linuxPrice, seededRandom } from "./shared";
 
 const S = 1000;
 
@@ -24,22 +24,31 @@ export function githubPerMinute(system: RunnerPlatform | "gpu", vcpus: number, a
   return match ? BASE_BOOK.usd("github", match, at) : null;
 }
 
+// Real list prices per minute, for the runners linuxPrice doesn't cover.
+const blacksmithArm = (vcpus: number) =>
+  listRate(BASE_BOOK, "blacksmith", `blacksmith-${vcpus}vcpu-ubuntu-2404-arm`) ?? 0;
+const DEPOT_MAC = listRate(BASE_BOOK, "depot", "depot-macos-latest") ?? 0;
+const github = (system: RunnerPlatform, vcpus: number) =>
+  githubPerMinute(system, vcpus, Date.now()) ?? 0;
+const linux = (provider: string, vcpus: number) => linuxPrice(provider, vcpus) ?? 0;
+
 // Where 30 days of jobs ran: provider, system, vCPUs, jobs, billed minutes, USD per minute.
 type Runner = [string, RunnerPlatform | "gpu", number, number, number, number];
 const RUNNERS: Runner[] = [
   ["machine", "linux", 8, 3200, 7400, 0],
   ["machine", "macos", 8, 1210, 2900, 0],
-  ["blacksmith", "linux", 4, 1500, 3600, 0.008],
-  ["blacksmith", "linux", 16, 760, 3900, 0.032],
-  ["blacksmith", "arm", 8, 270, 1200, 0.01],
+  ["blacksmith", "linux", 4, 1500, 3600, linux("blacksmith", 4)],
+  ["blacksmith", "linux", 16, 760, 3900, linux("blacksmith", 16)],
+  ["blacksmith", "arm", 8, 270, 1200, blacksmithArm(8)],
   // Bigger than any GitHub Arm runner.
-  ["blacksmith", "arm", 96, 20, 140, 0.12],
-  ["github", "linux", 2, 1100, 3300, 0.006],
-  ["github", "macos", 3, 420, 2200, 0.062],
-  ["github", "windows", 2, 300, 900, 0.01],
-  ["depot", "linux", 8, 500, 1500, 0.016],
-  ["depot", "macos", 8, 140, 500, 0.08],
-  ["namespace", "gpu", 4, 40, 160, 0.09],
+  ["blacksmith", "arm", 96, 20, 140, blacksmithArm(96)],
+  ["github", "linux", 2, 1100, 3300, github("linux", 2)],
+  ["github", "macos", 3, 420, 2200, github("macos", 3)],
+  ["github", "windows", 2, 300, 900, github("windows", 2)],
+  ["depot", "linux", 8, 500, 1500, linux("depot", 8)],
+  ["depot", "macos", 8, 140, 500, DEPOT_MAC],
+  ["namespace", "linux", 4, 90, 260, linux("namespace", 4)],
+  ["github", "gpu", 4, 40, 160, BASE_BOOK.usd("github", "linux-4-core-gpu", Date.now()) ?? 0],
 ];
 
 // What included minutes cover in 30 days: GitHub Team's 3,000 Linux 2-core minutes ($18), and
@@ -50,11 +59,11 @@ const COVERED = INCLUDED.github[1] + INCLUDED.blacksmith[1];
 
 // repo, workflow, job, runs over 30 days, mean time (s), USD per minute where it ran.
 const JOBS: [string, string, string, number, number, number][] = [
-  ["acme/web", "CI", "e2e", 480, 372, 0.032],
-  ["acme/ios", "Release", "build-ios-archive", 62, 1120, 0.062],
-  ["acme/ios", "CI", "test-ios", 110, 545, 0.062],
-  ["acme/ios", "CI", "build-simulator", 140, 214, 0.08],
-  ["acme/web", "CI", "build", 1180, 168, 0.008],
+  ["acme/web", "CI", "e2e", 480, 372, linux("blacksmith", 16)],
+  ["acme/ios", "Release", "build-ios-archive", 62, 1120, github("macos", 3)],
+  ["acme/ios", "CI", "test-ios", 110, 545, github("macos", 3)],
+  ["acme/ios", "CI", "build-simulator", 140, 214, DEPOT_MAC],
+  ["acme/web", "CI", "build", 1180, 168, linux("blacksmith", 4)],
 ];
 
 const cents = (usd: number) => Math.round(usd * 100) / 100;
