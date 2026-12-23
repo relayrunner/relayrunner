@@ -36,6 +36,7 @@
     "deploy:ops": "pnpm --filter @relayrunner/ops run deploy",
     "deploy:api": "pnpm --filter @relayrunner/api run deploy",
     "deploy:web": "pnpm --filter @relayrunner/web run deploy",
+    "deploy:demo": "pnpm --filter @relayrunner/web run deploy:demo",
     "deploy:site": "pnpm --filter @relayrunner/site run deploy",
     "deploy:site:preview": "pnpm --filter @relayrunner/site run deploy:preview",
     "release:mac": "apps/mac/scripts/release-worktree.sh",

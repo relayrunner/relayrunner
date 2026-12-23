@@ -36,6 +36,8 @@ Or paste this into Claude Code, Codex or Cursor and your agent does the setup:
 ${setupPrompt(site!)}
 \`\`\`
 
+See the dashboard with made-up data in the [demo](${abs("/demo")}), without signing in.
+
 ## Personal runners
 
 Connect a laptop, Mac mini or home server and it starts taking jobs. Close the lid and jobs go to the next runner in your order. It's your personal runner, taking only your jobs, until you share it with your team.

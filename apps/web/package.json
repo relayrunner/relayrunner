@@ -10,6 +10,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
     "deploy": "vite build && wrangler deploy",
+    "deploy:demo": "pnpm build:demo && wrangler deploy --config wrangler.demo.jsonc",
     "deploy:staging": "CLOUDFLARE_ENV=staging vite build && wrangler deploy"
   },
   "dependencies": {
