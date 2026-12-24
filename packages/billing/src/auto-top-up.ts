@@ -188,7 +188,6 @@ export async function findAttemptIntent(
   return null;
 }
 
-/** Reads a PaymentIntent from Stripe now. */
 export function readPaymentIntent(stripe: Stripe, id: string) {
   return stripe.paymentIntents.retrieve(id);
 }

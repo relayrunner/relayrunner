@@ -6,8 +6,8 @@
 // of both, weekdays and weekend days get their own rates: a Friday reading doesn't count Saturday
 // as a working day.
 //
-// `outlook` is what the dashboard says, and later what routing can act on: "surplus" means minutes
-// already paid for will go unused, so GitHub-hosted runners could take more jobs this cycle.
+// `outlook` is what the dashboard says: "surplus" means minutes already paid for will go unused, so
+// GitHub-hosted runners could take more jobs this cycle.
 
 import { DAY_MS, utcDay } from "../../time.ts";
 import type { MinutesOutlook, MinutesProjection } from "@relayrunner/api-types";

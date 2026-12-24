@@ -1,11 +1,10 @@
 // A minimal client for GitHub's self-hosted runner protocol, which has no public spec. It uses only
+// fetch and WebCrypto so it runs in a Durable Object.
 import { desc } from "drizzle-orm";
 import { edgeCache } from "../report-cache.ts";
 import { log } from "../log.ts";
 import { type Db, schema } from "../db/index.ts";
 import { GitHubError } from "../github/github-api.ts";
-// fetch and WebCrypto so it runs in a Durable Object. Ported from the PR #21 spike (apps/gateway),
-// which tested it against github.com in November 2026; see that README for what it found.
 
 export const userAgent = "relayrunner-gateway/0.1";
 

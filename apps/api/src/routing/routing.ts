@@ -7,7 +7,7 @@
 //    When nothing fits, the pick fails the relay job with the reason.
 // 2. The workflow's next job runs on that label, so GitHub queues it as `runs-on: rr-<route id>`.
 // 3. The `queued` webhook for that job claims the route (same repo, same run) and the machine's
-//    MachineLink mints an org JIT runner on the label and sends the machine a `run` message.
+//    MachineLink mints a JIT runner on the label and sends the machine a `run` message.
 
 import { usesRelayRunner } from "./labels.ts";
 import {
@@ -858,13 +858,10 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
-// Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it can or
-// that can't be told, or why it can't. Asking may let the job through as the repo's trial.
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
-// full; or null when the workspace hasn't connected it.
-// An API provider (API_PROVIDER_IDS) is asked for a runner during the pick, and says no with
-// `refused` (src/routing/api-provider-pick.ts).
+// full; or null when the workspace hasn't connected it. `refused` says why a lease provider's step
+// is skipped (src/routing/api-provider-pick.ts).
 export type SandboxPick = (
   key: string,
   cpus: number,
@@ -875,6 +872,9 @@ export type SandboxPick = (
   | null
 >;
 export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
+
+// Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it
+// can or that can't be told, or why it can't. Asking may let the job through as the repo's trial.
 // With `peek`, it never does: a provider whose trial is due still says why it's skipped.
 export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<ProviderAccess | null>;
 

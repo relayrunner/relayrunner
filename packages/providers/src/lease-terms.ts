@@ -1,6 +1,6 @@
 // Provider API v1 money rules that aren't a price: the decimal strings usage and prices travel as,
 // exact amounts from them, and the billable bound B on a lease's usage. The contract lives in
-// providers/api and the partner guide (apps/site docs/providers/provider-api.md).
+// providers/api and the partner guide (apps/site docs/providers/provider-api.mdx).
 
 /** A quantity or price as the contract writes it: no sign, no exponent, at most 12 decimals. */
 export const DECIMAL = /^\d+(\.\d{1,12})?$/;

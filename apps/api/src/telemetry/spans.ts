@@ -48,10 +48,8 @@ async function hashId(text: string, bytes: number) {
   );
 }
 
-/** A job's span id. */
 export const jobSpanId = (jobId: number) => hashId(`job:${jobId}`, 8);
 
-/** A job step's span id. */
 export const stepSpanId = (jobId: number, step: number) => hashId(`job:${jobId}:step:${step}`, 8);
 
 /** A run attempt's trace id, and its root span's id. */

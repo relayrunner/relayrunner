@@ -5,11 +5,12 @@
 //
 // The provider's base URL and key come from its console (provider_api); for `mock` alone, Worker
 // vars stand in until the console has them. The older sandbox lifecycle's mock adapter is
-// src/sandboxes/provider-api-sandbox.ts. The Router asks for the runner during the pick
-// (src/routing/api-provider-pick.ts) and a ProviderRunner watches it after
-// (src/durable-objects/provider-runner.ts), charging a runner that took its job from its final usage
-// (src/receipts.ts). Both call the provider through its adapter (src/providers/compute/adapters.ts);
-// the HTTP calls themselves are providerApiAdapter (providers/adapter/provider-api.ts).
+// src/sandboxes/provider-api-sandbox.ts. The Router only picks the provider
+// (src/routing/api-provider-pick.ts). Once GitHub queues the job, a ProviderRunner
+// (src/durable-objects/provider-runner.ts) asks for the runner and watches it, charging a runner
+// that took its job from its final usage (src/receipts.ts). Both call the provider through its
+// adapter (src/providers/compute/adapters.ts); the HTTP calls themselves are providerApiAdapter
+// (providers/adapter/provider-api.ts).
 import {
   cheapestFit,
   type MachinePrice,
