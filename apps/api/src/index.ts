@@ -155,7 +155,7 @@ export default {
             sendProductEvents: () => sendProductEvents(env, at),
             sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
             ...(waitsDay !== null && {
-              rebuildRunnerWaits: () => rebuildRunnerWaits(db, waitsDay),
+              rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),
             }),
           }
         : controller.cron === PRICE_CRON
