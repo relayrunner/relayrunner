@@ -14,8 +14,11 @@ import {
   exportRow,
   type ExportStatusView,
   HEADERS_PURPOSE,
+  headersForLogs,
+  LOG_HEADERS_PURPOSE,
   NO_STATUS,
   openHeaders,
+  openLogHeaders,
   recordSend,
   RESET_STATUS,
   type SendResult,
@@ -26,11 +29,14 @@ import { testSpans } from "./spans.ts";
 
 export const DEFAULT_SERVICE_NAME = "github-actions";
 
-// `logs`: which finished jobs' logs go out too.
+type HeaderHint = { name: string; hint: string };
+
+// `logs`: which finished jobs' logs go out too. `logHeaders`: the headers only they get.
 export interface TelemetryView extends ExportStatusView {
   configured: boolean;
   endpoint: string;
-  headers: { name: string; hint: string }[];
+  headers: HeaderHint[];
+  logHeaders: HeaderHint[];
   serviceName: string;
   enabled: boolean;
 }
@@ -42,6 +48,7 @@ const NOT_CONFIGURED: TelemetryView = {
   configured: false,
   endpoint: "",
   headers: [],
+  logHeaders: [],
   serviceName: DEFAULT_SERVICE_NAME,
   enabled: false,
 };
@@ -53,6 +60,7 @@ function present(row: Row | undefined): TelemetryView {
     configured: true,
     endpoint: row.endpoint,
     headers: row.headerHints,
+    logHeaders: row.logHeaderHints ?? [],
     serviceName: row.serviceName,
     enabled: row.enabled,
   };
@@ -88,10 +96,15 @@ export function endpointProblem(endpoint: string, credentials = "in a header"): 
   return null;
 }
 
+// A header without a value keeps the value saved under that name.
+type HeaderInput = { name: string; value?: string };
+
 export interface SaveInput {
   endpoint: string;
-  // A header without a value keeps the value saved under that name.
-  headers: { name: string; value?: string }[];
+  headers: HeaderInput[];
+  // Sent only with job logs, on top of `headers` or in place of the one with the same name. Left
+  // out, the saved ones stay.
+  logHeaders?: HeaderInput[];
   serviceName: string;
   enabled: boolean;
   // Left out, the saved choice stays (off for a new export).
@@ -108,6 +121,20 @@ export type SaveResult =
       message: string;
     };
 
+/** The headers a save asks for, with saved values filled in, or the first one missing a value. */
+function fillHeaders(input: HeaderInput[], saved: Record<string, string>) {
+  const headers: Record<string, string> = {};
+  for (const { name, value } of input) {
+    const kept = value || saved[name];
+    if (!kept) return { missing: name };
+    headers[name] = kept;
+  }
+  return { headers };
+}
+
+const hintsFor = (headers: Record<string, string>): HeaderHint[] =>
+  Object.entries(headers).map(([name, value]) => ({ name, hint: tokenHint(value) }));
+
 /** Save (or replace) the workspace's export. Throws TokenKeyError when headers can't be sealed. */
 export async function saveTelemetry(
   env: Env,
@@ -120,33 +147,42 @@ export async function saveTelemetry(
   const problem = endpointProblem(endpoint);
   if (problem) return { ok: false, error: "TELEMETRY_ENDPOINT_INVALID", message: problem };
   const existing = await load(db, workspaceId);
-  const saved = existing ? await openHeaders(env, existing) : {};
+  const [saved, savedForLogs] = existing
+    ? await Promise.all([openHeaders(env, existing), openLogHeaders(env, existing)])
+    : [{}, {}];
   // A saved value only stays for the host it was entered for. Moving the endpoint means entering
   // each header again, so a secret nobody can read back can't be sent somewhere new.
   const moved = !!existing && new URL(existing.endpoint).origin !== new URL(endpoint).origin;
-  const keepable = moved ? {} : saved;
-  const headers: Record<string, string> = {};
-  for (const { name, value } of input.headers) {
-    const kept = value || keepable[name];
-    if (!kept)
-      return {
-        ok: false,
-        error: "TELEMETRY_HEADER_MISSING",
-        message: moved
-          ? `The endpoint changed: enter the value for ${name} again.`
-          : `Enter a value for ${name}.`,
-      };
-    headers[name] = kept;
-  }
-  const key = (all: Record<string, string>) => JSON.stringify(Object.entries(all).sort());
+  const missing = (name: string): SaveResult => ({
+    ok: false,
+    error: "TELEMETRY_HEADER_MISSING",
+    message: moved
+      ? `The endpoint changed: enter the value for ${name} again.`
+      : `Enter a value for ${name}.`,
+  });
+  const shared = fillHeaders(input.headers, moved ? {} : saved);
+  if (!shared.headers) return missing(shared.missing);
+  const forLogs = fillHeaders(
+    input.logHeaders ?? Object.keys(savedForLogs).map((name) => ({ name })),
+    moved ? {} : savedForLogs,
+  );
+  if (!forLogs.headers) return missing(`${forLogs.missing} for job logs`);
+  const { headers } = shared;
+  const logHeaders = Object.keys(forLogs.headers).length ? forLogs.headers : null;
+  const key = (...sets: Record<string, string>[]) =>
+    JSON.stringify(sets.map((all) => Object.entries(all).sort()));
   const changes = destinationChanges(
-    existing ? { place: existing.endpoint, key: key(saved) } : null,
-    { place: endpoint, key: key(headers) },
+    existing ? { place: existing.endpoint, key: key(saved, savedForLogs) } : null,
+    { place: endpoint, key: key(headers, forLogs.headers) },
   );
   const values = {
     endpoint,
     headers: await sealToken(env, workspaceId, HEADERS_PURPOSE, JSON.stringify(headers)),
-    headerHints: Object.entries(headers).map(([name, value]) => ({ name, hint: tokenHint(value) })),
+    headerHints: hintsFor(headers),
+    logHeaders:
+      logHeaders &&
+      (await sealToken(env, workspaceId, LOG_HEADERS_PURPOSE, JSON.stringify(logHeaders))),
+    logHeaderHints: logHeaders && hintsFor(logHeaders),
     serviceName: input.serviceName.trim() || DEFAULT_SERVICE_NAME,
     enabled: input.enabled,
     logs: input.logs ?? existing?.logs ?? "off",
@@ -187,14 +223,14 @@ export async function testTelemetry(
 ): Promise<{ sent: SendResult; telemetry: TelemetryView } | null> {
   const row = await load(db, workspaceId);
   if (!row) return null;
-  const headers = await openHeaders(env, row);
   let sent = await sendSpans(
     row,
-    headers,
+    await openHeaders(env, row),
     [{ resource: { "relayrunner.test": true }, spans: await testSpans() }],
     fetcher,
   );
-  if (sent.ok && row.logs !== "off") sent = await testLogs(row, headers, fetcher);
+  if (sent.ok && row.logs !== "off")
+    sent = await testLogs(row, await headersForLogs(env, row), fetcher);
   // A test that works also brings a paused export's status back; it doesn't turn it on.
   await recordSend(db, workspaceId, sent, schema.telemetryExport);
   return { sent, telemetry: await telemetryView(db, workspaceId) };

@@ -53,7 +53,7 @@ The resource carries `service.name` (`github-actions` unless you change it), `vc
 
 ## Job logs
 
-Under **What to send**, set **Job logs** to **Failed jobs** or **Every job** to send logs too. They go to the same endpoint's `/v1/logs`, with the same headers. Each job's log goes out when the job finishes. Turning job logs on or off, or changing which jobs send them, shows in **Activity**.
+Under **What to send**, set **Job logs** to **Failed jobs** or **Every job** to send logs too. They go to the same endpoint's `/v1/logs`, with the same headers unless you add [headers for job logs](#headers-for-job-logs). Each job's log goes out when the job finishes. Turning job logs on or off, or changing which jobs send them, shows in **Activity**.
 
 - Each line is a log record with GitHub's timestamp. Lines that start with `##[error]` or `##[warning]` get that severity.
 - Each record carries the trace and span ids of its step, so a tool that shows traces can show a step's lines with it. `relayrunner.step.number` and `relayrunner.step.name` name the step.
@@ -63,6 +63,16 @@ Under **What to send**, set **Job logs** to **Failed jobs** or **Every job** to 
 Logs come from GitHub, which replaces your repository's secrets with `***` before it stores them. As a backstop, anything that looks like a credential, such as a GitHub or AWS key, a bearer token or a private key, is replaced with `[redacted]`. A value that was never stored as a secret can still show up, so treat logs in your tool with the same care as on GitHub.
 
 Each log costs one call from your GitHub App installation's hourly API limit, which routing also uses. When fewer than a quarter of those calls are left, logs wait until the limit resets. Failed jobs are the default for this reason.
+
+### Headers for job logs
+
+Some tools use a header to decide where data lands. To send job logs somewhere other than your traces, add that header under **Headers for job logs**. A header there replaces the one with the same name for logs, and every other header still goes with both, so you don't enter your API key twice. Leave the list empty to send logs with the same headers as traces.
+
+For example, Axiom picks the dataset from `X-Axiom-Dataset`, and its [correlations](https://axiom.co/docs/query-data/correlations) need traces and logs in separate datasets:
+
+1. Under **Headers**, set `X-Axiom-Dataset` to your traces dataset.
+2. Under **Headers for job logs**, add `X-Axiom-Dataset` with your logs dataset.
+3. Save, then click **Send test trace**. The test trace and the test log line land in their own datasets. The API token has to be allowed to send to both.
 
 ## Log archive
 
