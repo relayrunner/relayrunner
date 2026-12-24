@@ -1153,6 +1153,13 @@
     {
       "idx": 164,
       "version": "6",
+      "when": 1799366400000,
+      "tag": "20270108000000_telemetry_log_headers",
+      "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "6",
       "when": 1799452800000,
       "tag": "20270109000000_job_detail_runs",
       "breakpoints": true
