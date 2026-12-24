@@ -326,22 +326,20 @@ export async function jobTimesReport(
   const trend = hasTrend(window, now);
   const times = ({ from, to }: Window) => windowQuery(workspaceId, new Date(from), to, filters);
   // A busy workspace's days are read one by one (day-reads.ts), and collect() adds them up.
-  const [days, priorRows] = await Promise.all([
-    readJobsByDay(db, workspaceId, window, async (part) => ({
-      rows: await db.all<WindowRow>(times(part)),
-      missed: await db.all<MissedRow>(
-        missedQuery(workspaceId, new Date(part.from), part.to, filters),
-      ),
-    })),
-    // The window before, for each time's trend: the same read again, a range just as long.
-    // It has ended, so its rows are kept a while (src/report-cache.ts).
-    trend
-      ? cachedPrior<WindowRow>(db, window.prior, times, async (query, prior) => {
-          const read = (part: Window) => db.all<WindowRow>(query(part));
-          return (await readJobsByDay(db, workspaceId, prior, read)).flat();
-        })
-      : [],
-  ]);
+  const days = await readJobsByDay(db, workspaceId, window, async (part) => ({
+    rows: await db.all<WindowRow>(times(part)),
+    missed: await db.all<MissedRow>(
+      missedQuery(workspaceId, new Date(part.from), part.to, filters),
+    ),
+  }));
+  // The window before, for each time's trend: the same read again, a range just as long, once the
+  // first is done. It has ended, so its rows are kept a while (src/report-cache.ts).
+  const priorRows = trend
+    ? await cachedPrior<WindowRow>(db, window.prior, times, async (query, prior) => {
+        const read = (part: Window) => db.all<WindowRow>(query(part));
+        return (await readJobsByDay(db, workspaceId, prior, read)).flat();
+      })
+    : [];
   const rows = days.flatMap((day) => day.rows);
 
   const envs = new Map<string, Environment>();

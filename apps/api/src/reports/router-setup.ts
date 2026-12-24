@@ -27,14 +27,12 @@ export async function routerSetup(
 ): Promise<RouterSetup> {
   const since = now - DEFAULT_DAYS * DAY_MS;
   const [days, repos, installation] = await Promise.all([
-    readJobDays("router-setup", db, workspaceId, since, async (where) => {
-      const [runs, jobs, labels] = await Promise.all([
-        db.all<RunsRow>(runsQuery(where)),
-        db.all<JobRow>(jobsQuery(where)),
-        db.all<LabelRow>(labelsQuery(where)),
-      ]);
-      return { runs, jobs, labels };
-    }),
+    // One after another too, for the same reason as the days (day-reads.ts).
+    readJobDays("router-setup", db, workspaceId, since, async (where) => ({
+      runs: await db.all<RunsRow>(runsQuery(where)),
+      jobs: await db.all<JobRow>(jobsQuery(where)),
+      labels: await db.all<LabelRow>(labelsQuery(where)),
+    })),
     db
       .select({
         id: repo.id,
