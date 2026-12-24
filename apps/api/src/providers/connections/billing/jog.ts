@@ -87,6 +87,8 @@ export async function jogBalance(ctx: AdapterContext): Promise<JogBalance> {
 }
 
 const isoDay = (at: Date) => at.toISOString().slice(0, 10);
+/** A time to the second: Jog answers 400 to one with milliseconds. */
+const isoSecond = (at: Date) => `${at.toISOString().slice(0, 19)}Z`;
 
 /** The charged days from `from` through `to`, UTC, as Jog reports them in reads of 93 days. */
 async function chargedDays(ctx: AdapterContext, from: Date, to: Date): Promise<DailyUsage[]> {
@@ -126,7 +128,7 @@ async function runs(ctx: AdapterContext, window: UsageWindow): Promise<JobUsage[
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
     // The first page names the window's end; the cursor carries it after that.
-    const query = new URLSearchParams(after ? { after } : { until: window.end.toISOString() });
+    const query = new URLSearchParams(after ? { after } : { until: isoSecond(window.end) });
     const body: { runs?: Run[]; next?: string | null } = await requestJson(
       ctx,
       `${orgPath(ctx)}/advice/runs?${query}`,
