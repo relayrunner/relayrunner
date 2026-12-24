@@ -47,7 +47,7 @@ export type JobDetailRow = DetailRow;
 type DetailRow = Pick<
   typeof detail.$inferSelect,
   (typeof KEYS)[number] | (typeof SAMPLE)[number]
-> & { installationId: number; at: number } & Counts;
+> & { installationId: number; at: number; runs: number | null } & Counts;
 
 /** job_detail_day, for the writer and the reader (src/reports/job-rollup-read.ts). */
 export const DETAIL: Level<DetailRow> = {
@@ -55,8 +55,12 @@ export const DETAIL: Level<DetailRow> = {
   at: detail.day,
   atField: "day",
   keys: KEYS,
-  fields: [...SAMPLE, ...COUNTERS],
+  fields: [...SAMPLE, ...COUNTERS, "runs"],
+  addedField: "runs",
 };
+
+// The jobs the table holds.
+const COUNTED = sql`coalesce(${schema.jobTiming.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}`;
 
 const keyOf = (row: DetailRow) => JSON.stringify(KEYS.map((key) => row[key]));
 const sampleOf = (row: DetailRow) => JSON.stringify(SAMPLE.map((field) => row[field]));
@@ -72,6 +76,7 @@ function sumRows(rows: DetailRow[]) {
       continue;
     }
     for (const counter of COUNTERS) sum[counter] += row[counter];
+    sum.runs = (sum.runs ?? 0) + (row.runs ?? 0);
     if (sampleOf(row) < sampleOf(sum))
       for (const field of SAMPLE) Object.assign(sum, { [field]: row[field] });
   }
@@ -102,12 +107,16 @@ export function capRows(rows: DetailRow[], limit = JOB_DETAIL_ROWS) {
  * One installation's job_detail_day rows for the jobs that finished in [from, to), a row set per UTC
  * day, from job_timing: what a build writes, and what the rollup's reader reads for days not built
  * yet (src/reports/job-rollup-read.ts).
+ *
+ * A run counts on its first job to finish, looking back to `runsSince`: a reader passes its window's
+ * start, so a run already under way then still counts.
  */
 export async function jobDetailRows(
   db: Db,
   installationId: number,
   from: number,
   to: number,
+  runsSince = 0,
 ): Promise<DetailRow[]> {
   const t = schema.jobTiming;
   const repo = schema.githubRepository;
@@ -125,8 +134,15 @@ export async function jobDetailRows(
       usageType: number;
       routed: number;
       day: number;
+      runs: number;
     }
   >(sql`
+    with found as materialized (
+      select ${t.id} as id, ${t.runId} as run, row_number() over (
+        partition by ${t.runId} order by ${t.completedAt}, ${t.id}) as nth
+      from ${t}
+      where ${t.installationId} = ${installationId}
+        and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to} and ${COUNTED})
     select ${t.repositoryId} as repositoryId,
       min(${t.repositoryFullName}) as repository,
       max(coalesce(${repo.private} = 0, 0)) as public,
@@ -139,13 +155,14 @@ export async function jobDetailRows(
       coalesce(${t.usageType}, 0) as usageType,
       rd.id is not null as routed,
       ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(DAY_MS))} as day,
-      ${COUNTER_COLUMNS}
-    from ${t}
+      ${COUNTER_COLUMNS},
+      sum(case when found.nth = 1 then not exists (select 1 from ${t}
+        where ${t.runId} = found.run and ${t.completedAt} >= ${runsSince}
+          and ${t.completedAt} < ${from} and ${COUNTED}) else 0 end) as runs
+    from found
+      cross join ${t} on ${t.id} = found.id
       left join ${repo} on ${repo.id} = ${t.repositoryId}
       left join route_decision as rd on rd.id = ${jobRoutingPick}
-    where ${t.installationId} = ${installationId}
-      and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
-      and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}
     group by 1, 4, 5, 6, 7, 8, 9, 10, 11, 12`);
   const days = new Map<number, DetailRow[]>();
   for (const group of groups) {
@@ -170,6 +187,7 @@ export async function jobDetailRows(
       labels: group.labels,
       runnerGroupName: group.runnerGroupName,
       ...countsOf(group),
+      runs: Number(group.runs),
     });
     days.set(day, rows);
   }

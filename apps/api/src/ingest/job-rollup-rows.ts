@@ -3,9 +3,9 @@
  * counters every row sums from job_timing, and the writer that sets a range of rows from a fresh
  * build, touching only rows that changed.
  */
-import { type SQL, sql } from "drizzle-orm";
+import { getTableColumns, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingColumn, schema } from "../db/index.ts";
 import {
   BILLED_MINUTES,
   DURATION_MS,
@@ -97,6 +97,8 @@ export interface Level<R extends Row> {
   keys: readonly (keyof R & string)[];
   // The other fields a build sets: compared to tell a changed row, and written on conflict.
   fields: readonly (keyof R & string)[];
+  // A nullable field whose migration can land after the code that reads it: null until then.
+  addedField?: keyof R & string;
 }
 
 export const keyOf = <R extends Row>(level: Level<R>, row: R) =>
@@ -115,10 +117,20 @@ export async function selectRows<R extends Row>(
   to: number,
 ): Promise<R[]> {
   const { table, at } = level;
-  const rows: Record<string, unknown>[] = await db
-    .select()
-    .from(table)
-    .where(sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}`);
+  const read = (columns: Record<string, SQLiteColumn>): Promise<Record<string, unknown>[]> =>
+    db
+      .select(columns)
+      .from(table)
+      .where(
+        sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}`,
+      );
+  const columns: Record<string, SQLiteColumn> = getTableColumns(table);
+  const rows = await read(columns).catch(async (error: unknown) => {
+    const added = level.addedField;
+    if (!added || !isMissingColumn(error)) throw error;
+    const { [added]: _, ...rest } = columns;
+    return (await read(rest)).map((row) => ({ ...row, [added]: null }));
+  });
   return rows.map((row) => {
     const { [level.atField]: when, ...rest } = row;
     return { ...rest, at: (when as Date).getTime() } as R;

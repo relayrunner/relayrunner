@@ -8,7 +8,13 @@ import { jobRoutingPick } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { histogramBucket } from "./job-histogram.ts";
-import { capRows, JOB_DETAIL_DAYS, purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
+import {
+  capRows,
+  DETAIL,
+  JOB_DETAIL_DAYS,
+  purgeJobDetail,
+  rebuildJobDetail,
+} from "./job-detail.ts";
 import {
   applyMark,
   markJobDirty,
@@ -22,8 +28,10 @@ import {
   JOB_ROLLUP_HOURLY_DAYS,
   jobRollupTask,
   rebuildJobRollup,
+  refillDetailRuns,
   runJobRollup,
 } from "./job-rollup.ts";
+import { selectRows } from "./job-rollup-rows.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
 import { recordJobTiming } from "./job-timings.ts";
 
@@ -612,5 +620,73 @@ describe("job rollup", () => {
     expect(
       await db.query.githubInstallation.findFirst({ where: (t, { eq }) => eq(t.id, 9_124) }),
     ).toBeUndefined();
+  });
+
+  test("the hourly run asks an installation without its older runs to refill them, and only then", async () => {
+    const ws = await workspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const sent: unknown[] = [];
+    const queued = {
+      ...env,
+      INSTALLATION_TASKS: {
+        sendBatch: async (messages: { body: unknown }[]) =>
+          sent.push(...messages.map(({ body }) => body)),
+      },
+    } as unknown as Env;
+    const task = () =>
+      sent
+        .splice(0)
+        .filter(
+          (body) => (body as { installationId: number }).installationId === ws.installationId,
+        );
+    // Built before runs were counted, and caught up.
+    const hour = Math.floor(now / HOUR_MS) * HOUR_MS;
+    await db.insert(schema.jobRollupState).values({
+      installationId: ws.installationId,
+      builtThrough: new Date(hour),
+      detailBuiltThrough: new Date(utcDay(now)),
+    });
+    await enqueueJobRollups(queued, now);
+    expect(task()).toEqual([
+      { kind: "job-rollup", installationId: ws.installationId, refillRuns: true },
+    ]);
+    const from = async () => (await stateOf(db, ws.installationId))?.detailRunsFrom?.getTime();
+    await refillDetailRuns(db, ws.installationId, now);
+    expect(await from()).toBe(utcDay(now) - 5 * DAY_MS);
+    await refillDetailRuns(db, ws.installationId, now, 100);
+    expect(await from()).toBe(oldestRollupDay(now));
+    await enqueueJobRollups(queued, now);
+    expect(task()).toEqual([]);
+
+    // A new installation's days are built with their runs.
+    const fresh = await workspace();
+    await runJobRollup(db, fresh.installationId, now);
+    expect((await stateOf(db, fresh.installationId))?.detailRunsFrom?.getTime()).toBe(
+      oldestRollupDay(now),
+    );
+  });
+
+  test("reads job_detail_day before the migration that adds its runs", async () => {
+    const early = await testing.createTestEnv();
+    await early.DB.prepare("alter table job_detail_day drop column runs").run();
+    const db = createDb(early.DB);
+    await db.insert(schema.githubInstallation).values({
+      id: 9_125,
+      accountId: 91_250,
+      accountLogin: "rollup-no-runs",
+      accountType: "Organization",
+    });
+    const day = utcDay(Date.now()) - DAY_MS;
+    await early.DB.prepare(
+      `insert into job_detail_day (installation_id, day, repository_id, workflow, job, runner,
+        provider, usage_type, routed, repository, public, labels, runner_group_name, jobs)
+        values (9125, ?, 1, 'CI', 'test', 'github:ubuntu-latest', '', 0, 0, 'acme/app', 0, '[]', '', 3)`,
+    )
+      .bind(day)
+      .run();
+    expect(await selectRows(db, DETAIL, 9_125, day, day + DAY_MS)).toMatchObject([
+      { at: day, jobs: 3, runs: null },
+    ]);
   });
 });
