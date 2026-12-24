@@ -5,7 +5,7 @@
  */
 import { eq, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
+import { readDecisions } from "../reports/route-decision-read.ts";
 import { WORKSPACE_RANGES, type WorkspaceRange } from "./admin-workspace.ts";
 
 /** The setup steps in order. Each is when it first happened, or null when it hasn't yet. */
@@ -57,17 +57,17 @@ export type RoutedJobs = {
 /**
  * Per workspace id: its relay jobs in the `range` ending at `now`. Workspaces with none are left out.
  *
- * Database cost: one statement that reads an index entry per relay job in the window across every
- * workspace (decisionsQuery), not job_timing, which holds every job we see.
+ * Database cost: a few route_decision_hour rows per active workspace and hour, and the decisions of
+ * the window's first and last hours (src/reports/route-decision-read.ts).
  */
 export async function routedJobs(
   db: Db,
   range: WorkspaceRange,
   now = Date.now(),
 ): Promise<Record<string, RoutedJobs>> {
-  const rows = await db.all<DecisionCount>(
-    decisionsQuery(new Date(now - WORKSPACE_RANGES[range].ms), new Date(now)),
-  );
+  const { ms } = WORKSPACE_RANGES[range];
+  const from = now - ms;
+  const rows = await readDecisions(db, { from, to: now }, { origin: from, bucketMs: ms });
   const byWorkspace: Record<string, RoutedJobs> = {};
   for (const { workspaceId, step, jobs } of rows) {
     const counts = (byWorkspace[workspaceId] ??= { routed: 0, machine: 0, notRouted: 0 });

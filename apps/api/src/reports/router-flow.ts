@@ -41,7 +41,7 @@ import {
 import { jobPerMinute } from "./minute-rates.ts";
 import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
-import { moveReason } from "./route-outcomes.ts";
+import { moveReason } from "../ingest/route-decision-hours.ts";
 import { cents, pricePeriods, tenths } from "./runner-rates.ts";
 import { repoPrivacy } from "./repo-privacy.ts";
 import { jobFilterSql } from "./run-filters.ts";

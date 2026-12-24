@@ -28,6 +28,7 @@ import {
   type SandboxProviderId,
 } from "@relayrunner/providers/sandbox";
 import {
+  type SpendLimit,
   AUTO,
   ROUTER_INPUT,
   byRunnerKey,
@@ -847,7 +848,7 @@ export type WalkOrder = Omit<RunnerOrder, "steps"> & {
 // its one-time limit (src/providers/prices/provider-spend.ts).
 export type SpendCheck = (
   key: HostedProviderId,
-  once: boolean,
+  limit: SpendLimit,
 ) => Promise<{ account: string; spentUsd: number }>;
 
 // Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
@@ -1283,7 +1284,7 @@ export async function decideRoute(
         }
         if ("spendLimit" in step && step.spendLimit) {
           const { usd: limitUsd, once } = step.spendLimit;
-          const { account, spentUsd } = await spend(key, once ?? false);
+          const { account, spentUsd } = await spend(key, step.spendLimit);
           if (spentUsd >= limitUsd) {
             const usage = { account, spentUsd, limitUsd, once };
             skipped.push({ key, reason: "spend_limit", spend: usage });

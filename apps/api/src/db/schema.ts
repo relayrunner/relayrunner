@@ -2,8 +2,8 @@
 // account, verification), then the organization plugin's, renamed to workspaces (see auth.ts).
 // Gateway tables (installations and their repos, then machines and routes) follow. After changing anything
 // here, run `pnpm db:generate` to write a new migration.
-import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
-import { EVALUATION_STATES } from "@relayrunner/api-types";
+import { JOB_LOG_CHOICES, type MachineSharing, type MoveReason } from "@relayrunner/activity";
+import { EVALUATION_STATES, type OutcomeCounts } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import type {
   HostedProviderId,
@@ -1627,7 +1627,7 @@ export const routeDecision = sqliteTable(
     // workspace's first run on a machine, read from the index alone.
     index("route_decision_created_idx").on(table.createdAt),
     index("route_decision_step_workspace_idx").on(table.step, table.workspaceId, table.createdAt),
-    // The Router page's routing outcomes (src/reports/route-outcomes.ts): a workspace's decisions in a window.
+    // A workspace's decisions in a window (src/reports/route-decision-read.ts).
     index("route_decision_workspace_idx").on(table.workspaceId, table.createdAt),
   ],
 );
@@ -1642,6 +1642,43 @@ export const routeDecisionRelay = sqliteTable("route_decision_relay", {
     .references(() => routeDecision.id, { onDelete: "cascade" }),
   // The relay's job in the workflow, such as `relay-test (node 24)` (relayNameOf).
   job: text("job").notNull(),
+});
+
+// Routing decisions counted per workspace and UTC hour (src/ingest/route-decision-hours.ts), so reports
+// over days read a few rows an hour instead of every route_decision. Rows go with their workspace, or
+// after 90 days (src/ingest/retention.ts).
+export const routeDecisionHour = sqliteTable(
+  "route_decision_hour",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // The start of the UTC hour the decisions were made in.
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
+    // route_decision's step, or '' when nothing fit.
+    step: text("step").notNull(),
+    // 'failed' when nothing fit, 'waited' when the job queued for a machine, 'movedOn' when a skip
+    // with a move reason sent it down the order, and otherwise 'first'.
+    outcome: text("outcome").$type<keyof OutcomeCounts>().notNull(),
+    // Why it moved on (MOVE_REASONS in packages/activity, as it was when the hour was built), or ''.
+    reason: text("reason").$type<MoveReason | "">().notNull(),
+    decisions: integer("decisions").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.hour, table.step, table.outcome, table.reason],
+    }),
+    // Rebuilding an hour, the cleanup, and reports over every workspace.
+    index("route_decision_hour_hour_idx").on(table.hour),
+  ],
+);
+
+// The hours of route_decision_hour that are built, for every workspace alike: [built_from,
+// built_through). One row, with id 1.
+export const routeDecisionHourState = sqliteTable("route_decision_hour_state", {
+  id: integer("id").primaryKey({ autoIncrement: false }),
+  builtFrom: integer("built_from", { mode: "timestamp_ms" }).notNull(),
+  builtThrough: integer("built_through", { mode: "timestamp_ms" }).notNull(),
 });
 
 // GitHub Actions usage this billing cycle from each org's billing usage report (#116,
@@ -2619,6 +2656,12 @@ export const exportStatus = () => ({
   logsSkippedAt: integer("logs_skipped_at", { mode: "timestamp_ms" }),
 });
 
+/**
+ * What the dashboard may show of a saved telemetry header: its last four characters, and its whole
+ * `value` only when someone saved it as not secret.
+ */
+export type HeaderHint = { name: string; hint: string; value?: string };
+
 export const telemetryExport = sqliteTable("telemetry_export", {
   workspaceId: text("workspace_id")
     .primaryKey()
@@ -2628,15 +2671,11 @@ export const telemetryExport = sqliteTable("telemetry_export", {
   endpoint: text("endpoint").notNull(),
   // "v<key version>.<iv>.<ciphertext>" of a JSON object of header name to value.
   headers: text("headers").notNull(),
-  headerHints: text("header_hints", { mode: "json" })
-    .$type<{ name: string; hint: string }[]>()
-    .notNull(),
+  headerHints: text("header_hints", { mode: "json" }).$type<HeaderHint[]>().notNull(),
   // Headers that go only with job logs, kept the same way: each is added to `headers`, or replaces
   // the one with its name. Null when logs use `headers` as they are.
   logHeaders: text("log_headers"),
-  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<
-    { name: string; hint: string }[]
-  >(),
+  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<HeaderHint[]>(),
   // The resource's service.name.
   serviceName: text("service_name").notNull(),
   // Traces. Logs are exportStatus's `logs`; a pause stops both.
