@@ -309,8 +309,12 @@ export function sampleRouterConnections() {
   };
 }
 
-// The days Groundbox and Avrea report, which count until another is picked on the Router page.
-const reportedDays: NonNullable<ProviderSpend["reportedDays"]> = { groundbox: 12, avrea: 1 };
+// The days Groundbox, Avrea and Depot report, which count until another is picked on the Router page.
+const reportedDays: NonNullable<ProviderSpend["reportedDays"]> = {
+  groundbox: 12,
+  avrea: 1,
+  depot: 1,
+};
 const resetDays: NonNullable<ProviderSpend["resetDays"]> = { ...reportedDays };
 export function setSampleResetDay(provider: HostedProviderId, day: number) {
   const previous = resetDays[provider] ?? 1;

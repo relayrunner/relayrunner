@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
@@ -440,7 +440,7 @@ describe("job rollup", () => {
     expect((await hours(db, ws.installationId)).map((row) => row.jobs)).toEqual([1, 1, 1]);
   });
 
-  test("a backfilling run queues the next a minute later, and a caught-up one doesn't", async () => {
+  test("a backfilling run queues the next about a minute later, and a caught-up one doesn't", async () => {
     const ws = await workspace();
     const sent: [unknown, unknown][] = [];
     const queued = {
@@ -449,9 +449,15 @@ describe("job rollup", () => {
         send: async (body: unknown, options: unknown) => sent.push([body, options]),
       },
     } as unknown as Env;
+    const random = vi.spyOn(Math, "random").mockReturnValueOnce(0).mockReturnValueOnce(0.999);
     await jobRollupTask(queued, ws.installationId);
+    await jobRollupTask(queued, ws.installationId);
+    random.mockRestore();
+    // Spread out, so tasks that ran together once don't keep running together.
+    const next = { kind: "job-rollup", installationId: ws.installationId };
     expect(sent).toEqual([
-      [{ kind: "job-rollup", installationId: ws.installationId }, { delaySeconds: 60 }],
+      [next, { delaySeconds: 30 }],
+      [next, { delaySeconds: 90 }],
     ]);
     const db = createDb(env.DB);
     await db

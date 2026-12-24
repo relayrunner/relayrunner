@@ -390,7 +390,7 @@ const spec = {
     "/workspaces/{workspaceId}/reset-days": read(
       "getResetDays",
       "Get providers' reset days",
-      "The day of the month (UTC) each provider's free minutes and monthly spendLimit reset on. A provider left out resets on the 1st. reportedDays has the day a connected Groundbox, Avrea or Ubicloud reports for its own month, which resetDays follows unless someone picked another.",
+      "The day of the month (UTC) each provider's free minutes and monthly spendLimit reset on. A provider left out resets on the 1st. reportedDays has the day a connected Groundbox, Avrea, Depot or Ubicloud reports for its own month, which resetDays follows unless someone picked another.",
       object("Each provider's reset day, 1 to 31.", { resetDays: record, reportedDays: record }),
       [workspacePath],
     ),

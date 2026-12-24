@@ -21,15 +21,18 @@ const HeaderName = z
   .trim()
   .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/);
 
+const HeaderList = z
+  .array(z.object({ name: HeaderName, value: z.string().trim().max(4096).optional() }))
+  .max(20)
+  .refine((headers) => {
+    const names = headers.map((h) => h.name.toLowerCase());
+    return new Set(names).size === names.length && !names.includes("content-type");
+  });
+
 const SaveBody = z.object({
   endpoint: z.string().trim().min(1).max(2048),
-  headers: z
-    .array(z.object({ name: HeaderName, value: z.string().trim().max(4096).optional() }))
-    .max(20)
-    .refine((headers) => {
-      const names = headers.map((h) => h.name.toLowerCase());
-      return new Set(names).size === names.length && !names.includes("content-type");
-    }),
+  headers: HeaderList,
+  logHeaders: HeaderList.optional(),
   serviceName: z.string().trim().max(200),
   enabled: z.boolean(),
   logs: z.enum(JOB_LOG_CHOICES).optional(),

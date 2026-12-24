@@ -16,7 +16,7 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { minuteRate } from "../reports/provider-report.ts";
+import { minuteRate } from "../reports/minute-rates.ts";
 import { jobBilledMinutes } from "../reports/billed-minutes.ts";
 import { freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";

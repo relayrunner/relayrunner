@@ -27,7 +27,7 @@
 // `requested` event (resumeWaitingEvaluations), its first relay job (evaluationRunner), or GitHub's
 // run list when it started before the evaluation (startEvaluation). Steps 2 to 4 are the same.
 
-import { minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
 import { jobBilledMinutes } from "./billed-minutes.ts";
 import { inWorkspace, PICK } from "./job-sql.ts";
 import {

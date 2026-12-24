@@ -83,7 +83,7 @@ import {
   statsOf,
   versusBaseline,
 } from "./job-times.ts";
-import { jobPerMinute, PUBLIC } from "./provider-report.ts";
+import { jobPerMinute } from "./minute-rates.ts";
 import { jobBilledMinutes } from "./billed-minutes.ts";
 import { freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
 
@@ -91,6 +91,8 @@ const timing = schema.jobTiming;
 const decision = schema.routeDecision;
 const repo = schema.githubRepository;
 const installation = schema.githubInstallation;
+// A job in a public repo, where GitHub's standard runners are free.
+const PUBLIC = sql`coalesce(${repo.private} = 0, 0)`;
 
 /** How many days of runs, today's included, the estimates and savings are worked out from. */
 export const ESTIMATE_DAYS = 30;

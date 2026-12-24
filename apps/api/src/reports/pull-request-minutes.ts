@@ -42,7 +42,7 @@ import { BILLED_MINUTES, DURATION_MS, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 import { cached, LIVE_MS, roundDown } from "../report-cache.ts";
 import { cents, pricePeriods, tenths } from "./runner-rates.ts";
-import { minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
 import { PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
