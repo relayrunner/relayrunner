@@ -4,12 +4,16 @@ import { maxRunningOf, runningText } from "./running.ts";
 import type { RunnerStep } from "./schema.ts";
 
 /**
- * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
+ * A step's cap, without its quota: "When available", "While under 80%", "While under 1,500 min",
+ * "While under $100/mo",
  * "While under $10 total" (a one-time limit), "No cap".
  */
 function ruleText(step: RunnerStep) {
   if (step.key === "machine") return "When available";
-  if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
+  if ("limit" in step && step.limit) {
+    const { percent, minutes } = step.limit;
+    return `While under ${minutes ? `${minutes.toLocaleString("en-US")} min` : `${percent}%`}`;
+  }
   if ("spendLimit" in step && step.spendLimit)
     return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
   return "No cap";

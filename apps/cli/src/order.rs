@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:80%:strict, runloft:$5, celesto:$10:once, github:wait=10m, depot:max=32vcpu or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:80%:strict, github:1500min, runloft:$5, celesto:$10:once, github:wait=10m, depot:max=32vcpu or groundbox:80%:skip. Caps use N% or Nmin of a provider's included or free minutes, or $N, in whole numbers; $N counts what's spent past those minutes; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -29,6 +29,9 @@ impl MachineRunners {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct MinutesLimit {
     percent: u64,
+    // Stops at this many minutes, or at `percent` of the quota when that comes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    minutes: Option<u64>,
     // A strict limit: the step also passes jobs on while its usage can't be read.
     #[serde(default, skip_serializing_if = "is_false")]
     strict: bool,
@@ -115,7 +118,7 @@ fn parse_step(value: &str) -> Result<Step, Error> {
         } else if part == "strict" {
             match step.limit.as_mut() {
                 Some(limit) if !limit.strict => limit.strict = true,
-                _ => return Err(usage("Put :strict after an N% minutes cap.")),
+                _ => return Err(usage("Put :strict after an N% or Nmin minutes cap.")),
             }
         } else if let Some(wait) = part.strip_prefix("wait=") {
             if step.max_wait.is_some() {
@@ -155,6 +158,18 @@ fn parse_step(value: &str) -> Result<Step, Error> {
             step.limit = Some(MinutesLimit {
                 percent: number(percent)
                     .ok_or_else(|| usage("Use a whole number followed by % for a minutes cap."))?,
+                minutes: None,
+                strict: false,
+            });
+        } else if let Some(minutes) = part.strip_suffix("min") {
+            if step.limit.is_some() || step.spend_limit.is_some() {
+                return Err(usage("Use only one cap per step."));
+            }
+            step.limit = Some(MinutesLimit {
+                percent: 100,
+                minutes: Some(number(minutes).ok_or_else(|| {
+                    usage("Use a whole number followed by min for a minutes cap.")
+                })?),
                 strict: false,
             });
         } else if let Some(usd) = part.strip_prefix('$') {
@@ -342,7 +357,10 @@ fn describe_steps(steps: &[Step]) -> String {
                 } else {
                     ""
                 };
-                format!("while under {}%{strict}", limit.percent)
+                match limit.minutes {
+                    Some(minutes) => format!("while under {minutes} min{strict}"),
+                    None => format!("while under {}%{strict}", limit.percent),
+                }
             } else if let Some(limit) = &step.spend_limit {
                 let per = if limit.once { " total" } else { "/mo" };
                 format!("while under ${}{per}", limit.usd)
@@ -851,6 +869,7 @@ mod tests {
             step.limit,
             Some(MinutesLimit {
                 percent: 80,
+                minutes: None,
                 strict: true
             })
         );
@@ -872,6 +891,29 @@ mod tests {
             "celesto:$10:strict",
         ] {
             assert!(parse_step(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn minutes_caps_parse_round_trip_and_display() {
+        let step = parse_step("blacksmith:1500min:strict").unwrap();
+        assert_eq!(
+            describe_steps(std::slice::from_ref(&step)),
+            "  1. blacksmith: while under 1500 min, skipped while usage is unknown; on"
+        );
+        let body = serde_json::to_value(&step).unwrap();
+        assert_eq!(
+            body,
+            json!({ "key": "blacksmith", "limit": { "percent": 100, "minutes": 1500, "strict": true } })
+        );
+        assert_eq!(serde_json::from_value::<Step>(body).unwrap(), step);
+        for invalid in [
+            "github:min",
+            "github:1.5min",
+            "github:80%:1500min",
+            "github:$5:1500min",
+        ] {
+            assert!(parse_step(invalid).is_err(), "accepted {invalid}");
         }
     }
 

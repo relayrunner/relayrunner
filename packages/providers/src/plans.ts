@@ -134,10 +134,10 @@ export function includedAllowances(provider: string, plan?: string | null): read
 }
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */
-export function twoVcpuMinute(provider: string): number | null {
+export function twoVcpuMinute(provider: string, book = BASE_BOOK, at?: number): number | null {
   // The 2 vCPU Linux runner a runner cloud's per-minute price is quoted for.
   const label = isCatalogId(provider) ? CATALOG[provider].runners.quote : undefined;
-  if (label) return listRate(BASE_BOOK, provider as ProviderId, label);
+  if (label) return listRate(book, provider as ProviderId, label, at);
   return providerPlans(provider)?.perMinute ?? null;
 }
 

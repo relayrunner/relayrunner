@@ -24,6 +24,7 @@ import {
   resetProviderSpend,
   setReportedDay,
   setResetDay,
+  freeMinuteUsd,
   workspaceSpendTotals,
   workspaceSpend,
 } from "../providers/prices/provider-spend.ts";
@@ -231,7 +232,7 @@ describe("runner waits", () => {
     expect(spend.account).not.toBe("");
     expect((await accountSpend(createDb(env.DB), installationId, "depot")).spentUsd).toBe(0);
     // The Router's spend bars: every provider with spend this month, and none without.
-    const all = await workspaceSpend(createDb(env.DB), installationId, {});
+    const { spend: all } = await workspaceSpend(createDb(env.DB), installationId, {});
     expect(Object.keys(all)).toEqual(["blacksmith"]);
     expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
     expect(monthOf(Date.UTC(2026, 10, 14, 23)).toISOString()).toBe("2026-11-01T00:00:00.000Z");
@@ -259,11 +260,39 @@ describe("runner waits", () => {
     expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBeCloseTo(rate, 6);
     await billed(monthOf(Date.now()), 3);
     expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBe(3);
-    expect((await workspaceSpend(db, installationId, {})).ubicloud).toBe(3);
+    expect((await workspaceSpend(db, installationId, {})).spend.ubicloud).toBe(3);
     // A one-time limit keeps RelayRunner's own count: the bill covers only this month.
     expect(
       (await accountSpend(db, installationId, "ubicloud", Date.now(), true)).spentUsd,
     ).toBeCloseTo(rate, 6);
+  });
+
+  test("a monthly limit leaves out what a provider's free minutes are worth", async () => {
+    const db = createDb(env.DB);
+    const { id: workspaceId, installationId } = await workspace();
+    const label = "avrea-ubuntu-24.04-2-vcpu";
+    const minuteUsd = freeMinuteUsd(BASE_BOOK).avrea;
+    await deliver(installationId, { labels: [label], runnerGroupName: null });
+    const { spentUsd } = await accountSpend(db, installationId, "avrea");
+    expect(spentUsd).toBeGreaterThan(0);
+    const past = async (freeMinutes: number) =>
+      (await accountSpend(db, installationId, "avrea", Date.now(), false, freeMinutes)).spentUsd;
+    // Without free minutes every job counts; with more than were used, none do.
+    expect(await past(0)).toBeCloseTo(spentUsd, 6);
+    expect(await past(0.1)).toBeCloseTo(spentUsd - 0.1 * minuteUsd, 6);
+    expect(await past(3000)).toBe(0);
+    // Avrea's bill is already past its credit, so nothing more comes off it.
+    await db.insert(schema.providerDailyUsage).values({
+      workspaceId,
+      provider: "avrea",
+      day: monthOf(Date.now()),
+      unit: ACCOUNT_MONTH_UNIT,
+      quantity: 1000,
+      costUsd: 3,
+      syncedAt: new Date(),
+    });
+    expect(await past(3000)).toBe(3);
+    expect((await workspaceSpend(db, installationId, {})).billed.avrea).toBe(3);
   });
 
   test("counts a one-time limit across months until it's reset", async () => {
@@ -333,7 +362,7 @@ describe("runner waits", () => {
       costUsd: 9,
       syncedAt: new Date(),
     });
-    const all = await workspaceSpend(
+    const { spend: all } = await workspaceSpend(
       db,
       installationId,
       (await resetDays(db, installationId)).resetDays,
@@ -373,7 +402,7 @@ describe("runner waits", () => {
       row("ubicloud", ACCOUNT_MONTH_UNIT, "2026-12-01", 9),
     ]);
     const spent = async () => {
-      const all = await workspaceSpend(
+      const { spend: all } = await workspaceSpend(
         db,
         installationId,
         (await resetDays(db, installationId)).resetDays,

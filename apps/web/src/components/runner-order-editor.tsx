@@ -101,7 +101,9 @@ import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usag
 import { capacity } from "@/lib/capacity";
 import {
   handoffText,
+  minutesLeftOut,
   nowhereToSpill,
+  stepSpend,
   uncappedGitHubText,
   unreachableText,
   withMaxRunning,
@@ -122,12 +124,7 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
-import {
-  type ProviderSpend,
-  resetProviderSpend,
-  setResetDay,
-  stepSpend,
-} from "@/lib/provider-spend";
+import { type ProviderSpend, resetProviderSpend, setResetDay } from "@/lib/provider-spend";
 import { utcShortDate } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
 
@@ -707,7 +704,7 @@ function StepHeader() {
       <span />
       <span>Runner</span>
       <span>Usage</span>
-      <span>Spend cap</span>
+      <span>Cap</span>
       <span />
     </div>
   );
@@ -1255,14 +1252,14 @@ function UsageCell({
     const quota = hasQuota(account) ? account.quotaMinutes! : null;
     const billed = account.netAmount;
     if (cap.kind === "usd") return <DollarBar spent={billed} cap={cap.usd} />;
-    if (
-      quota !== null &&
-      (cap.kind === "zero" || cap.kind === "percent" || account.overageAmount === 0)
-    )
-      return <MinutesBar used={account.usedMinutes} quota={quota} />;
+    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0))
+      return <MinutesBar used={account.usedMinutes} quota={barQuota(cap, quota)} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend && !isSandboxProvider(step.key) ? (stepSpend(spend, step) ?? 0) : null;
+  const spent =
+    spend && !isSandboxProvider(step.key)
+      ? (stepSpend(spend, step, byBalance ? 0 : minutesLeftOut(step.key, free)) ?? 0)
+      : null;
   if (isFreeMinutesProvider(step.key) && !byBalance) {
     const reason = free?.reason;
     if (cap.kind === "usd")
@@ -1270,7 +1267,11 @@ function UsageCell({
     if (counted(free)) {
       if (cap.kind !== "none" || free.usedMinutes < free.quotaMinutes)
         return (
-          <MinutesBar used={free.usedMinutes} quota={free.quotaMinutes} direct={free.direct} />
+          <MinutesBar
+            used={free.usedMinutes}
+            quota={barQuota(cap, free.quotaMinutes)}
+            direct={free.direct}
+          />
         );
       return <Spent spent={spent} included={free.quotaMinutes} />;
     }
@@ -1349,22 +1350,32 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
 
 /**
  * A step's spend cap in one shape. `zero` stops at the included or free minutes (a minutes limit
- * at 100%); `percent` is a saved minutes limit under 100%, from before caps were in dollars.
+ * at 100%), `minutes` before them; `percent` is a saved minutes limit under 100%, which the CLI and
+ * agents can still set. `usd` is what's spent past the included or free minutes.
  */
 type Cap =
   | { kind: "free" }
   // `strict`: the step also passes jobs on while its minutes can't be read.
   | { kind: "zero"; strict?: true }
+  | { kind: "minutes"; minutes: number; strict?: true }
   | { kind: "percent"; percent: number; strict?: true }
   | { kind: "usd"; usd: number; once?: true }
   | { kind: "none" };
 
+const isMinutesCap = (cap: Cap) =>
+  cap.kind === "zero" || cap.kind === "minutes" || cap.kind === "percent";
+
+/** Where a minutes bar ends: the cap's own minutes, or the whole quota. */
+const barQuota = (cap: Cap, quota: number) =>
+  cap.kind === "minutes" ? Math.min(cap.minutes, quota) : quota;
+
 function capOf(step: RunnerStep): Cap {
   if (step.key === "machine") return { kind: "free" };
-  if ("limit" in step && step.limit)
-    return step.limit.percent >= 100
-      ? { kind: "zero", strict: step.limit.strict }
-      : { kind: "percent", percent: step.limit.percent, strict: step.limit.strict };
+  if ("limit" in step && step.limit) {
+    const { percent, minutes, strict } = step.limit;
+    if (minutes) return { kind: "minutes", minutes, strict };
+    return percent >= 100 ? { kind: "zero", strict } : { kind: "percent", percent, strict };
+  }
   if ("spendLimit" in step && step.spendLimit) {
     const { usd, once } = step.spendLimit;
     return { kind: "usd", usd, once };
@@ -1375,9 +1386,13 @@ function capOf(step: RunnerStep): Cap {
 /** The step with `cap` in place of its own, and everything else as it was. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
   const { limit: _, spendLimit: __, ...base } = step as Extract<RunnerStep, { key: "github" }>;
-  if (cap.kind === "zero" || cap.kind === "percent") {
-    const percent = cap.kind === "zero" ? 100 : cap.percent;
-    return { ...base, limit: { percent, ...(cap.strict && { strict: true }) } } as RunnerStep;
+  if (isMinutesCap(cap)) {
+    const limit = {
+      percent: cap.kind === "percent" ? cap.percent : 100,
+      ...(cap.kind === "minutes" && { minutes: cap.minutes }),
+      ...(cap.strict && { strict: true }),
+    };
+    return { ...base, limit } as RunnerStep;
   }
   if (cap.kind === "usd")
     return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
@@ -1386,11 +1401,12 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
 
 type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 
-/** A cap as its cell reads: "$0", "$10", "80% of min", or "Free" for Self-hosted. */
+/** A cap as its cell reads: "$0", "$10", "1,500 min", "80% of min", or "Free" for Self-hosted. */
 function capLabel(cap: Cap) {
   if (cap.kind === "free") return "Free";
   const strict = "strict" in cap && cap.strict ? " · strict" : "";
   if (cap.kind === "zero") return `$0${strict}`;
+  if (cap.kind === "minutes") return `${n(cap.minutes)} min${strict}`;
   if (cap.kind === "percent") return `${cap.percent}% of min${strict}`;
   if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}${cap.once ? " total" : ""}`;
   return "Unlimited";
@@ -1436,7 +1452,7 @@ function CapCell({
           <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className={options.soon ? "w-auto p-3" : "w-72 p-3"}>
+      <PopoverContent align="start" className="w-72 p-3">
         <CapMenu
           step={step}
           cap={cap}
@@ -1466,10 +1482,10 @@ type CapOptions = {
   zero: { allowed: true } | { allowed: false; blocked: string | null; setUp: SetUp | null };
   /** Whether a dollar amount can be set. */
   usd: boolean;
-  /** A dollar amount past the free minutes, which the Router can't count yet: shown, not offered. */
-  soon: boolean;
   /** The minutes $0 stops at, when known. */
   included: number | null;
+  /** The free minutes can't be read, so a dollar cap counts them like any other minute. */
+  unread: boolean;
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
 };
@@ -1493,8 +1509,8 @@ function capOptions(
             setUp: limits.fixable ? "/settings/github" : null,
           },
       usd: true,
-      soon: false,
       included: account && hasQuota(account) ? account.quotaMinutes! : null,
+      unread: false,
       noun: "included",
     };
   if (isFreeMinutesProvider(step.key) && !byBalance) {
@@ -1504,7 +1520,7 @@ function capOptions(
     return {
       zero: none
         ? { allowed: false, blocked: null, setUp: null }
-        : connected || capOf(step).kind === "zero"
+        : connected || isMinutesCap(capOf(step))
           ? { allowed: true }
           : {
               allowed: false,
@@ -1513,28 +1529,32 @@ function capOptions(
                 : `${label}'s free minutes couldn't be read.`,
               setUp: free ? "connection" : null,
             },
-      // Until spend past the free minutes is counted on its own, a dollar amount here would count
-      // the free minutes too. A plan without free minutes has nothing to mix in.
-      usd: (none && hasSpendLimit(step.key)) || capOf(step).kind === "usd",
-      soon: !none && capOf(step).kind !== "usd",
+      usd: hasSpendLimit(step.key),
       included: none ? null : (free?.quotaMinutes ?? FREE_MINUTES[step.key]),
+      unread: !none && minutesLeftOut(step.key, free) === 0,
       noun: none ? null : "free",
     };
   }
   return {
     zero: { allowed: false, blocked: null, setUp: null },
     usd: hasSpendLimit(step.key),
-    soon: false,
     included: null,
+    unread: false,
     noun: null,
   };
 }
 
 const PRESETS = [10, 50, 100];
+// The API's own limit, for when the included minutes aren't known.
+const MAX_LIMIT_MINUTES = 1_000_000;
+
+type CapUnit = "minutes" | "usd";
+const UNIT_NAMES: Record<CapUnit, string> = { minutes: "Minutes", usd: "Dollars" };
 
 /**
- * The spend cap menu: a dollar amount a month or a one-time limit, presets, and no cap. A one-time limit
- * can be started over at $0 here.
+ * The cap menu: an amount a month, in dollars or in the included or free minutes, with presets and
+ * no cap. A dollar amount counts what's spent past those minutes, and can be a one-time limit
+ * instead, which can be started over at $0 here.
  */
 function CapMenu({
   step,
@@ -1552,83 +1572,162 @@ function CapMenu({
   onResetSpend: () => Promise<unknown>;
 }) {
   const label = RUNNER_LABELS[step.key];
-  // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
-  const canOnce = options.usd && step.key !== "github";
+  const { included } = options;
   const once = cap.kind === "usd" && cap.once === true;
+  // GitHub-hosted spend is its monthly bill, so it has no one-time limit. Nor does a provider with
+  // monthly free minutes: a total that spans months can't leave them out.
+  const canOnce = once || (options.usd && step.key !== "github" && included === null);
   // A minutes limit can be strict: no count, no jobs.
-  const minutesCap = cap.kind === "zero" || cap.kind === "percent";
-  const strict = minutesCap && cap.strict === true;
-  const zeroCap: Cap = { kind: "zero", strict: strict || undefined };
+  const minutesCap = isMinutesCap(cap);
+  const strict = (minutesCap && cap.strict) || undefined;
+  const zeroCap: Cap = { kind: "zero", strict };
   const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
     once: oneTime || undefined,
   });
-  const [text, setText] = useState(
-    cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "",
+  const units: CapUnit[] = [
+    ...((options.zero.allowed && included !== null) || cap.kind === "minutes"
+      ? (["minutes"] as const)
+      : []),
+    ...(options.usd ? (["usd"] as const) : []),
+  ];
+  const [unit, setUnit] = useState<CapUnit>(
+    units.length === 1
+      ? units[0]!
+      : cap.kind === "minutes" || cap.kind === "percent"
+        ? "minutes"
+        : "usd",
   );
+  const inMinutes = unit === "minutes";
+  // The cap as an amount in a unit, blank when it's set in the other one.
+  const amountIn = (of: CapUnit) => {
+    if (of === "minutes")
+      return cap.kind === "minutes"
+        ? String(cap.minutes)
+        : cap.kind === "zero"
+          ? String(included ?? "")
+          : "";
+    return cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "";
+  };
+  const [text, setText] = useState(() => amountIn(unit));
+  const pastIncluded = inMinutes && included !== null && Number.parseInt(text, 10) > included;
   function typed(raw: string) {
     setText(raw);
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
-    if (value === 0 && options.zero.allowed) onPick(zeroCap);
+    if (inMinutes) {
+      if (value >= 1)
+        onPick({
+          kind: "minutes",
+          minutes: Math.min(included ?? MAX_LIMIT_MINUTES, value),
+          strict,
+        });
+    } else if (value === 0 && options.zero.allowed) onPick(zeroCap);
     else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
-  const chip = (
-    on: boolean,
-    children: ReactNode,
-    pick: () => void,
-    key: string,
-    disabled = false,
-  ) => (
-    <button
-      key={key}
-      type="button"
-      role="radio"
-      aria-checked={on}
-      disabled={disabled}
-      onClick={pick}
-      className={cn(
-        "rounded-md border px-2 py-0.5 text-xs disabled:pointer-events-none disabled:opacity-50",
-        on
-          ? "border-go-edge bg-go-soft text-go"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
+  function switchTo(next: CapUnit) {
+    setUnit(next);
+    setText(amountIn(next));
+  }
+  // Each preset with the amount it puts in the field. A saved percentage shows until it's replaced.
+  const presets: { label: string; on: boolean; text: string; cap: Cap }[] = [];
+  if (inMinutes && included !== null) {
+    const half = Math.round(included / 2);
+    const minutes = cap.kind === "minutes" ? cap.minutes : cap.kind === "zero" ? included : null;
+    presets.push(
+      {
+        label: n(half),
+        on: minutes === half,
+        text: String(half),
+        cap: { kind: "minutes", minutes: half, strict },
+      },
+      {
+        label: `All ${n(included)}`,
+        on: minutes === included,
+        text: String(included),
+        cap: zeroCap,
+      },
+    );
+  }
+  if (!inMinutes && options.zero.allowed)
+    presets.push({ label: "$0", on: cap.kind === "zero", text: "0", cap: zeroCap });
+  if (cap.kind === "percent") presets.push({ label: capLabel(cap), on: true, text: "", cap });
+  if (!inMinutes && options.usd)
+    presets.push(
+      ...PRESETS.map((usd) => ({
+        label: `$${usd}`,
+        on: cap.kind === "usd" && cap.usd === usd,
+        text: String(usd),
+        cap: usdCap(usd),
+      })),
+    );
+  presets.push({ label: "No cap", on: cap.kind === "none", text: "", cap: { kind: "none" } });
   return (
     <div className="grid gap-3 text-[13px]">
       <div className="grid gap-0.5">
-        <span className="text-sm font-medium">{label} spend cap</span>
-        {options.included !== null && (
+        <span className="text-sm font-medium">{label} cap</span>
+        {included !== null && (
           <span className="text-xs text-muted-foreground">
-            After {n(options.included)} {options.noun} min
+            {inMinutes
+              ? `Stops within the ${n(included)} ${options.noun} min`
+              : once || options.unread
+                ? `Counts the ${options.noun} min too${once ? "" : ` until ${label}'s account can be read`}`
+                : `Counts spend after ${n(included)} ${options.noun} min`}
           </span>
         )}
       </div>
-      {!options.soon && (
-        <label className="flex items-center gap-2">
-          <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
-            <span className="text-muted-foreground">$</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={options.zero.allowed ? 0 : 1}
-              max={100_000}
-              value={text}
-              placeholder={options.soon ? "0" : "None"}
-              aria-label={`${label} spend cap, dollars ${once ? "in total" : "a month"}`}
-              disabled={!options.usd}
-              onChange={(event) => typed(event.target.value)}
-              className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none"
-            />
-          </span>
-          <span className="text-xs text-muted-foreground">{once ? "in total" : "a month"}</span>
-        </label>
+      {units.length > 1 && (
+        <div
+          role="radiogroup"
+          aria-label={`${label} cap unit`}
+          className="grid grid-cols-2 rounded-md border p-0.5"
+        >
+          {units.map((each) => (
+            <button
+              key={each}
+              type="button"
+              role="radio"
+              aria-checked={unit === each}
+              onClick={() => switchTo(each)}
+              className={cn(
+                "rounded px-2 py-0.5 text-xs",
+                unit === each
+                  ? "bg-foreground/[0.07] text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {UNIT_NAMES[each]}
+            </button>
+          ))}
+        </div>
       )}
-      {canOnce && !options.soon && (
+      <label className="flex items-center gap-2">
+        <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
+          {!inMinutes && <span className="text-muted-foreground">$</span>}
+          <input
+            type="number"
+            inputMode="numeric"
+            min={!inMinutes && options.zero.allowed ? 0 : 1}
+            max={inMinutes ? (included ?? MAX_LIMIT_MINUTES) : 100_000}
+            value={text}
+            placeholder="None"
+            aria-label={`${label} cap, ${inMinutes ? "minutes a month" : `dollars ${once ? "in total" : "a month"}`}`}
+            onChange={(event) => typed(event.target.value)}
+            className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none [&::-webkit-inner-spin-button]:appearance-none"
+          />
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {inMinutes ? "min a month" : once ? "in total" : "a month"}
+        </span>
+      </label>
+      {pastIncluded && (
+        <span className="text-xs text-muted-foreground">
+          Capped at {n(included)} min.
+          {options.usd && ` To use ${label} past its ${options.noun} minutes, set dollars.`}
+        </span>
+      )}
+      {canOnce && !inMinutes && (
         <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"
@@ -1642,40 +1741,27 @@ function CapMenu({
           One-time limit, never resets by itself
         </label>
       )}
-      <div role="radiogroup" aria-label={`${label} spend cap`} className="flex flex-wrap gap-1.5">
-        {options.zero.allowed &&
-          chip(
-            cap.kind === "zero",
-            "$0",
-            () => {
-              setText("0");
-              onPick(zeroCap);
-            },
-            "zero",
-          )}
-        {cap.kind === "percent" && chip(true, capLabel(cap), () => undefined, "percent")}
-        {options.usd &&
-          PRESETS.map((preset) =>
-            chip(
-              cap.kind === "usd" && cap.usd === preset,
-              `$${preset}`,
-              () => {
-                setText(String(preset));
-                onPick(usdCap(preset));
-              },
-              String(preset),
-              !options.usd,
-            ),
-          )}
-        {chip(
-          cap.kind === "none",
-          "No cap",
-          () => {
-            setText("");
-            onPick({ kind: "none" });
-          },
-          "none",
-        )}
+      <div role="radiogroup" aria-label={`${label} cap`} className="flex flex-wrap gap-1.5">
+        {presets.map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            role="radio"
+            aria-checked={preset.on}
+            onClick={() => {
+              setText(preset.text);
+              onPick(preset.cap);
+            }}
+            className={cn(
+              "rounded-md border px-2 py-0.5 text-xs",
+              preset.on
+                ? "border-go-edge bg-go-soft text-go"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            {preset.label}
+          </button>
+        ))}
       </div>
       {minutesCap && (
         <label className="flex items-center gap-2 text-xs">
@@ -1689,12 +1775,6 @@ function CapMenu({
         </label>
       )}
       {once && <SpendReset spent={total} onReset={onResetSpend} />}
-      {options.soon && (
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          Dollar amounts
-          <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
-        </span>
-      )}
       {!options.zero.allowed && options.zero.blocked ? (
         <span className="text-xs text-muted-foreground">
           {options.zero.blocked}{" "}

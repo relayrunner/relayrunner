@@ -4,20 +4,51 @@ import {
   isFreeMinutesProvider,
   isStrictLimit,
   isUsableCount,
+  limitMinutes,
   maxRunningOf,
   maxWaitOf,
   nextReset,
+  paidUsd,
   RUNNER_LABELS,
+  type RunnerKey,
   type RunnerStep,
   type RunningMax,
   runningText,
+  usualFreeMinutes,
 } from "@relayrunner/runner-order";
 import { type AccountUsage, hasQuota } from "./actions-usage";
-import type { FreeMinutes, FreeMinutesByProvider } from "./free-minutes";
-import { type ProviderSpend, stepSpend } from "./provider-spend";
+import {
+  counted,
+  type FreeMinutes,
+  type FreeMinutesByProvider,
+  noFreeMinutes,
+} from "./free-minutes";
+import type { ProviderSpend } from "./provider-spend";
 
 // What the Router's steps say about their spend caps: what hands a job on to the next step,
 // whether a step can be reached, and whether its cap is used up this month.
+
+/**
+ * The free minutes a provider's monthly spend cap leaves out, like the Router: the provider's own
+ * number, else its usual one. Groundbox and Avrea only count once their connection says, since not
+ * every plan has them.
+ */
+export function minutesLeftOut(key: RunnerKey, free: FreeMinutes | null | undefined) {
+  if (!isFreeMinutesProvider(key) || noFreeMinutes(free)) return 0;
+  return counted(free) ? free.quotaMinutes : usualFreeMinutes(key);
+}
+
+/**
+ * What a step's spend cap counts: everything since the last reset for a one-time limit, else the
+ * month's spend past `freeMinutes`.
+ */
+export function stepSpend(spend: ProviderSpend, step: RunnerStep, freeMinutes: number) {
+  const key = step.key as HostedProviderId;
+  if (isOneTimeLimit(step)) return spend.totals[key];
+  const spent = spend.month[key];
+  if (spent === undefined || !freeMinutes) return spent;
+  return paidUsd(spent, freeMinutes, spend.freeMinuteUsd?.[key] ?? 0, spend.billed?.[key]);
+}
 
 /**
  * What sends a job on from `prev` to the next step, said from how `prev` is set up: "Once $50 is
@@ -65,6 +96,8 @@ function capText(prev: RunnerStep): string | null {
   const label = RUNNER_LABELS[prev.key];
   if ("limit" in prev && prev.limit) {
     const kind = isFreeMinutesProvider(prev.key) ? "free" : "included";
+    if (prev.limit.minutes)
+      return `Once ${prev.limit.minutes.toLocaleString("en-US")} of ${label}'s ${kind} minutes are used`;
     return prev.limit.percent >= 100
       ? `Once ${label}'s ${kind} minutes are used`
       : `Once ${prev.limit.percent}% of ${label}'s ${kind} minutes are used`;
@@ -110,6 +143,7 @@ export function unreachableText(steps: RunnerStep[], index: number) {
   const above = steps.slice(0, index).some((prev) => {
     const prevCap = prev.key === step.key && !prev.skipped ? capOf(prev) : null;
     if (prevCap?.kind !== cap.kind || prevCap.value < cap.value) return false;
+    if ((prevCap.minutes ?? Infinity) < (cap.minutes ?? Infinity)) return false;
     if (isStrictLimit(prev) && !isStrictLimit(step)) return false;
     const prevWait = maxWaitOf(prev);
     if (prevWait !== undefined && (maxWaitOf(step) ?? Infinity) > prevWait) return false;
@@ -122,8 +156,9 @@ export function unreachableText(steps: RunnerStep[], index: number) {
     : null;
 }
 
-function capOf(step: RunnerStep) {
-  if ("limit" in step && step.limit) return { kind: "minutes", value: step.limit.percent };
+function capOf(step: RunnerStep): { kind: string; value: number; minutes?: number } | null {
+  if ("limit" in step && step.limit)
+    return { kind: "minutes", value: step.limit.percent, minutes: step.limit.minutes };
   if ("spendLimit" in step && step.spendLimit)
     return { kind: isOneTimeLimit(step) ? "once" : "spend", value: step.spendLimit.usd };
   return null;
@@ -155,18 +190,24 @@ export function uncappedGitHubText(
 
 /**
  * A step's spend limit when this month's spend has reached it, with that spend: GitHub's bill past
- * included minutes across connected accounts, or a usage-billed provider's list-price spend. Null
- * under the limit, without one, or when the spend couldn't be read.
+ * included minutes across connected accounts, or a usage-billed provider's list-price spend past
+ * its free minutes. Null under the limit, without one, or when the spend couldn't be read.
  */
 export function spendCapReached(
   step: RunnerStep,
   accounts: AccountUsage[],
   spend: ProviderSpend | null,
+  free: FreeMinutesByProvider,
 ) {
   if (!("spendLimit" in step) || !step.spendLimit) return null;
   const spentUsd =
     step.key !== "github"
-      ? spend && stepSpend(spend, step)
+      ? spend &&
+        stepSpend(
+          spend,
+          step,
+          minutesLeftOut(step.key, isFreeMinutesProvider(step.key) ? free[step.key] : null),
+        )
       : accounts.length
         ? accounts.reduce((sum, account) => sum + account.netAmount, 0)
         : undefined;
@@ -186,7 +227,7 @@ export function resetsAt(
   now = new Date(),
 ): Date {
   const count = "limit" in step && step.limit && isFreeMinutesProvider(step.key) && free[step.key];
-  return count && !spendCapReached(step, accounts, spend)
+  return count && !spendCapReached(step, accounts, spend, free)
     ? new Date(count.resetsAt)
     : nextReset(now.getTime(), spend?.resetDays?.[step.key as HostedProviderId]);
 }
@@ -204,14 +245,14 @@ export function capReached(
   now = new Date(),
 ) {
   if ("limit" in step && step.limit) {
-    const percent = step.limit.percent / 100;
+    const { limit } = step;
     const strict = isStrictLimit(step);
     const counts =
       step.key === "github" ? accounts : isFreeMinutesProvider(step.key) ? [free[step.key]] : [];
     const past = (count: AccountUsage | FreeMinutes | null | undefined) =>
       isUsableCount(count, strict, now.getTime()) &&
-      count.usedMinutes >= count.quotaMinutes * percent;
+      count.usedMinutes >= limitMinutes(limit, count.quotaMinutes);
     if (counts.some(past)) return true;
   }
-  return spendCapReached(step, accounts, spend) !== null;
+  return spendCapReached(step, accounts, spend, free) !== null;
 }

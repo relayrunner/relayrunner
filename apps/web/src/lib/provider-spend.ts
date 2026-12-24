@@ -1,5 +1,4 @@
 import type { HostedProviderId } from "@relayrunner/providers";
-import { isOneTimeLimit, type RunnerStep } from "@relayrunner/runner-order";
 import { api } from "./api";
 
 type ByProvider = Partial<Record<HostedProviderId, number>>;
@@ -13,15 +12,15 @@ type ByProvider = Partial<Record<HostedProviderId, number>>;
 export type ProviderSpend = {
   month: ByProvider;
   totals: ByProvider;
+  /** What connected providers billed the account themselves this month, past any free minutes. */
+  billed?: ByProvider;
+  /** What one of each provider's free minutes is worth, at list price. */
+  freeMinuteUsd?: ByProvider;
   /** The day of the month each provider's month starts on (UTC), where it isn't the 1st. */
   resetDays?: ByProvider;
   /** The day a connected provider says its month starts on, which counts unless another was picked. */
   reportedDays?: ByProvider;
 };
-
-/** What a step's spend cap counts: its spend since the last reset for a one-time limit, else the month's. */
-export const stepSpend = (spend: ProviderSpend, step: RunnerStep) =>
-  (isOneTimeLimit(step) ? spend.totals : spend.month)[step.key as HostedProviderId];
 
 export function getProviderSpend(): Promise<ProviderSpend> {
   return api<Omit<ProviderSpend, "month" | "totals"> & { spend: ByProvider; totals?: ByProvider }>(

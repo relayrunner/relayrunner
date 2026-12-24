@@ -3,8 +3,10 @@ import { z } from "zod";
 import {
   DEFAULT_RUNNER_ORDER,
   isAutoRelay,
+  limitMinutes,
   noSizeText,
   orderMachineRunners,
+  paidUsd,
   preferFirst,
   readRunnerOrder,
   rejectUnsupportedStepFields,
@@ -325,5 +327,41 @@ describe("auto relays", () => {
       { key: "github" },
       { key: "blacksmith" },
     ]);
+  });
+});
+
+describe("caps", () => {
+  test("a minutes limit stops at its number, and never past the quota", () => {
+    expect(limitMinutes({ percent: 80 }, 3000)).toBe(2400);
+    expect(limitMinutes({ percent: 100, minutes: 1500 }, 3000)).toBe(1500);
+    expect(limitMinutes({ percent: 100, minutes: 5000 }, 3000)).toBe(3000);
+  });
+
+  test("a limit in minutes keeps a percent for readers that only know that", () => {
+    const order = runnerOrderSchema.parse({
+      steps: [{ key: "blacksmith", limit: { minutes: 1500 } }],
+    });
+    expect(order.steps).toEqual([{ key: "blacksmith", limit: { percent: 100, minutes: 1500 } }]);
+    expect(stepText(order.steps[0]!)).toBe("Blacksmith (while under 1,500 min)");
+    expect(runnerOrderSchema.parse(order)).toEqual(order);
+    // No amount, or two, never saves as some other limit.
+    for (const limit of [
+      { minutes: 0 },
+      { minutes: 1.5 },
+      { minutes: 1_000_001 },
+      {},
+      { strict: true },
+      { minute: 1500 },
+      { percent: 50, minutes: 1500 },
+    ])
+      expect(runnerOrderSchema.safeParse({ steps: [{ key: "github", limit }] }).success).toBe(
+        false,
+      );
+  });
+
+  test("spend past the free minutes is never below what the provider billed", () => {
+    expect(paidUsd(20, 3000, 0.004)).toBeCloseTo(8, 6);
+    expect(paidUsd(5, 3000, 0.004)).toBe(0);
+    expect(paidUsd(5, 3000, 0.004, 2)).toBe(2);
   });
 });
