@@ -3,9 +3,10 @@
 // which already stores every finished job. Nothing is precomputed: the window is short, medians
 // don't add up across days, and the per-job cap needs the samples anyway.
 //
-// Database cost: the summary is one statement, a range of job_timing_installation_idx (the
-// workspace's installations, completed in the window), never a scan of the table. The detail is
-// a range of job_timing_job_idx. job-times.test.ts checks the rows D1 reads.
+// Database cost: the summary is a range of job_timing_installation_idx (the workspace's
+// installations, completed in the window), a day at a time for a busy workspace (day-reads.ts), and
+// never a scan of the table. The detail is a range of job_timing_job_idx. job-times.test.ts checks
+// the rows D1 reads.
 import { DAY_MS } from "../time.ts";
 import { and, eq, gte, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import type {
@@ -35,6 +36,7 @@ import {
   SAMPLES,
   windowWhere,
 } from "./job-sql.ts";
+import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { jobFilterSql } from "./run-filters.ts";
 import { type SetupItem, sortSteps } from "./step-phases.ts";
@@ -192,6 +194,14 @@ export function windowQuery(
       ${table.runnerGroupName}, ${table.machineId}`;
 }
 
+/** A row of missedQuery. */
+export interface MissedRow {
+  labels: string;
+  runner_group_name: string | null;
+  machine_id: string | null;
+  missed: number;
+}
+
 /** The window's missed jobs (NOT_PICKED_UP) by where they were sent, from the same index range. */
 export function missedQuery(
   workspaceId: string,
@@ -313,29 +323,31 @@ export async function jobTimesReport(
   filters: RunFilters = {},
   now = Date.now(),
 ): Promise<JobTimesReport> {
-  const since = new Date(window.from);
   const trend = hasTrend(window, now);
-  const [rows, missedRows, priorRows] = await Promise.all([
-    db.all<WindowRow>(windowQuery(workspaceId, since, window.to, filters)),
-    db.all<{
-      labels: string;
-      runner_group_name: string | null;
-      machine_id: string | null;
-      missed: number;
-    }>(missedQuery(workspaceId, since, window.to, filters)),
+  const times = ({ from, to }: Window) => windowQuery(workspaceId, new Date(from), to, filters);
+  // A busy workspace's days are read one by one (day-reads.ts), and collect() adds them up.
+  const [days, priorRows] = await Promise.all([
+    readJobsByDay(db, workspaceId, window, async (part) => ({
+      rows: await db.all<WindowRow>(times(part)),
+      missed: await db.all<MissedRow>(
+        missedQuery(workspaceId, new Date(part.from), part.to, filters),
+      ),
+    })),
     // The window before, for each time's trend: the same read again, a range just as long.
     // It has ended, so its rows are kept a while (src/report-cache.ts).
     trend
-      ? cachedPrior<WindowRow>(db, window.prior, ({ from, to }) =>
-          windowQuery(workspaceId, new Date(from), to, filters),
-        )
+      ? cachedPrior<WindowRow>(db, window.prior, times, async (query, prior) => {
+          const read = (part: Window) => db.all<WindowRow>(query(part));
+          return (await readJobsByDay(db, workspaceId, prior, read)).flat();
+        })
       : [],
   ]);
+  const rows = days.flatMap((day) => day.rows);
 
   const envs = new Map<string, Environment>();
   // A runner that missed every job it was sent still gets a row: that's when it matters most.
   const missed = new Map<string, number>();
-  for (const row of missedRows) {
+  for (const row of days.flatMap((day) => day.missed)) {
     const env = environmentFor(
       JSON.parse(row.labels) as string[],
       row.runner_group_name,

@@ -9,10 +9,10 @@
 // Cost is estimated as the provider pages do: the services at list price, GitHub's runners at its
 // rates in private repos, self-hosted runners and machines free.
 //
-// Database cost: one statement over a range of job_timing_installation_idx, each job looking up its
-// run attempt's picks by route_decision_pick_idx, grouped by what prices a job, the repo and the
-// pick's outcome, then one read of the machines that ran them for their VM sizes. Reads
-// job_timing's own rows, so the window keeps to RAW_RETENTION_DAYS.
+// Database cost: a range of job_timing_installation_idx, a day at a time for a busy workspace
+// (day-reads.ts), each job looking up its run attempt's picks by route_decision_pick_idx, grouped by
+// what prices a job, the repo and the pick's outcome, then one read of the machines that ran them
+// for their VM sizes. Reads job_timing's own rows, so the window keeps to RAW_RETENTION_DAYS.
 import {
   type FlowLink,
   type FlowRoute,
@@ -25,6 +25,7 @@ import { type Db, schema } from "../db/index.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
+import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { BILLED_MINUTES, jobRoutingPick, windowWhere } from "./job-sql.ts";
 import { jobPerMinute, PUBLIC } from "./provider-report.ts";
@@ -70,20 +71,24 @@ export async function routerFlow(
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
-  const rows = await db.all<Row>(sql`
+  const query = (part: Window) => sql`
     with jobs as (
       select ${prices.period} as period, ${job.labels} as labels,
         ${job.runnerGroupName} as runner_group_name, ${job.machineId} as machine_id,
         ${job.repositoryFullName} as repository, ${PUBLIC} as public,
         ${BILLED_MINUTES} as billed, ${jobRoutingPick} as pick
       from ${job} left join ${repo} on ${repo.id} = ${job.repositoryId}
-      where ${windowWhere(workspaceId, new Date(from), to)} and ${jobFilterSql(filters)}
+      where ${windowWhere(workspaceId, new Date(part.from), part.to)} and ${jobFilterSql(filters)}
     )
     select jobs.period, jobs.labels, jobs.runner_group_name, jobs.machine_id, jobs.repository,
       jobs.public, ${decision.skipped} as skipped, ${decision.waitedAt} is not null as waited,
       count(*) as jobs, sum(jobs.billed) as billed
     from jobs left join ${decision} on ${decision.id} = jobs.pick
-    group by 1, 2, 3, 4, 5, 6, 7, 8`);
+    group by 1, 2, 3, 4, 5, 6, 7, 8`;
+  const days = await readJobsByDay(db, workspaceId, { from, to }, (part) =>
+    db.all<Row>(query(part)),
+  );
+  const rows = days.flat();
 
   // Label sets repeat across repos, periods and routes: read each once.
   const runners = new Map<string, { labels: string[]; env: Environment; provider: string }>();
