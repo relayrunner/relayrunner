@@ -232,6 +232,7 @@
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
       { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+      { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
     ],
   },
   "migrations": [
@@ -243,6 +244,7 @@
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
     { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
+    { "tag": "v9", "new_sqlite_classes": ["AgentReports"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -467,6 +469,7 @@
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
           { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+          { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
         ],
       },
       "workflows": [

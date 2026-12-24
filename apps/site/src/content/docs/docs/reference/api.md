@@ -80,3 +80,10 @@ A failed request answers with a code and a message, such as `{"error": {"code": 
 ## Rate limit
 
 Each person's connection can make 300 requests a minute, counting requests from the MCP server too. Past that, the API answers `429` with the `RATE_LIMITED` code and a `Retry-After` header.
+
+Reports, such as `/runs`, `/usage`, `/job-times`, `/signals` and `/providers`, have two more limits for each connection:
+
+- **4 at a time.** More wait for their turn, and one that has waited 30 seconds gets the same `429`.
+- **600 days a minute, added up over every report.** A report over the last 30 days counts as 30, and so does one with no range in its URL. That's 20 month-long reports a minute. One MCP tool call can load two or three.
+
+Ask for a few at a time, and for shorter ranges when you can.

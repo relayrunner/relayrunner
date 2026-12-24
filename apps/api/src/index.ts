@@ -53,6 +53,7 @@ import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
 import { runAutoTopUps } from "./auto-top-up.ts";
 
+export { AgentReports } from "./durable-objects/agent-reports.ts";
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 export { ModalLauncher } from "./durable-objects/modal-launcher.ts";

@@ -346,33 +346,38 @@ export function agentIssuer(env: Env) {
   return new URL("/api/auth", env.BETTER_AUTH_URL).toString();
 }
 
+// The reads that go through weeks of jobs, runs or decisions. An agent gets a few of these at once,
+// and so many days of them a minute (middleware/agent-reports.ts), so a new one belongs here.
+const AGENT_REPORT_ROUTES: RegExp[] = [
+  /^\/api\/(runs|usage|job-times|providers)$/,
+  /^\/api\/usage\/(checks|breakdown|pull-requests)$/,
+  // One provider's report and its charts. Not the connections, catalog or spend routes that share
+  // the prefix.
+  /^\/api\/providers\/(?!catalog$|connections$|spend$)[a-z0-9-]+(\/trends)?$/,
+  /^\/api\/signals(\/runs)?$/,
+  /^\/api\/workspaces\/[^/]+\/(router-setup|route-outcomes|unroutable)$/,
+];
+
 // What an agent token may read: read-only views of its own workspace, D1 reads apart from a run's
 // failures, which read a few failed jobs' logs from GitHub (bounded by MAX_JOBS in
 // job-failures.ts). Nothing takes the Router's lock or changes anything. Routes with a workspace
 // id in the path only accept the token's workspaces (requireMember in routes/workspaces.ts).
 const AGENT_ROUTES: RegExp[] = [
+  ...AGENT_REPORT_ROUTES,
   /^\/api\/me$/,
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals|reset-days|provider-setup)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|auto-jobs|retry-settings|ai|provider-health|spend-totals|reset-days|provider-setup)$/,
   // What disconnecting a provider would change, read before the agent asks the person.
   /^\/api\/workspaces\/[^/]+\/providers\/[a-z0-9-]+\/disconnect$/,
   /^\/api\/machines$/,
-  /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
   // The workspace's jobs and one job with its steps and failure, for `relayrunner jobs --workspace`.
   /^\/api\/jobs$/,
   /^\/api\/jobs\/\d+$/,
   /^\/api\/activity$/,
-  /^\/api\/usage$/,
-  /^\/api\/usage\/(checks|actions|breakdown|pull-requests)$/,
-  // The Providers pages: the overview, one provider's report and its charts. Not the connections,
-  // catalog or spend routes that share the prefix.
-  /^\/api\/providers$/,
-  /^\/api\/providers\/(?!catalog$|connections$|spend$)[a-z0-9-]+(\/trends)?$/,
-  /^\/api\/job-times$/,
-  /^\/api\/signals(\/runs)?$/,
+  /^\/api\/usage\/actions$/,
 ];
 
 // The settings an agent may change, by method, in a workspace that allows it changes
@@ -406,6 +411,14 @@ export const AGENT_ROUTES_BY_METHOD: Record<string, RegExp[]> = {
   PUT: AGENT_WRITE_ROUTES.PUT,
   DELETE: AGENT_WRITE_ROUTES.DELETE,
 };
+
+/** Whether an agent's request is a report, by path. */
+export const isAgentReport = (pathname: string) =>
+  AGENT_REPORT_ROUTES.some((route) => route.test(pathname));
+
+/** One connection of an agent: a person's grant to it. What every agent limit counts by. */
+export const agentKey = (userId: string, { grantId }: Pick<AgentPrincipal, "grantId">) =>
+  `${userId}:${grantId}`;
 
 export function agentMayCall(method: string, pathname: string) {
   return (AGENT_ROUTES_BY_METHOD[method] ?? []).some((route) => route.test(pathname));

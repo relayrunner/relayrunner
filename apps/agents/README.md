@@ -21,7 +21,7 @@ Each tool call forwards that token to the API, with the workspace it's about in 
 
 Clients that look before they connect can read the server's [MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards) at `/mcp/server-card` (`src/server-card.ts`), with no sign-in. https://relayrunner.dev/.well-known/ai-catalog.json points there. The same details are listed in the official MCP Registry as `dev.relayrunner/mcp` (`server.json`, [docs/mcp-registry.md](../../docs/mcp-registry.md)).
 
-This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly.
+This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly. Its reports (runs, usage, job times, signals, providers) have two more limits per connection (`apps/api/src/durable-objects/agent-reports.ts`), so an agent that asks for dozens at once can't fill D1's queue: they load 4 at a time, with the rest waiting up to 30 seconds for their turn, and can cover 600 days between them in a minute.
 
 ## Tools
 
