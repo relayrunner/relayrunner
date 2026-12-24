@@ -83,11 +83,29 @@ interface SentRoute {
   claimAt?: number;
   // The machine said the runner is over (finished or failed), so it can't take the job.
   runnerGone?: boolean;
-  // GitHub said the job is over (jobEnded), but the machine hasn't said its runner is.
+  // The runner should stop, but the machine hasn't said it has: GitHub said the job is over
+  // (jobEnded), or another runner took the job (checkClaim).
   ended?: boolean;
 }
 
 const SENT_KEY = "sent:";
+// One per route whose job went elsewhere because its runner here wasn't connected to GitHub
+// (recover). A runner like that can hang and hold its slot, so the CLI is told to stop it. Kept
+// until the machine says the runner is over, or the same job is sent here again.
+const GONE_KEY = "gone:";
+interface GoneRunner {
+  at: number;
+  // When the CLI was last told, if it was.
+  toldAt?: number;
+}
+// How long the CLI gets to stop such a runner before the same job may come here again. It stops one
+// a minute after it's told, and names the job only by its route, so two at once would be mixed up.
+// A CLI that restarted has no such runner and never answers.
+export const STOP_WAIT_MS = 2 * 60_000;
+// How long a runner the machine started gets to connect to GitHub before its job goes elsewhere.
+// Long, because a job ends after three such tries (MAX_REQUEUES), and an outage at GitHub can keep
+// every runner from connecting for a while.
+export const CONNECT_WITHIN_MS = 20 * 60_000;
 // How often to ask GitHub whether a runner the machine started got its job. A job that went
 // elsewhere first (a takeover, a cancel, another runner on the label) leaves the runner, and on an
 // isolated Mac its VM, waiting for a job forever and holding the slot (checkClaim).
@@ -270,6 +288,8 @@ export class MachineLink extends DurableObject<Env> {
     const sent = [...(await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY }))];
     const live = (r: SentRoute) => now - (r.sentAt ?? now) <= ROUTE_TTL_MS;
     const expired = sent.filter(([, r]) => !live(r)).map(([key]) => key);
+    const gone = await this.ctx.storage.list<GoneRunner>({ prefix: GONE_KEY });
+    for (const [key, { at }] of gone) if (now - at > ROUTE_TTL_MS) expired.push(key);
     if (expired.length > 0) await this.ctx.storage.delete(expired.slice(0, 128));
     const checkAt = now + LOST_GRACE_MS;
     const watch = Object.fromEntries(
@@ -319,9 +339,10 @@ export class MachineLink extends DurableObject<Env> {
 
   /**
    * Checks that the runner the machine started for a route got the route's job. A job still queued
-   * is looked at again later, and one its runner took needs nothing more. A job that ran or ended
+   * is looked at again later, or goes elsewhere when the runner hasn't connected to GitHub within
+   * CONNECT_WITHIN_MS (recover). One its runner took needs nothing more. A job that ran or ended
    * anywhere else (taken over, cancelled, given to another runner on its label) never comes to this
-   * runner, so it's removed from GitHub: the runner then exits, and the machine's slot is free.
+   * runner, so it's removed from GitHub and the CLI is told to stop it, which frees the slot.
    * Returns when to look again, if ever.
    */
   private async checkClaim(key: string, route: SentRoute, now: number) {
@@ -340,7 +361,11 @@ export class MachineLink extends DurableObject<Env> {
         runner.installationId,
       );
       const job = await workflowJobRunner(token, runner.repo, jobId);
-      if (job?.status === "queued") return await next(now + CLAIM_CHECK_MS);
+      if (job?.status === "queued") {
+        const overdue = now - (route.sentAt ?? now) >= CONNECT_WITHIN_MS;
+        if (overdue && (await this.recover(routeId, route))) return undefined;
+        return await next(now + CLAIM_CHECK_MS);
+      }
       if (job?.runnerId === runner.id) return await next();
       // Busy with another job on the same label, or already gone: nothing is waiting.
       if ((await runnerBusy(token, runner.scope, runner.id)) !== false) return await next();
@@ -351,7 +376,12 @@ export class MachineLink extends DurableObject<Env> {
         status: job?.status ?? null,
         tookIt: job?.runnerName ?? null,
       });
-      return await next();
+      // A re-run may have been sent on the route meanwhile: its runner stays.
+      const current = await this.ctx.storage.get<SentRoute>(key);
+      if (current?.jobId !== jobId || current?.runner?.id !== runner.id) return undefined;
+      await this.ctx.storage.put<SentRoute>(key, { ...current, claimAt: undefined, ended: true });
+      this.tellJobEnded(routeId);
+      return undefined;
     } catch (error) {
       log.warn("machine.runner_claim_not_checked", "runner claim not checked", { routeId, error });
       return next(now + CLAIM_CHECK_MS);
@@ -362,9 +392,10 @@ export class MachineLink extends DurableObject<Env> {
    * Sends a job back to its Router when it never reached the runner minted for it: GitHub still has
    * it queued, and the runner is over or not connected to GitHub. The runner is removed first, so a
    * machine that wakes up later can't take the job too; if GitHub won't remove it, it may have just
-   * taken the job, and this throws to look again later. A job that started stays.
+   * taken the job, and this throws to look again later. The CLI is told to stop the runner. A
+   * job that started stays. Returns whether the job went back.
    */
-  private async recover(routeId: string, sent: SentRoute) {
+  private async recover(routeId: string, sent: SentRoute): Promise<boolean> {
     const key = SENT_KEY + routeId;
     const { runner, jobId } = sent;
     let token: string | undefined;
@@ -383,16 +414,25 @@ export class MachineLink extends DurableObject<Env> {
       // It started, or its runner is still there to take it. Kept for a redelivered webhook until
       // the machine says the runner is over.
       if (sent.runnerGone) await this.ctx.storage.delete(key);
-      return;
+      return false;
     }
     await deleteRunner(await getToken(), runner.scope, runner.id);
     await this.ctx.storage.delete([key, HOLD_KEY + routeId]);
+    if (!sent.runnerGone) {
+      const at = Date.now();
+      const told = this.tellJobEnded(routeId);
+      await this.ctx.storage.put<GoneRunner>(GONE_KEY + routeId, {
+        at,
+        ...(told && { toldAt: at }),
+      });
+    }
     log.warn("machine.job_not_reached_runner", "job never reached its runner", {
       routeId,
       jobId,
       runnerGone: Boolean(sent.runnerGone),
     });
     await this.env.ROUTER.getByName(sent.workspaceId).requeueSent(routeId, jobId, runner.machineId);
+    return true;
   }
 
   /**
@@ -407,13 +447,15 @@ export class MachineLink extends DurableObject<Env> {
   /**
    * Holds one of the machine's slots for a route a Router is making, unless the machine has none
    * free: its other unexpired holds plus the jobs it reports running fill its slots (takeHold).
-   * False then, and the Router tries its next machine. The reads and the write run with no other
+   * False then, and while an earlier runner for the route is being stopped here (GoneRunner), and
+   * the Router tries its next machine. The reads and the write run with no other
    * call in between (a Durable Object's input gate stays closed across storage calls), so when
    * several workspaces pick this machine at once they can't take more slots than it has. A hold
    * ends when the machine reports the route's job started or failed, or after ROUTE_HOLD_MS.
    */
   async reserve(want: { routeId: string; workspaceId: string }): Promise<boolean> {
     const now = Date.now();
+    if (await this.stopping(want.routeId, now)) return false;
     const stored = await this.ctx.storage.list<MachineHold>({ prefix: HOLD_KEY });
     const lapsed = [...stored].filter(([, hold]) => now >= hold.until).map(([key]) => key);
     if (lapsed.length > 0) await this.ctx.storage.delete(lapsed);
@@ -422,6 +464,14 @@ export class MachineLink extends DurableObject<Env> {
     if (!hold) return false;
     await this.ctx.storage.put(HOLD_KEY + want.routeId, hold);
     return true;
+  }
+
+  // Whether the CLI is stopping an earlier runner for the route, or will hear to after its hello. A
+  // CLI that doesn't read `job_ended` never stops it, so there's nothing to wait for.
+  private async stopping(routeId: string, now: number): Promise<boolean> {
+    if (!this.jobEndedSocket()) return false;
+    const gone = await this.ctx.storage.get<GoneRunner>(GONE_KEY + routeId);
+    return gone !== undefined && now - (gone.toldAt ?? now) < STOP_WAIT_MS;
   }
 
   /**
@@ -467,6 +517,8 @@ export class MachineLink extends DurableObject<Env> {
     const socket = this.onlineSocket();
     if (!socket) return "offline";
     if (!placeOn(socket, route)) return "wrong_place";
+    // Telling the CLI again to stop the route's earlier runner would stop this one.
+    await this.ctx.storage.delete(GONE_KEY + route.id);
     await this.ctx.storage.put<SentRoute>(key, { workspaceId, jobId: route.jobId });
 
     // Read while the runner is minted. A job the machine can't name still runs.
@@ -560,16 +612,41 @@ export class MachineLink extends DurableObject<Env> {
     const sent = await this.ctx.storage.get<SentRoute>(key);
     if (!sent || sent.jobId !== job.jobId || sent.runner?.id !== job.runnerId) return;
     await this.ctx.storage.put<SentRoute>(key, { ...sent, ended: true });
-    const ws = this.onlineSocket();
-    if (ws && attachment(ws)?.hello?.hearsJobEnded) ws.send(jobEndedFrame(routeId));
+    this.tellJobEnded(routeId);
   }
 
-  // Tells a CLI that just said hello which jobs ended while it may not have been listening.
+  // The live socket, when its CLI reads `job_ended`.
+  private jobEndedSocket() {
+    const ws = this.onlineSocket();
+    return ws && attachment(ws)?.hello?.hearsJobEnded ? ws : null;
+  }
+
+  // Tells the CLI a route's job isn't coming to its runner, or is over, if it's online and reads
+  // `job_ended`, and returns whether it was. One that isn't hears it after its hello (tellEnded).
+  private tellJobEnded(routeId: string): boolean {
+    const ws = this.jobEndedSocket();
+    if (!ws) return false;
+    try {
+      ws.send(jobEndedFrame(routeId));
+      return true;
+    } catch {
+      // Closed since: send() throws on a socket that's closing.
+      return false;
+    }
+  }
+
+  // Tells a CLI that just said hello which runners to stop, in case it wasn't listening before.
   private async tellEnded(ws: WebSocket) {
     const sent = await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY });
     for (const [key, route] of sent)
       if (route.ended && ws.readyState === WebSocket.OPEN)
         ws.send(jobEndedFrame(key.slice(SENT_KEY.length)));
+    const gone = await this.ctx.storage.list<GoneRunner>({ prefix: GONE_KEY });
+    for (const [key, runner] of gone) {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      ws.send(jobEndedFrame(key.slice(GONE_KEY.length)));
+      await this.ctx.storage.put<GoneRunner>(key, { ...runner, toldAt: Date.now() });
+    }
   }
 
   /**
@@ -690,7 +767,9 @@ export class MachineLink extends DurableObject<Env> {
       message: job.message,
       known: Boolean(sent),
     });
-    await this.ctx.storage.delete(HOLD_KEY + job.routeId);
+    const done = [HOLD_KEY + job.routeId];
+    if (job.state !== "started") done.push(GONE_KEY + job.routeId);
+    await this.ctx.storage.delete(done);
     if (!sent) return;
     const jobId = await this.env.ROUTER.getByName(sent.workspaceId).release(job.routeId);
     if (job.usage && jobId) await setJobUsage(createDb(this.env.DB), jobId, job.usage);
