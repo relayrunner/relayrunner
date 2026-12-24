@@ -151,7 +151,7 @@ export const SIGNAL_COPY: Record<
     area: "cost",
     title: "Short jobs rounded up",
     about:
-      "GitHub bills each job by the whole minute. These jobs finished in under a minute on a billed runner, so you paid for time they didn't use. Minutes and spend are the unused part.",
+      "GitHub and some other providers bill each job by the whole minute. These jobs finished in under a minute on a billed runner, so you paid for time they didn't use. Minutes and spend are the unused part.",
     found: (n: number) =>
       `${plural(n, "job")} finished in under a minute and were billed for a whole one.`,
     passed: "No job on a billed runner finished in under a minute.",

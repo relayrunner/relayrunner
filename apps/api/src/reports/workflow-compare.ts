@@ -13,7 +13,7 @@
 // by run and runner, so a row per run and runner rather than per job. workflowReport is a range of
 // job_timing_job_idx (repository, workflow) over the window, capped at JOB_LIMIT rows.
 import { environmentFor, environmentProvider, nameMachines } from "./environments.ts";
-import { billedMinutes } from "./runner-rates.ts";
+import { billedMinutesOn, jobBilledMinutes } from "./billed-minutes.ts";
 import { inWorkspace, matrixName, RAN, BILLED_MINUTES } from "./job-sql.ts";
 import { jobFilterSql } from "./run-filters.ts";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
@@ -150,7 +150,11 @@ export async function workflowCosts(
       privacy.get(part.repository_id),
       Number(part.last_completed),
     );
-    const usd = rate === null ? null : Number(part.billed) * rate;
+    const billed = billedMinutesOn(labels, part.runner_group_name, {
+      runMs: Number(part.run_ms),
+      rounded: Number(part.billed),
+    });
+    const usd = rate === null ? null : billed * rate;
 
     const id = `${part.repository_id}:${part.run_id}:${part.run_attempt}`;
     const run = runs.get(id);
@@ -279,7 +283,7 @@ export async function workflowReport(
       environment: env.key,
       ms,
       waitMs: job.queuedAt ? Math.max(0, job.startedAt!.getTime() - job.queuedAt.getTime()) : null,
-      usd: rate === null ? null : billedMinutes(ms) * rate,
+      usd: rate === null ? null : jobBilledMinutes(job.labels, job.runnerGroupName, ms) * rate,
     };
   });
   await nameMachines(db, workspaceId, envs);

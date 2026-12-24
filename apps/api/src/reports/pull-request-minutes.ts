@@ -37,6 +37,7 @@ import {
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { type Db, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { billedMinutesOn } from "./billed-minutes.ts";
 import { BILLED_MINUTES, DURATION_MS, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 import { cached, LIVE_MS, roundDown } from "../report-cache.ts";
@@ -300,7 +301,10 @@ async function pullRequestRows(
     pr.minutes += minutes;
     pr.rerunMinutes += Number(row.rerunMs) / 60_000;
     pr.cost +=
-      Number(row.billedMinutes) *
+      billedMinutesOn(row.labels, row.runnerGroupName, {
+        runMs: Number(row.runMs),
+        rounded: Number(row.billedMinutes),
+      }) *
       minuteRate(book, row.labels, row.runnerGroupName, row.private, prices.at(Number(row.period)));
     pullRequests.set(key, pr);
   }
