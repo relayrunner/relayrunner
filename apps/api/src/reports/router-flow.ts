@@ -30,7 +30,7 @@ import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
-import { billedMinutesOn } from "./billed-minutes.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import {
   BILLED_MINUTES,
   DURATION_MS,
@@ -160,15 +160,13 @@ export async function routerFlow(
 
   const links = new Map<string, FlowLink>();
   let unpricedJobs = 0;
+  const billedOn = billedMinutesReader();
   for (const row of rows) {
     const { labels, env, provider } = runnerOf(row);
     const vcpus = env.size?.vcpus ?? null;
     const route = flowRoute(row.skipped, Boolean(Number(row.waited)));
     const jobs = Number(row.jobs);
-    const minutes = billedMinutesOn(labels, row.runner_group_name, {
-      runMs: Number(row.run_ms),
-      rounded: Number(row.billed),
-    });
+    const minutes = billedOn(labels, row.runner_group_name, Number(row.run_ms), Number(row.billed));
     const perMinute = jobPerMinute(
       book,
       provider,

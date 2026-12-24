@@ -37,7 +37,7 @@ import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { HOUR_MS } from "../time.ts";
-import { billedMinutesOn } from "./billed-minutes.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
   includedLedger,
@@ -99,6 +99,7 @@ interface Priced {
 /** Prices runner rows at `at`, remembering what each runner's labels say. */
 function pricer(book: PriceBook) {
   const providerOf = labelProviders();
+  const billedOn = billedMinutesReader();
   return (row: RunnerRow, at: number): Priced => {
     const labels = JSON.parse(row.labels) as string[];
     const group = row.runnerGroupName || null;
@@ -107,10 +108,7 @@ function pricer(book: PriceBook) {
       : row.provider || providerOf(row.labels, group);
     const isPrivate = row.public ? false : null;
     const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
-    const minutes = billedMinutesOn(labels, group, {
-      runMs: row.runMs,
-      rounded: row.roundedMinutes,
-    });
+    const minutes = billedOn(row.labels, group, row.runMs, row.roundedMinutes);
     // The rollup keeps unpriced jobs' minutes rounded up only: billed by the second, they're taken
     // as the same share of the row's time as of its rounded minutes.
     const billedShare = row.roundedMinutes ? minutes / row.roundedMinutes : 1;

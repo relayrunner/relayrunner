@@ -11,7 +11,7 @@ import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
-import { billedMinutesOn } from "../reports/billed-minutes.ts";
+import { billedMinutesReader } from "../reports/billed-minutes.ts";
 import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/provider-report.ts";
@@ -481,6 +481,7 @@ export async function usageReport(
 
   const totals = zero();
   let wholeMinutes = 0;
+  const billedOn = billedMinutesReader();
   const byRunner = new Map<string, UsageRow>();
   const envs = new Map<string, Environment>();
   const byRepository = new Map<string, UsageReport["byRepository"][number]>();
@@ -500,10 +501,18 @@ export async function usageReport(
         isPublic,
       ) ?? rateFor(book, runner.cls, row.private, row.pricedAt);
     const runSeconds = Number(row.runMs) / 1000;
-    const billedOn = (runMs: number, rounded: number) =>
-      billedMinutesOn(row.labels, row.runnerGroupName, { runMs, rounded });
-    const billedMinutes = billedOn(Number(row.runMs), Number(row.billedMinutes));
-    const shortBilledMinutes = billedOn(Number(row.shortRunMs), Number(row.shortBilledMinutes));
+    const billedMinutes = billedOn(
+      row.labels,
+      row.runnerGroupName,
+      Number(row.runMs),
+      Number(row.billedMinutes),
+    );
+    const shortBilledMinutes = billedOn(
+      row.labels,
+      row.runnerGroupName,
+      Number(row.shortRunMs),
+      Number(row.shortBilledMinutes),
+    );
     wholeMinutes += Number(row.billedMinutes);
     const sums: UsageCounters = {
       jobs: Number(row.jobs),

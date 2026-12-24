@@ -4,13 +4,13 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import type { Breakdown } from "./breakdown.ts";
-import { billedMinutesOn, jobBilledMinutes } from "./billed-minutes.ts";
+import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 
 const DEPOT = ["depot-ubuntu-24.04-4"];
 const BLACKSMITH = ["blacksmith-4vcpu-ubuntu-2404"];
 
-describe("billedMinutesOn", () => {
-  const sums = { runMs: 90_000, rounded: 4 };
+describe("billedMinutesReader", () => {
+  const billedOn = billedMinutesReader();
 
   test.each([
     ["a provider that bills by the second", DEPOT, null, 1.5],
@@ -20,7 +20,8 @@ describe("billedMinutesOn", () => {
     ["a self-hosted runner", ["self-hosted", "linux"], "Default", 4],
     ["a label nobody claims", ["mystery"], "GitHub Actions", 4],
   ])("%s", (_, labels, group, minutes) => {
-    expect(billedMinutesOn(labels, group, sums)).toBe(minutes);
+    expect(billedOn(labels, group, 90_000, 4)).toBe(minutes);
+    expect(billedOn(JSON.stringify(labels), group, 90_000, 4)).toBe(minutes);
   });
 
   test("one job rounds up to the minute only where its provider does", () => {

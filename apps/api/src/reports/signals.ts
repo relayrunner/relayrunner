@@ -19,7 +19,7 @@
  * spot instead, narrowed to the filter's runs, over at most LIVE_DAYS.
  * The runs behind one signal row come from the same queries too (signalRuns).
  */
-import { billedMinutesOn, jobBilledMinutes } from "./billed-minutes.ts";
+import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
 import { minuteRate } from "./provider-report.ts";
@@ -420,13 +420,12 @@ async function addJobs(scope: Scope) {
     );
   const breakdown = new DayBreakdown();
   const waits = new DayWaits();
+  const billedOn = billedMinutesReader();
   for (const row of found) {
     const at = Number(row.day);
     const perMinute = rate(scope, row.labels, row.runnerGroupName, row.repositoryId, at);
     const where = { day: at, repositoryId: row.repositoryId, repository: row.repository };
-    const billedOn = (runMs: number, rounded: number) =>
-      billedMinutesOn(row.labels, row.runnerGroupName, { runMs, rounded });
-    const cost = billedOn(row.runMs, row.billed) * perMinute;
+    const cost = billedOn(row.labels, row.runnerGroupName, row.runMs, row.billed) * perMinute;
     const ref = perJob
       ? { runId: row.runId, runAttempt: row.runAttempt, jobId: row.jobId }
       : undefined;
@@ -444,14 +443,17 @@ async function addJobs(scope: Scope) {
         { ...where, signal: "runner-failures", subject: runnerSubject(row.labels) },
         row.runnerFailedJobs,
         row.runnerFailedMs,
-        billedOn(row.runnerFailedMs, row.runnerFailedBilled) * perMinute,
+        billedOn(row.labels, row.runnerGroupName, row.runnerFailedMs, row.runnerFailedBilled) *
+          perMinute,
         ref,
       );
     }
     if (!perMinute || !row.shortJobs) continue;
-    const unusedMs = billedOn(row.shortRunMs, row.shortBilled) * 60_000 - row.shortRunMs;
+    const unusedMs =
+      billedOn(row.labels, row.runnerGroupName, row.shortRunMs, row.shortBilled) * 60_000 -
+      row.shortRunMs;
     // Billed by the second: nothing went unused.
-    if (unusedMs <= 0) continue;
+    if (unusedMs < 1) continue;
     rows.add(
       {
         ...where,

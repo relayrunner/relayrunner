@@ -6,7 +6,7 @@
 // Database cost: one or two statements, each a range of job_timing_installation_idx (the
 // workspace's installations, completed in the window), grouped by the columns environmentFor reads.
 // The provider is worked out from each group's labels afterwards, since it's derived and not stored.
-import { billedMinutesOn } from "./billed-minutes.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import {
   cents,
@@ -210,6 +210,7 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
     where ${where(workspaceId, window)}
     group by ${sql.join([...prices.groupBy, table.labels, table.runnerGroupName], sql`, `)}`);
 
+  const billedOn = billedMinutesReader();
   const groups = new Map<string, Group>();
   for (const row of rows) {
     const labels = JSON.parse(row.labels) as string[];
@@ -219,10 +220,12 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
     const rateAt = (at: number) =>
       perMinuteOf(book, provider, env, labels, row.runner_group_name, at);
     const perMinute = rateAt(prices.at(Number(row.period)));
-    const billedMinutes = billedMinutesOn(labels, row.runner_group_name, {
-      runMs: Number(row.run_ms),
-      rounded: Number(row.billed_minutes),
-    });
+    const billedMinutes = billedOn(
+      labels,
+      row.runner_group_name,
+      Number(row.run_ms),
+      Number(row.billed_minutes),
+    );
     // GitHub's standard runners are free in public repos; larger runners and the services charge
     // either way.
     const charged =
@@ -411,11 +414,9 @@ async function providerMinutes(
     minutes: {},
   }));
   const providerOf = labelProviders();
+  const billedOn = billedMinutesReader();
   const minutesOf = (row: MinuteRow) =>
-    billedMinutesOn(JSON.parse(row.labels) as string[], row.runner_group_name, {
-      runMs: Number(row.run_ms),
-      rounded: Number(row.minutes),
-    });
+    billedOn(row.labels, row.runner_group_name, Number(row.run_ms), Number(row.minutes));
   for (const row of rows) {
     const provider = providerOf(row.labels, row.runner_group_name);
     if (provider === "machine") continue;
