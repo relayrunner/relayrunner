@@ -9,9 +9,13 @@
  *
  * Hours older than JOB_ROLLUP_HOURLY_DAYS come from job_rollup_day, a UTC day a row.
  *
- * Those rows are whole hours. A report that needs totals to the millisecond sums the two itself, split
- * by unsettledStretches (src/reports/routed-jobs.ts).
+ * Those rows are whole hours. settledJobRollup and settledJobDetail hold to the millisecond the jobs a
+ * query over job_timing would: the hours or days a window starts or ends inside, and those the rollup
+ * can still build again, are built from job_timing. A report that sums in SQL splits the two itself, by
+ * unsettledStretches (src/reports/routed-jobs.ts).
  */
+import type { Environment } from "@relayrunner/api-types";
+import { providerOfEnvironment } from "@relayrunner/providers";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { DETAIL, jobDetailRows, type JobDetailRow } from "../ingest/job-detail.ts";
@@ -23,8 +27,11 @@ import {
   type JobRollupRow,
 } from "../ingest/job-rollup.ts";
 import { ROLLUP_REBUILD_HOURS } from "../ingest/job-rollup-dirty.ts";
-import { selectRows } from "../ingest/job-rollup-rows.ts";
+import { labelsOf, type Level, type Row, selectRows } from "../ingest/job-rollup-rows.ts";
+import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
+import { environmentFor, MACHINE } from "./environments.ts";
+import type { Window } from "./report-window.ts";
 
 const state = schema.jobRollupState;
 
@@ -116,15 +123,24 @@ export async function unsettledStretches(
   edges: number[],
 ) {
   const { hours, dirty } = await watermarks(db, installationId);
-  const stretches = rawStretches(
-    from,
-    Number.MAX_SAFE_INTEGER,
-    hours - ROLLUP_REBUILD_HOURS * HOUR_MS,
-    dirty,
-  );
+  return stretchesAround(from, edges, HOUR_MS, settledHours(hours), dirty);
+}
+
+// The hours a run of the rollup won't build again.
+const settledHours = (through: number) => through - ROLLUP_REBUILD_HOURS * HOUR_MS;
+
+// rawStretches from `from` on, with the units (hours or UTC days) that `edges` fall inside, merged.
+function stretchesAround(
+  from: number,
+  edges: number[],
+  unitMs: number,
+  through: number,
+  dirty: Set<number>,
+) {
+  const stretches = rawStretches(from, Number.MAX_SAFE_INTEGER, through, dirty);
   for (const edge of edges) {
-    const hour = edge - (edge % HOUR_MS);
-    if (hour !== edge && hour >= from) stretches.push([hour, hour + HOUR_MS]);
+    const start = edge - (edge % unitMs);
+    if (start !== edge && start >= from) stretches.push([start, start + unitMs]);
   }
   const merged: [number, number][] = [];
   for (const [start, end] of stretches.sort((a, b) => a[0] - b[0])) {
@@ -133,6 +149,98 @@ export async function unsettledStretches(
     else merged.push([start, end]);
   }
   return merged;
+}
+
+// The rows of a level for exactly the jobs that finished in the window: the units it holds whole, and
+// `build`'s rows for the stretches it doesn't. A unit the window starts inside is timed at its start.
+async function settledRows<R extends Row>(
+  db: Db,
+  level: Level<R>,
+  installationId: number,
+  { from, to }: Window,
+  unitMs: number,
+  stretches: [number, number][],
+  build: (from: number, to: number) => Promise<R[]>,
+): Promise<R[]> {
+  const start = from - (from % unitMs);
+  const unsettled = (at: number) => stretches.some(([a, b]) => at >= a && at < b);
+  // The last stretch runs on past the window: the table holds nothing settled from its start on.
+  const settledTo = Math.min(to, stretches.at(-1)?.[0] ?? to);
+  const rows = (
+    start < settledTo ? await selectRows(db, level, installationId, start, settledTo) : []
+  ).filter((row) => !unsettled(row.at));
+  // One after another, so webhooks get in between.
+  for (const [a, b] of stretches) {
+    const part = { from: Math.max(a, from), to: Math.min(b, to) };
+    if (part.from >= part.to) continue;
+    for (const row of await build(part.from, part.to))
+      rows.push({ ...row, at: Math.max(row.at, part.from) });
+  }
+  return rows;
+}
+
+/**
+ * One installation's rollup rows, an hour each, for exactly the jobs that finished in the window,
+ * every `ran` and step. The window starts within JOB_ROLLUP_HOURLY_DAYS.
+ */
+export async function settledJobRollup(db: Db, installationId: number, window: Window) {
+  const { hours, dirty } = await watermarks(db, installationId);
+  const { from, to } = window;
+  const start = from - (from % HOUR_MS);
+  const stretches = stretchesAround(start, [from, to], HOUR_MS, settledHours(hours), dirty);
+  return settledRows(db, HOURLY, installationId, window, HOUR_MS, stretches, (a, b) =>
+    jobRollupRows(db, installationId, a, b),
+  );
+}
+
+/**
+ * One installation's job_detail_day rows, a UTC day each, for exactly the jobs that finished in the
+ * window. A day's least busy jobs can be in rows with repository 0 and no names (capRows).
+ */
+export async function settledJobDetail(db: Db, installationId: number, window: Window) {
+  const { detail, dirty } = await watermarks(db, installationId);
+  const { from, to } = window;
+  const stretches = stretchesAround(utcDay(from), [from, to], DAY_MS, detail, dirty);
+  return settledRows(db, DETAIL, installationId, window, DAY_MS, stretches, (a, b) =>
+    jobDetailRows(db, installationId, a, b),
+  );
+}
+
+/** The installation a workspace's jobs are on, or null when it has none. */
+export async function installationOf(db: Db, workspaceId: string) {
+  const [row] = await db
+    .select({ id: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(sql`${schema.workspace.id} = ${workspaceId}`);
+  return row?.id ?? null;
+}
+
+/** What ran a rollup row's jobs, from the row's sample of their labels. */
+export interface RowRunner {
+  labels: string[];
+  runnerGroupName: string | null;
+  machineId: string | null;
+  env: Environment;
+  provider: string;
+}
+
+/** Reads rollup rows' runners. Label sets repeat across rows, so each is read once. */
+export function rowRunners() {
+  const seen = new Map<string, RowRunner>();
+  return (row: Pick<JobRollupRow, "runner" | "labels" | "runnerGroupName">): RowRunner => {
+    const id = `${row.runner}\0${row.labels}\0${row.runnerGroupName}`;
+    let runner = seen.get(id);
+    if (!runner) {
+      const labels = labelsOf(row.labels);
+      const runnerGroupName = row.runnerGroupName || null;
+      const machineId = row.runner.startsWith(MACHINE) ? row.runner.slice(MACHINE.length) : null;
+      const env = environmentFor(labels, runnerGroupName, machineId);
+      const provider = providerOfEnvironment(env.key, isCatalogProvider);
+      runner = { labels, runnerGroupName, machineId, env, provider };
+      seen.set(id, runner);
+    }
+    return runner;
+  };
 }
 
 /**
