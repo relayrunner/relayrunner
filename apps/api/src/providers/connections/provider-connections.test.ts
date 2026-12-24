@@ -18,6 +18,7 @@ import * as testing from "../../testing.ts";
 
 const KEY = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
 const sent: unknown[] = [];
+const delayed: { body: unknown; delaySeconds?: number }[] = [];
 let env: Env;
 
 beforeAll(async () => {
@@ -28,6 +29,9 @@ beforeAll(async () => {
         sendBatch: async (messages: { body: unknown }[]) => {
           sent.push(...messages.map((m) => m.body));
         },
+        send: async (body: unknown, options?: { delaySeconds?: number }) => {
+          delayed.push({ body, delaySeconds: options?.delaySeconds });
+        },
       } as unknown as Env["INSTALLATION_TASKS"],
     },
   });
@@ -36,6 +40,7 @@ beforeAll(async () => {
 afterEach(() => {
   vi.unstubAllGlobals();
   sent.length = 0;
+  delayed.length = 0;
 });
 
 const fixture = (name: string) =>
@@ -482,6 +487,68 @@ describe("syncing", () => {
       lastSyncedAt: now.toISOString(),
       recent: { jobs: 2, billableMinutes: 4, costUsd: null },
     });
+  });
+
+  test("a busy provider keeps what was read, and is asked again when it says", async () => {
+    const now = new Date("2026-12-24T21:20:00Z");
+    const later = new Date("2026-12-24T21:21:30Z");
+    let retryAfter: string | null = "90";
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const { pathname } = new URL(String(input));
+      if (pathname.endsWith("/billing/balance")) return json(fixture("jog-balance.json"));
+      if (pathname.endsWith("/billing/days"))
+        return json({ days: [{ day: "2026-12-24", charged: 2_500_000, jobs: 3 }] });
+      if (!retryAfter)
+        return json({ runs: [{ jobId: 7, at: "2026-12-24T20:00:00Z", seconds: 60 }], next: null });
+      const headers = { "retry-after": retryAfter };
+      return new Response('{"error":"github_limit"}', { status: 429, headers });
+    });
+    const { workspace, cookie } = await owner();
+    expect((await connect(cookie, "jog", { token: "jog-token-1234" })).status).toBe(200);
+    const db = createDb(env.DB);
+    const rows = async () => {
+      const [connection] = await db
+        .select()
+        .from(schema.providerConnection)
+        .where(eq(schema.providerConnection.workspaceId, workspace.id));
+      const days = await db
+        .select()
+        .from(schema.providerDailyUsage)
+        .where(eq(schema.providerDailyUsage.workspaceId, workspace.id));
+      const jobs = await db
+        .select()
+        .from(schema.providerJobUsage)
+        .where(eq(schema.providerJobUsage.workspaceId, workspace.id));
+      return { connection: connection!, days, jobs };
+    };
+    const sync = (at: Date, retries?: number) =>
+      syncConnection(env, workspace.id, "jog", at, retries);
+    const task = { kind: "provider-sync", workspaceId: workspace.id, provider: "jog" };
+
+    await sync(now);
+    const busy = await rows();
+    // The charges are kept, and the next sync still reads the jobs this one couldn't.
+    expect(busy.days).toMatchObject([{ costUsd: 2.5, quantity: 3 }]);
+    expect(busy.jobs).toEqual([]);
+    expect(busy.connection).toMatchObject({
+      failure: "error",
+      syncedThrough: null,
+      lastSyncedAt: now,
+    });
+    expect(delayed).toEqual([{ body: { ...task, retries: 1 }, delaySeconds: 90 }]);
+
+    // Twice at most, and never for a wait that would reach the next hourly sync.
+    delayed.length = 0;
+    await sync(now, 2);
+    retryAfter = "3000";
+    await sync(now);
+    expect(delayed).toEqual([]);
+
+    retryAfter = null;
+    await sync(later, 1);
+    const done = await rows();
+    expect(done.jobs.map((job) => job.jobId)).toEqual(["7"]);
+    expect(done.connection).toMatchObject({ failure: null, error: null, syncedThrough: later });
   });
 
   test("a Ubicloud connection needs its project, and shows this month's invoice", async () => {

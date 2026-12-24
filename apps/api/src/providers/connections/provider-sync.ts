@@ -3,7 +3,7 @@
 // (src/github/installation-tasks.ts), spread over the first 20 minutes of the hour. Each sync reads
 // from where the last one ended, with an overlap for jobs that were still running, and replaces the
 // rows it sees. A failure is recorded on the connection for the dashboard rather than thrown: the
-// next hour tries again.
+// next hour tries again, or sooner when the provider said it was busy and for how long.
 import { purgeBefore } from "../../ingest/purge.ts";
 import {
   BILLING_PROVIDERS,
@@ -21,6 +21,7 @@ import {
   type AdapterContext,
   ADAPTERS,
   ProviderAuthError,
+  ProviderBusyError,
   type Usage,
   type UsageWindow,
 } from "./billing/index.ts";
@@ -43,7 +44,18 @@ export const USAGE_RETENTION_MS = 90 * DAY_MS;
 // writes held up D1 for webhooks and picks.
 const SPREAD_SECONDS = 20 * 60;
 
-export type ProviderSyncTask = { kind: "provider-sync"; workspaceId: string; provider: string };
+// How often a sync asks a busy provider (429) again, and the longest it waits each time. Together
+// they end before the next hourly sync.
+const MAX_BUSY_RETRIES = 2;
+const MAX_BUSY_WAIT_SECONDS = 20 * 60;
+
+export type ProviderSyncTask = {
+  kind: "provider-sync";
+  workspaceId: string;
+  provider: string;
+  /** How many times this sync has already asked again because the provider was busy. */
+  retries?: number;
+};
 
 export function syncTask(workspaceId: string, provider: string): ProviderSyncTask {
   return { kind: "provider-sync", workspaceId, provider };
@@ -105,7 +117,7 @@ export async function syncConnection(
   workspaceId: string,
   provider: string,
   now = new Date(),
-  fetcher: typeof fetch = fetch,
+  retries = 0,
 ): Promise<void> {
   const db = createDb(env.DB);
   const key = byConnection(schema.providerConnection, workspaceId, provider);
@@ -114,7 +126,7 @@ export async function syncConnection(
   if (!connection || !isBillingProvider(provider)) return;
 
   try {
-    const token = await connectionBearer(env, db, workspaceId, provider, connection.token, fetcher);
+    const token = await connectionBearer(env, db, workspaceId, provider, connection.token);
     const window = syncWindow(connection.syncedThrough, now);
     const usage = await ADAPTERS[provider].usage(
       {
@@ -124,19 +136,23 @@ export async function syncConnection(
         account: BILLING_PROVIDERS[provider].monthTotals
           ? ((await workspaceLogin(db, workspaceId)) ?? undefined)
           : undefined,
-        ...adapterTools(env, workspaceId, fetcher),
+        ...adapterTools(env, workspaceId),
       },
       window,
     );
-    // The cursor moves in the same batch as the last rows it covers.
+    // The cursor moves in the same batch as the last rows it covers, and not past rows still unread.
     await saveUsage(db, workspaceId, provider, usage, now, [
       db
         .update(schema.providerConnection)
-        .set({ syncedThrough: window.end, lastSyncedAt: now, ...NO_FAILURE })
+        .set({
+          lastSyncedAt: now,
+          ...(!usage.incomplete && { syncedThrough: window.end, ...NO_FAILURE }),
+        })
         .where(key),
     ]);
     if (usage.resetDay)
       await setReportedDay(db, workspaceId, provider, usage.resetDay, now.getTime());
+    if (usage.incomplete) throw usage.incomplete;
   } catch (error) {
     log.warn("provider.sync_failed", "provider sync failed", { provider, workspaceId, error });
     await db
@@ -147,6 +163,15 @@ export async function syncConnection(
         failedAt: now,
       })
       .where(key);
+    if (
+      error instanceof ProviderBusyError &&
+      retries < MAX_BUSY_RETRIES &&
+      error.retryAfterSeconds <= MAX_BUSY_WAIT_SECONDS
+    )
+      await env.INSTALLATION_TASKS.send(
+        { ...syncTask(workspaceId, provider), retries: retries + 1 },
+        { delaySeconds: error.retryAfterSeconds },
+      );
   }
 }
 

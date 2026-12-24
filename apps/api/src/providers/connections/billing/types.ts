@@ -39,6 +39,11 @@ export interface Usage {
    * Null when it didn't say this time, which keeps the day it last said.
    */
   resetDay?: number | null;
+  /**
+   * What stopped the adapter partway. The rows above are still right and are kept, but the next sync
+   * reads the same window again.
+   */
+  incomplete?: Error;
 }
 
 export interface UsageWindow {
@@ -74,6 +79,19 @@ export class ProviderAuthError extends Error {}
 
 /** Any other failed call. */
 export class ProviderApiError extends Error {}
+
+/** The provider asked us to slow down (429), and said when to ask again. */
+export class ProviderBusyError extends ProviderApiError {
+  constructor(
+    message: string,
+    readonly retryAfterSeconds: number,
+  ) {
+    super(message);
+  }
+}
+
+// How long to wait after a 429 that doesn't say.
+const DEFAULT_RETRY_SECONDS = 60;
 
 const TIMEOUT_MS = 20_000;
 
@@ -129,9 +147,11 @@ export function connectUnary<T>(ctx: AdapterContext, url: string, body: unknown)
 export async function responseError(response: Response) {
   const body = (await response.text().catch(() => "")).slice(0, 200);
   const message = `${response.status} from ${new URL(response.url || "http://unknown").host}${body ? `: ${body}` : ""}`;
-  return response.status === 401 || response.status === 403
-    ? new ProviderAuthError(message)
-    : new ProviderApiError(message);
+  if (response.status === 401 || response.status === 403) return new ProviderAuthError(message);
+  if (response.status !== 429) return new ProviderApiError(message);
+  // Seconds. The header can also hold a date, which no provider here sends.
+  const wait = num(response.headers.get("retry-after"));
+  return new ProviderBusyError(message, wait && wait > 0 ? Math.ceil(wait) : DEFAULT_RETRY_SECONDS);
 }
 
 /** A 64-bit number sent as a JSON number or string (protobuf JSON), or nothing. */
