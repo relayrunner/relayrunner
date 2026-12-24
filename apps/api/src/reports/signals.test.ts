@@ -624,6 +624,15 @@ describe("rollUpSignals", () => {
     expect(sum(await dayRows(ctx.installationId, "total")).count).toBe(3);
   });
 
+  test("reads jobs and runs one query at a time, so it holds up no other for long", async () => {
+    const ctx = await connectedWorkspace();
+    await shortJobs(ctx, 2);
+    const db = createDb(env.DB);
+    const { db: watched, most } = testing.watchOverlap(db);
+    expect(await rollUpSignals(watched, ctx.installationId)).toBeGreaterThan(0);
+    expect(most()).toBe(1);
+  });
+
   test("deletes the rows whose jobs are gone", async () => {
     const ctx = await connectedWorkspace();
     await shortJobs(ctx, 2);

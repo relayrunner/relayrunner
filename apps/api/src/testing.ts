@@ -5,7 +5,7 @@ import { parseJsonc } from "../scripts/container-images.ts";
 import { app } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
 import type { LeasePrice } from "@relayrunner/providers";
-import { type Db, schema } from "./db/index.ts";
+import { type Db, createDb, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { createTestD1 } from "./testing-d1.ts";
 import { createTestR2 } from "./testing-r2.ts";
@@ -234,24 +234,39 @@ export async function linkLeasePrice(
   return id;
 }
 
-/** `db`, and the most of its `all` queries that ran at once, as D1 would have queued them. */
+/**
+ * `db`, and the most of its reads of jobs or runs that ran at once, as D1 would have queued them.
+ * Small lookups, such as the price book's, don't count.
+ */
 export function watchOverlap(db: Db) {
   let running = 0;
   let most = 0;
-  const watched = new Proxy(db, {
-    get(target, name) {
-      const value = Reflect.get(target, name, target) as unknown;
-      if (name !== "all" || typeof value !== "function") return value;
-      return async (...args: unknown[]) => {
-        running += 1;
-        most = Math.max(most, running);
-        try {
-          return await (value.apply(target, args) as Promise<unknown>);
-        } finally {
-          running -= 1;
-        }
-      };
+  const count = async <T>(run: () => Promise<T>) => {
+    running += 1;
+    most = Math.max(most, running);
+    try {
+      return await run();
+    } finally {
+      running -= 1;
+    }
+  };
+  // Statements stay D1's own objects, so `batch` still accepts them.
+  const watch = (statement: D1PreparedStatement) => {
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values) => watch(bind(...values));
+    for (const method of ["all", "raw", "first", "run"] as const) {
+      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+      (statement[method] as unknown) = (...args: unknown[]) => count(() => call(...args));
+    }
+    return statement;
+  };
+  const d1 = db.$client;
+  const watched = createDb({
+    prepare: (query: string) => {
+      const statement = d1.prepare(query);
+      return /\b(job_timing|workflow_run)\b/.test(query) ? watch(statement) : statement;
     },
-  });
+    batch: (statements: D1PreparedStatement[]) => d1.batch(statements),
+  } as D1Database);
   return { db: watched, most: () => most };
 }
