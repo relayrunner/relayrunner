@@ -3,7 +3,7 @@ import { escapeHtml, renderEmailCard, type RenderedEmail, withUnsubscribe } from
 /**
  * Something in a workspace that needs one of its owners or admins (apps/api/src/alerts): an
  * integration that stopped working (including a provider's own price file that can't be read), a runner that's offline, low on disk, removed on GitHub or
- * failing jobs in setup, or jobs that couldn't be routed.
+ * failing jobs in setup, jobs that couldn't be routed, or jobs waiting a long time for a runner.
  */
 export type WorkspaceProblem =
   | { kind: "app-suspended"; account: string; settingsUrl: string }
@@ -34,7 +34,43 @@ export type WorkspaceProblem =
       limit: number;
       /** The paid plan the workspace can buy to raise this limit, when there is one. */
       upgrade?: { name: string; relaysPerDay: number };
-    };
+    }
+  | ({ kind: "jobs-waiting" } & WaitingJobsProblem);
+
+/** Routed jobs that have waited a long time for the same runners. */
+export type WaitingJobsProblem = {
+  count: number;
+  /** How long the one waiting longest has. */
+  waitedMs: number;
+  /** The repos most of them are in, most first. */
+  repos: string[];
+  /** Jobs that have waited as long for other runners. */
+  others: number;
+  waitingFor:
+    | {
+        kind: "machines";
+        /** The full machines, when they're known. */
+        machines: WaitedMachine[];
+        /**
+         * Why the rest of the runner order couldn't take the jobs, a sentence each without its
+         * period. Empty when there's nothing else in it for them, left out when that's unknown.
+         */
+        passed?: string[];
+      }
+    /** `name` as the runner order shows it, or null for a runner it doesn't know. */
+    | { kind: "provider"; name: string | null };
+};
+
+export type WaitedMachine = {
+  machine: string;
+  machineId: string;
+  /** It's full, yet no job has run on it for a while. */
+  stuck: boolean;
+  /** Its version can't clear stuck jobs by itself, and a newer one can. */
+  update: boolean;
+  /** The Mac app runs its CLI. */
+  app: boolean;
+};
 
 /**
  * A machine the Router stopped sending jobs to because they kept failing before they got going.
@@ -269,6 +305,8 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
         url: page(ctx, "/router"),
         label: "Open the Router",
       };
+    case "jobs-waiting":
+      return waitingCopy(ctx);
     case "usage-limited": {
       const limit = ctx.limit.toLocaleString("en-US");
       const per = ctx.window === "day" ? "a day" : "a minute";
@@ -292,4 +330,97 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
         label: "Open Telemetry settings",
       };
   }
+}
+
+function waitingCopy(
+  ctx: WaitingJobsProblem & { dashboardUrl: string; slug?: string },
+): ReturnType<typeof copy> {
+  const { count, waitingFor, others } = ctx;
+  const time = sinceText(new Date(0), new Date(ctx.waitedMs));
+  const waited =
+    count === 1 ? `1 job has waited ${time}` : `${count} jobs have waited up to ${time}`;
+  const where = ctx.repos.length
+    ? `${count === 1 ? "The job is" : "The jobs are"}${count > 1 && ctx.repos.length > 1 ? " mostly" : ""} in ${ctx.repos.join(" and ")}.`
+    : "";
+  const more = others
+    ? `Another ${others === 1 ? "job is" : `${others} jobs are`} waiting for other runners.`
+    : "";
+  const body = (...sentences: string[]) => [...sentences, where, more].filter(Boolean).join(" ");
+  const router = { url: page(ctx, "/router"), label: "Open the Router" };
+
+  if (waitingFor.kind === "provider") {
+    const { name } = waitingFor;
+    return {
+      title: `${waited} for ${name ? `${name} runners` : "a runner"}`,
+      body: name
+        ? body(
+            `${name === "GitHub-hosted" ? "GitHub" : name} hasn't started ${count === 1 ? "it" : "them"} yet. Most accounts can only run so many jobs at once, so ${count === 1 ? "it" : "they"} may be in line behind your other jobs.`,
+            `To send new jobs to the next step in your runner order when this happens, pick a time under "Skip when jobs wait" in the ${name} step's menu on the Router page.`,
+          )
+        : body(
+            "No runner has taken them yet. Check that a runner with the label they ask for is online.",
+          ),
+      ...router,
+    };
+  }
+
+  const { machines, passed } = waitingFor;
+  const stuck = machines.filter((machine) => machine.stuck);
+  if (stuck.length > 0) {
+    const names = machineNames(stuck);
+    const one = stuck.length === 1;
+    const fixes = [...new Set(stuck.map((machine) => restartText(machine, one)))];
+    return {
+      title: `${names} may be stuck, so ${waited}`,
+      body: body(
+        `${names} ${one ? "says it's" : "say they're"} full, but no job has run there in the last 30 minutes.`,
+        ...fixes,
+      ),
+      ...(one
+        ? runnerLink({ ...ctx, machineId: stuck[0]!.machineId })
+        : { url: page(ctx, "/runners"), label: "Open Runners" }),
+    };
+  }
+
+  const one = machines.length === 1;
+  const names = machineNames(machines);
+  return {
+    title: machines.length
+      ? `${names} ${one ? "is" : "are"} busy, so ${waited}`
+      : `${waited} for a self-hosted runner`,
+    body: body(
+      machines.length
+        ? `${names} ${one ? "is" : "are"} running as many jobs as ${one ? "it" : "they"} can take.`
+        : "",
+      ...(passed?.length
+        ? [
+            "The other steps in your runner order couldn't take these jobs.",
+            ...passed.map((reason) => `${reason}.`),
+            "Fix one of those and new jobs can go there while your machines are busy, or connect another machine.",
+          ]
+        : [
+            passed && "Nothing else in your runner order could take these jobs.",
+            "Connect another machine, or add another provider to your runner order for new jobs to use while your machines are busy.",
+          ].flatMap((sentence) => sentence || [])),
+    ),
+    ...router,
+  };
+}
+
+/** "build-mac", "build-mac and build-linux", or "3 machines". */
+const machineNames = (machines: WaitedMachine[]) =>
+  machines.length > 2
+    ? `${machines.length} machines`
+    : machines.map(({ machine }) => machine).join(" and ");
+
+/** How to get a stuck machine going again. Restarting clears the jobs it still counts. */
+function restartText({ machine, update, app }: WaitedMachine, one: boolean) {
+  const there = one ? "there" : `on ${machine}`;
+  if (app)
+    return update
+      ? `Update the RelayRunner app ${there}, then quit and reopen it to clear the stuck jobs.`
+      : `Quit and reopen the RelayRunner app ${there} to clear the stuck jobs.`;
+  return update
+    ? `Update relayrunner ${there} to the latest version, then restart "relayrunner connect" to clear the stuck jobs.`
+    : `Restart "relayrunner connect" ${there} to clear the stuck jobs.`;
 }

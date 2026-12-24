@@ -49,6 +49,9 @@ export const HEALTH_ISSUE_KINDS = {
   "low-disk": { threshold: 2, workspace: true },
   removed: { threshold: 2, workspace: true },
   unroutable: { threshold: 1, workspace: true },
+  // Routed jobs waiting a long time for a runner (src/alerts/long-waits.ts). Nobody hears until
+  // GitHub confirms they're still queued, so at once.
+  "long-waits": { threshold: 1, workspace: true },
   // The workspace passed its relay limit today (src/routing/usage-limits.ts), at once.
   "usage-limit": { threshold: 1, workspace: true },
 } satisfies Record<string, { threshold: number; workspace?: true; ownersEmailed?: true }>;

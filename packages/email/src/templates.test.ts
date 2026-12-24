@@ -340,6 +340,75 @@ describe("templates", () => {
     expect(offer).not.toContain("Feedback");
   });
 
+  describe("jobs waiting a long time", () => {
+    type Waiting = Extract<
+      Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],
+      { kind: "jobs-waiting" }
+    >;
+    const render = (waitingFor: Waiting["waitingFor"], rest: Partial<Waiting> = {}) =>
+      renderWorkspaceProblemEmail({
+        problems: [
+          {
+            kind: "jobs-waiting",
+            count: 12,
+            waitedMs: 3 * 3_600_000,
+            repos: ["acme/api"],
+            others: 0,
+            waitingFor,
+            ...rest,
+          },
+        ],
+        workspace: "Acme",
+        dashboardUrl: "https://app.example",
+      });
+    const box = (machine: string, set = {}) => ({
+      machine,
+      machineId: machine,
+      stuck: false,
+      update: false,
+      app: false,
+      ...set,
+    });
+
+    it("one job on one busy machine reads as one", () => {
+      const email = render({ kind: "machines", machines: [box("mac")], passed: [] }, { count: 1 });
+      expect(email.subject).toBe("mac is busy, so 1 job has waited 3 hours (Acme)");
+      expect(email.text).toContain("The job is in acme/api.");
+      expect(email.text).toContain("https://app.example/router");
+    });
+
+    it("says how to restart each kind of stuck machine", () => {
+      const text = (set: object) =>
+        render({ kind: "machines", machines: [box("mac", { stuck: true, ...set })] }).text;
+      expect(text({})).toContain('Restart "relayrunner connect" there');
+      expect(text({ update: true })).toContain("Update relayrunner there");
+      expect(text({ app: true })).toContain("Quit and reopen the RelayRunner app there");
+      expect(text({ app: true, update: true })).toContain("Update the RelayRunner app there");
+      const two = render({
+        kind: "machines",
+        machines: [box("a", { stuck: true }), box("b", { stuck: true, app: true }), box("c")],
+      });
+      expect(two.subject).toBe("a and b may be stuck, so 12 jobs have waited up to 3 hours (Acme)");
+      expect(two.text).toContain('Restart "relayrunner connect" on a');
+      expect(two.text).toContain("the RelayRunner app on b");
+    });
+
+    it("counts machines when there are many, and doesn't guess at reasons it can't see", () => {
+      const email = render({ kind: "machines", machines: ["a", "b", "c"].map((id) => box(id)) });
+      expect(email.subject).toBe(
+        "3 machines are busy, so 12 jobs have waited up to 3 hours (Acme)",
+      );
+      expect(email.text).not.toContain("Nothing else in your runner order");
+    });
+
+    it("a runner no step knows gets no advice about steps", () => {
+      const email = render({ kind: "provider", name: null }, { others: 2 });
+      expect(email.subject).toBe("12 jobs have waited up to 3 hours for a runner (Acme)");
+      expect(email.text).toContain("Another 2 jobs are waiting for other runners.");
+      expect(email.text).not.toContain("Skip when jobs wait");
+    });
+  });
+
   it("unroutable jobs link to the Router page", () => {
     const email = renderWorkspaceProblemEmail({
       problems: [{ kind: "jobs-unroutable", count: 4 }],

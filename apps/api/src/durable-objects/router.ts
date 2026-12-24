@@ -219,6 +219,7 @@ import {
   type JobStarters,
   type MachinePick,
   type ProviderRefusal,
+  type SkippedStep,
   type QueuedJob,
   type Rerun,
   type Route,
@@ -287,12 +288,18 @@ interface WaitingTold {
 // wakes it (release).
 const WAIT_POLL_MS = 10_000;
 
+/** A job in line, as Router.line answers it. */
+export type LineEntry = { repo: string; passed?: SkippedStep[] };
+
 interface WaitingJob extends Waiting {
   job: PickedJob;
   // How many times the job went back in line after a machine didn't start it (requeueSent).
   requeues?: number;
   // The machine it was last sent to, tried last.
   avoid?: string;
+  // The steps of the runner order that couldn't take it either when it was picked, for the email about
+  // long waits (src/alerts/long-waits.ts). Left out for a re-run and a job sent back in line.
+  passed?: SkippedStep[];
   // Since when no machine that could take it has been online (drain).
   noMachineSince?: number;
   // The job's name and workflow once its `queued` webhook said which job it is, for the queue its
@@ -1014,6 +1021,10 @@ export class Router extends DurableObject<Env> {
       repositoryId: job.repositoryId,
       runId: job.runId,
       job: runners ? { ...job, machineRunners: runners } : job,
+      // A step the relay sets no label for was never an option, so it says nothing.
+      passed: decision.skipped.filter(
+        (step) => step.key !== "machine" && step.reason !== "not_configured",
+      ),
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
     await this.wakeIn(WAIT_POLL_MS);
@@ -1779,6 +1790,22 @@ export class Router extends DurableObject<Env> {
     retryAfterSeconds?: number | null,
   ) {
     this.providerBackoff.record(provider, refused, Date.now(), retryAfterSeconds);
+  }
+
+  /**
+   * What the jobs in line wait for: the full machines, and each job's steps that couldn't take it
+   * either (unknown for a re-run or one sent back in line), newest first.
+   */
+  async line(): Promise<{ machineIds: string[]; jobs: LineEntry[] }> {
+    const [stored, told] = await Promise.all([
+      this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY }),
+      this.ctx.storage.get<WaitingTold>(WAITING_TOLD_KEY),
+    ]);
+    const jobs = waitingLine([...stored.values()], Date.now()).toReversed();
+    return {
+      machineIds: jobs.length > 0 ? Object.keys(told?.machines ?? {}) : [],
+      jobs: jobs.map(({ job, passed }) => ({ repo: job.repo, passed })),
+    };
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */

@@ -21,6 +21,7 @@ export {
   type UnreadGitHubMinutes,
   type WorkspaceProblem,
   type WorkspaceProblemEmailInput,
+  type WaitedMachine,
 } from "./workspace-problem.ts";
 export { renderMachineConnectedEmail } from "./machine-connected.ts";
 export { renderMachineTakenOverEmail, type ConnectionPlace } from "./machine-taken-over.ts";
