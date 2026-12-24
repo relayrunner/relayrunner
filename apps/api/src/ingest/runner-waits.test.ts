@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { createDb, type Db, schema } from "../db/index.ts";
+import { createDb, createReplicaDb, type Db, schema } from "../db/index.ts";
 import { ACCOUNT_MONTH_UNIT } from "../providers/connections/billing/types.ts";
 import type { Env } from "../env.ts";
 import { failedStep, recordJobTiming } from "./job-timings.ts";
@@ -157,7 +157,8 @@ describe("runner waits", () => {
     const id = await deliver(installationId, { waitMs: 4_000, completedAt: day + 60_000 });
     // A redelivered `completed` changes nothing.
     await deliver(installationId, { id, waitMs: 4_000, completedAt: day + 60_000 });
-    await deliver(installationId, { waitMs: 90_000, completedAt: day + 120_000 });
+    // The day's last job, read in another hour than the first, lands in the same row.
+    await deliver(installationId, { waitMs: 90_000, completedAt: day + DAY_MS - 1 });
     await deliver(installationId, {
       waitMs: 20_000,
       completedAt: day + 180_000,
@@ -181,10 +182,9 @@ describe("runner waits", () => {
     });
 
     // Nothing until a rebuild; a second one changes nothing.
-    const db = createDb(env.DB);
     expect(await waitsFor(installationId)).toEqual([]);
-    await rebuildRunnerWaits(db, day);
-    await rebuildRunnerWaits(db, day);
+    await rebuildRunnerWaits(createReplicaDb(env.DB), day);
+    await rebuildRunnerWaits(createReplicaDb(env.DB), day);
     const rows = await waitsFor(installationId);
     expect(rows).toMatchObject([
       { provider: "blacksmith", platform: "linux", vcpus: 2, jobs: 1, under10s: 1 },
