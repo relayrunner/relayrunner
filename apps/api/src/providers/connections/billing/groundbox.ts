@@ -8,6 +8,7 @@
 //   into each job's cost and each day's free minutes. Its jobs are Groundbox's own ids, not
 //   GitHub's, and it says what a job cost but not how long it ran.
 // Money is in micros (millionths of a dollar).
+import { reportedResetDay } from "@relayrunner/runner-order";
 import {
   type AdapterContext,
   type BillingAdapter,
@@ -41,6 +42,8 @@ export interface GroundboxAccount {
     periodStart: string | null;
     resetsAt: string | null;
   } | null;
+  // When a paid plan's billing period ends, or null without one.
+  planEndsAt: string | null;
   // Everything spendable left (plan credit and wallet), in dollars.
   balanceUsd: number | null;
   // CI spend this month, in dollars.
@@ -85,6 +88,7 @@ export function parseAccount(body: unknown): GroundboxAccount {
             resetsAt: text(free?.resets_at),
           }
         : null,
+    planEndsAt: text(obj(root?.balance)?.plan_expires_at),
     balanceUsd: usd(obj(root?.balance)?.total_micros),
     ciSpentUsd: usd(obj(root?.usage)?.ci_micros),
     caps: caps
@@ -167,6 +171,28 @@ export function ledgerUsage(
   return { jobs: [...jobs.values()], days: [...days.values()] };
 }
 
+/** The window's ledger entries, newest first, as jobs and days. */
+async function readLedger(ctx: AdapterContext, window: UsageWindow) {
+  // Whole UTC days, so a sync that starts mid-day doesn't replace a day's total with part of it.
+  const whole = { start: utcDay(window.start), end: window.end };
+  const entries: LedgerEntry[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const query = new URLSearchParams({ limit: "200", ...(cursor ? { cursor } : {}) });
+    const body = await requestJson<{ data?: LedgerEntry[]; next_cursor?: string | null }>(
+      ctx,
+      `${BASE}/billing/ledger?${query}`,
+    );
+    const data = body.data ?? [];
+    entries.push(...data);
+    cursor = body.next_cursor ?? null;
+    // Newest first: once a page ends before the window, the rest is older still.
+    const last = date(data.at(-1)?.created_at);
+    if (!cursor || data.length === 0 || (last && last < whole.start)) break;
+  }
+  return ledgerUsage(entries, whole);
+}
+
 export const groundbox: BillingAdapter = {
   async verify(ctx) {
     // Both scopes: /account for the Router's step, the ledger for the hourly sync. A key without
@@ -181,23 +207,18 @@ export const groundbox: BillingAdapter = {
   },
 
   async usage(ctx, window) {
-    // Whole UTC days, so a sync that starts mid-day doesn't replace a day's total with part of it.
-    const whole = { start: utcDay(window.start), end: window.end };
-    const entries: LedgerEntry[] = [];
-    let cursor: string | null = null;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const query = new URLSearchParams({ limit: "200", ...(cursor ? { cursor } : {}) });
-      const body = await requestJson<{ data?: LedgerEntry[]; next_cursor?: string | null }>(
-        ctx,
-        `${BASE}/billing/ledger?${query}`,
-      );
-      const data = body.data ?? [];
-      entries.push(...data);
-      cursor = body.next_cursor ?? null;
-      // Newest first: once a page ends before the window, the rest is older still.
-      const last = date(data.at(-1)?.created_at);
-      if (!cursor || data.length === 0 || (last && last < whole.start)) break;
-    }
-    return ledgerUsage(entries, whole);
+    const [account, usage] = await Promise.all([
+      // Only for the date, so the ledger is kept without it.
+      groundboxAccount(ctx).catch(() => null),
+      readLedger(ctx, window),
+    ]);
+    // The free plan's month is its free minutes', from the sign-up day; a paid plan's is its bill's.
+    const free = account?.freeMinutes;
+    return {
+      ...usage,
+      resetDay: free
+        ? reportedResetDay(date(free.periodStart), date(free.resetsAt))
+        : reportedResetDay(null, date(account?.planEndsAt)),
+    };
   },
 };

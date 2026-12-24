@@ -21,6 +21,7 @@ const account = (changes: Partial<GroundboxAccount> = {}): GroundboxReading => (
       periodStart: "2026-11-15T00:00:00Z",
       resetsAt: "2026-12-15T00:00:00Z",
     },
+    planEndsAt: null,
     balanceUsd: 5,
     ciSpentUsd: 0,
     caps: { dailyUsd: null, spentTodayUsd: 0, monthlyUsd: null, spentThisMonthUsd: 0 },

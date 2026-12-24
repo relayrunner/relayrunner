@@ -33,7 +33,7 @@ The cap only helps if there's a next step. Connect at least one machine, share i
 
 ## Cap other providers too
 
-Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. If a provider's billing month doesn't start on the 1st, set its [reset day](/docs/concepts/runner-order#reset-days). See [Spend limits](/docs/concepts/runner-order#spend-limits).
+Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. If a provider's billing month doesn't start on the 1st, set its [reset day](/docs/concepts/runner-order#reset-days). Connected Groundbox, Avrea and Ubicloud accounts report theirs, so their caps follow it already. See [Spend limits](/docs/concepts/runner-order#spend-limits).
 
 ## Watch it
 

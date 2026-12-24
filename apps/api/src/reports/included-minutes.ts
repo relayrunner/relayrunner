@@ -98,7 +98,10 @@ export async function loadPools(
       .from(schema.actionsBilling)
       .where(eq(schema.actionsBilling.installationId, installationId)),
     includedMinutesRow(db, installationId),
-    resetDays(db, installationId),
+    resetDays(db, installationId).then(
+      // Free minutes keep the provider's own date, whatever day is picked for its spend limit.
+      ({ resetDays, reportedDays }) => ({ ...resetDays, ...reportedDays }),
+    ),
     // A connected Jog's free minutes keep Jog's own calendar month, as the Router counts them.
     db
       .select({ workspaceId: schema.providerConnection.workspaceId })

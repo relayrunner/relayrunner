@@ -135,5 +135,17 @@ describe("loadPools", () => {
       options: {},
     });
     expect(await jogDay()).toBe(1);
+
+    // Free minutes keep the day the provider reports, whatever is picked for its spend limit.
+    const avrea = { workspaceId: workspace.id, provider: "avrea" };
+    await db.batch([
+      db
+        .insert(schema.providerConnection)
+        .values({ ...avrea, token: "v1.sealed", tokenHint: "cret", options: {} }),
+      db.insert(schema.providerReportedDay).values({ ...avrea, day: 12 }),
+      db.insert(schema.providerResetDay).values({ installationId, provider: "avrea", day: 20 }),
+    ]);
+    const pools = await loadPools(db, installationId);
+    expect(pools.find((p) => p.provider === "avrea")?.resetDay).toBe(12);
   });
 });

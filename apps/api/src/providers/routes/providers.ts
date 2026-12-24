@@ -154,14 +154,14 @@ export const providerRoutes = new Hono<AppEnv>()
   // provider this month, at list prices, in dollars, and against each one-time limit (`totals`,
   // since it was last reset). GitHub-hosted's comes from its own billing (GET /api/usage/actions
   // netAmount), not from here. `resetDays` has the day each provider's month starts on, where it
-  // isn't the 1st.
+  // isn't the 1st, and `reportedDays` the day a connected provider says its own does.
   .get("/spend", requireUser, requireWorkspace, async (c) => {
     const { db, workspace } = c.var;
     const { installationId } = workspace;
     const [month, totals] = await Promise.all([
       resetDays(db, installationId).then(async (days) => ({
-        spend: await workspaceSpend(db, installationId, days),
-        resetDays: days,
+        spend: await workspaceSpend(db, installationId, days.resetDays),
+        ...days,
       })),
       workspaceSpendTotals(db, installationId),
     ]);

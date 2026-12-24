@@ -237,6 +237,11 @@ describe("GET /providers/spend", () => {
     );
     const response = await testing.call(env, "/providers/spend", active);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ spend: {}, totals: {}, resetDays: {} });
+    expect(await response.json()).toEqual({
+      spend: {},
+      totals: {},
+      resetDays: {},
+      reportedDays: {},
+    });
   });
 });

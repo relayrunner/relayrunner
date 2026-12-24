@@ -26,6 +26,19 @@ export function nextReset(at: number, day = DEFAULT_RESET_DAY): Date {
   return resetIn(start.getUTCFullYear(), start.getUTCMonth() + 1, day);
 }
 
+/**
+ * The reset day behind a billing period a provider reports, or null when it gives neither end. A
+ * period that starts on a short month's last day can belong to a later day (Feb 28 for one that resets
+ * on the 31st), which its end shows. The end may be the period's last second or the moment after.
+ */
+export function reportedResetDay(start: Date | null, end: Date | null): number | null {
+  const endDay = end && new Date(end.getTime() + 60_000).getUTCDate();
+  if (!start) return endDay;
+  const day = start.getUTCDate();
+  const lastOfMonth = new Date(start.getTime() + 86_400_000).getUTCDate() === 1;
+  return lastOfMonth && endDay ? Math.max(day, endDay) : day;
+}
+
 /** A month after a period a provider says began at `start` (ISO). Null when it didn't say. */
 export function monthAfter(start: string | null): string | null {
   const at = start ? new Date(start) : null;

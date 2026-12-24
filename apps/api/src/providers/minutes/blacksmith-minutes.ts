@@ -11,7 +11,7 @@
 // (reset-days.ts).
 import { BLACKSMITH_FREE_MINUTES, nextReset, periodStart } from "@relayrunner/runner-order";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
-import { resetDay } from "./reset-days.ts";
+import { installationOf, resetDay } from "./reset-days.ts";
 import { type Db, schema } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { DAY_MS } from "../../time.ts";
@@ -46,12 +46,7 @@ export interface BlacksmithMinutes extends MinutesUsage {
 const DIRECT_JOBS = 5;
 
 const blacksmithResetDay = (db: Db, workspaceId: string) =>
-  resetDay(
-    db,
-    sql`(select ${schema.workspace.installationId} from ${schema.workspace}
-      where ${schema.workspace.id} = ${workspaceId})`,
-    "blacksmith",
-  );
+  resetDay(db, installationOf(workspaceId), "blacksmith");
 
 /** The workspace's Blacksmith free minutes this month, as far as its connection has synced. */
 export async function blacksmithMinutes(

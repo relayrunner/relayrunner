@@ -4,7 +4,8 @@ import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
-import { chooseWorkspace, listConnections } from "./provider-connections.ts";
+import { resetDays } from "../minutes/reset-days.ts";
+import { chooseWorkspace, disconnectProvider, listConnections } from "./provider-connections.ts";
 import {
   purgeOldProviderUsage,
   saveUsage,
@@ -524,6 +525,35 @@ describe("syncing", () => {
       thisMonth: { minutes: 4000, costUsd: 5.8 },
     });
     expect(connections.find((c) => c.provider === "depot")).toMatchObject({ thisMonth: null });
+  });
+
+  test("a bill that starts mid-month shows on the card and sets the reset day until disconnected", async () => {
+    const period = (day: string) => ({
+      period_start: `2026-${day}T00:00:00Z`,
+      period_end: "2026-12-12T00:00:00Z",
+      subtotal_cents: 950,
+      free_tier_minutes_total: 3000,
+      free_tier_minutes_remaining: 1000,
+    });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      String(input).endsWith("/service-tokens/self")
+        ? json({
+            organization_id: "org-1",
+            grants: [{ resource_type: "billing_usage", access_level: "read" }],
+          })
+        : json({ data: period("11-12") }),
+    );
+    const { workspace, cookie } = await owner();
+    expect((await connect(cookie, "avrea", { token: "avt_abc_1234" })).status).toBe(200);
+    const db = createDb(env.DB);
+    const now = new Date("2026-12-05T00:00:00Z");
+    await syncConnection(env, workspace.id, "avrea", now);
+    const [avrea] = await listConnections(db, workspace.id, now, "avrea");
+    expect(avrea!.thisMonth).toEqual({ minutes: 2000, costUsd: 9.5 });
+    const days = () => resetDays(db, workspace.installationId);
+    expect(await days()).toEqual({ resetDays: { avrea: 12 }, reportedDays: { avrea: 12 } });
+    await disconnectProvider(db, workspace.id, "avrea");
+    expect(await days()).toEqual({ resetDays: {}, reportedDays: {} });
   });
 
   test("a sync that lists profiles replaces the shapes it had", async () => {

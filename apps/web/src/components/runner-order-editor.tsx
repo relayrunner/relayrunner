@@ -1449,6 +1449,7 @@ function CapCell({
           <ResetDay
             label={RUNNER_LABELS[step.key]}
             day={spend.resetDays?.[step.key as HostedProviderId] ?? DEFAULT_RESET_DAY}
+            own={spend.reportedDays?.[step.key as HostedProviderId]}
             reported={
               cap.kind !== "usd" && counted(free) && free.resetReported ? free.resetsAt : null
             }
@@ -1741,16 +1742,19 @@ const ordinal = (n: number) => `${n}${SUFFIXES[ORDINALS.select(n)] ?? "th"}`;
 
 /**
  * The day of the month a provider's free minutes and spend start over, saved as soon as it's picked
- * since every step and order shares it, or the date the provider itself reports.
+ * since every step and order shares it, or the date the provider itself reports for its free minutes.
  */
 function ResetDay({
   label,
   day,
+  own,
   reported,
   onSet,
 }: {
   label: string;
   day: number;
+  /** The day the provider says its month starts on, followed until someone picks another. */
+  own: number | undefined;
   /** When the provider says its free minutes reset (ISO), which no day set here changes. */
   reported: string | null;
   onSet: (day: number) => Promise<unknown>;
@@ -1791,8 +1795,9 @@ function ResetDay({
         <span className="text-destructive">Couldn't save the day. Try again.</span>
       ) : (
         <span>
-          Next reset {utcShortDate(nextReset(Date.now(), day))} (UTC). Applies to every {label}{" "}
-          step.
+          Next reset {utcShortDate(nextReset(Date.now(), day))} (UTC)
+          {own === day && `, as ${label} reports it`}. Applies to every {label} step.
+          {own && own !== day && ` Pick the ${ordinal(own)} to follow ${label}'s own date.`}
         </span>
       )}
     </div>

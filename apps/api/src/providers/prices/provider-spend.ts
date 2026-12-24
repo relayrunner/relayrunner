@@ -20,12 +20,13 @@ import {
 import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
 import { and, eq, gte, isNotNull, ne, not, or, sql, sum } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
-import { type ResetDays, resetDay } from "../minutes/reset-days.ts";
+import { providerDays, type ResetDays, resetDay } from "../minutes/reset-days.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
 import { type HostedRunner, hostedRunner } from "../../ingest/runner-waits.ts";
 import { finishedIn, PICK } from "../../reports/job-sql.ts";
 import { DAY_MS } from "../../time.ts";
 import { ACCOUNT_MONTH_UNIT, JOG_CHARGED_UNIT } from "../connections/billing/types.ts";
+import { loadWorkspacePriceBook } from "./prices.ts";
 
 const table = schema.providerSpendMonth;
 const totals = schema.providerSpendTotal;
@@ -94,10 +95,8 @@ export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob
 }
 
 /**
- * Sets the day a provider resets on for a GitHub account; the 1st clears it. The period that day
- * started is counted again from the account's finished jobs, so the step's limits read right from
- * the first pick. Today's jobs are read last, right before the write, so at most a job finishing in
- * that moment is missed or counted twice: fine for a soft cap.
+ * Picks the day a provider resets on for a GitHub account. Picking the day it would reset on anyway,
+ * the one the provider reports or else the 1st, clears the pick.
  */
 export async function setResetDay(
   db: Db,
@@ -107,20 +106,92 @@ export async function setResetDay(
   day: number,
   now = Date.now(),
 ) {
-  const days = schema.providerResetDay;
-  if (day === DEFAULT_RESET_DAY) {
-    await db
-      .delete(days)
-      .where(and(eq(days.installationId, installationId), eq(days.provider, provider)));
-    return;
+  const picks = schema.providerResetDay;
+  const { reported } = await providerDays(db, installationId, provider);
+  const recount = await recountPeriod(db, book, installationId, provider, day, now);
+  await db.batch([
+    day === (reported ?? DEFAULT_RESET_DAY)
+      ? db
+          .delete(picks)
+          .where(and(eq(picks.installationId, installationId), eq(picks.provider, provider)))
+      : db
+          .insert(picks)
+          .values({ installationId, provider, day })
+          .onConflictDoUpdate({ target: [picks.installationId, picks.provider], set: { day } }),
+    ...recount,
+  ]);
+}
+
+/**
+ * Keeps the day a provider's connection reports, which its month follows unless someone picked
+ * another. Does nothing while it stays the same, as on almost every hourly sync.
+ */
+export async function setReportedDay(
+  db: Db,
+  workspaceId: string,
+  provider: HostedProviderId,
+  day: number,
+  now = Date.now(),
+) {
+  const reports = schema.providerReportedDay;
+  const picks = schema.providerResetDay;
+  const [workspace] = await db
+    .select({ installationId: schema.workspace.installationId })
+    .from(schema.workspace)
+    .where(eq(schema.workspace.id, workspaceId))
+    .limit(1);
+  if (!workspace) return;
+  const { installationId } = workspace;
+  const { picked, reported } = await providerDays(db, installationId, provider);
+  if (reported === day) return;
+  const book = await loadWorkspacePriceBook(db, { workspaceId });
+  const recount = await recountPeriod(db, book, installationId, provider, day, now);
+  try {
+    await db.batch([
+      db
+        .insert(reports)
+        .values({ workspaceId, provider, day })
+        .onConflictDoUpdate({ target: [reports.workspaceId, reports.provider], set: { day } }),
+      // A pick the provider's day had come to match was shown as following it, so it moves along.
+      ...(picked !== undefined && picked === reported
+        ? [
+            db
+              .delete(picks)
+              .where(
+                and(
+                  eq(picks.installationId, installationId),
+                  eq(picks.provider, provider),
+                  eq(picks.day, picked),
+                ),
+              ),
+          ]
+        : []),
+      ...recount,
+    ]);
+  } catch (error) {
+    // Before the migration has run: the next sync keeps it.
+    if (!isMissingTable(error)) throw error;
   }
+}
+
+/**
+ * Counts the period `day` started again from the account's finished jobs, as the write that saves it,
+ * so the step's limits read right as soon as that day counts. Today's jobs are read last, right before
+ * the write, so at most a job finishing in that moment is missed or counted twice: fine for a soft
+ * cap. The calendar month is always counted, so the 1st needs nothing.
+ */
+async function recountPeriod(
+  db: Db,
+  book: PriceBook,
+  installationId: number,
+  provider: HostedProviderId,
+  day: number,
+  now: number,
+) {
+  if (day === DEFAULT_RESET_DAY) return [];
   const month = periodStart(now, day);
   const spent = await countSpend(db, book, installationId, provider, month.getTime(), now);
-  await db.batch([
-    db
-      .insert(days)
-      .values({ installationId, provider, day })
-      .onConflictDoUpdate({ target: [days.installationId, days.provider], set: { day } }),
+  return [
     db
       .insert(table)
       .values({ installationId, month, provider, ...spent })
@@ -128,7 +199,7 @@ export async function setResetDay(
         target: [table.installationId, table.month, table.provider],
         set: spent,
       }),
-  ]);
+  ];
 }
 
 // An account's spend on a provider from its finished jobs since `from`. Read a day at a time, so a

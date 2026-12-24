@@ -34,6 +34,11 @@ export interface Usage {
   days: DailyUsage[];
   /** Every such label the account has, when the provider reports them. */
   shapes?: RunnerShape[];
+  /**
+   * The day of the month the account's billing period starts on, from a provider that reports it.
+   * Null when it didn't say this time, which keeps the day it last said.
+   */
+  resetDay?: number | null;
 }
 
 export interface UsageWindow {

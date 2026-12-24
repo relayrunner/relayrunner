@@ -22,6 +22,7 @@ import {
   accountSpend,
   monthOf,
   resetProviderSpend,
+  setReportedDay,
   setResetDay,
   workspaceSpendTotals,
   workspaceSpend,
@@ -332,7 +333,12 @@ describe("runner waits", () => {
       costUsd: 9,
       syncedAt: new Date(),
     });
-    const all = await workspaceSpend(db, installationId, await resetDays(db, installationId), now);
+    const all = await workspaceSpend(
+      db,
+      installationId,
+      (await resetDays(db, installationId)).resetDays,
+      now,
+    );
     expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
     expect(all.depot).toBeGreaterThan(0);
     expect(await spent()).toBeCloseTo(2 * rate, 6);
@@ -340,7 +346,7 @@ describe("runner waits", () => {
     // The calendar month was counted all along, so the 1st needs no recount.
     await db.delete(schema.providerDailyUsage);
     await set(1);
-    expect(await resetDays(db, installationId)).toEqual({});
+    expect((await resetDays(db, installationId)).resetDays).toEqual({});
     expect(await spent()).toBeCloseTo(3 * rate, 6);
   });
 
@@ -370,7 +376,7 @@ describe("runner waits", () => {
       const all = await workspaceSpend(
         db,
         installationId,
-        await resetDays(db, installationId),
+        (await resetDays(db, installationId)).resetDays,
         now,
       );
       for (const provider of ["jog", "avrea", "ubicloud"] as const)
@@ -383,5 +389,63 @@ describe("runner waits", () => {
     for (const provider of ["jog", "avrea", "ubicloud"] as const)
       await setResetDay(db, BASE_BOOK, installationId, provider, 15, now);
     expect(await spent()).toEqual({ jog: 3, avrea: 4, ubicloud: 0 });
+  });
+
+  test("a provider's own day counts until someone picks another, and again once they pick it back", async () => {
+    const db = createDb(env.DB);
+    const { id: workspaceId, installationId } = await workspace();
+    const now = Date.UTC(2026, 10, 20, 12);
+    const label = "groundbox-4vcpu";
+    // Each job ran half a minute, which Groundbox bills by the second.
+    const each = listRate(BASE_BOOK, "groundbox", label, Date.UTC(2026, 10, 16))! / 2;
+    const spent = async () =>
+      (await accountSpend(db, installationId, "groundbox", now)).spentUsd / each;
+    const report = (day: number) => setReportedDay(db, workspaceId, "groundbox", day, now);
+    const pick = (day: number) => setResetDay(db, BASE_BOOK, installationId, "groundbox", day, now);
+    const days = () => resetDays(db, installationId);
+    const connection = { workspaceId, provider: "groundbox" };
+    await db
+      .insert(schema.providerConnection)
+      .values({ ...connection, token: "v1.sealed", tokenHint: "cret", options: {} });
+    // One job in each period: from the 1st, the 12th and the 15th.
+    for (const day of [5, 13, 16])
+      await deliver(installationId, {
+        labels: [label],
+        runnerGroupName: null,
+        completedAt: Date.UTC(2026, 10, day),
+      });
+    expect(await spent()).toBeCloseTo(3, 6);
+
+    await report(12);
+    expect(await days()).toEqual({
+      resetDays: { groundbox: 12 },
+      reportedDays: { groundbox: 12 },
+    });
+    expect(await spent()).toBeCloseTo(2, 6);
+    await pick(15);
+    expect(await spent()).toBeCloseTo(1, 6);
+    // The 1st is a pick like any other here, and a new date from the provider leaves it alone.
+    await pick(1);
+    await report(13);
+    expect(await days()).toEqual({ resetDays: {}, reportedDays: { groundbox: 13 } });
+    expect(await spent()).toBeCloseTo(3, 6);
+
+    // Picking the provider's day follows it again, to wherever it moves.
+    await pick(13);
+    expect(await spent()).toBeCloseTo(2, 6);
+    await report(14);
+    expect((await days()).resetDays).toEqual({ groundbox: 14 });
+    expect(await spent()).toBeCloseTo(1, 6);
+    // So does a pick the provider's day comes to match.
+    await pick(15);
+    await report(15);
+    await report(12);
+    expect((await days()).resetDays).toEqual({ groundbox: 12 });
+
+    // The day goes with the connection, and a sync still running then can't bring it back.
+    await db.delete(schema.providerConnection);
+    await expect(report(13)).rejects.toThrow();
+    expect(await days()).toEqual({ resetDays: {}, reportedDays: {} });
+    expect(await spent()).toBeCloseTo(3, 6);
   });
 });

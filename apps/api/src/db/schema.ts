@@ -26,6 +26,7 @@ import {
   type AnySQLiteColumn,
   index,
   integer,
+  foreignKey,
   primaryKey,
   real,
   sqliteTable,
@@ -1127,7 +1128,7 @@ export const providerSpendMonth = sqliteTable(
 
 /**
  * The day of the month (1 to 31, UTC) a provider's free minutes and monthly spend limit start over
- * for a GitHub account, when an owner or admin set one other than the 1st
+ * for a GitHub account, when an owner or admin picked one
  * (src/providers/minutes/reset-days.ts).
  */
 export const providerResetDay = sqliteTable(
@@ -2567,6 +2568,26 @@ export const providerRunnerShape = sqliteTable(
     syncedAt: integer("synced_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider, table.label] })],
+);
+
+/**
+ * The day of the month a connected provider says its billing month starts on, as the last sync that
+ * said read it. It goes with the connection (src/providers/minutes/reset-days.ts).
+ */
+export const providerReportedDay = sqliteTable(
+  "provider_reported_day",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    day: integer("day").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.provider] }),
+    foreignKey({
+      columns: [table.workspaceId, table.provider],
+      foreignColumns: [providerConnection.workspaceId, providerConnection.provider],
+    }).onDelete("cascade"),
+  ],
 );
 
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run

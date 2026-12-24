@@ -135,6 +135,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   provider_spend_month: "own",
   provider_spend_total: "own",
   provider_reset_day: "own",
+  provider_reported_day: "own",
   provider_job_usage: "own",
   provider_daily_usage: "own",
   provider_runner_shape: "own",

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { isResetDay, monthAfter, nextReset, periodStart } from "./reset-day.ts";
+import { isResetDay, monthAfter, nextReset, periodStart, reportedResetDay } from "./reset-day.ts";
 
 const at = (iso: string) => new Date(iso).getTime();
 const period = (iso: string, day?: number) =>
@@ -29,6 +29,19 @@ describe("reset days", () => {
     expect(monthAfter("2027-01-31T00:00:00Z")).toBe("2027-02-28T00:00:00.000Z");
     expect(monthAfter(null)).toBeNull();
     expect(monthAfter("soon")).toBeNull();
+  });
+
+  test("reads the day behind a reported period, from its end when it starts on a short month's last", () => {
+    const day = (start: string | null, end: string | null = null) =>
+      reportedResetDay(start ? new Date(start) : null, end ? new Date(end) : null);
+    expect(day("2026-12-15T08:30:00Z", "2027-01-15T08:30:00Z")).toBe(15);
+    expect(day("2027-02-28T00:00:00Z", "2027-03-31T00:00:00Z")).toBe(31);
+    expect(day("2027-02-28T00:00:00Z")).toBe(28);
+    // An end given as the period's last moment.
+    expect(day("2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z")).toBe(1);
+    expect(day("2026-11-30T00:00:00Z", "2026-12-30T23:59:59Z")).toBe(31);
+    expect(day(null, "2027-01-15T10:00:00Z")).toBe(15);
+    expect(day(null)).toBeNull();
   });
 
   test("accepts whole days from 1 to 31", () => {

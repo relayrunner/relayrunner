@@ -699,13 +699,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
     },
   )
   // The day of the month each provider's free minutes and monthly spend limit reset on, where it
-  // isn't the 1st (src/providers/minutes/reset-days.ts).
+  // isn't the 1st, and the days connected providers report (src/providers/minutes/reset-days.ts).
   .get("/:id/reset-days", requireUser, requireMember, async (c) => {
     const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
-    return c.json({ resetDays: await resetDays(c.var.db, installationId) });
+    return c.json(await resetDays(c.var.db, installationId));
   })
-  // Sets one, for a provider whose billing month starts on another day; 1 goes back to the calendar
-  // month. Owners and admins, like the order. The Router's cached counts catch up within a minute.
+  // Sets one, for a provider whose billing month starts on another day. The day its
+  // connection reports, or 1 without one, goes back to following that. Owners and admins, like the order. The Router's cached counts catch up within a minute.
   .put("/:id/reset-days/:provider", requireUser, requireMember, requireManager, async (c) => {
     const provider = c.req.param("provider") as HostedProviderId;
     if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");

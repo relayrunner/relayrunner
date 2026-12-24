@@ -310,6 +310,7 @@ describe("Ubicloud", () => {
           costUsd: 5.8,
         },
       ],
+      resetDay: 1,
     });
   });
 
@@ -368,6 +369,7 @@ describe("Avrea", () => {
         { ...row, unit: "runner_minutes_month" },
         { ...row, unit: "account_runner_minutes_month" },
       ],
+      resetDay: 1,
     });
   });
 
@@ -556,6 +558,7 @@ describe("Groundbox", () => {
         periodStart: "2026-11-01T00:00:00.000Z",
         resetsAt: "2026-12-01T00:00:00.000Z",
       },
+      planEndsAt: null,
       balanceUsd: 5,
       ciSpentUsd: 0,
       caps: { dailyUsd: null, spentTodayUsd: 0, monthlyUsd: 20, spentThisMonthUsd: 0 },
@@ -603,6 +606,7 @@ describe("Groundbox", () => {
       plan: null,
       status: null,
       freeMinutes: null,
+      planEndsAt: null,
       balanceUsd: null,
       ciSpentUsd: null,
       caps: null,
@@ -610,10 +614,14 @@ describe("Groundbox", () => {
   });
 
   test("sums the ledger's CI charges into each job's cost and each day's free minutes", async () => {
-    const { fetcher, calls } = fakeFetch([json(fixture("groundbox-ledger.json"))]);
+    const { fetcher, calls } = fakeFetch([
+      json(fixture("groundbox-account.json")),
+      json(fixture("groundbox-ledger.json")),
+    ]);
     const midday = { start: new Date("2026-11-12T06:00:00Z"), end: window.end };
     const usage = await groundbox.usage(ctx(fetcher), midday);
-    expect(calls[0]!.url).toBe("https://api.groundbox.dev/v1/billing/ledger?limit=200");
+    expect(calls[1]!.url).toBe("https://api.groundbox.dev/v1/billing/ledger?limit=200");
+    expect(usage.resetDay).toBe(1);
     expect(usage.days).toEqual([
       // The sandbox charge is left out; the day is read whole despite the mid-day window.
       {
@@ -638,6 +646,12 @@ describe("Groundbox", () => {
       created_at: at,
     });
     const { fetcher, calls } = fakeFetch([
+      // A paid plan has no free minutes; its billing period's end gives the day.
+      json({
+        team: { name: "acme" },
+        free_minutes: null,
+        balance: { plan_expires_at: "2027-01-04T10:00:00.000Z" },
+      }),
       json({ data: [entry("2026-11-12T20:00:00Z")], next_cursor: "c2" }),
       json({
         data: [entry("2026-11-12T01:00:00Z"), entry("2026-11-11T23:00:00Z")],
@@ -645,8 +659,9 @@ describe("Groundbox", () => {
       }),
     ]);
     const usage = await groundbox.usage(ctx(fetcher), window);
-    expect(calls).toHaveLength(2);
-    expect(calls[1]!.url).toBe("https://api.groundbox.dev/v1/billing/ledger?limit=200&cursor=c2");
+    expect(usage.resetDay).toBe(4);
+    expect(calls).toHaveLength(3);
+    expect(calls[2]!.url).toBe("https://api.groundbox.dev/v1/billing/ledger?limit=200&cursor=c2");
     expect(usage.days).toEqual([
       { day: new Date("2026-11-12T00:00:00Z"), unit: "free_minutes", quantity: 0, costUsd: 2 },
     ]);

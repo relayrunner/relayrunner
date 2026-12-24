@@ -255,7 +255,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
   const free = sampleFreeMinutes(
     provider,
     sample !== `no-${provider}` && sample !== "balance-only",
-    resetDays[provider],
+    reportedDays[provider] ?? resetDays[provider],
   );
   if (provider !== "blacksmith" || free.status !== "ok") return free;
   // What the sample's jobs have used this month (ledger.ts).
@@ -309,8 +309,9 @@ export function sampleRouterConnections() {
   };
 }
 
-// The reset days set on the Router page since it loaded.
-const resetDays: NonNullable<ProviderSpend["resetDays"]> = {};
+// The days Groundbox and Avrea report, which count until another is picked on the Router page.
+const reportedDays: NonNullable<ProviderSpend["reportedDays"]> = { groundbox: 12, avrea: 1 };
+const resetDays: NonNullable<ProviderSpend["resetDays"]> = { ...reportedDays };
 export function setSampleResetDay(provider: HostedProviderId, day: number) {
   const previous = resetDays[provider] ?? 1;
   resetDays[provider] = day;
@@ -322,6 +323,7 @@ export function sampleProviderSpend(): {
   spend: ProviderSpend["month"];
   totals: ProviderSpend["totals"];
   resetDays: ProviderSpend["resetDays"];
+  reportedDays: ProviderSpend["reportedDays"];
 } {
   const lanes = sampleLanes(daysThisMonth());
   const spent = (provider: string) =>
@@ -346,5 +348,6 @@ export function sampleProviderSpend(): {
     },
     totals: { luxor: 6.2 },
     resetDays,
+    reportedDays,
   };
 }
