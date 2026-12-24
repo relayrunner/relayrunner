@@ -643,6 +643,25 @@ describe("Router: jobs wait for a full machine", () => {
     expect(state.alarm()).not.toBeNull();
   });
 
+  test("says which machines the line waits for, and why nothing else took each job", async () => {
+    expect(await router.line()).toEqual({ machineIds: [], jobs: [] });
+    // Two labels for GitHub, which can only take one. The steps with no label at all aren't listed.
+    await router.route({
+      ...job(1),
+      ...relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest", "ubuntu-24.04"] }),
+    });
+    await router.alarm();
+    expect(await router.line()).toEqual({
+      machineIds: ["m1"],
+      jobs: [
+        {
+          repo: "leonel/cabal",
+          passed: [expect.objectContaining({ key: "github", reason: "too_many_labels" })],
+        },
+      ],
+    });
+  });
+
   test("the queued job goes to the machine once a slot frees, under the label it waited on", async () => {
     const routeId = (await router.route(job(1))).runner!.slice(3);
     expect(await router.claim(routeId, queued(1, 42))).toBe("waiting");

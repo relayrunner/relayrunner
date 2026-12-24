@@ -183,7 +183,6 @@ export async function getOrgRunnerGroup(token: string, org: string, groupId: num
   );
 }
 
-/** The ids of the runners in a runner group. */
 export async function listRunnerGroupRunnerIds(token: string, org: string, groupId: number) {
   const runners = await listAll<{ id: number }>(
     token,

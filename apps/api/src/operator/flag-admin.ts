@@ -394,7 +394,6 @@ export async function planFlagChange(env: Env, db: Db, args: SetFlagArgs, fetche
 
 export type FlagPlan = Awaited<ReturnType<typeof planFlagChange>>;
 
-/** Writes the planned flag. */
 export async function writeFlag(env: Env, plan: FlagPlan, fetcher?: Fetch) {
   const api = flagship(env, fetcher);
   if (plan.create) await api.create(plan.flag);

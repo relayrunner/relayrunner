@@ -1,6 +1,6 @@
 // Providers a workspace can connect with a read-only API token, so RelayRunner reads what they
 // actually billed instead of estimating it from job times. The API's adapters
-// (apps/api/src/providers/connections/billing) and the dashboard's Settings → Providers page share this list.
+// (apps/api/src/providers/connections/billing) and the dashboard's provider pages share this list.
 
 import { BILLING_IDS, type BillingId, CATALOG } from "@relayrunner/provider-catalog";
 
@@ -36,7 +36,7 @@ export interface BillingProviderInfo {
   reads: string;
   /**
    * The scopes the token needs, each with what it's for, when the provider asks for them as the
-   * token is made. Settings › Providers lists them by the token field.
+   * token is made. The provider page lists them by the token field.
    */
   scopes?: readonly { scope: string; for: string }[];
   options?: readonly BillingOption[];

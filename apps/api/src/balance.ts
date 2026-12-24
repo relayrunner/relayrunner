@@ -1,9 +1,9 @@
-// A workspace's prepaid balance (docs/stripe.md). Money goes on it through a Checkout payment, and a
-// credit is written only once Stripe confirms the payment: from the webhook, or from the return page
-// when the webhook is late. Both write through creditTopUp, keyed by the PaymentIntent id, so a
-// redelivered webhook or a race between the two credits once. Money comes off it as receipts for
-// partner runners (src/receipts.ts). The balance is the credits minus the receipts, read when needed,
-// and src/ledger.ts lists both as one list.
+// A workspace's prepaid balance (docs/stripe.md). Money goes on it through a Checkout payment, and
+// a credit is written only once Stripe confirms the payment: from the webhook, or from the return
+// page when the webhook is late. Both write through writeCredit, keyed by the PaymentIntent id, so
+// a redelivered webhook or a race between the two credits once. Money comes off it as receipts for
+// partner runners (src/receipts.ts) and as adjustments for refunds and disputes (src/reversals.ts).
+// The balance is worked out when needed, and src/ledger.ts lists all three as one list.
 import {
   confirmTopUp,
   readTopUpSession,

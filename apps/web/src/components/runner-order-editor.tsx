@@ -284,7 +284,7 @@ export function RunnerOrderEditor({
     : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
   // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
-  // account, behind `provider-api`. Both prototypes.
+  // account, behind `provider-api`.
   const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
   const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 

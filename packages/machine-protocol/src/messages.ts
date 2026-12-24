@@ -268,9 +268,9 @@ export const SkippedMessage = z.object({
   skipped: z.array(Skip),
 });
 
-// GitHub says the job a `run` message handed the machine is over. Its runner normally exits by
+// The job a `run` message handed the machine is over, or went to another runner. Its runner normally exits by
 // itself within seconds; one that doesn't holds the slot for as long as it hangs, so the CLI stops
-// it after a grace period. Sent when the job ends, and again after hello while the machine hasn't
+// it after a grace period. Sent when that happens, and again after hello while the machine hasn't
 // said the runner is over. The CLI ignores a route it isn't running. Only to a CLI whose hello set
 // `hearsJobEnded`.
 export const JobEndedMessage = z.object({

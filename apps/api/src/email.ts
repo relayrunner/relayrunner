@@ -1,8 +1,8 @@
 /**
  * Outbound transactional email through Cloudflare Email Sending (the EMAIL send_email binding).
- * Templates live in @relayrunner/email; this module only sends. Like ~/Code/uploads'
- * apps/auth/src/email.ts it never throws: a missing binding (local dev, tests) or a failed send
- * only logs, so a sign-in, a machine claim or the hourly cron never fails because of mail.
+ * Templates live in @relayrunner/email; this module only sends. It never throws: a missing binding
+ * (local dev, tests) or a failed send only logs, so a sign-in, a machine claim or the hourly cron
+ * never fails because of mail.
  */
 import {
   renderAutoTopUpFailedEmail,

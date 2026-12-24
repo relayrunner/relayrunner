@@ -219,6 +219,7 @@ import {
   type JobStarters,
   type MachinePick,
   type ProviderRefusal,
+  type SkippedStep,
   type QueuedJob,
   type Rerun,
   type Route,
@@ -287,12 +288,21 @@ interface WaitingTold {
 // wakes it (release).
 const WAIT_POLL_MS = 10_000;
 
+/** How many jobs Router.line answers. The email only words the newest reason for each step. */
+const LINE_MAX = 50;
+
+/** A job in line, as Router.line answers it. */
+export type LineEntry = { repo: string; passed?: SkippedStep[] };
+
 interface WaitingJob extends Waiting {
   job: PickedJob;
   // How many times the job went back in line after a machine didn't start it (requeueSent).
   requeues?: number;
   // The machine it was last sent to, tried last.
   avoid?: string;
+  // The steps of the runner order that couldn't take it either when it was picked, for the email about
+  // long waits (src/alerts/long-waits.ts). Left out for a re-run and a job sent back in line.
+  passed?: SkippedStep[];
   // Since when no machine that could take it has been online (drain).
   noMachineSince?: number;
   // The job's name and workflow once its `queued` webhook said which job it is, for the queue its
@@ -1014,6 +1024,7 @@ export class Router extends DurableObject<Env> {
       repositoryId: job.repositoryId,
       runId: job.runId,
       job: runners ? { ...job, machineRunners: runners } : job,
+      passed: decision.skipped.filter((step) => step.key !== "machine"),
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
     await this.wakeIn(WAIT_POLL_MS);
@@ -1779,6 +1790,22 @@ export class Router extends DurableObject<Env> {
     retryAfterSeconds?: number | null,
   ) {
     this.providerBackoff.record(provider, refused, Date.now(), retryAfterSeconds);
+  }
+
+  /**
+   * What the jobs in line wait for: the full machines, and each job's steps that couldn't take it
+   * either (unknown for a re-run or one sent back in line), newest first.
+   */
+  async line(): Promise<{ machineIds: string[]; jobs: LineEntry[] }> {
+    const [stored, told] = await Promise.all([
+      this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY }),
+      this.ctx.storage.get<WaitingTold>(WAITING_TOLD_KEY),
+    ]);
+    const jobs = waitingLine([...stored.values()], Date.now()).toReversed();
+    return {
+      machineIds: jobs.length > 0 ? Object.keys(told?.machines ?? {}) : [],
+      jobs: jobs.slice(0, LINE_MAX).map(({ job, passed }) => ({ repo: job.repo, passed })),
+    };
   }
 
   /** The machines the Router skips now, by machine id, for the Runners page. */
@@ -2567,18 +2594,11 @@ export class Router extends DurableObject<Env> {
     );
   }
 
-  /**
-   * Stops a route holding its machine. MachineLink calls this when the machine reports in, and
-   * gets back the job the route was claimed by.
-   */
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  // A lease provider (an API provider, or a hosted one through the balance) is asked for a runner
-  // right here (src/routing/api-provider-pick.ts).
   private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
     if (isLeaseProvider(key)) {
-      // A relay that routes several jobs would wait on the provider once per job: not yet.
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
@@ -2614,6 +2634,10 @@ export class Router extends DurableObject<Env> {
     await this.ctx.storage.delete(SANDBOX_KEY + label);
   }
 
+  /**
+   * Stops a route holding its machine. MachineLink calls this when the machine reports in, and gets
+   * back the job the route was claimed by.
+   */
   async release(routeId: string): Promise<number | undefined> {
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
     if (route && route.state !== "done")

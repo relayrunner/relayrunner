@@ -129,7 +129,7 @@ If every machine that fits is busy and no later step in your runner order can ta
 
 A waiting job runs as soon as a slot frees, on whichever fitting machine frees first. Cancelling the run takes it out of line, and GitHub cancels a job that waits more than 24 hours.
 
-If the machine a job was sent to goes offline before the job starts, or its runner fails to start, the job goes back in line. A machine that stays offline for a minute counts as gone.
+If the machine a job was sent to goes offline before the job starts, or its runner fails to start, the job goes back in line. A machine that stays offline for a minute counts as gone. So does a runner that hasn't connected to GitHub within 20 minutes. The machine then stops that runner, which frees its slot. This needs `relayrunner` 0.40 or later: with an older version, restart `relayrunner connect` if a machine stays busy with no jobs running.
 
 If a job is cancelled or runs somewhere else before the runner started for it picks it up, the Router removes that runner within a few minutes, so the machine's slot frees up.
 

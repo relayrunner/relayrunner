@@ -1,4 +1,4 @@
-// Settings → Providers' connections for the dev preview (lib/sample/answers.ts), like GET
+// Provider connections for the dev preview (lib/sample/answers.ts), like GET
 // /api/providers/connections.
 import {
   BILLING_PROVIDER_IDS,

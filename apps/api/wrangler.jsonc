@@ -92,7 +92,7 @@
     // URI is <BETTER_AUTH_URL>/api/providers/boat/callback. Empty: Boat connects by pasted key only.
     "BOAT_OAUTH_CLIENT_ID": "boatapp_MYFNPQAP4Ktm3PFehqVWfQXH",
     // The "RelayRunner" partner app on Groundbox (gbc_..., from Groundbox), for "Connect with
-    // Groundbox" in Settings › Providers. Its redirect URI is
+    // Groundbox" on its provider page. Its redirect URI is
     // <BETTER_AUTH_URL>/api/providers/groundbox/callback. Empty: Groundbox connects by pasted key only.
     "GROUNDBOX_OAUTH_CLIENT_ID": "gbc_oF6Kj06yHehfCxVC3fN7aXyM",
     // Zero Trust team domain and the Access app AUD whose JWTs /api/admin/* accepts
@@ -112,10 +112,10 @@
     // Test accounts left out of the Slack operator pings (src/operator/operator-pings.ts), by GitHub user id,
     // comma-separated. Operators are always left out. 8841125 = ajwhitetest (onboarding tests).
     "OPERATOR_PINGS_IGNORE_GITHUB_IDS": "8841125",
-    // PostHog (US) project token for the product events the 15-minute cron sends
-    // (src/operator/product-events.ts). The same public token the site and dashboard use.
     // The AI Gateway that model calls from src/ai go through (env.AI.run's gateway option).
     "AI_GATEWAY_ID": "relayrunner-ai-gateway",
+    // PostHog (US) project token for the product events the 15-minute cron sends
+    // (src/operator/product-events.ts). The same public token the site and dashboard use.
     "POSTHOG_TOKEN": "phc_rKhrH8DbYLh3TKrdXtZjP5agS5a8xmj8tsEn6EJhQpCE",
   },
   // Transactional email through Cloudflare Email Sending (src/email.ts). send.relayrunner.app is
@@ -150,11 +150,9 @@
     { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
     { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
   ],
-  // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
-  // poll (src/providers/minutes/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
-  // check, and the operator digests and Monday weekly digests at 13:20 UTC, 8:20 AM US Eastern in winter
-  // and 9:20 AM in summer (src/operator/operator-digest.ts). Minute 20 keeps them clear of the hourly
-  // and 15-minute crons' D1 work. src/index.ts tells them apart by the cron string.
+  // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
+  // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
+  // crons' D1 work. src/index.ts tells them apart by the cron string and lists what each one runs.
   "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what

@@ -94,7 +94,6 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   ops_audit: "own",
   ops_event_subscription: "own",
 
-  // Machines.
   machine: "own",
   machine_workspace: "own",
   mac_app_first_use: "own",

@@ -30,8 +30,7 @@ import { LEASED_HOSTED_IDS, type SandboxProviderId } from "@relayrunner/provider
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
 
-// How long a routed job may wait on a provider's label before it's taken over. Flex runners that
-// wait for spare room may need longer (a follow-up).
+// How long a routed job may wait on a provider's label before it's taken over.
 export const TAKEOVER_AFTER_MS = 60_000;
 // How long a job may wait on a provider that ran a job of the repo within SEEN_TTL_MS, checked
 // every SLOW_CHECK_MS, before it's taken over all the same.

@@ -174,6 +174,8 @@ const API_EVENTS = [
   "stranded.cleanup_failed",
   "stranded.ended",
   "stranded.not_ended",
+  "sweep.long_waits_line_not_read",
+  "sweep.long_waits_not_confirmed",
   "sweep.orphaned_job_ended",
   "sweep.orphaned_job_failed",
   "sweep.orphaned_jobs",

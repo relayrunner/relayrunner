@@ -1,5 +1,5 @@
 /**
- * The shared RelayRunner email shell, after ~/Code/uploads' packages/email.
+ * The shared RelayRunner email shell.
  *
  * Colors track the dashboard's --rr-* tokens (apps/web/src/styles.css); when one moves there, move
  * it here too. Web fonts don't load in most mail clients, so the fallback stacks are the design:

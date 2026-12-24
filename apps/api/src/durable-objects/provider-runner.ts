@@ -96,7 +96,7 @@ const USAGE_FIRST_MS = 30_000;
 // Reads keep going this long past the deadline, for a report that was on its way.
 const USAGE_GRACE_MS = 10 * 60_000;
 // [CONFIRM] A lease whose usage misses the deadline settles at bound B, the most the provider may
-// invoice for it. Off: it records nothing and is logged for an operator, as before v1.
+// invoice for it. Off: it records nothing and is logged for an operator.
 export const LATE_USAGE_SETTLES_AT_BOUND = true;
 // The purchase and receipt are retried with the cancel's backoff until they land, and logged as an
 // error for an operator once they have failed for this long.

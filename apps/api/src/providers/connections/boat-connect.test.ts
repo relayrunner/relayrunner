@@ -147,7 +147,7 @@ describe("Connect Boat", () => {
     const grant = parseGrant(await openToken(env, workspace.id, "boat", row!.token));
     expect(grant).toMatchObject({ access: "boat_access_1", refresh: "boatrt_1" });
 
-    // Settings › Providers leads Boat's card with the same sign-in.
+    // Boat's Connection tab leads with the same sign-in.
     const listed = (await (await testing.call(env, "/providers/connections", cookie)).json()) as {
       signIn: string[];
     };
