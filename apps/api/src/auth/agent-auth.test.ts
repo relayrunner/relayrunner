@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { agentIssuer } from "./agent-auth.ts";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
+import type { AgentReports } from "../durable-objects/agent-reports.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { wellKnown } from "./well-known.ts";
@@ -130,6 +131,88 @@ describe("agent sign-in", () => {
       expect(keys[0]).toMatch(new RegExp(`^${user.id}:`));
     } finally {
       delete env.AGENT_LIMITER;
+    }
+  });
+
+  test("an agent's reports count the days they cover, and its other calls don't", async () => {
+    const { user, cookie } = await testing.signIn(env);
+    const { cookie: jar } = await testing.createWorkspace(env, cookie, "Days", "agents-days");
+    const { access_token } = await signInAgent(jar);
+    const calls: RateLimitOptions[] = [];
+    let success = true;
+    env.AGENT_REPORT_DAYS = {
+      limit: async (options) => {
+        calls.push(options);
+        return { success };
+      },
+    };
+    try {
+      const now = Date.now();
+      const week = `from=${now - 7 * 86_400_000}&to=${now}`;
+      expect((await asAgent("/runs?days=62", access_token)).status).toBe(200);
+      expect((await asAgent(`/usage?${week}`, access_token)).status).toBe(200);
+      expect((await asAgent("/runs", access_token)).status).toBe(200);
+      // A range the report turns down.
+      expect((await asAgent("/runs?days=9999", access_token)).status).toBe(400);
+      expect(calls.map(({ delta }) => delta)).toEqual([62, 7, 30, 1]);
+      expect(new Set(calls.map(({ key }) => key)).size).toBe(1);
+      expect(calls[0]!.key).toMatch(new RegExp(`^${user.id}:`));
+
+      success = false;
+      const refused = await asAgent("/runs?days=62", access_token);
+      expect(refused.status).toBe(429);
+      expect(refused.headers.get("retry-after")).toBe("60");
+      expect(await refused.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+      // Neither an agent's quick reads nor the dashboard count.
+      expect((await asAgent("/machines", access_token)).status).toBe(200);
+      expect((await testing.call(env, "/runs?days=62", jar)).status).toBe(200);
+      expect(calls).toHaveLength(5);
+    } finally {
+      delete env.AGENT_REPORT_DAYS;
+    }
+  });
+
+  test("an agent's reports wait their turn, and its other calls don't", async () => {
+    const { user, cookie } = await testing.signIn(env);
+    const { cookie: jar } = await testing.createWorkspace(env, cookie, "Turns", "agents-turns");
+    const { access_token } = await signInAgent(jar);
+    const names: string[] = [];
+    let take: AgentReports["take"] = async (report) => {
+      await report();
+      return true;
+    };
+    env.AGENT_REPORTS = {
+      getByName: (name: string) => {
+        names.push(name);
+        return { take: (report: () => Promise<void>) => take(report) };
+      },
+    } as unknown as Env["AGENT_REPORTS"];
+    try {
+      expect((await asAgent("/runs", access_token)).status).toBe(200);
+      expect((await asAgent("/usage?days=7", access_token)).status).toBe(200);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(1);
+      expect(names[0]).toMatch(new RegExp(`^${user.id}:`));
+      // Its turn never came, so its days don't count.
+      take = async () => false;
+      const limit = vi.fn(async () => ({ success: true }));
+      env.AGENT_REPORT_DAYS = { limit };
+      const busy = await asAgent("/runs", access_token);
+      expect(limit).not.toHaveBeenCalled();
+      expect(busy.status).toBe(429);
+      expect(busy.headers.get("retry-after")).toBe("10");
+      expect(await busy.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+      // Neither an agent's quick reads nor the dashboard take turns.
+      expect((await asAgent("/machines", access_token)).status).toBe(200);
+      expect((await asAgent("/jobs", access_token)).status).toBe(200);
+      expect((await testing.call(env, "/runs", jar)).status).toBe(200);
+      expect(names).toHaveLength(3);
+      // Broken turns never hold a report back.
+      take = () => Promise.reject(new Error("object reset"));
+      expect((await asAgent("/runs", access_token)).status).toBe(200);
+    } finally {
+      delete env.AGENT_REPORTS;
+      delete env.AGENT_REPORT_DAYS;
     }
   });
 

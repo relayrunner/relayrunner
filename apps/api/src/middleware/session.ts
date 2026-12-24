@@ -1,6 +1,6 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import { agentBearer, agentMayCall, agentSession } from "../auth/agent-auth.ts";
+import { agentBearer, agentKey, agentMayCall, agentSession } from "../auth/agent-auth.ts";
 import { createAuth } from "../auth/auth.ts";
 import type { AppEnv } from "../app.ts";
 import { AppError } from "@relayrunner/errors";
@@ -22,7 +22,7 @@ export const attachSession = createMiddleware<AppEnv>(async (c, next) => {
       throw new AppError("AGENT_NOT_ALLOWED");
     }
     const limit = await c.env.AGENT_LIMITER?.limit({
-      key: `${result.user.id}:${result.agent.grantId}`,
+      key: agentKey(result.user.id, result.agent),
     });
     if (limit && !limit.success) {
       throw new AppError("RATE_LIMITED", { retryAfter: 60 });

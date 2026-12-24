@@ -215,6 +215,7 @@ const API_EVENTS = [
   "auth.log",
   "flags.evaluation_failed",
   "admin.change",
+  "agent.report_turn_failed",
   "runner.registered_on_org",
   "provider.blacksmith_cli_run",
   "lint.step",

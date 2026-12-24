@@ -127,6 +127,13 @@
   // which make a few API calls each, and for clients calling the API directly.
   "ratelimits": [
     { "name": "AGENT_LIMITER", "namespace_id": "4102", "simple": { "limit": 300, "period": 60 } },
+    // The days an agent's reports cover, per user and grant (middleware/agent-reports.ts): 20
+    // month-long reports a minute.
+    {
+      "name": "AGENT_REPORT_DAYS",
+      "namespace_id": "4105",
+      "simple": { "limit": 600, "period": 60 },
+    },
     // AI model calls per workspace (src/ai/classify.ts), on top of the daily token budgets.
     { "name": "AI_LIMITER", "namespace_id": "4103", "simple": { "limit": 60, "period": 60 } },
     // Sign-in, device code and agent OAuth endpoints, per IP and path (src/routes/auth.ts).
@@ -232,6 +239,7 @@
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
       { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+      { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
     ],
   },
   "migrations": [
@@ -243,6 +251,7 @@
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
     { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
+    { "tag": "v9", "new_sqlite_classes": ["AgentReports"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -413,6 +422,11 @@
           "namespace_id": "5102",
           "simple": { "limit": 300, "period": 60 },
         },
+        {
+          "name": "AGENT_REPORT_DAYS",
+          "namespace_id": "5105",
+          "simple": { "limit": 600, "period": 60 },
+        },
         { "name": "AI_LIMITER", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } },
         { "name": "AUTH_LIMITER", "namespace_id": "5104", "simple": { "limit": 30, "period": 60 } },
       ],
@@ -467,6 +481,7 @@
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
           { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+          { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
         ],
       },
       "workflows": [
