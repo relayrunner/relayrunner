@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { buildRouteDecisionHours } from "../ingest/route-decision-hours.ts";
+import { routedJobs } from "../operator/admin-adoption.ts";
+import { routingHealth } from "../operator/admin-routing.ts";
+import { collectDigest, digestContext } from "../operator/operator-digest.ts";
+import { outsizedWorkspaces } from "../operator/outsized-workspaces.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import {
@@ -12,6 +16,7 @@ import {
   readDecisions,
   stretchesQuery,
 } from "./route-decision-read.ts";
+import { routeOutcomes } from "./route-outcomes.ts";
 
 const NOON = Date.parse("2026-12-20T12:00:00Z");
 const HALF = HOUR_MS / 2;
@@ -129,6 +134,54 @@ describe("readDecisions", () => {
     await db.delete(schema.routeDecision).where(sql`created_at < ${NOON - 2 * HOUR_MS}`);
     const [window, buckets] = windows[1]!;
     expect(summed(await readDecisions(db, window, buckets))).toEqual(raw[3]);
+  });
+
+  test("every report is complete however much is built, and while it's being built", async () => {
+    // Enough on one day for the outsized workspaces' floor.
+    await db.run(sql`
+      insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner,
+        skipped, not_in_order, machine, github, hosted, created_at)
+      select ${workspaceId}, 2, value, 1, 'github', 'ubuntu-latest', '[]', '[]', '[]', '[]', '{}',
+        ${NOON - DAY_MS} + value * 30000
+      from json_each(${JSON.stringify(Array.from({ length: 2500 }, (_, i) => i))})`);
+    const now = new Date(NOON);
+    const context = await digestContext(db);
+    const reports = async (from: Db) => ({
+      outcomes: await routeOutcomes(from, workspaceId, { from: NOON - 2.5 * DAY_MS, to: NOON }),
+      routing: await routingHealth(from, "7d", { now }),
+      digest: await collectDigest(from, { since: new Date(NOON - DAY_MS), until: now }, context),
+      workspaces: await routedJobs(from, "7d", NOON),
+      outsized: await outsizedWorkspaces(from, now),
+    });
+    const raw = await reports(db);
+    expect(raw.outcomes.runs).toBeGreaterThan(2500);
+    expect(raw.outsized).toHaveLength(1);
+
+    // An hour whose write fails part way leaves nothing behind, and stays unbuilt.
+    const stuck = NOON - 5 * HOUR_MS;
+    await env.DB.exec(
+      `create trigger stuck before insert on route_decision_hour_state when new.built_from = ${stuck} begin select raise(abort, 'stuck'); end`,
+    );
+    await expect(buildRouteDecisionHours(db, NOON)).rejects.toThrow();
+    const hours = schema.routeDecisionHour;
+    expect(await db.$count(hours, sql`${hours.hour} > ${stuck}`)).toBeGreaterThan(0);
+    expect(await db.$count(hours, sql`${hours.hour} <= ${stuck}`)).toBe(0);
+    expect(await reports(db)).toEqual(raw);
+    await env.DB.exec("drop trigger stuck");
+
+    // More hours are built between a report's reads.
+    let built = 0;
+    const building: Db = Object.assign(Object.create(db) as Db, {
+      all: async (query: SQL) => {
+        built += await buildRouteDecisionHours(db, NOON);
+        return db.all(query);
+      },
+    });
+    expect(
+      await routeOutcomes(building, workspaceId, { from: NOON - 2.5 * DAY_MS, to: NOON }),
+    ).toEqual(raw.outcomes);
+    expect(built).toBeGreaterThan(0);
+    expect(await reports(building)).toEqual(raw);
   });
 
   test("reads the decisions until the summary's migration has run", async () => {
