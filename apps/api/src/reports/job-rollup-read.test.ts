@@ -251,6 +251,12 @@ describe("runs", () => {
     const built = await through();
     await refillDetailRuns(db, installationId, now, 2);
     expect(await unfilledDays()).toEqual(before.filter((d) => d < today - 2 * DAY_MS));
+    // Half filled: the run's first day comes from the raw jobs and its second from the rollup.
+    const half = await byRepo({ perDay: true });
+    const nightRow = half.rows.find((row) => row.key === "acme/night")!;
+    expect(nightRow).toMatchObject({ runs: 1, jobs: 3 });
+    const first = half.days!.indexOf(new Date(day).toISOString().slice(0, 10));
+    expect(nightRow.perDay!.runs!.slice(first, first + 2)).toEqual([1, 0]);
     await refillDetailRuns(db, installationId, now, 100);
     expect(await unfilledDays()).toEqual([]);
     expect(await through()).toEqual(built);
