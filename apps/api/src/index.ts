@@ -27,6 +27,7 @@ import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations } from "./operator/integration-issues.ts";
+import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
@@ -172,6 +173,7 @@ export default {
                     : Promise.resolve()
                   ).then(() => enqueueJobRollups(env, at.getTime())),
                 checkIntegrations: () => checkIntegrations(env, db, at),
+                checkProviderSyncs: () => checkProviderSyncs(db, at),
                 syncRunnerReleases: () =>
                   releasesToken(env, db).then((token) => syncRunnerReleases(db, token)),
               };

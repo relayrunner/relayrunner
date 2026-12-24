@@ -37,6 +37,9 @@ export const HEALTH_ISSUE_KINDS = {
   // A queued task that runs only once, such as a weekly digest, used up its tries
   // (src/github/installation-tasks.ts): nothing will run it again, so at once.
   lost: { threshold: 1 },
+  // Most of a provider's connections fail to sync the same way (src/operator/provider-sync-issues.ts),
+  // checked hourly.
+  "provider-sync": { threshold: 3 },
   // A self-hosted machine the Router skips for failing jobs in setup (src/operator/machine-issues.ts):
   // opened when it trips, which already takes a full disk or a few failures in a row.
   machine: { threshold: 1, ownersEmailed: true },
