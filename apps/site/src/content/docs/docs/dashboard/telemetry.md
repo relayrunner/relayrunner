@@ -11,10 +11,19 @@ Every job in your connected repos is included, whichever runner took it. You can
 
 1. Open **Settings → Telemetry**. Owners and admins can change it.
 2. Under **OpenTelemetry endpoint**, pick where to send traces, or choose **Other** and paste any endpoint that accepts OTLP over HTTP with JSON. Traces go to the endpoint's `/v1/traces`.
-3. Add the headers your tool wants, usually an API key. Values are stored encrypted and never shown again.
+3. Add the headers your tool wants, usually an API key. Values are secret unless you turn **Secret** off. See [Secret headers](#secret-headers).
 4. Under **What to send**, set **Traces** to **Every run**. Save, then click **Send test trace**. A trace named `RUN RelayRunner test` shows up in your tool.
 
 From then on, each job goes out when it finishes and each run when it completes. Pointing telemetry at another endpoint or changing its headers shows in **Activity**.
+
+### Secret headers
+
+You can add any header your tool needs, except `Content-Type`. Each one has a **Secret** checkbox, which starts on:
+
+- **On**, the value is never shown again. The page shows the last four characters of a longer value, and you leave it blank to keep it. Use this for API keys.
+- **Off**, owners and admins can read and edit the value on the page, and it isn't hidden from other workspace members. Use this for values like a dataset name.
+
+To turn it off for a saved secret, enter the value again. Moving to another endpoint host also needs each secret again.
 
 ## Spans
 
