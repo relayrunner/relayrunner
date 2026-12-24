@@ -227,6 +227,7 @@ export {
   githubLargerRate,
   githubRate,
   billedJobSeconds,
+  billsBySecond,
   hasListPrices,
   isNamespaceProfile,
   isRate,

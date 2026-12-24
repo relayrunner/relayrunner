@@ -1,5 +1,5 @@
 import type { OverviewReport } from "@relayrunner/api-types";
-import { BASE_BOOK } from "@relayrunner/providers";
+import { BASE_BOOK, listRate } from "@relayrunner/providers";
 import { beforeAll, describe, expect, test } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
@@ -342,6 +342,34 @@ describe("overview", () => {
       expect.objectContaining({ provider: "tuist", minutes: 100, platforms: ["mac"], cost: 0.1 }),
       expect.objectContaining({ provider: "tuist", minutes: 2500, platforms: ["x64", "arm"] }),
     ]);
+  });
+
+  test("counts jobs to the second where the provider bills so, but not GitHub's side", async () => {
+    const installationId = 8429;
+    const { db, cookie } = await setUp("overview-seconds", installationId, 829);
+    const label = "depot-ubuntu-24.04-4";
+    // 90 seconds each: one with its stored cost, one the report prices.
+    const depot = {
+      repositoryId: 829,
+      labels: [label],
+      startedAt: new Date(COMPLETED - 90_000),
+      usageType: 2,
+      provider: "depot",
+    };
+    const perMinute = listRate(BASE_BOOK, "depot", label, COMPLETED)!;
+    await db
+      .insert(schema.jobTiming)
+      .values(timing(installationId, { ...depot, costMicros: Math.round(1.5e6 * perMinute) }));
+    await db
+      .insert(schema.jobTiming)
+      .values(timing(installationId, { ...depot, costMicros: null, costBasis: null }));
+
+    const res = await testing.call(env, "/overview?days=7", cookie);
+    const { totals } = (await res.json()) as OverviewReport;
+    expect(totals.minutes).toBe(3);
+    expect(totals.cost + totals.includedCost).toBeCloseTo(3 * perMinute, 2);
+    const github = BASE_BOOK.usd("github", "linux-4-core", COMPLETED)!;
+    expect(totals.githubCost).toBeCloseTo(4 * github, 2);
   });
 
   test("is behind the overview flag", async () => {

@@ -84,7 +84,8 @@ import {
   versusBaseline,
 } from "./job-times.ts";
 import { jobPerMinute, PUBLIC } from "./provider-report.ts";
-import { billedMinutes, freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
+import { jobBilledMinutes } from "./billed-minutes.ts";
+import { freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
 
 const timing = schema.jobTiming;
 const decision = schema.routeDecision;
@@ -758,7 +759,7 @@ function estimate(
     return {
       runner: runner.label,
       ms,
-      usd: rate === null ? null : billedMinutes(ms) * rate,
+      usd: rate === null ? null : jobBilledMinutes(labels, group, ms) * rate,
       runs: time.runs,
       ...basis,
       ...(time.varies && { varies: true }),

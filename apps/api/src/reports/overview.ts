@@ -37,6 +37,7 @@ import type { Db } from "../db/index.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { HOUR_MS } from "../time.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
   includedLedger,
@@ -47,7 +48,7 @@ import {
 } from "./included-minutes.ts";
 import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
 import { labelProviders, minuteRate } from "./provider-report.ts";
-import { freeInPublicRepos, jobOs } from "./runner-rates.ts";
+import { freeInPublicRepos, jobOs, tenths } from "./runner-rates.ts";
 import {
   type Buckets,
   bucketStarts,
@@ -69,6 +70,7 @@ interface RunnerRow {
   runnerGroupName: string;
   provider: string;
   public: number;
+  runMs: number;
   roundedMinutes: number;
   costMicros: number;
   unpricedMinutes: number;
@@ -82,6 +84,8 @@ const usd = (value: number) => Math.round(value * 100) / 100;
  */
 interface Priced {
   provider: string;
+  /** Billed minutes, as the provider bills them. */
+  minutes: number;
   cost: number;
   /** Null when the jobs can't be compared, with why in `skipped`. */
   github: number | null;
@@ -95,6 +99,7 @@ interface Priced {
 /** Prices runner rows at `at`, remembering what each runner's labels say. */
 function pricer(book: PriceBook) {
   const providerOf = labelProviders();
+  const billedOn = billedMinutesReader();
   return (row: RunnerRow, at: number): Priced => {
     const labels = JSON.parse(row.labels) as string[];
     const group = row.runnerGroupName || null;
@@ -103,9 +108,13 @@ function pricer(book: PriceBook) {
       : row.provider || providerOf(row.labels, group);
     const isPrivate = row.public ? false : null;
     const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
-    const cost = row.costMicros / MICROS + row.unpricedMinutes * rate;
+    const minutes = billedOn(row.labels, group, row.runMs, row.roundedMinutes);
+    // The rollup keeps unpriced jobs' minutes rounded up only: billed by the second, they're taken
+    // as the same share of the row's time as of its rounded minutes.
+    const billedShare = row.roundedMinutes ? minutes / row.roundedMinutes : 1;
+    const cost = row.costMicros / MICROS + row.unpricedMinutes * billedShare * rate;
     const none = { github: null, system: null, use: null, githubUse: null };
-    if (provider === "machine") return { provider, cost, ...none, skipped: "machine" };
+    if (provider === "machine") return { provider, minutes, cost, ...none, skipped: "machine" };
 
     const env = environmentFor(labels, group, null);
     const label = labelOfEnvironment(env.key);
@@ -114,12 +123,12 @@ function pricer(book: PriceBook) {
     const use: JobUse = {
       provider,
       cost,
-      minutes: row.roundedMinutes,
+      minutes,
       vcpus,
       platform: platformOf(system ?? jobOs(labels)),
       standard: provider === "github" && freeInPublicRepos(labels, group),
     };
-    const base = { provider, cost, ...none, use };
+    const base = { provider, minutes, cost, ...none, use };
     if (provider === "github")
       // The same runner on both sides. A larger runner's label may not name its rate.
       return {
@@ -137,7 +146,13 @@ function pricer(book: PriceBook) {
     const standard = match === "macos" || Object.hasOwn(GITHUB_LABELS, match);
     const githubRate = row.public && standard ? 0 : (book.usd("github", match, at) ?? 0);
     const github = row.roundedMinutes * githubRate;
-    const githubUse = { ...use, provider: "github", cost: github, standard };
+    const githubUse = {
+      ...use,
+      provider: "github",
+      minutes: row.roundedMinutes,
+      cost: github,
+      standard,
+    };
     return { ...base, github, system, skipped: null, githubUse };
   };
 }
@@ -210,7 +225,7 @@ const emptySums = (): Sums => ({
 function add(sums: Sums, row: HourRow, counted: Counted) {
   sums.jobs += row.jobs;
   sums.failed += row.failed;
-  sums.minutes += row.roundedMinutes;
+  sums.minutes += counted.minutes;
   sums.cost += counted.cost - counted.covered;
   sums.included += counted.covered;
   if (counted.github !== null) {
@@ -236,7 +251,7 @@ function totalsOf(sums: Sums): OverviewTotals {
     runP90Ms: percentile(sums.runs, 0.9),
     waitP50Ms: percentile(sums.waits, 0.5),
     waitP90Ms: percentile(sums.waits, 0.9),
-    minutes: sums.minutes,
+    minutes: tenths(sums.minutes),
     cost: usd(sums.cost),
     includedCost: usd(sums.included),
     comparedCost: sums.compared === null ? null : usd(sums.compared),
@@ -350,7 +365,7 @@ export async function overviewReport(
         includedCost: 0,
       };
       provider.jobs += row.jobs;
-      provider.minutes += row.roundedMinutes;
+      provider.minutes += counted.minutes;
       provider.cost += net;
       provider.includedCost += counted.covered;
       providers.set(counted.provider, provider);

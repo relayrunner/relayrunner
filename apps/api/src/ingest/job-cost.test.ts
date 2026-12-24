@@ -82,6 +82,19 @@ describe("estimateJobCost", () => {
     });
   });
 
+  test.each([
+    ["to the second", "depot-ubuntu-24.04-4", 2.5],
+    ["in whole minutes", "blacksmith-4vcpu-ubuntu-2404", 3],
+  ])("a provider that bills %s", async (_, label, minutes) => {
+    const book = await loadPriceBook(db);
+    const perMinute = minuteRate(book, [label], null, true, completedAt.getTime());
+    expect(perMinute).toBeGreaterThan(0);
+    expect(await estimate({ labels: [label], runnerGroupName: null })).toMatchObject({
+      usageType: USAGE_TYPE.subscription,
+      costMicros: Math.round(minutes * perMinute * 1_000_000),
+    });
+  });
+
   test("GitHub's standard runners in a public repo are free", async () => {
     expect(await estimate({ repositoryId: PUBLIC_REPO })).toEqual({
       usageType: USAGE_TYPE.github,
