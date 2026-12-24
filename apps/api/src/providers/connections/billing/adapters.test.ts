@@ -751,7 +751,7 @@ describe("Jog", () => {
       tz: "UTC",
     });
     const runs = new URL(urls.find((u) => u.includes("/advice/runs"))!);
-    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00.000Z");
+    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00Z");
     expect(headers).toEqual({
       "/api/orgs/acme/billing/days": "1",
       "/api/orgs/acme/advice/runs": "5",
