@@ -1,7 +1,8 @@
-import { sql } from "drizzle-orm";
-import { beforeAll, describe, expect, test } from "vitest";
+import { eq, sql } from "drizzle-orm";
+import { beforeEach, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { buildRouteDecisionHours } from "../ingest/route-decision-hours.ts";
 import { routeOutcomes } from "./route-outcomes.ts";
 import { DAILY_READ_ROWS } from "./day-reads.ts";
 import * as testing from "../testing.ts";
@@ -9,7 +10,7 @@ import { DAY_MS } from "../time.ts";
 
 let env: Env;
 
-beforeAll(async () => {
+beforeEach(async () => {
   env = await testing.createTestEnv();
 });
 
@@ -91,7 +92,16 @@ describe("route outcomes", () => {
       cookie,
     );
     expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({ runs: 6, bucketMs: DAY });
+    const answer = await res.json();
+    expect(answer).toMatchObject({ runs: 6, bucketMs: DAY });
+
+    // The same answer once the days are summed, and none for someone outside the workspace.
+    const path = `/workspaces/${id}/route-outcomes?from=${origin}&to=${origin + 2.5 * DAY}&origin=${origin}`;
+    for (let run = 0; run < 4; run += 1) await buildRouteDecisionHours(db);
+    await db.delete(schema.routeDecision).where(eq(schema.routeDecision.workspaceId, id));
+    expect(await (await testing.call(env, path, cookie)).json()).toEqual(answer);
+    const stranger = await testing.signIn(env);
+    expect((await testing.call(env, path, stranger.cookie)).ok).toBe(false);
   });
 
   test("reads a busy window by the reader's days, into day or week bars", async () => {

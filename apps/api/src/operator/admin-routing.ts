@@ -1,25 +1,24 @@
 /**
  * Routing health for Admin › Routing: how relays ended across every workspace (got a runner right
  * away, queued for a full machine, or couldn't route), why they couldn't, and how long jobs waited
- * for a machine. Reads tables we already keep: route_decision (relays that got a runner, and
- * whether they waited), activity_event's `job.unroutable` (relays that failed, with or without a
+ * for a machine. Reads the counts of route decisions (relays that got a runner, and whether
+ * they waited), activity_event's `job.unroutable` (relays that failed, with or without a
  * walk down the runner order), and workflow_job (when each job on a machine's `rr-` label was
  * queued and started). Our own workspaces and test accounts' are left out, as in the operator pings.
  *
  * Database cost: D1 runs one query at a time, so a slow one here holds up webhooks. The reads run
- * one after another, each over a day or less, so others get a turn in between. The decisions are
- * read per workspace from route_decision_step_workspace_idx, and the jobs by date from
- * workflow_job_kind_created_idx.
+ * one after another, so others get a turn in between. The decisions come from route_decision_hour, the
+ * jobs by date from workflow_job_kind_created_idx, a few hours a read.
  */
-import { and, eq, gte, lt, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import { testAccounts } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
-import { DAY_MS, HOUR_MS } from "../time.ts";
-import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
+import { HOUR_MS } from "../time.ts";
+import { readDecisions } from "../reports/route-decision-read.ts";
 import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
 import { leadReason } from "../reports/unroutable.ts";
 import type {
@@ -130,21 +129,6 @@ export function peakWaiting(
 }
 
 /**
- * The relays from `from` up to `to` that queued for a full machine, per workspace and bucket. Only
- * the machine step queues, and only its decisions' rows are looked up.
- */
-export function queuedQuery(from: number, to: number, bucket: SQL) {
-  const { routeDecision: decision, workspace } = schema;
-  return sql`
-    select ${decision.workspaceId} as workspaceId, ${bucket} as bucket, count(*) as jobs
-    from ${workspace} cross join ${decision}
-    where ${decision.step} = 'machine' and ${decision.workspaceId} = ${workspace.id}
-      and ${decision.createdAt} >= ${from} and ${decision.createdAt} < ${to}
-      and ${decision.waitedAt} is not null
-    group by 1, 2`;
-}
-
-/**
  * The jobs queued from `from` up to `to` on a machine's label. By the job's own date, since re-running
  * a run's failed jobs queues new ones with no new relay decision.
  */
@@ -169,8 +153,6 @@ export function machineJobsQuery(db: Db, from: number, to: number) {
       ),
     );
 }
-
-type QueuedCount = Omit<DecisionCount, "step">;
 
 /** `from` to `to` in steps of `stepMs`, one read each, so other queries get a turn in between. */
 function* slices(from: number, to: number, stepMs: number) {
@@ -208,15 +190,7 @@ export async function routingHealth(
     .select({ workspaceId: event.workspaceId, data: event.data, occurredAt: event.occurredAt })
     .from(event)
     .where(and(eq(event.type, "job.unroutable"), gte(event.occurredAt, new Date(from))));
-  const decisions: DecisionCount[] = [];
-  const waited: QueuedCount[] = [];
-  const bucketSql = sql`cast((${schema.routeDecision.createdAt} - ${from}) / ${bucketMs} as integer)`;
-  for (const [start, end] of slices(from, to, DAY_MS)) {
-    decisions.push(
-      ...(await db.all<DecisionCount>(decisionsQuery(new Date(start), new Date(end), bucketSql))),
-    );
-    waited.push(...(await db.all<QueuedCount>(queuedQuery(start, end, bucketSql))));
-  }
+  const decisions = await readDecisions(db, { from, to }, { origin: from, bucketMs });
   // Jobs queued up to a route's lifetime before the window can still be waiting in it.
   const jobs = [];
   for (const [start, end] of slices(from - ROUTE_TTL_MS, to, JOBS_SLICE_MS))
@@ -253,21 +227,18 @@ export async function routingHealth(
   for (const row of decisions) {
     // A relay that couldn't route is counted from its event below, which setup failures have too.
     if (row.step === null || !counted(row.workspaceId)) continue;
-    tally(row.workspaceId).relays += row.jobs;
-    routed += row.jobs;
+    const t = tally(row.workspaceId);
     const bucket = buckets[row.bucket];
-    if (bucket) bucket.routed += row.jobs;
-  }
-  // The decisions include the ones that queued: move those over.
-  for (const row of waited) {
-    if (!counted(row.workspaceId)) continue;
-    tally(row.workspaceId).queued += row.jobs;
-    queued += row.jobs;
-    routed -= row.jobs;
-    const bucket = buckets[row.bucket];
-    if (!bucket) continue;
-    bucket.queued += row.jobs;
-    bucket.routed -= row.jobs;
+    t.relays += row.jobs;
+    // Only a machine queues.
+    if (row.step === "machine" && row.outcome === "waited") {
+      queued += row.jobs;
+      t.queued += row.jobs;
+      if (bucket) bucket.queued += row.jobs;
+    } else {
+      routed += row.jobs;
+      if (bucket) bucket.routed += row.jobs;
+    }
   }
 
   const reasonCounts = new Map<string, ReasonCount>();
@@ -358,7 +329,8 @@ export async function routingHealth(
     (a, b) =>
       b.unroutable - a.unroutable ||
       (b.p95WaitMs ?? -1) - (a.p95WaitMs ?? -1) ||
-      b.relays - a.relays,
+      b.relays - a.relays ||
+      a.name.localeCompare(b.name),
   );
 
   return {

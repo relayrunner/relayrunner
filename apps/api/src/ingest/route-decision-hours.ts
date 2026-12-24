@@ -54,7 +54,10 @@ interface Group {
   decisions: number;
 }
 
-function outcomeOf(group: Group): Pick<DecisionHour, "outcome" | "reason"> {
+/** How a decision ended, and why it moved on. */
+export function outcomeOf(
+  group: Pick<Group, "step" | "waited" | "skipped">,
+): Pick<DecisionHour, "outcome" | "reason"> {
   if (group.step === null) return { outcome: "failed", reason: "" };
   if (group.waited) return { outcome: "waited", reason: "" };
   const reason = moveReason(JSON.parse(group.skipped) as { reason: string }[]);
