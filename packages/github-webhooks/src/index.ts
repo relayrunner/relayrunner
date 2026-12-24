@@ -16,3 +16,6 @@ export {
 } from "./message.ts";
 export const WEBHOOK_QUEUE = "relayrunner-github-webhooks";
 export const WEBHOOK_DLQ = "relayrunner-github-webhooks-dlq";
+
+/** A batch's queue by its production name, which staging's queues put `staging-` in (docs/staging.md). */
+export const queueName = (queue: string) => queue.replace(/^relayrunner-staging-/, "relayrunner-");
