@@ -1,6 +1,6 @@
 // The day of the month each provider's month starts over on a GitHub account, for its monthly spend
 // limit and the free minutes RelayRunner counts: the day an owner or admin picked, else the day the
-// provider's connection reports (Groundbox, Avrea and Ubicloud, read by the hourly sync), else the
+// provider's connection reports (Groundbox, Avrea, Depot and Ubicloud, read by the hourly sync), else the
 // 1st. setResetDay and setReportedDay (src/providers/prices/provider-spend.ts) change them. GitHub's
 // own minutes aren't here: GitHub says when those reset. Nor are Groundbox's, Avrea's and a connected
 // Jog's free minutes, which are read live and follow the provider's own dates whatever is picked.

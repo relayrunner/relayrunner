@@ -1,7 +1,9 @@
 // Depot's GitHub Actions API: Connect RPC (JSON over HTTP) with an organization token.
 // https://depot.dev/docs/api/github-actions-api and its OpenAPI spec at
 // https://depot.dev/openapi/depot-github-actions/v1.json. Jobs carry GitHub's job id, billable
-// seconds and queue seconds, but no cost, so cost stays an estimate from list prices.
+// seconds and queue seconds, but no cost, so cost stays an estimate from list prices. Its usage
+// projection says when the billing period starts.
+import { reportedResetDay } from "@relayrunner/runner-order";
 import {
   type AdapterContext,
   type BillingAdapter,
@@ -49,6 +51,42 @@ export function depotJob(job: DepotJob): JobUsage | null {
   };
 }
 
+/** Every finished job in the window. */
+async function finishedJobs(ctx: AdapterContext, window: UsageWindow) {
+  const jobs: JobUsage[] = [];
+  let pageToken: string | undefined;
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const response = await call<{ jobs?: DepotJob[]; nextPageToken?: string | null }>(
+      ctx,
+      "ListGithubActionsJobs",
+      {
+        timeRange: { startAt: window.start.toISOString(), endAt: window.end.toISOString() },
+        statuses: ["GITHUB_ACTIONS_JOB_STATUS_FINISHED"],
+        pageSize: 250,
+        ...(pageToken ? { pageToken } : {}),
+      },
+    );
+    for (const job of response.jobs ?? []) {
+      const usage = depotJob(job);
+      if (usage) jobs.push(usage);
+    }
+    pageToken = response.nextPageToken ?? undefined;
+    if (!pageToken) return jobs;
+  }
+  throw new ProviderApiError(`more than ${MAX_PAGES} pages of Depot jobs`);
+}
+
+/** The day the organization's billing period starts on, or null when Depot doesn't say. */
+async function billingDay(ctx: AdapterContext) {
+  // Without a time range, Depot answers for the current billing period.
+  const period = await call<{ periodStart?: string; periodEnd?: string }>(
+    ctx,
+    "GetGithubActionsUsageProjection",
+    {},
+  );
+  return reportedResetDay(date(period.periodStart), date(period.periodEnd));
+}
+
 export const depot: BillingAdapter = {
   async verify(ctx) {
     const { connections } = await call<{ connections?: { account?: string }[] }>(
@@ -59,27 +97,12 @@ export const depot: BillingAdapter = {
     return { accountName: text(connections?.[0]?.account) };
   },
 
-  async usage(ctx, window: UsageWindow) {
-    const jobs: JobUsage[] = [];
-    let pageToken: string | undefined;
-    for (let page = 0; page < MAX_PAGES; page++) {
-      const response = await call<{ jobs?: DepotJob[]; nextPageToken?: string | null }>(
-        ctx,
-        "ListGithubActionsJobs",
-        {
-          timeRange: { startAt: window.start.toISOString(), endAt: window.end.toISOString() },
-          statuses: ["GITHUB_ACTIONS_JOB_STATUS_FINISHED"],
-          pageSize: 250,
-          ...(pageToken ? { pageToken } : {}),
-        },
-      );
-      for (const job of response.jobs ?? []) {
-        const usage = depotJob(job);
-        if (usage) jobs.push(usage);
-      }
-      pageToken = response.nextPageToken ?? undefined;
-      if (!pageToken) return { jobs, days: [] };
-    }
-    throw new ProviderApiError(`more than ${MAX_PAGES} pages of Depot jobs`);
+  async usage(ctx, window) {
+    const [jobs, resetDay] = await Promise.all([
+      finishedJobs(ctx, window),
+      // Only a date, so the jobs are kept without it.
+      billingDay(ctx).catch(() => null),
+    ]);
+    return { jobs, days: [], resetDay };
   },
 };
