@@ -170,7 +170,9 @@ test("adds up a busy workspace's days as one read of the window would", async ()
       'failure', ${midnight}, 0, 0
     from json_each(${JSON.stringify(Array.from({ length: DAILY_READ_ROWS }, (_, i) => i))})`);
 
-  const setup = await routerSetup(db, workspace.id);
+  const { db: watched, most } = testing.watchOverlap(db);
+  const setup = await routerSetup(watched, workspace.id);
+  expect(most()).toBe(1);
   expect(setup.workflows).toMatchObject([
     { workflow: "Fill", runs: 1, routedRuns: 0, jobs: [{ runs: DAILY_READ_ROWS, minutes: null }] },
     {

@@ -6,6 +6,7 @@ import type { Env } from "../env.ts";
 import {
   confidence,
   type JobTimesReport,
+  jobTimesReport,
   quantile,
   SAMPLE_CAP,
   type Stat,
@@ -20,6 +21,7 @@ import { claimRunnerJobs, recordJobTiming } from "../ingest/job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { setJobMachine } from "../ingest/jobs.ts";
 import { DAILY_READ_ROWS } from "./day-reads.ts";
+import { withPrior } from "./report-window.ts";
 import { routerFlow } from "./router-flow.ts";
 import * as testing from "../testing.ts";
 
@@ -483,6 +485,11 @@ describe("job times report", () => {
     expect(workflows[0]!.jobs).toHaveLength(1);
 
     const window = { from: now - 14 * 24 * HOUR, to: now };
+    // A window with a trend reads the one before it too, but never two queries at once.
+    const { db: watched, most } = testing.watchOverlap(db);
+    await jobTimesReport(watched, workspaceId, withPrior({ from: now - 7 * 24 * HOUR, to: now }));
+    expect(most()).toBe(1);
+
     const flow = await routerFlow(db, workspaceId, window);
     expect(flow.links).toHaveLength(1);
     // Day d's jobs bill d + 1 minutes each.
