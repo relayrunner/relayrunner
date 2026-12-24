@@ -11,7 +11,7 @@ export interface ProviderCounts {
   jobs: number;
   /** Jobs that failed or timed out. Cancelled jobs count in neither. */
   failures: number;
-  /** Minutes after rounding each job up, as the services bill. */
+  /** Minutes after rounding each job up: to the second for services that bill so, else to the minute. */
   billedMinutes: number;
   /** Estimated USD at list price, for the jobs on runner types with a known price. */
   cost: number;

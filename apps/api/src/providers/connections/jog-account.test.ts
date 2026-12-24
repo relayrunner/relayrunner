@@ -59,11 +59,25 @@ describe("jogMinutesView", () => {
     usedMinutes: 3100,
     burnRatePerHour: null,
     cycleStart: "2026-12-01T00:00:00.000Z",
+    resetsAt: "2027-01-01T00:00:00.000Z",
     syncedAt: null,
   };
 
   test("shows Jog's count when connected, and the estimate otherwise", () => {
     expect(jogMinutesView(reading(), estimate).usedMinutes).toBe(4200);
     expect(jogMinutesView({ ok: false, reason: "not_connected" }, estimate)).toBe(estimate);
+  });
+
+  test("Jog's own count is for the calendar month, whatever day is set", () => {
+    const moved = {
+      ...estimate,
+      cycleStart: "2026-12-15T00:00:00.000Z",
+      resetsAt: "2027-01-15T00:00:00.000Z",
+    };
+    expect(jogMinutesView(reading(), moved, Date.UTC(2026, 11, 20))).toMatchObject({
+      cycleStart: "2026-12-01T00:00:00.000Z",
+      resetsAt: "2027-01-01T00:00:00.000Z",
+      resetReported: true,
+    });
   });
 });

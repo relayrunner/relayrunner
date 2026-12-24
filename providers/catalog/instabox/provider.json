@@ -8,6 +8,10 @@
   "setup": "Sign up for InstaBox and connect GitHub from the CI page of its dashboard. The Free plan runs instabox-medium only, and macOS runners need a paid plan.",
   "dashboardUrl": "https://instabox.sh",
   "docsUrl": "https://instabox.sh/docs/use-cases/ci",
+  "billedBySecond": {
+    "exceptPlatforms": ["macos"],
+    "source": "https://instabox.sh/docs/use-cases/ci"
+  },
   "routing": {
     "labelPrefixes": ["instabox-"],
     "appSlug": "instabox"

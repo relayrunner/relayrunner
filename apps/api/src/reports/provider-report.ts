@@ -6,6 +6,7 @@
 // Database cost: one or two statements, each a range of job_timing_installation_idx (the
 // workspace's installations, completed in the window), grouped by the columns environmentFor reads.
 // The provider is worked out from each group's labels afterwards, since it's derived and not stored.
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import {
   cents,
@@ -15,6 +16,7 @@ import {
   pricePeriods,
   rateFor,
   runnerClass,
+  tenths,
 } from "./runner-rates.ts";
 import {
   FAILED,
@@ -22,6 +24,7 @@ import {
   SAMPLES,
   windowWhere,
   BILLED_MINUTES,
+  DURATION_MS,
   RUNNER_FAILED,
   WAIT_MS,
 } from "./job-sql.ts";
@@ -78,6 +81,7 @@ interface Row {
   successes: number;
   failures: number;
   billed_minutes: number;
+  run_ms: number;
   /** Of those, the jobs and minutes in public repos, where GitHub's standard runners are free. */
   public_runs: number;
   public_billed_minutes: number;
@@ -195,7 +199,8 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
   const rows = await db.all<Row>(sql`
     select ${prices.period} as period, ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
       count(*) as runs, sum(${OK}) as successes, sum(${FAILED}) as failures,
-      sum(${BILLED_MINUTES}) as billed_minutes, sum(${PUBLIC}) as public_runs,
+      sum(${BILLED_MINUTES}) as billed_minutes,
+      sum(${DURATION_MS}) as run_ms, sum(${PUBLIC}) as public_runs,
       sum(case when ${PUBLIC} then ${BILLED_MINUTES} else 0 end) as public_billed_minutes,
       sum(${table.queuedAt} is not null) as waits,
       sum(coalesce(${WAIT_MS} < ${QUICK_START_MS}, 0)) as quick_starts,
@@ -205,6 +210,7 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
     where ${where(workspaceId, window)}
     group by ${sql.join([...prices.groupBy, table.labels, table.runnerGroupName], sql`, `)}`);
 
+  const billedOn = billedMinutesReader();
   const groups = new Map<string, Group>();
   for (const row of rows) {
     const labels = JSON.parse(row.labels) as string[];
@@ -214,7 +220,12 @@ async function runnerGroups(db: Db, workspaceId: string, window: Window, now: nu
     const rateAt = (at: number) =>
       perMinuteOf(book, provider, env, labels, row.runner_group_name, at);
     const perMinute = rateAt(prices.at(Number(row.period)));
-    const billedMinutes = Number(row.billed_minutes);
+    const billedMinutes = billedOn(
+      labels,
+      row.runner_group_name,
+      Number(row.run_ms),
+      Number(row.billed_minutes),
+    );
     // GitHub's standard runners are free in public repos; larger runners and the services charge
     // either way.
     const charged =
@@ -268,7 +279,7 @@ function countsOf(bucket: Bucket, c: Sums): ProviderCounts & { stat: Stat } {
   return {
     jobs: bucket.runs,
     failures: c.failures,
-    billedMinutes: c.billedMinutes,
+    billedMinutes: tenths(c.billedMinutes),
     cost: cents(c.cost),
     unpricedJobs: c.unpricedJobs,
     waits: c.waits,
@@ -365,12 +376,13 @@ interface MinuteRow {
   labels: string;
   runner_group_name: string | null;
   minutes: number;
+  run_ms: number;
 }
 
 // Billed minutes in `window` by label set, and by bar when `bar` says which one a job is in.
 const minutesQuery = (workspaceId: string, window: Window, bar: SQL) => sql`
   select ${bar} as bucket, ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
-    sum(${BILLED_MINUTES}) as minutes
+    sum(${BILLED_MINUTES}) as minutes, sum(${DURATION_MS}) as run_ms
   from ${table}
   where ${where(workspaceId, window)}
   group by 1, 2, 3`;
@@ -402,17 +414,22 @@ async function providerMinutes(
     minutes: {},
   }));
   const providerOf = labelProviders();
+  const billedOn = billedMinutesReader();
+  const minutesOf = (row: MinuteRow) =>
+    billedOn(row.labels, row.runner_group_name, Number(row.run_ms), Number(row.minutes));
   for (const row of rows) {
     const provider = providerOf(row.labels, row.runner_group_name);
     if (provider === "machine") continue;
     const { minutes } = bars[Math.min(bars.length - 1, Number(row.bucket))]!;
-    minutes[provider] = (minutes[provider] ?? 0) + Number(row.minutes);
+    minutes[provider] = (minutes[provider] ?? 0) + minutesOf(row);
   }
   const prior = new Map<string, number>();
   for (const row of priorRows) {
     const provider = providerOf(row.labels, row.runner_group_name);
-    prior.set(provider, (prior.get(provider) ?? 0) + Number(row.minutes));
+    prior.set(provider, (prior.get(provider) ?? 0) + minutesOf(row));
   }
+  for (const { minutes } of bars)
+    for (const provider of Object.keys(minutes)) minutes[provider] = tenths(minutes[provider]!);
   return { bars, prior: trend ? prior : null };
 }
 
@@ -436,7 +453,7 @@ export async function providersOverview(
     provider,
     ...totalOf(groups),
     runners: runnersOf(groups),
-    priorBilledMinutes: minutes?.prior ? (minutes.prior.get(provider) ?? 0) : null,
+    priorBilledMinutes: minutes?.prior ? tenths(minutes.prior.get(provider) ?? 0) : null,
   }));
   providers.sort((a, b) => b.jobs - a.jobs);
   return {

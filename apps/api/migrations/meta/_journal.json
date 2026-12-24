@@ -1146,8 +1146,15 @@
     {
       "idx": 163,
       "version": "6",
-      "when": 1799193600001,
-      "tag": "20270106010000_rollup_usage_sent",
+      "when": 1799280000000,
+      "tag": "20270107000000_provider_reset_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "6",
+      "when": 1799280000001,
+      "tag": "20270107010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

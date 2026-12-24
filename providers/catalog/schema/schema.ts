@@ -4,6 +4,7 @@
 import { z } from "zod";
 
 const url = z.url();
+const PLATFORM = z.enum(["linux", "arm", "windows", "windows-arm", "macos"]);
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "a day, like 2026-12-01");
 
 /**
@@ -39,6 +40,19 @@ export const ProviderFile = z
       .strict()
       .optional()
       .describe("Where actions/cache goes on its runners, and its docs page that says so."),
+    billedBySecond: z
+      .object({
+        exceptPlatforms: z
+          .array(PLATFORM)
+          .optional()
+          .describe("Platforms whose jobs it still rounds up to the whole minute."),
+        source: url.describe("The provider's page that says so."),
+      })
+      .strict()
+      .optional()
+      .describe(
+        "Set when it bills a job's time by the second. Left out, each job counts as whole minutes, rounded up.",
+      ),
     routing: z
       .object({
         labelPrefixes: z
@@ -105,7 +119,6 @@ export const ProviderFile = z
     path: ["labels"],
   });
 
-const PLATFORM = z.enum(["linux", "arm", "windows", "windows-arm", "macos"]);
 const SIZE_MAP = z
   .record(z.string().regex(/^\d+$/), z.string())
   .describe("vCPUs → the label that asks for that size. `{runId}` stands for the run's id.");

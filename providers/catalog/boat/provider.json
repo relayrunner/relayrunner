@@ -8,6 +8,9 @@
   "setup": "Get Boat's $20 plan or higher, then run boat ci connect to install the boat CI GitHub App on your organization.",
   "dashboardUrl": "https://boat.dev",
   "docsUrl": "https://docs.boat.dev/ci",
+  "billedBySecond": {
+    "source": "https://docs.boat.dev/ci#cost"
+  },
   "routing": {
     "labelPrefixes": ["boat-", "boat/"],
     "appSlug": "boat",

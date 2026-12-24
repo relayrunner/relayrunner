@@ -1,6 +1,8 @@
 import { includedAllowances, twoVcpuMinute } from "@relayrunner/providers";
 import { describe, expect, test } from "vitest";
-import { includedLedger, type JobUse, type Pool, poolUse } from "./included-minutes.ts";
+import { createDb, schema } from "../db/index.ts";
+import * as testing from "../testing.ts";
+import { includedLedger, type JobUse, loadPools, type Pool, poolUse } from "./included-minutes.ts";
 
 const DEC = Date.UTC(2026, 11, 10);
 const JAN = Date.UTC(2027, 0, 2);
@@ -11,6 +13,7 @@ const pool = (pool: Partial<Pool>): Pool => ({
   usd: null,
   unit: "github",
   platforms: null,
+  resetDay: 1,
   multipliers: {},
   ...pool,
 });
@@ -34,6 +37,15 @@ describe("includedLedger", () => {
     expect(run(1000, DEC + 1)!.share).toBe(0.5);
     expect(run(100, DEC + 2)!.share).toBe(0);
     expect(run(100, JAN)!.share).toBe(1);
+  });
+
+  test("starts again on the provider's reset day", () => {
+    const share = includedLedger([pool({ unit: "minute", provider: "jog", resetDay: 15 })]);
+    const run = (at: number) => share(job({ provider: "jog", minutes: 2000 }), at)!.share;
+    expect(run(Date.UTC(2026, 11, 14))).toBe(1);
+    expect(run(Date.UTC(2026, 11, 15))).toBe(1);
+    // January 2 is still in the period that began on December 15.
+    expect(run(JAN)).toBe(0);
   });
 
   test("covers nothing for a provider without an allowance", () => {
@@ -101,5 +113,39 @@ describe("includedAllowances", () => {
     expect(includedAllowances("groundbox", "free")).toHaveLength(1);
     expect(includedAllowances("groundbox", "monthly")).toEqual([]);
     expect(includedAllowances("depot")).toEqual([]);
+  });
+});
+
+describe("loadPools", () => {
+  test("starts Jog's minutes on its reset day, until Jog is connected and counts its own month", async () => {
+    const env = await testing.createTestEnv();
+    const { cookie } = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, cookie, "Acme", "acme-pools");
+    const db = createDb(env.DB);
+    const { installationId } = workspace;
+    await db.insert(schema.providerResetDay).values({ installationId, provider: "jog", day: 15 });
+    const jogDay = async () =>
+      (await loadPools(db, installationId)).find((p) => p.provider === "jog")?.resetDay;
+    expect(await jogDay()).toBe(15);
+    await db.insert(schema.providerConnection).values({
+      workspaceId: workspace.id,
+      provider: "jog",
+      token: "v1.sealed",
+      tokenHint: "cret",
+      options: {},
+    });
+    expect(await jogDay()).toBe(1);
+
+    // Free minutes keep the day the provider reports, whatever is picked for its spend limit.
+    const avrea = { workspaceId: workspace.id, provider: "avrea" };
+    await db.batch([
+      db
+        .insert(schema.providerConnection)
+        .values({ ...avrea, token: "v1.sealed", tokenHint: "cret", options: {} }),
+      db.insert(schema.providerReportedDay).values({ ...avrea, day: 12 }),
+      db.insert(schema.providerResetDay).values({ installationId, provider: "avrea", day: 20 }),
+    ]);
+    const pools = await loadPools(db, installationId);
+    expect(pools.find((p) => p.provider === "avrea")?.resetDay).toBe(12);
   });
 });

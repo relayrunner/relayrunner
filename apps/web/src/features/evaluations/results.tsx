@@ -395,7 +395,7 @@ export function Results({
           Today is the median of the workflow's last {plural(report.baseline.runs, "passing run")}{" "}
           {baselineWhere(report)} over 14 days. {name}'s runs ran back to back on one commit, so
           caches were warmer than usual. {hasWarm && `Warm is the median of ${warmRuns}. `}Costs are
-          list prices per minute, rounded up, with your own machines free.
+          list prices for the time each provider bills, with your own machines free.
         </p>
       )}
     </div>

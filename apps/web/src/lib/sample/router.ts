@@ -8,8 +8,10 @@
 import {
   DEFAULT_RUNNER_ORDER,
   type FreeMinutesProvider,
+  nextReset,
   type RunnerOrder,
 } from "@relayrunner/runner-order";
+import type { HostedProviderId } from "@relayrunner/providers";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
@@ -253,6 +255,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
   const free = sampleFreeMinutes(
     provider,
     sample !== `no-${provider}` && sample !== "balance-only",
+    reportedDays[provider] ?? resetDays[provider],
   );
   if (provider !== "blacksmith" || free.status !== "ok") return free;
   // What the sample's jobs have used this month (ledger.ts).
@@ -306,10 +309,21 @@ export function sampleRouterConnections() {
   };
 }
 
-// The API's answer: this month's spend and each one-time limit's.
+// The days Groundbox and Avrea report, which count until another is picked on the Router page.
+const reportedDays: NonNullable<ProviderSpend["reportedDays"]> = { groundbox: 12, avrea: 1 };
+const resetDays: NonNullable<ProviderSpend["resetDays"]> = { ...reportedDays };
+export function setSampleResetDay(provider: HostedProviderId, day: number) {
+  const previous = resetDays[provider] ?? 1;
+  resetDays[provider] = day;
+  return { provider, day, previous, resetsAt: nextReset(Date.now(), day).toISOString() };
+}
+
+// The API's answer: this month's spend, each one-time limit's, and the days months reset on.
 export function sampleProviderSpend(): {
   spend: ProviderSpend["month"];
   totals: ProviderSpend["totals"];
+  resetDays: ProviderSpend["resetDays"];
+  reportedDays: ProviderSpend["reportedDays"];
 } {
   const lanes = sampleLanes(daysThisMonth());
   const spent = (provider: string) =>
@@ -333,5 +347,7 @@ export function sampleProviderSpend(): {
       groundbox: 5.4,
     },
     totals: { luxor: 6.2 },
+    resetDays,
+    reportedDays,
   };
 }

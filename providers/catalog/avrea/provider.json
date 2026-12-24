@@ -9,6 +9,9 @@
   "dashboardUrl": "https://console.avrea.com",
   "docsUrl": "https://docs.avrea.com/runners/",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://avrea.com/pricing"
+  },
   "routing": {
     "labelPrefixes": ["avrea-"],
     "appSlug": "avrea"

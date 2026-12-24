@@ -6,6 +6,7 @@
 // far, and the same for the workspace's own GitHub account, which each line names.
 //
 // A self-hosted Ubicloud has no billing: its billing routes answer 501 BillingNotEnabled.
+import { reportedResetDay } from "@relayrunner/runner-order";
 import {
   ACCOUNT_MONTH_UNIT,
   type AdapterContext,
@@ -34,6 +35,8 @@ interface UbicloudItem {
 
 interface UbicloudInvoice {
   begin_time?: string;
+  // The first moment after the invoice's month.
+  end_time?: string;
   items?: UbicloudItem[];
 }
 
@@ -115,6 +118,10 @@ export const ubicloud: BillingAdapter = {
   // Only this month: the dashboard shows nothing older, and a finished month never changes.
   async usage(ctx) {
     const current = await get<UbicloudInvoice>(ctx, "/billing/invoice/current");
-    return { jobs: [], days: ubicloudMonth(current, ctx.account) };
+    return {
+      jobs: [],
+      days: ubicloudMonth(current, ctx.account),
+      resetDay: reportedResetDay(date(current.begin_time), date(current.end_time)),
+    };
   },
 };

@@ -9,13 +9,12 @@
 // Mirroring and other usage RelayRunner never sees, so it doesn't estimate one from jobs. Without a
 // connection, with a token Avrea refuses, or when the read fails, the step goes on taking jobs: a
 // missing number shouldn't stall CI.
-import { FREE_MINUTES } from "@relayrunner/runner-order";
+import { FREE_MINUTES, monthAfter, nextReset, periodStart } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import { log } from "../../log.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
-import { monthOf } from "../prices/provider-spend.ts";
 import { type AvreaFreeMinutes, avreaFreeMinutes } from "./billing/avrea.ts";
 import { ProviderAuthError } from "./billing/index.ts";
 import { openToken, type TokenKeys } from "./provider-tokens.ts";
@@ -89,6 +88,10 @@ export function avreaMinutes(reading: AvreaReading | null): MinutesUsage | null 
 export interface AvreaMinutesView extends MinutesUsage {
   reason: AvreaReadFailure | "no_free_minutes" | null;
   cycleStart: string;
+  // When Avrea's billing period ends and the credit starts over (ISO).
+  resetsAt: string;
+  // The date is the provider's own, so no reset day set here moves it.
+  resetReported?: true;
   syncedAt: string | null;
 }
 
@@ -99,7 +102,8 @@ export function avreaMinutesView(reading: AvreaReading, now = Date.now()): Avrea
     quotaMinutes: FREE_MINUTES.avrea,
     usedMinutes: 0,
     burnRatePerHour: null,
-    cycleStart: monthOf(now).toISOString(),
+    cycleStart: periodStart(now).toISOString(),
+    resetsAt: nextReset(now).toISOString(),
     syncedAt: null,
   };
   if (!reading.ok) return { ...base, status: "not_available", reason: reading.reason };
@@ -113,5 +117,7 @@ export function avreaMinutesView(reading: AvreaReading, now = Date.now()): Avrea
     quotaMinutes: free.total,
     usedMinutes: free.used,
     cycleStart: free.periodStart ?? view.cycleStart,
+    resetsAt: monthAfter(free.periodStart) ?? view.resetsAt,
+    resetReported: true,
   };
 }

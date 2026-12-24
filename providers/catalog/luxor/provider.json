@@ -9,6 +9,9 @@
   "dashboardUrl": "https://luxor.ai",
   "docsUrl": "https://luxor.ai/docs/runners/quickstart",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://luxor.ai/docs/pricing"
+  },
   "routing": {
     "labelPrefixes": ["luxor-", "tenki-"],
     "appSlug": "luxor|tenki"

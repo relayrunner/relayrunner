@@ -2,7 +2,13 @@
 // adds up its own way, so a total on one page matches the same total on another. To change what the
 // sample workspace runs, change JOBS here.
 import type { JobTypeSource } from "@relayrunner/api-types";
-import { BASE_BOOK, listRate, type ProviderId, type RunnerPlatform } from "@relayrunner/providers";
+import {
+  BASE_BOOK,
+  billedJobSeconds,
+  listRate,
+  type ProviderId,
+  type RunnerPlatform,
+} from "@relayrunner/providers";
 import { FREE_MINUTES } from "@relayrunner/runner-order";
 import { DAY_MS } from "../job-times.ts";
 import type { FlowRoute } from "../router-flow";
@@ -194,7 +200,7 @@ export type Lane = Omit<SampleJob, "places"> & {
   runs: number;
   /** How long its runs took in all, in seconds. */
   runSeconds: number;
-  /** Billed minutes: every run rounded up. */
+  /** Billed minutes: every run rounded up as its provider bills. */
   minutes: number;
   /** At list price. */
   cost: number;
@@ -204,6 +210,11 @@ export type Lane = Omit<SampleJob, "places"> & {
 export const laneLengths = (lane: Pick<Lane, "seconds">) =>
   LENGTHS.map((length) => lane.seconds * length);
 
+const billedSeconds = ({ provider, label }: SampleRunner, seconds: number) =>
+  provider === "machine"
+    ? Math.ceil(seconds / 60) * 60
+    : billedJobSeconds(provider, label, seconds * 1000);
+
 /** The jobs over the `days` before now: every report scales the same 30 days. */
 export function sampleLanes(days: number): Lane[] {
   return JOBS.flatMap(({ places, ...rest }) =>
@@ -212,7 +223,7 @@ export function sampleLanes(days: number): Lane[] {
       const seconds = rest.seconds * (runner.provider === "machine" ? MACHINE_SPEED : 1);
       const scaled = Math.round((runs * days) / 30);
       const lengths = laneLengths({ seconds });
-      const billed = sum(lengths, (each) => Math.ceil(each / 60)) / LENGTHS.length;
+      const billed = sum(lengths, (each) => billedSeconds(runner, each) / 60) / LENGTHS.length;
       const minutes = Math.round(scaled * billed);
       const free = rest.repository === PUBLIC_REPO && runner.provider === "github";
       return {

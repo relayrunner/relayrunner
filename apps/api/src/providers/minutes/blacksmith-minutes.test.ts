@@ -109,8 +109,30 @@ describe("blacksmithMinutes", () => {
       // 720 / 2 vCPUs over 6 hours.
       burnRatePerHour: 60,
       cycleStart: "2026-11-01T00:00:00.000Z",
+      resetsAt: "2026-12-01T00:00:00.000Z",
       syncedAt: new Date(now - hour).toISOString(),
       readAt: new Date(now - hour).toISOString(),
+    });
+  });
+
+  test("counts from the day set for Blacksmith", async () => {
+    const id = await workspace();
+    await connect(id);
+    const db = createDb(env.DB);
+    const { installationId } = (await db.query.workspace.findFirst({
+      where: (t, { eq }) => eq(t.id, id),
+    }))!;
+    await db
+      .insert(schema.providerResetDay)
+      .values({ installationId: installationId!, provider: "blacksmith", day: 15 });
+    await db.insert(schema.providerDailyUsage).values([
+      { workspaceId: id, ...day("2026-11-14T00:00:00Z", 1000) },
+      { workspaceId: id, ...day("2026-11-15T00:00:00Z", 400) },
+    ]);
+    expect(await blacksmithMinutes(db, id, now)).toMatchObject({
+      usedMinutes: 200,
+      cycleStart: "2026-11-15T00:00:00.000Z",
+      resetsAt: "2026-12-15T00:00:00.000Z",
     });
   });
 
@@ -215,6 +237,11 @@ describe("GET /providers/spend", () => {
     );
     const response = await testing.call(env, "/providers/spend", active);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ spend: {}, totals: {} });
+    expect(await response.json()).toEqual({
+      spend: {},
+      totals: {},
+      resetDays: {},
+      reportedDays: {},
+    });
   });
 });

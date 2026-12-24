@@ -30,6 +30,10 @@ export interface FreeMinutes {
   usedMinutes: number;
   burnRatePerHour: number | null;
   cycleStart: string;
+  // When they start over: on the provider's reset day, or with `resetReported` the date the
+  // provider's own account says, whatever day is set here.
+  resetsAt: string;
+  resetReported?: true;
   // When the count was synced, or for Groundbox read.
   syncedAt: string | null;
   // The same, only for a count that can fall behind (Blacksmith's hourly sync): a strict limit stops

@@ -9,9 +9,8 @@
 // Without a connection, with a key Groundbox refuses, or when the read fails, the step takes the
 // job as it always has: a missing number shouldn't stall CI.
 import type { ProviderHeld } from "@relayrunner/activity";
-import { FREE_MINUTES } from "@relayrunner/runner-order";
+import { FREE_MINUTES, monthAfter, nextReset, periodStart } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
-import { cycleStart } from "../minutes/actions-billing.ts";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
@@ -123,6 +122,10 @@ export interface GroundboxMinutesView {
   usedMinutes: number;
   burnRatePerHour: null;
   cycleStart: string;
+  // When Groundbox says the free minutes start over, or the 1st when it doesn't (ISO).
+  resetsAt: string;
+  // The date is the provider's own, so no reset day set here moves it.
+  resetReported?: true;
   syncedAt: string | null;
   held: ProviderHeld["reason"] | null;
   ciSpentUsd: number | null;
@@ -141,7 +144,8 @@ export function groundboxMinutesView(
     quotaMinutes: FREE_MINUTES.groundbox,
     usedMinutes: 0,
     burnRatePerHour: null,
-    cycleStart: cycleStart(new Date(now)).toISOString(),
+    cycleStart: periodStart(now).toISOString(),
+    resetsAt: nextReset(now).toISOString(),
     syncedAt: null,
     held: null,
     ciSpentUsd: null,
@@ -168,5 +172,7 @@ export function groundboxMinutesView(
     quotaMinutes: free.included,
     usedMinutes: free.used,
     cycleStart: free.periodStart ?? view.cycleStart,
+    resetsAt: free.resetsAt ?? monthAfter(free.periodStart) ?? view.resetsAt,
+    resetReported: true,
   };
 }

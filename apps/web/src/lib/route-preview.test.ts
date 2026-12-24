@@ -28,6 +28,7 @@ const used = (usedMinutes: number): AccountUsage[] =>
   sampleRouterAccounts("team").map((account) => ({ ...account, usedMinutes }));
 
 const now = new Date("2026-11-30T12:00:00Z");
+const resetsAt = "2026-12-01T00:00:00.000Z";
 const month = (spend: Record<string, number>) => ({ month: spend, totals: {} });
 
 describe("previewRoute", () => {
@@ -174,7 +175,7 @@ describe("previewRoute", () => {
       { key: "blacksmith" as const, limit: { percent: 70 } },
       { key: "github" as const },
     ];
-    const minutes = { blacksmith: sampleFreeMinutes("blacksmith", true) }; // 2,140 of 3,000: 71%.
+    const minutes = { blacksmith: { ...sampleFreeMinutes("blacksmith", true), resetsAt } }; // 2,140 of 3,000: 71%.
     const past = previewRoute(steps, [], [], minutes, { now });
     expect(past.steps[0]).toEqual({
       state: "skipped",
@@ -195,7 +196,7 @@ describe("previewRoute", () => {
       { key: "groundbox" as const, limit: { percent: 40 } },
       { key: "github" as const },
     ];
-    const groundbox = sampleFreeMinutes("groundbox", true); // 1,260 of 3,000: 42%.
+    const groundbox = { ...sampleFreeMinutes("groundbox", true), resetsAt }; // 1,260 of 3,000: 42%.
     expect(previewRoute(steps, [], [], { groundbox }, { now }).steps[0]).toEqual({
       state: "skipped",
       reason: "Used 42% of the free minutes, past the 40% limit",
@@ -222,6 +223,22 @@ describe("previewRoute", () => {
     expect(under.steps[0]?.state).toBe("next");
     // Spend that couldn't be read never blocks.
     expect(previewRoute(steps, [], [], {}, { spend: null }).steps[0]?.state).toBe("next");
+  });
+
+  test("a skipped step comes back on its provider's reset day, or the date the provider reports", () => {
+    const groundbox = {
+      ...sampleFreeMinutes("groundbox", true),
+      resetsAt: "2026-12-15T00:00:00.000Z",
+    };
+    const spend = { month: { groundbox: 24 }, totals: {}, resetDays: { groundbox: 20 } };
+    const skip = (caps: object) =>
+      previewRoute([{ key: "groundbox", ...caps }], [], [], { groundbox }, { spend, now }).steps[0];
+    expect(skip({ limit: { percent: 40 } })).toMatchObject({ skip: "Skipped until Dec 15" });
+    expect(skip({ spendLimit: { usd: 20 } })).toMatchObject({ skip: "Skipped until Dec 20" });
+    // Under its minutes limit, a step with both waits for its spend limit's day.
+    expect(skip({ limit: { percent: 90 }, spendLimit: { usd: 20 } })).toMatchObject({
+      skip: "Skipped until Dec 20",
+    });
   });
 
   test("a used-up one-time limit reads its own spend and doesn't wait for the month", () => {

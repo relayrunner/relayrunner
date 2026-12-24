@@ -7,10 +7,11 @@
 //
 // Blacksmith counts its free minutes in 2-vCPU minutes, and bills minutes times vCPUs, so a month's
 // billable minutes over two are the free minutes it used. Blacksmith's own month is the UTC
-// calendar month, the same one the GitHub limit counts.
-import { BLACKSMITH_FREE_MINUTES } from "@relayrunner/runner-order";
+// calendar month, the same one the GitHub limit counts, unless someone set another day for it
+// (reset-days.ts).
+import { BLACKSMITH_FREE_MINUTES, nextReset, periodStart } from "@relayrunner/runner-order";
 import { and, eq, gte, lte, sql } from "drizzle-orm";
-import { cycleStart } from "./actions-billing.ts";
+import { installationOf, resetDay } from "./reset-days.ts";
 import { type Db, schema } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { DAY_MS } from "../../time.ts";
@@ -36,11 +37,16 @@ export interface BlacksmithMinutes extends MinutesUsage {
   reason: BlacksmithMinutesReason | null;
   // The month the count is for (UTC midnight, ISO), and when the last sync finished.
   cycleStart: string;
+  // When the free minutes start over (ISO).
+  resetsAt: string;
   syncedAt: string | null;
 }
 
 // The busiest jobs that skipped the router, for the Router page to name.
 const DIRECT_JOBS = 5;
+
+const blacksmithResetDay = (db: Db, workspaceId: string) =>
+  resetDay(db, installationOf(workspaceId), "blacksmith");
 
 /** The workspace's Blacksmith free minutes this month, as far as its connection has synced. */
 export async function blacksmithMinutes(
@@ -48,24 +54,28 @@ export async function blacksmithMinutes(
   workspaceId: string,
   now = Date.now(),
 ): Promise<BlacksmithMinutes> {
-  const month = cycleStart(new Date(now));
   const connections = schema.providerConnection;
-  const [connection] = await db
-    .select({
-      options: connections.options,
-      accountName: connections.accountName,
-      lastSyncedAt: connections.lastSyncedAt,
-      failure: connections.failure,
-    })
-    .from(connections)
-    .where(and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "blacksmith")))
-    .limit(1);
+  const [day, [connection]] = await Promise.all([
+    blacksmithResetDay(db, workspaceId),
+    db
+      .select({
+        options: connections.options,
+        accountName: connections.accountName,
+        lastSyncedAt: connections.lastSyncedAt,
+        failure: connections.failure,
+      })
+      .from(connections)
+      .where(and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "blacksmith")))
+      .limit(1),
+  ]);
+  const month = periodStart(now, day);
   const base = {
     accountLogin: connection?.options.organization ?? connection?.accountName ?? "",
     quotaMinutes: BLACKSMITH_FREE_MINUTES,
     usedMinutes: 0,
     burnRatePerHour: null,
     cycleStart: month.toISOString(),
+    resetsAt: nextReset(now, day).toISOString(),
     syncedAt: connection?.lastSyncedAt?.toISOString() ?? null,
   };
   if (!connection) return { ...base, status: "not_available", reason: "not_connected" };
@@ -125,7 +135,7 @@ export async function blacksmithDirectMinutes(
   workspaceId: string,
   now = Date.now(),
 ): Promise<DirectMinutes> {
-  const month = cycleStart(new Date(now)).getTime();
+  const month = periodStart(now, await blacksmithResetDay(db, workspaceId)).getTime();
   const jobs = schema.providerJobUsage;
   const decisions = schema.routeDecision;
   const timing = schema.jobTiming;
