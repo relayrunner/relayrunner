@@ -78,6 +78,7 @@ describe("avreaMinutesView", () => {
       quotaMinutes: 3000,
       usedMinutes: 1200,
       cycleStart: "2026-12-01T00:00:00.000Z",
+      resetsAt: "2027-01-01T00:00:00.000Z",
       syncedAt: "2026-12-18T12:00:00.000Z",
     });
   });

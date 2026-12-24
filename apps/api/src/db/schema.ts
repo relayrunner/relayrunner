@@ -26,6 +26,7 @@ import {
   type AnySQLiteColumn,
   index,
   integer,
+  foreignKey,
   primaryKey,
   real,
   sqliteTable,
@@ -1102,14 +1103,16 @@ export const runnerWaitDay = sqliteTable(
 // What each GitHub account spent on each priced hosted provider per UTC calendar month, at list
 // prices, counted once when job_timing first records a job finished (src/providers/prices/provider-spend.ts). A
 // hosted step with a spend limit reads its row when it's reached, so the check is one key lookup.
-// Months that start before JOB_TIMING_RETENTION_DAYS are purged hourly.
+// An account whose provider resets on another day (provider_reset_day) has a second row for the
+// period that day started, beside the calendar month's. Rows that start before
+// JOB_TIMING_RETENTION_DAYS are purged hourly.
 export const providerSpendMonth = sqliteTable(
   "provider_spend_month",
   {
     installationId: integer("installation_id")
       .notNull()
       .references(() => githubInstallation.id, { onDelete: "cascade" }),
-    // The UTC midnight starting the month.
+    // The UTC midnight starting the month, or the period from the provider's reset day.
     month: integer("month", { mode: "timestamp_ms" }).notNull(),
     provider: text("provider").notNull(),
     // Millionths of a dollar, so sums of per-minute prices stay whole numbers.
@@ -1121,6 +1124,24 @@ export const providerSpendMonth = sqliteTable(
     // The hourly purge of past months.
     index("provider_spend_month_month_idx").on(table.month),
   ],
+);
+
+/**
+ * The day of the month (1 to 31, UTC) a provider's free minutes and monthly spend limit start over
+ * for a GitHub account, when an owner or admin picked one
+ * (src/providers/minutes/reset-days.ts).
+ */
+export const providerResetDay = sqliteTable(
+  "provider_reset_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    day: integer("day").notNull(),
+    ...timestamps,
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
 );
 
 /**
@@ -2547,6 +2568,26 @@ export const providerRunnerShape = sqliteTable(
     syncedAt: integer("synced_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider, table.label] })],
+);
+
+/**
+ * The day of the month a connected provider says its billing month starts on, as the last sync that
+ * said read it. It goes with the connection (src/providers/minutes/reset-days.ts).
+ */
+export const providerReportedDay = sqliteTable(
+  "provider_reported_day",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    day: integer("day").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.provider] }),
+    foreignKey({
+      columns: [table.workspaceId, table.provider],
+      foreignColumns: [providerConnection.workspaceId, providerConnection.provider],
+    }).onDelete("cascade"),
+  ],
 );
 
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run

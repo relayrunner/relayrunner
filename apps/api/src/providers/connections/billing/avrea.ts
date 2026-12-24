@@ -12,6 +12,7 @@
 // is in their CLI (github.com/avrea-com/cli, client/token.go). Both answers were checked against a
 // real token on 2026-12-16, but only on an organization with no usage, so the shape of a usage
 // line is still a guess.
+import { reportedResetDay } from "@relayrunner/runner-order";
 import {
   ACCOUNT_MONTH_UNIT,
   type AdapterContext,
@@ -185,6 +186,11 @@ export const avrea: BillingAdapter = {
 
   // Only this period: the dashboard shows nothing older, and Avrea's route has nothing older.
   async usage(ctx) {
-    return { jobs: [], days: avreaMonth(await currentUsage(ctx)) };
+    const current = await currentUsage(ctx);
+    return {
+      jobs: [],
+      days: avreaMonth(current),
+      resetDay: reportedResetDay(date(current.period_start), date(current.period_end)),
+    };
   },
 };

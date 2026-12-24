@@ -1,3 +1,4 @@
+import type { HostedProviderId } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
@@ -5,6 +6,7 @@ import {
   isUsableCount,
   maxRunningOf,
   maxWaitOf,
+  nextReset,
   RUNNER_LABELS,
   type RunnerStep,
   type RunningMax,
@@ -170,6 +172,23 @@ export function spendCapReached(
         : undefined;
   const { usd: limitUsd, once } = step.spendLimit;
   return spentUsd != null && spentUsd >= limitUsd ? { spentUsd, limitUsd, once } : null;
+}
+
+/**
+ * When a step's monthly cap starts over: a minutes limit with its provider's free minutes, a
+ * used-up spend limit on the provider's reset day, and GitHub's either way on the 1st.
+ */
+export function resetsAt(
+  step: RunnerStep,
+  accounts: AccountUsage[],
+  free: FreeMinutesByProvider,
+  spend: ProviderSpend | null,
+  now = new Date(),
+): Date {
+  const count = "limit" in step && step.limit && isFreeMinutesProvider(step.key) && free[step.key];
+  return count && !spendCapReached(step, accounts, spend)
+    ? new Date(count.resetsAt)
+    : nextReset(now.getTime(), spend?.resetDays?.[step.key as HostedProviderId]);
 }
 
 /**

@@ -15,6 +15,7 @@ import {
   type BillingAdapter,
   type DailyUsage,
   date,
+  JOG_CHARGED_UNIT,
   type JobUsage,
   MAX_PAGES,
   num,
@@ -24,7 +25,6 @@ import {
   type UsageWindow,
   utcDay,
 } from "./types.ts";
-import { ACCOUNT_MONTH_UNIT } from "./types.ts";
 
 const BASE = "https://usejog.com/api/orgs";
 const MICROS = 1_000_000;
@@ -102,7 +102,7 @@ async function chargedDays(ctx: AdapterContext, from: Date, to: Date): Promise<D
       if (!day) continue;
       rows.push({
         day,
-        unit: "jobs",
+        unit: JOG_CHARGED_UNIT,
         quantity: num(row.jobs) ?? 0,
         costUsd: usd(row.charged) ?? 0,
       });
@@ -159,18 +159,6 @@ async function runs(ctx: AdapterContext, window: UsageWindow): Promise<JobUsage[
   return jobs;
 }
 
-/** The month so far, for the spend limit on a Jog step (src/providers/prices/provider-spend.ts). */
-function monthRow(days: DailyUsage[], now: Date): DailyUsage {
-  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const inMonth = days.filter((d) => d.day >= month && d.day <= now);
-  return {
-    day: month,
-    unit: ACCOUNT_MONTH_UNIT,
-    quantity: inMonth.reduce((sum, d) => sum + d.quantity, 0),
-    costUsd: inMonth.reduce((sum, d) => sum + (d.costUsd ?? 0), 0),
-  };
-}
-
 export const jog: BillingAdapter = {
   async verify(ctx) {
     // The balance needs a billing token: a member's or an advice-only one is refused here, with
@@ -189,6 +177,6 @@ export const jog: BillingAdapter = {
       chargedDays(ctx, from, window.end),
       runs(ctx, { start: utcDay(window.start), end: window.end }),
     ]);
-    return { jobs, days: [...days, monthRow(days, window.end)] };
+    return { jobs, days };
   },
 };

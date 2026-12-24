@@ -9,6 +9,7 @@
 // Jog refuses, or when the read fails, the step goes on as it did before the connection: a missing
 // number shouldn't stall CI.
 import type { ProviderHeld } from "@relayrunner/activity";
+import { nextReset, periodStart } from "@relayrunner/runner-order";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
@@ -98,7 +99,11 @@ export function jogHeld(reading: JogReading | null): ProviderHeld | null {
  * The dashboard's free minutes for Jog: the connection's live count when it has one, else
  * RelayRunner's own estimate.
  */
-export function jogMinutesView(reading: JogReading, estimate: SpendMinutes): SpendMinutes {
+export function jogMinutesView(
+  reading: JogReading,
+  estimate: SpendMinutes,
+  now = Date.now(),
+): SpendMinutes {
   const live = jogMinutes(reading);
   if (!reading.ok || !live) return estimate;
   return {
@@ -106,5 +111,9 @@ export function jogMinutesView(reading: JogReading, estimate: SpendMinutes): Spe
     accountLogin: live.accountLogin || estimate.accountLogin,
     quotaMinutes: live.quotaMinutes,
     usedMinutes: live.usedMinutes,
+    // Jog counts the UTC calendar month, whatever day is set for its spend limit.
+    cycleStart: periodStart(now).toISOString(),
+    resetsAt: nextReset(now).toISOString(),
+    resetReported: true,
   };
 }

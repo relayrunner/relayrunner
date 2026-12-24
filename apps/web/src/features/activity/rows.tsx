@@ -1,5 +1,6 @@
 // One row per kind of Activity event: jobs, checks, retries, routing failures and settings changes.
 import { Link } from "@tanstack/react-router";
+import { providerName } from "@relayrunner/providers";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
   Archive,
@@ -173,6 +174,10 @@ function settingsSentence(item: ActivityItem) {
       const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
       return `reset ${name} spend to $0 for its one-time limit (it had been ${money(previousUsd)})`;
     }
+    case "settings.provider_reset_day": {
+      const { provider, day } = item.data;
+      return `set ${providerName(provider)}'s month to reset on day ${day}`;
+    }
     case "settings.provider_disconnected": {
       const { provider, orders, routers, firstJobs, account } = item.data;
       const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
@@ -286,6 +291,7 @@ const EVENT_ICONS = {
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
   "settings.provider_spend_reset": RotateCcw,
+  "settings.provider_reset_day": RotateCcw,
   "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
   "settings.enterprise_trial": Hourglass,
