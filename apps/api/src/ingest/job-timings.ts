@@ -564,12 +564,18 @@ export async function usageReport(
     shortJobSeconds: SHORT_JOB_SECONDS,
     totals: rounded(totals),
     wholeMinutes: total(ran, (row) => row.billedMinutes),
+    // Ties by name: the rollups and the raw jobs come in different orders.
     byRunner: [...byRunner.values()]
       .map(rounded)
-      .sort((a, b) => b.shortCost - a.shortCost || b.jobs - a.jobs),
+      .sort((a, b) => b.shortCost - a.shortCost || b.jobs - a.jobs || a.key.localeCompare(b.key)),
     byRepository: [...byRepository.values()]
       .map((repo) => ({ ...repo, shortCost: cents(repo.shortCost) }))
-      .sort((a, b) => b.shortCost - a.shortCost || b.shortJobs - a.shortJobs)
+      .sort(
+        (a, b) =>
+          b.shortCost - a.shortCost ||
+          b.shortJobs - a.shortJobs ||
+          a.repository.localeCompare(b.repository),
+      )
       .slice(0, 10),
     lengths,
   };

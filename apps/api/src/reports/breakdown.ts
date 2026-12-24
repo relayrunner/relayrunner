@@ -522,9 +522,13 @@ export async function breakdown(
   }
 
   await nameMachines(db, workspaceId, envs);
-  const sorted = [...groups.values()].sort(
-    (a, b) => b.sums[sort] - a.sums[sort] || b.sums.minutes - a.sums.minutes,
-  );
+  // Ties by key: the rollups and the raw jobs come in different orders.
+  const sorted = [...groups]
+    .sort(
+      ([aKey, a], [bKey, b]) =>
+        b.sums[sort] - a.sums[sort] || b.sums.minutes - a.sums.minutes || aKey.localeCompare(bKey),
+    )
+    .map(([, group]) => group);
   const shown = sorted.slice(0, limit);
   const left = sorted.slice(shown.length);
   const rest = unnamed;
