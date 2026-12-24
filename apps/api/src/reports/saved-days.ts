@@ -25,6 +25,8 @@ export interface SavedReport<T> {
   version: number;
   /** How many days back the report reads. */
   days: number;
+  /** Whether catching up waits for the hourly runs, a day each, instead of queuing its own. */
+  gradual?: boolean;
   /** An installation's rows for one day. */
   read: (db: Db, installationId: number, day: Window) => Promise<T>;
 }
