@@ -36,7 +36,7 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
 import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
 import { costDayRollup } from "./cost-days.ts";
-import { applyMark, markDirtyTimes, markJobsDirty } from "./job-rollup-dirty.ts";
+import { markDirtyTimes, markJobsDirty, writeMarked } from "./job-rollup-dirty.ts";
 import { hostedRunner } from "./runner-waits.ts";
 import type { InstallationLookup } from "../github/installations.ts";
 import { parseDate } from "./jobs.ts";
@@ -107,8 +107,11 @@ export async function claimRunnerJobs(
       : eq(table.repositoryId, machine.githubRepositoryId),
   )!;
   // The job rollup keys jobs by machine, so the days these jobs finished on are built again.
-  await applyMark(markJobsDirty(db, machine.installationId, jobs));
-  await db.update(table).set({ machineId: machine.id }).where(jobs);
+  await writeMarked(
+    db,
+    markJobsDirty(db, machine.installationId, jobs),
+    db.update(table).set({ machineId: machine.id }).where(jobs),
+  );
 }
 
 // The runner's annotation on a job that ran past its `timeout-minutes`.
@@ -198,7 +201,7 @@ export async function recordJobTiming(
     startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
     updatedAt: sql`excluded.updated_at`,
   };
-  const [written] = await db
+  const write = db
     .insert(table)
     .values(cost ? { ...values, ...cost } : values)
     .onConflictDoUpdate({
@@ -228,10 +231,12 @@ export async function recordJobTiming(
     // finished rows by the crons (rebuildJobCounts, rebuildRunnerWaits); spend is added here,
     // since spend limits read it as jobs finish. Picks only route their run, so they don't count.
     .returning({ id: table.id });
-  // A job that finished in an hour the job rollup already built has it built again.
-  if (written && completedAt && !usesRelayRunner(job.labels)) {
-    await applyMark(markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now()));
-  }
+  // A job that finished in an hour the job rollup already built has it built again. Picks too: the
+  // rollup leaves them out, but the Router page's saved days count them (job-report-days.ts). In
+  // one batch, since a retry finds the job written and can't tell whether its day was marked.
+  const mark =
+    completedAt && markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
+  const [written] = await writeMarked(db, mark, write);
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
       await addProviderSpend(db, book, {

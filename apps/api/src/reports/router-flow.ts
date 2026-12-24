@@ -1,18 +1,20 @@
 // The Usage page's flow chart: each repo's jobs, by how the router placed them and the provider and
 // runner size that ran them, in jobs, billed minutes and estimated cost.
 //
-// A job went through the router when a pick routed it (src/reports/job-sql.ts); that pick says whether it took the first step that fit, moved down the order
-// (and why, as on the Router page's outcomes), or queued for a machine. Every other job that ran
-// skipped the router: its labels named a runner directly. Picks are left out, as on the rest of the
-// page.
+// A job went through the router when a pick routed it (src/reports/job-sql.ts); that pick says
+// whether it took the first step that fit, moved down the order (and why, as on the Router page's
+// outcomes), or queued for a machine. Every other job that ran skipped the router: its labels named
+// a runner directly. Picks are left out, as on the rest of the page.
 //
 // Cost is estimated as the provider pages do: the services at list price, GitHub's runners at its
 // rates in private repos, self-hosted runners and machines free.
 //
-// Database cost: a range of job_timing_installation_idx, a day at a time for a busy workspace
+// Database cost: a job_report_day row per finished day (saved-days.ts). The rest of the window (all of
+// it when filtered) is a range of job_timing_installation_idx, a day at a time for a busy workspace
 // (day-reads.ts), each job looking up its run attempt's picks by route_decision_pick_idx, grouped by
-// what prices a job, the repo and the pick's outcome, then one read of the machines that ran them
-// for their VM sizes. Reads job_timing's own rows, so the window keeps to RAW_RETENTION_DAYS.
+// what prices a job, the repo and the pick's outcome. Then a lookup of each repo for whether it's
+// public, and one read of the machines that ran the jobs for their VM sizes. Saved days go when
+// job_timing's do, so the window keeps to RAW_RETENTION_DAYS.
 import {
   type FlowLink,
   type FlowRoute,
@@ -20,32 +22,34 @@ import {
   type RunFilters,
 } from "@relayrunner/api-types";
 import { providerOfEnvironment } from "@relayrunner/providers";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
-import { BILLED_MINUTES, jobRoutingPick, windowWhere } from "./job-sql.ts";
-import { jobPerMinute, PUBLIC } from "./provider-report.ts";
+import { BILLED_MINUTES, jobRoutingPick, type JobOwner, windowWhere } from "./job-sql.ts";
+import { jobPerMinute } from "./provider-report.ts";
 import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
 import { moveReason } from "./route-outcomes.ts";
 import { cents, pricePeriods } from "./runner-rates.ts";
+import { repoPrivacy } from "./repo-privacy.ts";
 import { jobFilterSql } from "./run-filters.ts";
 
 const job = schema.jobTiming;
 const decision = schema.routeDecision;
-const repo = schema.githubRepository;
 
-interface Row {
+/** A row of flowQuery. */
+interface FlowRow {
   period: number;
   labels: string;
   runner_group_name: string | null;
   machine_id: string | null;
+  repository_id: number;
   repository: string;
-  public: number;
   /** The pick's skips as JSON, or null when the jobs skipped the router. */
   skipped: string | null;
   waited: number | null;
@@ -60,6 +64,38 @@ export function flowRoute(skipped: string | null, waited: boolean): FlowRoute {
   return moveReason(JSON.parse(skipped) as { reason: string }[]) ?? "first";
 }
 
+/**
+ * The owner's jobs in a stretch of time, summed. `period` splits them where prices changed
+ * (pricePeriods).
+ */
+const flowQuery = (
+  owner: JobOwner,
+  { from, to }: Window,
+  period: SQL = sql`0`,
+  filters: RunFilters = {},
+) => sql`
+  with jobs as (
+    select ${period} as period, ${job.labels} as labels,
+      ${job.runnerGroupName} as runner_group_name, ${job.machineId} as machine_id,
+      ${job.repositoryId} as repository_id, ${job.repositoryFullName} as repository,
+      ${BILLED_MINUTES} as billed, ${jobRoutingPick} as pick
+    from ${job}
+    where ${windowWhere(owner, new Date(from), to)} and ${jobFilterSql(filters)}
+  )
+  select jobs.period, jobs.labels, jobs.runner_group_name, jobs.machine_id, jobs.repository_id,
+    jobs.repository, ${decision.skipped} as skipped, ${decision.waitedAt} is not null as waited,
+    count(*) as jobs, sum(jobs.billed) as billed
+  from jobs left join ${decision} on ${decision.id} = jobs.pick
+  group by 1, 2, 3, 4, 5, 6, 7, 8`;
+
+/** A finished day. Its rows' period is the report's to fill in, since prices can change later. */
+export const savedFlow: SavedReport<FlowRow[]> = {
+  report: "router-flow",
+  version: 1,
+  days: RAW_RETENTION_DAYS,
+  read: (db, installationId, day) => db.all<FlowRow>(flowQuery(installationId, day)),
+};
+
 export async function routerFlow(
   db: Db,
   workspaceId: string,
@@ -71,28 +107,31 @@ export async function routerFlow(
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
-  const query = (part: Window) => sql`
-    with jobs as (
-      select ${prices.period} as period, ${job.labels} as labels,
-        ${job.runnerGroupName} as runner_group_name, ${job.machineId} as machine_id,
-        ${job.repositoryFullName} as repository, ${PUBLIC} as public,
-        ${BILLED_MINUTES} as billed, ${jobRoutingPick} as pick
-      from ${job} left join ${repo} on ${repo.id} = ${job.repositoryId}
-      where ${windowWhere(workspaceId, new Date(part.from), part.to)} and ${jobFilterSql(filters)}
-    )
-    select jobs.period, jobs.labels, jobs.runner_group_name, jobs.machine_id, jobs.repository,
-      jobs.public, ${decision.skipped} as skipped, ${decision.waitedAt} is not null as waited,
-      count(*) as jobs, sum(jobs.billed) as billed
-    from jobs left join ${decision} on ${decision.id} = jobs.pick
-    group by 1, 2, 3, 4, 5, 6, 7, 8`;
-  const days = await readJobsByDay(db, workspaceId, { from, to }, (part) =>
-    db.all<Row>(query(part)),
+  const days = await readSavedDays(
+    db,
+    workspaceId,
+    savedFlow,
+    { from, to },
+    {
+      filters,
+      ofDay: (rows, day) => {
+        const period = prices.of(day);
+        // A day whose prices changed partway is read again, split where they did.
+        if (period !== prices.of(day + DAY_MS - 1)) return null;
+        return rows.map((row) => ({ ...row, period }));
+      },
+      read: (stretch) =>
+        readJobsByDay(db, workspaceId, stretch, (part) =>
+          db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
+        ),
+    },
   );
   const rows = days.flat();
+  const privacy = await repoPrivacy(db, [...new Set(rows.map((row) => row.repository_id))]);
 
   // Label sets repeat across repos, periods and routes: read each once.
   const runners = new Map<string, { labels: string[]; env: Environment; provider: string }>();
-  const runnerOf = (row: Row) => {
+  const runnerOf = (row: FlowRow) => {
     const key = `${row.labels}\0${row.runner_group_name ?? ""}\0${row.machine_id ?? ""}`;
     let runner = runners.get(key);
     if (!runner) {
@@ -126,7 +165,7 @@ export async function routerFlow(
       labels,
       row.runner_group_name,
       prices.at(Number(row.period)),
-      Boolean(Number(row.public)),
+      privacy.get(row.repository_id) === false,
     );
     if (perMinute === null) unpricedJobs += jobs;
     const key = `${row.repository}\0${route}\0${provider}\0${vcpus}`;

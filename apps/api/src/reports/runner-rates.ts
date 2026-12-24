@@ -69,7 +69,8 @@ export function freeInPublicRepos(labels: string[], runnerGroupName?: string | n
  * Splits a report's window where prices changed, so each stretch is priced at what a minute cost
  * then. `period` is SQL for which stretch a row's time (`column`, epoch ms) falls in, to select;
  * `groupBy` is what to add to the query's grouping (nothing when no price changed in the window,
- * so the split adds no rows); `at` turns a period back into a moment inside its stretch.
+ * so the split adds no rows); `at` turns a period back into a moment inside its stretch, and `of` a
+ * moment into its period.
  */
 export function pricePeriods(book: PriceBook, column: SQLiteColumn, since: number, now: number) {
   const changes = book.changes.filter((change) => change > since && change <= now);
@@ -83,6 +84,7 @@ export function pricePeriods(book: PriceBook, column: SQLiteColumn, since: numbe
     period,
     groupBy: changes.length ? [period] : [],
     at: (period: number) => (period > 0 ? changes[period - 1]! : since),
+    of: (at: number) => changes.filter((change) => at >= change).length,
   };
 }
 

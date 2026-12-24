@@ -1135,6 +1135,13 @@
       "when": 1799107200000,
       "tag": "20270105000000_route_decision_relay",
       "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "6",
+      "when": 1799193600000,
+      "tag": "20270106000000_job_report_day",
+      "breakpoints": true
     }
   ]
 }
