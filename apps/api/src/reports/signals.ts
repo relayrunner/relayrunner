@@ -198,7 +198,7 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
  * they were, and D1 bills each row written.
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
-  const [seen, { book, privacy }] = await Promise.all([
+  const [seen, prices] = await Promise.all([
     db
       .select({ day: day.day })
       .from(day)
@@ -210,15 +210,13 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   // The first run goes back LIVE_DAYS, in whole days.
   const since = seen ? utcDay(now - LATE_MS) : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
   const rows = new Rows();
-  const [stored] = await Promise.all([
-    seen
-      ? db
-          .select({ ...getTableColumns(day), day: sql<number>`${day.day}` })
-          .from(day)
-          .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))))
-      : [],
-    addAll({ db, book, rows, privacy, installationId, since, filter: {} }),
-  ]);
+  await addAll({ db, ...prices, rows, installationId, since, filter: {} });
+  const stored = seen
+    ? await db
+        .select({ ...getTableColumns(day), day: sql<number>`${day.day}` })
+        .from(day)
+        .where(and(eq(day.installationId, installationId), gte(day.day, new Date(since))))
+    : [];
   const { changed, gone } = changedRows<InsertRow>(stored, rows.values(), rowId, [
     "repositoryFullName",
     "workflowPath",
@@ -268,18 +266,18 @@ type Scope = {
   perJob?: string;
 };
 
-// Every signal, the totals and the Breakdown.
+// Every signal, the totals and the Breakdown. Each query reads all the scope's jobs or runs, and D1
+// runs one at a time, so they're sent one after another: sent together, they'd hold up every other
+// query until the last is done.
 async function addAll(scope: Scope) {
-  await Promise.all([
-    addJobs(scope),
-    addSupersededRuns(scope),
-    addSameCommitRuns(scope),
-    addSlowestJobs(scope),
-    addStepJobs(scope),
-    addFlakyJobs(scope),
-    addDocsRuns(scope),
-    addWideRuns(scope),
-  ]);
+  await addJobs(scope);
+  await addSupersededRuns(scope);
+  await addSameCommitRuns(scope);
+  await addSlowestJobs(scope);
+  await addStepJobs(scope);
+  await addFlakyJobs(scope);
+  await addDocsRuns(scope);
+  await addWideRuns(scope);
 }
 
 // The price book and repo privacy a scope prices minutes with.
@@ -1050,12 +1048,9 @@ export async function signalsReport(
   }
   const rows = new Rows({ wholeRange: true, until: range.end });
   const since = range.start;
-  const [, trend] = await Promise.all([
-    pricing(db, installationId, now).then((prices) =>
-      addAll({ db, ...prices, rows, installationId, since, filter }),
-    ),
-    filterTrend(db, installationId, filter, range),
-  ]);
+  const prices = await pricing(db, installationId, now);
+  await addAll({ db, ...prices, rows, installationId, since, filter });
+  const trend = await filterTrend(db, installationId, filter, range);
   const found = rows.values().map((row) => ({
     ...row,
     repository: row.repositoryFullName,
