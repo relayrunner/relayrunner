@@ -6,6 +6,7 @@ import { GitHubAccessError, GitHubRateLimitError } from "../github/github-api.ts
 import { pullRequestFiles } from "../github/repos-api.ts";
 import { areaOf, isDocs, summarize, syncPullRequestPaths } from "./pull-request-paths.ts";
 import * as testing from "../testing.ts";
+import { DAY_MS, HOUR_MS, LIVE_DAYS } from "../time.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({
   ...(await original<typeof import("../github/github-app.ts")>()),
@@ -143,20 +144,74 @@ describe("syncPullRequestPaths", () => {
     expect(rows.find((row) => row.pullRequestNumber === 3)).toMatchObject({ areas: [] });
   });
 
-  test("looks past the last hours only at the installation's own hour of the day", async () => {
+  // The hour, from now on, whose run also looks at the day that was `daysAgo`.
+  const hourFor = (daysAgo: number) => {
+    const hour = Math.ceil(Date.now() / HOUR_MS);
+    const wait = (((daysAgo - hour) % LIVE_DAYS) + LIVE_DAYS) % LIVE_DAYS;
+    return (hour + wait) * HOUR_MS;
+  };
+  const minutesBefore = (at: number, before: number) => (Date.now() - (at - before)) / 60_000;
+
+  test("looks at one older day a run", async () => {
     const id = await installation();
-    // The start of the installation's own hour today, and the hour after it.
-    const at = new Date();
-    at.setUTCHours(id % 24, 0, 0, 0);
-    const fullRead = at.getTime();
-    const nextHour = fullRead + 60 * 60_000;
-    // Updated 5 hours before the full read: past the hourly look-back, inside the 30 days.
-    await prRun(id, 1, "a", (Date.now() - (fullRead - 5 * 60 * 60_000)) / 60_000);
+    const at = hourFor(5);
+    await prRun(id, 1, "a", minutesBefore(at, 5.5 * DAY_MS));
     files.mockResolvedValue(listing("src/a.ts"));
     const db = createDb(env.DB);
 
-    expect(await syncPullRequestPaths(env, db, id, nextHour)).toBe(0);
-    expect(await syncPullRequestPaths(env, db, id, fullRead)).toBe(1);
+    expect(await syncPullRequestPaths(env, db, id, at - HOUR_MS)).toBe(0);
+    expect(await syncPullRequestPaths(env, db, id, at)).toBe(1);
+  });
+
+  test("gets to every day of the last 30, whichever hour it starts at", async () => {
+    const id = await installation();
+    const start = Math.ceil(Date.now() / HOUR_MS) * HOUR_MS;
+    for (let day = 0; day < LIVE_DAYS - 2; day += 1)
+      await prRun(id, day + 1, "a", minutesBefore(start, (day + 0.5) * DAY_MS));
+    files.mockResolvedValue(listing("src/a.ts"));
+    const db = createDb(env.DB);
+
+    // A run can miss a day at the edge of two, so allow the next time around.
+    for (let hour = 0; hour < 2 * LIVE_DAYS; hour += 1)
+      await syncPullRequestPaths(env, db, id, start + hour * HOUR_MS);
+    expect(await stored(id)).toHaveLength(LIVE_DAYS - 2);
+    // Each was read once.
+    expect(files).toHaveBeenCalledTimes(LIVE_DAYS - 2);
+  });
+
+  test("an older day's commit doesn't replace a newer one, but one missed since does", async () => {
+    const id = await installation();
+    const at = hourFor(5);
+    const db = createDb(env.DB);
+    await prRun(id, 1, "old", minutesBefore(at, 5.5 * DAY_MS));
+    await prRun(id, 2, "missed", minutesBefore(at, 5.5 * DAY_MS));
+    const read = (pullRequestNumber: number, headSha: string, daysAgo: number) => ({
+      installationId: id,
+      repositoryId: id * 10,
+      pullRequestNumber,
+      headSha,
+      areas: [],
+      docsOnly: false,
+      readAt: new Date(at - daysAgo * DAY_MS),
+    });
+    await db.insert(schema.pullRequestPaths).values([read(1, "new", 4), read(2, "before", 6)]);
+    files.mockResolvedValue(listing("src/a.ts"));
+
+    expect(await syncPullRequestPaths(env, db, id, at)).toBe(1);
+    const shas = (await stored(id)).map((row) => [row.pullRequestNumber, row.headSha]);
+    expect(shas.sort()).toEqual([
+      [1, "new"],
+      [2, "missed"],
+    ]);
+  });
+
+  test("reads a pull request once when both looks find it", async () => {
+    const id = await installation();
+    const at = hourFor(0);
+    await prRun(id, 1, "a", minutesBefore(at, HOUR_MS));
+    files.mockResolvedValue(listing("src/a.ts"));
+    expect(await syncPullRequestPaths(env, createDb(env.DB), id, at)).toBe(1);
+    expect(files).toHaveBeenCalledTimes(1);
   });
 
   test("stores a pull request with too many files to list without areas", async () => {

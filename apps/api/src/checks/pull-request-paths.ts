@@ -4,13 +4,12 @@
  *
  * Before each hourly signals rollup (src/github/installation-tasks.ts), the installation reads the files
  * of its pull requests that ran lately and that have no row yet, or whose newest run is for a
- * commit other than the one read. Newest first, at most MAX_READS a run, so a first run over 30
- * days of pull requests catches up over a few days' full reads instead of spending the
- * installation's rate limit at once. Only names are kept, folded into areas: never a file's
- * contents.
+ * commit other than the one read. Newest first, at most MAX_READS a run, so a new installation's 30
+ * days of pull requests catch up over a few days instead of spending its rate limit at once. Only
+ * names are kept, folded into areas: never a file's contents.
  */
-import { DAY_MS, LIVE_DAYS } from "../time.ts";
-import { and, desc, eq, gte, isNotNull, sql } from "drizzle-orm";
+import { DAY_MS, HOUR_MS, LIVE_DAYS } from "../time.ts";
+import { and, desc, eq, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { GitHubAccessError, GitHubRateLimitError } from "../github/github-api.ts";
@@ -24,9 +23,8 @@ const paths = schema.pullRequestPaths;
 // Pull requests read per installation and run, and at once.
 const MAX_READS = 60;
 const PARALLEL_READS = 4;
-// How far back the hourly runs between full reads look: a few runs' worth, so a skipped or
-// failed hour is still covered.
-const RECENT_MS = 3 * 60 * 60_000;
+// How far back every run looks: a few runs' worth, so a skipped or failed hour is still covered.
+const RECENT_MS = 3 * HOUR_MS;
 // Areas kept per pull request.
 const MAX_AREAS = 50;
 
@@ -77,22 +75,20 @@ export function summarize(names: string[] | null) {
   };
 }
 
+type DuePullRequest = Awaited<ReturnType<typeof duePullRequests>>[number];
+
 /**
- * Reads the files of the installation's recently run pull requests that have none stored, or
- * whose newest run is for another commit. Stops at the first refusal or rate limit: the next
- * hour tries again. Returns how many were read.
+ * The installation's pull requests with a run updated in [from, to] that have no files stored, or
+ * whose newest run there is for another commit. With `sinceRead`, only when that run was updated
+ * after the files were read: a past day's newest run can be for a commit older than the one read.
  */
-export async function syncPullRequestPaths(
-  env: Env,
+function duePullRequests(
   db: Db,
   installationId: number,
-  now = Date.now(),
+  from: number,
+  to: number,
+  sinceRead = false,
 ) {
-  // The days the rollup counts single jobs over, once a day per installation (at an hour of its
-  // own, so the full reads don't line up). The other hourly runs only look at runs updated lately:
-  // the 30-day read costs D1 up to tens of thousands of rows for a busy installation.
-  const fullRead = new Date(now).getUTCHours() === installationId % 24;
-  const since = new Date(now - (fullRead ? LIVE_DAYS * DAY_MS : RECENT_MS));
   // Each pull request's newest run: SQLite takes the bare columns from the max() row.
   const newest = db
     .select({
@@ -106,13 +102,15 @@ export async function syncPullRequestPaths(
     .where(
       and(
         eq(run.installationId, installationId),
-        gte(run.githubUpdatedAt, since),
+        gte(run.githubUpdatedAt, new Date(from)),
+        lte(run.githubUpdatedAt, new Date(to)),
         isNotNull(run.pullRequestNumber),
       ),
     )
     .groupBy(run.repositoryId, run.pullRequestNumber)
     .as("newest");
-  const due = await db
+  const newCommit = sql`${paths.headSha} != ${newest.headSha}`;
+  return db
     .select({
       repositoryId: newest.repositoryId,
       repository: newest.repository,
@@ -127,9 +125,42 @@ export async function syncPullRequestPaths(
         eq(paths.pullRequestNumber, newest.pullRequestNumber),
       ),
     )
-    .where(sql`${paths.headSha} is null or ${paths.headSha} != ${newest.headSha}`)
+    .where(
+      or(
+        isNull(paths.headSha),
+        sinceRead ? and(newCommit, gt(newest.at, paths.readAt)) : newCommit,
+      ),
+    )
     .orderBy(desc(newest.at))
     .limit(MAX_READS);
+}
+
+/**
+ * Reads the files of the installation's recently run pull requests that have none stored, or
+ * whose newest run is for another commit. Stops at the first refusal or rate limit: the next
+ * hour tries again. Returns how many were read.
+ */
+export async function syncPullRequestPaths(
+  env: Env,
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+) {
+  const recent = await duePullRequests(db, installationId, now - RECENT_MS, now);
+  // Then one of the last LIVE_DAYS days, a different one each hour, for what the recent runs miss: a
+  // new installation's history, and what a full or stopped run left. Each day is looked at again
+  // after about LIVE_DAYS hours. Reading all of them at once held D1 up for seconds.
+  const day = Math.floor(now / HOUR_MS) % LIVE_DAYS;
+  const older = await duePullRequests(
+    db,
+    installationId,
+    now - (day + 1) * DAY_MS,
+    now - day * DAY_MS,
+    true,
+  );
+  const keyOf = (row: DuePullRequest) => `${row.repositoryId}:${row.pullRequestNumber}`;
+  const seen = new Set(recent.map(keyOf));
+  const due = [...recent, ...older.filter((row) => !seen.has(keyOf(row)))].slice(0, MAX_READS);
   if (!due.length) return 0;
 
   const token = await appInstallationToken(env, installationId);
