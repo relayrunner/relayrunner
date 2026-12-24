@@ -375,7 +375,7 @@ function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
         <StatTile
           label="Minutes routed"
           value={<Count value={routed.minutes} />}
-          detail={`${share(routed.minutes, totals.billedMinutes)} of ${count(totals.billedMinutes)} billed min`}
+          detail={`${share(routed.minutes, report.wholeMinutes)} of ${count(report.wholeMinutes)} min`}
           note={trend(routed.minutes, routed.prior?.minutes)}
           noteTitle={`Compared with ${trendPhrase(range)}`}
         />

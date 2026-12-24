@@ -13,7 +13,9 @@ import {
   runnerOrderSchema,
   hasSpendLimit,
   isDisconnectable,
+  isResetDay,
   MAX_ROUTER_NAME_LENGTH,
+  nextReset,
   routerNameOf,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
@@ -50,7 +52,11 @@ import {
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
+import {
+  resetProviderSpend,
+  setResetDay,
+  workspaceSpendTotals,
+} from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
@@ -66,6 +72,8 @@ import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
 import { repoChecks } from "../checks/repo-checks.ts";
+import { resetDay, resetDays } from "../providers/minutes/reset-days.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
 import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
@@ -703,6 +711,43 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ provider, previousUsd });
     },
   )
+  // The day of the month each provider's free minutes and monthly spend limit reset on, where it
+  // isn't the 1st, and the days connected providers report (src/providers/minutes/reset-days.ts).
+  .get("/:id/reset-days", requireUser, requireMember, async (c) => {
+    const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
+    return c.json(await resetDays(c.var.db, installationId));
+  })
+  // Sets one, for a provider whose billing month starts on another day. The day its
+  // connection reports, or 1 without one, goes back to following that. Owners and admins, like the order. The Router's cached counts catch up within a minute.
+  .put("/:id/reset-days/:provider", requireUser, requireMember, requireManager, async (c) => {
+    const provider = c.req.param("provider") as HostedProviderId;
+    if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
+    const body = (await c.req.json().catch(() => null)) as { day?: unknown } | null;
+    const day = body?.day;
+    if (!isResetDay(day))
+      throw new AppError("INVALID_REQUEST", {
+        message: "A reset day is a whole number from 1 to 31.",
+      });
+    const { db } = c.var;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(db, id);
+    const [previous, book] = await Promise.all([
+      resetDay(db, installationId, provider),
+      loadWorkspacePriceBook(db, { workspaceId: id }),
+    ]);
+    await changeSetting(c, id, {
+      previous,
+      next: day,
+      write: () => setResetDay(db, book, installationId, provider, day),
+      event: { type: "settings.provider_reset_day", data: { provider, day } },
+    });
+    return c.json({
+      provider,
+      day,
+      previous,
+      resetsAt: nextReset(Date.now(), day).toISOString(),
+    });
+  })
   // What disconnecting a runner cloud would change (src/providers/connections/disconnect.ts): its
   // steps in each runner order, auto jobs that try it first, jobs whose relay names its labels, and
   // whether a token or sign-in is kept for it. Any member can look.

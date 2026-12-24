@@ -31,11 +31,14 @@ export interface UsageReport {
   days: number;
   shortJobSeconds: number;
   /**
-   * runSeconds: time the jobs ran. billedMinutes: after rounding each job up. shortBilledMinutes:
-   * the billed minutes of jobs under a minute. cost, shortCost: estimated USD after free
+   * runSeconds: time the jobs ran. billedMinutes: after rounding each job up to the
+   * minute, or to the second where the provider bills so. shortBilledMinutes: the billed minutes of
+   * jobs under a minute. cost, shortCost: estimated USD after free
    * public-repo minutes. roundingCost: what rounding up added on top of the time run.
    */
   totals: UsageCounters;
+  /** The jobs' minutes with every job rounded up to a whole one, as `routed` counts minutes. */
+  wholeMinutes: number;
   byRunner: UsageRow[];
   /** Repos with the most short-job cost first. */
   byRepository: {

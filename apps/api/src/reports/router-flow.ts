@@ -30,12 +30,19 @@ import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
-import { BILLED_MINUTES, jobRoutingPick, type JobOwner, windowWhere } from "./job-sql.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
+import {
+  BILLED_MINUTES,
+  DURATION_MS,
+  jobRoutingPick,
+  type JobOwner,
+  windowWhere,
+} from "./job-sql.ts";
 import { jobPerMinute } from "./provider-report.ts";
 import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
 import { moveReason } from "./route-outcomes.ts";
-import { cents, pricePeriods } from "./runner-rates.ts";
+import { cents, pricePeriods, tenths } from "./runner-rates.ts";
 import { repoPrivacy } from "./repo-privacy.ts";
 import { jobFilterSql } from "./run-filters.ts";
 
@@ -55,6 +62,7 @@ interface FlowRow {
   waited: number | null;
   jobs: number;
   billed: number;
+  run_ms: number;
 }
 
 /** How a pick placed its job, from its skips and whether it queued. */
@@ -78,20 +86,20 @@ const flowQuery = (
     select ${period} as period, ${job.labels} as labels,
       ${job.runnerGroupName} as runner_group_name, ${job.machineId} as machine_id,
       ${job.repositoryId} as repository_id, ${job.repositoryFullName} as repository,
-      ${BILLED_MINUTES} as billed, ${jobRoutingPick} as pick
+      ${BILLED_MINUTES} as billed, ${DURATION_MS} as run_ms, ${jobRoutingPick} as pick
     from ${job}
     where ${windowWhere(owner, new Date(from), to)} and ${jobFilterSql(filters)}
   )
   select jobs.period, jobs.labels, jobs.runner_group_name, jobs.machine_id, jobs.repository_id,
     jobs.repository, ${decision.skipped} as skipped, ${decision.waitedAt} is not null as waited,
-    count(*) as jobs, sum(jobs.billed) as billed
+    count(*) as jobs, sum(jobs.billed) as billed, sum(jobs.run_ms) as run_ms
   from jobs left join ${decision} on ${decision.id} = jobs.pick
   group by 1, 2, 3, 4, 5, 6, 7, 8`;
 
 /** A finished day. Its rows' period is the report's to fill in, since prices can change later. */
 export const savedFlow: SavedReport<FlowRow[]> = {
   report: "router-flow",
-  version: 1,
+  version: 2,
   days: RAW_RETENTION_DAYS,
   read: (db, installationId, day) => db.all<FlowRow>(flowQuery(installationId, day)),
 };
@@ -152,12 +160,13 @@ export async function routerFlow(
 
   const links = new Map<string, FlowLink>();
   let unpricedJobs = 0;
+  const billedOn = billedMinutesReader();
   for (const row of rows) {
     const { labels, env, provider } = runnerOf(row);
     const vcpus = env.size?.vcpus ?? null;
     const route = flowRoute(row.skipped, Boolean(Number(row.waited)));
     const jobs = Number(row.jobs);
-    const minutes = Number(row.billed);
+    const minutes = billedOn(labels, row.runner_group_name, Number(row.run_ms), Number(row.billed));
     const perMinute = jobPerMinute(
       book,
       provider,
@@ -188,7 +197,7 @@ export async function routerFlow(
     from,
     to,
     links: [...links.values()]
-      .map((link) => ({ ...link, cost: cents(link.cost) }))
+      .map((link) => ({ ...link, minutes: tenths(link.minutes), cost: cents(link.cost) }))
       .sort((a, b) => b.jobs - a.jobs),
     unpricedJobs,
   };

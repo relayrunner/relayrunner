@@ -9,6 +9,9 @@
   "dashboardUrl": "https://lizard.build",
   "docsUrl": "https://lizard.build/ci",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://lizard.build/ci"
+  },
   "routing": {
     "labelPrefixes": ["lizard-"],
     "appSlug": "lizard",

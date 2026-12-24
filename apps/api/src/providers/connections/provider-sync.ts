@@ -27,6 +27,7 @@ import {
 import { connectionBearer } from "./boat-oauth.ts";
 import { errorMessage } from "../../errors.ts";
 import { log } from "../../log.ts";
+import { setReportedDay } from "../prices/provider-spend.ts";
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
@@ -130,6 +131,8 @@ export async function syncConnection(
         .set({ syncedThrough: window.end, lastSyncedAt: now, ...NO_FAILURE })
         .where(key),
     ]);
+    if (usage.resetDay)
+      await setReportedDay(db, workspaceId, provider, usage.resetDay, now.getTime());
   } catch (error) {
     log.warn("provider.sync_failed", "provider sync failed", { provider, workspaceId, error });
     await db

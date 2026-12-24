@@ -11,6 +11,7 @@ import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
+import { billedMinutesReader } from "../reports/billed-minutes.ts";
 import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/provider-report.ts";
@@ -27,6 +28,7 @@ import {
   type RunnerClass,
   runnerClass,
   SHORT_JOB_SECONDS,
+  tenths,
 } from "../reports/runner-rates.ts";
 import type { Env } from "../env.ts";
 import { type Window, windowDays } from "../reports/report-window.ts";
@@ -478,6 +480,8 @@ export async function usageReport(
   const rows = [...recent, ...older];
 
   const totals = zero();
+  let wholeMinutes = 0;
+  const billedOn = billedMinutesReader();
   const byRunner = new Map<string, UsageRow>();
   const envs = new Map<string, Environment>();
   const byRepository = new Map<string, UsageReport["byRepository"][number]>();
@@ -497,8 +501,19 @@ export async function usageReport(
         isPublic,
       ) ?? rateFor(book, runner.cls, row.private, row.pricedAt);
     const runSeconds = Number(row.runMs) / 1000;
-    const billedMinutes = Number(row.billedMinutes);
-    const shortBilledMinutes = Number(row.shortBilledMinutes);
+    const billedMinutes = billedOn(
+      row.labels,
+      row.runnerGroupName,
+      Number(row.runMs),
+      Number(row.billedMinutes),
+    );
+    const shortBilledMinutes = billedOn(
+      row.labels,
+      row.runnerGroupName,
+      Number(row.shortRunMs),
+      Number(row.shortBilledMinutes),
+    );
+    wholeMinutes += Number(row.billedMinutes);
     const sums: UsageCounters = {
       jobs: Number(row.jobs),
       shortJobs: Number(row.shortJobs),
@@ -546,6 +561,7 @@ export async function usageReport(
     days: windowDays(window),
     shortJobSeconds: SHORT_JOB_SECONDS,
     totals: rounded(totals),
+    wholeMinutes,
     byRunner: [...byRunner.values()]
       .map(rounded)
       .sort((a, b) => b.shortCost - a.shortCost || b.jobs - a.jobs),
@@ -582,6 +598,7 @@ async function recentUsage(
       shortJobs: sql<number>`sum(${isShort})`,
       runMs: sql<number>`sum(${durationMs})`,
       billedMinutes: sql<number>`sum(${billed})`,
+      shortRunMs: sql<number>`sum(case when ${isShort} then ${durationMs} else 0 end)`,
       shortBilledMinutes: sql<number>`sum(case when ${isShort} then ${billed} else 0 end)`,
       // Jobs under each LENGTH_BUCKETS edge, for the report's lengths.
       ...Object.fromEntries(
@@ -637,6 +654,8 @@ async function dailyUsage(db: Db, book: PriceBook, workspaceId: string, { from, 
       shortJobs: sql<number>`sum(${daily.shortJobs})`,
       runMs: sql<number>`sum(${daily.runMs})`,
       billedMinutes: sql<number>`sum(${daily.billedMinutes})`,
+      // Short jobs' own run time isn't kept: at most a minute each, and no more than all the jobs'.
+      shortRunMs: sql<number>`sum(min(${daily.shortBilledMinutes} * 60000, ${daily.runMs}))`,
       shortBilledMinutes: sql<number>`sum(${daily.shortBilledMinutes})`,
     })
     .from(daily)
@@ -712,6 +731,8 @@ function rounded<T extends UsageCounters>(row: T): T {
     cost: cents(row.cost),
     shortCost: cents(row.shortCost),
     roundingCost: cents(row.roundingCost),
+    billedMinutes: tenths(row.billedMinutes),
+    shortBilledMinutes: tenths(row.shortBilledMinutes),
     runSeconds: Math.round(row.runSeconds),
   };
 }

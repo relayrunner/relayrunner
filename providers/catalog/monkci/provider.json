@@ -8,6 +8,9 @@
   "setup": "Sign up for Monk CI and have an organization owner install its GitHub App on the repos that should use it. It doesn't run personal accounts' repos.",
   "dashboardUrl": "https://app.monkci.com",
   "docsUrl": "https://monkci.com/docs",
+  "billedBySecond": {
+    "source": "https://monkci.com/pricing"
+  },
   "routing": {
     "labelPrefixes": ["monkci-"],
     "appSlug": "monk-?ci",

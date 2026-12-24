@@ -24,9 +24,9 @@ import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
-import { capReached, spendCapReached } from "./spend-caps.ts";
+import { capReached, resetsAt, spendCapReached } from "./spend-caps.ts";
 import type { ProviderSpend } from "./provider-spend.ts";
-import { monthReset } from "./time-zone.ts";
+import { utcShortDate } from "./time-zone.ts";
 
 /**
  * Where a private-repo job that names every provider would go right now, worked out in the
@@ -167,10 +167,12 @@ export function previewRoute(
 ): RoutePreview {
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
-  const until = `Skipped until ${monthReset(now)}`;
   // A one-time limit doesn't come back with the month: only a reset or a new limit brings it back.
   const limitUsed = "Skipped · limit used";
-  const capUntil = (step: RunnerStep) => (isOneTimeLimit(step) ? limitUsed : until);
+  const capUntil = (step: RunnerStep) =>
+    isOneTimeLimit(step)
+      ? limitUsed
+      : `Skipped until ${utcShortDate(resetsAt(step, accounts, free, spend, now))}`;
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
@@ -241,7 +243,7 @@ export function previewRoute(
         const check = minutesVerdict(
           { ...judged.account, quotaMinutes: quota },
           step.limit.percent,
-          until,
+          capUntil(step),
         );
         takes = check.takes;
         skip = check.skip;
@@ -269,7 +271,7 @@ export function previewRoute(
       } else if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
-        const check = minutesVerdict(count, step.limit.percent, until);
+        const check = minutesVerdict(count, step.limit.percent, capUntil(step));
         takes = check.takes;
         skip = check.skip;
         reason = check.past

@@ -562,6 +562,39 @@ describe("skipping runners that stop picking up jobs", () => {
     expect(denied.status).toBe(403);
   });
 
+  test("an owner sets the day a provider resets on, logged in Activity", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Reset", "reset-day");
+    const path = `${workspace.id}/reset-days`;
+    const set = (day: unknown, provider = "depot", as = jar) =>
+      request(`${path}/${provider}`, as, "PUT", { day });
+    const days = async () => (await request(path, jar)).json();
+    expect(await days()).toEqual({ resetDays: {}, reportedDays: {} });
+    const first = await set(15);
+    expect(await first.json()).toMatchObject({
+      provider: "depot",
+      day: 15,
+      previous: 1,
+      resetsAt: expect.stringMatching(/-15T00:00:00.000Z$/),
+    });
+    expect(await days()).toEqual({ resetDays: { depot: 15 }, reportedDays: {} });
+    const logged = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.provider_reset_day'",
+    )
+      .bind(workspace.id)
+      .all<{ data: string }>();
+    expect(logged.results.map((row) => JSON.parse(row.data))).toEqual([
+      expect.objectContaining({ provider: "depot", day: 15 }),
+    ]);
+    expect(await (await set(1)).json()).toMatchObject({ day: 1, previous: 15 });
+    expect(await days()).toEqual({ resetDays: {}, reportedDays: {} });
+
+    for (const day of [0, 32, 1.5, "15", null]) expect((await set(day)).status).toBe(400);
+    expect((await set(15, "runs-on")).status).toBe(404);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    expect((await set(15, "depot", member.cookie)).status).toBe(403);
+  });
+
   test("an owner disconnects a provider: orders, first picks and token go, history stays", async () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Unplug", "disconnect");

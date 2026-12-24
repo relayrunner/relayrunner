@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { BASE_BOOK } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -12,6 +13,7 @@ import {
 } from "./signals.ts";
 import type { SignalRunsReport, SignalsReport } from "@relayrunner/api-types";
 import { withPrior } from "./report-window.ts";
+import { minuteRate } from "./provider-report.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -350,6 +352,17 @@ describe("rollUpSignals", () => {
     await rollUpSignals(createDb(env.DB), free.installationId);
     expect(await dayRows(free.installationId, "short-jobs")).toEqual([]);
     expect(sum(await dayRows(free.installationId, "total")).count).toBe(4);
+  });
+
+  test("counts no unused part where the provider bills short jobs by the second", async () => {
+    const ctx = await connectedWorkspace();
+    for (const start of [30, 20])
+      await job(ctx, { start, minutes: 0.25, labels: ["depot-ubuntu-24.04-4"] });
+    await rollUpSignals(createDb(env.DB), ctx.installationId);
+    expect(await dayRows(ctx.installationId, "short-jobs")).toEqual([]);
+    const [total] = await dayRows(ctx.installationId, "total");
+    const perMinute = minuteRate(BASE_BOOK, ["depot-ubuntu-24.04-4"], null, true, NOW);
+    expect(total!.cost).toBeCloseTo(0.5 * perMinute, 3);
   });
 
   test("counts jobs that waited over a minute for a runner, picks left out", async () => {

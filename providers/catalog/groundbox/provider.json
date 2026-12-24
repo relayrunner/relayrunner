@@ -9,6 +9,9 @@
   "dashboardUrl": "https://app.groundbox.dev",
   "docsUrl": "https://groundbox.dev/docs/ci",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://groundbox.dev/pricing"
+  },
   "routing": {
     "labelPrefixes": ["groundbox-"],
     "appSlug": "groundbox"

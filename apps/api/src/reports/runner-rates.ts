@@ -129,9 +129,6 @@ export function jobOs(labels: string[]): JobOs {
   return "linux";
 }
 
-/** The minutes GitHub bills a job that ran `ms`: rounded up, at least one (BILLED_MINUTES in SQL). */
-export const billedMinutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
-
 // Keeps sub-cent precision (a 1-core minute is $0.002) without float noise.
 /** Minutes to a tenth. */
 export const tenths = (value: number) => Math.round(value * 10) / 10;

@@ -2,6 +2,7 @@
 // answers with sample data instead of the gateway. lib/api.ts imports this only in those modes, so
 // none of it ships in the real dashboard. The demo shows it all in public: real people, machines and
 // repos stay out, and so do claims about real providers beyond their list prices.
+import type { HostedProviderId } from "@relayrunner/providers";
 import { BASE_BOOK, HOSTED_PROVIDER_IDS, ratePrices } from "@relayrunner/providers";
 import type { ActivityFilter, ActivityResult } from "@/lib/activity";
 import type { RoutingRange } from "@/lib/admin-routing";
@@ -95,6 +96,7 @@ import {
   sampleProviderSpend,
   sampleRouterConnections,
   sampleRouterFreeMinutes,
+  setSampleResetDay,
   sampleRunnerOrder,
   saveSampleOrder,
 } from "./router";
@@ -603,6 +605,11 @@ const CHANGES: [RegExp, Change][] = [
   [
     /^\/workspaces\/[^/]+\/included-minutes$/,
     ({ minutes }) => setSampleIncludedMinutes(minutes as number | null),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/reset-days\/([^/]+)$/,
+    ({ day }, _query, _method, [provider]) =>
+      setSampleResetDay(provider as HostedProviderId, day as number),
   ],
   [/^\/workspaces\/[^/]+\/auto-size$/, ({ size }) => setSampleAutoSize(size as number)],
   [
