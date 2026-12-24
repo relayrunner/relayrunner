@@ -1149,6 +1149,13 @@
       "when": 1799280000000,
       "tag": "20270107000000_provider_reset_day",
       "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "6",
+      "when": 1799452800000,
+      "tag": "20270109000000_job_detail_runs",
+      "breakpoints": true
     }
   ]
 }

@@ -944,6 +944,9 @@ export const jobDetailDay = sqliteTable(
     labels: text("labels").notNull(),
     runnerGroupName: text("runner_group_name").notNull(),
     ...jobRollupCounters,
+    // Runs whose first job to finish (of those a runner ran) is one of the row's, so a run counts
+    // once however many rows, days or attempts its jobs are in. Null on a day that isn't refilled yet.
+    runs: integer("runs"),
   },
   (table) => [
     primaryKey({
@@ -972,6 +975,9 @@ export const jobRollupState = sqliteTable("job_rollup_state", {
   // Every UTC day of job_detail_day before this is built, a little behind built_through; null
   // until its first day is.
   detailBuiltThrough: integer("detail_built_through", { mode: "timestamp_ms" }),
+  // Every built day of job_detail_day from this one on has its runs: the refill of older days moves
+  // it back to the oldest day job_timing holds whole (refillDetailRuns). Null until that starts.
+  detailRunsFrom: integer("detail_runs_from", { mode: "timestamp_ms" }),
   // UTC days before built_through whose jobs changed after they were built (a late `completed`, a
   // receipt, an import, a runner claimed), as day-start epoch ms: built again one per run.
   dirtyDays: text("dirty_days", { mode: "json" }).$type<number[]>().notNull().default([]),
