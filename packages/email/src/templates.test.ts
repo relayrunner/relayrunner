@@ -364,7 +364,7 @@ describe("templates", () => {
     const box = (machine: string, set = {}) => ({
       machine,
       machineId: machine,
-      stuck: false,
+      state: "busy" as const,
       update: false,
       app: false,
       ...set,
@@ -379,14 +379,14 @@ describe("templates", () => {
 
     it("says how to restart each kind of stuck machine", () => {
       const text = (set: object) =>
-        render({ kind: "machines", machines: [box("mac", { stuck: true, ...set })] }).text;
+        render({ kind: "machines", machines: [box("mac", { state: "stuck", ...set })] }).text;
       expect(text({})).toContain('Restart "relayrunner connect" there');
       expect(text({ update: true })).toContain("Update relayrunner there");
       expect(text({ app: true })).toContain("Quit and reopen the RelayRunner app there");
       expect(text({ app: true, update: true })).toContain("Update the RelayRunner app there");
       const two = render({
         kind: "machines",
-        machines: [box("a", { stuck: true }), box("b", { stuck: true, app: true }), box("c")],
+        machines: [box("a", { state: "stuck" }), box("b", { state: "stuck", app: true }), box("c")],
       });
       expect(two.subject).toBe("a and b may be stuck, so 12 jobs have waited up to 3 hours (Acme)");
       expect(two.text).toContain('Restart "relayrunner connect" on a');
@@ -402,7 +402,7 @@ describe("templates", () => {
     });
 
     it("a runner no step knows gets no advice about steps", () => {
-      const email = render({ kind: "provider", name: null }, { others: 2 });
+      const email = render({ kind: "provider", name: null, startedByUs: false }, { others: 2 });
       expect(email.subject).toBe("12 jobs have waited up to 3 hours for a runner (Acme)");
       expect(email.text).toContain("Another 2 jobs are waiting for other runners.");
       expect(email.text).not.toContain("Skip when jobs wait");

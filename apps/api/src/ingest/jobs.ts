@@ -127,14 +127,15 @@ export async function startedJobStatus(db: Db, jobId: number): Promise<string | 
 /**
  * Notes which machine a route sent a job to. Only fills an empty machine_id, so a redelivered
  * webhook never moves a job to another machine. A job that wasn't stored (no pick in its run) is
- * left alone.
+ * left alone. Its updated_at stays when it queued, which long waits are counted from
+ * (src/alerts/long-waits.ts, src/routing/long-waits.ts).
  */
 export async function setJobMachine(db: Db, jobId: number, machineId: string) {
   // The job's timing row too: this is the only place it learns its machine.
   await db.batch([
     db
       .update(table)
-      .set({ machineId })
+      .set({ machineId, updatedAt: sql`${table.updatedAt}` })
       .where(and(eq(table.id, jobId), isNull(table.machineId))),
     db
       .update(schema.jobTiming)
@@ -151,7 +152,7 @@ export async function clearJobMachine(db: Db, jobId: number, machineId: string) 
   await db.batch([
     db
       .update(table)
-      .set({ machineId: null })
+      .set({ machineId: null, updatedAt: sql`${table.updatedAt}` })
       .where(and(eq(table.id, jobId), eq(table.machineId, machineId))),
     db
       .update(schema.jobTiming)

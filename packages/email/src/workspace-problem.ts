@@ -57,15 +57,21 @@ export type WaitingJobsProblem = {
          */
         passed?: string[];
       }
-    /** `name` as the runner order shows it, or null for a runner it doesn't know. */
-    | { kind: "provider"; name: string | null };
+    /**
+     * `name` as the runner order shows it, or null for a runner it doesn't know. `startedByUs`: we
+     * start a runner there per job, instead of the provider picking the job up by its label.
+     */
+    | { kind: "provider"; name: string | null; startedByUs: boolean };
 };
 
 export type WaitedMachine = {
   machine: string;
   machineId: string;
-  /** It's full, yet no job has run on it for a while. */
-  stuck: boolean;
+  /**
+   * All are full. `stuck`: no job has run on it for a while. `quiet`: the same, but it reconnected
+   * lately, so it may only be getting going.
+   */
+  state: "busy" | "quiet" | "stuck";
   /** Its version can't clear stuck jobs by itself, and a newer one can. */
   update: boolean;
   /** The Mac app runs its CLI. */
@@ -349,23 +355,33 @@ function waitingCopy(
   const router = { url: page(ctx, "/router"), label: "Open the Router" };
 
   if (waitingFor.kind === "provider") {
-    const { name } = waitingFor;
+    const { name, startedByUs } = waitingFor;
+    const it = count === 1 ? "it" : "them";
+    if (name && startedByUs)
+      return {
+        title: `${waited} for ${name}`,
+        body: body(
+          `${name} hasn't started a runner for ${it} yet. It may be full, or at a limit on the account.`,
+          `To send ${it} through your runner order again, cancel the run and choose "Re-run all jobs" on GitHub.`,
+        ),
+        ...router,
+      };
     return {
       title: `${waited} for ${name ? `${name} runners` : "a runner"}`,
       body: name
         ? body(
-            `${name === "GitHub-hosted" ? "GitHub" : name} hasn't started ${count === 1 ? "it" : "them"} yet. Most accounts can only run so many jobs at once, so ${count === 1 ? "it" : "they"} may be in line behind your other jobs.`,
+            `${name === "GitHub-hosted" ? "GitHub" : name} hasn't started ${it} yet. Most accounts can only run so many jobs at once, so ${count === 1 ? "it" : "they"} may be in line behind your other jobs.`,
             `To send new jobs to the next step in your runner order when this happens, pick a time under "Skip when jobs wait" in the ${name} step's menu on the Router page.`,
           )
         : body(
-            "No runner has taken them yet. Check that a runner with the label they ask for is online.",
+            `No runner has taken ${it} yet. Check that a runner with the label ${count === 1 ? "it asks" : "they ask"} for is online.`,
           ),
       ...router,
     };
   }
 
   const { machines, passed } = waitingFor;
-  const stuck = machines.filter((machine) => machine.stuck);
+  const stuck = machines.filter(({ state }) => state === "stuck");
   if (stuck.length > 0) {
     const names = machineNames(stuck);
     const one = stuck.length === 1;
@@ -389,9 +405,13 @@ function waitingCopy(
       ? `${names} ${one ? "is" : "are"} busy, so ${waited}`
       : `${waited} for a self-hosted runner`,
     body: body(
-      machines.length
-        ? `${names} ${one ? "is" : "are"} running as many jobs as ${one ? "it" : "they"} can take.`
-        : "",
+      machines.length ? `${names} ${one ? "is" : "are"} full.` : "",
+      ...machines
+        .filter(({ state }) => state === "quiet")
+        .map(
+          (machine) =>
+            `No job has run on ${machine.machine} in the last 30 minutes, though it reconnected a short time ago. If that goes on, it may be stuck: ${restartText(machine, true)}`,
+        ),
       ...(passed?.length
         ? [
             "The other steps in your runner order couldn't take these jobs.",

@@ -24,7 +24,7 @@ The email's subject says what the jobs wait for and how long the longest has wai
 
 - **Your machines are busy.** The email names them and says why the other steps in your [runner order](/docs/concepts/runner-order) couldn't take the jobs, such as a provider that was over its minutes limit. Fix one of those or connect another machine.
 - **A machine may be stuck.** It says it's full, but no job has run on it for 30 minutes. Restart `relayrunner connect` or the Mac app on it. If its version is older than 0.40, the email asks you to update first, because newer versions clear stuck jobs on their own.
-- **A provider hasn't started the jobs.** They may be in line behind your other jobs there. You can have new jobs [skip the step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait).
+- **A provider hasn't started the jobs.** They may be in line behind your other jobs there. You can have new jobs [skip the step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait). For a provider RelayRunner starts each runner on, such as Modal, the email says how to send the jobs through your runner order again.
 
 Laptops and personal runners count here, unlike in the offline email. Time a job spends waiting for an approval or a concurrency group doesn't count.
 

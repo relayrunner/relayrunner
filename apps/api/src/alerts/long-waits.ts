@@ -10,15 +10,16 @@
  */
 import type { WaitedMachine } from "@relayrunner/email";
 import { isNewerVersion } from "@relayrunner/machine-protocol";
-import type { HostedProviderId } from "@relayrunner/providers";
-import { RUNNER_LABELS } from "@relayrunner/runner-order";
+import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { LineEntry } from "../durable-objects/router.ts";
 import type { Env } from "../env.ts";
 import { workflowJobState } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { isPoolLabel, routingLabelFromLabels } from "../github/github-runners.ts";
+import { routingLabelFromLabels } from "../github/github-runners.ts";
+import { recordJobStateFromGitHub } from "../ingest/jobs.ts";
 import { log } from "../log.ts";
 import {
   type HealthAlert,
@@ -26,9 +27,7 @@ import {
   recordSweep,
   type WorkspaceAlert,
 } from "../operator/health-issues.ts";
-import { stepKeyOf } from "../providers/catalog/cloud-providers.ts";
 import { unroutableCause } from "../reports/unroutable-cause.ts";
-import { routeIdFromLabels } from "../routing/routing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { mostCommon } from "./most-common.ts";
 
@@ -39,8 +38,9 @@ const ONE_JOB_MS = 2 * HOUR_MS;
 const IDLE_MS = 30 * 60_000;
 /** The first CLI that stops a runner whose job went elsewhere, so it can't stay full by itself. */
 const CLEARS_STUCK_JOBS = "0.40.0";
-/** The longest-waiting jobs GitHub is asked about per workspace. */
-const CONFIRMED = 5;
+/** How many jobs GitHub is asked about per workspace, longest wait first, and how many at once. */
+const MAX_ASKED = 50;
+const ASKED_AT_ONCE = 5;
 /** Reasons an email lists, in runner order. */
 const MAX_REASONS = 4;
 
@@ -53,6 +53,8 @@ type WaitingJob = {
   installationId: number;
   repo: string;
   label: string;
+  /** The runner order step that took it. */
+  step: RunnerKey;
   /** The connected machine it was sent to, when it hasn't started there. */
   machineId: string | null;
   since: number;
@@ -60,8 +62,9 @@ type WaitingJob = {
 
 /**
  * Every routed job queued for WAITED_MS or longer, the longest first. A job's wait starts when its
- * workflow_job row was last written: its `queued` webhook, so time spent on an approval or a
- * concurrency group doesn't count, or when a machine was last given it.
+ * workflow_job row was last written, by its `queued` webhook, so time spent on an approval or a
+ * concurrency group doesn't count. GitHub ends a job that has queued for a day. Its job_timing row can
+ * be older, from before an approval, and is kept for a week.
  *
  * Database cost: named, because without fresh statistics SQLite may scan all of job_timing instead,
  * job_timing_unfinished_idx holds only jobs that haven't finished. The rest are lookups by key per
@@ -72,16 +75,19 @@ export function waitingJobsQuery(now: number) {
   return sql`
     select ${j.id} as id, ${w.id} as workspaceId, ${j.installationId} as installationId,
       ${j.repositoryFullName} as repo, ${j.labels} ->> 0 as label, ${j.machineId} as machineId,
-      ${j.updatedAt} as since
+      ${j.updatedAt} as since,
+      (select ${d.step} from ${d} where ${d.repositoryId} = ${j.repositoryId}
+        and ${d.runId} = ${j.runId} and ${d.runner} = ${j.labels} ->> 0
+        order by ${d.id} desc limit 1) as step
     from ${t} indexed by job_timing_unfinished_idx cross join ${j} cross join ${w}
     where ${t.completedAt} is null
-      and ${t.createdAt} >= ${now - DAY_MS} and ${t.createdAt} <= ${now - WAITED_MS}
+      and ${t.createdAt} >= ${now - 7 * DAY_MS} and ${t.createdAt} <= ${now - WAITED_MS}
       and ${j.id} = ${t.id} and ${j.kind} = 'job' and ${j.status} = 'queued'
-      and ${j.runnerName} is null and ${j.updatedAt} <= ${now - WAITED_MS}
+      and ${j.runnerName} is null
+      and ${j.updatedAt} >= ${now - DAY_MS} and ${j.updatedAt} <= ${now - WAITED_MS}
       and json_array_length(${j.labels}) = 1
       and ${w.installationId} = ${j.installationId}
-      and exists (select 1 from ${d} where ${d.repositoryId} = ${j.repositoryId}
-        and ${d.runId} = ${j.runId} and ${d.runner} = ${j.labels} ->> 0)
+      and step is not null
     order by ${j.updatedAt}`;
 }
 
@@ -106,13 +112,10 @@ export async function sweepLongWaits(env: Env, db: Db, now = new Date()) {
     waiting.map(async ([workspaceId, jobs]): Promise<Outcome[]> => {
       const key = PREFIX + workspaceId;
       try {
-        const queued = await stillQueued(env, jobs.slice(0, CONFIRMED));
+        const queued = await stillQueued(env, db, jobs, (some) => isLong(some, at));
         return isLong(queued, at) ? [{ key, kind: "long-waits", error: "long waits" }] : [];
       } catch (error) {
-        log.warn("sweep.long_waits_not_confirmed", "long waits not checked with GitHub", {
-          workspaceId,
-          error,
-        });
+        notConfirmed(workspaceId, error);
         unread.add(key);
         return [];
       }
@@ -121,11 +124,37 @@ export async function sweepLongWaits(env: Env, db: Db, now = new Date()) {
   await recordSweep(db, ["long-waits"], outcomes.flat(), unread, now);
 }
 
-/** The jobs GitHub still has queued. They're one workspace's, so one installation's. */
-async function stillQueued(env: Env, jobs: WaitingJob[]) {
+const notConfirmed = (workspaceId: string, error: unknown) =>
+  log.warn("sweep.long_waits_not_confirmed", "long waits not checked with GitHub", {
+    workspaceId,
+    error,
+  });
+
+/**
+ * The jobs GitHub still has queued, from the longest wait on, until they're `enough` when that's set.
+ * One that has started is saved as such, so it isn't asked about again. Past MAX_ASKED, jobs are
+ * taken as queued. They're one workspace's, so one installation's.
+ */
+async function stillQueued(
+  env: Env,
+  db: Db,
+  jobs: WaitingJob[],
+  enough?: (queued: WaitingJob[]) => boolean,
+) {
   const token = await appInstallationToken(env, jobs[0]!.installationId);
-  const states = await Promise.all(jobs.map((job) => workflowJobState(token, job.repo, job.id)));
-  return jobs.filter((_, i) => states[i]?.status === "queued");
+  const queued: WaitingJob[] = [];
+  for (let i = 0; i < Math.min(jobs.length, MAX_ASKED); i += ASKED_AT_ONCE) {
+    const asked = await Promise.all(
+      jobs.slice(i, i + ASKED_AT_ONCE).map(async (job) => {
+        const state = await workflowJobState(token, job.repo, job.id);
+        if (state) await recordJobStateFromGitHub(db, job.id, state);
+        return state?.status === "queued" ? [job] : [];
+      }),
+    );
+    queued.push(...asked.flat());
+    if (enough?.(queued)) return queued;
+  }
+  return [...queued, ...jobs.slice(MAX_ASKED)];
 }
 
 /** The long waits due to be told (from sendHealthAlerts), with their likely reason. */
@@ -141,9 +170,16 @@ export async function longWaitAlerts(
   const found = await Promise.all(
     due.map(async ({ key, reminder }) => {
       const workspaceId = key.slice(PREFIX.length);
-      const jobs = waiting.get(workspaceId);
-      // They all started since the check.
-      if (!jobs) return [];
+      const rows = waiting.get(workspaceId) ?? [];
+      // The check stops at enough jobs to send this. The count and the longest wait need them all.
+      const jobs = rows.length
+        ? await stillQueued(env, db, rows).catch((error: unknown) => {
+            notConfirmed(workspaceId, error);
+            return rows;
+          })
+        : rows;
+      // Too few are left since the check.
+      if (!isLong(jobs, now.getTime())) return [];
       return [{ workspaceId, reminder, problem: await waitingProblem(env, db, jobs, now) }];
     }),
   );
@@ -152,9 +188,9 @@ export async function longWaitAlerts(
 
 /** What the email says: about the runners most of the jobs wait for, counting the others. */
 async function waitingProblem(env: Env, db: Db, jobs: WaitingJob[], now: Date) {
-  const [[step, main]] = [...Map.groupBy(jobs, (job) => waitedStep(job.label))].sort(
+  const [[step, main]] = [...Map.groupBy(jobs, (job) => job.step)].sort(
     (a, b) => b[1].length - a[1].length,
-  ) as [[ReturnType<typeof waitedStep>, WaitingJob[]]];
+  ) as [[RunnerKey, WaitingJob[]]];
   return {
     kind: "jobs-waiting" as const,
     count: main.length,
@@ -164,16 +200,13 @@ async function waitingProblem(env: Env, db: Db, jobs: WaitingJob[], now: Date) {
     waitingFor:
       step === "machine"
         ? await machineWait(env, db, main, now)
-        : { kind: "provider" as const, name: step && RUNNER_LABELS[step] },
+        : {
+            kind: "provider" as const,
+            // An old decision can name a provider that has since gone.
+            name: RUNNER_LABELS[step] ?? null,
+            startedByUs: sandboxOfLabels([main[0]!.label]) !== null,
+          },
   };
-}
-
-/** The runner order step a label belongs to, or null for a label no step knows. */
-function waitedStep(label: string): "machine" | "github" | HostedProviderId | null {
-  const labels = [label];
-  if (routeIdFromLabels(labels) || routingLabelFromLabels(labels) || isPoolLabel(label))
-    return "machine";
-  return stepKeyOf(label);
 }
 
 /** The machines the jobs wait for, and why nothing else in the runner order took them. */
@@ -193,20 +226,26 @@ async function machineWait(env: Env, db: Db, jobs: WaitingJob[], now: Date) {
   const passed = passedReasons(line.jobs);
   return {
     kind: "machines" as const,
-    machines: await waitedMachines(db, [...ids], [...labels], now),
+    machines: await waitedMachines(env, db, [...ids], [...labels], new Set(line.machineIds), now),
     ...(passed && { passed }),
   };
 }
 
 /**
  * Why the steps besides Self-hosted couldn't take the jobs in line, each in the words of the newest
- * job it passed on. Undefined when no job says.
+ * job it passed on. Steps the relay set no label for come last. Undefined when no job says.
  */
 export function passedReasons(line: LineEntry[]): string[] | undefined {
   const known = line.flatMap(({ repo, passed }) => (passed ? [{ repo, passed }] : []));
   if (known.length === 0) return undefined;
   const skips = known.flatMap(({ repo, passed }) => passed.map((skip) => ({ repo, skip })));
-  return [...Map.groupBy(skips, ({ skip }) => skip.key)]
+  const unset = ({ skip }: (typeof skips)[number]) => Number(skip.reason === "not_configured");
+  return [
+    ...Map.groupBy(
+      skips.toSorted((a, b) => unset(a) - unset(b)),
+      ({ skip }) => skip.key,
+    ),
+  ]
     .flatMap(([key, all]) => {
       const { reason } = all[0]!.skip;
       const same = all.filter(({ skip }) => skip.reason === reason);
@@ -220,11 +259,17 @@ export function passedReasons(line: LineEntry[]): string[] | undefined {
     .slice(0, MAX_REASONS);
 }
 
-/** Connected machines by id and runners added from GitHub by their own label. */
+/**
+ * The full machines: connected ones by id, and runners added from GitHub by their own label. A job
+ * can name a connected machine that went offline before it got there, so each is asked. `full` are
+ * those the Router found full.
+ */
 async function waitedMachines(
+  env: Env,
   db: Db,
   ids: string[],
   labels: string[],
+  full: Set<string>,
   now: Date,
 ): Promise<WaitedMachine[]> {
   if (ids.length + labels.length === 0) return [];
@@ -235,14 +280,12 @@ async function waitedMachines(
     machineId: string;
     machine: string;
     source: string;
-    connectedAt: number | null;
     cliVersion: string | null;
     macAppVersion: string | null;
     ranLately: number;
   }>(sql`
     select ${m.id} as machineId, ${m.name} as machine, ${m.source} as source,
-      ${m.lastSeenAt} as connectedAt, ${m.cliVersion} as cliVersion,
-      ${m.macAppVersion} as macAppVersion,
+      ${m.cliVersion} as cliVersion, ${m.macAppVersion} as macAppVersion,
       exists (select 1 from ${j} where ${j.machineId} = ${m.id} and ${j.status} = 'in_progress')
         or exists (select 1 from ${t} where ${t.machineId} = ${m.id} and ${t.completedAt} >= ${since})
         as ranLately
@@ -250,16 +293,25 @@ async function waitedMachines(
     where ${m.id} in (select value from json_each(${JSON.stringify(ids)}))
       or ${m.routingLabel} in (select value from json_each(${JSON.stringify(labels)}))
     order by ${m.name}`);
-  return rows.map((row) => ({
-    machineId: row.machineId,
-    machine: row.machine,
-    // last_seen_at is when it connected, and one that just did hasn't had time to run a job.
-    stuck:
-      row.source === "connect" &&
-      !row.ranLately &&
-      row.connectedAt !== null &&
-      row.connectedAt < since,
-    update: !row.cliVersion || isNewerVersion(CLEARS_STUCK_JOBS, row.cliVersion),
-    app: row.macAppVersion !== null,
-  }));
+  const machines = await Promise.all(
+    rows.map(async (row): Promise<WaitedMachine[]> => {
+      const shown = {
+        machineId: row.machineId,
+        machine: row.machine,
+        update: !row.cliVersion || isNewerVersion(CLEARS_STUCK_JOBS, row.cliVersion),
+        app: row.macAppVersion !== null,
+      };
+      if (row.source !== "connect") return [{ ...shown, state: "busy" }];
+      const status = await env.MACHINE_LINK.getByName(row.machineId)
+        .status()
+        .catch(() => null);
+      if (!status?.online || !(full.has(row.machineId) || status.running >= status.slots))
+        return [];
+      if (row.ranLately) return [{ ...shown, state: "busy" }];
+      // One that just connected may not have had time to run a job, or only lost its connection.
+      const settled = status.connectedAt !== null && status.connectedAt < since;
+      return [{ ...shown, state: settled ? "stuck" : "quiet" }];
+    }),
+  );
+  return machines.flat();
 }

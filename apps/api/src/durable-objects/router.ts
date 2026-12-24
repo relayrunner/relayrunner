@@ -1021,10 +1021,7 @@ export class Router extends DurableObject<Env> {
       repositoryId: job.repositoryId,
       runId: job.runId,
       job: runners ? { ...job, machineRunners: runners } : job,
-      // A step the relay sets no label for was never an option, so it says nothing.
-      passed: decision.skipped.filter(
-        (step) => step.key !== "machine" && step.reason !== "not_configured",
-      ),
+      passed: decision.skipped.filter((step) => step.key !== "machine"),
     };
     await this.ctx.storage.put(WAIT_KEY + waiting.id, waiting);
     await this.wakeIn(WAIT_POLL_MS);

@@ -1,8 +1,11 @@
-import { sql } from "drizzle-orm";
+import type { RunnerKey } from "@relayrunner/runner-order";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { LineEntry } from "../durable-objects/router.ts";
+import type { MachineStatus } from "../durable-objects/machine-session.ts";
 import type { Env } from "../env.ts";
+import { clearJobMachine, setJobMachine } from "../ingest/jobs.ts";
 import { takeHealthAlerts } from "../operator/health-issues.ts";
 import * as testing from "../testing.ts";
 
@@ -19,6 +22,13 @@ vi.mock("../github/actions-api.ts", async (importOriginal) => ({
 const { sweepLongWaits, waitingJobsQuery } = await import("./long-waits.ts");
 const { alertWorkspaces } = await import("./workspace-alerts.ts");
 
+const QUEUED = {
+  status: "queued",
+  conclusion: null,
+  runnerName: null,
+  startedAt: null,
+  completedAt: null,
+};
 const MIN = 60_000;
 const DAY = 24 * 60 * MIN;
 const now = new Date(Date.UTC(2030, 0, 2, 12, 30));
@@ -27,6 +37,8 @@ const ago = (minutes: number) => new Date(now.getTime() - minutes * MIN);
 let env: Env;
 let db: Db;
 let line: { machineIds: string[]; jobs: LineEntry[] };
+/** Each connected machine as its link says it is. Full and long connected, unless a test says so. */
+let links: Record<string, Partial<MachineStatus>>;
 let workspace: { id: string; installationId: number };
 let userId: string;
 const send = vi.fn(async (_message: { to: string; subject: string; text: string }) => ({
@@ -35,11 +47,23 @@ const send = vi.fn(async (_message: { to: string; subject: string; text: string 
 
 beforeEach(async () => {
   line = { machineIds: [], jobs: [] };
-  github.workflowJobState.mockReset().mockResolvedValue({ status: "queued" });
+  links = {};
+  github.workflowJobState.mockReset().mockResolvedValue(QUEUED);
   env = {
     ...(await testing.createTestEnv()),
     EMAIL: { send } as unknown as SendEmail,
     ROUTER: { getByName: () => ({ line: async () => line }) },
+    MACHINE_LINK: {
+      getByName: (id: string) => ({
+        status: async () => ({
+          online: true,
+          connectedAt: ago(300).getTime(),
+          slots: 1,
+          running: 1,
+          ...links[id],
+        }),
+      }),
+    },
   } as unknown as Env;
   db = createDb(env.DB);
   const { cookie, user } = await testing.signIn(env);
@@ -50,6 +74,7 @@ beforeEach(async () => {
 
 let ids = 9_000_000;
 type JobOptions = {
+  step?: RunnerKey;
   label?: string;
   repo?: string;
   routed?: boolean;
@@ -65,7 +90,7 @@ async function job(
   { label = "rr-0123456789ab", repo = "acme/api", routed = true, ...options }: JobOptions = {},
 ) {
   const id = (ids += 1);
-  const { status = "queued", created = waited, machineId, completed } = options;
+  const { step = "machine", status = "queued", created = waited, machineId, completed } = options;
   const run = { repositoryId: 1, runId: id, runAttempt: 1 };
   const shared = {
     ...run,
@@ -91,7 +116,7 @@ async function job(
     await db.insert(schema.routeDecision).values({
       ...run,
       workspaceId: workspace.id,
-      step: "machine",
+      step,
       runner: label,
       skipped: [],
       notInOrder: [],
@@ -114,7 +139,6 @@ const machine = (id: string, set: Partial<typeof schema.machine.$inferInsert> = 
     arch: "arm64",
     deviceKind: "laptop",
     cliVersion: "0.40.0",
-    lastSeenAt: ago(300),
     ...set,
   });
 
@@ -155,7 +179,7 @@ test("emails once 3 jobs have waited half an hour on a busy laptop, and says why
   expect(rest).toEqual([]);
   expect(email!.subject).toBe("build-mac is busy, so 3 jobs have waited up to 110 minutes (Acme)");
   expect(email!.text).toContain(
-    "build-mac is running as many jobs as it can take. The other steps in your runner order couldn't take these jobs. Blacksmith was over its minutes limit. Groundbox was out of free minutes and credit. GitHub-hosted was turned off in the runner order. Fix one of those",
+    "build-mac is full. The other steps in your runner order couldn't take these jobs. Blacksmith was over its minutes limit. Groundbox was out of free minutes and credit. GitHub-hosted was turned off in the runner order. Fix one of those",
   );
   expect(email!.text).toContain("The jobs are mostly in acme/api and acme/web.");
   expect(email!.text).toContain("/api/unsubscribe/");
@@ -189,8 +213,9 @@ test("a full machine that ran nothing lately may be stuck, and an old CLI needs 
   expect(email!.text).toContain("runner=machine%3Aold-mac");
 });
 
-test("a machine that just connected, or was added from GitHub, isn't called stuck", async () => {
-  await machine("new-mac", { lastSeenAt: ago(5) });
+test("a machine that just reconnected, or was added from GitHub, isn't called stuck", async () => {
+  await machine("new-mac");
+  links["new-mac"] = { connectedAt: ago(5).getTime() };
   await machine("gh-runner", {
     source: "github",
     userId: null,
@@ -202,11 +227,60 @@ test("a machine that just connected, or was added from GitHub, isn't called stuc
   line = { machineIds: ["new-mac"], jobs: [{ repo: "acme/api", passed: [] }] };
   const [email] = await sweep();
   expect(email!.subject).toMatch(/^gh-runner and new-mac are busy, so 3 jobs/);
+  expect(email!.text).toContain(
+    "No job has run on new-mac in the last 30 minutes, though it reconnected a short time ago.",
+  );
   expect(email!.text).toContain("Nothing else in your runner order could take these jobs.");
 });
 
+test("leaves out a machine that went offline or has room, though a job was sent to it", async () => {
+  for (const id of ["gone-mac", "free-mac", "build-linux"]) await machine(id);
+  links["gone-mac"] = { online: false, connectedAt: null, running: 0 };
+  links["free-mac"] = { running: 0 };
+  await job(45, { machineId: "gone-mac" });
+  await job(45, { machineId: "free-mac" });
+  await job(45);
+  await job(5, { status: "in_progress", machineId: "build-linux" });
+  line.machineIds = ["build-linux"];
+  const [email] = await sweep();
+  expect(email!.subject).toMatch(/^build-linux is busy, so 3 jobs/);
+});
+
+test("says when the relay sets no label for the other steps, after the steps it does", async () => {
+  await jobs(3, 45);
+  const passed = [
+    { key: "github", reason: "not_configured" },
+    { key: "blacksmith", reason: "minutes_limit" },
+  ] as LineEntry["passed"];
+  line.jobs = [{ repo: "acme/api", passed }];
+  const [email] = await sweep();
+  expect(email!.text).toContain(
+    "Blacksmith was over its minutes limit. The relay doesn't set a label for GitHub-hosted.",
+  );
+});
+
+test("a wait keeps counting when a machine is given the job and gives it back", async () => {
+  await machine("build-mac");
+  const id = await job(125);
+  await setJobMachine(db, id, "build-mac");
+  await clearJobMachine(db, id, "build-mac");
+  expect((await sweep())[0]!.subject).toMatch(/1 job has waited 2 hours/);
+});
+
+test("names a provider we start runners on, or a larger GitHub runner with its own name", async () => {
+  await jobs(3, 50, { label: "relayrunner-modal-4cpu-0123456789ab", step: "modal" });
+  const [modal] = await sweep();
+  expect(modal!.subject).toBe("3 jobs have waited up to 50 minutes for Modal (Acme)");
+  expect(modal!.text).not.toContain("Skip when jobs wait");
+
+  await db.delete(schema.healthIssue);
+  await jobs(4, 50, { label: "our-big-runner", step: "github" });
+  const [github] = await sweep();
+  expect(github!.subject).toMatch(/^4 jobs .* for GitHub-hosted runners/);
+});
+
 test("names the provider most of the jobs wait on, and counts the others", async () => {
-  await jobs(3, 50, { label: "ubuntu-latest" });
+  await jobs(3, 50, { label: "ubuntu-latest", step: "github" });
   await job(35);
   const [email] = await sweep();
   expect(email!.subject).toBe(
@@ -223,15 +297,33 @@ test("leaves out jobs we didn't route, that are held back, or that just got thei
   await jobs(3, 5, { created: 300 });
   expect(await sweep()).toEqual([]);
   expect(github.workflowJobState).not.toHaveBeenCalled();
+
+  // Approved more than a day after GitHub made it, then left waiting.
+  await job(150, { created: 30 * 60 });
+  expect(await sweep()).toHaveLength(1);
 });
 
 test("asks GitHub first, so a lost webhook doesn't look like a wait", async () => {
-  await jobs(3, 40);
-  github.workflowJobState.mockResolvedValueOnce({ status: "in_progress" });
+  // The oldest started long ago, and the next is gone from GitHub.
+  const started: number[] = [];
+  for (let i = 0; i < 6; i++) started.push(await job(110));
+  const gone = await job(100);
+  await jobs(2, 40);
+  github.workflowJobState.mockImplementation(async (_token, _repo, id) => {
+    if (id === gone) return null;
+    return { ...QUEUED, status: started.includes(id) ? "in_progress" : "queued" };
+  });
   expect(await sweep()).toEqual([]);
-  github.workflowJobState.mockResolvedValueOnce(null);
-  expect(await sweep()).toEqual([]);
-  expect(await sweep()).toHaveLength(1);
+  // GitHub's answer is kept, so it isn't asked about that job again.
+  const [row] = await db
+    .select()
+    .from(schema.workflowJob)
+    .where(eq(schema.workflowJob.id, started[0]!));
+  expect(row!.status).toBe("in_progress");
+
+  // The email counts only the jobs still waiting.
+  await job(35);
+  expect((await sweep())[0]!.subject).toMatch(/^3 jobs have waited up to 40 minutes/);
 
   // While GitHub can't be asked, the open issue stays as it was.
   github.workflowJobState.mockRejectedValue(new Error("502"));
