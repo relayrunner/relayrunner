@@ -354,33 +354,51 @@ function waitingCopy(
   const body = (...sentences: string[]) => [...sentences, where, more].filter(Boolean).join(" ");
   const router = { url: page(ctx, "/router"), label: "Open the Router" };
 
-  if (waitingFor.kind === "provider") {
-    const { name, startedByUs } = waitingFor;
-    const it = count === 1 ? "it" : "them";
-    if (name && startedByUs)
-      return {
-        title: `${waited} for ${name}`,
-        body: body(
-          `${name} hasn't started a runner for ${it} yet. It may be full, or at a limit on the account.`,
-          `To send ${it} through your runner order again, cancel the run and choose "Re-run all jobs" on GitHub.`,
-        ),
-        ...router,
-      };
-    return {
-      title: `${waited} for ${name ? `${name} runners` : "a runner"}`,
-      body: name
-        ? body(
-            `${name === "GitHub-hosted" ? "GitHub" : name} hasn't started ${it} yet. Most accounts can only run so many jobs at once, so ${count === 1 ? "it" : "they"} may be in line behind your other jobs.`,
-            `To send new jobs to the next step in your runner order when this happens, pick a time under "Skip when jobs wait" in the ${name} step's menu on the Router page.`,
-          )
-        : body(
-            `No runner has taken ${it} yet. Check that a runner with the label ${count === 1 ? "it asks" : "they ask"} for is online.`,
-          ),
-      ...router,
-    };
-  }
+  return waitingFor.kind === "provider"
+    ? { ...providerWaitCopy(waitingFor, count, waited, body), ...router }
+    : { ...router, ...machineWaitCopy(waitingFor, ctx, waited, body) };
+}
 
-  const { machines, passed } = waitingFor;
+type WaitingFor<K> = Extract<WaitingJobsProblem["waitingFor"], { kind: K }>;
+type Body = (...sentences: string[]) => string;
+
+function providerWaitCopy(
+  { name, startedByUs }: WaitingFor<"provider">,
+  count: number,
+  waited: string,
+  body: Body,
+) {
+  const it = count === 1 ? "it" : "them";
+  if (!name)
+    return {
+      title: `${waited} for a runner`,
+      body: body(
+        `No runner has taken ${it} yet. Check that a runner with the label ${count === 1 ? "it asks" : "they ask"} for is online.`,
+      ),
+    };
+  if (startedByUs)
+    return {
+      title: `${waited} for ${name}`,
+      body: body(
+        `${name} hasn't started a runner for ${it} yet. It may be full, or at a limit on the account.`,
+        `To send ${it} through your runner order again, cancel the run and choose "Re-run all jobs" on GitHub.`,
+      ),
+    };
+  return {
+    title: `${waited} for ${name} runners`,
+    body: body(
+      `${name === "GitHub-hosted" ? "GitHub" : name} hasn't started ${it} yet. Most accounts can only run so many jobs at once, so ${count === 1 ? "it" : "they"} may be in line behind your other jobs.`,
+      `To send new jobs to the next step in your runner order when this happens, pick a time under "Skip when jobs wait" in the ${name} step's menu on the Router page.`,
+    ),
+  };
+}
+
+function machineWaitCopy(
+  { machines, passed }: WaitingFor<"machines">,
+  ctx: { dashboardUrl: string; slug?: string },
+  waited: string,
+  body: Body,
+) {
   const stuck = machines.filter(({ state }) => state === "stuck");
   if (stuck.length > 0) {
     const names = machineNames(stuck);
@@ -398,20 +416,16 @@ function waitingCopy(
     };
   }
 
-  const one = machines.length === 1;
-  const names = machineNames(machines);
+  const are = `${machineNames(machines)} ${machines.length === 1 ? "is" : "are"}`;
+  const quiet = machines.filter(({ state }) => state === "quiet");
   return {
-    title: machines.length
-      ? `${names} ${one ? "is" : "are"} busy, so ${waited}`
-      : `${waited} for a self-hosted runner`,
+    title: machines.length ? `${are} busy, so ${waited}` : `${waited} for a self-hosted runner`,
     body: body(
-      machines.length ? `${names} ${one ? "is" : "are"} full.` : "",
-      ...machines
-        .filter(({ state }) => state === "quiet")
-        .map(
-          (machine) =>
-            `No job has run on ${machine.machine} in the last 30 minutes, though it reconnected a short time ago. If that goes on, it may be stuck: ${restartText(machine, true)}`,
-        ),
+      machines.length ? `${are} full.` : "",
+      ...quiet.map(
+        (machine) =>
+          `No job has run on ${machine.machine} in the last 30 minutes, though it reconnected a short time ago. If that goes on, it may be stuck: ${restartText(machine, true)}`,
+      ),
       ...(passed?.length
         ? [
             "The other steps in your runner order couldn't take these jobs.",
@@ -419,11 +433,10 @@ function waitingCopy(
             "Fix one of those and new jobs can go there while your machines are busy, or connect another machine.",
           ]
         : [
-            passed && "Nothing else in your runner order could take these jobs.",
+            passed ? "Nothing else in your runner order could take these jobs." : "",
             "Connect another machine, or add another provider to your runner order for new jobs to use while your machines are busy.",
-          ].flatMap((sentence) => sentence || [])),
+          ]),
     ),
-    ...router,
   };
 }
 

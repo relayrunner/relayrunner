@@ -360,7 +360,7 @@ test("reads only unfinished jobs, even when statistics say every table is small"
     sql`explain query plan ${waitingJobsQuery(now.getTime())}`,
   );
   const details = plan.map((row) => row.detail);
-  // The workspaces are few, and the only table it may read whole.
-  expect(details.filter((detail) => /^SCAN (?!workspace$)/.test(detail))).toEqual([]);
+  // The workspaces are few, and the only table it may read whole. `label` is a job's own labels.
+  expect(details.filter((detail) => /^SCAN (?!workspace$|label )/.test(detail))).toEqual([]);
   expect(details[0]).toContain("job_timing_unfinished_idx");
 });

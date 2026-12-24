@@ -288,6 +288,9 @@ interface WaitingTold {
 // wakes it (release).
 const WAIT_POLL_MS = 10_000;
 
+/** How many jobs Router.line answers. The email only words the newest reason for each step. */
+const LINE_MAX = 50;
+
 /** A job in line, as Router.line answers it. */
 export type LineEntry = { repo: string; passed?: SkippedStep[] };
 
@@ -1801,7 +1804,7 @@ export class Router extends DurableObject<Env> {
     const jobs = waitingLine([...stored.values()], Date.now()).toReversed();
     return {
       machineIds: jobs.length > 0 ? Object.keys(told?.machines ?? {}) : [],
-      jobs: jobs.map(({ job, passed }) => ({ repo: job.repo, passed })),
+      jobs: jobs.slice(0, LINE_MAX).map(({ job, passed }) => ({ repo: job.repo, passed })),
     };
   }
 
