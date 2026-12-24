@@ -9,6 +9,7 @@ import type { Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
+import { buildRouteDecisionHours } from "./ingest/route-decision-hours.ts";
 import { enqueueJobRollups, JOB_ROLLUP_DIRTY_HOUR } from "./ingest/job-rollup.ts";
 import { applyMark, markRecentDaysDirty } from "./ingest/job-rollup-dirty.ts";
 import { rebuildRunnerWaits, runnerWaitsDay } from "./ingest/runner-waits.ts";
@@ -136,6 +137,7 @@ export default {
             pingOutsizedWorkspaces: () => pingOutsizedWorkspaces(env, createReplicaDb(env.DB), at),
             pingWaitingWorkspaces: () => pingWaitingWorkspaces(env, db, at),
             sendProductEvents: () => sendProductEvents(env, at),
+            buildRouteDecisionHours: () => buildRouteDecisionHours(db, at.getTime()),
             sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
             ...(waitsDay !== null && {
               rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),

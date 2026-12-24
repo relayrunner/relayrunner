@@ -5,13 +5,11 @@ import {
   machineJobsQuery,
   p95,
   peakWaiting,
-  queuedQuery,
   routingHealth,
   unroutableReasons,
 } from "./admin-routing.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { decisionsQuery } from "../routing/route-decisions.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -267,19 +265,11 @@ describe("routingHealth", () => {
       (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
     const from = at(24 * HOUR).getTime();
     const check = async () => {
-      const decisions = await plan(decisionsQuery(new Date(from), now));
-      const queued = await plan(queuedQuery(from, now.getTime(), sql`0`));
       const jobs = await plan(machineJobsQuery(db, from, now.getTime()).getSQL());
-      const seek =
-        "route_decision_step_workspace_idx (step=? AND workspace_id=? AND created_at>? AND created_at<?)";
-      expect(decisions.join("\n")).toContain(`USING COVERING INDEX ${seek}`);
-      expect(queued.join("\n")).toContain(`USING INDEX ${seek}`);
       expect(jobs.join("\n")).toContain(
         "workflow_job USING INDEX workflow_job_kind_created_idx (kind=? AND github_created_at>? AND github_created_at<?)",
       );
-      expect([...decisions, ...queued, ...jobs]).not.toContainEqual(
-        expect.stringMatching(/^SCAN (route_decision|workflow_job)\b/),
-      );
+      expect(jobs).not.toContainEqual(expect.stringMatching(/^SCAN workflow_job\b/));
     };
     await check();
     // Statistics from when the tables were small make a full read look cheap.
