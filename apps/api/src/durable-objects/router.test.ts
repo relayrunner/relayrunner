@@ -2,6 +2,7 @@ import { relayInputs } from "@relayrunner/runner-order";
 import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { monthOf } from "../providers/prices/provider-spend.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
@@ -427,6 +428,40 @@ describe("Router: jobs wait for a full machine", () => {
       });
       await save([limited]);
       expect(await router.route(hosted(2))).toMatchObject({ step: "depot", skipped: [] });
+    });
+
+    test("a dollar cap leaves out the provider's free minutes when it says so", async () => {
+      const setCap = (spendLimit: object) =>
+        env.DB.prepare("update workspace set runner_order = ?1")
+          .bind(JSON.stringify({ steps: [{ key: "checklane", spendLimit }, { key: "github" }] }))
+          .run();
+      await setCap({ usd: 5, pastFree: true });
+      const checklane = (runId: number) => ({
+        ...job(runId),
+        ...relayInputs({ checklane: ["checklane-2vcpu"], github: ["ubuntu-latest"] }),
+      });
+      const { installationId } = checklane(1);
+      const spend = (usd: number) =>
+        env.DB.prepare(
+          "insert into provider_spend_month (installation_id, month, provider, usd_micros, jobs) values (?1, ?2, 'checklane', ?3, 1) on conflict do update set usd_micros = excluded.usd_micros",
+        )
+          .bind(installationId, monthOf(Date.now()).getTime(), usd * 1_000_000)
+          .run();
+      // 3,000 free minutes at $0.002 are $6, so $10 of jobs is $4 past them.
+      await spend(10);
+      expect(await router.route(checklane(1))).toMatchObject({ step: "checklane" });
+      await spend(12);
+      expect(await new Router(state.ctx as never, env).route(checklane(2))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "checklane", reason: "spend_limit", spend: { spentUsd: 6, limitUsd: 5 } }],
+      });
+      // A cap saved without it counts them, as it always did.
+      await setCap({ usd: 5 });
+      await spend(5);
+      expect(await new Router(state.ctx as never, env).route(checklane(3))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "checklane", reason: "spend_limit", spend: { spentUsd: 5, limitUsd: 5 } }],
+      });
     });
 
     test("takes the job anyway when no other step can, and counts it", async () => {

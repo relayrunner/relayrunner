@@ -2,9 +2,14 @@ import type { RouteWalk } from "@relayrunner/activity";
 import { forgetRecentFailures, logExcerpt, MAX_EXCERPT_CHARS, MAX_LINES } from "./job-failures.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
-import { createDb, schema } from "../db/index.ts";
+import { sql } from "drizzle-orm";
+import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { DAILY_READ_ROWS } from "./day-reads.ts";
+import { withPrior } from "./report-window.ts";
 import {
+  listRuns,
+  performanceReport,
   splitEnvs,
   purgeOldWorkflowRuns,
   waitingMs,
@@ -487,6 +492,71 @@ describe("workflow times and the job list", () => {
       medianMs: 65_000,
       waitMs: 5_000,
     });
+  });
+
+  test("reads a busy workspace's runs a day at a time, with the same answer", async () => {
+    const { workspaceId, installationId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const window = { from: now - 14 * 24 * HOUR, to: now };
+    // Six CI runs whose lint finishes just before a day of the window ends, and test just after.
+    const rows: Timing[] = [];
+    for (let day = 1; day <= 6; day++) {
+      const runId = (ids += 1);
+      rows.push(
+        timing(installationId, 20, { runId, hoursAgo: day * 24 + 30_000 / HOUR }),
+        timing(installationId, 40, {
+          runId,
+          name: "test",
+          hoursAgo: day * 24 - 10_000 / HOUR,
+          labels: ["nscloud-ubuntu-24.04-amd64-4x16"],
+          runnerGroupName: "Default",
+          conclusion: day === 6 ? "failure" : "success",
+        }),
+      );
+      await recordWorkflowRun(
+        db,
+        runMessage(installationId, {
+          id: runId,
+          updatedAt: new Date(now - day * 24 * HOUR + 10_000).toISOString(),
+        }),
+      );
+    }
+    await insert(rows);
+    const read = async (from: Db = db) => {
+      const { workflows } = await performanceReport(from, workspaceId, withPrior(window));
+      const { runs } = await listRuns(from, workspaceId, window, {
+        repository: "acme/app",
+        workflow: "CI",
+      });
+      return { ci: workflows.find((row) => row.workflow === "CI"), runs };
+    };
+    const quiet = await read();
+    expect(quiet.runs).toHaveLength(6);
+    expect(quiet.runs[0]).toMatchObject({ jobMs: 60_000, conclusion: "success" });
+    expect(quiet.runs[0]!.environments).toHaveLength(2);
+    expect(quiet.ci?.wall).toMatchObject({ runs: 6 });
+
+    // Another workflow's jobs and runs make both tables' windows busy enough to split.
+    const many = JSON.stringify(Array.from({ length: DAILY_READ_ROWS }, (_, i) => i));
+    const at = sql`${now - HOUR} - (value % 10) * ${24 * HOUR}`;
+    await db.run(sql`
+      insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+        run_attempt, workflow_name, name, labels, conclusion, runner_name, runner_group_name,
+        queued_at, started_at, completed_at, created_at, updated_at)
+      select 60000000 + value, ${installationId}, 1, 'acme/other', 70000000 + value, 1, 'Fill', 'fill',
+        '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions', ${at} - 65000, ${at} - 60000, ${at}, 0, 0
+      from json_each(${many})`);
+    await db.run(sql`
+      insert into workflow_run (id, run_attempt, installation_id, repository_id,
+        repository_full_name, workflow_name, event, head_sha, status, conclusion, html_url, github_updated_at,
+        created_at, updated_at)
+      select 70000000 + value, 1, ${installationId}, 1, 'acme/other', 'Fill', 'push', 'abc', 'completed', 'success',
+        'https://github.com/acme/other', ${at}, 0, 0
+      from json_each(${many})`);
+    const { db: watched, most } = testing.watchOverlap(db);
+    expect(await read(watched)).toEqual(quiet);
+    expect(most()).toBe(1);
   });
 
   test("counts time with no job running as waiting, overlapping jobs once", () => {

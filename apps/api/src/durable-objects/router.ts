@@ -1,5 +1,6 @@
 import type { ShapePlatform } from "@relayrunner/providers";
 import {
+  isFreeMinutesProvider,
   type MachineRunners,
   machineRunnersOf,
   orderMachineRunners,
@@ -8,6 +9,7 @@ import {
   type RelayInputs,
   type RunnerKey,
   unknownRouterText,
+  usualFreeMinutes,
 } from "@relayrunner/runner-order";
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
@@ -215,6 +217,7 @@ import {
   waitsForMachine,
   ROUTE_TTL_MS,
   type Candidate,
+  type FreeMinutesCheck,
   type HeldSlots,
   type JobStarters,
   type MachinePick,
@@ -770,6 +773,29 @@ export class Router extends DurableObject<Env> {
     );
     const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
     const fallback = hasLaterStep(walk, job);
+    // What a connected provider says about its own free minutes, null when none does.
+    const reportedMinutes: FreeMinutesCheck = async (key) => {
+      if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
+      if (key === "avrea") return avreaMinutes(await avreaReading());
+      return key === "jog" ? jogMinutes(await jogBalance()) : null;
+    };
+    // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
+    // sync lands; Groundbox's is read live, and so is Jog's when the workspace connected it.
+    // Checklane's, and Jog's without a connection, are the job's own account's, from its spend, which a
+    // minute-old read covers.
+    const freeMinutes: FreeMinutesCheck = async (key) => {
+      const reported = await reportedMinutes(key);
+      // Only Groundbox's and Avrea's own counts: without a connection, a minutes limit there doesn't
+      // hold jobs back.
+      if (reported || key === "groundbox" || key === "avrea") return reported;
+      if (key === "checklane" || key === "jog")
+        return this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
+          spendMinutes(db, job.installationId, key),
+        );
+      return this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
+        blacksmithMinutes(db, job.workspaceId),
+      );
+    };
     const walked = await decideRoute(
       walk,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -793,31 +819,20 @@ export class Router extends DurableObject<Env> {
         : (key, label, peek) => this.checkHealth(healthId(key, label), peek),
       // Also per account: a provider bills each GitHub org on its own.
       // Spend only grows as jobs finish, and a limit is a soft cap, so a minute-old read will do.
-      (key, once) =>
-        this.spend.get(
-          `${job.installationId}:${key}:${once ? "once" : "month"}`,
+      async (key, { once = false, pastFree }) => {
+        const free =
+          pastFree && isFreeMinutesProvider(key)
+            ? ((await reportedMinutes(key))?.quotaMinutes ?? usualFreeMinutes(key))
+            : 0;
+        // Kept per count of free minutes, so a failed read of a provider's account only holds its
+        // step back until the account reads again.
+        return this.spend.get(
+          `${job.installationId}:${key}:${once ? "once" : "month"}:${free}`,
           SPEND_TTL_MS,
-          () => accountSpend(db, job.installationId, key, Date.now(), once),
-        ),
-      // Blacksmith's count only changes when the hourly sync lands; Groundbox's is read live, and
-      // so is Jog's when the workspace connected it. Checklane's, and Jog's without a connection,
-      // are the job's own account's, from its spend, which a minute-old read covers.
-      async (key) => {
-        if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
-        // Only Avrea's own count: without a connection, its step's limit doesn't hold jobs back.
-        if (key === "avrea") return avreaMinutes(await avreaReading());
-        if (key === "jog") {
-          const live = jogMinutes(await jogBalance());
-          if (live) return live;
-        }
-        if (key === "checklane" || key === "jog")
-          return this.spendMinutes.get(`${job.installationId}:${key}`, SPEND_TTL_MS, () =>
-            spendMinutes(db, job.installationId, key),
-          );
-        return this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
-          blacksmithMinutes(db, job.workspaceId),
+          () => accountSpend(db, job.installationId, key, Date.now(), once, free),
         );
       },
+      freeMinutes,
       // Only Boat's plans cap job starts, and only its connection can say how many are left.
       async (key) =>
         key === "boat"

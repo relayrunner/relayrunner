@@ -10,7 +10,7 @@ The API stores the secrets workspaces give it encrypted in D1, so a copy of the 
 | Modal token secret                 | `modal_connection.token_secret`                            | `PROVIDER_TOKEN_KEY` ring          |
 | GitHub sign-in tokens              | `account.access_token`, `account.refresh_token`            | `BETTER_AUTH_SECRET` (Better Auth) |
 
-The `PROVIDER_TOKEN_KEY` ring is AES-256-GCM (`apps/api/src/providers/connections/provider-tokens.ts`). Each value starts with the version of the key that sealed it (`v1.…`) and is bound to its workspace and purpose, so it can't be opened from another row. The keys live in the Cloudflare Secrets Store, never in D1. The dashboard and API never send a stored secret back: the dashboard shows the last four characters.
+The `PROVIDER_TOKEN_KEY` ring is AES-256-GCM (`apps/api/src/providers/connections/provider-tokens.ts`). Each value starts with the version of the key that sealed it (`v1.…`) and is bound to its workspace and purpose, so it can't be opened from another row. The keys live in the Cloudflare Secrets Store, never in D1. The dashboard and API never send a stored secret back: the dashboard shows the last four characters. A telemetry header someone saves as not secret also keeps a readable copy of its value in `header_hints` or `log_header_hints`.
 
 A new column that holds a sealed value must be added to `SEALED_COLUMNS` in `apps/api/src/operator/reseal-secrets.ts`, or rotation leaves it on the old key.
 

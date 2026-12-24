@@ -59,6 +59,10 @@ export function minutesUnknownText(
     : `${who} ${kind} aren't known yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
 }
 
+/** A minutes limit's size, before "limit": "80%", "1,500-minute". */
+export const limitName = (percent: number, minutes?: number) =>
+  minutes ? `${count(minutes)}-minute` : `${percent}%`;
+
 /**
  * "relayrunner has used 1,640 of its 2,000 included minutes (82%), past the 80% limit", or for
  * another provider "relayrunner has used 2,450 of its 3,000 free Blacksmith minutes (82%), …".
@@ -69,11 +73,11 @@ export function minutesText(
   key: RunnerKey = "github",
 ): string {
   if (!minutes) return `${RUNNER_LABELS[key]} is past its minutes limit`;
-  const { account, usedMinutes, quotaMinutes, percent, burnRatePerHour } = minutes;
+  const { account, usedMinutes, quotaMinutes, percent, limitMinutes, burnRatePerHour } = minutes;
   const free = key !== "github";
   const kind = minutesKind(key);
   const used = `${account || "This workspace"} has used ${count(usedMinutes)} of its ${count(quotaMinutes)} ${kind} (${usedPercent(minutes)}%)`;
   return reason === "minutes_limit"
-    ? `${used}, past the ${percent}% limit`
+    ? `${used}, past the ${limitName(percent, limitMinutes)} limit`
     : `${used}, and at ${count(burnRatePerHour ?? 0)} minutes an hour it could run out before ${free ? `${RUNNER_LABELS[key]}'s usage` : "GitHub's billing"} catches up`;
 }

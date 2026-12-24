@@ -239,6 +239,14 @@ describe("GET /providers/spend", () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
       spend: {},
+      billed: {},
+      freeMinuteUsd: {
+        blacksmith: expect.any(Number),
+        groundbox: expect.any(Number),
+        checklane: expect.any(Number),
+        jog: expect.any(Number),
+        avrea: expect.any(Number),
+      },
       totals: {},
       resetDays: {},
       reportedDays: {},

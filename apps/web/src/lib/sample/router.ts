@@ -4,7 +4,7 @@
 // workspace starts with, `no-blacksmith` a workspace that hasn't connected Blacksmith, so its step
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
-// `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
+// `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, `caps` steps capped in minutes and in dollars, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
 import {
   DEFAULT_RUNNER_ORDER,
   type FreeMinutesProvider,
@@ -16,6 +16,7 @@ import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
+import { linuxPrice } from "./shared.ts";
 import type { RouterConfigOrder, RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
 import {
   daysThisMonth,
@@ -145,6 +146,19 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
     return {
       order: {
         steps: [{ key: "groundbox" }, { key: "boat" }, { key: "machine" }, { key: "github" }],
+      },
+      isDefault: false,
+    };
+  if (sample === "caps")
+    return {
+      order: {
+        steps: [
+          { key: "github", limit: { percent: 100, minutes: 1500 } },
+          { key: "blacksmith", spendLimit: { usd: 200, pastFree: true } },
+          { key: "checklane", limit: { percent: 100, minutes: 1000 } },
+          { key: "groundbox", spendLimit: { usd: 10 } },
+          { key: "machine" },
+        ],
       },
       isDefault: false,
     };
@@ -322,10 +336,11 @@ export function setSampleResetDay(provider: HostedProviderId, day: number) {
   return { provider, day, previous, resetsAt: nextReset(Date.now(), day).toISOString() };
 }
 
-// The API's answer: this month's spend, each one-time limit's, and the days months reset on.
+// The API's answer: this month's spend (free minutes included, with what one is worth), each one-time limit's, and the days months reset on.
 export function sampleProviderSpend(): {
   spend: ProviderSpend["month"];
   totals: ProviderSpend["totals"];
+  freeMinuteUsd: ProviderSpend["freeMinuteUsd"];
   resetDays: ProviderSpend["resetDays"];
   reportedDays: ProviderSpend["reportedDays"];
 } {
@@ -336,7 +351,7 @@ export function sampleProviderSpend(): {
     spend: {
       boat: 41.6,
       depot: spent("depot"),
-      blacksmith: Math.max(0, spent("blacksmith") - includedUsed("blacksmith").cost),
+      blacksmith: spent("blacksmith"),
       namespace: 7.25,
       lizard: 3.1,
       warpbuild: 18.9,
@@ -348,9 +363,16 @@ export function sampleProviderSpend(): {
       latchkey: 27.5,
       celesto: 2.05,
       instabox: 11.6,
-      groundbox: 5.4,
+      groundbox: 14.4,
     },
     totals: { luxor: 6.2 },
+    freeMinuteUsd: {
+      blacksmith: linuxPrice("blacksmith", 2) ?? 0,
+      groundbox: linuxPrice("groundbox", 2) ?? 0,
+      checklane: linuxPrice("checklane", 2) ?? 0,
+      jog: linuxPrice("jog", 2) ?? 0,
+      avrea: linuxPrice("avrea", 2) ?? 0,
+    },
     resetDays,
     reportedDays,
   };

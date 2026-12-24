@@ -14,7 +14,7 @@ import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 import { currentProviders } from "../providers/catalog/provider-catalog.ts";
 import { DURATION_MS, RAN } from "../reports/job-sql.ts";
-import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
+import { readDecisions } from "../reports/route-decision-read.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { machineMilestones } from "./admin-adoption.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
@@ -180,7 +180,14 @@ export async function collectDigest(
         if (isMissingTable(error)) return [];
         throw error;
       }),
-    db.all<DecisionCount>(decisionsQuery(period.since, period.until)),
+    readDecisions(
+      db,
+      { from: period.since.getTime(), to: period.until.getTime() },
+      {
+        origin: period.since.getTime(),
+        bucketMs: period.until.getTime() - period.since.getTime(),
+      },
+    ),
     db.all<{ workspaceId: string; machineId: string; jobs: number; ms: number }>(
       machineJobsQuery(period),
     ),
@@ -203,7 +210,7 @@ export async function collectDigest(
   const unroutableBy = new Map<string, number>();
   let unroutable = 0;
   for (const row of routedRows) {
-    const jobs = Number(row.jobs);
+    const { jobs } = row;
     if (row.step === null) {
       unroutable += jobs;
       unroutableBy.set(row.workspaceId, (unroutableBy.get(row.workspaceId) ?? 0) + jobs);

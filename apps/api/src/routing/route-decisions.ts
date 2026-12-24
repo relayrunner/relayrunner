@@ -2,60 +2,12 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  lt,
-  lte,
-  max,
-  ne,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, ne, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
 
 const table = schema.routeDecision;
-
-/**
- * Every workspace's decisions from `since` up to `until`, counted per step (null when nothing fit)
- * and `bucket`, an expression over created_at. Seeks route_decision_step_workspace_idx once per
- * step and workspace, so it's answered from the index alone; a range of route_decision_created_idx
- * looks up every decision's row, seconds of D1 time for a week. The CTE hops the index from one
- * distinct step to the next and ends on null, which is the step of the decisions nothing fit.
- */
-export function decisionsQuery(since: Date, until: Date, bucket: SQL = sql`0`) {
-  return sql`
-    select ${table.workspaceId} as workspaceId, ${table.step} as step, ${bucket} as bucket,
-      count(*) as jobs
-    from (
-      with recursive steps(step) as (
-        select min(step) from route_decision
-        union all
-        select (select min(step) from route_decision where step > steps.step)
-        from steps where steps.step is not null
-      )
-      select step from steps
-    ) as steps
-    cross join ${schema.workspace}
-    cross join ${table}
-    where ${table.step} is steps.step and ${table.workspaceId} = ${schema.workspace.id}
-      and ${table.createdAt} >= ${since.getTime()} and ${table.createdAt} < ${until.getTime()}
-    group by 1, 2, 3`;
-}
-
-/** A row of decisionsQuery. */
-export type DecisionCount = {
-  workspaceId: string;
-  step: string | null;
-  bucket: number;
-  jobs: number;
-};
 
 // What a pick knew when it answered, for the Activity page.
 export interface PickRecord {

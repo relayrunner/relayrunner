@@ -24,10 +24,15 @@ afterEach(() => {
 });
 
 /** Reads the window and answers the days it had to read, as [from, to] in days from ORIGIN. */
-async function daysRead(window: Window, counts: number[], origin = ORIGIN) {
+async function daysRead(
+  window: Window,
+  counts: number[],
+  origin = ORIGIN,
+  key: string[] | null = ["test"],
+) {
   const read: number[][] = [];
   await readDays(
-    ["test"],
+    key,
     window,
     origin,
     counts.map((rows, day) => ({ day, rows })).filter(({ rows }) => rows > 0),
@@ -65,4 +70,15 @@ test("never keeps a day the window starts inside, or days from an odd moment", a
   const odd = { from: ORIGIN + 1, to: ORIGIN + 1 + 2 * DAY_MS };
   await daysRead(odd, [BUSY, 5], odd.from);
   expect(await daysRead(odd, [BUSY, 5], odd.from)).toHaveLength(2);
+});
+
+test("reads quiet days next to each other together when no day is kept", async () => {
+  const window = { from: ORIGIN, to: ORIGIN + 6.5 * DAY_MS };
+  // The third day would bring the first part to the limit, the fourth is over it by itself.
+  expect(await daysRead(window, [1, BUSY - 2, 1, BUSY, 5, 0, 7], ORIGIN, null)).toEqual([
+    [0, 2],
+    [2, 3],
+    [3, 4],
+    [4, 6.5],
+  ]);
 });

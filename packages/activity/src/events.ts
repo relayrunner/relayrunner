@@ -209,6 +209,8 @@ export const MinutesUsage = z.object({
   quotaMinutes: z.number(),
   // The step's limit, as a % of the quota.
   percent: z.number(),
+  // The step's limit in minutes, when it was set that way.
+  limitMinutes: z.number().optional(),
   burnRatePerHour: z.number().nullable(),
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;

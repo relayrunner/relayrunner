@@ -22,7 +22,13 @@ const HeaderName = z
   .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,100}$/);
 
 const HeaderList = z
-  .array(z.object({ name: HeaderName, value: z.string().trim().max(4096).optional() }))
+  .array(
+    z.object({
+      name: HeaderName,
+      value: z.string().trim().max(4096).optional(),
+      secret: z.boolean().optional(),
+    }),
+  )
   .max(20)
   .refine((headers) => {
     const names = headers.map((h) => h.name.toLowerCase());
@@ -73,8 +79,8 @@ export function destinationChanged(
 }
 
 // Settings → Telemetry: where the workspace sends its CI traces and job logs. Any member can look;
-// owners and admins change it, and a change to which logs go out shows in Activity. Header values
-// never come back.
+// owners and admins change it, and a change to which logs go out shows in Activity. A header's value
+// only comes back when it was saved as not secret.
 export const telemetryRoutes = new Hono<AppEnv>()
   .use("*", requireUser, requireWorkspace)
   .get("/", async (c) => c.json(await telemetryView(c.var.db, c.var.workspace.id)))

@@ -10,9 +10,11 @@
 // runner's per-minute price, free in public repos and on machines and self-hosted runners.
 //
 // Database cost: workflowCosts is one range of job_timing_installation_idx over the window, grouped
-// by run and runner, so a row per run and runner rather than per job. workflowReport is a range of
-// job_timing_job_idx (repository, workflow) over the window, capped at JOB_LIMIT rows.
+// by run and runner, so a row per run and runner rather than per job. A busy workspace's is read a
+// day at a time (day-reads.ts). workflowReport is a range of job_timing_job_idx (repository,
+// workflow) over the window, capped at JOB_LIMIT rows.
 import { environmentFor, environmentProvider, nameMachines } from "./environments.ts";
+import { readJobsByDay } from "./day-reads.ts";
 import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { inWorkspace, matrixName, RAN, BILLED_MINUTES, DURATION_MS } from "./job-sql.ts";
 import { jobFilterSql } from "./run-filters.ts";
@@ -134,10 +136,12 @@ export async function workflowCosts(
   window: Window,
   filters: RunFilters = {},
 ): Promise<Map<string, WorkflowCost>> {
-  const [parts, book] = await Promise.all([
-    db.all<RunPart>(runPartsQuery(workspaceId, window, filters)),
-    loadWorkspacePriceBook(db, { workspaceId }),
-  ]);
+  // A run whose jobs finished on both sides of a split has rows from each, added up below.
+  const days = await readJobsByDay(db, workspaceId, window, (part) =>
+    db.all<RunPart>(runPartsQuery(workspaceId, part, filters)),
+  );
+  const parts = days.flat();
+  const book = await loadWorkspacePriceBook(db, { workspaceId });
   const privacy = await repoPrivacy(db, [...new Set(parts.map((part) => part.repository_id))]);
 
   const runs = new Map<string, WholeRun & { first: number; last: number; runMs: number }>();
@@ -197,7 +201,9 @@ export async function workflowCosts(
       for (const env of run.environments) counts.set(env, (counts.get(env) ?? 0) + 1);
     workflows.set(workflow, {
       usd: medianUsd(passed.map((run) => run.usd)),
-      environments: [...counts].sort((a, b) => b[1] - a[1]).map(([env]) => env),
+      environments: [...counts]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([env]) => env),
       fastest: fastestRunner(passed),
       runMs: list.reduce((sum, run) => sum + run.runMs, 0),
       spentUsd: list.reduce((sum, run) => sum + run.spentUsd, 0),

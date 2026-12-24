@@ -1,11 +1,13 @@
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AccountUsage } from "./actions-usage";
+import type { FreeMinutesByProvider } from "./free-minutes";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
 import {
   capReached,
   handoffText,
   nowhereToSpill,
+  spendCapReached,
   uncappedGitHubText,
   unreachableText,
   withMaxRunning,
@@ -98,6 +100,47 @@ describe("capReached", () => {
     expect(capped({ key: "github", spendLimit: { usd: 5 } }, [{ ...account, netAmount: 6 }])).toBe(
       true,
     );
+  });
+
+  test("a limit in minutes closes at its number", () => {
+    // The sample's Blacksmith has used 2,140 of 3,000.
+    const at = (minutes: number): RunnerStep => ({
+      key: "blacksmith",
+      limit: { percent: 100, minutes },
+    });
+    expect(capped(at(2000))).toBe(true);
+    expect(capped(at(2500))).toBe(false);
+    expect(handoffText(at(2000))).toBe("Once 2,000 of Blacksmith's free minutes are used");
+    expect(unreachableText([at(2000), at(2500)], 1)).toBeNull();
+    expect(unreachableText([at(2500), at(2000)], 1)).not.toBeNull();
+  });
+
+  test("a dollar cap counts what's spent past the free minutes", () => {
+    const step: RunnerStep = { key: "blacksmith", spendLimit: { usd: 20, pastFree: true } };
+    const reached = (blacksmith: number, free = {}, of = step) =>
+      spendCapReached(
+        of,
+        [],
+        { month: { blacksmith }, totals: {}, freeMinuteUsd: { blacksmith: 0.004 } },
+        free,
+      );
+    // 3,000 free minutes are worth $12, counted or not.
+    expect(reached(31)).toBeNull();
+    expect(reached(33)).toMatchObject({ spentUsd: 21, limitUsd: 20 });
+    // A cap saved without pastFree counts them.
+    expect(reached(20, {}, { key: "blacksmith", spendLimit: { usd: 20 } })).toMatchObject({
+      spentUsd: 20,
+    });
+    // Groundbox's only come off once its connection says it has them.
+    const groundbox = (free: FreeMinutesByProvider) =>
+      spendCapReached(
+        { key: "groundbox", spendLimit: { usd: 5, pastFree: true } },
+        [],
+        { month: { groundbox: 6 }, totals: {}, freeMinuteUsd: { groundbox: 0.003 } },
+        free,
+      );
+    expect(groundbox({ groundbox: sampleFreeMinutes("groundbox", true) })).toBeNull();
+    expect(groundbox({})).toMatchObject({ spentUsd: 6 });
   });
 
   test("a step with both caps closes at either", () => {
