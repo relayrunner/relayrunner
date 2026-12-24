@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { histogramBucket } from "../ingest/job-histogram.ts";
 import { providerReport, providersOverview } from "./provider-report.ts";
 import { percentilesOf, providerTrends } from "./provider-trends.ts";
 import { lastDays, withPrior } from "./report-window.ts";
@@ -94,7 +95,10 @@ describe("provider report", () => {
     const { status, body } = await report(cookie, "/providers/blacksmith?days=7");
     expect(status).toBe(200);
     expect(body).toMatchObject({ provider: "blacksmith", days: 7, jobs: 4, failures: 1 });
-    expect(body.stat).toMatchObject({ runs: 4, successes: 3, medianMs: 60_000, waitMs: 5000 });
+    expect(body.stat).toMatchObject({ runs: 4, successes: 3 });
+    // Times are read off histograms: a minute's median, and a 5s wait, to within 6%.
+    expect(Math.abs(body.stat.medianMs! / 60_000 - 1)).toBeLessThan(0.06);
+    expect(Math.abs(body.stat.waitMs! / 5_000 - 1)).toBeLessThan(0.06);
     // Each job rounds up to whole minutes: 1 + 2 + 2 on 4 vCPU, 1 on 8 vCPU.
     expect(body).toMatchObject({ billedMinutes: 6, cost: 0.056, unpricedJobs: 0 });
     expect(body.runners.map((r) => [r.key, r.jobs, r.failures, r.perMinute, r.cost])).toEqual([
@@ -273,13 +277,25 @@ describe("provider report", () => {
     ]);
     const [first, second] = body.runners[0]!.points;
     expect(first).toMatchObject({ jobs: 4, runnerFailures: 1 });
-    expect(first!.wait).toMatchObject({ p50: 25_000, p99: 39_700 });
-    expect(first!.run).toMatchObject({ p50: 120_000 });
+    // The nearest of the four waits and the three successful runs, to within 6%.
+    expect(Math.abs(first!.wait!.p50 / 20_000 - 1)).toBeLessThan(0.06);
+    expect(Math.abs(first!.wait!.p99 / 40_000 - 1)).toBeLessThan(0.06);
+    expect(Math.abs(first!.run!.p50 / 120_000 - 1)).toBeLessThan(0.06);
     expect(second).toMatchObject({ jobs: 1, wait: null, run: null });
   });
 });
 
 test("percentilesOf needs a few values", () => {
-  expect(percentilesOf([1, 2])).toBeNull();
-  expect(percentilesOf([30, 10, 20])).toEqual({ p50: 20, p75: 25, p90: 28, p95: 29, p99: 30 });
+  const histogram = (values: number[]) => {
+    const counts: number[] = [];
+    for (const ms of values) {
+      const bucket = histogramBucket(ms);
+      counts[bucket] = (counts[bucket] ?? 0) + 1;
+    }
+    return Array.from(counts, (count) => count ?? 0);
+  };
+  expect(percentilesOf(histogram([10_000, 20_000]))).toBeNull();
+  const { p50, p99 } = percentilesOf(histogram([30_000, 10_000, 20_000]))!;
+  expect(Math.abs(p50 / 20_000 - 1)).toBeLessThan(0.06);
+  expect(Math.abs(p99 / 30_000 - 1)).toBeLessThan(0.06);
 });

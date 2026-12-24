@@ -13,7 +13,7 @@ import {
 } from "./signals.ts";
 import type { SignalRunsReport, SignalsReport } from "@relayrunner/api-types";
 import { withPrior } from "./report-window.ts";
-import { minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;

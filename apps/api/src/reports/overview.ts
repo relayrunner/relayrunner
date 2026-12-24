@@ -47,7 +47,8 @@ import {
   type Pool,
 } from "./included-minutes.ts";
 import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
-import { labelProviders, minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
+import { labelProviders } from "./provider-report.ts";
 import { freeInPublicRepos, jobOs, tenths } from "./runner-rates.ts";
 import {
   type Buckets,

@@ -22,7 +22,7 @@
 import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
-import { minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
 import {
   PICK,
   RAN_ON_RUNNER,

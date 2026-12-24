@@ -84,6 +84,20 @@ export function addHistogram(into: Histogram, from: Histogram): Histogram {
   return into;
 }
 
+// The buckets under `ms`, which must be one of JOB_HISTOGRAM_EDGES' anchors to split none.
+const bucketsUnder = (histogram: Histogram, ms: number) =>
+  Object.entries(histogram)
+    .map(([bucket, jobs]) => [Number(bucket), jobs] as const)
+    .filter(([bucket]) => JOB_HISTOGRAM_EDGES[bucket]! <= ms);
+
+/** How many of the jobs took under `ms`, one of ANCHORS. */
+export const histogramCount = (histogram: Histogram, ms: number) =>
+  bucketsUnder(histogram, ms).reduce((sum, [, jobs]) => sum + jobs, 0);
+
+/** About how long the jobs that took under `ms`, one of ANCHORS, took together. */
+export const histogramTime = (histogram: Histogram, ms: number) =>
+  bucketsUnder(histogram, ms).reduce((sum, [bucket, jobs]) => sum + jobs * middle(bucket), 0);
+
 // The time a bucket reports: the geometric middle of its edges, half the first edge for bucket 0,
 // and the last edge for the last bucket.
 function middle(bucket: number) {
@@ -97,7 +111,6 @@ function middle(bucket: number) {
 /**
  * The time in ms at fraction `p` (0.5 for the median) of the jobs, as the middle of the bucket it
  * lands in, or null for an empty histogram.
- * @public The shared rollup reader reads percentiles with it.
  */
 export function histogramPercentile(histogram: Histogram, p: number): number | null {
   const buckets = Object.entries(histogram)

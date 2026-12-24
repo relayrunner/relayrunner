@@ -38,7 +38,7 @@ import {
   type JobOwner,
   windowWhere,
 } from "./job-sql.ts";
-import { jobPerMinute } from "./provider-report.ts";
+import { jobPerMinute } from "./minute-rates.ts";
 import type { Environment } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
 import { moveReason } from "../ingest/route-decision-hours.ts";

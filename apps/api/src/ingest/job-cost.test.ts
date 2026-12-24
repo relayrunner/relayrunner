@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
-import { minuteRate } from "../reports/provider-report.ts";
+import { minuteRate } from "../reports/minute-rates.ts";
 import * as testing from "../testing.ts";
 import {
   COST_BASIS,
