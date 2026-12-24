@@ -14,7 +14,7 @@ import {
   sealToken,
 } from "../providers/connections/provider-tokens.ts";
 import { CREDENTIALS_PURPOSE } from "../telemetry/bucket.ts";
-import { HEADERS_PURPOSE } from "../telemetry/otlp.ts";
+import { HEADERS_PURPOSE, LOG_HEADERS_PURPOSE } from "../telemetry/otlp.ts";
 
 const BATCH = 200;
 
@@ -26,11 +26,12 @@ const BATCH = 200;
 const SEALED_COLUMNS = [
   { table: "provider_connection", column: "token", purpose: "provider" },
   { table: "telemetry_export", column: "headers", purpose: `'${HEADERS_PURPOSE}'` },
+  { table: "telemetry_export", column: "log_headers", purpose: `'${LOG_HEADERS_PURPOSE}'` },
   { table: "log_bucket", column: "credentials", purpose: `'${CREDENTIALS_PURPOSE}'` },
   { table: "modal_connection", column: "token_secret", purpose: `'${MODAL_PURPOSE}'` },
 ] as const;
 
-/** Rows of a sealed column that aren't on key `version`; bind `v<version>.%`. */
+/** Rows of a sealed column that aren't on key `version` (never empty ones); bind `v<version>.%`. */
 const staleWhere = (column: string) => `${column} not like ?`;
 
 /**

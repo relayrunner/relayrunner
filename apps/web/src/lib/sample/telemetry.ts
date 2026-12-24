@@ -8,6 +8,7 @@ export function sampleTelemetry(): Telemetry {
     configured: true,
     endpoint: "https://api.honeycomb.io",
     headers: [{ name: "x-honeycomb-team", hint: "x7Qa" }],
+    logHeaders: [],
     serviceName: "github-actions",
     enabled: true,
     lastSentAt: new Date(Date.now() - 2 * 60_000).toISOString(),

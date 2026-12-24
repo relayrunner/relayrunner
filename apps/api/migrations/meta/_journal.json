@@ -1154,7 +1154,14 @@
       "idx": 164,
       "version": "6",
       "when": 1799366400000,
-      "tag": "20270108000000_route_decision_hour",
+      "tag": "20270108000000_telemetry_log_headers",
+      "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "6",
+      "when": 1799366401000,
+      "tag": "20270108000001_route_decision_hour",
       "breakpoints": true
     }
   ]

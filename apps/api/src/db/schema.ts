@@ -2662,6 +2662,12 @@ export const telemetryExport = sqliteTable("telemetry_export", {
   headerHints: text("header_hints", { mode: "json" })
     .$type<{ name: string; hint: string }[]>()
     .notNull(),
+  // Headers that go only with job logs, kept the same way: each is added to `headers`, or replaces
+  // the one with its name. Null when logs use `headers` as they are.
+  logHeaders: text("log_headers"),
+  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<
+    { name: string; hint: string }[]
+  >(),
   // The resource's service.name.
   serviceName: text("service_name").notNull(),
   // Traces. Logs are exportStatus's `logs`; a pause stops both.
