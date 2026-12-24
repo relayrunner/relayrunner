@@ -127,13 +127,6 @@
   // which make a few API calls each, and for clients calling the API directly.
   "ratelimits": [
     { "name": "AGENT_LIMITER", "namespace_id": "4102", "simple": { "limit": 300, "period": 60 } },
-    // The days an agent's reports cover, per user and grant (middleware/agent-reports.ts): 20
-    // month-long reports a minute.
-    {
-      "name": "AGENT_REPORT_DAYS",
-      "namespace_id": "4105",
-      "simple": { "limit": 600, "period": 60 },
-    },
     // AI model calls per workspace (src/ai/classify.ts), on top of the daily token budgets.
     { "name": "AI_LIMITER", "namespace_id": "4103", "simple": { "limit": 60, "period": 60 } },
     // Sign-in, device code and agent OAuth endpoints, per IP and path (src/routes/auth.ts).
@@ -421,11 +414,6 @@
           "name": "AGENT_LIMITER",
           "namespace_id": "5102",
           "simple": { "limit": 300, "period": 60 },
-        },
-        {
-          "name": "AGENT_REPORT_DAYS",
-          "namespace_id": "5105",
-          "simple": { "limit": 600, "period": 60 },
         },
         { "name": "AI_LIMITER", "namespace_id": "5103", "simple": { "limit": 60, "period": 60 } },
         { "name": "AUTH_LIMITER", "namespace_id": "5104", "simple": { "limit": 30, "period": 60 } },

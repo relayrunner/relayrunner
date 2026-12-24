@@ -102,10 +102,7 @@ export interface Env extends AccessEnv {
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.
   AGENT_LIMITER?: RateLimit;
-  // Per user and agent grant: caps the days its reports cover in a minute
-  // (middleware/agent-reports.ts). Optional so tests run without it.
-  AGENT_REPORT_DAYS?: RateLimit;
-  // One per user and agent grant: the turns its reports take (src/durable-objects/agent-reports.ts).
+  // One per user and agent grant: the turns its reports take and the days they cover (src/durable-objects/agent-reports.ts).
   // Optional so tests run without it.
   AGENT_REPORTS?: DurableObjectNamespace<AgentReports>;
   // Per IP and path: caps sign-in, device code and agent OAuth requests (routes/auth.ts). Optional
