@@ -9,6 +9,9 @@
   "dashboardUrl": "https://homemade.dev",
   "docsUrl": "https://docs.homemade.dev/ci-runners",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://docs.homemade.dev/ci-runners"
+  },
   "routing": {
     "labelPrefixes": ["homemade-"],
     "appSlug": "homemade",

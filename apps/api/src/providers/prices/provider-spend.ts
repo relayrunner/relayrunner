@@ -1,17 +1,17 @@
 /**
  * Spend limits on hosted provider steps. Each GitHub account's spend on each priced provider this
  * UTC month, or since the day it resets on (src/providers/minutes/reset-days.ts), is kept in
- * provider_spend_month at list prices (billed whole minutes times the runner's per-minute price),
- * counted when job_timing first records a job finished. A step with a spend limit passes a job on
- * once the job's account has spent its limit, judged per account like the GitHub minutes limit
- * (src/routing/minutes-rule.ts). Jobs still running aren't counted until they finish, so a busy
- * month can go a little past the limit.
+ * provider_spend_month at list prices (the seconds billedJobSeconds says the provider bills, times
+ * the runner's price), counted when job_timing first records a job finished. A step with a spend
+ * limit passes a job on once the job's account has spent its limit, judged per account like the
+ * GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
+ * finish, so a busy month can go a little past the limit.
  *
  * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
  * account has spent on the provider since someone last reset it, never starting over.
  */
-import { billedMinutes } from "../../reports/runner-rates.ts";
 import {
+  billedJobSeconds,
   hasListPrices,
   type HostedProviderId,
   listRate,
@@ -42,22 +42,31 @@ export interface FinishedJob {
   completedAt: Date;
 }
 
-/** What a finished job cost at list price, in millionths of a dollar. Null without a price. */
-export function jobSpendMicros(book: PriceBook, job: FinishedJob): number | null {
-  const { runner, startedAt } = job;
+/**
+ * What a finished job cost at its provider's list price, in millionths of a dollar, or null for a
+ * job that never started or that nothing prices.
+ */
+export function jobSpendMicros(
+  book: PriceBook,
+  { runner, startedAt, completedAt }: Omit<FinishedJob, "installationId">,
+): number | null {
   if (!runner || !startedAt || !hasListPrices(runner.provider)) return null;
-  const at = job.completedAt.getTime();
-  const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
-  return rate ? Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS) : null;
+  const provider = runner.provider as HostedProviderId;
+  const label = runner.label.toLowerCase();
+  const at = completedAt.getTime();
+  const rate = listRate(book, provider, label, at);
+  if (!rate) return null;
+  const seconds = billedJobSeconds(provider, label, at - startedAt.getTime());
+  return Math.round((seconds / 60) * rate * MICROS);
 }
 
 /** Adds a finished job to its account's month on its provider. Does nothing without a price. */
 export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob) {
+  const { installationId, runner, completedAt } = job;
   const usdMicros = jobSpendMicros(book, job);
-  if (usdMicros === null) return;
-  const { installationId } = job;
-  const { provider } = job.runner!;
-  const at = job.completedAt.getTime();
+  if (!runner || usdMicros === null) return;
+  const { provider } = runner;
+  const at = completedAt.getTime();
   const day = await resetDay(db, installationId, provider);
   // The calendar month is always counted, so going back to the 1st needs no recount.
   const starts = [monthOf(at), ...(day === DEFAULT_RESET_DAY ? [] : [periodStart(at, day)])];
@@ -157,7 +166,6 @@ async function countSpend(
       const runner = hostedRunner(group.labels, group.runnerGroupName);
       if (runner?.provider !== provider) continue;
       const usdMicros = jobSpendMicros(book, {
-        installationId,
         runner,
         startedAt: new Date(group.completedAt - group.runMs),
         completedAt: new Date(group.completedAt),

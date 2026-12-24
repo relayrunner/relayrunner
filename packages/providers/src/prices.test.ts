@@ -5,6 +5,7 @@ import {
   githubMatch,
   isRate,
   labelRate,
+  billedJobSeconds,
   listRate,
   priceBook,
   RATES,
@@ -164,5 +165,26 @@ describe("githubMatch", () => {
 
   test("has no match past GitHub's biggest runner", () => {
     expect(githubMatch("arm", 96)).toBeNull();
+  });
+});
+
+describe("billedJobSeconds", () => {
+  test("counts seconds, rounded up, for a provider that bills by the second", () => {
+    expect(billedJobSeconds("checklane", "checklane-2vcpu", 20_000)).toBe(20);
+    expect(billedJobSeconds("jog", "jog-4vcpu", 61_200)).toBe(62);
+  });
+
+  test("counts whole minutes for a provider that doesn't", () => {
+    expect(billedJobSeconds("blacksmith", "blacksmith-2vcpu-ubuntu-2404", 20_000)).toBe(60);
+    expect(billedJobSeconds("ubicloud", "ubicloud-standard-2", 61_000)).toBe(120);
+  });
+
+  test("counts whole minutes on the platforms a per-second provider bills by the minute", () => {
+    expect(billedJobSeconds("instabox", "instabox-small", 62_000)).toBe(62);
+    expect(billedJobSeconds("instabox", "instabox-macos", 62_000)).toBe(120);
+  });
+
+  test("a job whose times run backwards bills no seconds", () => {
+    expect(billedJobSeconds("checklane", "checklane-2vcpu", -5_000)).toBe(0);
   });
 });

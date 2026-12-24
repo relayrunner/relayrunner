@@ -58,6 +58,27 @@
       "required": ["text", "url"],
       "additionalProperties": false
     },
+    "billedBySecond": {
+      "description": "Set when it bills a job's time by the second. Left out, each job counts as whole minutes, rounded up.",
+      "type": "object",
+      "properties": {
+        "exceptPlatforms": {
+          "description": "Platforms whose jobs it still rounds up to the whole minute.",
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": ["linux", "arm", "windows", "windows-arm", "macos"]
+          }
+        },
+        "source": {
+          "type": "string",
+          "format": "uri",
+          "description": "The provider's page that says so."
+        }
+      },
+      "required": ["source"],
+      "additionalProperties": false
+    },
     "routing": {
       "description": "How jobs reach its runners by label. Left out for a provider that only has an adapter.",
       "type": "object",

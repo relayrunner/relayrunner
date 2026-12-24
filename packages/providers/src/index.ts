@@ -226,6 +226,7 @@ export {
   type GitHubRunner,
   githubLargerRate,
   githubRate,
+  billedJobSeconds,
   hasListPrices,
   isNamespaceProfile,
   isRate,

@@ -13,6 +13,9 @@
     "text": "On the runner's host first",
     "url": "https://usejog.com/docs/runners/"
   },
+  "billedBySecond": {
+    "source": "https://usejog.com/docs/runners/#billing"
+  },
   "routing": {
     "labelPrefixes": ["jog-"],
     "appSlug": "jog",
