@@ -5,11 +5,13 @@
 // before the App sent workflow_run still show, with less detail. A run's detail also lists the jobs
 // still going.
 //
-// Database cost: the run list and workflow times are two statements, run together, each a range of
-// an installation index (job_timing_installation_idx, workflow_run_installation_idx) over the
-// window, never a scan. The job list is one range of job_timing_installation_idx, newest first and
+// Database cost: the run list and workflow times read a range of two installation indexes over the
+// window (job_timing_installation_idx, workflow_run_installation_idx), never a scan. A busy
+// workspace's are read a day at a time and one after another (day-reads.ts), since D1 runs one query
+// at a time and picks and webhooks wait behind a long one. The job list is one range of job_timing_installation_idx, newest first and
 // capped. One run's jobs are a range of job_timing_run_idx.
 import { purgeBefore } from "../ingest/purge.ts";
+import { readJobsByDay, readRunsByDay } from "./day-reads.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
 import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { RouteWalk } from "@relayrunner/activity";
@@ -186,6 +188,29 @@ function jobGroupsQuery(workspaceId: string, { from, to }: Window) {
     group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}`;
 }
 
+const least = <T extends number | string>(a: T | null, b: T | null) =>
+  a === null || b === null ? (a ?? b) : a < b ? a : b;
+const joined = (...lists: (string | null)[]) => lists.filter(Boolean).join(",");
+
+/** A run's group from two parts of its jobs, as jobGroupsQuery would answer for all of them. */
+const mergeGroups = (a: JobGroup, b: JobGroup): JobGroup => ({
+  repository_id: a.repository_id,
+  repository: least(a.repository, b.repository)!,
+  run_id: a.run_id,
+  run_attempt: a.run_attempt,
+  workflow_name: least(a.workflow_name, b.workflow_name),
+  jobs: Number(a.jobs) + Number(b.jobs),
+  job_ms: Number(a.job_ms) + Number(b.job_ms),
+  failed: Number(a.failed) + Number(b.failed),
+  timed_out: Number(a.timed_out) + Number(b.timed_out),
+  cancelled: Number(a.cancelled) + Number(b.cancelled),
+  routed: Math.max(a.routed, b.routed),
+  first_queued: least(a.first_queued, b.first_queued),
+  last_completed: Math.max(a.last_completed ?? 0, b.last_completed ?? 0),
+  envs: joined(a.envs, b.envs),
+  spans: joined(a.spans, b.spans),
+});
+
 /** `labels␟group␟machine␞,...` → each environment's raw `labels␟group␟machine`. */
 export function splitEnvs(text: string | null): string[] {
   if (!text) return [];
@@ -320,42 +345,49 @@ export const workflowKey = (repositoryId: number, workflow: string | null) =>
  * `filters`, only the runs they match.
  */
 async function runSummaries(db: Db, workspaceId: string, window: Window, filters: RunFilters = {}) {
-  const [groups, rows, going] = await Promise.all([
-    db.all<JobGroup>(jobGroupsQuery(workspaceId, window)),
+  // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
+  const rows = await readRunsByDay(db, workspaceId, window, (part) =>
     db
       .select(summaryColumns)
       .from(table)
       .where(
         and(
           inWorkspace(workspaceId, table.installationId),
-          sql`${table.githubUpdatedAt} >= ${window.from}`,
-          sql`${table.githubUpdatedAt} < ${window.to}`,
+          sql`${table.githubUpdatedAt} >= ${part.from}`,
+          sql`${table.githubUpdatedAt} < ${part.to}`,
         ),
       ),
-    // Runs with a job running now. Finished jobs are in `groups`.
-    db
-      .selectDistinct({
-        repositoryId: timing.repositoryId,
-        runId: timing.runId,
-        runAttempt: timing.runAttempt,
-      })
-      .from(timing)
-      .where(
-        and(
-          isNull(timing.completedAt),
-          isNotNull(timing.startedAt),
-          inWorkspace(workspaceId),
-          sql`not ${PICK}`,
-        ),
+  );
+  // Runs with a job running now. Finished jobs are in `groups`.
+  const going = await db
+    .selectDistinct({
+      repositoryId: timing.repositoryId,
+      runId: timing.runId,
+      runAttempt: timing.runAttempt,
+    })
+    .from(timing)
+    .where(
+      and(
+        isNull(timing.completedAt),
+        isNotNull(timing.startedAt),
+        inWorkspace(workspaceId),
+        sql`not ${PICK}`,
       ),
-  ]);
+    );
+  const groups = await readJobsByDay(db, workspaceId, window, (part) =>
+    db.all<JobGroup>(jobGroupsQuery(workspaceId, part)),
+  );
   const running = new Set(going.map((run) => runKey(run.repositoryId, run.runId, run.runAttempt)));
 
   // First the cheap parts of every run: enough for the usual times and the order.
   const sources = new Map<string, { group?: JobGroup; row?: SummaryRow }>();
-  for (const group of groups)
-    sources.set(runKey(group.repository_id, group.run_id, group.run_attempt), { group });
-  for (const row of rows) {
+  for (const group of groups.flat()) {
+    const key = runKey(group.repository_id, group.run_id, group.run_attempt);
+    // A run whose jobs finished in two parts of the window has a group in each.
+    const other = sources.get(key)?.group;
+    sources.set(key, { group: other ? mergeGroups(other, group) : group });
+  }
+  for (const row of rows.flat()) {
     const key = runKey(row.repositoryId, row.id, row.runAttempt);
     sources.set(key, { ...sources.get(key), row });
   }
@@ -792,10 +824,10 @@ export async function workflowTimes(
   now = Date.now(),
 ): Promise<Map<string, Stat>> {
   const trend = hasTrend(window, now);
-  const [current, prior] = await Promise.all([
-    runSummaries(db, workspaceId, window, filters),
-    trend ? priorWalls(db, workspaceId, window.prior, filters) : new Map<string, Wall[]>(),
-  ]);
+  const current = await runSummaries(db, workspaceId, window, filters);
+  const prior = trend
+    ? await priorWalls(db, workspaceId, window.prior, filters)
+    : new Map<string, Wall[]>();
   const finished = new Map<string, number>();
   for (const summary of current)
     if (summary.status === "completed" && summary.conclusion !== "cancelled")
@@ -854,11 +886,10 @@ export async function performanceReport(
   window: ReportWindow,
   filters: RunFilters = {},
 ): Promise<PerformanceReport> {
-  const [report, walls, costs] = await Promise.all([
-    jobTimesReport(db, workspaceId, window, filters),
-    workflowTimes(db, workspaceId, window, filters),
-    workflowCosts(db, workspaceId, window, filters),
-  ]);
+  // One after another: together they would queue up in D1 as one long read does.
+  const report = await jobTimesReport(db, workspaceId, window, filters);
+  const walls = await workflowTimes(db, workspaceId, window, filters);
+  const costs = await workflowCosts(db, workspaceId, window, filters);
   return {
     ...report,
     workflows: report.workflows.map((row) => {
