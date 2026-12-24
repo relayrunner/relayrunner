@@ -91,7 +91,7 @@ import {
   statsOf,
   versusBaseline,
 } from "./job-times.ts";
-import { jobPerMinute } from "./provider-report.ts";
+import { jobPerMinute } from "./minute-rates.ts";
 import { jobBilledMinutes } from "./billed-minutes.ts";
 import { freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
 import { readSavedDays } from "./saved-days.ts";

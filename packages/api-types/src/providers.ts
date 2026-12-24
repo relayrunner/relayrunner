@@ -42,7 +42,7 @@ export interface ProviderReport extends ProviderCounts {
   days: number;
   /** When the list prices were last checked. */
   pricesChecked: string;
-  /** Times across every runner type, from the newest successful runs. */
+  /** Estimated times across every runner type and successful job in the window. */
   stat: Stat;
   /** Busiest first. */
   runners: ProviderRunner[];

@@ -2,42 +2,28 @@
 // or a week past a month), how long jobs waited for a runner and ran at P50 to P99, and how many
 // the runner gave up on before a step ran.
 //
-// Database cost: one statement, a range of job_timing_installation_idx like the rest of the page,
-// grouped by bar and the columns environmentFor reads, with each group's waits and run times
-// concatenated so the percentiles are exact.
-import { environmentFor } from "./environments.ts";
-import { OK, RUNNER_FAILED, WAIT_MS } from "./job-sql.ts";
-import { sql } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
-import { type Environment, quantile } from "./job-times.ts";
-import { labelProviders, where } from "./provider-report.ts";
+// Database cost: job_rollup_hour's rows in the window, like the rest of the page. Percentiles come
+// from their histograms, within about 5%, and an hour goes in the bar it starts in.
+import type { Db } from "../db/index.ts";
+import { addHistogram, type Histogram } from "../ingest/job-histogram.ts";
+import { barReader, percentileMs, providerRows } from "./provider-report.ts";
 import { type Buckets, bucketStarts, type Window } from "./report-window.ts";
-import { type Percentiles, PERCENTILES, type ProviderTrends } from "@relayrunner/api-types";
-
-const table = schema.jobTiming;
+import {
+  type Environment,
+  type Percentiles,
+  PERCENTILES,
+  type ProviderTrends,
+} from "@relayrunner/api-types";
 
 /** Lines past this many runner types would be a tangle; the rest are left out. */
 export const TREND_RUNNERS = 6;
 /** Fewer values than this in a bar give no percentiles, so one slow job isn't a spike. */
 export const MIN_VALUES = 3;
 
-interface Row {
-  bucket: number;
-  labels: string;
-  runner_group_name: string | null;
-  jobs: number;
-  runner_failures: number;
-  waits: string | null;
-  runs: string | null;
-}
-
-const numbers = (list: string | null) => (list ? list.split(",").map(Number) : []);
-
-export function percentilesOf(values: number[]): Percentiles {
-  if (values.length < MIN_VALUES) return null;
-  const sorted = values.toSorted((a, b) => a - b);
+export function percentilesOf(histogram: Histogram): Percentiles {
+  if (Object.values(histogram).reduce((sum, jobs) => sum + jobs, 0) < MIN_VALUES) return null;
   return Object.fromEntries(
-    PERCENTILES.map((p) => [`p${p}`, quantile(sorted, p / 100)!]),
+    PERCENTILES.map((p) => [`p${p}`, percentileMs(histogram, p / 100)!]),
   ) as Percentiles;
 }
 
@@ -49,42 +35,30 @@ export async function providerTrends(
   window: Window,
   buckets: Buckets,
 ): Promise<ProviderTrends> {
-  const { bucketMs, origin } = buckets;
-  const rows = await db.all<Row>(sql`
-    select cast((${table.completedAt} - ${origin}) / ${bucketMs} as integer) as bucket,
-      ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name, count(*) as jobs,
-      sum(coalesce(${RUNNER_FAILED}, 0)) as runner_failures,
-      group_concat(${WAIT_MS}) as waits,
-      group_concat(case when ${OK} then ${table.completedAt} - ${table.startedAt} end) as runs
-    from ${table}
-    where ${where(workspaceId, window)}
-    group by 1, 2, 3`);
-
   const starts = bucketStarts(window, buckets);
-  const providerOf = labelProviders();
+  const barOf = barReader(starts.length, buckets);
   const groups = new Map<
     string,
     {
       env: Environment;
       jobs: number;
-      bars: { jobs: number; failed: number; waits: number[]; runs: number[] }[];
+      bars: { jobs: number; failed: number; waits: Histogram; runs: Histogram }[];
     }
   >();
-  for (const row of rows) {
-    if (providerOf(row.labels, row.runner_group_name) !== provider) continue;
-    const env = environmentFor(JSON.parse(row.labels) as string[], row.runner_group_name, null);
+  for (const row of await providerRows(db, workspaceId, window)) {
+    const { env } = row.ranOn;
+    if (row.ranOn.provider !== provider) continue;
     const group = groups.get(env.key) ?? {
       env,
       jobs: 0,
-      bars: starts.map(() => ({ jobs: 0, failed: 0, waits: [], runs: [] })),
+      bars: starts.map(() => ({ jobs: 0, failed: 0, waits: {}, runs: {} })),
     };
-    const bar = group.bars[Math.min(starts.length - 1, Math.max(0, Number(row.bucket)))]!;
-    const jobs = Number(row.jobs);
-    group.jobs += jobs;
-    bar.jobs += jobs;
-    bar.failed += Number(row.runner_failures);
-    bar.waits.push(...numbers(row.waits));
-    bar.runs.push(...numbers(row.runs));
+    const bar = group.bars[barOf(row.at)]!;
+    group.jobs += row.jobs;
+    bar.jobs += row.jobs;
+    bar.failed += row.runnerFailures;
+    addHistogram(bar.waits, row.waitHist);
+    addHistogram(bar.runs, row.okRunHist);
     groups.set(env.key, group);
   }
 
@@ -102,5 +76,5 @@ export async function providerTrends(
         run: percentilesOf(bar.runs),
       })),
     }));
-  return { bucketMs, runners };
+  return { bucketMs: buckets.bucketMs, runners };
 }
