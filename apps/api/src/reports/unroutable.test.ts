@@ -5,7 +5,7 @@ import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS } from "../time.ts";
-import { leadReason, setupReason, unroutableReport } from "./unroutable.ts";
+import { byReason, leadReason, mainCause, setupReason, unroutableReport } from "./unroutable.ts";
 
 let env: Env;
 
@@ -40,10 +40,39 @@ describe("leadReason", () => {
     });
   });
 
+  test("counts a router config that doesn't exist, but not an empty runner order", () => {
+    const missing = { ...walk(), walk: { ...walk().walk, router: "lite" } };
+    expect(leadReason(missing)).toEqual({
+      kind: "setup",
+      provider: null,
+      reason: "unknown_router",
+    });
+    expect(mainCause(byReason([{ data: missing, occurredAt: new Date() }]), 1)).toEqual({
+      text: "There was no router config named lite",
+      count: 1,
+    });
+    expect(leadReason(walk())).toBeNull();
+  });
+
   test("names the setup problem when the pick stopped before the order", () => {
     expect(
       leadReason({ reason: "No runner available: RelayRunner doesn't have access to acme/app." }),
     ).toEqual({ kind: "setup", provider: null, reason: "no_repo_access" });
+  });
+});
+
+describe("mainCause", () => {
+  test("leads only when it stopped at least half of the jobs", () => {
+    const failed = (key: string) => ({
+      data: walk([key, "minutes_limit"]),
+      occurredAt: new Date(),
+    });
+    const reasons = byReason([failed("github"), failed("blacksmith"), failed("blacksmith")]);
+    expect(mainCause(reasons, 4)).toEqual({
+      text: "Blacksmith was over its minutes limit",
+      count: 2,
+    });
+    expect(mainCause(reasons, 5)).toBeNull();
   });
 });
 
@@ -92,8 +121,15 @@ describe("unroutable report", () => {
 
     const body = await unroutableReport(db, workspace.id, { from: now - 7 * DAY_MS, to: now });
     expect(body.failed).toBe(3);
+    expect(body.cause).toEqual({ text: "Your self-hosted machines were paused", count: 2 });
     expect(body.reasons).toMatchObject([
-      { provider: "machine", reason: "machine_paused", count: 2, latest: { runId: 3 } },
+      {
+        provider: "machine",
+        reason: "machine_paused",
+        count: 2,
+
+        latest: { runId: 3 },
+      },
       { provider: "github", reason: "minutes_limit", count: 1, latest: { runId: 2 } },
     ]);
 

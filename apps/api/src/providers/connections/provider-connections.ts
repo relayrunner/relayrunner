@@ -1,6 +1,6 @@
-// Connecting a third-party provider account for real usage (Settings → Providers): save, test and
-// remove a workspace's read-only token, and list what each connection has synced. Tokens go in
-// encrypted and never come back out (src/providers/connections/provider-tokens.ts).
+// Connecting a third-party provider account for real usage: save, test and remove a workspace's
+// read-only token, and list what each connection has synced. Tokens go in encrypted and never come
+// back out (src/providers/connections/provider-tokens.ts).
 import {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,

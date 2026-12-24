@@ -78,6 +78,7 @@ describe("ProviderTakeover", () => {
   const providerMissed = vi.fn();
   const providerPicked = vi.fn();
   const providerSeen = vi.fn();
+  const staysInLine = vi.fn();
   const startTakeover = vi.fn();
 
   beforeEach(async () => {
@@ -88,12 +89,14 @@ describe("ProviderTakeover", () => {
       providerMissed,
       providerPicked,
       providerSeen,
+      staysInLine,
       startTakeover,
     ])
       fn.mockReset();
     runner.request = {};
     runner.message = {};
     providerSeen.mockResolvedValue(false);
+    staysInLine.mockResolvedValue(false);
     github.currentRunAttempt.mockResolvedValue(1);
     const testEnv = await createTestEnv();
     const now = Date.now();
@@ -107,7 +110,7 @@ describe("ProviderTakeover", () => {
       await testEnv.DB.prepare(sql).bind(now).run();
     env = {
       ...testEnv,
-      ROUTER: { getByName: () => ({ providerMissed, providerPicked, providerSeen }) },
+      ROUTER: { getByName: () => ({ providerMissed, providerPicked, providerSeen, staysInLine }) },
       PROVIDER_TAKEOVER: {
         getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
       },
@@ -137,7 +140,7 @@ describe("ProviderTakeover", () => {
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
       error: expect.stringContaining("Groundbox didn't pick up this job within a minute"),
     });
-    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, false);
+    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, false, work.queuedAt);
     expect(state.data.get("phase")).toBe("rerun");
 
     // GitHub refuses a re-run while the run is still going.
@@ -217,8 +220,63 @@ describe("ProviderTakeover", () => {
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
       error: expect.stringContaining("Groundbox didn't start this job within 10 minutes"),
     });
-    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true);
+    expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true, expect.any(Number));
     expect(state.data.get("phase")).toBe("rerun");
+  });
+
+  describe("a job in line on a full provider", () => {
+    const wait = async (minutes = 10) => {
+      providerSeen.mockResolvedValue(true);
+      github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+      await takeover.start({ ...work, queuedAt: Date.now() - minutes * 60_000 });
+      await takeover.alarm();
+    };
+
+    test("stays there, and is ended once the provider stops", async () => {
+      staysInLine.mockResolvedValue(true);
+      const before = Date.now();
+      await wait();
+      expect(staysInLine).toHaveBeenCalledWith(
+        "groundbox",
+        expect.objectContaining({ runId: 9 }),
+        true,
+      );
+      expect(runner.complete).not.toHaveBeenCalled();
+      expect(state.alarm()).toBeGreaterThanOrEqual(before + 10 * 60_000);
+      // New jobs still skip the provider, and later checks aren't new misses.
+      expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true, expect.any(Number));
+      await takeover.alarm();
+      expect(providerMissed).toHaveBeenCalledOnce();
+      expect(runner.complete).not.toHaveBeenCalled();
+
+      staysInLine.mockResolvedValue(false);
+      await takeover.alarm();
+      expect(runner.complete).toHaveBeenCalledOnce();
+      expect(state.data.get("phase")).toBe("rerun");
+    });
+
+    test("says when no single relay can be re-run", async () => {
+      await addRelay("success", "checklane-2vcpu");
+      staysInLine.mockResolvedValue(true);
+      await wait();
+      expect(staysInLine).toHaveBeenCalledWith("groundbox", expect.anything(), false);
+    });
+
+    test("gets fresh rate limit holds at each check", async () => {
+      staysInLine.mockResolvedValue(true);
+      state.data.set("rateLimitHolds", 3);
+      await wait();
+      expect(state.data.get("rateLimitHolds")).toBe(0);
+    });
+
+    test("is re-run however long it waited first", async () => {
+      await wait(7 * 60);
+      expect(runner.complete).toHaveBeenCalledOnce();
+      const setAlarm = vi.spyOn(state.ctx.storage, "setAlarm");
+      github.runAttemptStatus.mockResolvedValue("in_progress");
+      await takeover.alarm();
+      expect(setAlarm).toHaveBeenCalledOnce();
+    });
   });
 
   test("a later attempt that misses again is ended without another re-run", async () => {

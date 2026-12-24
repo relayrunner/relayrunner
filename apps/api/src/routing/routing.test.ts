@@ -1033,7 +1033,7 @@ describe("decideRoute", () => {
     expect(pick).not.toHaveBeenCalled();
     const decision = await decideRoute(machineFirst, { ...both, github: [], batch: true }, pick);
     expect(decision.runner === null && decision.reason).toBe(
-      "No runner available: machines don't take jobs from a relay that routes several jobs; give this job a relay of its own; `github` isn't set on this relay.",
+      "No runner available: machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`; `github` isn't set on this relay.",
     );
   });
 
@@ -1356,6 +1356,89 @@ describe("decideRoute", () => {
             depotDown,
           ),
         ).toEqual({ runner: "depot-ubuntu-24.04", step: "depot", skipped: [], notInOrder: [] });
+      });
+    });
+
+    describe("a step past its limit on running jobs", () => {
+      const job = { ...both, machine: [], depot: ["depot-ubuntu-24.04"] };
+      const full = { used: 32, needs: 2, limit: 32, unit: "vcpus" as const };
+      const maxRunning = { vcpus: 32 };
+      const walk = (steps: RunnerOrder["steps"], request = job) => {
+        const none = undefined;
+        const health = vi.fn(async (_key: string, _label: string, _peek: boolean) => null);
+        const access = vi.fn(async (_key: string, _peek: boolean) => null);
+        const running = vi.fn(async (_key: string, _label: string, _max: object) => full);
+        const decision = decideRoute(
+          { steps },
+          request,
+          free,
+          none,
+          health,
+          none,
+          none,
+          none,
+          none,
+          access,
+          none,
+          none,
+          none,
+          running,
+        );
+        return { decision, health, access, running };
+      };
+
+      test("passes new jobs to the next step without using up a trial", async () => {
+        const { decision, health, access, running } = walk([
+          { key: "depot", maxRunning },
+          { key: "github" },
+        ]);
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "depot", reason: "running_limit", running: full }],
+          notInOrder: [],
+        });
+        expect(running.mock.calls).toEqual([
+          ["depot", "depot-ubuntu-24.04", { limit: 32, unit: "vcpus" }],
+        ]);
+        expect(access.mock.calls).toEqual([["depot", true]]);
+        expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
+      });
+
+      test("gives its room back before the walk goes on", async () => {
+        const calls: string[] = [];
+        const none = undefined;
+        await decideRoute(
+          {
+            steps: [
+              { key: "depot", maxRunning, spendLimit: { usd: 1 } },
+              { key: "github", maxRunning },
+            ],
+          },
+          job,
+          free,
+          none,
+          none,
+          async () => ({ account: "acme", spentUsd: 5 }),
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          async (key) => (calls.push(key), null),
+          () => void calls.push("release"),
+        );
+        expect(calls).toEqual(["release", "depot", "release", "github"]);
+      });
+
+      test("still takes the job when nothing else can", async () => {
+        const { decision } = walk([{ key: "depot", maxRunning }, { key: "github" }], {
+          ...job,
+          github: [],
+        });
+        expect(await decision).toMatchObject({ step: "depot", skipped: [] });
       });
     });
 

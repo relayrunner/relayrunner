@@ -6,7 +6,7 @@
  * (docs/observability.md).
  */
 import { tracing } from "cloudflare:workers";
-import { addLogContext } from "./log.ts";
+import { addLogContext, logContext, withLogContext } from "./log.ts";
 
 export type SpanAttributes = Record<string, string | number | boolean | null | undefined>;
 
@@ -14,6 +14,7 @@ export type SpanAttributes = Record<string, string | number | boolean | null | u
  * Run `fn` inside a span named `name`. A throw marks the span as an error and rethrows. It doesn't
  * record the exception: Workers Issues reports every recorded exception, including ones the caller
  * handles (a queue retry), and a throw nobody handles is reported as the invocation's own failure.
+ * Log lines inside carry the span's name as `work`, unless an entry point already named it.
  */
 export function traced<T>(
   name: string,
@@ -23,7 +24,9 @@ export function traced<T>(
   return tracing.enterSpan(name, async (span) => {
     span.setAttributes(defined(attributes));
     try {
-      return await fn(span);
+      return logContext().work
+        ? await fn(span)
+        : await withLogContext({ work: name }, () => fn(span));
     } catch (error) {
       span.setStatus({
         code: "error",

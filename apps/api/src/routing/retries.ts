@@ -1,5 +1,5 @@
-// Automatic retries of jobs whose runner failed them (phase 1 of #448), and, with the
-// retry_decision AI feature on, of jobs the model is sure were flaky (decideWithAi).
+// Automatic retries of jobs whose runner failed them, and, with the retry_decision AI feature on,
+// of jobs the model is sure were flaky (decideWithAi).
 //
 // When a run that RelayRunner routed finishes as failed, each of its routed jobs that failed is
 // checked for a runner failure: the runner never got the job's steps going, the connected machine

@@ -100,7 +100,6 @@ export function strandedJobName(routeId: string, jobId: number, tries = 1) {
   return tries > 1 ? `${routeId}:${jobId}:${tries}` : `${routeId}:${jobId}`;
 }
 
-/** The name of the runner that ends a route's stranded job. */
 export function strandedRunnerName(routeId: string) {
   return `relayrunner-end-${routeId}`;
 }

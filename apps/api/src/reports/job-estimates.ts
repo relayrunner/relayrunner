@@ -552,7 +552,7 @@ async function relayNames(db: Db, ids: number[]) {
 const slug = (name: string) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "-");
 
 /** A job's name in two: `test (node 24)` is `test` and ` (node 24)`. */
-function splitLeg(name: string): [id: string, leg: string] {
+export function splitLeg(name: string): [id: string, leg: string] {
   let open = 0;
   // From the end, since a caller can have a leg too: `ci (linux) / test (node 24)`.
   for (let at = name.endsWith(")") ? name.length - 1 : 0; at > 0; at -= 1) {

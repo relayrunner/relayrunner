@@ -94,7 +94,6 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   ops_audit: "own",
   ops_event_subscription: "own",
 
-  // Machines.
   machine: "own",
   machine_workspace: "own",
   mac_app_first_use: "own",
@@ -118,6 +117,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   job_rollup_day: "own",
   job_rollup_state: "own",
   job_detail_day: "own",
+  job_report_day: "own",
   runner_wait_day: "own",
   activity_event: "own",
   evaluation: "own",

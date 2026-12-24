@@ -86,7 +86,10 @@ export interface Refusal {
   detailCode: string | null;
   /** `failed` when nothing started and nothing is billed, `unknown` when something may have. */
   outcome: "failed" | "unknown";
-  /** When to try again, for `rate_limited` and `unavailable`. */
+  /**
+   * When to try again, for `rate_limited` and `unavailable`. RelayRunner skips the provider until
+   * then (30 seconds when null, 10 minutes at most).
+   */
   retryAfterSeconds: number | null;
 }
 

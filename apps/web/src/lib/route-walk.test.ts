@@ -71,6 +71,25 @@ describe("walkSummary", () => {
     );
   });
 
+  test("says how full a step was when it passed a job on", () => {
+    const moved = (running: NonNullable<RouteWalk["skipped"][number]["running"]>) =>
+      walk({
+        step: "github",
+        skipped: [{ key: "depot", reason: "running_limit", running }],
+        depot: ["depot-ubuntu-24.04-4"],
+      });
+    const vcpus = moved({ used: 30, needs: 4, limit: 32, unit: "vcpus" });
+    expect(walkSummary(vcpus)).toEqual({ text: "30 of 32 vCPU in use on Depot", tone: "fallback" });
+    expect(walkLines(vcpus, "ubuntu-latest")[0]?.text).toBe(
+      "your jobs on Depot were using 30 of the 32 vCPU this step allows and this one needs 4, so the job went to the next runner",
+    );
+    expect(
+      walkLines(moved({ used: 5, needs: 1, limit: 5, unit: "jobs" }), "ubuntu-latest")[0]?.text,
+    ).toBe(
+      "Depot already had 5 of the 5 jobs this step allows, so the job went to the next runner",
+    );
+  });
+
   test("names the paused machines", () => {
     const paused = (names: string[]) =>
       walk({

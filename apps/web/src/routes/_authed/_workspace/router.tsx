@@ -238,6 +238,7 @@ function RouterPage() {
             lowBalance={lowBalance}
             installedApps={installedApps}
             spend={loaded.spend}
+            waits={health.health?.waits}
             methods={apiOn}
             above={
               (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (

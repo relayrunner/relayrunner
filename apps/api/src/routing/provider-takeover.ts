@@ -15,6 +15,12 @@
 // through a backlog one job at a time starts some jobs while others wait. Only a job sent after the
 // miss (the trial, or one that names the label itself) starting there does.
 //
+// A provider that's only full isn't stuck: it's starting or running the account's other jobs, and this
+// one is in line. Ending it is worth it only when the relay re-run then moves it, and when our
+// runner can't be handed someone else's job, since GitHub offers it any job waiting on the label.
+// Otherwise the job stays in line (leaveInLine in provider-line.ts), checked now and then in case the provider stops,
+// and only new jobs skip the provider.
+//
 // Before a job ever goes there, the Router also skips a provider whose GitHub App isn't installed
 // on the job's account at all (Router.checkAccess).
 
@@ -24,8 +30,7 @@ import { LEASED_HOSTED_IDS, type SandboxProviderId } from "@relayrunner/provider
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
 
-// How long a routed job may wait on a provider's label before it's taken over. Flex runners that
-// wait for spare room may need longer (a follow-up).
+// How long a routed job may wait on a provider's label before it's taken over.
 export const TAKEOVER_AFTER_MS = 60_000;
 // How long a job may wait on a provider that ran a job of the repo within SEEN_TTL_MS, checked
 // every SLOW_CHECK_MS, before it's taken over all the same.
@@ -110,8 +115,18 @@ export interface RepoMiss {
   trialAt: number | null;
 }
 
-/** The state after a miss: the first starts the backoff, a missed trial doubles it. */
-export function missed(state: RepoMiss | undefined, now: number, slow: boolean): RepoMiss {
+/**
+ * The state after a miss by a job that queued at `queuedAt`: the first starts the backoff, a missed
+ * trial doubles it. A slow miss by a job that queued before the last one is from the same backlog,
+ * so it changes nothing.
+ */
+export function missed(
+  state: RepoMiss | undefined,
+  now: number,
+  slow: boolean,
+  queuedAt: number,
+): RepoMiss {
+  if (state && slow && !pickupEnds(state, queuedAt)) return state;
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
   return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }

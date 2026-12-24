@@ -20,6 +20,7 @@ import {
   machineWindowWhere,
   mergeInto,
   missedQuery,
+  type MissedRow,
   statOf,
 } from "./job-times.ts";
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
@@ -172,13 +173,6 @@ export async function runnerReport(
     recent,
     connections,
   };
-}
-
-interface MissedRow {
-  labels: string;
-  runner_group_name: string | null;
-  machine_id: string | null;
-  missed: number;
 }
 
 // A machine's missed jobs, from its own range of job_timing_machine_idx.

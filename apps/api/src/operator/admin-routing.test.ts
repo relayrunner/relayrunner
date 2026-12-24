@@ -1,8 +1,17 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { sql, type SQL } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
-import { p95, peakWaiting, routingHealth, unroutableReasons } from "./admin-routing.ts";
+import {
+  machineJobsQuery,
+  p95,
+  peakWaiting,
+  queuedQuery,
+  routingHealth,
+  unroutableReasons,
+} from "./admin-routing.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { decisionsQuery } from "../routing/route-decisions.ts";
 import * as testing from "../testing.ts";
 
 let env: Env;
@@ -55,6 +64,10 @@ describe("unroutableReasons", () => {
         walk: null,
       }),
     ).toEqual([{ kind: "setup", provider: null, reason: "install_suspended" }]);
+    expect(unroutableReasons({ walk: { skipped: [], notInOrder: [], router: "lite" } })).toEqual([
+      { kind: "setup", provider: null, reason: "unknown_router" },
+    ]);
+    expect(unroutableReasons({ walk: { skipped: [], notInOrder: [] } })).toEqual([]);
   });
 });
 
@@ -123,6 +136,8 @@ describe("routingHealth", () => {
       decision(workspace.id, at(30 * HOUR), false),
       // One of ours.
       decision(ours.id, at(HOUR), false),
+      // Five days ago, for the 7-day range.
+      decision(workspace.id, at(5 * 24 * HOUR), false),
     ]);
 
     const failed = (
@@ -166,12 +181,17 @@ describe("routingHealth", () => {
     await failed(ours.id, at(HOUR), offline);
 
     let jobId = 70_000;
-    const machineJob = (createdAt: Date, startedAt: Date | null, labels = ["rr-0123456789ab"]) => ({
+    const machineJob = (
+      runId: number,
+      createdAt: Date,
+      startedAt: Date | null,
+      labels = ["rr-0123456789ab"],
+    ) => ({
       id: (jobId += 1),
       installationId: workspace.installationId,
       repositoryId: 5_000,
       repositoryFullName: "cabal/app",
-      runId: jobId,
+      runId,
       runAttempt: 1,
       kind: "job" as const,
       name: "test",
@@ -182,14 +202,16 @@ describe("routingHealth", () => {
       startedAt,
     });
     await db.insert(schema.workflowJob).values([
-      machineJob(at(2 * HOUR), at(2 * HOUR - MIN)),
-      machineJob(at(2 * HOUR), at(2 * HOUR - 10 * MIN)),
+      machineJob(1, at(2 * HOUR), at(2 * HOUR - MIN)),
+      machineJob(2, at(2 * HOUR), at(2 * HOUR - 10 * MIN)),
       // Still waiting.
-      machineJob(at(5 * MIN), null),
+      machineJob(3, at(5 * MIN), null),
       // On GitHub-hosted: not a machine job.
-      machineJob(at(HOUR), at(HOUR - 20 * MIN), ["ubuntu-latest"]),
+      machineJob(1, at(HOUR), at(HOUR - 20 * MIN), ["ubuntu-latest"]),
+      // Queued again by re-running run 99's failed jobs. Its relay was weeks ago.
+      machineJob(99, at(3 * HOUR), at(3 * HOUR - 12 * MIN)),
       // Five days ago, for the 7-day range.
-      machineJob(at(5 * 24 * HOUR), at(5 * 24 * HOUR - 30 * MIN)),
+      machineJob(6, at(5 * 24 * HOUR), at(5 * 24 * HOUR - 30 * MIN)),
     ]);
 
     const health = await routingHealth(db, "24h", { now });
@@ -201,7 +223,7 @@ describe("routingHealth", () => {
       queued: 2,
       unroutable: 3,
       unroutableWorkspaces: 1,
-      p95WaitMs: 10 * MIN,
+      p95WaitMs: 12 * MIN,
       waitingNow: 1,
       oldestWaitingMs: 5 * MIN,
     });
@@ -227,7 +249,7 @@ describe("routingHealth", () => {
         relays: 6,
         queued: 2,
         unroutable: 3,
-        p95WaitMs: 10 * MIN,
+        p95WaitMs: 12 * MIN,
         topReason: { kind: "routing", provider: "machine", reason: "no_machine" },
       },
     ]);
@@ -235,6 +257,38 @@ describe("routingHealth", () => {
     // 7 days of 6-hour buckets reads the jobs a day at a time, and every day's count.
     const week = await routingHealth(db, "7d", { now });
     expect(week.buckets).toHaveLength(28);
-    expect(week.totals).toMatchObject({ relays: 7, routed: 2, p95WaitMs: 30 * MIN, waitingNow: 1 });
+    expect(week.buckets.map((bucket) => bucket.peakWaiting).filter(Boolean)).toEqual([1, 1, 2]);
+    expect(week.totals).toMatchObject({ relays: 8, routed: 3, p95WaitMs: 30 * MIN, waitingNow: 1 });
+  });
+
+  test("seeks indexes and never reads a whole table, whatever its statistics say", async () => {
+    const db = createDb(env.DB);
+    const plan = async (query: SQL) =>
+      (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
+    const from = at(24 * HOUR).getTime();
+    const check = async () => {
+      const decisions = await plan(decisionsQuery(new Date(from), now));
+      const queued = await plan(queuedQuery(from, now.getTime(), sql`0`));
+      const jobs = await plan(machineJobsQuery(db, from, now.getTime()).getSQL());
+      const seek =
+        "route_decision_step_workspace_idx (step=? AND workspace_id=? AND created_at>? AND created_at<?)";
+      expect(decisions.join("\n")).toContain(`USING COVERING INDEX ${seek}`);
+      expect(queued.join("\n")).toContain(`USING INDEX ${seek}`);
+      expect(jobs.join("\n")).toContain(
+        "workflow_job USING INDEX workflow_job_kind_created_idx (kind=? AND github_created_at>? AND github_created_at<?)",
+      );
+      expect([...decisions, ...queued, ...jobs]).not.toContainEqual(
+        expect.stringMatching(/^SCAN (route_decision|workflow_job)\b/),
+      );
+    };
+    await check();
+    // Statistics from when the tables were small make a full read look cheap.
+    await env.DB.exec("analyze");
+    try {
+      await check();
+    } finally {
+      await env.DB.exec("delete from sqlite_stat1");
+      await env.DB.exec("analyze sqlite_schema");
+    }
   });
 });

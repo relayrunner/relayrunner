@@ -36,6 +36,7 @@ describe("/api/me/notifications", () => {
       { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
       { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
       { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "long-wait", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
     ]);
 
@@ -46,6 +47,7 @@ describe("/api/me/notifications", () => {
       { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
       { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
       { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "long-wait", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
       { type: "feedback", operator: true, enabled: false },
       { type: "dead-letter-alert", operator: true, enabled: false },

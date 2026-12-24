@@ -464,6 +464,27 @@ describe("operator pings", () => {
     expect(second.acked).toHaveLength(1);
   });
 
+  test("a D1 overload is posted once an hour", async () => {
+    const fetcher = vi.fn(async () => new Response("ok"));
+    const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const at = (time: string): OperatorPingMessage => ({
+      kind: "d1_overload",
+      at: Date.parse(`2026-12-23T${time}Z`),
+    });
+    const { batch, acked } = batchOf(
+      at("22:10:34"),
+      at("22:10:35"),
+      at("22:59:00"),
+      at("23:01:00"),
+    );
+    await handleOperatorPingBatch(batch, env2, Date.now(), fetcher as never);
+    expect(acked).toHaveLength(4);
+    expect(slackTexts(fetcher)).toEqual([
+      expect.stringContaining("overloaded at 22:10 UTC"),
+      expect.stringContaining("overloaded at 23:01 UTC"),
+    ]);
+  });
+
   test("a failed post retries, and the retry still posts", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const { user } = await workspace("Retry Co");

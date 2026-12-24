@@ -30,7 +30,7 @@ import {
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
-import { retryRepeatableWrite } from "../db/retry.ts";
+import { retryRepeatable } from "../db/retry.ts";
 import type { JobContext } from "./routing.ts";
 import type { AutoJobRow } from "@relayrunner/api-types";
 import { loadStoredPriceFiles } from "../providers/prices/listed-prices.ts";
@@ -78,7 +78,7 @@ export async function autoPick(
   const shape = hasShape(context.shape) ? context.shape : null;
   const cpus = shape?.cpus ?? null;
   const [[setting], [workspace], files] = await Promise.all([
-    retryRepeatableWrite(
+    retryRepeatable(
       () =>
         db
           .insert(table)

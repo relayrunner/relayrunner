@@ -1,7 +1,9 @@
-import { afterEach, beforeAll, describe, expect, test } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { forgetLiveRows, storesJob, storesRun } from "./live-rows.ts";
+import { forgetReportCache } from "../report-cache.ts";
 import * as testing from "../testing.ts";
 
 type JobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
@@ -11,6 +13,22 @@ const INSTALLATION = 9_401;
 const REPO = 94_010;
 const now = Date.UTC(2030, 4, 20, 12);
 let db: Db;
+
+const pick = (id: number, workflowName: string, ageMs: number) => ({
+  id,
+  installationId: INSTALLATION,
+  repositoryId: REPO,
+  repositoryFullName: "acme/app",
+  runId: id,
+  runAttempt: 1,
+  kind: "pick" as const,
+  workflowName,
+  name: "relay",
+  labels: ["relayrunner"],
+  headSha: "abc",
+  status: "completed",
+  githubCreatedAt: new Date(now - ageMs),
+});
 
 beforeAll(async () => {
   db = createDb((await testing.createTestEnv()).DB);
@@ -28,21 +46,6 @@ beforeAll(async () => {
     installationId: INSTALLATION,
   });
   // A relay in "CI" two days ago, and one in "Nightly" a month ago.
-  const pick = (id: number, workflowName: string, ageMs: number) => ({
-    id,
-    installationId: INSTALLATION,
-    repositoryId: REPO,
-    repositoryFullName: "acme/app",
-    runId: id,
-    runAttempt: 1,
-    kind: "pick" as const,
-    workflowName,
-    name: "relay",
-    labels: ["relayrunner"],
-    headSha: "abc",
-    status: "completed",
-    githubCreatedAt: new Date(now - ageMs),
-  });
   await db
     .insert(schema.workflowJob)
     .values([pick(940_001, "CI", 2 * 86_400_000), pick(940_002, "Nightly", 30 * 86_400_000)]);
@@ -130,6 +133,31 @@ describe("storesJob", () => {
     expect(await storesJob(db, running, false)).toBe(true);
   });
 
+  test("keeps jobs on a provider some order limits, even with no relay", async () => {
+    const orders = (steps: object[]) => JSON.stringify({ steps: [...steps, { key: "machine" }] });
+    await db.insert(schema.workspace).values({
+      id: "w-limited",
+      installationId: INSTALLATION,
+      name: "Acme",
+      slug: "acme-limited",
+      runnerOrder: orders([{ key: "depot", maxRunning: { vcpus: 32 } }]),
+    });
+    await db.insert(schema.routerConfig).values({
+      workspaceId: "w-limited",
+      name: "lite",
+      runnerOrder: orders([{ key: "blacksmith", maxRunning: { jobs: 5 } }]),
+      updatedAt: new Date(now),
+    });
+    const depot = job(["depot-ubuntu-24.04-4"]);
+    expect(await storesJob(db, depot, false)).toBe(true);
+    expect(await storesJob(db, job(["blacksmith-4vcpu-ubuntu-2404"]), false)).toBe(true);
+    expect(await storesJob(db, job(["ubuntu-latest"]), false)).toBe(false);
+    // It uses nothing until someone approves it.
+    const waiting = { ...depot, job: { ...depot.job, status: "waiting" } };
+    expect(await storesJob(db, waiting, false)).toBe(false);
+    await db.delete(schema.workspace);
+  });
+
   test("always stores a finished job", async () => {
     const done = job(["ubuntu-latest"]);
     expect(await storesJob(db, { ...done, action: "completed" }, false)).toBe(true);
@@ -151,6 +179,32 @@ describe("storesRun", () => {
     expect(await storesRun(db, run("Lint"), now)).toBe(false);
     // A re-run of a run that routed, whatever its workflow.
     expect(await storesRun(db, run("Nightly", "requested", null, 940_002, 2), now)).toBe(true);
+  });
+
+  test("finds a workflow routed since the week of picks that isolates share was read", async () => {
+    const copies = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      default: {
+        match: async (request: Request) => copies.get(request.url)?.clone(),
+        put: async (request: Request, response: Response) => void copies.set(request.url, response),
+      },
+    });
+    try {
+      expect(await storesRun(db, run("Deploy"), now)).toBe(false);
+      expect(copies.size).toBe(1);
+      await db.insert(schema.workflowJob).values(pick(940_003, "Deploy", -30 * 60_000));
+      // Another isolate, an hour on: the week comes from the shared copy.
+      forgetLiveRows();
+      forgetReportCache();
+      const later = now + 3_600_000;
+      expect(await storesRun(db, run("Deploy"), later)).toBe(true);
+      expect(await storesRun(db, run("CI"), later)).toBe(true);
+      expect(await storesRun(db, run("Nightly"), later)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      forgetReportCache();
+      await db.delete(schema.workflowJob).where(eq(schema.workflowJob.id, 940_003));
+    }
   });
 
   test("always stores a finished run, but a skipped one only when its row is there", async () => {

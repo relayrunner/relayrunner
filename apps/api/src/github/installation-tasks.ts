@@ -24,7 +24,7 @@ import { repoJobTypesHour, syncRepoJobTypes } from "../ai/job-type-settings.ts";
 import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
 import { jobRollupTask } from "../ingest/job-rollup.ts";
-import { log } from "../log.ts";
+import { log, withLogContext } from "../log.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
 import { recordUsageMonth, usageMonthHour } from "../usage-meter.ts";
@@ -96,7 +96,13 @@ export async function handleInstallationTaskBatch(
       // A task nothing repeats has a `lost` issue: it gets more tries, and only its last failure counts.
       const oneOff = issue?.kind === "lost";
       try {
-        await runInstallationTask(env, msg.body);
+        await withLogContext(
+          {
+            work: `task:${msg.body.kind}`,
+            installationId: "installationId" in msg.body ? msg.body.installationId : undefined,
+          },
+          () => runInstallationTask(env, msg.body),
+        );
         msg.ack();
         if (issue) outcomes.push(issue);
       } catch (error) {

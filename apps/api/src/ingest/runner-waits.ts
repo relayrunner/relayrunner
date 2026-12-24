@@ -1,12 +1,11 @@
 /**
- * How long jobs waited for a hosted runner, kept per UTC day in runner_wait_day so a public
- * comparison of runners (#492) can later report each runner's median wait and the share of jobs
- * started within a minute, over any range and long after job_timing drops single jobs.
+ * How long jobs waited for a hosted runner, kept per UTC day in runner_wait_day, long after
+ * job_timing drops single jobs.
  *
- * Once a day the 15-minute cron rebuilds the last three UTC days from job_timing's finished jobs, one
+ * Once a day the 15-minute cron rebuilds the last few UTC days from job_timing's finished jobs, one
  * day per run (runnerWaitsDay), so the rollup costs a write per runner and day rather than per job.
- * Only GitHub-hosted runners and hosted providers count: a runner is kept as its provider, platform and
- * vCPUs, never its label, since labels can carry names people chose (Namespace profiles, larger
+ * Only GitHub-hosted runners and hosted providers count: a runner is kept as its provider, platform
+ * and vCPUs, never its label, since labels can carry names people chose (Namespace profiles, larger
  * runners) or run ids (RunsOn). Self-hosted runners and machines aren't counted.
  */
 import { environmentFor, environmentProvider } from "../reports/environments.ts";
@@ -84,8 +83,9 @@ type Counter = (typeof COUNTERS)[number];
 
 /**
  * Rebuilds runner_wait_day for the UTC day starting at `day` from job_timing. A job counts when a
- * hosted runner took it (picks and skipped jobs left out). Jobs are summed per label set in SQL, and
- * each label set is classified once. Rows that didn't change aren't written.
+ * hosted runner took it (picks and skipped jobs left out). Jobs are summed per label set in SQL, an
+ * hour at a time: D1 runs one query at a time, and a whole day in one held up every other query for
+ * seconds. Rows that didn't change aren't written.
  */
 export async function rebuildRunnerWaits(db: Db, day: number) {
   const t = schema.jobTiming;
@@ -96,43 +96,47 @@ export async function rebuildRunnerWaits(db: Db, day: number) {
     const below = Number.isFinite(under) ? sql` and ${wait} < ${under}` : sql``;
     return [bucket, sql<number>`sum(case when ${wait} >= ${over}${below} then 1 else 0 end)`];
   });
-  const groups = await db
-    .select({
-      installationId: t.installationId,
-      labels: t.labels,
-      runnerGroupName: t.runnerGroupName,
-      jobs: sql<number>`count(*)`,
-      waitMs: sql<number>`sum(${wait})`,
-      runnerFailures: sql<number>`sum(${RUNNER_FAILED})`,
-      ...Object.fromEntries(buckets),
-    })
-    .from(t)
-    .where(
-      and(
-        gte(t.completedAt, new Date(day)),
-        lt(t.completedAt, new Date(day + DAY_MS)),
-        isNotNull(t.queuedAt),
-        RAN,
-      ),
-    )
-    .groupBy(t.installationId, t.labels, t.runnerGroupName);
   const rows = new Map<string, typeof table.$inferInsert & Record<Counter, number>>();
-  for (const group of groups) {
-    const runner = hostedRunner(group.labels, group.runnerGroupName);
-    if (!runner) continue;
-    const key = {
-      day: new Date(day),
-      ...waitKey(runner),
-      installationId: group.installationId,
-    };
-    const id = Object.values(key).join(":");
-    const row =
-      rows.get(id) ??
-      ({ ...key, ...Object.fromEntries(COUNTERS.map((c) => [c, 0])) } as typeof table.$inferInsert &
-        Record<Counter, number>);
-    for (const counter of COUNTERS)
-      row[counter] += Number((group as Record<string, unknown>)[counter]);
-    rows.set(id, row);
+  for (let hour = day; hour < day + DAY_MS; hour += HOUR_MS) {
+    const groups = await db
+      .select({
+        installationId: t.installationId,
+        labels: t.labels,
+        runnerGroupName: t.runnerGroupName,
+        jobs: sql<number>`count(*)`,
+        waitMs: sql<number>`sum(${wait})`,
+        runnerFailures: sql<number>`sum(${RUNNER_FAILED})`,
+        ...Object.fromEntries(buckets),
+      })
+      .from(t)
+      .where(
+        and(
+          gte(t.completedAt, new Date(hour)),
+          lt(t.completedAt, new Date(hour + HOUR_MS)),
+          isNotNull(t.queuedAt),
+          RAN,
+        ),
+      )
+      .groupBy(t.installationId, t.labels, t.runnerGroupName);
+    for (const group of groups) {
+      const runner = hostedRunner(group.labels, group.runnerGroupName);
+      if (!runner) continue;
+      const key = {
+        day: new Date(day),
+        ...waitKey(runner),
+        installationId: group.installationId,
+      };
+      const id = Object.values(key).join(":");
+      const row =
+        rows.get(id) ??
+        ({
+          ...key,
+          ...Object.fromEntries(COUNTERS.map((c) => [c, 0])),
+        } as typeof table.$inferInsert & Record<Counter, number>);
+      for (const counter of COUNTERS)
+        row[counter] += Number((group as Record<string, unknown>)[counter]);
+      rows.set(id, row);
+    }
   }
   const excluded = (counter: Counter) => sql.raw(`excluded.${table[counter].name}`);
   const [first, ...rest] = [...rows.values()].map((row) =>

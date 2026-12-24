@@ -4,6 +4,7 @@
  * with the newest, and GitHub user tokens still in plain text from before they were encrypted get
  * encrypted. Each pass handles at most BATCH rows per column, so a big backlog takes a few runs.
  */
+import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { isSealedGitHubToken, sealGitHubToken } from "../github/user-tokens.ts";
 import { MODAL_PURPOSE } from "../providers/connections/modal-connection.ts";
@@ -43,13 +44,12 @@ export type ResealCounts = { sealed: Record<string, number>; githubTokens: numbe
 /** How many values still need moving: per sealed column, and GitHub accounts with plain tokens. */
 export async function resealBacklog(env: Env): Promise<ResealCounts> {
   const current = `v${requireKeyVersion(env)}.%`;
-  const counts = await env.DB.batch<{ n: number }>([
+  const d1 = createDb(env.DB).$client;
+  const counts = await d1.batch<{ n: number }>([
     ...SEALED_COLUMNS.map(({ table, column }) =>
-      env.DB.prepare(`select count(*) as n from ${table} where ${staleWhere(column)}`).bind(
-        current,
-      ),
+      d1.prepare(`select count(*) as n from ${table} where ${staleWhere(column)}`).bind(current),
     ),
-    env.DB.prepare(`select count(*) as n from account where ${PLAIN_GITHUB}`),
+    d1.prepare(`select count(*) as n from account where ${PLAIN_GITHUB}`),
   ]);
   const n = (index: number) => counts[index]?.results[0]?.n ?? 0;
   return {
@@ -66,14 +66,17 @@ export async function resealBacklog(env: Env): Promise<ResealCounts> {
  */
 export async function resealSecrets(env: Env): Promise<ResealCounts> {
   const current = `v${requireKeyVersion(env)}.%`;
-  const [github, ...columns] = await env.DB.batch<Record<string, string | number | null>>([
-    env.DB.prepare(
+  const d1 = createDb(env.DB).$client;
+  const [github, ...columns] = await d1.batch<Record<string, string | number | null>>([
+    d1.prepare(
       `select id, access_token as accessToken, refresh_token as refreshToken from account where ${PLAIN_GITHUB} limit ${BATCH}`,
     ),
     ...SEALED_COLUMNS.map(({ table, column, purpose }) =>
-      env.DB.prepare(
-        `select rowid as id, workspace_id as workspaceId, ${purpose} as purpose, ${column} as value from ${table} where ${staleWhere(column)} limit ${BATCH}`,
-      ).bind(current),
+      d1
+        .prepare(
+          `select rowid as id, workspace_id as workspaceId, ${purpose} as purpose, ${column} as value from ${table} where ${staleWhere(column)} limit ${BATCH}`,
+        )
+        .bind(current),
     ),
   ]);
 
@@ -91,9 +94,9 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
         const plain = await openToken(env, row.workspaceId, row.purpose, row.value);
         const next = await sealToken(env, row.workspaceId, row.purpose, plain);
         updates.push(
-          env.DB.prepare(
-            `update ${table} set ${column} = ? where rowid = ? and ${column} = ?`,
-          ).bind(next, row.id, row.value),
+          d1
+            .prepare(`update ${table} set ${column} = ? where rowid = ? and ${column} = ?`)
+            .bind(next, row.id, row.value),
         );
       }
       sealed[`${table}.${column}`] = rows.length;
@@ -110,18 +113,20 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
   }[];
   for (const row of accounts)
     updates.push(
-      env.DB.prepare(
-        "update account set access_token = ?, refresh_token = ? where id = ? and access_token is ? and refresh_token is ?",
-      ).bind(
-        await seal(row.accessToken),
-        await seal(row.refreshToken),
-        row.id,
-        row.accessToken,
-        row.refreshToken,
-      ),
+      d1
+        .prepare(
+          "update account set access_token = ?, refresh_token = ? where id = ? and access_token is ? and refresh_token is ?",
+        )
+        .bind(
+          await seal(row.accessToken),
+          await seal(row.refreshToken),
+          row.id,
+          row.accessToken,
+          row.refreshToken,
+        ),
     );
 
-  if (updates.length) await env.DB.batch(updates);
+  if (updates.length) await d1.batch(updates);
   return { sealed, githubTokens: accounts.length };
 }
 

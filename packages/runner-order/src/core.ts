@@ -70,10 +70,11 @@ export const MAX_WAIT_MINUTES = 60;
 export const BACKED_UP_JOBS = 3;
 
 /**
- * Whether a provider's step can take a `maxWait`: GitHub-hosted and the hosted providers. A full
- * machine or sandbox pool already passes its jobs on.
+ * Whether a provider queues jobs past its own limits, so its step can take a `maxWait` and a
+ * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
+ * passes its jobs on.
  */
-export const takesMaxWait = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
 
 /** A step's `maxWait` in minutes, or undefined without one. */
 export const maxWaitOf = (step: RunnerStep) =>
@@ -89,10 +90,9 @@ export const hasSpendLimit = (key: RunnerKey) =>
   (SPEND_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /**
- * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
- * minutes of Blacksmith and Groundbox (which need the provider connected in Settings › Providers
- * to count), and Checklane's and Jog's (counted from the jobs RelayRunner sees, with nothing to
- * connect).
+ * The providers whose free minutes a step can stop at: GitHub's included minutes, the free minutes
+ * of Blacksmith and Groundbox (which need the provider connected on its provider page to count),
+ * and Checklane's and Jog's (counted from the jobs RelayRunner sees, with nothing to connect).
  */
 export const MINUTES_LIMIT_PROVIDERS = [
   "github",
@@ -265,7 +265,7 @@ export const methodDisabledText = (provider: string) =>
 
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
 export const BATCH_RELAY_TEXT =
-  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
+  "machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`";
 
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers

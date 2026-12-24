@@ -17,8 +17,9 @@ import { providerName } from "@relayrunner/providers";
 import { dashboardUrl } from "../email.ts";
 import { type AlertSubject, alertSubjects } from "./alert-subjects.ts";
 import { adminWorkspaceUrl, esc, notifyOperators, workspaceLink } from "./notify.ts";
+import { hasUnroutableSurge } from "../alerts/unroutable-surge.ts";
 import { DAY_MS } from "../time.ts";
-import { log } from "../log.ts";
+import { log, withLogContext } from "../log.ts";
 
 /**
  * Failures in a row before anyone hears: three runs of a cron task; both tries of a queued task in
@@ -48,12 +49,23 @@ export const HEALTH_ISSUE_KINDS = {
   "low-disk": { threshold: 2, workspace: true },
   removed: { threshold: 2, workspace: true },
   unroutable: { threshold: 1, workspace: true },
+  // Routed jobs waiting a long time for a runner (src/alerts/long-waits.ts). Nobody hears until
+  // GitHub confirms they're still queued, so at once.
+  "long-waits": { threshold: 1, workspace: true },
   // The workspace passed its relay limit today (src/routing/usage-limits.ts), at once.
   "usage-limit": { threshold: 1, workspace: true },
 } satisfies Record<string, { threshold: number; workspace?: true; ownersEmailed?: true }>;
 
 /** How long after its last alert a workspace problem that comes back continues that schedule. */
 const COMEBACK_MS = 7 * DAY_MS;
+
+const UNROUTABLE_PREFIX = "unroutable:";
+
+/** The key of a workspace's `unroutable` issue. */
+export const unroutableKey = (workspaceId: string) => UNROUTABLE_PREFIX + workspaceId;
+
+/** The workspace an `unroutable` issue's key names. */
+export const unroutableWorkspace = (key: string) => key.slice(UNROUTABLE_PREFIX.length);
 
 const isWorkspaceKind = (kind: HealthIssueKind) =>
   (HEALTH_ISSUE_KINDS[kind] as { workspace?: true }).workspace === true;
@@ -167,12 +179,12 @@ function failureUpsert(db: Db, outcome: Outcome, now: Date) {
 }
 
 /**
- * Waits for the cron's tasks, which run side by side, records each one's outcome under
- * `cron:<name>`, and throws the first failure once all have finished.
+ * Runs the cron's tasks side by side, records each one's outcome under `cron:<name>`, and throws
+ * the first failure once all have finished.
  */
-export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown>>) {
+export async function runCronTasks(db: Db, tasks: Record<string, () => Promise<unknown>>) {
   const names = Object.keys(tasks);
-  const results = await Promise.allSettled(Object.values(tasks));
+  const results = await Promise.allSettled(names.map((name) => cronWork(name, tasks[name]!)));
   await recordOutcomes(
     db,
     results.map((result, index) => ({
@@ -185,6 +197,10 @@ export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown
   if (failed) throw failed.reason;
 }
 
+/** Runs one cron task with its name on its log lines, so a slow query says which task ran it. */
+export const cronWork = <T>(name: string, run: () => Promise<T>) =>
+  withLogContext({ work: `cron:${name}` }, async () => run());
+
 export type HealthAlert = {
   key: string;
   kind: HealthIssueKind;
@@ -193,6 +209,8 @@ export type HealthAlert = {
   reminder: boolean;
   failures: number;
   since: Date;
+  /** The last alert, when this one is sent before its reminder because many more jobs failed since. */
+  surgeSince?: Date;
   /** When a cleared alert's issue cleared. */
   until?: Date;
   error: string;
@@ -203,7 +221,7 @@ export type WorkspaceAlert = { workspaceId: string; problem: WorkspaceProblem; r
 
 /**
  * The alerts due now, marked as sent: issues past their threshold that are due their first alert or
- * a reminder, and cleared issues that were told (which are then deleted). Cleared issues nobody
+ * a reminder (or whose jobs piled up since the first, src/alerts/unroutable-surge.ts), and cleared issues that were told (which are then deleted). Cleared issues nobody
  * heard about are deleted quietly.
  */
 export async function takeHealthAlerts(db: Db, now = new Date()): Promise<HealthAlert[]> {
@@ -235,10 +253,14 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
       }
       if (row.alertedAt) alerts.push({ ...alert, state: "cleared", until: row.clearedAt });
       cleared.push(row.key);
-    } else if (rules && row.failures >= rules.threshold && due(row, now)) {
-      alerts.push({ ...alert, state: "failing" });
-      told.push(row.key);
+      continue;
     }
+    if (!rules || row.failures < rules.threshold) continue;
+    const isDue = due(row, now);
+    const surgeSince = isDue ? undefined : await surgedSince(db, row);
+    if (!isDue && !surgeSince) continue;
+    alerts.push({ ...alert, state: "failing", ...(surgeSince && { surgeSince }) });
+    told.push(row.key);
   }
   await inOneBatch(db, [
     ...(cleared.length
@@ -254,6 +276,24 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
       : []),
   ]);
   return alerts;
+}
+
+/**
+ * When an `unroutable` issue was first told, if far more jobs have failed since. If that can't be
+ * read, the other alerts still go out and the next run asks again.
+ */
+async function surgedSince(
+  db: Db,
+  row: { key: string; kind: string; alerts: number; alertedAt: Date | null },
+) {
+  if (row.kind !== "unroutable" || row.alerts !== 1 || !row.alertedAt) return undefined;
+  const surged = await hasUnroutableSurge(db, unroutableWorkspace(row.key), row.alertedAt).catch(
+    (error: unknown) => {
+      log.warn("operator.surge_not_read", "unroutable jobs not counted", { error });
+      return false;
+    },
+  );
+  return surged ? row.alertedAt : undefined;
 }
 
 // Whether an open issue is due its first alert or its next reminder.

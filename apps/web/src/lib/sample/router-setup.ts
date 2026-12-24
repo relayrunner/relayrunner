@@ -166,6 +166,7 @@ export function sampleAutoJobs(): AutoJobs {
         workflow: "E2E",
         cpus: 16,
         first: "blacksmith",
+        unstarted: { count: 4, runId: 88, runAttempt: 1 },
       }),
       job(6, "relay-build-simulator", {
         repositoryId: REPOSITORIES["acme/ios"],

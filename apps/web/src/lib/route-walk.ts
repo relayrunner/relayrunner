@@ -8,6 +8,7 @@ import {
   notSharedText,
   usedPercent,
   heldText,
+  runningLimitText,
   spendText,
   startLimitText,
   startsPerWindow,
@@ -26,6 +27,7 @@ import {
   providerSpendLimitText,
   methodDisabledText,
   RUNNER_LABELS,
+  runningText,
   type RunnerKey,
 } from "@relayrunner/runner-order";
 
@@ -129,6 +131,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return step.backlog
         ? `${step.backlog.jobs} jobs waiting over ${step.backlog.minutes} min on ${RUNNER_LABELS[key]}`
         : `jobs waiting on ${RUNNER_LABELS[key]}`;
+    case "running_limit":
+      return step.running
+        ? `${step.running.used} of ${runningText(step.running.limit, step.running.unit)} in use on ${RUNNER_LABELS[key]}`
+        : `${RUNNER_LABELS[key]} running all this step allows`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -208,6 +214,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${methodDisabledText(RUNNER_LABELS[key])}, so the job went to the next runner`;
     case "backed_up":
       return `${backedUpText(RUNNER_LABELS[key], step.backlog)}, so the job went to the next runner`;
+    case "running_limit":
+      return `${runningLimitText(RUNNER_LABELS[key], step.running)}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
