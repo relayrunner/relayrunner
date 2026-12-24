@@ -24,6 +24,8 @@ export type Telemetry = ExportStatus & {
   configured: boolean;
   endpoint: string;
   headers: { name: string; hint: string }[];
+  // Only job logs get these, on top of `headers` or in place of the one with the same name.
+  logHeaders: { name: string; hint: string }[];
   serviceName: string;
   enabled: boolean;
 };
@@ -32,6 +34,7 @@ export type TelemetryInput = {
   endpoint: string;
   // Leave value out to keep the one saved under that name.
   headers: { name: string; value?: string }[];
+  logHeaders: { name: string; value?: string }[];
   serviceName: string;
   enabled: boolean;
   logs: LogChoice;
@@ -79,7 +82,7 @@ export const PRESETS = [
     name: "Axiom",
     endpoint: "https://api.axiom.co",
     headers: ["Authorization", "X-Axiom-Dataset"],
-    help: "Authorization is Bearer and an API token; X-Axiom-Dataset names the dataset for traces.",
+    help: "Authorization is Bearer and an API token; X-Axiom-Dataset names the dataset. To give job logs their own, add X-Axiom-Dataset again under Headers for job logs.",
   },
   {
     id: "other",

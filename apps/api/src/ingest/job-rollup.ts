@@ -5,8 +5,7 @@
  * (src/ingest/job-histogram.ts).
  *
  * Each installation's rows are built by its `job-rollup` installation task, queued hourly by
- * enqueueJobRollups, and queued again a minute later by a run that is still backfilling
- * (jobRollupTask).
+ * enqueueJobRollups, and queued again about a minute later by a run still backfilling (jobRollupTask).
  * A run does at most this much, so it stays small however long an installation waited:
  *
  * 1. Builds forward from built_through to the end of its UTC day, or to the current hour today (a
@@ -66,10 +65,11 @@ export const JOB_ROLLUP_DIRTY_HOUR = 2;
 export const JOB_ROLLUP_HOURLY_DAYS = 90;
 // Queued tasks are spread over this many seconds, as signals' are.
 const SPREAD_SECONDS = 20 * 60;
-// While an installation backfills, the next day waits this long, so the backfill of every
+// While an installation backfills, the next day waits a minute on average, so the backfill of every
 // installation at once (after a deploy) reads job_timing over about an hour instead of in a burst
-// that holds up webhook writes. D1 runs one query at a time.
-const CATCH_UP_DELAY_SECONDS = 60;
+// that holds up webhook writes. D1 runs one query at a time. The wait is random: with a fixed one,
+// tasks that once ran together (after a stall or a shared retry) would run together every minute.
+const CATCH_UP_DELAY_SECONDS = { min: 30, max: 90 };
 const KEYS = ["runner", "provider", "usageType", "public", "step", "ran"] as const;
 const HISTOGRAMS = ["okRunHist", "otherRunHist", "waitHist"] as const;
 // A row's representative runner, outside the key (src/db/schema.ts).
@@ -442,11 +442,12 @@ export async function runJobRollup(
  * 61-day backfill takes about an hour, a day per run.
  */
 export async function jobRollupTask(env: Env, installationId: number) {
-  if (await runJobRollup(createDb(env.DB), installationId))
-    await env.INSTALLATION_TASKS.send(
-      { kind: "job-rollup", installationId },
-      { delaySeconds: CATCH_UP_DELAY_SECONDS },
-    );
+  if (!(await runJobRollup(createDb(env.DB), installationId))) return;
+  const { min, max } = CATCH_UP_DELAY_SECONDS;
+  await env.INSTALLATION_TASKS.send(
+    { kind: "job-rollup", installationId },
+    { delaySeconds: min + Math.floor(Math.random() * (max - min + 1)) },
+  );
 }
 
 /**

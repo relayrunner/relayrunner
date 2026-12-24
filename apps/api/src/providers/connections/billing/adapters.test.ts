@@ -68,10 +68,15 @@ describe("Depot", () => {
   test("usage pages through finished jobs in the window", async () => {
     const { fetcher, calls } = fakeFetch([
       json(fixture("depot-jobs-page-1.json")),
+      json({ periodStart: "2026-11-09T00:00:00Z", periodEnd: "2026-12-09T00:00:00Z" }),
       json(fixture("depot-jobs-page-2.json")),
     ]);
     const usage = await depot.usage(ctx(fetcher), window);
-    expect(calls.map((call) => call.body)).toEqual([
+    // No time range asks about the current billing period.
+    expect(calls[1]!.url).toMatch(/\/GetGithubActionsUsageProjection$/);
+    expect(calls[1]!.body).toEqual({});
+    expect(usage.resetDay).toBe(9);
+    expect([calls[0], calls[2]].map((call) => call!.body)).toEqual([
       {
         timeRange: { startAt: "2026-11-12T00:00:00.000Z", endAt: "2026-11-13T00:00:00.000Z" },
         statuses: ["GITHUB_ACTIONS_JOB_STATUS_FINISHED"],
@@ -96,6 +101,16 @@ describe("Depot", () => {
       },
       expect.objectContaining({ jobId: "41000000002", billableSeconds: 38, queueSeconds: 2 }),
     ]);
+  });
+
+  test("usage keeps the jobs when Depot doesn't say its billing period", async () => {
+    const { fetcher } = fakeFetch([
+      json(fixture("depot-jobs-page-2.json")),
+      json({ code: "internal" }, 500),
+    ]);
+    const usage = await depot.usage(ctx(fetcher), window);
+    expect(usage.jobs).toHaveLength(1);
+    expect(usage.resetDay).toBeNull();
   });
 
   test("a refused token is a ProviderAuthError; other failures are ProviderApiError", async () => {
