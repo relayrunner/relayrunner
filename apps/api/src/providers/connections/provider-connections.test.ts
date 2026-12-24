@@ -56,6 +56,8 @@ function stubDepot() {
     if (auth !== "Bearer good-token-1234") return json({ code: "unauthenticated" }, 401);
     if (url.endsWith("/ListGithubActionsConnections"))
       return json(fixture("depot-connections.json"));
+    if (url.endsWith("/GetGithubActionsUsageProjection"))
+      return json({ periodStart: "2026-11-09T00:00:00Z", periodEnd: "2026-12-09T00:00:00Z" });
     const body = JSON.parse(String(init?.body)) as { pageToken?: string };
     return json(fixture(body.pageToken ? "depot-jobs-page-2.json" : "depot-jobs-page-1.json"));
   });
