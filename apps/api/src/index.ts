@@ -26,6 +26,7 @@ import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations } from "./operator/integration-issues.ts";
+import { sweepLongWaits } from "./alerts/long-waits.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
@@ -75,10 +76,12 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
   const checks = {
     sweepRunners: cronWork("sweepRunners", () => sweepRunners(env, db, at)),
     sweepUnroutable: cronWork("sweepUnroutable", () => sweepUnroutable(db, at)),
+    sweepLongWaits: cronWork("sweepLongWaits", () => sweepLongWaits(env, db, at)),
   };
   return {
     sweepRunners: () => checks.sweepRunners,
     sweepUnroutable: () => checks.sweepUnroutable,
+    sweepLongWaits: () => checks.sweepLongWaits,
     sendHealthAlerts: () =>
       Promise.allSettled(Object.values(checks))
         .then(() => sendHealthAlerts(env, at))
@@ -121,7 +124,7 @@ export default {
   // (src/ingest/unfinished-jobs.ts), check which hosted provider runner types stopped picking up jobs
   // (src/routing/provider-health.ts), and post the
   // window's rolled-up operator pings to Slack (src/operator/operator-pings.ts) and its product events to PostHog
-  // (src/operator/product-events.ts), check shared runners and unroutable jobs for their
+  // (src/operator/product-events.ts), check shared runners, unroutable jobs and long waits for their
   // workspace's alerts (src/alerts), then send the health alerts that are due. Early each day it also
   // rebuilds the last days' runner waits (src/ingest/runner-waits.ts). Hourly: alert when
   // webhook dead letters pile up, drop job timings, workflow runs and Activity rows past retention, reconcile
