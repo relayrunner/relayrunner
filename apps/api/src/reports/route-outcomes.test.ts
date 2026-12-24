@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { moveReason, routeOutcomes } from "./route-outcomes.ts";
+import { routeOutcomes } from "./route-outcomes.ts";
 import { DAILY_READ_ROWS } from "./day-reads.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS } from "../time.ts";
@@ -37,12 +37,6 @@ function decision(workspaceId: string, createdAt: number, row: Partial<Decision>
 }
 
 describe("route outcomes", () => {
-  test("moves on only for skips that change from run to run", () => {
-    expect(moveReason([{ reason: "not_configured" }, { reason: "public_repo" }])).toBeNull();
-    expect(moveReason([{ reason: "not_configured" }, { reason: "machine_full" }])).toBe("machines");
-    expect(moveReason([{ reason: "spend_limit" }, { reason: "provider_unhealthy" }])).toBe("limit");
-  });
-
   test("counts each run's outcome a day at a time", async () => {
     const { cookie } = await testing.signIn(env);
     const { workspace } = await testing.createWorkspace(env, cookie, "Outcomes", "outcomes");

@@ -9,9 +9,10 @@
 // Database cost: a count per day from route_decision_workspace_idx alone, then a range of that index
 // (the workspace, created in the window), grouped so repeated walks come back once. A busy workspace's
 // window is read a day at a time, and days read before are kept (day-reads.ts).
-import { MOVE_REASONS, type MoveReason, type SkipReason } from "@relayrunner/activity";
+import type { MoveReason } from "@relayrunner/activity";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { moveReason } from "../ingest/route-decision-hours.ts";
 import { DAY_MS } from "../time.ts";
 import { type DayCount, readDays } from "./day-reads.ts";
 import { type Buckets, bucketStarts, chartBuckets, type Window } from "./report-window.ts";
@@ -29,15 +30,6 @@ interface Row {
 }
 
 const empty = (): OutcomeCounts => ({ first: 0, movedOn: 0, waited: 0, failed: 0 });
-
-/** The first skip that moved a run on, or null when every skip was down to how the job is set up. */
-export function moveReason(skipped: { reason: string }[]): MoveReason | null {
-  for (const step of skipped) {
-    const reason = MOVE_REASONS[step.reason as SkipReason];
-    if (reason) return reason;
-  }
-  return null;
-}
 
 /** The workspace's routing outcomes in `window`, a bar each of `buckets`. */
 export async function routeOutcomes(
