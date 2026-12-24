@@ -121,8 +121,8 @@ function atMost(range: DayRange, days: number, now: number): DayRange {
   return { ...range, start, priorStart: range.priorStart + start - range.start };
 }
 
-// signal_day rows that hold every counted job, for the page's totals and the threshold.
-const TOTAL = "total";
+/** signal_day rows that hold every counted job, for the page's totals and the threshold. */
+export const TOTAL = "total";
 // How long after UTC midnight each run still works out yesterday, for late webhooks.
 const LATE_MS = 3 * 60 * 60_000;
 // Only installations that finished a job this recently get a run.

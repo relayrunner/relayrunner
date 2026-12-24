@@ -1,11 +1,10 @@
-import { sql } from "drizzle-orm";
 import { beforeAll, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { readJobTypeSources } from "./job-type.ts";
-import { DAILY_READ_ROWS } from "../reports/day-reads.ts";
-import { DAY_MS } from "../time.ts";
+import { rollUpSignals } from "../reports/signals.ts";
+import { DAY_MS, utcDay } from "../time.ts";
 import { syncRepoJobTypes } from "./job-type-settings.ts";
 
 // Each repo's .github/relayrunner.yml, by full name.
@@ -57,6 +56,7 @@ test("the hourly task copies job-types from relayrunner.yml, and they win over t
     workflowName: "Infra",
     name: "plan",
     labels: ["ubuntu-latest"],
+    runnerName: "GitHub Actions 1",
     startedAt: new Date(now - 120_000),
     completedAt: new Date(now - 60_000),
   });
@@ -69,6 +69,7 @@ test("the hourly task copies job-types from relayrunner.yml, and they win over t
     type: "other",
     setAt: new Date(now),
   });
+  await rollUpSignals(db, installationId, now);
 
   files.set(fullName, "job-types:\n  plan: plan\n  'deploy-*': deploy\n");
   expect(await syncRepoJobTypes(env, installationId, now)).toBe(1);
@@ -108,14 +109,21 @@ test("a busy installation's repos are counted over the whole week, the busiest f
       githubStateAt: new Date(),
       removedAt: removed ? new Date() : null,
     });
-    for (const day of days) {
-      await db.run(sql`
-        insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
-          run_attempt, name, labels, completed_at, created_at, updated_at)
-        with recursive n(i) as (select 1 union all select i + 1 from n where i < ${perDay})
-        select ${base + index * 1e4 + day * 1000} + i, ${installationId}, ${id}, ${fullName}, i, 1, 'test', '[]',
-          ${now - day * DAY_MS - 1000}, ${now}, ${now} from n`);
-    }
+    // Rows of other signals never count.
+    for (const [signal, count] of Object.entries({ total: perDay, "short-jobs": 10_000 }))
+      await db.insert(schema.signalDay).values(
+        days.map((day) => ({
+          installationId,
+          day: new Date(utcDay(now) - day * DAY_MS),
+          signal,
+          repositoryId: id,
+          repositoryFullName: fullName,
+          subject: "",
+          count,
+          runMs: 0,
+          cost: 0,
+        })),
+      );
     return fullName;
   };
   // The first ran the most jobs in one day, the second the most over the week.
@@ -123,7 +131,6 @@ test("a busy installation's repos are counted over the whole week, the busiest f
   const allWeek = await repo(2, [0, 1, 2, 3, 4, 5, 6], 700);
   await repo(3, [1], 5, true);
   await repo(4, [9], 5);
-  expect(900 + 7 * 700).toBeGreaterThan(DAILY_READ_ROWS);
 
   read.length = 0;
   await syncRepoJobTypes(env, installationId, now);
