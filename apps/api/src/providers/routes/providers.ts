@@ -1,3 +1,4 @@
+import { resetDays } from "../minutes/reset-days.ts";
 import { isBillingProvider } from "@relayrunner/providers";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -152,14 +153,19 @@ export const providerRoutes = new Hono<AppEnv>()
   // The Router's spend bars: what the workspace's GitHub account has spent on each priced
   // provider this month, at list prices, in dollars, and against each one-time limit (`totals`,
   // since it was last reset). GitHub-hosted's comes from its own billing (GET /api/usage/actions
-  // netAmount), not from here.
+  // netAmount), not from here. `resetDays` has the day each provider's month starts on, where it
+  // isn't the 1st.
   .get("/spend", requireUser, requireWorkspace, async (c) => {
     const { db, workspace } = c.var;
-    const [spend, totals] = await Promise.all([
-      workspaceSpend(db, workspace.installationId),
-      workspaceSpendTotals(db, workspace.installationId),
+    const { installationId } = workspace;
+    const [month, totals] = await Promise.all([
+      resetDays(db, installationId).then(async (days) => ({
+        spend: await workspaceSpend(db, installationId, days),
+        resetDays: days,
+      })),
+      workspaceSpendTotals(db, installationId),
     ]);
-    return c.json({ spend, totals });
+    return c.json({ ...month, totals });
   })
   // Evaluate's Boat Connect step: whether Boat can run the workspace's jobs yet, read live.
   .get("/boat/readiness", requireUser, requireWorkspace, async (c) =>

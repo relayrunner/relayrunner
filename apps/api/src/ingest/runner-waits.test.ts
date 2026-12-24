@@ -1,5 +1,6 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, createReplicaDb, type Db, schema } from "../db/index.ts";
+import { resetDays } from "../providers/minutes/reset-days.ts";
 import { ACCOUNT_MONTH_UNIT } from "../providers/connections/billing/types.ts";
 import type { Env } from "../env.ts";
 import { failedStep, recordJobTiming } from "./job-timings.ts";
@@ -21,6 +22,7 @@ import {
   accountSpend,
   monthOf,
   resetProviderSpend,
+  setResetDay,
   workspaceSpendTotals,
   workspaceSpend,
 } from "../providers/prices/provider-spend.ts";
@@ -228,7 +230,7 @@ describe("runner waits", () => {
     expect(spend.account).not.toBe("");
     expect((await accountSpend(createDb(env.DB), installationId, "depot")).spentUsd).toBe(0);
     // The Router's spend bars: every provider with spend this month, and none without.
-    const all = await workspaceSpend(createDb(env.DB), installationId);
+    const all = await workspaceSpend(createDb(env.DB), installationId, {});
     expect(Object.keys(all)).toEqual(["blacksmith"]);
     expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
     expect(monthOf(Date.UTC(2026, 10, 14, 23)).toISOString()).toBe("2026-11-01T00:00:00.000Z");
@@ -256,7 +258,7 @@ describe("runner waits", () => {
     expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBeCloseTo(rate, 6);
     await billed(monthOf(Date.now()), 3);
     expect((await accountSpend(db, installationId, "ubicloud")).spentUsd).toBe(3);
-    expect((await workspaceSpend(db, installationId)).ubicloud).toBe(3);
+    expect((await workspaceSpend(db, installationId, {})).ubicloud).toBe(3);
     // A one-time limit keeps RelayRunner's own count: the bill covers only this month.
     expect(
       (await accountSpend(db, installationId, "ubicloud", Date.now(), true)).spentUsd,
@@ -294,5 +296,92 @@ describe("runner waits", () => {
     // A provider never used resets from nothing.
     expect((await resetProviderSpend(db, installationId, "depot")).previousUsd).toBe(0);
     expect((await workspaceSpendTotals(db, installationId)).depot).toBe(0);
+  });
+
+  test("a reset day counts the period so far again, then every job after it", async () => {
+    const db = createDb(env.DB);
+    const { id: workspaceId, installationId } = await workspace();
+    const now = Date.UTC(2026, 10, 20, 12);
+    const label = "blacksmith-4vcpu-ubuntu-2404";
+    const rate = listRate(BASE_BOOK, "blacksmith", label)!;
+    const finish = (completedAt: number, provider = label) =>
+      deliver(installationId, { labels: [provider], runnerGroupName: null, completedAt });
+    const spent = async () => (await accountSpend(db, installationId, "blacksmith", now)).spentUsd;
+    const set = (day: number) => setResetDay(db, BASE_BOOK, installationId, "blacksmith", day, now);
+    // The last moment before the period, its first, and another provider's job inside it.
+    await finish(Date.UTC(2026, 10, 15) - 1);
+    await finish(Date.UTC(2026, 10, 15));
+    await finish(now - DAY_MS, "depot-ubuntu-24.04");
+    expect(await spent()).toBeCloseTo(2 * rate, 6);
+
+    await set(15);
+    expect(await spent()).toBeCloseTo(rate, 6);
+    await finish(now - 1000);
+    expect(await spent()).toBeCloseTo(2 * rate, 6);
+    // Setting it again counts the same jobs, not twice.
+    await set(15);
+    expect(await spent()).toBeCloseTo(2 * rate, 6);
+
+    // Each provider keeps its own month, and a bill for the calendar month isn't this period's.
+    await db.insert(schema.providerDailyUsage).values({
+      workspaceId,
+      provider: "blacksmith",
+      day: monthOf(now),
+      unit: ACCOUNT_MONTH_UNIT,
+      quantity: 1000,
+      costUsd: 9,
+      syncedAt: new Date(),
+    });
+    const all = await workspaceSpend(db, installationId, await resetDays(db, installationId), now);
+    expect(all.blacksmith).toBeCloseTo(2 * rate, 6);
+    expect(all.depot).toBeGreaterThan(0);
+    expect(await spent()).toBeCloseTo(2 * rate, 6);
+
+    // The calendar month was counted all along, so the 1st needs no recount.
+    await db.delete(schema.providerDailyUsage);
+    await set(1);
+    expect(await resetDays(db, installationId)).toEqual({});
+    expect(await spent()).toBeCloseTo(3 * rate, 6);
+  });
+
+  test("a reset day adds up what Jog charged since, and takes a bill that began inside it", async () => {
+    const db = createDb(env.DB);
+    const { id: workspaceId, installationId } = await workspace();
+    const now = Date.UTC(2026, 11, 20, 12);
+    const row = (provider: string, unit: string, day: string, costUsd: number) => ({
+      workspaceId,
+      provider,
+      unit,
+      day: new Date(`${day}T00:00:00Z`),
+      quantity: 1,
+      costUsd,
+      syncedAt: new Date(now),
+    });
+    await db.insert(schema.providerDailyUsage).values([
+      row("jog", "jobs", "2026-12-14", 5),
+      row("jog", "jobs", "2026-12-15", 2),
+      row("jog", "jobs", "2026-12-16", 1),
+      // Left from before the daily charges were added up.
+      row("jog", ACCOUNT_MONTH_UNIT, "2026-12-01", 50),
+      row("avrea", ACCOUNT_MONTH_UNIT, "2026-12-15", 4),
+      row("ubicloud", ACCOUNT_MONTH_UNIT, "2026-12-01", 9),
+    ]);
+    const spent = async () => {
+      const all = await workspaceSpend(
+        db,
+        installationId,
+        await resetDays(db, installationId),
+        now,
+      );
+      for (const provider of ["jog", "avrea", "ubicloud"] as const)
+        expect((await accountSpend(db, installationId, provider, now)).spentUsd).toBe(
+          all[provider] ?? 0,
+        );
+      return all;
+    };
+    expect(await spent()).toEqual({ jog: 8, avrea: 4, ubicloud: 9 });
+    for (const provider of ["jog", "avrea", "ubicloud"] as const)
+      await setResetDay(db, BASE_BOOK, installationId, provider, 15, now);
+    expect(await spent()).toEqual({ jog: 3, avrea: 4, ubicloud: 0 });
   });
 });

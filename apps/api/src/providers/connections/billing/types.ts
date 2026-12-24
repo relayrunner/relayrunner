@@ -82,6 +82,9 @@ export const MONTH_TOTAL_UNIT = "runner_minutes_month";
  */
 export const ACCOUNT_MONTH_UNIT = "account_runner_minutes_month";
 
+/** The unit of Jog's rows of what each day was charged, which spend limits add up. */
+export const JOG_CHARGED_UNIT = "jobs";
+
 /**
  * POST or GET JSON with the token as a bearer, mapping refusals to ProviderAuthError. A provider
  * with its own status codes maps them first with `statusError`.

@@ -6,23 +6,23 @@
 //
 // A runner cloud's allowance counts when every account gets it (its plans charge no fee), or when
 // RelayRunner knows the workspace's plan, as Groundbox's connection reads it. Every month is the
-// UTC calendar month (cycleStart). The count only sees the jobs of the installation the Overview
+// UTC calendar month, or starts on the day someone set for the provider
+// (src/providers/minutes/reset-days.ts). The count only sees the jobs of the installation the Overview
 // reads, so an account several GitHub orgs share uses its allowance faster than this count does.
 import {
   type Allowance,
+  type HostedProviderId,
   includedAllowances,
   PLANS,
   type Platform,
   type RunnerPlatform,
   twoVcpuMinute,
 } from "@relayrunner/providers";
-import { eq } from "drizzle-orm";
+import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
+import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import {
-  cycleStart,
-  LINUX_MINUTE_USD,
-  PLAN_QUOTA_MINUTES,
-} from "../providers/minutes/actions-billing.ts";
+import { LINUX_MINUTE_USD, PLAN_QUOTA_MINUTES } from "../providers/minutes/actions-billing.ts";
+import { resetDays } from "../providers/minutes/reset-days.ts";
 import {
   accountQuotaPlan,
   includedMinutesRow,
@@ -43,6 +43,8 @@ export interface Pool {
   unit: NonNullable<Allowance["unit"]> | "usd" | "github";
   /** The systems it covers, or null for every one. */
   platforms: readonly Platform[] | null;
+  /** The day of the month it starts over (UTC). */
+  resetDay: number;
   /** Systems whose minutes use it faster than `unit` counts, and by how much. */
   multipliers: Partial<Record<Platform, number>>;
 }
@@ -70,8 +72,9 @@ const PLATFORM: Record<RunnerPlatform | JobOs, Platform> = {
 /** The plans.json system a runner's system is. */
 export const platformOf = (system: RunnerPlatform | JobOs): Platform => PLATFORM[system];
 
-const poolOf = (provider: string, allowance: Allowance): Pool => ({
+const poolOf = (provider: string, allowance: Allowance, resetDay = DEFAULT_RESET_DAY): Pool => ({
   provider,
+  resetDay,
   minutes: allowance.minutes ?? null,
   usd: allowance.usd ?? null,
   unit: allowance.unit ?? "usd",
@@ -89,19 +92,35 @@ export async function loadPools(
   installationId: number,
   plans: Partial<Record<string, string | null>> = {},
 ): Promise<Pool[]> {
-  const [[billing], ownRow] = await Promise.all([
+  const [[billing], ownRow, days, [jog]] = await Promise.all([
     db
       .select({ plan: schema.actionsBilling.plan })
       .from(schema.actionsBilling)
       .where(eq(schema.actionsBilling.installationId, installationId)),
     includedMinutesRow(db, installationId),
+    resetDays(db, installationId),
+    // A connected Jog's free minutes keep Jog's own calendar month, as the Router counts them.
+    db
+      .select({ workspaceId: schema.providerConnection.workspaceId })
+      .from(schema.providerConnection)
+      .innerJoin(schema.workspace, eq(schema.workspace.id, schema.providerConnection.workspaceId))
+      .where(
+        and(
+          eq(schema.workspace.installationId, installationId),
+          eq(schema.providerConnection.provider, "jog"),
+        ),
+      )
+      .limit(1),
   ]);
+  if (jog) delete days.jog;
   const plan = billing?.plan;
   const github =
     ownMinutes(ownRow, accountQuotaPlan(plan, ownRow)) ??
     (plan ? PLAN_QUOTA_MINUTES[plan] : undefined);
   const clouds = Object.keys(PLANS).flatMap((provider) =>
-    includedAllowances(provider, plans[provider]).map((a) => poolOf(provider, a)),
+    includedAllowances(provider, plans[provider]).map((a) =>
+      poolOf(provider, a, days[provider as HostedProviderId]),
+    ),
   );
   return [
     ...(github
@@ -112,6 +131,7 @@ export async function loadPools(
             usd: null,
             unit: "github",
             platforms: null,
+            resetDay: DEFAULT_RESET_DAY,
             multipliers: {},
           } as const,
         ]
@@ -159,7 +179,7 @@ export function includedLedger(pools: Pool[]) {
     const use = poolUse(pool, job);
     if (use <= 0) return { pool: index, share: 0 };
     const quota = pool.minutes ?? pool.usd ?? 0;
-    const key = `${index}:${cycleStart(new Date(at)).getTime()}`;
+    const key = `${index}:${periodStart(at, pool.resetDay).getTime()}`;
     const before = used.get(key) ?? 0;
     used.set(key, before + use);
     return { pool: index, share: Math.min(use, Math.max(0, quota - before)) / use };

@@ -55,4 +55,26 @@ describe("spendMinutes", () => {
     expect(minutes.quotaMinutes).toBe(5_000);
     expect(minutes.usedMinutes).toBeCloseTo(1_000, 6);
   });
+
+  test("counts from the provider's reset day", async () => {
+    const { installationId } = await installation();
+    const db = createDb(env.DB);
+    await spent(installationId, "checklane", 3);
+    await db
+      .insert(schema.providerResetDay)
+      .values({ installationId, provider: "checklane", day: 15 });
+    await db.insert(schema.providerSpendMonth).values({
+      installationId,
+      month: new Date("2026-11-15T00:00:00Z"),
+      provider: "checklane",
+      usdMicros: 1_000_000,
+      jobs: 1,
+    });
+    const minutes = await spendMinutes(db, installationId, "checklane", now);
+    expect(minutes.usedMinutes).toBeCloseTo(500, 6);
+    expect(minutes).toMatchObject({
+      cycleStart: "2026-11-15T00:00:00.000Z",
+      resetsAt: "2026-12-15T00:00:00.000Z",
+    });
+  });
 });

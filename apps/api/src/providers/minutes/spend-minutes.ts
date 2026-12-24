@@ -13,14 +13,15 @@
 // the same rate per vCPU at every size, so that's exact. Jog's 8, 16 and 32 vCPU runners cost a
 // little less per vCPU (8% at 8 vCPU), so their minutes count a little short; Jog Max costs twice
 // and uses free minutes twice as fast, which the spend already says. Their month is the UTC
-// calendar month, the same one spend is kept by.
+// calendar month, or starts on the day someone set for the provider (reset-days.ts).
 // https://checklane.sh/docs/billing/free-minutes, https://usejog.com/docs/runners/#billing
-import { FREE_MINUTES } from "@relayrunner/runner-order";
+import { FREE_MINUTES, nextReset, periodStart } from "@relayrunner/runner-order";
 import { listRate } from "@relayrunner/providers";
 import type { Db } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { loadPriceBook } from "../prices/prices.ts";
-import { accountSpend, monthOf } from "../prices/provider-spend.ts";
+import { spendSince } from "../prices/provider-spend.ts";
+import { resetDay } from "./reset-days.ts";
 
 /** The providers whose free minutes RelayRunner counts from their jobs' spend. */
 export type SpendMinutesProvider = "checklane" | "jog";
@@ -36,6 +37,10 @@ export interface SpendMinutes extends MinutesUsage {
   reason: null;
   // The month the count is for (UTC midnight, ISO).
   cycleStart: string;
+  // When the free minutes start over (ISO).
+  resetsAt: string;
+  // The date is the provider's own, so no reset day set here moves it (a connected Jog).
+  resetReported?: true;
   syncedAt: null;
 }
 
@@ -46,10 +51,12 @@ export async function spendMinutes(
   provider: SpendMinutesProvider,
   now = Date.now(),
 ): Promise<SpendMinutes> {
-  const [{ account, spentUsd }, book] = await Promise.all([
-    accountSpend(db, installationId, provider, now),
+  const [day, book] = await Promise.all([
+    resetDay(db, installationId, provider),
     loadPriceBook(db),
   ]);
+  const start = periodStart(now, day);
+  const { account, spentUsd } = await spendSince(db, installationId, provider, start);
   const perMinute = listRate(book, provider, FREE_MINUTE_LABEL[provider], now);
   return {
     status: "ok",
@@ -58,7 +65,8 @@ export async function spendMinutes(
     quotaMinutes: FREE_MINUTES[provider],
     usedMinutes: perMinute ? spentUsd / perMinute : 0,
     burnRatePerHour: null,
-    cycleStart: monthOf(now).toISOString(),
+    cycleStart: start.toISOString(),
+    resetsAt: nextReset(now, day).toISOString(),
     syncedAt: null,
   };
 }

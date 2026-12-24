@@ -1,10 +1,11 @@
 /**
  * Spend limits on hosted provider steps. Each GitHub account's spend on each priced provider this
- * UTC month is kept in provider_spend_month at list prices (billed whole minutes times the
- * runner's per-minute price), counted when job_timing first records a job finished. A step with a
- * spend limit passes a job on once the job's account has spent its limit, judged per account like
- * the GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
- * finish, so a busy month can go a little past the limit.
+ * UTC month, or since the day it resets on (src/providers/minutes/reset-days.ts), is kept in
+ * provider_spend_month at list prices (billed whole minutes times the runner's per-minute price),
+ * counted when job_timing first records a job finished. A step with a spend limit passes a job on
+ * once the job's account has spent its limit, judged per account like the GitHub minutes limit
+ * (src/routing/minutes-rule.ts). Jobs still running aren't counted until they finish, so a busy
+ * month can go a little past the limit.
  *
  * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
  * account has spent on the provider since someone last reset it, never starting over.
@@ -16,11 +17,15 @@ import {
   listRate,
   type PriceBook,
 } from "@relayrunner/providers";
-import { and, eq, sql } from "drizzle-orm";
+import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
+import { and, eq, gte, isNotNull, ne, not, or, sql, sum } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
+import { type ResetDays, resetDay } from "../minutes/reset-days.ts";
 import { type Db, isMissingTable, schema } from "../../db/index.ts";
-import type { HostedRunner } from "../../ingest/runner-waits.ts";
-import { ACCOUNT_MONTH_UNIT } from "../connections/billing/types.ts";
+import { type HostedRunner, hostedRunner } from "../../ingest/runner-waits.ts";
+import { finishedIn, PICK } from "../../reports/job-sql.ts";
+import { DAY_MS } from "../../time.ts";
+import { ACCOUNT_MONTH_UNIT, JOG_CHARGED_UNIT } from "../connections/billing/types.ts";
 
 const table = schema.providerSpendMonth;
 const totals = schema.providerSpendTotal;
@@ -37,18 +42,28 @@ export interface FinishedJob {
   completedAt: Date;
 }
 
-/** Adds a finished job to its account's month on its provider. Does nothing without a price. */
-export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob) {
-  const { runner, startedAt, installationId } = job;
-  if (!runner || !startedAt || !hasListPrices(runner.provider)) return;
+/** What a finished job cost at list price, in millionths of a dollar. Null without a price. */
+export function jobSpendMicros(book: PriceBook, job: FinishedJob): number | null {
+  const { runner, startedAt } = job;
+  if (!runner || !startedAt || !hasListPrices(runner.provider)) return null;
   const at = job.completedAt.getTime();
   const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
-  if (!rate) return;
-  const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
-  const provider = runner.provider;
+  return rate ? Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS) : null;
+}
+
+/** Adds a finished job to its account's month on its provider. Does nothing without a price. */
+export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob) {
+  const usdMicros = jobSpendMicros(book, job);
+  if (usdMicros === null) return;
+  const { installationId } = job;
+  const { provider } = job.runner!;
+  const at = job.completedAt.getTime();
+  const day = await resetDay(db, installationId, provider);
+  // The calendar month is always counted, so going back to the 1st needs no recount.
+  const starts = [monthOf(at), ...(day === DEFAULT_RESET_DAY ? [] : [periodStart(at, day)])];
   const month = db
     .insert(table)
-    .values({ installationId, month: monthOf(at), provider, usdMicros, jobs: 1 })
+    .values(starts.map((start) => ({ installationId, month: start, provider, usdMicros, jobs: 1 })))
     .onConflictDoUpdate({
       target: [table.installationId, table.month, table.provider],
       set: { usdMicros: sql`${table.usdMicros} + ${usdMicros}`, jobs: sql`${table.jobs} + 1` },
@@ -67,6 +82,92 @@ export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob
     if (!isMissingTable(error)) throw error;
     await month;
   }
+}
+
+/**
+ * Sets the day a provider resets on for a GitHub account; the 1st clears it. The period that day
+ * started is counted again from the account's finished jobs, so the step's limits read right from
+ * the first pick. Today's jobs are read last, right before the write, so at most a job finishing in
+ * that moment is missed or counted twice: fine for a soft cap.
+ */
+export async function setResetDay(
+  db: Db,
+  book: PriceBook,
+  installationId: number,
+  provider: HostedProviderId,
+  day: number,
+  now = Date.now(),
+) {
+  const days = schema.providerResetDay;
+  if (day === DEFAULT_RESET_DAY) {
+    await db
+      .delete(days)
+      .where(and(eq(days.installationId, installationId), eq(days.provider, provider)));
+    return;
+  }
+  const month = periodStart(now, day);
+  const spent = await countSpend(db, book, installationId, provider, month.getTime(), now);
+  await db.batch([
+    db
+      .insert(days)
+      .values({ installationId, provider, day })
+      .onConflictDoUpdate({ target: [days.installationId, days.provider], set: { day } }),
+    db
+      .insert(table)
+      .values({ installationId, month, provider, ...spent })
+      .onConflictDoUpdate({
+        target: [table.installationId, table.month, table.provider],
+        set: spent,
+      }),
+  ]);
+}
+
+// An account's spend on a provider from its finished jobs since `from`. Read a day at a time, so a
+// busy account's month never holds the database for long.
+async function countSpend(
+  db: Db,
+  book: PriceBook,
+  installationId: number,
+  provider: HostedProviderId,
+  from: number,
+  now: number,
+) {
+  const timing = schema.jobTiming;
+  const runMs = sql<number>`${timing.completedAt} - ${timing.startedAt}`;
+  const spent = { usdMicros: 0, jobs: 0 };
+  for (let day = from; day <= now; day += DAY_MS) {
+    const groups = await db
+      .select({
+        labels: timing.labels,
+        runnerGroupName: timing.runnerGroupName,
+        runMs,
+        completedAt: sql<number>`max(${timing.completedAt})`,
+        jobs: sql<number>`count(*)`,
+      })
+      .from(timing)
+      .where(
+        and(
+          finishedIn(installationId, { from: day, to: day + DAY_MS }),
+          isNotNull(timing.startedAt),
+          not(PICK),
+        ),
+      )
+      .groupBy(timing.labels, timing.runnerGroupName, runMs);
+    for (const group of groups) {
+      const runner = hostedRunner(group.labels, group.runnerGroupName);
+      if (runner?.provider !== provider) continue;
+      const usdMicros = jobSpendMicros(book, {
+        installationId,
+        runner,
+        startedAt: new Date(group.completedAt - group.runMs),
+        completedAt: new Date(group.completedAt),
+      });
+      if (usdMicros === null) continue;
+      spent.usdMicros += usdMicros * group.jobs;
+      spent.jobs += group.jobs;
+    }
+  }
+  return spent;
 }
 
 const totalColumns = { usdMicros: totals.usdMicros, resetMicros: totals.resetMicros };
@@ -102,8 +203,9 @@ export async function resetProviderSpend(
 }
 
 /**
- * What a GitHub account has spent on a provider this month, in dollars, with its login. With
- * `once`, what it has spent against its one-time limit since it was last reset.
+ * What a GitHub account has spent on a provider this month, in dollars, with its login. The month
+ * starts on the provider's reset day. With `once`, what it has spent against its one-time limit
+ * since it was last reset.
  */
 export async function accountSpend(
   db: Db,
@@ -131,78 +233,110 @@ export async function accountSpend(
       return { account: "", spentUsd: 0 };
     }
   }
-  const days = schema.providerDailyUsage;
-  // What the provider billed the account this month, when its connection reports that
-  // (billedThisMonth): the larger of the two counts.
-  const [row] = await db
-    .select({
-      account: installation.accountLogin,
-      usdMicros: table.usdMicros,
-      billedUsd: days.costUsd,
-    })
-    .from(installation)
-    .leftJoin(
-      table,
-      and(
-        eq(table.installationId, installation.id),
-        eq(table.month, monthOf(now)),
-        eq(table.provider, provider),
+  const day = await resetDay(db, installationId, provider);
+  return spendSince(db, installationId, provider, periodStart(now, day));
+}
+
+/** What a GitHub account has spent on a provider since its month began at `start`, as accountSpend. */
+export async function spendSince(
+  db: Db,
+  installationId: number,
+  provider: HostedProviderId,
+  start: Date,
+): Promise<{ account: string; spentUsd: number }> {
+  const installation = schema.githubInstallation;
+  // What the provider billed the account since then, when its connection reports that: the larger
+  // of the two counts.
+  const [[row], [bill]] = await Promise.all([
+    db
+      .select({ account: installation.accountLogin, usdMicros: table.usdMicros })
+      .from(installation)
+      .leftJoin(
+        table,
+        and(
+          eq(table.installationId, installation.id),
+          eq(table.month, start),
+          eq(table.provider, provider),
+        ),
+      )
+      .where(eq(installation.id, installationId))
+      .limit(1),
+    db
+      .select({ usd: sum(billed.costUsd).mapWith(Number) })
+      .from(billed)
+      .innerJoin(schema.workspace, eq(billed.workspaceId, schema.workspace.id))
+      .where(
+        and(
+          eq(schema.workspace.installationId, installationId),
+          eq(billed.provider, provider),
+          gte(billed.day, start),
+          accountBill,
+        ),
       ),
-    )
-    .leftJoin(schema.workspace, eq(schema.workspace.installationId, installation.id))
-    .leftJoin(days, and(billedRow(now), eq(days.provider, provider)))
-    .where(eq(installation.id, installationId))
-    .limit(1);
+  ]);
   const counted = (row?.usdMicros ?? 0) / MICROS;
-  return { account: row?.account ?? "", spentUsd: Math.max(counted, row?.billedUsd ?? 0) };
+  return { account: row?.account ?? "", spentUsd: Math.max(counted, bill?.usd ?? 0) };
 }
 
-// A workspace's month-to-date bill row, from a provider whose bill names each GitHub account
-// (Ubicloud's ACCOUNT_MONTH_UNIT row).
-const billedRow = (now: number) =>
-  and(
-    eq(schema.providerDailyUsage.workspaceId, schema.workspace.id),
-    eq(schema.providerDailyUsage.unit, ACCOUNT_MONTH_UNIT),
-    eq(schema.providerDailyUsage.day, monthOf(now)),
-  );
+const billed = schema.providerDailyUsage;
 
-/**
- * What the account's connected providers billed it this month so far, in dollars. A monthly
- * limit counts the larger of this and RelayRunner's own count at list prices: the bill also
- * holds jobs RelayRunner never routed, but lags by up to the hourly sync.
- */
-async function billedThisMonth(db: Db, installationId: number, now: number) {
-  const days = schema.providerDailyUsage;
-  const rows = await db
-    .select({ provider: days.provider, costUsd: days.costUsd })
-    .from(days)
-    .innerJoin(schema.workspace, billedRow(now))
-    .where(eq(schema.workspace.installationId, installationId));
-  return rows.map((row) => ({ provider: row.provider as HostedProviderId, usd: row.costUsd ?? 0 }));
-}
+// The rows holding what a provider billed a workspace's GitHub account: Jog's charges by day, or
+// the bill so far (Ubicloud's and Avrea's ACCOUNT_MONTH_UNIT row), dated by the day it starts. A
+// bill counts toward the period it starts in, never one that started later.
+const accountBill = or(
+  and(eq(billed.provider, "jog"), eq(billed.unit, JOG_CHARGED_UNIT)),
+  and(ne(billed.provider, "jog"), eq(billed.unit, ACCOUNT_MONTH_UNIT)),
+);
 
 /**
  * Everything a workspace's GitHub account has spent on each priced provider this month, in
- * dollars, for the Router's spend bars. A provider with no jobs this month is left out.
+ * dollars, for the Router's spend bars, with each provider's month starting on its reset day. A
+ * provider with no jobs this month is left out.
+ *
+ * What a connected provider billed the account counts when it's the larger: the bill also holds
+ * jobs RelayRunner never routed, but lags by up to the hourly sync.
  */
 export async function workspaceSpend(
   db: Db,
   installationId: number,
+  days: ResetDays,
   now = Date.now(),
 ): Promise<Partial<Record<HostedProviderId, number>>> {
-  const [rows, billed] = await Promise.all([
-    db
-      .select({ provider: table.provider, usdMicros: table.usdMicros })
-      .from(table)
-      .where(and(eq(table.installationId, installationId), eq(table.month, monthOf(now)))),
-    billedThisMonth(db, installationId, now),
-  ]);
-  const spend: Partial<Record<HostedProviderId, number>> = {};
-  const add = (provider: HostedProviderId, usd: number) => {
-    spend[provider] = Math.max(usd, spend[provider] ?? 0);
+  const sinceStart = (row: { provider: string; start: Date }) => {
+    const start = periodStart(now, days[row.provider as HostedProviderId]).getTime();
+    return row.start.getTime() - start;
   };
-  for (const row of rows) add(row.provider as HostedProviderId, row.usdMicros / MICROS);
-  for (const row of billed) add(row.provider, row.usd);
+  // The longest a period runs, so every provider's current one is read.
+  const earliest = new Date(now - 31 * DAY_MS);
+  const [counted, bills] = await Promise.all([
+    db
+      .select({ provider: table.provider, start: table.month, usdMicros: table.usdMicros })
+      .from(table)
+      .where(and(eq(table.installationId, installationId), gte(table.month, earliest))),
+    db
+      .select({ provider: billed.provider, start: billed.day, usd: billed.costUsd })
+      .from(billed)
+      .innerJoin(schema.workspace, eq(billed.workspaceId, schema.workspace.id))
+      .where(
+        and(
+          eq(schema.workspace.installationId, installationId),
+          gte(billed.day, earliest),
+          accountBill,
+        ),
+      ),
+  ]);
+  const billedUsd: Partial<Record<HostedProviderId, number>> = {};
+  for (const row of bills) {
+    if (sinceStart(row) < 0) continue;
+    const id = row.provider as HostedProviderId;
+    billedUsd[id] = (billedUsd[id] ?? 0) + (row.usd ?? 0);
+  }
+  const spend = { ...billedUsd };
+  for (const row of counted) {
+    if (sinceStart(row) !== 0) continue;
+    const id = row.provider as HostedProviderId;
+    spend[id] = Math.max(row.usdMicros / MICROS, spend[id] ?? 0);
+  }
   return spend;
 }
 

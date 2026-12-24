@@ -212,6 +212,7 @@ describe("mcp server", () => {
       "set_runner_order",
       "remove_router_config",
       "reset_provider_spend",
+      "set_provider_reset_day",
       "disconnect_provider",
       "use_workspace_order",
       "set_default_size",

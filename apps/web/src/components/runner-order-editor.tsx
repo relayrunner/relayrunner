@@ -19,6 +19,7 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   DEFAULT_LIMIT_PERCENT,
+  DEFAULT_RESET_DAY,
   FREE_MINUTES,
   type FreeMinutesProvider,
   hasMinutesLimit,
@@ -33,6 +34,7 @@ import {
   machineStepLabel,
   maxRunningOf,
   maxWaitOf,
+  nextReset,
   RUNNER_LABELS,
   queuesJobs,
   runningText,
@@ -49,6 +51,7 @@ import {
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
@@ -87,6 +90,13 @@ import {
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
 import {
@@ -98,6 +108,7 @@ import {
   withMaxWait,
 } from "@/lib/spend-caps";
 import {
+  allFreeMinutesQuery,
   counted,
   type DirectMinutes,
   type FreeMinutes,
@@ -111,7 +122,13 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
-import { type ProviderSpend, resetProviderSpend, stepSpend } from "@/lib/provider-spend";
+import {
+  type ProviderSpend,
+  resetProviderSpend,
+  setResetDay,
+  stepSpend,
+} from "@/lib/provider-spend";
+import { utcShortDate } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -191,6 +208,7 @@ export function RunnerOrderEditor({
   aside?: ReactNode;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [saved, setSaved] = useState({ steps: order.steps, isDefault });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
@@ -352,6 +370,14 @@ export function RunnerOrderEditor({
                       onResetSpend={() =>
                         resetProviderSpend(workspaceId, step.key as HostedProviderId).then(() =>
                           router.invalidate(),
+                        )
+                      }
+                      onResetDay={(day) =>
+                        setResetDay(workspaceId, step.key as HostedProviderId, day).then(() =>
+                          Promise.all([
+                            router.invalidate(),
+                            queryClient.invalidateQueries(allFreeMinutesQuery),
+                          ]),
                         )
                       }
                       onMove={(by) => change(arrayMove(items, index, index + by))}
@@ -711,6 +737,7 @@ function StepRow({
   appMissing,
   onChange,
   onResetSpend,
+  onResetDay,
   onMove,
   onRemove,
 }: {
@@ -748,6 +775,8 @@ function StepRow({
   onChange: (step: RunnerStep) => void;
   /** Starts the step's provider's one-time limit over at $0. */
   onResetSpend: () => Promise<unknown>;
+  /** Sets the day of the month the step's provider resets on. */
+  onResetDay: (day: number) => Promise<unknown>;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -864,9 +893,10 @@ function StepRow({
             limits={limits}
             free={free}
             byBalance={byBalance}
-            total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
+            spend={spend}
             onChange={onChange}
             onResetSpend={onResetSpend}
+            onResetDay={onResetDay}
           />
         </div>
         {editable ? (
@@ -1373,9 +1403,10 @@ function CapCell({
   limits,
   free,
   byBalance,
-  total,
+  spend,
   onChange,
   onResetSpend,
+  onResetDay,
 }: {
   step: RunnerStep;
   editable: boolean;
@@ -1384,10 +1415,10 @@ function CapCell({
   free: FreeMinutes | null;
   /** The step runs through the workspace balance, so it caps dollars, not free minutes. */
   byBalance: boolean;
-  /** What the provider's one-time limit has used since its last reset, or null when unread. */
-  total: number | null;
+  spend: ProviderSpend | null;
   onChange: (step: RunnerStep) => void;
   onResetSpend: () => Promise<unknown>;
+  onResetDay: (day: number) => Promise<unknown>;
 }) {
   const cap = capOf(step);
   const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
@@ -1410,10 +1441,20 @@ function CapCell({
           step={step}
           cap={cap}
           options={options}
-          total={total}
+          total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
           onPick={(next) => onChange(withCap(step, next))}
           onResetSpend={onResetSpend}
         />
+        {spend && hasSpendLimit(step.key) && !(cap.kind === "usd" && cap.once) && (
+          <ResetDay
+            label={RUNNER_LABELS[step.key]}
+            day={spend.resetDays?.[step.key as HostedProviderId] ?? DEFAULT_RESET_DAY}
+            reported={
+              cap.kind !== "usd" && counted(free) && free.resetReported ? free.resetsAt : null
+            }
+            onSet={onResetDay}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -1678,18 +1719,89 @@ function CapMenu({
   );
 }
 
-/** A one-time limit's spend so far, and a button that starts it over at $0. */
-function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
+/** How a change that's saved as soon as it's made is going, and a way to make one. */
+function useSave() {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  async function reset() {
+  const save = async (change: () => Promise<unknown>) => {
     setState("busy");
     try {
-      await onReset();
+      await change();
       setState("idle");
     } catch {
       setState("failed");
     }
-  }
+  };
+  return [state, save] as const;
+}
+
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+const ORDINALS = new Intl.PluralRules("en-US", { type: "ordinal" });
+const SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "st", two: "nd", few: "rd" };
+const ordinal = (n: number) => `${n}${SUFFIXES[ORDINALS.select(n)] ?? "th"}`;
+
+/**
+ * The day of the month a provider's free minutes and spend start over, saved as soon as it's picked
+ * since every step and order shares it, or the date the provider itself reports.
+ */
+function ResetDay({
+  label,
+  day,
+  reported,
+  onSet,
+}: {
+  label: string;
+  day: number;
+  /** When the provider says its free minutes reset (ISO), which no day set here changes. */
+  reported: string | null;
+  onSet: (day: number) => Promise<unknown>;
+}) {
+  const [state, save] = useSave();
+  if (reported)
+    return (
+      <p className="mt-3 border-t pt-2 text-xs text-muted-foreground">
+        Resets {utcShortDate(reported)}, as {label} reports it.
+      </p>
+    );
+  return (
+    <div className="mt-3 grid gap-1 border-t pt-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5">
+        Resets on the
+        <Select
+          value={String(day)}
+          disabled={state === "busy"}
+          onValueChange={(value) => void save(() => onSet(Number(value)))}
+        >
+          <SelectTrigger
+            aria-label={`Day of the month ${label} resets`}
+            className="gap-1 px-2 py-0 text-xs text-foreground data-[size=default]:h-6"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-60">
+            {DAYS.map((each) => (
+              <SelectItem key={each} value={String(each)} className="text-xs">
+                {ordinal(each)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        of each month
+      </div>
+      {state === "failed" ? (
+        <span className="text-destructive">Couldn't save the day. Try again.</span>
+      ) : (
+        <span>
+          Next reset {utcShortDate(nextReset(Date.now(), day))} (UTC). Applies to every {label}{" "}
+          step.
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A one-time limit's spend so far, and a button that starts it over at $0. */
+function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
+  const [state, save] = useSave();
   return (
     <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
       <span>
@@ -1703,7 +1815,7 @@ function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => P
         size="xs"
         variant="outline"
         disabled={state === "busy" || spent === 0}
-        onClick={reset}
+        onClick={() => save(onReset)}
       >
         Reset to $0
       </Button>

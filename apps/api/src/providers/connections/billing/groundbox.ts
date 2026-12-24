@@ -34,7 +34,13 @@ export interface GroundboxAccount {
   plan: string | null;
   status: GroundboxStatus | null;
   // This month's free minutes, or null on a plan without them.
-  freeMinutes: { included: number; used: number; left: number; periodStart: string | null } | null;
+  freeMinutes: {
+    included: number;
+    used: number;
+    left: number;
+    periodStart: string | null;
+    resetsAt: string | null;
+  } | null;
   // Everything spendable left (plan credit and wallet), in dollars.
   balanceUsd: number | null;
   // CI spend this month, in dollars.
@@ -76,6 +82,7 @@ export function parseAccount(body: unknown): GroundboxAccount {
             used,
             left: num(free?.left) ?? Math.max(0, included - used),
             periodStart: text(free?.period_start),
+            resetsAt: text(free?.resets_at),
           }
         : null,
     balanceUsd: usd(obj(root?.balance)?.total_micros),

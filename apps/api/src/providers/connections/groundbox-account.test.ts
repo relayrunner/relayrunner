@@ -14,7 +14,13 @@ const account = (changes: Partial<GroundboxAccount> = {}): GroundboxReading => (
     team: "acme",
     plan: "free",
     status: "active",
-    freeMinutes: { included: 3000, used: 1200, left: 1800, periodStart: "2026-11-01T00:00:00Z" },
+    freeMinutes: {
+      included: 3000,
+      used: 1200,
+      left: 1800,
+      periodStart: "2026-11-15T00:00:00Z",
+      resetsAt: "2026-12-15T00:00:00Z",
+    },
     balanceUsd: 5,
     ciSpentUsd: 0,
     caps: { dailyUsd: null, spentTodayUsd: 0, monthlyUsd: null, spentThisMonthUsd: 0 },
@@ -64,7 +70,7 @@ describe("groundboxHeld", () => {
   });
 
   test("Free with no free minutes and no credit left", () => {
-    const out = { included: 3000, used: 3000, left: 0, periodStart: null };
+    const out = { included: 3000, used: 3000, left: 0, periodStart: null, resetsAt: null };
     expect(groundboxHeld(account({ freeMinutes: out, balanceUsd: 0 }))).toEqual({
       reason: "out_of_credit",
     });
@@ -101,12 +107,23 @@ describe("groundboxMinutesView", () => {
       quotaMinutes: 3000,
       usedMinutes: 1200,
       burnRatePerHour: null,
-      cycleStart: "2026-11-01T00:00:00Z",
+      cycleStart: "2026-11-15T00:00:00Z",
+      resetsAt: "2026-12-15T00:00:00Z",
+      resetReported: true,
       syncedAt: "2026-11-21T12:00:00.000Z",
       held: "account_held",
       ciSpentUsd: 0,
       plan: "free",
       balanceUsd: 5,
     });
+  });
+
+  test("without a reset date, a month after the period began, or else the 1st", () => {
+    const now = Date.parse("2026-11-21T12:00:00Z");
+    const free = { included: 3000, used: 0, left: 3000, resetsAt: null };
+    const resetsAt = (periodStart: string | null) =>
+      groundboxMinutesView(account({ freeMinutes: { ...free, periodStart } }), now).resetsAt;
+    expect(resetsAt("2026-11-15T00:00:00Z")).toBe("2026-12-15T00:00:00.000Z");
+    expect(resetsAt(null)).toBe("2026-12-01T00:00:00.000Z");
   });
 });

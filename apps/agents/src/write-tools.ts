@@ -75,18 +75,19 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     {
       title: "Router settings",
       description:
-        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, whether AI features are on, whether the Router skips hosted runner types that stop picking up jobs (skipStalled), and what each provider's one-time limit has used since it was last reset, in dollars (totals: counts against a spendLimit with once).",
+        "The workspace's settings beside the runner order: the default size (vCPUs) for auto jobs, each auto job (a relay that lets RelayRunner pick its runner) with its own size, the provider it tries first (null is the default) and whether you may change it (canEdit), automatic retries of jobs a runner failed, whether AI features are on, whether the Router skips hosted runner types that stop picking up jobs (skipStalled), and what each provider's one-time limit has used since it was last reset, in dollars (totals: counts against a spendLimit with once), and the day of the month each provider's free minutes and monthly spendLimit reset on (resetDays, UTC; a provider left out resets on the 1st).",
       inputSchema: z.object({ workspace: workspaceArg }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
     },
     ({ workspace }) =>
       answer(async () => {
-        const [auto, retries, ai, health, spend] = await Promise.all([
+        const [auto, retries, ai, health, spend, reset] = await Promise.all([
           request<{ size: number; jobs: unknown[] }>(route(workspace, "auto-jobs")),
           request<RetrySettings>(route(workspace, "retry-settings")),
           request<{ offAt: string | null }>(route(workspace, "ai")),
           request<{ enabled: boolean }>(route(workspace, "provider-health")),
           request<{ totals: Record<string, number> }>(route(workspace, "spend-totals")),
+          request<{ resetDays: Record<string, number> }>(route(workspace, "reset-days")),
         ]);
         return {
           defaultSize: auto.size,
@@ -95,6 +96,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           ai: { enabled: !ai.offAt },
           skipStalled: health.enabled,
           totals: spend.totals,
+          resetDays: reset.resetDays,
         };
       }),
   );
@@ -115,7 +117,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
           .array(runnerStepSchema)
           .min(1)
           .describe(
-            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. A limit with strict: true also passes jobs on while its usage was never read or was last read over 6 hours ago; without it, unknown usage lets jobs through. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month) only for hosted providers with list prices; with once: true it's a one-time limit instead, such as for a provider's sign-up credit: spend counts from its last reset (reset_provider_spend) and never starts over by itself. maxWait (minutes, 1 to 60) on 'github' or a hosted provider sends new jobs to the next step while 3 or more of the GitHub account's jobs have waited longer than that there; when no later step can take a job, it goes there anyway, and jobs already waiting stay. Use under 10 on hosted providers other than 'github', where the Router moves a waiting job after 10 minutes anyway. It's off unless set, so ask before adding one. maxRunning ({ vcpus: 32 } or { jobs: 20 }, one of the two) on 'github' or a hosted provider sends a new job to the next step when the account's unfinished jobs there leave no room for it. It's off unless set, because RelayRunner usually can't tell what a plan allows and a number that's too low sends jobs on while there's still room. Suggest it when jobs keep waiting on a provider and a later step could take them: set it to the provider plan's own limit, and ask the person for that number instead of guessing. A job no later step can take goes there anyway. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
+            "A provider may come back with different caps, such as 'blacksmith' with a limit (percent of free minutes), then 'github', then 'blacksmith' without one. A limit with strict: true also passes jobs on while its usage was never read or was last read over 6 hours ago; without it, unknown usage lets jobs through. 'machine' (self-hosted) takes personal and shared runners together, or runners: 'personal' (machines connected with the Mac app or CLI that take only their owner's jobs) or 'shared' (every other machine, including runners added from GitHub) narrows it to one kind; each kind comes once, so personal and shared can be separate steps or one is left out. spendLimit (whole dollars a month, from the provider's reset day: set_provider_reset_day, the 1st unless set) only for hosted providers with list prices; with once: true it's a one-time limit instead, such as for a provider's sign-up credit: spend counts from its last reset (reset_provider_spend) and never starts over by itself. maxWait (minutes, 1 to 60) on 'github' or a hosted provider sends new jobs to the next step while 3 or more of the GitHub account's jobs have waited longer than that there; when no later step can take a job, it goes there anyway, and jobs already waiting stay. Use under 10 on hosted providers other than 'github', where the Router moves a waiting job after 10 minutes anyway. It's off unless set, so ask before adding one. maxRunning ({ vcpus: 32 } or { jobs: 20 }, one of the two) on 'github' or a hosted provider sends a new job to the next step when the account's unfinished jobs there leave no room for it. It's off unless set, because RelayRunner usually can't tell what a plan allows and a number that's too low sends jobs on while there's still room. Suggest it when jobs keep waiting on a provider and a later step could take them: set it to the provider plan's own limit, and ask the person for that number instead of guessing. A job no later step can take goes there anyway. skipped: true turns a step off for now: it keeps its place and limits, and gets no jobs until it's left out again. At least one step must be on.",
           ),
       }),
       annotations: CHANGES,
@@ -159,6 +161,26 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     ({ workspace, provider }) =>
       answer(async () => {
         return request(route(workspace, `spend-totals/${provider}/reset`), { method: "POST" });
+      }),
+  );
+
+  server.registerTool(
+    "set_provider_reset_day",
+    {
+      title: "Set a provider's reset day",
+      description: `Sets the day of the month (UTC) a hosted provider's month starts over in RelayRunner, for a provider whose billing period doesn't start on the 1st: its monthly spendLimit and the free minutes RelayRunner counts for it reset on that day, in every order and report. A month without that day resets on its last. 1 goes back to the calendar month. Spend since the new day started is counted again at once, so a step can start or stop taking jobs. Groundbox's, Avrea's and a connected Jog's free minutes already follow the dates those providers use, so there it only moves the spendLimit. Not for 'github', which reports its own billing. Ask the person for the day, or have them check the provider's billing page. Owners and admins. Answers the day, the previous one and when it resets next (resetsAt). ${ALLOW_CHANGES}`,
+      inputSchema: z.object({
+        workspace: workspaceArg,
+        provider: z
+          .enum(SPEND_LIMIT_PROVIDERS)
+          .describe("The provider's id, as in the runner order."),
+        day: z.number().int().min(1).max(31).describe("The day of the month, 1 to 31."),
+      }),
+      annotations: CHANGES,
+    },
+    ({ workspace, provider, day }) =>
+      answer(async () => {
+        return put(workspace, `reset-days/${provider}`, { day });
       }),
   );
 

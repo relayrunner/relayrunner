@@ -32,9 +32,9 @@ import type {
   OverviewSkipReason,
   OverviewTotals,
 } from "@relayrunner/api-types";
+import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
 import type { Db } from "../db/index.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
-import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { HOUR_MS } from "../time.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
@@ -251,18 +251,24 @@ async function ranRows(db: Db, installationId: number, { from, to }: Window, now
 }
 
 /**
- * The rows from the start of `from`'s month up to `edge`, where the range's own rows start: the
- * range before, and the jobs before both that used the month's included minutes first. Read as
- * one span and cut at `edge`, so no row is read twice where two ranges meet.
+ * The rows from the start of the earliest of the pools' months that `from` is in up to `edge`, where
+ * the range's own rows start: the range before, and the jobs before both that used the month's
+ * included minutes first. Read as one span and cut at `edge`, so no row is read twice where two
+ * ranges meet.
  */
 async function earlierRows(
   db: Db,
   installationId: number,
   from: number,
   edge: number,
+  pools: Pool[],
   now: number,
 ) {
-  const start = cycleStart(new Date(from)).getTime();
+  const start = Math.min(
+    ...[DEFAULT_RESET_DAY, ...pools.map((pool) => pool.resetDay)].map((day) =>
+      periodStart(from, day).getTime(),
+    ),
+  );
   if (start >= edge) return [];
   const rows = await ranRows(db, installationId, { from: start, to: edge }, now);
   return rows.filter((row) => row.at < edge);
@@ -312,6 +318,7 @@ export async function overviewReport(
       installationId,
       withPrior ? window.prior.from : window.from,
       edge,
+      pools,
       now,
     );
     const priorFrom = Math.floor(window.prior.from / HOUR_MS) * HOUR_MS;

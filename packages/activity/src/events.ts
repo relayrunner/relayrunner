@@ -528,6 +528,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.provider_spend_reset"),
     data: z.object({ ...changeData, provider: z.string(), previousUsd: z.number() }),
   }),
+  // The day of the month a provider's free minutes and monthly spend limit reset on, 1 to 31.
+  z.object({
+    type: z.literal("settings.provider_reset_day"),
+    data: z.object({ ...changeData, provider: z.string(), day: z.number() }),
+  }),
   // An owner or admin disconnected a runner cloud: its steps left the runner orders named
   // (null is the workspace's own), `firstJobs` auto jobs stopped trying it first, and `account`
   // says whether a token or sign-in was deleted. Past jobs and synced usage stay.

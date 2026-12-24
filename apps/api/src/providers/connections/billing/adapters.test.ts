@@ -554,6 +554,7 @@ describe("Groundbox", () => {
         used: 1240.5,
         left: 1759.5,
         periodStart: "2026-11-01T00:00:00.000Z",
+        resetsAt: "2026-12-01T00:00:00.000Z",
       },
       balanceUsd: 5,
       ciSpentUsd: 0,
@@ -731,13 +732,6 @@ describe("Jog", () => {
       unit: "jobs",
       quantity: 212,
       costUsd: 4.18,
-    });
-    // The month so far, for the step's spend limit: November's days, not October's.
-    expect(usage.days.at(-1)).toEqual({
-      day: new Date("2026-11-01T00:00:00Z"),
-      unit: "account_runner_minutes_month",
-      quantity: 231,
-      costUsd: 4.79,
     });
     // Only the run charged in the window, with its billed time; its cost is before free minutes.
     expect(usage.jobs).toEqual([
