@@ -8,9 +8,9 @@ import type { RoutingRange } from "@/lib/admin-routing";
 import { EVALUATION_RUNS } from "@/lib/evaluations";
 import { BASE_CATALOG, type CatalogProvider, NO_COMPLIANCE } from "@relayrunner/providers/catalog";
 import {
-  DEFAULT_RETRY_SETTINGS,
   type FreeMinutesProvider,
   type RunnerOrder,
+  type RetrySettings,
 } from "@relayrunner/runner-order";
 import { allFlags } from "@/lib/flags";
 import { DAY_MS } from "@/lib/job-times";
@@ -19,10 +19,9 @@ import type { ProviderHealth } from "@/lib/provider-health";
 import type { ChartPer } from "@/lib/providers";
 import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
-import { NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
-import type { listAgents } from "@/lib/agents";
-import type { NotificationSetting } from "@/lib/notifications";
-import { sampleActionsUsage } from "./actions-usage";
+import type { AutoJob } from "@/lib/auto-jobs";
+import type { MachineSharing } from "@/lib/machines";
+import { sampleActionsUsage, setSampleIncludedMinutes } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
 import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
 import {
@@ -40,18 +39,21 @@ import {
   sampleFailedEvaluation,
 } from "./evaluations";
 import { sampleJobTimes } from "./job-times";
-import { sampleJobTypeTimes } from "./job-types";
+import { sampleJobTypeTimes, setSampleJobType } from "./job-types";
 import { sampleLiveJobs } from "./live-jobs";
 import {
   addSampleRunners,
   removeSampleMachine,
   sampleGithubRunners,
   sampleMachines,
+  pauseSampleMachine,
+  shareSampleMachine,
 } from "./machines";
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
+import { sampleJobEstimates } from "./job-estimates";
 import { sampleRouteOutcomes } from "./route-outcomes";
-import { sampleUnroutable } from "./unroutable";
+import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
 import {
@@ -65,6 +67,23 @@ import {
 } from "./runs";
 import { sampleNewOverview, sampleNewSignals, sampleStage } from "./new-account";
 import { sampleOverview } from "./overview";
+import {
+  deleteSampleAiAnswers,
+  disconnectSampleAgent,
+  sampleAgents,
+  sampleAi,
+  sampleAutoJobSettings,
+  sampleNotifications,
+  sampleRetries,
+  sampleSkipping,
+  setSampleAgentChanges,
+  setSampleAi,
+  setSampleAutoJob,
+  setSampleAutoSize,
+  setSampleNotification,
+  setSampleRetries,
+  setSampleSkipping,
+} from "./settings";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
@@ -79,7 +98,7 @@ import {
   sampleRunnerOrder,
   saveSampleOrder,
 } from "./router";
-import { sampleAutoJobs, sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
+import { sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
 import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
@@ -324,7 +343,7 @@ const ANSWERS: [RegExp, Answer][] = [
         daysOf(q),
         Number(q.get("repositoryId")),
         q.get("workflow"),
-        q.get("router") ?? "",
+        q.get("name") ?? "",
       ),
   ],
   [
@@ -476,19 +495,29 @@ const ANSWERS: [RegExp, Answer][] = [
         { repository: "acme/api", steps: 1, lastOn: false },
       ],
       firstJobs: 1,
-      pinnedJobs: [{ repository: "acme/web", workflow: "E2E", job: "relay-e2e", only: true }],
+      pinnedJobs: [{ repository: "acme/api", workflow: "Docker", job: "relay-image", only: true }],
       account: true,
     }),
   ],
+  [
+    /^\/workspaces\/[^/]+\/job-estimates$/,
+    (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
+  ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
-  [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
+  [
+    /^\/workspaces\/[^/]+\/unroutable$/,
+    (_, q) => {
+      const { from, to } = windowOf(q);
+      return to - from > DAY_MS ? sampleUnroutable() : sampleRecentUnroutable();
+    },
+  ],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
   [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],
   [/^\/workspaces\/[^/]+\/runner-group-check$/, () => ({ check: sampleRunnerGroupCheck() })],
-  [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobs()],
-  [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],
-  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null, saved: true })],
+  [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobSettings()],
+  [/^\/workspaces\/[^/]+\/retry-settings$/, () => sampleRetries()],
+  [/^\/workspaces\/[^/]+\/ai$/, () => sampleAi()],
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
   // Every flag on, to show what's behind them, or only the released ones in the demo.
   [
@@ -505,13 +534,13 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/status$/, () => sampleServiceStatus()],
 ];
 
-// What a change answers, from the body it sent. Changes not listed go nowhere: the page keeps what
+// What a change answers, from the body it sent and the parts of its path in brackets. Changes not listed go nowhere: the page keeps what
 // it shows.
 type Change = (
   body: Record<string, unknown>,
   query: URLSearchParams,
   method: string,
-  path: string,
+  parts: string[],
 ) => unknown;
 const CHANGES: [RegExp, Change][] = [
   // Changes that reach something outside the sample: a provider or service's own account, or an
@@ -533,16 +562,58 @@ const CHANGES: [RegExp, Change][] = [
   ],
   [/^\/machines\/github-runners$/, ({ runnerIds }) => addSampleRunners(runnerIds as number[])],
   [
-    /^\/machines\/[^/]+(\/workspace)?$/,
-    (_body, _query, method, path) =>
-      method === "DELETE" ? removeSampleMachine(path.split("/")[2]!) : {},
+    /^\/machines\/([^/]+)(?:\/workspace)?$/,
+    (_body, _query, method, [id]) => (method === "DELETE" ? removeSampleMachine(id!) : {}),
   ],
   [
-    /^\/agents\/[^/]+$/,
-    (_body, _query, method, path) => {
-      if (method === "DELETE") disconnected.add(path.split("/")[2]!);
-      return {};
-    },
+    /^\/machines\/([^/]+)\/(pause|resume)$/,
+    (_body, _query, _method, [id, action]) => pauseSampleMachine(id!, action === "pause"),
+  ],
+  [
+    /^\/machines\/([^/]+)\/sharing$/,
+    ({ sharing }, _query, _method, [id]) => shareSampleMachine(id!, sharing as MachineSharing),
+  ],
+  [
+    /^\/agents\/([^/]+)$/,
+    (_body, _query, method, [id]) => (method === "DELETE" ? disconnectSampleAgent(id!) : {}),
+  ],
+  [
+    /^\/agents\/([^/]+)\/changes$/,
+    ({ enabled }, _query, _method, [id]) => setSampleAgentChanges(id!, enabled as boolean),
+  ],
+  [
+    /^\/me\/notifications\/([^/]+)$/,
+    ({ enabled, workspaceId }, _query, _method, [type]) =>
+      setSampleNotification(
+        decodeURIComponent(type!),
+        enabled as boolean,
+        workspaceId as string | undefined,
+      ),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/retry-settings$/,
+    (body) => setSampleRetries(body as unknown as RetrySettings),
+  ],
+  [/^\/workspaces\/[^/]+\/ai$/, ({ enabled }) => setSampleAi(enabled as boolean)],
+  [/^\/workspaces\/[^/]+\/ai\/answers$/, () => deleteSampleAiAnswers()],
+  [
+    /^\/workspaces\/[^/]+\/provider-health$/,
+    ({ enabled }) => setSampleSkipping(enabled as boolean),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/included-minutes$/,
+    ({ minutes }) => setSampleIncludedMinutes(minutes as number | null),
+  ],
+  [/^\/workspaces\/[^/]+\/auto-size$/, ({ size }) => setSampleAutoSize(size as number)],
+  [
+    /^\/workspaces\/[^/]+\/auto-jobs\/(\d+)$/,
+    (body, _query, _method, [id]) =>
+      setSampleAutoJob(Number(id), body as Pick<AutoJob, "size" | "first">),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/job-types$/,
+    ({ repositoryId, workflow, job, type }) =>
+      setSampleJobType([repositoryId, workflow, job].join(), type as string | null),
   ],
   // Plans open Stripe, for a workspace of your own.
   [/^\/billing\/(checkout|portal)$/, () => ({ url: SIGN_UP_URL })],
@@ -613,40 +684,6 @@ const CHANGES: [RegExp, Change][] = [
   [/^\/provider-account\/compliance$/, (body) => sampleProviderAccount({ compliance: body })],
 ];
 
-// Every email a person can choose, at its default. Operators' own show only in the dev preview.
-function sampleNotifications(): NotificationSetting[] {
-  return Object.entries(NOTIFICATION_TYPES)
-    .filter(([, { operator }]) => !import.meta.env.DEMO || !operator)
-    .map(([type, { operator, on, workspace }]) => ({
-      type,
-      operator,
-      enabled: on,
-      ...(workspace && { workspaces: [{ id: "dev", name: "Acme", slug: "acme", enabled: on }] }),
-    }));
-}
-
-// Agents disconnected since the page loaded.
-const disconnected = new Set<string>();
-
-// Two agents signed in through the MCP server, one of which may change settings.
-function sampleAgents(): Awaited<ReturnType<typeof listAgents>> {
-  const agent = (id: string, clientName: string, daysAgo: number, canWrite: boolean) => ({
-    id,
-    clientName,
-    clientUri: null,
-    connectedAt: new Date(Date.now() - daysAgo * DAY_MS).toISOString(),
-    canWrite,
-    platform: null,
-  });
-  return {
-    mcpUrl: "https://agents.relayrunner.dev/mcp",
-    agents: [
-      agent("sample-claude", "Claude", 21, true),
-      agent("sample-codex", "Codex", 6, false),
-    ].filter(({ id }) => !disconnected.has(id)),
-  };
-}
-
 // A workspace that paid twice, ran some partner runners, and got one grant.
 function sampleAdminBalance() {
   const ago = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
@@ -707,14 +744,24 @@ function sampleEvaluationById(id: string) {
   return sampleEvaluation(provider, 2);
 }
 
-// `?sample=unhealthy` on the page shows one runner type the Router skips.
+// `?sample=unhealthy` on the page shows one runner type the Router skips, and `?sample=waiting` jobs
+// that keep waiting on two providers.
 function sampleHealth(): ProviderHealth {
-  if (sampleParam() !== "unhealthy") return { enabled: true, unhealthy: [] };
+  const sample = sampleParam();
+  const retryAt = Date.now() + 8 * 60_000;
   return {
-    enabled: true,
-    unhealthy: [
-      { key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: Date.now() + 8 * 60_000 },
-    ],
+    enabled: sampleSkipping(),
+    unhealthy:
+      sample === "unhealthy"
+        ? [{ key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt }]
+        : [],
+    waits:
+      sample === "waiting"
+        ? [
+            { key: "github", jobs: 1204 },
+            { key: "blacksmith", jobs: 38 },
+          ]
+        : [],
   };
 }
 
@@ -783,9 +830,12 @@ function sampleAdminPrices() {
 export function sampleAnswer(path: string, init?: RequestInit): unknown {
   const url = new URL(path, "http://sample");
   if (init?.method && init.method !== "GET") {
-    const change = CHANGES.find(([pattern]) => pattern.test(url.pathname));
     const body = init.body ? JSON.parse(String(init.body)) : {};
-    return change ? change[1](body, url.searchParams, init.method, url.pathname) : {};
+    for (const [pattern, change] of CHANGES) {
+      const match = url.pathname.match(pattern);
+      if (match) return change(body, url.searchParams, init.method, match.slice(1));
+    }
+    return {};
   }
   for (const [pattern, answer] of ANSWERS) {
     const match = url.pathname.match(pattern);
@@ -842,7 +892,7 @@ function sampleBoatReadiness(sample: string | null) {
           manageUrl: "https://github.com/organizations/acme/settings/installations/1",
           repositories: [
             { fullName: "acme/api", private: true, status: "ok" },
-            { fullName: "acme/web", private: true, status: "ok" },
+            { fullName: "acme/app", private: true, status: "ok" },
           ],
           allowPublicRepos: false,
         }

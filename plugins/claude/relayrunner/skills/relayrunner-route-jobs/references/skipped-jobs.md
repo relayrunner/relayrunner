@@ -21,12 +21,12 @@ So route it by hand only when another matching machine, or that hosted label, ca
 
 ## Can't be routed
 
-- **uses a matrix**: one relay answers one job, so it can't serve every leg.
+- **uses a matrix**: `init` doesn't set these up, but they can be routed by hand. See below.
 - **runs-on is an expression**: the relay needs one plain label to fall back to.
 - **calls a reusable workflow**, or **part of a reusable workflow**: the reusable workflow picks its own runner.
 - **has no runs-on**.
 
-Say why and move on. If the user really wants a matrix job routed, they can split it into one job per leg, each with its own relay; only suggest that when the matrix is small.
+Say why and move on. If the user wants a matrix job routed, follow "Matrix jobs" in https://relayrunner.dev/docs/reference/relay-inputs.md. Use `count` for hosted runners, and make it equal the number of legs: with more legs than `count`, GitHub fails the run and starts none of them. If the matrix only runs on the user's own runners, keep their labels in `runs-on`.
 
 ## Leave alone
 

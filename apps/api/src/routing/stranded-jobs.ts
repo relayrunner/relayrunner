@@ -19,6 +19,12 @@ export const MAX_REQUEUES = 2;
 // How long a queued job waits with no machine online that could take it before it ends. Machines
 // that are only full keep it waiting, like any job for a busy self-hosted runner.
 export const NO_MACHINE_GIVE_UP_MS = 5 * 60_000;
+// How long a job sent to an idle runner added from GitHub may stay queued on that runner's own
+// label before it moves to a later step (Router.checkAdded), and how often it's checked.
+export const NOT_STARTED_MS = 5 * 60_000;
+export const ADDED_CHECK_MS = 60_000;
+// How many times such a job is tried, when GitHub fails or hands StrandedJob another one.
+export const MAX_END_TRIES = 3;
 
 // `not_routable`: a re-run job came back on its run's own `rr-<id>` label, but the Router can't
 // route it again (no earlier pick it can use, or no machine whose labels and sharing allow it), so
@@ -27,12 +33,16 @@ export const NO_MACHINE_GIVE_UP_MS = 5 * 60_000;
 // hand, so nothing would ever take it (src/routing/orphaned-jobs.ts, the */15 sweep).
 // `paused`: a job queued on a runner added from GitHub (its own `rr-runner-` label) when someone
 // paused the runner, before it started there (Router.runnerPaused, webhook-queue.ts trackRunnerJob).
+// `not_started`: a job sent to a runner added from GitHub that was idle, still queued on its
+// `rr-runner-` label because the runner took another job first or went offline, while a later step
+// could take it (Router.checkAdded).
 export type StrandedReason =
   | "no_machine"
   | "runner_failed"
   | "not_routable"
   | "orphaned"
-  | "paused";
+  | "paused"
+  | "not_started";
 
 // The error the ended job shows on its run. Retries read it back (strandedJob) as a runner failure:
 // a retry re-runs the run's relay, which picks a runner again, so it doesn't hit the same dead end.
@@ -47,6 +57,8 @@ export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
   not_routable: `RelayRunner couldn't route this job again. ${RECOVER}`,
   orphaned: `RelayRunner lost track of this job before a runner took it. ${RECOVER}`,
   paused: `The runner this job was sent to was paused before the job started. ${RECOVER}`,
+  not_started:
+    "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it and is re-running the relay to pick another runner.",
 };
 
 // Messages earlier versions wrote, so retries still recognize jobs ended before the wording changed.
@@ -82,10 +94,10 @@ export async function jobStillQueued(
 /**
  * The StrandedJob that ends a route's job. By route and job, so a later attempt's re-run on the
  * same label (a new job id) can be ended too, while a redelivered webhook for the same job can't
- * end it twice.
+ * end it twice. `tries` past the first names another one, for a job the last one couldn't end.
  */
-export function strandedJobName(routeId: string, jobId: number) {
-  return `${routeId}:${jobId}`;
+export function strandedJobName(routeId: string, jobId: number, tries = 1) {
+  return tries > 1 ? `${routeId}:${jobId}:${tries}` : `${routeId}:${jobId}`;
 }
 
 export function strandedRunnerName(routeId: string) {

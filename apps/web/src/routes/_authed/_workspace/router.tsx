@@ -12,6 +12,7 @@ import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { type OrderPick, RepoOrderScope } from "@/components/repo-order-scope";
 import { RouteOutcomesCard } from "@/components/route-outcomes";
 import { UnroutableCard } from "@/components/unroutable-reasons";
+import { JobEstimates } from "@/components/job-estimates";
 import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
 import { Button } from "@/components/ui/button";
@@ -19,7 +20,7 @@ import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
 import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
-import type { RunnerKey } from "@relayrunner/runner-order";
+import { activeKeys, type RunnerKey } from "@relayrunner/runner-order";
 import {
   Select,
   SelectContent,
@@ -182,9 +183,7 @@ function RouterPage() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const progress = useMemo(() => repoProgress(setup), [setup]);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
-  const steps = [
-    ...new Set(shown.order.steps.filter((step) => !step.skipped).map((step) => step.key)),
-  ];
+  const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
   // A repo's order shows only its jobs: they're the ones it routes. By name, so they change as soon
   // as the repo is picked.
@@ -239,6 +238,7 @@ function RouterPage() {
             lowBalance={lowBalance}
             installedApps={installedApps}
             spend={loaded.spend}
+            waits={health.health?.waits}
             methods={apiOn}
             above={
               (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
@@ -257,22 +257,32 @@ function RouterPage() {
               )
             }
             below={
-              <SectionBoundary>
-                <RouterJobs
-                  setup={
-                    setup && {
-                      ...setup,
-                      workflows: setup.workflows.filter((w) => inRepo(w.repository)),
+              <div className="grid gap-4">
+                <SectionBoundary>
+                  <RouterJobs
+                    setup={
+                      setup && {
+                        ...setup,
+                        workflows: setup.workflows.filter((w) => inRepo(w.repository)),
+                      }
                     }
-                  }
-                  jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repository))}
-                  steps={steps}
-                  installed={installed}
-                  onChange={auto.setJob}
-                  toRoute={new Set(progress.left.map((repo) => repo.id))}
-                  onSetUp={(repoId) => setRouteStart({ repoId })}
-                />
-              </SectionBoundary>
+                    jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repository))}
+                    steps={steps}
+                    installed={installed}
+                    onChange={auto.setJob}
+                    toRoute={new Set(progress.left.map((repo) => repo.id))}
+                    onSetUp={(repoId) => setRouteStart({ repoId })}
+                  />
+                </SectionBoundary>
+                <SectionBoundary>
+                  <JobEstimates
+                    workspaceId={current.workspace.id}
+                    pick={{ repo, router: routerName }}
+                    steps={steps}
+                    switching={switching}
+                  />
+                </SectionBoundary>
+              </div>
             }
             aside={
               <div className="grid min-w-0 flex-[0_1_220px] content-start [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">

@@ -4,7 +4,8 @@
 // passed the workspace guard reach a report, so a key never hands one workspace's rows to another.
 //
 // Only what a past window holds is kept long: those rows no longer change (a job is in a window by
-// when it finished). Reads that reach up to now are kept for minutes at most.
+// when it finished). Reads that reach up to now are kept for minutes at most, unless the caller adds
+// what came in since, as the webhooks' routed workflows do (ingest/live-rows.ts).
 import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
 import type { SQL } from "drizzle-orm";
 import type { Db } from "./db/index.ts";

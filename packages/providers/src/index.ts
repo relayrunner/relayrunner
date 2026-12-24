@@ -55,7 +55,7 @@ const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
     labels: "relayrunner-container",
     example: "relayrunner-container",
     setup:
-      "Container runners are in early access. Email feedback@relayrunner.app to turn them on for your organization.",
+      "Container runners are in early access. Email feedback@relayrunner.dev to turn them on for your organization.",
   },
   // A sandbox provider (sandbox.ts): RelayRunner starts each job's runner in the workspace's own
   // Modal account, with the token it connected. Hidden until it's released (`provider-modal`).
@@ -201,6 +201,7 @@ export {
   AUTO_SIZES,
   type AutoSize,
   DEFAULT_AUTO_SIZE,
+  githubPublicVcpus,
   isAutoSize,
   labelForShape,
   labelForSize,

@@ -58,6 +58,7 @@ import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
+import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
@@ -76,6 +77,7 @@ import {
   plannedSizesSchema,
   setAutoJob,
 } from "../routing/auto-jobs.ts";
+import { lastUnstarted } from "../routing/unstarted-matrix.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
@@ -362,17 +364,24 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const id = c.req.param("id");
     const { db, role, user } = c.var;
     const [row, jobs] = await Promise.all([settings(db, id), listAutoJobs(db, id)]);
-    const editable = canManage(role)
-      ? null
-      : await editableRepos(
-          c.env,
-          db,
-          user!.id,
-          jobs.map((job) => job.repositoryId),
-        );
+    const [editable, unstarted] = await Promise.all([
+      canManage(role)
+        ? null
+        : editableRepos(
+            c.env,
+            db,
+            user!.id,
+            jobs.map((job) => job.repositoryId),
+          ),
+      lastUnstarted(db, id, jobs),
+    ]);
     return c.json({
       size: row.autoSize,
-      jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
+      jobs: jobs.map((job) => ({
+        ...job,
+        canEdit: !editable || editable.has(job.repositoryId),
+        ...(unstarted.has(job.id) && { unstarted: unstarted.get(job.id) }),
+      })),
     } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.
@@ -550,16 +559,18 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .get("/:id/public-repos", requireUser, requireMember, async (c) =>
     c.json({ repositories: await publicRepos(c.var.db, c.req.param("id")) }),
   )
-  // Whether the Router skips hosted provider runner types that stopped picking up jobs, and the
-  // ones it skips now (src/routing/provider-health.ts). Agents stay off the Router, so they get
-  // only the setting.
+  // Whether the Router skips hosted provider runner types that stopped picking up jobs, the ones it
+  // skips now (src/routing/provider-health.ts), and how many jobs waited long on each provider
+  // lately (src/routing/long-waits.ts). Agents stay off the Router, so they get only the setting.
   .get("/:id/provider-health", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const [{ skipUnhealthy: enabled }, unhealthy] = await Promise.all([
+    const router = c.var.agent ? null : c.env.ROUTER.getByName(id);
+    const [{ skipUnhealthy: enabled }, unhealthy, waits] = await Promise.all([
       settings(c.var.db, id),
-      c.var.agent ? undefined : c.env.ROUTER.getByName(id).unhealthy(),
+      router?.unhealthy(),
+      router?.longWaits(),
     ]);
-    return c.json({ enabled, unhealthy });
+    return c.json({ enabled, unhealthy, waits });
   })
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
@@ -568,6 +579,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // What each routed job should take and cost on every step of the workspace's order, or with
+  // `?repo=` or `?router=` of that one's, and what another order would have saved
+  // (src/reports/job-estimates.ts).
+  .get("/:id/job-estimates", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { repo, name } = await orderTarget(db, id, c.req.query("repo"), c.req.query("router"));
+    const order = name
+      ? await routerConfigOrder(db, id, name)
+      : await resolveRunnerOrder(db, id, repo?.id);
+    // Only a router config can be missing: a repo without its own order uses the workspace's.
+    if (!order) throw noRouterConfig(name ?? "");
+    return c.json(await jobEstimates(db, id, order, repo?.id));
   })
   // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
   .get("/:id/unroutable", requireUser, requireMember, async (c) => {

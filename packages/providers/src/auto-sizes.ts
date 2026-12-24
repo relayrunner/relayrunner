@@ -88,6 +88,10 @@ const GITHUB_PUBLIC: Partial<Record<ShapePlatform, Sized>> = {
   "windows-arm": one(4, "windows-11-arm"),
 };
 
+/** The vCPUs of GitHub's standard runner of a platform in a public repo, or null when it's no bigger. */
+export const githubPublicVcpus = (platform: ShapePlatform) =>
+  GITHUB_PUBLIC[platform]?.sizes.at(-1) ?? null;
+
 // The runner clouds' sizes, from the `auto` sizes in their runners.json. `{runId}` in a label
 // (RunsOn's) stands for the run's id.
 for (const id of CATALOG_IDS)

@@ -2,6 +2,7 @@
 // /api/providers/:provider/trends.
 import { DAY_MS } from "../job-times";
 import { startOfDay } from "../time-zone";
+import { spread } from "./ledger.ts";
 import type { Percentiles, ProviderTrends } from "../provider-trends.ts";
 import type { ProviderRunner } from "../providers.ts";
 
@@ -17,33 +18,32 @@ export function sampleProviderTrends(
   const bucketMs = days > 31 ? 7 * DAY_MS : DAY_MS;
   const count = Math.max(1, Math.ceil((days * DAY_MS) / bucketMs));
   const origin = startOfDay(now - (count - 1) * bucketMs);
-  const spread = (base: number): Percentiles => ({
+  const percentiles = (base: number): Percentiles => ({
     p50: base,
     p75: base * 1.5,
     p90: base * 2.4,
     p95: base * 3.4,
     p99: base * 6,
   });
+  const starts = Array.from({ length: count }, (_, i) => origin + i * bucketMs);
+  // Quiet at weekends.
+  const weights = starts.map((start) =>
+    bucketMs === DAY_MS && new Date(start).getDay() % 6 === 0 ? 0.3 : 1,
+  );
   return {
     bucketMs,
     runners: runners.slice(0, 6).map((runner, r) => ({
       ...runner,
-      points: Array.from({ length: count }, (_, i) => {
-        const start = origin + i * bucketMs;
-        const weekday = new Date(start).getDay();
-        const jobs = Math.round(
-          (runner.jobs / count) *
-            (bucketMs === DAY_MS && (weekday === 0 || weekday === 6) ? 0.3 : 1),
-        );
+      points: spread(runner.jobs, weights).map((jobs, i) => {
         // A busy stretch a third of the way in.
         const busy = Math.abs(i - Math.round(count / 3)) <= 1 ? 3 : 1;
         const wobble = 0.8 + 0.4 * Math.abs(Math.sin((i + 1) * (r + 2)));
         return {
-          start,
+          start: starts[i]!,
           jobs,
           runnerFailures: Math.round(jobs * (busy > 1 ? 0.02 : 0.002)),
-          wait: jobs >= 3 ? spread(Math.round(4_000 * busy * wobble)) : null,
-          run: jobs >= 3 ? spread(Math.round((runner.stat.medianMs ?? 0) * wobble)) : null,
+          wait: jobs >= 3 ? percentiles(Math.round(4_000 * busy * wobble)) : null,
+          run: jobs >= 3 ? percentiles(Math.round((runner.stat.medianMs ?? 0) * wobble)) : null,
         };
       }),
     })),

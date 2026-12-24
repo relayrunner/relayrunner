@@ -75,6 +75,10 @@ export const SKIP_REASONS = [
   // A GitHub step with a minutes limit: under the limit, but fewer quota minutes are left than
   // about two hours of the account's recent burn, which billing's lag could use up (#117).
   "minutes_runway",
+  // A step with a strict minutes limit: the usage it checks was never read, or its last read is
+  // more than STALE_MINUTES_HOURS old, so the step passes the job on rather than guess (in the
+  // step's `unknownMinutes`).
+  "minutes_unknown",
   // A hosted provider's runner type that stopped picking up jobs: its last few jobs waited with no
   // runner, so the Router skips it until a trial job starts (apps/api/src/routing/provider-health.ts).
   "provider_unhealthy",
@@ -129,6 +133,9 @@ export const SKIP_REASONS = [
   // A step with a `maxWait`: several of the account's jobs on the provider had waited longer than
   // it for a runner (in the step's `backlog`). When no later step can take the job, this one does.
   "backed_up",
+  // A step with a `maxRunning`: with this job, the account's unfinished jobs on the provider would
+  // pass it (in the step's `running`). When no later step can take the job, this one does.
+  "running_limit",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -152,6 +159,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   not_provider_label: null,
   minutes_limit: "limit",
   minutes_runway: "limit",
+  minutes_unknown: "limit",
   provider_unhealthy: "unhealthy",
   machine_unhealthy: "machines",
   spend_limit: "limit",
@@ -167,6 +175,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   provider_spend_limit: "limit",
   method_disabled: null,
   backed_up: "backlog",
+  running_limit: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -204,9 +213,24 @@ export const MinutesUsage = z.object({
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;
 
+// Whose minutes a strict limit couldn't go by (blank when they were never read), and when they were
+// last read (ISO), if ever.
+export const MinutesUnknown = z.object({ account: z.string(), readAt: z.string().nullable() });
+export type MinutesUnknown = z.infer<typeof MinutesUnknown>;
+
 // backed_up: how many of the account's jobs on the provider had waited longer than `minutes`.
 export const Backlog = z.object({ jobs: z.number(), minutes: z.number() });
 export type Backlog = z.infer<typeof Backlog>;
+
+// running_limit: what the account's unfinished jobs on the provider used, what the job needed, and
+// the step's `maxRunning`, all in `unit`.
+export const RunningLimit = z.object({
+  used: z.number(),
+  needs: z.number(),
+  limit: z.number(),
+  unit: z.enum(["vcpus", "jobs"]),
+});
+export type RunningLimit = z.infer<typeof RunningLimit>;
 
 // start_limit: the window of the provider's plan that ran out of job starts, and its size.
 export const StartWindow = z.enum(["minute", "hour", "day"]);
@@ -319,6 +343,8 @@ export const RouteWalk = z.object({
       full: z.array(FullMachine).optional(),
       // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick.
       minutes: MinutesUsage.optional(),
+      // minutes_unknown: whose usage a strict limit couldn't go by, and when it was last read.
+      unknownMinutes: MinutesUnknown.optional(),
       // spend_limit: the job's account's spend on the provider this month.
       spend: SpendUsage.optional(),
       // start_limit: the plan window with no job starts left.
@@ -355,6 +381,8 @@ export const RouteWalk = z.object({
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
       backlog: Backlog.optional(),
+      // running_limit: what was in use on the provider, and the step's `maxRunning`.
+      running: RunningLimit.optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),
       // no_size: the job's size, in vCPUs, and the platform its relay's `os` and `arch` asked
@@ -648,6 +676,23 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       kind: z.enum(RETRY_KINDS),
       runner: z.enum(RETRY_RUNNERS),
       failedOn: z.string().nullable(),
+    }),
+  }),
+  // GitHub failed a run without starting a matrix the relay routed with `count`, which it does when
+  // the matrix has more legs than `count` (apps/api/src/routing/unstarted-matrix.ts). `jobs` are the
+  // matrices by their name in the relay's `jobs`, with the `count` each had.
+  z.object({
+    type: z.literal("job.matrix_unstarted"),
+    data: z.object({
+      repository: z.string(),
+      repositoryId: z.number(),
+      runId: z.number(),
+      runAttempt: z.number(),
+      workflow: z.string().nullable(),
+      workflowPath: z.string().nullable(),
+      jobs: z.array(z.object({ name: z.string(), count: z.number() })),
+      // When the relay picked their runners, in ms. A later pick of the job means it ran again.
+      routedAt: z.number(),
     }),
   }),
   // GitHub billed Actions overage for a connected account this cycle: its usage went past the

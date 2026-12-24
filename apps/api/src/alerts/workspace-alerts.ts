@@ -1,8 +1,8 @@
 /**
  * Tells a workspace's owners and admins about problems in it: broken integrations, runners that
- * are offline, low on disk, gone from GitHub or failing jobs in setup, and jobs that couldn't be
- * routed. Each problem is a health issue (src/operator/health-issues.ts), so it's told once, then
- * reminded at most twice over the next week while it lasts, then quiet.
+ * are offline, low on disk, gone from GitHub or failing jobs in setup, jobs that couldn't be
+ * routed, and jobs waiting a long time for a runner. Each problem is a health issue
+ * (src/operator/health-issues.ts), so it's told once, then reminded at most twice over the next week while it lasts, then quiet.
  *
  * Everything due for a workspace in one sweep goes out together: one email per person per kind
  * of email (PROBLEM_TYPES), each of which they can turn off for the workspace in Settings › Email
@@ -20,6 +20,7 @@ import type { HealthAlert, WorkspaceAlert } from "../operator/health-issues.ts";
 import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
+import { longWaitAlerts } from "./long-waits.ts";
 import { unroutableAlerts } from "./routing-issues.ts";
 import { offerUpgrades, usageLimitAlerts } from "./usage-issues.ts";
 import { runnerAlerts } from "./runner-issues.ts";
@@ -38,6 +39,7 @@ const PROBLEM_TYPES = {
   "machine-unhealthy": "runner-problem",
   "jobs-unroutable": "routing-problem",
   "usage-limited": "routing-problem",
+  "jobs-waiting": "long-wait",
 } as const satisfies Record<WorkspaceProblem["kind"], NotificationType>;
 
 /** The health alert sweep's next step: tells each workspace what's due for it. */
@@ -47,6 +49,7 @@ export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[], n
     machineAlerts(env, db, alerts),
     runnerAlerts(db, alerts),
     unroutableAlerts(db, alerts, now),
+    longWaitAlerts(env, db, alerts, now),
     offerUpgrades(env, db, usageLimitAlerts(alerts)),
   ]);
   await sendWorkspaceAlerts(env, db, due.flat());

@@ -5,13 +5,12 @@
 //
 // The pages come from the dashboard's route tree, so a new page is checked without being listed
 // here, along with each page's tabs. A new route with a parameter needs a value in PARAMS.
-import { createReadStream, readFileSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, normalize } from "node:path";
+import { spawn } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { chromium } from "playwright";
 
 const root = join(import.meta.dirname, "..");
-const dist = join(root, "apps", "web", "dist-demo");
 const TABS_AT_ONCE = 4;
 
 /** A sample value for each parameter in a route's path. */
@@ -30,27 +29,6 @@ const LOADS = [/^https:\/\/avatars\.githubusercontent\.com\/in\/\d+/];
 /** GitHub accounts a page may link to: the sample one and ours. */
 const GITHUB_OWNERS = ["acme", "relayrunner", "organizations", "settings", "apps", "marketplace"];
 
-const TYPES = {
-  ".css": "text/css",
-  ".html": "text/html",
-  ".js": "text/javascript",
-  ".png": "image/png",
-  ".svg": "image/svg+xml",
-  ".woff2": "font/woff2",
-};
-
-/** Serves the build as its Worker does: a path that isn't a file gets the app. */
-const server = createServer((req, res) => {
-  const path = normalize(decodeURIComponent(new URL(req.url, "http://demo").pathname));
-  if (!path.startsWith("/demo/")) return res.writeHead(404).end();
-  const isFile = statSync(join(dist, path), { throwIfNoEntry: false })?.isFile();
-  const file = join(dist, isFile ? path : "/demo/index.html");
-  res.writeHead(200, { "content-type": TYPES[extname(file)] ?? "application/octet-stream" });
-  createReadStream(file).pipe(res);
-});
-await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-const origin = `http://127.0.0.1:${server.address().port}`;
-
 const routeTree = readFileSync(join(root, "apps", "web", "src", "routeTree.gen.ts"), "utf8");
 const routes = [
   ...routeTree.match(/export interface FileRoutesByTo \{([^}]*)\}/)[1].matchAll(/^\s*'([^']+)':/gm),
@@ -60,6 +38,28 @@ const routes = [
     return PARAMS[param];
   }),
 );
+
+/** The demo's own Worker config serves the build, so the check covers that too. */
+const web = join(root, "apps", "web");
+const worker = spawn(
+  join(web, "node_modules", ".bin", "wrangler"),
+  ["dev", "--config", "wrangler.demo.jsonc", "--ip", "127.0.0.1", "--port", "0"],
+  { cwd: web, detached: true, env: { ...process.env, WRANGLER_SEND_METRICS: "false" } },
+);
+/** Wrangler runs its server as a child of its own, so stop the whole group. */
+const stopWorker = () => worker.exitCode ?? process.kill(-worker.pid);
+const origin = await new Promise((resolve, reject) => {
+  let output = "";
+  const read = (chunk) => {
+    output += chunk;
+    const ready = output.match(/Ready on (http:\/\/[\d.]+:\d+)/);
+    if (ready) resolve(ready[1]);
+  };
+  worker.stdout.on("data", read);
+  worker.stderr.on("data", read);
+  worker.on("error", reject);
+  worker.on("exit", () => reject(new Error(`wrangler dev stopped:\n${output}`)));
+});
 
 const queue = [...routes, ...PANELS];
 const seen = new Set(queue.map(pageKey));
@@ -130,8 +130,13 @@ async function check(context, address) {
 
 const started = Date.now();
 let checked = 0;
-const browser = await chromium.launch();
+let browser;
 try {
+  // The address the site links to.
+  const entry = await fetch(`${origin}/demo`);
+  if (!entry.ok || new URL(entry.url).pathname !== "/demo/")
+    problems.push(`/demo answers ${entry.status} at ${entry.url}`);
+  browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   // Each page can add more to the queue, so start the next one whenever a tab is free.
   const open = new Set();
@@ -144,8 +149,8 @@ try {
     await Promise.race(open);
   }
 } finally {
-  await browser.close();
-  server.close();
+  await browser?.close();
+  stopWorker();
 }
 
 const seconds = ((Date.now() - started) / 1000).toFixed(0);

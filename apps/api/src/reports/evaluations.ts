@@ -43,6 +43,7 @@ import { AppError } from "@relayrunner/errors";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { retryRepeatable } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import {
   cancelRun,
@@ -273,19 +274,24 @@ async function adoptPushRun(
   sha: string,
   runId: number,
 ) {
-  const [row] = await db
-    .update(table)
-    .set({ runId, state: "running", attempt: 1, error: null })
-    .where(
-      and(
-        eq(table.repositoryId, repositoryId),
-        eq(table.workflowPath, workflowPath),
-        eq(table.headSha, sha.toLowerCase()),
-        eq(table.state, "waiting"),
-        isNull(table.runId),
-      ),
-    )
-    .returning({ id: table.id, provider: table.provider, label: table.label });
+  // Run twice, the second finds the run already adopted, which evaluationRunner looks up.
+  const [row] = await retryRepeatable(
+    () =>
+      db
+        .update(table)
+        .set({ runId, state: "running", attempt: 1, error: null })
+        .where(
+          and(
+            eq(table.repositoryId, repositoryId),
+            eq(table.workflowPath, workflowPath),
+            eq(table.headSha, sha.toLowerCase()),
+            eq(table.state, "waiting"),
+            isNull(table.runId),
+          ),
+        )
+        .returning({ id: table.id, provider: table.provider, label: table.label }),
+    "evaluation",
+  );
   return row ?? null;
 }
 
@@ -486,7 +492,8 @@ export async function evaluationRunner(
   context: Pick<JobContext, "runId" | "runAttempt" | "workflowPath" | "startedBy" | "sha">,
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
-  const deadline = Date.now() + waitMs;
+  // Set after the first look, which can take minutes while D1 is overloaded.
+  let deadline: number | undefined;
   // The evaluation that has this run, or undefined when none has it yet.
   const byRun = async () => {
     const row = await db
@@ -519,6 +526,7 @@ export async function evaluationRunner(
       const now = await byRun();
       if (now !== undefined) return now;
     }
+    deadline ??= Date.now() + waitMs;
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db
       .select({ id: table.id })

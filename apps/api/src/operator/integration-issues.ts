@@ -5,7 +5,8 @@
  * bucket that paused after days of failed sends, or GitHub minutes that can't be read while a
  * GitHub step has a minutes limit. Unreadable minutes alone aren't one: GitHub already asks owners
  * to accept new permissions and the dashboard shows what's missing. With a limit, though, the
- * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off.
+ * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off, or a
+ * strict limit skips the step for every job.
  * The hourly cron reads them
  * from the rows that already record each failure and keeps one health issue per problem
  * (src/operator/health-issues.ts). The health alert sweep then tells each one on its schedule (first alert,
@@ -107,7 +108,7 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       workspaceId,
       kind: "github-minutes-unread" as const,
       ...account,
-      summary: `the GitHub minutes limit is off: ${account.account}'s minutes can't be read (${account.reason})`,
+      summary: `the GitHub minutes limit can't be checked: ${account.account}'s minutes can't be read (${account.reason})`,
     })),
   ];
 }

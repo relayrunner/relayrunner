@@ -1,9 +1,17 @@
 import { AUTO_SIZES } from "@relayrunner/providers";
 import { RUNNER_KEYS, RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon, SearchIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  PlusIcon,
+  SearchIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { PublicRepoMark } from "@/components/public-repo";
+import { RunLink } from "@/components/run-sheet";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -15,7 +23,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { timeAgo } from "@/lib/activity";
-import { type AutoJob, autoJobName } from "@/lib/auto-jobs";
+import { type AutoJob, autoJobName, COUNT_DOCS } from "@/lib/auto-jobs";
 import { plural } from "@/lib/job-times";
 import type { RouterSetup, SetupWorkflow } from "@/lib/router-setup";
 import { cn } from "@/lib/utils";
@@ -57,7 +65,7 @@ export function RouterJobs({
 }) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
-  // Repos opened or shut this visit, by id. Until someone does, only the most recent repo is open.
+  // Repos opened or shut this visit, by id. Until someone does, startsOpen decides.
   const [toggled, setToggled] = useState<ReadonlySet<number>>(new Set());
   const toggle = (id: number) =>
     setToggled((now) => {
@@ -78,8 +86,12 @@ export function RouterJobs({
     : showAll || !many
       ? routed
       : routed.slice(0, FIRST_REPOS);
-  // A search opens every repo it finds; otherwise the first repo starts open and the rest shut.
-  const isOpen = (id: number) => search !== "" || (id === routed[0]?.id) !== toggled.has(id);
+  // A search opens every repo it finds; otherwise the first repo starts open, with any that has a
+  // matrix to fix, and the rest shut.
+  const startsOpen = new Set(
+    routed.filter((repo, i) => i === 0 || repo.jobs.some((job) => job.unstarted)).map((r) => r.id),
+  );
+  const isOpen = (id: number) => search !== "" || startsOpen.has(id) !== toggled.has(id);
 
   return (
     <section
@@ -242,6 +254,30 @@ function JobRow({
           {name}
         </span>
         {pinned && <span className="truncate text-xs text-muted-foreground">Set in {file}</span>}
+        {job.unstarted && (
+          <span className="flex items-start gap-1 text-xs text-muted-foreground">
+            <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 text-run" />
+            <span>
+              Its matrix never started in{" "}
+              <RunLink
+                run={{ repositoryId: job.repositoryId, ...job.unstarted }}
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                a recent run
+              </RunLink>
+              . Check that it has no more legs than{" "}
+              <a
+                href={COUNT_DOCS}
+                target="_blank"
+                rel="noreferrer"
+                className="underline underline-offset-2 hover:text-foreground"
+              >
+                its count of {job.unstarted.count}
+              </a>
+              .
+            </span>
+          </span>
+        )}
       </span>
       {pinned ? (
         <>

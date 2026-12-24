@@ -2,7 +2,14 @@ import type { RunnerStep } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
 import type { AccountUsage } from "./actions-usage";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
-import { capReached, handoffText, nowhereToSpill, unreachableText } from "./spend-caps";
+import {
+  capReached,
+  handoffText,
+  nowhereToSpill,
+  uncappedGitHubText,
+  unreachableText,
+  withMaxRunning,
+} from "./spend-caps";
 
 const account: AccountUsage = {
   installationId: 1,
@@ -57,6 +64,14 @@ describe("unreachableText", () => {
       null,
       null,
     ]);
+  });
+
+  test("a plain limit under a strict one still takes jobs while usage is unknown", () => {
+    const plain: RunnerStep = { key: "github", limit: { percent: 80 } };
+    const strict: RunnerStep = { key: "github", limit: { percent: 80, strict: true } };
+    expect(unreachableText([strict, plain], 1)).toBeNull();
+    expect(unreachableText([plain, strict], 1)).toContain("Never reached");
+    expect(unreachableText([strict, strict], 1)).toContain("Never reached");
   });
 });
 
@@ -120,6 +135,57 @@ describe("steps with a longest wait", () => {
   });
 });
 
+describe("steps with a limit on running jobs", () => {
+  const limit = { percent: 90 };
+
+  test("a repeat below one is reached by the jobs it passes on", () => {
+    const steps = (max?: object): RunnerStep[] => [
+      { key: "blacksmith", limit, maxRunning: { vcpus: 32 } },
+      { key: "blacksmith", limit, ...(max && { maxRunning: max }) },
+    ];
+    expect(unreachableText(steps(), 1)).toBeNull();
+    expect(unreachableText(steps({ vcpus: 64 }), 1)).toBeNull();
+    expect(unreachableText(steps({ jobs: 5 }), 1)).toBeNull();
+    expect(unreachableText(steps({ vcpus: 32 }), 1)).toContain("Never reached");
+  });
+
+  test("withMaxRunning sets one and takes it away", () => {
+    const limited = withMaxRunning({ key: "depot" }, { limit: 32, unit: "vcpus" });
+    expect(limited).toEqual({ key: "depot", maxRunning: { vcpus: 32 } });
+    expect(withMaxRunning(limited, undefined)).toEqual({ key: "depot" });
+  });
+});
+
+describe("uncappedGitHubText", () => {
+  const text = (steps: RunnerStep[], index: number, accounts = [account]) =>
+    uncappedGitHubText(steps, index, accounts);
+
+  test("warns about a GitHub-hosted step with no cap", () => {
+    expect(text([{ key: "github" }, { key: "depot" }], 0)).toContain(
+      "Set a cap to send new jobs to the next step first.",
+    );
+    expect(text([{ key: "machine" }, { key: "github" }], 1)).toContain("add a runner below");
+  });
+
+  test("not when it has a cap, is off, or takes what a capped one turns away", () => {
+    const capped: RunnerStep = { key: "github", limit: { percent: 80 } };
+    expect(text([capped], 0)).toBeNull();
+    expect(text([{ key: "github", spendLimit: { usd: 10 } }], 0)).toBeNull();
+    expect(text([{ key: "github", skipped: true }], 0)).toBeNull();
+    expect(text([capped, { key: "depot" }, { key: "github" }], 2)).toBeNull();
+    expect(text([{ key: "depot" }], 0)).toBeNull();
+  });
+
+  test("only for an account GitHub would block", () => {
+    const budget = (preventFurtherUsage: boolean) => ({ amountUsd: 20, preventFurtherUsage });
+    const github: RunnerStep[] = [{ key: "github" }];
+    expect(text(github, 0, [{ ...account, budget: budget(true) }])).toContain("No cap");
+    expect(text(github, 0, [{ ...account, budget: budget(false) }])).toBeNull();
+    expect(text(github, 0, [{ ...account, status: "not_available" }])).toBeNull();
+    expect(text(github, 0, [])).toBeNull();
+  });
+});
+
 describe("handoffText", () => {
   test("says what sends a job on, from how the step above is set up", () => {
     expect(handoffText({ key: "machine" })).toBe("When every runner is busy or offline");
@@ -142,6 +208,21 @@ describe("handoffText", () => {
     expect(handoffText({ key: "depot", maxWait })).toBe("When jobs wait over 10 min on Depot");
     expect(handoffText({ key: "boat", spendLimit: { usd: 50 }, maxWait })).toBe(
       "Once $50 is spent on Boat, or jobs wait over 10 min",
+    );
+  });
+
+  test("says when a full step sends new jobs on", () => {
+    const maxRunning = { vcpus: 32 };
+    expect(handoffText({ key: "depot", maxRunning })).toBe("When 32 vCPU are in use on Depot");
+    expect(handoffText({ key: "depot", maxRunning: { jobs: 1 } })).toBe(
+      "When 1 job is running on Depot",
+    );
+    const maxWait = { minutes: 10 };
+    expect(handoffText({ key: "depot", maxRunning, maxWait })).toBe(
+      "When 32 vCPU are in use or jobs wait over 10 min on Depot",
+    );
+    expect(handoffText({ key: "boat", spendLimit: { usd: 50 }, maxRunning, maxWait })).toBe(
+      "Once $50 is spent on Boat, 32 vCPU are in use, or jobs wait over 10 min",
     );
   });
 });

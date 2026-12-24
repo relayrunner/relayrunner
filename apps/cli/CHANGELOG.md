@@ -1,5 +1,17 @@
 # relayrunner
 
+## 0.42.0
+
+### Minor Changes
+
+- d317fc2: `relayrunner order set` takes `:max=Nvcpu` or `:max=Njobs` on a hosted step, such as `depot:max=32vcpu`: a new job goes to the next step when the account's unfinished jobs there leave no room for it. `order` shows each step's limit.
+
+## 0.41.0
+
+### Minor Changes
+
+- fbf6bd1: `relayrunner order set` takes `:strict` after an `N%` cap, such as `github:80%:strict`, so the step passes jobs on while its usage can't be read.
+
 ## 0.40.0
 
 ### Minor Changes

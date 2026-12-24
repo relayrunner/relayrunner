@@ -623,7 +623,7 @@ describe("enterprise", () => {
       const { org, other, db } = await sharedEnterprise(ENTERPRISE_INSTALL + 10);
       const before = await accountUsage(db, org.installationId);
       expect(before).toMatchObject({ quotaMinutes: 50_000, enterpriseTrialEndsAt: null });
-      expect(minutesCheck(before, 80)).toBeNull();
+      expect(minutesCheck(before, { percent: 80 })).toBeNull();
 
       const on = await put(org, { enabled: true });
       expect(on.status).toBe(200);
@@ -634,7 +634,7 @@ describe("enterprise", () => {
       const endsAt = during!.enterpriseTrialEndsAt!;
       expect(Date.parse(endsAt) - Date.now()).toBeGreaterThan(29 * 86_400_000);
       expect(during).toMatchObject({ quotaMinutes: 3000, usedMinutes: 2500 });
-      expect(minutesCheck(during, 80)).toMatchObject({
+      expect(minutesCheck(during, { percent: 80 })).toMatchObject({
         reason: "minutes_limit",
         quotaMinutes: 3000,
       });
@@ -804,7 +804,7 @@ describe("PUT /api/workspaces/:id/included-minutes", () => {
       quotaMinutes: 3000,
       includedMinutes: { plan: "team", default: 3000, own: null },
     });
-    expect(minutesCheck(await read(), 80)).toMatchObject({ reason: "minutes_limit" });
+    expect(minutesCheck(await read(), { percent: 80 })).toMatchObject({ reason: "minutes_limit" });
 
     const saved = await setMinutes(org, 5000);
     expect(saved.status).toBe(200);
@@ -813,7 +813,7 @@ describe("PUT /api/workspaces/:id/included-minutes", () => {
       quotaMinutes: 5000,
       includedMinutes: { default: 3000, own: 5000 },
     });
-    expect(minutesCheck(await read(), 80)).toBeNull();
+    expect(minutesCheck(await read(), { percent: 80 })).toBeNull();
     const github = (await loadPools(org.db, org.installationId)).find(
       (pool) => pool.provider === "github",
     );
@@ -1198,6 +1198,28 @@ describe("pollActionsUsage", () => {
     calls = fakeGitHub({ usage: [] });
     await runActionsUsagePoll(keyedEnv(), new Date(later.getTime() + 15 * 60_000));
     expect(calls.tokens[usagePath]).toBe("Bearer spend-79");
+  });
+
+  test("a refusal soon after a good read is tried again within about an hour", async () => {
+    const { db, installationId, org } = await connectedOrg();
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const hour = 60 * 60_000;
+    const at = (hours: number) => new Date(NOW.getTime() + hours * hour);
+    const usagePath = `/organizations/${org}/settings/billing/usage`;
+    const polledAt = async (hours: number, usageStatus?: number) => {
+      const calls = fakeGitHub(usageStatus ? { usageStatus } : { usage: [] });
+      await runActionsUsagePoll(keyedEnv(), at(hours));
+      return calls.some((call: string) => call.startsWith(usagePath));
+    };
+    expect(await polledAt(0)).toBe(true);
+    expect(await polledAt(1, 403)).toBe(true);
+    expect(await polledAt(1.25, 403)).toBe(false);
+    // Read well two hours before: it's tried again, and a good read clears the refusal.
+    expect(await polledAt(2)).toBe(true);
+    expect((await accountUsage(db, installationId, at(2)))?.reason).toBeNull();
+    // Still refused once the last good read is old: it backs off.
+    expect(await polledAt(9, 403)).toBe(true);
+    expect(await polledAt(10, 403)).toBe(false);
   });
 
   test("records a token failure per installation and keeps going", async () => {

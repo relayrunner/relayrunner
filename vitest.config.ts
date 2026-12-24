@@ -29,6 +29,8 @@ export default defineConfig({
     // Only workerd has `cloudflare:workers`; tests get a stand-in with no-op tracing.
     alias: {
       "cloudflare:workers": fileURLToPath(new URL("tests/cloudflare-workers.ts", import.meta.url)),
+      // The dashboard's own imports (apps/web/vite.config.ts).
+      "@/": fileURLToPath(new URL("apps/web/src/", import.meta.url)),
     },
   },
   test: {

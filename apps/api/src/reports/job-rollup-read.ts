@@ -8,6 +8,9 @@
  * - days marked dirty that the rollup hasn't built again yet.
  *
  * Hours older than JOB_ROLLUP_HOURLY_DAYS come from job_rollup_day, a UTC day a row.
+ *
+ * Those rows are whole hours. A report that needs totals to the millisecond sums the two itself, split
+ * by unsettledStretches (src/reports/routed-jobs.ts).
  */
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -19,6 +22,7 @@ import {
   jobRollupRows,
   type JobRollupRow,
 } from "../ingest/job-rollup.ts";
+import { ROLLUP_REBUILD_HOURS } from "../ingest/job-rollup-dirty.ts";
 import { selectRows } from "../ingest/job-rollup-rows.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 
@@ -96,6 +100,39 @@ export async function readJobRollup(
   for (const [a, b] of rawStretches(start, to, through, dirty))
     rows.push(...(await jobRollupRows(db, installationId, a, b)));
   return rows;
+}
+
+/**
+ * The stretches from `from` on whose jobs a reader takes from job_timing for exact totals, as
+ * disjoint [start, end) pairs in order; job_rollup_hour holds every other hour whole. They are the
+ * hours the rollup hasn't built or will build again (a job can finish in one and be recorded after
+ * it was built), its dirty days, and the hours that `edges` (where the reader's windows start and
+ * end) fall inside.
+ */
+export async function unsettledStretches(
+  db: Db,
+  installationId: number,
+  from: number,
+  edges: number[],
+) {
+  const { hours, dirty } = await watermarks(db, installationId);
+  const stretches = rawStretches(
+    from,
+    Number.MAX_SAFE_INTEGER,
+    hours - ROLLUP_REBUILD_HOURS * HOUR_MS,
+    dirty,
+  );
+  for (const edge of edges) {
+    const hour = edge - (edge % HOUR_MS);
+    if (hour !== edge && hour >= from) stretches.push([hour, hour + HOUR_MS]);
+  }
+  const merged: [number, number][] = [];
+  for (const [start, end] of stretches.sort((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last && start <= last[1]) last[1] = Math.max(last[1], end);
+    else merged.push([start, end]);
+  }
+  return merged;
 }
 
 /**

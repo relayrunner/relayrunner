@@ -73,7 +73,7 @@ Each job is priced at the prices your file listed when it ran.
 ## Set it up
 
 1. Host the file at `https://<your-domain>/.well-known/runner-prices.json`. Any `https` URL on a domain you control works.
-2. Email the URL to [feedback@relayrunner.app](mailto:feedback@relayrunner.app), along with your GitHub organization. A maintainer adds the file and links your organization's workspace to your listing.
+2. Email the URL to [feedback@relayrunner.dev](mailto:feedback@relayrunner.dev), along with your GitHub organization. A maintainer adds the file and links your organization's workspace to your listing.
 
 From then on the file is the only place you need to change. Your workspace gets a page in the dashboard sidebar where owners and admins can change the file's URL, see when it was last read and why it couldn't be, run the check right away, and edit your listing's summary, setup step and links. If the file stops reading, they get an email.
 

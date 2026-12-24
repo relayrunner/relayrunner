@@ -6,9 +6,11 @@ import {
   defaultBillingOptions,
 } from "@relayrunner/providers";
 import type { ProviderConnection } from "../provider-connections.ts";
+import { sampleLanes, tally } from "./ledger.ts";
 
 /** Previews without an API: Depot connected and synced, the others not. */
 export function sampleConnections(): { connections: ProviderConnection[] } {
+  const depot = tally(sampleLanes(30).filter((lane) => lane.runner.provider === "depot"));
   return {
     connections: BILLING_PROVIDER_IDS.map((provider) => ({
       provider,
@@ -22,7 +24,7 @@ export function sampleConnections(): { connections: ProviderConnection[] } {
       failedAt: null,
       recent:
         provider === "depot"
-          ? { jobs: 1284, billableMinutes: 5310, costUsd: null }
+          ? { jobs: depot.runs, billableMinutes: depot.minutes, costUsd: null }
           : { jobs: 0, billableMinutes: 0, costUsd: null },
       thisMonth: BILLING_PROVIDERS[provider].monthTotals ? { minutes: 0, costUsd: null } : null,
     })),

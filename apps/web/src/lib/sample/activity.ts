@@ -8,7 +8,9 @@ import type {
   ActivityResult,
 } from "@/lib/activity";
 import { relayInputs } from "@relayrunner/runner-order";
+import { machineChanges } from "./machines";
 import { ADA, GRACE } from "./people";
+import { SAMPLE_ORDER } from "./router";
 
 const REPO = "acme/app";
 const PUBLIC_REPO = "acme/docs";
@@ -88,53 +90,6 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       job: null,
     },
     {
-      id: 15,
-      type: "job.routed",
-      data: {},
-      occurredAt: at(0.02),
-      actor: null,
-      machine: null,
-      job: job(7, 0.02, {
-        name: "build",
-        runner: { type: "machine", machineId: MAC.id, name: MAC.name },
-        runnerName: `${MAC.name}-0123456789ab`,
-        status: "in_progress",
-        startedAt: at(0.01),
-        walk: {
-          step: "machine",
-          skipped: [
-            {
-              key: "github",
-              reason: "minutes_limit",
-              minutes: {
-                account: "acme",
-                usedMinutes: 1640,
-                quotaMinutes: 2000,
-                percent: 80,
-                burnRatePerHour: 38,
-              },
-            },
-          ],
-          notInOrder: [],
-          ...relay,
-        },
-      }),
-    },
-    {
-      id: 14,
-      type: "minutes.overage",
-      data: {
-        account: "acme",
-        installationId: 2,
-        cycleStart: new Date(Date.UTC(2026, 10, 1)).toISOString(),
-        netAmount: 0.67,
-      },
-      occurredAt: at(3),
-      actor: null,
-      machine: null,
-      job: null,
-    },
-    {
       id: 13,
       type: "job.routed",
       data: {},
@@ -173,7 +128,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
         repository: REPO,
         workflow: "CI",
         job: "test",
-        size: 8,
+        size: 4,
         first: "machine",
         via: "agent",
         agent: "Claude",
@@ -187,7 +142,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       id: 102,
       type: "settings.runner_order",
       data: {
-        steps: [{ key: "machine" }, { key: "github", limit: { percent: 80 } }, { key: "github" }],
+        ...SAMPLE_ORDER,
         via: "agent",
         agent: "Claude",
       },
@@ -240,6 +195,24 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       job: null,
       jobsNotRun: ["test (macos)", "deploy"],
       starters: { startedBy: grace, rerunBy: null },
+    },
+    {
+      id: 40,
+      type: "job.matrix_unstarted",
+      data: {
+        repository: REPO,
+        repositoryId: 2,
+        runId: 88,
+        runAttempt: 1,
+        workflow: "E2E",
+        workflowPath: ".github/workflows/e2e.yml",
+        jobs: [{ name: "e2e", count: 4 }],
+        routedAt: Date.now() - 56 * 60_000,
+      },
+      occurredAt: at(55),
+      actor: null,
+      machine: null,
+      job: null,
     },
     {
       id: 9,
@@ -371,7 +344,7 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
     {
       id: 19,
       type: "member.removed",
-      data: { memberName: "Sam", left: false },
+      data: { memberName: "Max", left: false },
       occurredAt: at(15),
       actor: ada.member,
       machine: null,
@@ -430,6 +403,73 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
       job: null,
     },
   ];
+  // What was done on this page since it loaded.
+  for (const [i, { at, machine, change }] of machineChanges.entries()) {
+    const base = {
+      id: 1000 + i,
+      occurredAt: at,
+      actor: ada.member,
+      machine: { id: machine.id, name: machine.name },
+      job: null,
+    };
+    const data = { machineName: machine.name, via: "dashboard" as const };
+    items.push(
+      "sharing" in change
+        ? { ...base, type: "machine.sharing_changed", data: { ...data, sharing: change.sharing } }
+        : { ...base, type: change.paused ? "machine.paused" : "machine.resumed", data },
+    );
+  }
+  // GitHub minutes running low, which don't fit the minutes the demo's Router page shows.
+  if (!import.meta.env.DEMO)
+    items.push(
+      {
+        id: 15,
+        type: "job.routed",
+        data: {},
+        occurredAt: at(0.02),
+        actor: null,
+        machine: null,
+        job: job(7, 0.02, {
+          name: "build",
+          runner: { type: "machine", machineId: MAC.id, name: MAC.name },
+          runnerName: `${MAC.name}-0123456789ab`,
+          status: "in_progress",
+          startedAt: at(0.01),
+          walk: {
+            step: "machine",
+            skipped: [
+              {
+                key: "github",
+                reason: "minutes_limit",
+                minutes: {
+                  account: "acme",
+                  usedMinutes: 1612,
+                  quotaMinutes: 2000,
+                  percent: 80,
+                  burnRatePerHour: 38,
+                },
+              },
+            ],
+            notInOrder: [],
+            ...relay,
+          },
+        }),
+      },
+      {
+        id: 14,
+        type: "minutes.overage",
+        data: {
+          account: "acme",
+          installationId: 2,
+          cycleStart: new Date(Date.UTC(2026, 10, 1)).toISOString(),
+          netAmount: 0.67,
+        },
+        occurredAt: at(3),
+        actor: null,
+        machine: null,
+        job: null,
+      },
+    );
   items.sort((a, b) => b.occurredAt.localeCompare(a.occurredAt));
   return {
     nextBefore: null,
@@ -454,7 +494,7 @@ function sampleMatches(item: ActivityItem, query: ActivityQuery) {
 }
 
 function sampleResult(item: ActivityItem): ActivityResult | null {
-  if (item.type === "job.unroutable") return "failed";
+  if (item.type === "job.unroutable" || item.type === "job.matrix_unstarted") return "failed";
   const conclusion = item.job
     ? item.job.conclusion
     : "conclusion" in item.data

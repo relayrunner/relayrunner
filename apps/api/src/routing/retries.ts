@@ -326,7 +326,7 @@ async function attemptPicks(db: Db, repositoryId: number, runId: number, runAtte
 // A relay that routes several jobs (`jobs`, src/routing/relay-batch.ts) records one decision per
 // job, named `<job id>:<job name>` (pick-runner.ts). Re-running it re-runs every job it routed, so
 // its jobs are only re-run off a runner the Router skips, after "Re-run failed jobs" sent one back.
-const isBatchPick = (pick: { pickJobId: string | null }) => !!pick.pickJobId?.includes(":");
+export const isBatchPick = (pick: { pickJobId: string | null }) => !!pick.pickJobId?.includes(":");
 
 type Picks = Awaited<ReturnType<typeof attemptPicks>>;
 

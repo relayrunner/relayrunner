@@ -5,10 +5,10 @@ The public demo is the real dashboard (`apps/web`) built with sample data in pla
 answers in the dev preview (`VITE_AUTH_DISABLED=true`) answers there. It's built from the same
 code as the dashboard, so a change to a page changes the demo too.
 
-It isn't deployed yet. CI builds and checks it on every pull request.
+CI builds and checks it on every pull request.
 
 ```sh
-pnpm --filter @relayrunner/web build:demo   # static files in apps/web/dist-demo/demo
+pnpm --filter @relayrunner/web build:demo   # static files in apps/web/dist-demo
 pnpm exec playwright install chromium       # once
 node scripts/demo-check.mjs                 # opens every page
 pnpm --dir apps/web dev --mode demo         # the demo with hot reload, at localhost:5179/demo/
@@ -29,6 +29,21 @@ from another module, the build keeps the file.
 The app sits under `/demo/`. Links through the router work as they are. For a file in `public/`, or
 an address you give the browser yourself, start with `import.meta.env.BASE_URL`.
 
+## How it's deployed
+
+The Worker `relayrunner-demo` (`apps/web/wrangler.demo.jsonc`) serves the build as static files.
+Workers Builds deploys it with `pnpm run deploy:demo` on a merge to main that touches `apps/web`,
+`packages` or `providers`, where its prices come from. It has no preview URL, so to look at a
+branch's demo, run it on your computer:
+
+```sh
+pnpm --filter @relayrunner/web build:demo
+pnpm --dir apps/web exec wrangler dev --config wrangler.demo.jsonc   # localhost:8787/demo
+```
+
+To take the demo down, remove the Worker's route in Cloudflare. The site answers 404 there until its
+links to `/demo` are gone too.
+
 ## Keep it fit for the public
 
 Everything in `apps/web/src/lib/sample` can show on the demo.
@@ -45,8 +60,16 @@ Everything in `apps/web/src/lib/sample` can show on the demo.
   first entry of `CHANGES` in `sample/answers.ts`. A control that can't do anything there, such as
   Feedback, is hidden.
 - **Answer each new change the page waits on**, such as a removal that expects the row to go, in
-  `CHANGES`. Keep what changed in memory, as `sample/router.ts` and `sample/machines.ts` do, so it
+  `CHANGES`. Keep what changed in memory, as `sample/machines.ts` and `sample/settings.ts` do, so it
   lasts until a reload.
+
+## One set of numbers
+
+Every count, minute and dollar comes from `sample/ledger.ts`: one list of 30 days of jobs and where
+each ran. Each page's sample adds up that list its own way, so the total on Overview is the total on
+Providers, and what the Router used is what Billing shows. To change what the workspace runs, change
+`JOBS` there. A new report should read `sampleLanes(days)` too, never numbers of its own.
+`sample/totals.test.ts` compares the pages.
 
 ## Released features
 

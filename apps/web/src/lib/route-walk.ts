@@ -4,9 +4,11 @@ import {
   backedUpText,
   fullText,
   minutesText,
+  minutesUnknownText,
   notSharedText,
   usedPercent,
   heldText,
+  runningLimitText,
   spendText,
   startLimitText,
   startsPerWindow,
@@ -25,6 +27,7 @@ import {
   providerSpendLimitText,
   methodDisabledText,
   RUNNER_LABELS,
+  runningText,
   type RunnerKey,
 } from "@relayrunner/runner-order";
 
@@ -56,19 +59,18 @@ const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LAB
 
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
   const { key, reason, paused, minutes, notShared = [], full = [] } = step;
+  const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
   switch (reason) {
-    case "minutes_limit": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+    case "minutes_limit":
       return minutes
         ? `${minutes.account || "this workspace"} at ${usedPercent(minutes)}% of ${kind}`
         : `past the ${kind} limit`;
-    }
-    case "minutes_runway": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+    case "minutes_runway":
       return minutes
         ? `${minutes.account || "this workspace"} near its ${kind} limit`
         : `near the ${kind} limit`;
-    }
+    case "minutes_unknown":
+      return `${kind} unknown, strict limit`;
     case "machine_paused":
       return pausedText(paused);
     case "machine_not_shared":
@@ -129,6 +131,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return step.backlog
         ? `${step.backlog.jobs} jobs waiting over ${step.backlog.minutes} min on ${RUNNER_LABELS[key]}`
         : `jobs waiting on ${RUNNER_LABELS[key]}`;
+    case "running_limit":
+      return step.running
+        ? `${step.running.used} of ${runningText(step.running.limit, step.running.unit)} in use on ${RUNNER_LABELS[key]}`
+        : `${RUNNER_LABELS[key]} running all this step allows`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -145,6 +151,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     case "minutes_limit":
     case "minutes_runway":
       return minutesText(reason, minutes, key);
+    case "minutes_unknown":
+      return minutesUnknownText(step.unknownMinutes, key);
     case "machine_paused": {
       const labels = machineLabels(walk);
       const fits = labels ? `with ${labels}` : "that fits";
@@ -206,6 +214,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${methodDisabledText(RUNNER_LABELS[key])}, so the job went to the next runner`;
     case "backed_up":
       return `${backedUpText(RUNNER_LABELS[key], step.backlog)}, so the job went to the next runner`;
+    case "running_limit":
+      return `${runningLimitText(RUNNER_LABELS[key], step.running)}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }

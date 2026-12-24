@@ -1583,6 +1583,18 @@ export const routeDecision = sqliteTable(
   ],
 );
 
+// Which relay a route_decision was for. The job estimates (src/reports/job-estimates.ts) tell the
+// relays of a run apart by it when they got the same runner.
+// A table of its own, because a new route_decision column would lose every pick between a deploy and
+// its migration: Drizzle's inserts name every column. No row for a pick before #1366.
+export const routeDecisionRelay = sqliteTable("route_decision_relay", {
+  decisionId: integer("decision_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => routeDecision.id, { onDelete: "cascade" }),
+  // The relay's job in the workflow, such as `relay-test (node 24)` (relayNameOf).
+  job: text("job").notNull(),
+});
+
 // GitHub Actions usage this billing cycle from each org's billing usage report (#116,
 // src/providers/minutes/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
 // days and replaced on every poll. Keyed by installation, never workspace, because each GitHub
