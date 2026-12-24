@@ -429,14 +429,23 @@ export function listRate(
 }
 
 /**
- * The seconds a provider bills for a job that ran `ms` on a label: to the second for a provider
- * whose provider.json says it bills so (`billedBySecond`), else whole minutes, rounded up. A price
- * file's own minimum and increment aren't read here: most files leave them out, whoever bills how.
+ * Whether a provider bills a job on a label to the second, as its provider.json says
+ * (`billedBySecond`), rather than in whole minutes. A price file's own minimum and increment aren't
+ * read here: most files leave them out, whoever bills how.
+ */
+export function billsBySecond(provider: ProviderId, label: string): boolean {
+  const terms = isCatalogId(provider) ? CATALOG[provider].provider.billedBySecond : undefined;
+  if (!terms) return false;
+  const platform = terms.exceptPlatforms && runnerPlatform(provider, label);
+  return !(platform && terms.exceptPlatforms?.includes(platform));
+}
+
+/**
+ * The seconds a provider bills for a job that ran `ms` on a label: to the second where it
+ * billsBySecond, else whole minutes, rounded up.
  */
 export function billedJobSeconds(provider: ProviderId, label: string, ms: number): number {
-  const terms = isCatalogId(provider) ? CATALOG[provider].provider.billedBySecond : undefined;
-  const platform = terms?.exceptPlatforms && runnerPlatform(provider, label);
-  const bySecond = terms && !(platform && terms.exceptPlatforms?.includes(platform));
+  const bySecond = billsBySecond(provider, label);
   return billableSeconds(Math.max(0, ms) / 1000, {
     minimumSeconds: bySecond ? 0 : 60,
     incrementSeconds: bySecond ? 1 : 60,

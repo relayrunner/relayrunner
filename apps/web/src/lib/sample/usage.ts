@@ -63,6 +63,7 @@ export function sampleUsageReport(days: number): UsageReport {
     days,
     shortJobSeconds: 60,
     totals: counters(lanes),
+    wholeMinutes: tally(lanes).minutes,
     byRunner,
     byRepository: groupLanes(lanes, (lane) => lane.repository)
       .map(([repository, rows]) => {

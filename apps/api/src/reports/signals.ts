@@ -19,6 +19,7 @@
  * spot instead, narrowed to the filter's runs, over at most LIVE_DAYS.
  * The runs behind one signal row come from the same queries too (signalRuns).
  */
+import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
 import { minuteRate } from "./provider-report.ts";
@@ -419,11 +420,12 @@ async function addJobs(scope: Scope) {
     );
   const breakdown = new DayBreakdown();
   const waits = new DayWaits();
+  const billedOn = billedMinutesReader();
   for (const row of found) {
     const at = Number(row.day);
     const perMinute = rate(scope, row.labels, row.runnerGroupName, row.repositoryId, at);
     const where = { day: at, repositoryId: row.repositoryId, repository: row.repository };
-    const cost = row.billed * perMinute;
+    const cost = billedOn(row.labels, row.runnerGroupName, row.runMs, row.billed) * perMinute;
     const ref = perJob
       ? { runId: row.runId, runAttempt: row.runAttempt, jobId: row.jobId }
       : undefined;
@@ -441,12 +443,17 @@ async function addJobs(scope: Scope) {
         { ...where, signal: "runner-failures", subject: runnerSubject(row.labels) },
         row.runnerFailedJobs,
         row.runnerFailedMs,
-        row.runnerFailedBilled * perMinute,
+        billedOn(row.labels, row.runnerGroupName, row.runnerFailedMs, row.runnerFailedBilled) *
+          perMinute,
         ref,
       );
     }
     if (!perMinute || !row.shortJobs) continue;
-    const unusedMs = row.shortBilled * 60_000 - row.shortRunMs;
+    const unusedMs =
+      billedOn(row.labels, row.runnerGroupName, row.shortRunMs, row.shortBilled) * 60_000 -
+      row.shortRunMs;
+    // Billed by the second: nothing went unused.
+    if (unusedMs < 1) continue;
     rows.add(
       {
         ...where,
@@ -707,7 +714,8 @@ async function addWideRuns(scope: Scope) {
 }
 
 // Adds run-level signal jobs, counting each run once per day and workflow. `billed`: the jobs'
-// whole time was billed, rounded up per job; otherwise only part of it is the signal's.
+// whole time was billed, rounded up per job as its provider bills; otherwise only part of it is the
+// signal's.
 function addRunJobs(scope: Scope, signal: SignalId, found: RunJobRow[], billed: boolean) {
   const counted = new Set<string>();
   for (const job of found) {
@@ -718,7 +726,9 @@ function addRunJobs(scope: Scope, signal: SignalId, found: RunJobRow[], billed: 
     const key = `${at}:${job.repositoryId}:${subject}:${job.runId}`;
     const first = !counted.has(key);
     counted.add(key);
-    const minutes = job.runMs / 60_000;
+    const minutes = billed
+      ? jobBilledMinutes(labels, job.runnerGroupName, job.runMs)
+      : job.runMs / 60_000;
     scope.rows.add(
       {
         day: at,
@@ -730,7 +740,7 @@ function addRunJobs(scope: Scope, signal: SignalId, found: RunJobRow[], billed: 
       },
       first ? 1 : 0,
       job.runMs,
-      (billed ? Math.max(1, Math.ceil(minutes)) : minutes) * perMinute,
+      minutes * perMinute,
       { runId: job.runId, runAttempt: job.runAttempt, jobId: null },
     );
   }
@@ -950,7 +960,7 @@ async function addFlakyJobs(scope: Scope) {
     const at = utcDay(job.passedAt);
     const labels = JSON.parse(job.labels) as string[];
     const perMinute = rate(scope, labels, job.runnerGroupName, job.repositoryId, at);
-    const billed = Math.max(1, Math.ceil(job.runMs / 60_000));
+    const billed = jobBilledMinutes(labels, job.runnerGroupName, job.runMs);
     addJob(scope, "flaky-jobs", at, job, job.runMs, billed * perMinute);
   }
 }

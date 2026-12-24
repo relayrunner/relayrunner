@@ -28,6 +28,7 @@ import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { DAY_MS } from "../time.ts";
 import { providerOfEnvironment } from "@relayrunner/providers";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
 import type { Environment } from "./job-times.ts";
 import {
@@ -161,7 +162,7 @@ function counts(sums: Sums, runLevel: boolean): BreakdownCounts {
     runs: runLevel ? sums.runs : null,
     jobs: sums.jobs,
     minutes: tenths(sums.minutes),
-    billedMinutes: sums.billedMinutes,
+    billedMinutes: tenths(sums.billedMinutes),
     cost: cents(sums.cost),
     failures: sums.failures,
     runnerFailures: sums.runnerFailures,
@@ -337,16 +338,19 @@ export async function breakdown(
     return found;
   };
 
+  const billedOn = billedMinutesReader();
   for (const row of rows) {
     const runner = runnerOf(row);
     const { labels } = runner;
+    const runMs = Math.max(0, Number(row.run_ms));
+    const billedMinutes = billedOn(labels, row.runner_group_name, runMs, Number(row.billed));
     const sums: Sums = {
       ...emptySums(),
       jobs: Number(row.jobs),
-      minutes: Math.max(0, Number(row.run_ms)) / 60_000,
-      billedMinutes: Number(row.billed),
+      minutes: runMs / 60_000,
+      billedMinutes,
       cost:
-        Number(row.billed) *
+        billedMinutes *
         minuteRate(
           book,
           labels,

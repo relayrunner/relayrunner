@@ -27,7 +27,7 @@ export interface FlowLink {
   /** The runner's vCPUs, when its label or machine says; null when nothing does. */
   vcpus: number | null;
   jobs: number;
-  /** Minutes after rounding each job up, as the services bill. */
+  /** Minutes after rounding each job up: to the second for services that bill so, else to the minute. */
   minutes: number;
   /** Estimated USD at list price; 0 on self-hosted runners and for GitHub's runners in public repos. */
   cost: number;
@@ -46,7 +46,7 @@ export interface RouterFlow {
 /** Jobs a pick routed and their billed minutes, for the Usage page (in GET /api/usage). */
 export interface RoutedSums {
   jobs: number;
-  /** Minutes after rounding each job up, as the services bill. */
+  /** Minutes after rounding each job up to a whole one, whoever ran it. */
   minutes: number;
 }
 

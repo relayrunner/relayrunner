@@ -59,8 +59,8 @@ export function JobLengths({ report }: { report: UsageReport }) {
       name="job-lengths"
       note={
         <>
-          The average job ran {average(totals.runSeconds / Math.max(totals.jobs, 1))}. Jobs under a
-          minute still bill a whole one.
+          The average job ran {average(totals.runSeconds / Math.max(totals.jobs, 1))}. On GitHub, a
+          job under a minute still bills a whole one.
           {counted < totals.jobs && " Lengths cover the last 62 days."}
         </>
       }
