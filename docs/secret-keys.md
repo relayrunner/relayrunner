@@ -2,13 +2,13 @@
 
 The API stores the secrets workspaces give it encrypted in D1, so a copy of the database can't use them.
 
-| What                               | Where                                           | Encrypted with                     |
-| ---------------------------------- | ----------------------------------------------- | ---------------------------------- |
-| Provider tokens and sign-in grants | `provider_connection.token`                     | `PROVIDER_TOKEN_KEY` ring          |
-| Telemetry headers                  | `telemetry_export.headers`                      | `PROVIDER_TOKEN_KEY` ring          |
-| Log bucket credentials             | `log_bucket.credentials`                        | `PROVIDER_TOKEN_KEY` ring          |
-| Modal token secret                 | `modal_connection.token_secret`                 | `PROVIDER_TOKEN_KEY` ring          |
-| GitHub sign-in tokens              | `account.access_token`, `account.refresh_token` | `BETTER_AUTH_SECRET` (Better Auth) |
+| What                               | Where                                                      | Encrypted with                     |
+| ---------------------------------- | ---------------------------------------------------------- | ---------------------------------- |
+| Provider tokens and sign-in grants | `provider_connection.token`                                | `PROVIDER_TOKEN_KEY` ring          |
+| Telemetry headers                  | `telemetry_export.headers`, `telemetry_export.log_headers` | `PROVIDER_TOKEN_KEY` ring          |
+| Log bucket credentials             | `log_bucket.credentials`                                   | `PROVIDER_TOKEN_KEY` ring          |
+| Modal token secret                 | `modal_connection.token_secret`                            | `PROVIDER_TOKEN_KEY` ring          |
+| GitHub sign-in tokens              | `account.access_token`, `account.refresh_token`            | `BETTER_AUTH_SECRET` (Better Auth) |
 
 The `PROVIDER_TOKEN_KEY` ring is AES-256-GCM (`apps/api/src/providers/connections/provider-tokens.ts`). Each value starts with the version of the key that sealed it (`v1.…`) and is bound to its workspace and purpose, so it can't be opened from another row. The keys live in the Cloudflare Secrets Store, never in D1. The dashboard and API never send a stored secret back: the dashboard shows the last four characters.
 
