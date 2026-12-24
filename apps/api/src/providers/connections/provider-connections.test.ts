@@ -545,7 +545,10 @@ describe("syncing", () => {
     expect(delayed).toEqual([]);
 
     retryAfter = null;
+    const info = vi.spyOn(console, "info").mockImplementation(() => {});
     await sync(later, 1);
+    expect(JSON.stringify(info.mock.calls)).toContain("provider.sync_retry_worked");
+    info.mockRestore();
     const done = await rows();
     expect(done.jobs.map((job) => job.jobId)).toEqual(["7"]);
     expect(done.connection).toMatchObject({ failure: null, error: null, syncedThrough: later });

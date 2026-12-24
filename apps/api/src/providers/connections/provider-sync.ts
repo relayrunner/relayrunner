@@ -153,8 +153,19 @@ export async function syncConnection(
     if (usage.resetDay)
       await setReportedDay(db, workspaceId, provider, usage.resetDay, now.getTime());
     if (usage.incomplete) throw usage.incomplete;
+    if (retries)
+      log.info("provider.sync_retry_worked", "provider sync worked after waiting", {
+        provider,
+        workspaceId,
+        retries,
+      });
   } catch (error) {
-    log.warn("provider.sync_failed", "provider sync failed", { provider, workspaceId, error });
+    log.warn("provider.sync_failed", "provider sync failed", {
+      provider,
+      workspaceId,
+      retries,
+      error,
+    });
     await db
       .update(schema.providerConnection)
       .set({
@@ -163,14 +174,20 @@ export async function syncConnection(
         failedAt: now,
       })
       .where(key);
-    if (
-      error instanceof ProviderBusyError &&
-      retries < MAX_BUSY_RETRIES &&
-      error.retryAfterSeconds <= MAX_BUSY_WAIT_SECONDS
-    )
+    if (!(error instanceof ProviderBusyError)) return;
+    const { retryAfterSeconds } = error;
+    const retrying = retries < MAX_BUSY_RETRIES && retryAfterSeconds <= MAX_BUSY_WAIT_SECONDS;
+    log.info("provider.sync_busy", "provider asked the sync to wait", {
+      provider,
+      workspaceId,
+      retries,
+      retryAfterSeconds,
+      retrying,
+    });
+    if (retrying)
       await env.INSTALLATION_TASKS.send(
         { ...syncTask(workspaceId, provider), retries: retries + 1 },
-        { delaySeconds: error.retryAfterSeconds },
+        { delaySeconds: retryAfterSeconds },
       );
   }
 }
