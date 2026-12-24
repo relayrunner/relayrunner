@@ -195,15 +195,25 @@ export async function settledJobRollup(db: Db, installationId: number, window: W
 
 /**
  * One installation's job_detail_day rows, a UTC day each, for exactly the jobs that finished in the
- * window. A day's least busy jobs can be in rows with repository 0 and no names (capRows).
+ * window. A day's least busy jobs can be in rows with repository 0 and no names (capRows). With
+ * `runs`, every row has its runs: a day built without them is read from job_timing.
  */
-export async function settledJobDetail(db: Db, installationId: number, window: Window) {
+export async function settledJobDetail(
+  db: Db,
+  installationId: number,
+  window: Window,
+  { runs = false } = {},
+) {
   const { detail, dirty } = await watermarks(db, installationId);
   const { from, to } = window;
   const stretches = stretchesAround(utcDay(from), [from, to], DAY_MS, detail, dirty);
-  return settledRows(db, DETAIL, installationId, window, DAY_MS, stretches, (a, b) =>
-    jobDetailRows(db, installationId, a, b),
-  );
+  const build = (a: number, b: number) => jobDetailRows(db, installationId, a, b, from);
+  const rows = await settledRows(db, DETAIL, installationId, window, DAY_MS, stretches, build);
+  if (!runs) return rows;
+  const unfilled = new Set(rows.filter((row) => row.runs === null).map((row) => row.at));
+  const filled = rows.filter((row) => !unfilled.has(row.at));
+  for (const day of unfilled) filled.push(...(await build(day, day + DAY_MS)));
+  return filled;
 }
 
 /** The installation a workspace's jobs are on, or null when it has none. */

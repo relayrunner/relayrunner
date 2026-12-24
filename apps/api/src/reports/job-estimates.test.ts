@@ -6,10 +6,11 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
+import { DAY_MS } from "../time.ts";
+import { historyQuery } from "./job-estimate-days.ts";
 import {
   estimateJobs,
   type History,
-  historyQuery,
   type JobHistory,
   narrow,
   type RelayPick,
@@ -525,7 +526,7 @@ describe("GET /workspaces/:id/job-estimates", () => {
     expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
 
     const { meta } = await db.run(
-      historyQuery(workspaceId, [8810], new Date(NOW - 30 * 86_400_000)),
+      historyQuery(workspaceId, { from: NOW - 30 * DAY_MS, to: NOW }, [8810]),
     );
     // A few rows a job: its own, its picks and the sorter.
     expect(meta.rows_read).toBeLessThan(count * 12);

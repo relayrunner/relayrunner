@@ -10,6 +10,7 @@
 import { and, eq, lt, max, min, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { log } from "../log.ts";
+import { savedEstimates } from "../reports/job-estimate-days.ts";
 import { finishedIn } from "../reports/job-sql.ts";
 import { savedJobTimes } from "../reports/job-times.ts";
 import { savedFlow } from "../reports/router-flow.ts";
@@ -20,7 +21,7 @@ import { lastMarked, unmarkedSince } from "./job-rollup-dirty.ts";
 
 const saved = schema.jobReportDay;
 
-const REPORTS: SavedReport<unknown>[] = [savedJobTimes, savedFlow, savedSetup];
+const REPORTS: SavedReport<unknown>[] = [savedJobTimes, savedFlow, savedSetup, savedEstimates];
 
 // A report reads up to about 60 days in one query, whose answer D1 limits to 50 MB. A longer day
 // stays unsaved and is read from job_timing.
@@ -83,7 +84,7 @@ async function nextUnsaved(
 
 /**
  * Saves each report's next unsaved day in [floor, to), whole UTC days job_timing still holds, and
- * deletes the days it no longer reads. Returns whether more are left.
+ * deletes the days it no longer reads. Returns whether more are left, gradual reports aside.
  */
 export async function saveNextReportDays(
   db: Db,
@@ -100,7 +101,8 @@ export async function saveNextReportDays(
       const day = await nextUnsaved(db, installationId, report, oldest, to);
       if (day === null) continue;
       await saveDay(db, installationId, report, day);
-      more ||= (await nextUnsaved(db, installationId, report, oldest, to)) !== null;
+      if (!report.gradual)
+        more ||= (await nextUnsaved(db, installationId, report, oldest, to)) !== null;
     }
   } catch (error) {
     // A deploy ahead of its migration.

@@ -585,6 +585,23 @@ describe("syncing", () => {
     expect(await labels()).toEqual(["namespace-profile-b"]);
   });
 
+  test("the hourly cron spreads the syncs out instead of starting them together", async () => {
+    stubDepot();
+    for (let i = 0; i < 2; i++)
+      await connect((await owner()).cookie, "depot", { token: "good-token-1234" });
+    const delays: number[] = [];
+    await syncProviderConnections({
+      ...env,
+      INSTALLATION_TASKS: {
+        sendBatch: async (messages: { delaySeconds?: number }[]) =>
+          void delays.push(...messages.map((message) => message.delaySeconds ?? 0)),
+      } as unknown as Env["INSTALLATION_TASKS"],
+    });
+    expect(delays.length).toBeGreaterThan(1);
+    expect(new Set(delays).size).toBe(delays.length);
+    expect(Math.max(...delays)).toBeLessThan(20 * 60);
+  });
+
   test("a refused token is recorded on the connection instead of thrown", async () => {
     stubDepot();
     const { workspace, cookie } = await owner();

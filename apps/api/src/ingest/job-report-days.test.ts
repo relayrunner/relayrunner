@@ -5,10 +5,12 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetPriceBook } from "../providers/prices/prices.ts";
+import { jobEstimates } from "../reports/job-estimates.ts";
 import { jobTimesReport } from "../reports/job-times.ts";
 import { withPrior } from "../reports/report-window.ts";
 import { routerFlow } from "../reports/router-flow.ts";
 import { hostedLabelUse, routerSetup } from "../reports/router-setup.ts";
+import { resolveRunnerOrder } from "../routing/runner-orders.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { resaveReportDay, saveNextReportDays } from "./job-report-days.ts";
@@ -111,7 +113,7 @@ async function fill(ws: { id: string; installationId: number }) {
         skipped: run % 4 ? [] : [{ key: "machine", reason: "machine_full" }],
         notInOrder: [],
         machine: [],
-        github: [],
+        github: ["ubuntu-latest"],
         waitedAt: run % 8 === 0 ? new Date(completedAt) : null,
       });
   }
@@ -136,17 +138,22 @@ function ordered(value: unknown): unknown {
 
 const window = { from: NOW - 7 * DAY_MS, to: NOW };
 
+const estimatesOf = async (workspaceId: string) =>
+  jobEstimates(db, workspaceId, await resolveRunnerOrder(db, workspaceId), undefined, NOW);
+
 async function reports(workspaceId: string) {
   return ordered({
     times: await jobTimesReport(db, workspaceId, withPrior(window), {}, NOW),
     flow: await routerFlow(db, workspaceId, window, {}, NOW),
     setup: await routerSetup(db, workspaceId, NOW),
     labels: await hostedLabelUse(db, workspaceId, NOW - 10 * DAY_MS),
+    estimates: await estimatesOf(workspaceId),
   }) as {
     times: Awaited<ReturnType<typeof jobTimesReport>>;
     flow: Awaited<ReturnType<typeof routerFlow>>;
     setup: Awaited<ReturnType<typeof routerSetup>>;
     labels: Awaited<ReturnType<typeof hostedLabelUse>>;
+    estimates: Awaited<ReturnType<typeof estimatesOf>>;
   };
 }
 
@@ -182,9 +189,10 @@ describe("saved report days", () => {
     expect(before.times.environments.some((env) => env.missed > 0)).toBe(true);
     expect(before.setup.workflows.some((row) => row.routedRuns > 0)).toBe(true);
     expect(before.labels.length).toBeGreaterThan(0);
+    expect(before.estimates.jobs.length).toBeGreaterThan(0);
 
     expect(await saveAll(ws.installationId)).toBe(16);
-    expect(await savedRows(ws.installationId)).toHaveLength(16 * 3);
+    expect(await savedRows(ws.installationId)).toHaveLength(16 * 4);
     expect(await reports(ws.id)).toEqual(before);
   });
 
@@ -198,6 +206,7 @@ describe("saved report days", () => {
       "/job-times?days=7",
       `/workspaces/${ws.id}/router-setup`,
       `/workspaces/${ws.id}/provider-setup`,
+      `/workspaces/${ws.id}/job-estimates`,
     ];
     const answers = async () => {
       const all = [];
@@ -264,7 +273,7 @@ describe("saved report days", () => {
     await markJobsDirty(db, ws.installationId, sql`completed_at = ${late + HOUR_MS}`, NOW);
     expect(await flow()).toBe(3);
     await runJobRollup(db, ws.installationId, NOW);
-    expect(await savedRows(ws.installationId)).toHaveLength(9);
+    expect(await savedRows(ws.installationId)).toHaveLength(12);
     expect(await flow()).toBe(3);
   });
 
@@ -285,6 +294,52 @@ describe("saved report days", () => {
       .where(sql`installation_id = ${ws.installationId}`);
     const cost = (flow: typeof before) => flow.links.reduce((sum, link) => sum + link.cost, 0);
     expect(cost(await routerFlow(db, ws.id, window, {}, NOW))).toBeLessThan(cost(before));
+  });
+
+  test("job estimates follow a repo's visibility and its first pick after its days are saved", async () => {
+    const ws = await workspace();
+    await fill(ws);
+    const [app, oss] = [ws.installationId * 10, ws.installationId * 10 + 1];
+    // Nothing of the second repo's was routed yet.
+    await db.run(sql`update route_decision set repository_id = -repository_id
+      where repository_id = ${oss}`);
+    await saveAll(ws.installationId);
+    const repos = async () =>
+      new Set((await estimatesOf(ws.id)).jobs.map(({ repositoryId }) => repositoryId));
+    expect(await repos()).toEqual(new Set([app]));
+
+    await db.run(sql`update route_decision set repository_id = -repository_id
+      where repository_id = ${-oss}`);
+    await db.run(sql`update github_repository set private = not private
+      where installation_id = ${ws.installationId}`);
+    // The saved days say none of the new picks placed a job until they're saved again.
+    await db.run(sql`update job_report_day set version = 0
+      where installation_id = ${ws.installationId} and day >= ${TODAY - 5 * DAY_MS}`);
+    const partly = await estimatesOf(ws.id);
+    expect(new Set(partly.jobs.map(({ repositoryId }) => repositoryId))).toEqual(
+      new Set([app, oss]),
+    );
+    await db.run(sql`delete from job_report_day where installation_id = ${ws.installationId}`);
+    const unsaved = await estimatesOf(ws.id);
+    const timesOf = ({ jobs }: typeof unsaved) =>
+      ordered(jobs.map(({ runs: _runs, ...job }) => job));
+    expect(timesOf(partly)).toEqual(timesOf(unsaved));
+  });
+
+  test("saves job estimates' days without queuing runs for them", async () => {
+    const ws = await workspace();
+    await fill(ws);
+    await saveAll(ws.installationId);
+    await db.run(sql`delete from job_report_day
+      where installation_id = ${ws.installationId} and report = 'job-estimates'`);
+    const estimated = async () =>
+      (await savedRows(ws.installationId)).filter((row) => row.report === "job-estimates").length;
+    for (const days of [1, 2]) {
+      expect(await saveNextReportDays(db, ws.installationId, oldestRollupDay(NOW), TODAY)).toBe(
+        false,
+      );
+      expect(await estimated()).toBe(days);
+    }
   });
 
   test("splits a day whose prices changed partway", async () => {
@@ -387,10 +442,11 @@ describe("saved report days", () => {
     ];
     // Today isn't over.
     expect(await days()).toEqual([floor, TODAY - 3 * DAY_MS]);
-    // Router setup only looks back a month.
+    // Router setup and job estimates only look back a month.
     expect((await savedRows(ws.installationId)).map((row) => row.report)).toEqual([
       "job-times",
       "router-flow",
+      "job-estimates",
       "job-times",
       "router-flow",
       "router-setup",
@@ -407,10 +463,10 @@ describe("saved report days", () => {
         .insert(schema.jobTiming)
         .values(timing(ws.installationId, TODAY - day * DAY_MS + HOUR_MS));
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(true);
-    expect(await savedRows(ws.installationId)).toHaveLength(3);
+    expect(await savedRows(ws.installationId)).toHaveLength(4);
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(false);
     const rows = await savedRows(ws.installationId);
-    expect(rows).toHaveLength(6);
+    expect(rows).toHaveLength(8);
 
     await db
       .insert(schema.jobTiming)
@@ -419,8 +475,8 @@ describe("saved report days", () => {
     await runJobRollup(db, ws.installationId, NOW);
     const again = await savedRows(ws.installationId);
     // Its newest marked day is the one with the new job.
-    expect(again.slice(3).map((row) => row.rows)).not.toEqual(rows.slice(3).map((row) => row.rows));
-    expect(again.slice(0, 3)).toEqual(rows.slice(0, 3));
+    expect(again.slice(4).map((row) => row.rows)).not.toEqual(rows.slice(4).map((row) => row.rows));
+    expect(again.slice(0, 4)).toEqual(rows.slice(0, 4));
   });
 
   test("keeps nothing read before a day was marked", async () => {

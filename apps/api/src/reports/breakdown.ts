@@ -194,6 +194,8 @@ interface Part {
   runnerGroupName: string | null;
   machineId: string | null;
   isPrivate: boolean | null;
+  /** Null where the runs are listed on their own (readRuns). */
+  runs: number | null;
   jobs: number;
   runMs: number;
   billed: number;
@@ -225,11 +227,14 @@ type RunRow = Record<`d${number}`, string | number | null> & { day: number; run:
 const dims = (row: Record<string, unknown>, n: number) =>
   Array.from({ length: n }, (_, i) => row[`d${i}`] as string | number | null);
 
+// The cuts by what a job was, which job_detail_day's rows are named by.
+const DETAIL_CUTS = new Set<BreakdownBy>(["repository", "workflow", "job", "job_type"]);
+
 /**
  * Which rollup answers a cut: job_rollup_hour for who ran the jobs, job_detail_day for what they
  * were, or null when neither can. The hours don't know a job's repo, and neither knows a run's
- * starter or branch, or how many runs there were. Days that end at a midnight between two of the
- * rollup's rows can't be told apart.
+ * starter or branch. Days that end at a midnight between two of the rollup's rows can't be told
+ * apart.
  */
 function rollupFor({
   by,
@@ -240,7 +245,7 @@ function rollupFor({
 }: BreakdownOptions): "hours" | "days" | null {
   if (hasRunFilters(filters)) return null;
   const byRunner = by === "provider" || by === "runner" || by === "os";
-  if (!byRunner && by !== "job" && by !== "job_type") return null;
+  if (!byRunner && !DETAIL_CUTS.has(by)) return null;
   const table = byRunner && !repoName ? "hours" : "days";
   const rowMinutes = table === "hours" ? 60 : 24 * 60;
   return perDay && utcOffset % rowMinutes !== 0 ? null : table;
@@ -268,6 +273,7 @@ async function rolledUp(
       runnerGroupName,
       machineId,
       isPrivate: row.public ? false : null,
+      runs: "runs" in row ? row.runs : null,
       jobs: row.jobs,
       runMs: row.runMs,
       billed: row.roundedMinutes,
@@ -282,12 +288,12 @@ async function rolledUp(
       .filter((row) => row.ran === 1)
       .map((row) => part(row, []));
   const valuesOf = (row: JobDetailRow): Dims | null => {
-    if (by !== "job" && by !== "job_type") return [];
+    if (!DETAIL_CUTS.has(by)) return [];
     // A day's least busy jobs, summed together (capRows).
     if (!row.repositoryId) return null;
-    return [by === "job" ? row.repository : row.repositoryId, row.workflow || null, row.job];
+    return [by === "job_type" ? row.repositoryId : row.repository, row.workflow || null, row.job];
   };
-  return (await settledJobDetail(db, installationId, window))
+  return (await settledJobDetail(db, installationId, window, { runs: RUN_LEVEL.has(by) }))
     .filter((row) => !repoName || row.repository === repoName)
     .map((row) => part(row, valuesOf(row)));
 }
@@ -357,6 +363,7 @@ export async function breakdown(
       runnerGroupName: row.runner_group_name,
       machineId: row.machine_id,
       isPrivate: row.private === null ? null : Boolean(row.private),
+      runs: null,
       jobs: Number(row.jobs),
       runMs: Number(row.run_ms),
       billed: Number(row.billed),
@@ -487,7 +494,7 @@ export async function breakdown(
     const billedMinutes = billedOn(labels, runnerGroupName, runMs, part.billed);
     const pricedAt = prices.at(prices.of(part.at));
     const sums: Sums = {
-      runs: 0,
+      runs: part.runs ?? 0,
       jobs,
       minutes: runMs / 60_000,
       billedMinutes,
@@ -508,8 +515,8 @@ export async function breakdown(
     const bucket = dayOf(group, part.day);
     if (bucket) addSums(bucket, sums);
   }
-  // Only run-level cuts, which never need the environment. Oldest first: a run counts once, on the
-  // first day its jobs finished.
+  // Only run-level cuts read from job_timing, which never need the environment. Oldest first: a run
+  // counts once, on the first day its jobs finished.
   for (const row of runRows) {
     const group = groupFor(metaOf(dims(row, columns.length)));
     const run = Number(row.run);

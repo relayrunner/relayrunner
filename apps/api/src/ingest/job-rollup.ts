@@ -27,7 +27,7 @@
  * there and delete good rows.
  */
 import { sql } from "drizzle-orm";
-import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
+import { type Db, createDb, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { DURATION_MS, jobRoutingPick, OK, PICK, WAIT_MS } from "../reports/job-sql.ts";
@@ -70,6 +70,9 @@ const SPREAD_SECONDS = 20 * 60;
 // that holds up webhook writes. D1 runs one query at a time. The wait is random: with a fixed one,
 // tasks that once ran together (after a stall or a shared retry) would run together every minute.
 const CATCH_UP_DELAY_SECONDS = { min: 30, max: 90 };
+// A refill of job_detail_day's runs builds this many days per hourly run, for this many installations.
+// The busiest installation's day takes D1 about half a second, so few of them go one after another.
+const RUNS_REFILL = { days: 5, installations: 60 };
 const KEYS = ["runner", "provider", "usageType", "public", "step", "ran"] as const;
 const HISTOGRAMS = ["okRunHist", "otherRunHist", "waitHist"] as const;
 // A row's representative runner, outside the key (src/db/schema.ts).
@@ -361,7 +364,7 @@ export async function runJobRollup(
   const floor = oldestRollupDay(now);
   await db
     .insert(state)
-    .values({ installationId, builtThrough: new Date(floor) })
+    .values({ installationId, builtThrough: new Date(floor), detailRunsFrom: new Date(floor) })
     .onConflictDoNothing();
   const [current] = await db
     .select({
@@ -437,12 +440,49 @@ export async function runJobRollup(
 }
 
 /**
+ * Fills the runs of an installation's next `days` days of job_detail_day that were built without them,
+ * newest first, back to the oldest day job_timing holds whole. Readers count an unfilled day's runs
+ * from job_timing, and detail_built_through stays where it is, so nothing else reads differently.
+ * TODO: remove once no installation's detail_runs_from is null or after its oldest day.
+ */
+export async function refillDetailRuns(
+  db: Db,
+  installationId: number,
+  now = Date.now(),
+  days = RUNS_REFILL.days,
+) {
+  const floor = oldestRollupDay(now);
+  const [current] = await db
+    .select({
+      from: sql<number | null>`coalesce(${state.detailRunsFrom}, ${state.detailBuiltThrough})`,
+    })
+    .from(state)
+    .where(sql`${state.installationId} = ${installationId}`);
+  if (current?.from == null) return;
+  let from = Number(current.from);
+  for (let built = 0; built < days && from > floor; built++) {
+    from -= DAY_MS;
+    await rebuildJobDetail(db, installationId, from, now);
+    await db
+      .update(state)
+      .set({
+        ...NOT_A_MARK,
+        detailRunsFrom: sql`min(coalesce(${state.detailRunsFrom}, ${from}), ${from})`,
+      })
+      .where(sql`${state.installationId} = ${installationId}`);
+  }
+}
+
+/**
  * The `job-rollup` installation task. A run that is still backfilling queues the next one
  * CATCH_UP_DELAY_SECONDS later instead of waiting for the hourly cron, so a new installation's
- * 61-day backfill takes about an hour, a day per run.
+ * 61-day backfill takes about an hour, a day per run. With `refillRuns`, it also runs refillDetailRuns.
  */
-export async function jobRollupTask(env: Env, installationId: number) {
-  if (!(await runJobRollup(createDb(env.DB), installationId))) return;
+export async function jobRollupTask(env: Env, installationId: number, refillRuns = false) {
+  const db = createDb(env.DB);
+  const behind = await runJobRollup(db, installationId);
+  if (refillRuns) await refillDetailRuns(db, installationId);
+  if (!behind) return;
   const { min, max } = CATCH_UP_DELAY_SECONDS;
   await env.INSTALLATION_TASKS.send(
     { kind: "job-rollup", installationId },
@@ -452,35 +492,49 @@ export async function jobRollupTask(env: Env, installationId: number) {
 
 /**
  * Queues a `job-rollup` task for each installation a workspace uses that has work: no rollup yet,
- * dirty days, a built_through behind today, or a job finished since the hours it last built.
+ * dirty days, a built_through behind today, or a job finished since the hours it last built. The
+ * first few still without job_detail_day's older runs refill them too.
  */
 export async function enqueueJobRollups(env: Env, now = Date.now()) {
   const db = createDb(env.DB);
   const installation = schema.githubInstallation;
   const t = schema.jobTiming;
+  const unfilled = sql`(${state.detailBuiltThrough} is not null
+    and coalesce(${state.detailRunsFrom}, ${state.detailBuiltThrough}) > ${oldestRollupDay(now)})`;
   const rows = await db
-    .all<{ id: number }>(
+    .all<{ id: number; unfilled: number }>(
       sql`
-    select ${installation.id} as id from ${installation}
+    select ${installation.id} as id, coalesce(${unfilled}, 0) as unfilled from ${installation}
       left join ${state} on ${state.installationId} = ${installation.id}
     where ${installation.suspendedAt} is null
       and exists (select 1 from ${schema.workspace}
         where ${schema.workspace.installationId} = ${installation.id})
-      and (${state.installationId} is null or ${state.dirtyDays} <> '[]'
+      and (${state.installationId} is null or ${unfilled} or ${state.dirtyDays} <> '[]'
         or ${state.builtThrough} < ${utcDay(now)}
         or coalesce(${state.detailBuiltThrough}, 0)
           < ${utcDay(now - ROLLUP_REBUILD_HOURS * HOUR_MS)}
         or exists (select 1 from ${t} where ${t.installationId} = ${installation.id}
-          and ${t.completedAt} >= ${state.builtThrough} - ${ROLLUP_REBUILD_HOURS * HOUR_MS}))`,
+          and ${t.completedAt} >= ${state.builtThrough} - ${ROLLUP_REBUILD_HOURS * HOUR_MS}))
+    order by ${installation.id}`,
     )
     // A deploy ahead of its migration: nothing to build until the tables exist.
     .catch((error: unknown) => {
-      if (isMissingTable(error)) return [];
+      if (isMissingTable(error) || isMissingColumn(error)) return [];
       throw error;
     });
+  const refilling = new Set(
+    rows
+      .filter((row) => row.unfilled)
+      .slice(0, RUNS_REFILL.installations)
+      .map(({ id }) => id),
+  );
   await enqueueInstallationTasks(
     env,
-    rows.map(({ id }) => ({ kind: "job-rollup", installationId: Number(id) })),
+    rows.map(({ id }) => ({
+      kind: "job-rollup",
+      installationId: Number(id),
+      ...(refilling.has(id) && { refillRuns: true }),
+    })),
     SPREAD_SECONDS,
   );
   return rows.length;
