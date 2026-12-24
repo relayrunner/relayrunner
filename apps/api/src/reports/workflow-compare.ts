@@ -14,7 +14,7 @@
 // job_timing_job_idx (repository, workflow) over the window, capped at JOB_LIMIT rows.
 import { environmentFor, environmentProvider, nameMachines } from "./environments.ts";
 import { billedMinutesOn, jobBilledMinutes } from "./billed-minutes.ts";
-import { inWorkspace, matrixName, RAN, BILLED_MINUTES } from "./job-sql.ts";
+import { inWorkspace, matrixName, RAN, BILLED_MINUTES, DURATION_MS } from "./job-sql.ts";
 import { jobFilterSql } from "./run-filters.ts";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import type {
@@ -70,7 +70,7 @@ function runPartsQuery(workspaceId: string, { from, to }: Window, filters: RunFi
       ${timing.machineId} as machine_id, count(*) as jobs,
       sum(coalesce(${timing.conclusion} = 'success', 0)) as ok,
       sum(${BILLED_MINUTES}) as billed,
-      sum(${timing.completedAt} - ${timing.startedAt}) as run_ms,
+      sum(${DURATION_MS}) as run_ms,
       min(coalesce(${timing.queuedAt}, ${timing.startedAt})) as first_queued,
       max(${timing.completedAt}) as last_completed
     from ${timing}
