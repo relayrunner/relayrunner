@@ -68,12 +68,19 @@ export async function cached<T>(key: string, ttlMs: number, read: () => Promise<
 
 /**
  * The rows `query` reads over `prior`, a window that has ended (a trend's), kept for SETTLED_MS.
- * The window moves to 10-minute marks first, so loads minutes apart ask for the same rows.
+ * The window moves to 10-minute marks first, so loads minutes apart ask for the same rows. `read`
+ * runs the query some other way than all at once, such as a day at a time.
  */
-export function cachedPrior<T>(db: Db, prior: Window, query: (window: Window) => SQL) {
-  const built = query(settledWindow(prior));
-  const { sql, params } = dialect.sqlToQuery(built);
-  return cached(JSON.stringify([sql, params]), SETTLED_MS, () => db.all<T>(built));
+export function cachedPrior<T>(
+  db: Db,
+  prior: Window,
+  query: (window: Window) => SQL,
+  read: (query: (window: Window) => SQL, window: Window) => Promise<T[]> = async (query, window) =>
+    db.all<T>(query(window)),
+) {
+  const window = settledWindow(prior);
+  const { sql, params } = dialect.sqlToQuery(query(window));
+  return cached(JSON.stringify([sql, params]), SETTLED_MS, () => read(query, window));
 }
 
 const SETTLE_MS = 10 * 60_000;
