@@ -2613,6 +2613,12 @@ export const exportStatus = () => ({
   logsSkippedAt: integer("logs_skipped_at", { mode: "timestamp_ms" }),
 });
 
+/**
+ * What the dashboard may show of a saved telemetry header: its last four characters, and its whole
+ * `value` only when someone saved it as not secret.
+ */
+export type HeaderHint = { name: string; hint: string; value?: string };
+
 export const telemetryExport = sqliteTable("telemetry_export", {
   workspaceId: text("workspace_id")
     .primaryKey()
@@ -2622,15 +2628,11 @@ export const telemetryExport = sqliteTable("telemetry_export", {
   endpoint: text("endpoint").notNull(),
   // "v<key version>.<iv>.<ciphertext>" of a JSON object of header name to value.
   headers: text("headers").notNull(),
-  headerHints: text("header_hints", { mode: "json" })
-    .$type<{ name: string; hint: string }[]>()
-    .notNull(),
+  headerHints: text("header_hints", { mode: "json" }).$type<HeaderHint[]>().notNull(),
   // Headers that go only with job logs, kept the same way: each is added to `headers`, or replaces
   // the one with its name. Null when logs use `headers` as they are.
   logHeaders: text("log_headers"),
-  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<
-    { name: string; hint: string }[]
-  >(),
+  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<HeaderHint[]>(),
   // The resource's service.name.
   serviceName: text("service_name").notNull(),
   // Traces. Logs are exportStatus's `logs`; a pause stops both.

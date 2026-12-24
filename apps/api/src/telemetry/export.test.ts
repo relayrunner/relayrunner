@@ -185,6 +185,63 @@ describe("telemetry settings", () => {
     expect(await cleared.json()).toMatchObject({ logHeaders: [] });
   });
 
+  test("only a header saved as not secret can be read back", async () => {
+    const { cookie, workspace } = await owner();
+    const dataset = { name: "x-dataset", value: "ci-traces", secret: false };
+    const put = async (header: object, changes: object = {}) =>
+      (await (await save(cookie, { ...settings, headers: [header], ...changes })).json()) as {
+        headers?: unknown;
+      };
+    const readable = [{ name: "x-dataset", hint: "aces", value: "ci-traces" }];
+    const hidden = [{ name: "x-dataset", hint: "aces" }];
+
+    expect((await put(dataset)).headers).toEqual(readable);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    expect(await (await testing.call(env, "/telemetry", member.cookie)).json()).toMatchObject({
+      headers: readable,
+    });
+    // It still goes out, and a save that doesn't say keeps it readable.
+    expect((await put({ name: "x-dataset" })).headers).toEqual(readable);
+    const sent = stubEndpoint();
+    await testing.call(env, "/telemetry/test", cookie, {});
+    expect(sent[0]!.headers.get("x-dataset")).toBe("ci-traces");
+    vi.unstubAllGlobals();
+
+    // Made secret, it can't be revealed without its value, in either list.
+    expect((await put({ name: "x-dataset", secret: true })).headers).toEqual(hidden);
+    const refused = {
+      error: {
+        code: "TELEMETRY_HEADER_MISSING",
+        message: "Enter the value for x-dataset again to stop keeping it secret.",
+      },
+    };
+    expect(await put({ name: "x-dataset", secret: false })).toMatchObject(refused);
+    await put({ name: "x-dataset" }, { logHeaders: [{ name: "x-logs", value: "secret-logs" }] });
+    expect(
+      await put({ name: "x-dataset" }, { logHeaders: [{ name: "x-logs", secret: false }] }),
+    ).toMatchObject({ error: { code: "TELEMETRY_HEADER_MISSING" } });
+    expect((await put({ name: "x-dataset" })).headers).toEqual(hidden);
+
+    // A short secret has no hint, since four characters could be all of it.
+    expect((await put({ name: "x-org", value: "1234" })).headers).toEqual([
+      { name: "x-org", hint: "" },
+    ]);
+
+    // A value is secret unless the save says otherwise.
+    expect((await put({ name: "x-dataset", value: "ci-traces" })).headers).toEqual(hidden);
+    // Making the same value readable shows in Activity.
+    const changes = async () => {
+      const response = await testing.call(env, "/activity?filter=settings", cookie);
+      const { items } = (await response.json()) as { items: { type: string }[] };
+      return items.filter((item) => item.type === "settings.log_destination").length;
+    };
+    const before = await changes();
+    expect((await put(dataset)).headers).toEqual(readable);
+    expect(await changes()).toBe(before + 1);
+    await put({ name: "x-dataset" });
+    expect(await changes()).toBe(before + 1);
+  });
+
   test("still works before the migration adds the log headers", async () => {
     const early = await testing.createTestEnv({
       env: { PROVIDER_TOKEN_KEY: env.PROVIDER_TOKEN_KEY },
