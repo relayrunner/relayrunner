@@ -359,6 +359,18 @@ describe("caps", () => {
       );
   });
 
+  test("a spend limit counts past the free minutes only where a month has some", () => {
+    const order = (key: string, spendLimit: object) =>
+      runnerOrderSchema.safeParse({ steps: [{ key, spendLimit }] });
+    const saved = order("blacksmith", { usd: 5, pastFree: true });
+    expect(stepText(saved.data!.steps[0]!)).toBe(
+      "Blacksmith (while under $5/mo past the free minutes)",
+    );
+    expect(order("blacksmith", { usd: 5, once: true, pastFree: true }).success).toBe(false);
+    expect(order("depot", { usd: 5, pastFree: true }).success).toBe(false);
+    expect(order("github", { usd: 5, pastFree: true }).success).toBe(false);
+  });
+
   test("spend past the free minutes is never below what the provider billed", () => {
     expect(paidUsd(20, 3000, 0.004)).toBeCloseTo(8, 6);
     expect(paidUsd(5, 3000, 0.004)).toBe(0);

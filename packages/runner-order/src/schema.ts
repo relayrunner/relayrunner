@@ -67,8 +67,8 @@ export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
 /**
  * A spend cap: a hosted provider step passes a job on once the job's GitHub account has spent
  * `usd` on that provider this calendar month (UTC), at list prices. Only providers with list
- * prices (SPEND_LIMIT_PROVIDERS) can count spend. A provider's monthly free minutes don't count
- * (paidUsd in caps.ts), so the limit is what the account pays past them. On GitHub-hosted it's what GitHub billed the
+ * prices (SPEND_LIMIT_PROVIDERS) can count spend. With `pastFree`, a provider's monthly free
+ * minutes don't count (paidUsd in caps.ts), so the limit is what the account pays past them. On GitHub-hosted it's what GitHub billed the
  * account for Actions this month, as its billing reports it.
  *
  * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: all spend,
@@ -84,6 +84,9 @@ export const spendLimitSchema = z.object({
     .min(1, "Pick a limit from $1 to $100,000.")
     .max(100_000, "Pick a limit from $1 to $100,000."),
   once: z.literal(true).optional(),
+  // Counts only what's spent past the provider's monthly free minutes. Without it their list price
+  // counts too, as in every limit saved before this field, so none of those lets more through.
+  pastFree: z.literal(true).optional(),
 });
 export type SpendLimit = z.infer<typeof spendLimitSchema>;
 
@@ -210,6 +213,18 @@ export const runnerOrderSchema = z.object({
             code: "custom",
             path: [index, "spendLimit"],
             message: `${RUNNER_LABELS[step.key]} has no list prices, so its spend can't be counted.`,
+          });
+        if (
+          "spendLimit" in step &&
+          step.spendLimit?.pastFree &&
+          (step.spendLimit.once || !isFreeMinutesProvider(step.key))
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "spendLimit", "pastFree"],
+            message: step.spendLimit.once
+              ? "A one-time limit counts free minutes too."
+              : `${RUNNER_LABELS[step.key]} has no monthly free minutes to leave out.`,
           });
         if (step.key === "github" && step.spendLimit?.once)
           ctx.addIssue({

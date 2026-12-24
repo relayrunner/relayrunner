@@ -430,14 +430,12 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.route(hosted(2))).toMatchObject({ step: "depot", skipped: [] });
     });
 
-    test("a dollar cap leaves out the provider's free minutes", async () => {
-      await env.DB.prepare("update workspace set runner_order = ?1")
-        .bind(
-          JSON.stringify({
-            steps: [{ key: "checklane", spendLimit: { usd: 5 } }, { key: "github" }],
-          }),
-        )
-        .run();
+    test("a dollar cap leaves out the provider's free minutes when it says so", async () => {
+      const setCap = (spendLimit: object) =>
+        env.DB.prepare("update workspace set runner_order = ?1")
+          .bind(JSON.stringify({ steps: [{ key: "checklane", spendLimit }, { key: "github" }] }))
+          .run();
+      await setCap({ usd: 5, pastFree: true });
       const checklane = (runId: number) => ({
         ...job(runId),
         ...relayInputs({ checklane: ["checklane-2vcpu"], github: ["ubuntu-latest"] }),
@@ -456,6 +454,13 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await new Router(state.ctx as never, env).route(checklane(2))).toMatchObject({
         step: "github",
         skipped: [{ key: "checklane", reason: "spend_limit", spend: { spentUsd: 6, limitUsd: 5 } }],
+      });
+      // A cap saved without it counts them, as it always did.
+      await setCap({ usd: 5 });
+      await spend(5);
+      expect(await new Router(state.ctx as never, env).route(checklane(3))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "checklane", reason: "spend_limit", spend: { spentUsd: 5, limitUsd: 5 } }],
       });
     });
 

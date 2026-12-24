@@ -154,7 +154,7 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       order: {
         steps: [
           { key: "github", limit: { percent: 100, minutes: 1500 } },
-          { key: "blacksmith", spendLimit: { usd: 200 } },
+          { key: "blacksmith", spendLimit: { usd: 200, pastFree: true } },
           { key: "checklane", limit: { percent: 100, minutes: 1000 } },
           { key: "groundbox", spendLimit: { usd: 10 } },
           { key: "machine" },

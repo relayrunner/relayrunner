@@ -819,11 +819,11 @@ export class Router extends DurableObject<Env> {
         : (key, label, peek) => this.checkHealth(healthId(key, label), peek),
       // Also per account: a provider bills each GitHub org on its own.
       // Spend only grows as jobs finish, and a limit is a soft cap, so a minute-old read will do.
-      async (key, once) => {
+      async (key, { once = false, pastFree }) => {
         const free =
-          once || !isFreeMinutesProvider(key)
-            ? 0
-            : ((await reportedMinutes(key))?.quotaMinutes ?? usualFreeMinutes(key));
+          pastFree && isFreeMinutesProvider(key)
+            ? ((await reportedMinutes(key))?.quotaMinutes ?? usualFreeMinutes(key))
+            : 0;
         // Kept per count of free minutes, so a failed read of a provider's account only holds its
         // step back until the account reads again.
         return this.spend.get(

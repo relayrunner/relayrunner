@@ -7,8 +7,8 @@
  * GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
  * finish, so a busy month can go a little past the limit.
  *
- * A provider's monthly free minutes don't count toward the limit (accountSpend's `freeMinutes`), so it caps what
- * the account pays past them.
+ * With `pastFree`, a provider's monthly free minutes don't count toward the limit (accountSpend's
+ * `freeMinutes`), so it caps what the account pays past them.
  *
  * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
  * account has spent on the provider since someone last reset it, never starting over.

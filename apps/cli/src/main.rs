@@ -234,7 +234,7 @@ const COMMANDS: &[Command] = &[
             ),
             (
                 "<step>",
-                "Use provider[:cap][:once|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:1500min, github:80%:strict, github:wait=10m, depot:max=32vcpu or runloft:$5:skip. Caps use N%, Nmin or $N in whole numbers; :once makes a $N cap a one-time limit, and :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
+                "Use provider[:cap][:once|:past-free|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:1500min, github:80%:strict, github:wait=10m, depot:max=32vcpu or runloft:$5:skip. Caps use N%, Nmin or $N in whole numbers; :once makes a $N cap a one-time limit, :past-free makes it count only what's spent past the free minutes, and :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
             ),
         ],
     ),

@@ -1,6 +1,7 @@
 import type { HostedProviderId } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
+  isPastFreeLimit,
   isFreeMinutesProvider,
   isStrictLimit,
   isUsableCount,
@@ -40,13 +41,14 @@ export function minutesLeftOut(key: RunnerKey, free: FreeMinutes | null | undefi
 
 /**
  * What a step's spend cap counts: everything since the last reset for a one-time limit, else the
- * month's spend past `freeMinutes`.
+ * month's spend, past `freeMinutes` unless the cap was saved to count them.
  */
 export function stepSpend(spend: ProviderSpend, step: RunnerStep, freeMinutes: number) {
   const key = step.key as HostedProviderId;
   if (isOneTimeLimit(step)) return spend.totals[key];
   const spent = spend.month[key];
-  if (spent === undefined || !freeMinutes) return spent;
+  const countsFree = "spendLimit" in step && step.spendLimit && !isPastFreeLimit(step);
+  if (spent === undefined || !freeMinutes || countsFree) return spent;
   return paidUsd(spent, freeMinutes, spend.freeMinuteUsd?.[key] ?? 0, spend.billed?.[key]);
 }
 
@@ -105,7 +107,7 @@ function capText(prev: RunnerStep): string | null {
   if ("spendLimit" in prev && prev.spendLimit)
     return isOneTimeLimit(prev)
       ? `Once ${label} spend reaches $${prev.spendLimit.usd.toLocaleString("en-US")} total`
-      : `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}`;
+      : `Once $${prev.spendLimit.usd.toLocaleString("en-US")} is spent on ${label}${isPastFreeLimit(prev) ? " past its free minutes" : ""}`;
   return null;
 }
 
@@ -190,8 +192,8 @@ export function uncappedGitHubText(
 
 /**
  * A step's spend limit when this month's spend has reached it, with that spend: GitHub's bill past
- * included minutes across connected accounts, or a usage-billed provider's list-price spend past
- * its free minutes. Null under the limit, without one, or when the spend couldn't be read.
+ * included minutes across connected accounts, or a usage-billed provider's list-price spend
+ * (stepSpend). Null under the limit, without one, or when the spend couldn't be read.
  */
 export function spendCapReached(
   step: RunnerStep,

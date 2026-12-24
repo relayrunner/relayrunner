@@ -1,11 +1,17 @@
 // A step in words, for the Activity log. Apart from core.ts, which the dashboard's first load includes.
-import { isOneTimeLimit, isStrictLimit, machineStepLabel, maxWaitOf } from "./core.ts";
+import {
+  isOneTimeLimit,
+  isPastFreeLimit,
+  isStrictLimit,
+  machineStepLabel,
+  maxWaitOf,
+} from "./core.ts";
 import { maxRunningOf, runningText } from "./running.ts";
 import type { RunnerStep } from "./schema.ts";
 
 /**
  * A step's cap, without its quota: "When available", "While under 80%", "While under 1,500 min",
- * "While under $100/mo",
+ * "While under $100/mo", "While under $5/mo past the free minutes",
  * "While under $10 total" (a one-time limit), "No cap".
  */
 function ruleText(step: RunnerStep) {
@@ -15,7 +21,7 @@ function ruleText(step: RunnerStep) {
     return `While under ${minutes ? `${minutes.toLocaleString("en-US")} min` : `${percent}%`}`;
   }
   if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
+    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}${isPastFreeLimit(step) ? " past the free minutes" : ""}`;
   return "No cap";
 }
 

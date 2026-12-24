@@ -1359,7 +1359,8 @@ type Cap =
   | { kind: "zero"; strict?: true }
   | { kind: "minutes"; minutes: number; strict?: true }
   | { kind: "percent"; percent: number; strict?: true }
-  | { kind: "usd"; usd: number; once?: true }
+  // Without `pastFree` a provider's free minutes count too, as in caps saved before it existed.
+  | { kind: "usd"; usd: number; once?: true; pastFree?: true }
   | { kind: "none" };
 
 const isMinutesCap = (cap: Cap) =>
@@ -1377,8 +1378,7 @@ function capOf(step: RunnerStep): Cap {
     return percent >= 100 ? { kind: "zero", strict } : { kind: "percent", percent, strict };
   }
   if ("spendLimit" in step && step.spendLimit) {
-    const { usd, once } = step.spendLimit;
-    return { kind: "usd", usd, once };
+    return { kind: "usd", ...step.spendLimit };
   }
   return { kind: "none" };
 }
@@ -1395,7 +1395,14 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
     return { ...base, limit } as RunnerStep;
   }
   if (cap.kind === "usd")
-    return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
+    return {
+      ...base,
+      spendLimit: {
+        usd: cap.usd,
+        ...(cap.once && { once: true }),
+        ...(cap.pastFree && { pastFree: true }),
+      },
+    } as RunnerStep;
   return base as RunnerStep;
 }
 
@@ -1585,7 +1592,9 @@ function CapMenu({
     kind: "usd",
     usd: amount,
     once: oneTime || undefined,
+    pastFree: (!oneTime && options.noun === "free") || undefined,
   });
+  const countsFree = cap.kind === "usd" && options.noun === "free" && !once && !cap.pastFree;
   const units: CapUnit[] = [
     ...((options.zero.allowed && included !== null) || cap.kind === "minutes"
       ? (["minutes"] as const)
@@ -1673,7 +1682,9 @@ function CapMenu({
               ? `Stops within the ${n(included)} ${options.noun} min`
               : once || options.unread
                 ? `Counts the ${options.noun} min too${once ? "" : ` until ${label}'s account can be read`}`
-                : `Counts spend after ${n(included)} ${options.noun} min`}
+                : countsFree
+                  ? `Counts the ${n(included)} free min too. A new amount counts after them.`
+                  : `Counts spend after ${n(included)} ${options.noun} min`}
           </span>
         )}
       </div>

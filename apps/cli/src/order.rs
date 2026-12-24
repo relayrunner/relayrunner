@@ -7,7 +7,7 @@ use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:80%:strict, github:1500min, runloft:$5, celesto:$10:once, github:wait=10m, depot:max=32vcpu or groundbox:80%:skip. Caps use N% or Nmin of a provider's included or free minutes, or $N, in whole numbers; $N counts what's spent past those minutes; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:past-free|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:80%:strict, github:1500min, runloft:$5, celesto:$10:once, github:wait=10m, depot:max=32vcpu or groundbox:80%:skip. Caps use N% or Nmin of a provider's included or free minutes, or $N, in whole numbers; :past-free makes a $N cap count only what's spent past the free minutes; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -40,6 +40,9 @@ struct MinutesLimit {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct SpendLimit {
     usd: u64,
+    // Counts only what's spent past the provider's monthly free minutes.
+    #[serde(default, rename = "pastFree", skip_serializing_if = "is_false")]
+    past_free: bool,
     // A one-time limit: spend counts since its last reset, never starting over by itself.
     #[serde(default, skip_serializing_if = "is_false")]
     once: bool,
@@ -115,6 +118,11 @@ fn parse_step(value: &str) -> Result<Step, Error> {
                 Some(limit) if !limit.once => limit.once = true,
                 _ => return Err(usage("Put :once after a $N spend cap.")),
             }
+        } else if part == "past-free" {
+            match step.spend_limit.as_mut() {
+                Some(limit) if !limit.past_free => limit.past_free = true,
+                _ => return Err(usage("Put :past-free after a $N spend cap.")),
+            }
         } else if part == "strict" {
             match step.limit.as_mut() {
                 Some(limit) if !limit.strict => limit.strict = true,
@@ -180,6 +188,7 @@ fn parse_step(value: &str) -> Result<Step, Error> {
                 usd: number(usd)
                     .ok_or_else(|| usage("Use $ followed by a whole number for a spend cap."))?,
                 once: false,
+                past_free: false,
             });
         } else {
             return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -362,7 +371,11 @@ fn describe_steps(steps: &[Step]) -> String {
                     None => format!("while under {}%{strict}", limit.percent),
                 }
             } else if let Some(limit) = &step.spend_limit {
-                let per = if limit.once { " total" } else { "/mo" };
+                let per = match (limit.once, limit.past_free) {
+                    (true, _) => " total",
+                    (_, true) => "/mo past the free minutes",
+                    _ => "/mo",
+                };
                 format!("while under ${}{per}", limit.usd)
             } else if step.key == "machine" {
                 "when available".into()
@@ -839,7 +852,8 @@ mod tests {
             step.spend_limit,
             Some(SpendLimit {
                 usd: 10,
-                once: true
+                once: true,
+                past_free: false,
             })
         );
         assert!(step.skipped);
@@ -892,6 +906,17 @@ mod tests {
         ] {
             assert!(parse_step(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn past_free_caps_parse_round_trip_and_display() {
+        let step = parse_step("blacksmith:$5:past-free").unwrap();
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "blacksmith", "spendLimit": { "usd": 5, "pastFree": true } })
+        );
+        assert!(describe_steps(&[step]).contains("while under $5/mo past the free minutes"));
+        assert!(parse_step("blacksmith:80%:past-free").is_err());
     }
 
     #[test]

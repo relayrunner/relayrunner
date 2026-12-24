@@ -116,10 +116,10 @@ describe("capReached", () => {
   });
 
   test("a dollar cap counts what's spent past the free minutes", () => {
-    const step: RunnerStep = { key: "blacksmith", spendLimit: { usd: 20 } };
-    const reached = (blacksmith: number, free = {}) =>
+    const step: RunnerStep = { key: "blacksmith", spendLimit: { usd: 20, pastFree: true } };
+    const reached = (blacksmith: number, free = {}, of = step) =>
       spendCapReached(
-        step,
+        of,
         [],
         { month: { blacksmith }, totals: {}, freeMinuteUsd: { blacksmith: 0.004 } },
         free,
@@ -127,10 +127,14 @@ describe("capReached", () => {
     // 3,000 free minutes are worth $12, counted or not.
     expect(reached(31)).toBeNull();
     expect(reached(33)).toMatchObject({ spentUsd: 21, limitUsd: 20 });
+    // A cap saved without pastFree counts them.
+    expect(reached(20, {}, { key: "blacksmith", spendLimit: { usd: 20 } })).toMatchObject({
+      spentUsd: 20,
+    });
     // Groundbox's only come off once its connection says it has them.
     const groundbox = (free: FreeMinutesByProvider) =>
       spendCapReached(
-        { key: "groundbox", spendLimit: { usd: 5 } },
+        { key: "groundbox", spendLimit: { usd: 5, pastFree: true } },
         [],
         { month: { groundbox: 6 }, totals: {}, freeMinuteUsd: { groundbox: 0.003 } },
         free,
