@@ -11,6 +11,21 @@ const noindex: Plugin = {
   transformIndexHtml: () => [{ tag: "meta", attrs: { name: "robots", content: "noindex" } }],
 };
 
+// Leaves out of the bundle what provider files say only to the people editing them: the schema their
+// editor checks against, and the page that says a provider bills by the second.
+const trimProviderFiles: Plugin = {
+  name: "trim-provider-files",
+  enforce: "pre",
+  transform: {
+    filter: { id: /\/providers\/catalog\/[^/]+\/[^/]+\.json$/ },
+    handler(code) {
+      const { $schema: _, ...file } = JSON.parse(code);
+      if (file.billedBySecond) delete file.billedBySecond.source;
+      return { code: JSON.stringify(file), map: null };
+    },
+  },
+};
+
 export default defineConfig(({ mode, command }) => {
   const env = loadEnv(mode, process.cwd(), "");
   // In dev the API Worker (apps/api) runs separately; proxy /api to it so the
@@ -30,6 +45,7 @@ export default defineConfig(({ mode, command }) => {
     }),
     define: { "import.meta.env.DEMO": demo, "import.meta.env.SAMPLE_DATA": sampleData },
     plugins: [
+      trimProviderFiles,
       // Must run before the React plugin.
       tanstackRouter({ target: "react", autoCodeSplitting: true }),
       react(),
