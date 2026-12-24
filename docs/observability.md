@@ -101,7 +101,7 @@ quantile_over_time(0.95, {service_name="relayrunner-api"} |= "pick.finished" | j
 
 ### D1 overloads
 
-D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
+D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". It also turns every query away for a few seconds once the database uses too much in 10 seconds ("Too many resources consumed within a 10 second window"). Heavy reads on a replica seem to count toward that too: on 2026-12-24 they were followed by refusals on a primary that was nearly idle. Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
 
 `d1.slow_query` (`apps/api/src/db/watch.ts`) is written for every query that took a second or more, and for every one turned away. Only 5% of traces are kept, so use these lines to find the cause:
 
@@ -109,6 +109,7 @@ D1 runs one query at a time, so one long query holds up the rest, and past a few
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `work`       | What ran it: `GET /api/usage`, `webhook:workflow_job`, `task:signals`, `cron:sweepPicks`, or a span's name such as `pick.run`. Without one, the invocation's entrypoint names the Durable Object |
 | `result`     | `ok`, `overloaded` or `failed`                                                                                                                                                                   |
+| `reason`     | D1's message when it turned the query away or failed it: queued for too long, or too many resources                                                                                              |
 | `startedAt`  | When it was sent                                                                                                                                                                                 |
 | `durationMs` | How long it took, counting its wait behind other queries                                                                                                                                         |
 | `session`    | `true` when it went through a D1 session, so a read replica may have run it. The primary often does instead, so don't rule these out. `servedByPrimary` says which, when D1's answer did         |
