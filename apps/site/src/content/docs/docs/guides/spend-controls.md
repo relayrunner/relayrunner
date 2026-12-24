@@ -21,9 +21,9 @@ Drop step 3 if you'd rather a job fail than ever bill overage. A job that finds 
 
 ## 2. Pick the cap
 
-Open the cap on the GitHub-hosted card and choose **Included minutes**. The cap is a share of the plan's included minutes for the month. 80% leaves room for jobs you haven't routed.
+Open the cap on the GitHub-hosted card, choose **Minutes** and enter how many of the plan's included minutes to use each month. Stopping at about 80% of them, such as 2,400 of 3,000, leaves room for jobs you haven't routed.
 
-If you'd rather cap what GitHub bills you past the included minutes, choose **Monthly spend** instead. It reads what GitHub has billed the account for Actions this month, which includes artifact and cache storage past what the plan includes.
+If you'd rather cap what GitHub bills you past the included minutes, choose **Dollars** instead. It reads what GitHub has billed the account for Actions this month, which includes artifact and cache storage past what the plan includes.
 
 Each GitHub account is checked on its own.
 
@@ -33,7 +33,7 @@ The cap only helps if there's a next step. Connect at least one machine, share i
 
 ## Cap other providers too
 
-Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. If a provider's billing month doesn't start on the 1st, set its [reset day](/docs/concepts/runner-order#reset-days). Connected Groundbox, Avrea, Depot and Ubicloud accounts report theirs, so their caps follow it already. See [Spend limits](/docs/concepts/runner-order#spend-limits).
+Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way. On a provider with free minutes, a dollar cap you set there counts what you spend after they run out. You can cap those minutes instead, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. If a provider's billing month doesn't start on the 1st, set its [reset day](/docs/concepts/runner-order#reset-days). Connected Groundbox, Avrea, Depot and Ubicloud accounts report theirs, so their caps follow it already. See [Spend limits](/docs/concepts/runner-order#spend-limits).
 
 ## Watch it
 

@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { errorText } from "@/lib/api";
 import { canManage } from "@/lib/roles";
+import { type HeaderRow, newRow, savedRows, toInput } from "@/lib/telemetry-headers";
 import {
   getLogBucket,
   getTelemetry,
@@ -49,25 +50,12 @@ function originOf(url: string) {
   }
 }
 
-// A header row: a saved one has a hint and may leave its value blank to keep it.
-type HeaderRow = { name: string; value: string; hint?: string };
-
-// An API deployed before this page leaves the job log headers out.
-const savedRows = (headers: Telemetry["headers"] = []): HeaderRow[] =>
-  headers.map(({ name, hint }) => ({ name, value: "", hint }));
-
 const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const rowsFrom = (telemetry: Telemetry): HeaderRow[] =>
   telemetry.configured
     ? savedRows(telemetry.headers)
-    : PRESETS[0].headers.map((name) => ({ name, value: "" }));
-
-/** The rows with a name, as the API takes them: a blank value keeps the saved one. */
-const toInput = (rows: HeaderRow[]) =>
-  rows
-    .filter((h) => h.name.trim())
-    .map((h) => ({ name: h.name.trim(), ...(h.value.trim() && { value: h.value.trim() }) }));
+    : PRESETS[0].headers.map((name) => newRow(name));
 
 const presetFor = (telemetry: Telemetry): PresetId =>
   !telemetry.configured
@@ -161,19 +149,37 @@ function HeaderFields({
             spellCheck={false}
             className="w-48"
             value={header.name}
-            onChange={(e) => setRow(index, { name: e.target.value, hint: undefined })}
+            onChange={(e) => setRow(index, { name: e.target.value, saved: undefined })}
             placeholder="Header name"
           />
           <Input
             aria-label={`${header.name || kind} value`}
-            type="password"
+            type={header.secret ? "password" : "text"}
             autoComplete="off"
             spellCheck={false}
             className="min-w-0 flex-1 basis-48"
             value={header.value}
             onChange={(e) => setRow(index, { value: e.target.value })}
-            placeholder={header.hint && sameHost ? `Saved, ending ${header.hint}` : "Value"}
+            placeholder={
+              !header.saved || !sameHost
+                ? "Value"
+                : !header.secret && header.saved.value === undefined
+                  ? "Enter the value again to show it"
+                  : header.saved.hint
+                    ? `Saved, ending ${header.saved.hint}`
+                    : "Saved"
+            }
           />
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              aria-label={`Keep ${header.name || kind.toLowerCase()} secret`}
+              className="size-3.5 accent-[var(--color-go)]"
+              checked={header.secret}
+              onChange={(e) => setRow(index, { secret: e.target.checked })}
+            />
+            Secret
+          </label>
           <Button
             type="button"
             size="icon"
@@ -190,7 +196,7 @@ function HeaderFields({
           type="button"
           size="sm"
           variant="ghost"
-          onClick={() => onChange([...rows, { name: "", value: "" }])}
+          onClick={() => onChange([...rows, newRow()])}
         >
           <PlusIcon aria-hidden className="size-4" />
           Add header
@@ -226,13 +232,13 @@ function ExportForm({
     const next = PRESETS.find((p) => p.id === id)!;
     setPreset(id);
     setEndpoint(next.endpoint);
-    // Keep what's typed or saved under a header the preset also uses.
-    setHeaders(
-      next.headers.map(
-        (name) => headers.find((h) => sameName(h.name, name)) ?? { name, value: "" },
-      ),
-    );
-    setLogHeaders(logHeaders.filter((h) => next.headers.some((name) => sameName(name, h.name))));
+    // Keep what's typed or saved under a header the preset also uses, including one that switching
+    // to another preset dropped.
+    const find = (rows: HeaderRow[], name: string) => rows.find((h) => sameName(h.name, name));
+    const shared = [...headers, ...savedRows(telemetry.headers)];
+    const forLogs = [...logHeaders, ...savedRows(telemetry.logHeaders)];
+    setHeaders(next.headers.map((name) => find(shared, name) ?? newRow(name)));
+    setLogHeaders(next.headers.flatMap((name) => find(forLogs, name) ?? []));
   }
 
   async function run(action: () => Promise<void>) {
@@ -252,8 +258,8 @@ function ExportForm({
     void run(async () => {
       const saved = await saveTelemetry({
         endpoint,
-        headers: toInput(headers),
-        logHeaders: toInput(logHeaders),
+        headers: toInput(headers, sameHost),
+        logHeaders: toInput(logHeaders, sameHost),
         serviceName,
         enabled,
         logs,
@@ -287,7 +293,9 @@ function ExportForm({
     void run(async () => {
       const removed = await removeTelemetry();
       onChange(removed);
-      choosePreset(PRESETS[0].id);
+      setPreset(PRESETS[0].id);
+      setEndpoint(PRESETS[0].endpoint);
+      setHeaders(rowsFrom(removed));
       setLogHeaders([]);
       setServiceName(removed.serviceName);
       setLogs(removed.logs);
@@ -330,10 +338,12 @@ function ExportForm({
             <span>Headers</span>
             <HeaderFields rows={headers} onChange={setHeaders} sameHost={sameHost} />
             <p className="text-xs text-muted-foreground">
-              Values are stored encrypted and never shown again.{" "}
+              Secret values are never shown again.{" "}
               {sameHost || !telemetry.configured
                 ? "Leave a saved one blank to keep it."
-                : "A new host needs each value again."}
+                : "A new host needs each one again."}{" "}
+              Turn Secret off to keep a value like a dataset name readable. Other workspace members
+              can read it too.
             </p>
           </div>
 

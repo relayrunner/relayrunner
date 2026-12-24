@@ -7,6 +7,9 @@
  * GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
  * finish, so a busy month can go a little past the limit.
  *
+ * With `pastFree`, a provider's monthly free minutes don't count toward the limit (accountSpend's
+ * `freeMinutes`), so it caps what the account pays past them.
+ *
  * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
  * account has spent on the provider since someone last reset it, never starting over.
  */
@@ -15,9 +18,16 @@ import {
   hasListPrices,
   type HostedProviderId,
   listRate,
+  twoVcpuMinute,
   type PriceBook,
 } from "@relayrunner/providers";
-import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
+import {
+  DEFAULT_RESET_DAY,
+  FREE_MINUTES_PROVIDERS,
+  type FreeMinutesProvider,
+  paidUsd,
+  periodStart,
+} from "@relayrunner/runner-order";
 import { and, eq, gte, isNotNull, ne, not, or, sql, sum } from "drizzle-orm";
 import { cycleStart } from "../minutes/actions-billing.ts";
 import { providerDays, type ResetDays, resetDay } from "../minutes/reset-days.ts";
@@ -26,7 +36,7 @@ import { type HostedRunner, hostedRunner } from "../../ingest/runner-waits.ts";
 import { finishedIn, PICK } from "../../reports/job-sql.ts";
 import { DAY_MS } from "../../time.ts";
 import { ACCOUNT_MONTH_UNIT, JOG_CHARGED_UNIT } from "../connections/billing/types.ts";
-import { loadWorkspacePriceBook } from "./prices.ts";
+import { loadPriceBook, loadWorkspacePriceBook } from "./prices.ts";
 
 const table = schema.providerSpendMonth;
 const totals = schema.providerSpendTotal;
@@ -283,8 +293,8 @@ export async function resetProviderSpend(
 
 /**
  * What a GitHub account has spent on a provider this month, in dollars, with its login. The month
- * starts on the provider's reset day. With `once`, what it has spent against its one-time limit
- * since it was last reset.
+ * starts on the provider's reset day, and what the provider's `freeMinutes` are worth is left out.
+ * With `once`, what it has spent against its one-time limit since it was last reset.
  */
 export async function accountSpend(
   db: Db,
@@ -292,6 +302,7 @@ export async function accountSpend(
   provider: HostedProviderId,
   now = Date.now(),
   once = false,
+  freeMinutes = 0,
 ): Promise<{ account: string; spentUsd: number }> {
   const installation = schema.githubInstallation;
   if (once) {
@@ -312,17 +323,32 @@ export async function accountSpend(
       return { account: "", spentUsd: 0 };
     }
   }
-  const day = await resetDay(db, installationId, provider);
-  return spendSince(db, installationId, provider, periodStart(now, day));
+  const [day, book] = await Promise.all([
+    resetDay(db, installationId, provider),
+    freeMinutes ? loadPriceBook(db) : null,
+  ]);
+  const start = periodStart(now, day);
+  const { account, spentUsd, billedUsd } = await spendSince(db, installationId, provider, start);
+  const minuteUsd = book ? (twoVcpuMinute(provider, book, now) ?? 0) : 0;
+  return { account, spentUsd: paidUsd(spentUsd, freeMinutes, minuteUsd, billedUsd) };
 }
 
-/** What a GitHub account has spent on a provider since its month began at `start`, as accountSpend. */
+/** What one of each provider's free minutes is worth at list price, in dollars. */
+export const freeMinuteUsd = (book: PriceBook, now = Date.now()) =>
+  Object.fromEntries(
+    FREE_MINUTES_PROVIDERS.map((id) => [id, twoVcpuMinute(id, book, now) ?? 0]),
+  ) as Record<FreeMinutesProvider, number>;
+
+/**
+ * What a GitHub account has spent on a provider since its month began at `start`, as accountSpend,
+ * and what the provider itself billed it, 0 when its connection doesn't say.
+ */
 export async function spendSince(
   db: Db,
   installationId: number,
   provider: HostedProviderId,
   start: Date,
-): Promise<{ account: string; spentUsd: number }> {
+): Promise<{ account: string; spentUsd: number; billedUsd: number }> {
   const installation = schema.githubInstallation;
   // What the provider billed the account since then, when its connection reports that: the larger
   // of the two counts.
@@ -354,7 +380,8 @@ export async function spendSince(
       ),
   ]);
   const counted = (row?.usdMicros ?? 0) / MICROS;
-  return { account: row?.account ?? "", spentUsd: Math.max(counted, bill?.usd ?? 0) };
+  const billedUsd = bill?.usd ?? 0;
+  return { account: row?.account ?? "", spentUsd: Math.max(counted, billedUsd), billedUsd };
 }
 
 const billed = schema.providerDailyUsage;
@@ -373,14 +400,14 @@ const accountBill = or(
  * provider with no jobs this month is left out.
  *
  * What a connected provider billed the account counts when it's the larger: the bill also holds
- * jobs RelayRunner never routed, but lags by up to the hourly sync.
+ * jobs RelayRunner never routed, but lags by up to the hourly sync. `billed` has just the bills.
  */
 export async function workspaceSpend(
   db: Db,
   installationId: number,
   days: ResetDays,
   now = Date.now(),
-): Promise<Partial<Record<HostedProviderId, number>>> {
+): Promise<Record<"spend" | "billed", Partial<Record<HostedProviderId, number>>>> {
   const sinceStart = (row: { provider: string; start: Date }) => {
     const start = periodStart(now, days[row.provider as HostedProviderId]).getTime();
     return row.start.getTime() - start;
@@ -416,7 +443,7 @@ export async function workspaceSpend(
     const id = row.provider as HostedProviderId;
     spend[id] = Math.max(row.usdMicros / MICROS, spend[id] ?? 0);
   }
-  return spend;
+  return { spend, billed: billedUsd };
 }
 
 /**

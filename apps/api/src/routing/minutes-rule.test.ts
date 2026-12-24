@@ -15,6 +15,14 @@ const usage = (fields: Partial<MinutesUsage> = {}): MinutesUsage => ({
 });
 
 describe("minutesCheck", () => {
+  test("stops at a limit set in minutes, and at the quota when that's lower", () => {
+    const at = (usedMinutes: number, minutes: number) =>
+      minutesCheck(usage({ usedMinutes, quotaMinutes: 2000 }), { percent: 100, minutes }, NOW);
+    expect(at(1499, 1500)).toBeNull();
+    expect(at(1500, 1500)).toMatchObject({ reason: "minutes_limit", limitMinutes: 1500 });
+    expect(at(2000, 9000)).toMatchObject({ reason: "minutes_limit" });
+  });
+
   test("a plain limit lets unknown usage through", () => {
     for (const read of [
       null,

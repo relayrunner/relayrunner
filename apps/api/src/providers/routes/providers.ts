@@ -21,7 +21,8 @@ import {
   testConnection,
 } from "../connections/provider-connections.ts";
 import { providerReport, providersOverview } from "../../reports/provider-report.ts";
-import { workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
+import { loadPriceBook } from "../prices/prices.ts";
+import { freeMinuteUsd, workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
 import { providerTrends } from "../../reports/provider-trends.ts";
 import { chartBuckets, requireWindow } from "../../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../../time.ts";
@@ -154,18 +155,21 @@ export const providerRoutes = new Hono<AppEnv>()
   // provider this month, at list prices, in dollars, and against each one-time limit (`totals`,
   // since it was last reset). GitHub-hosted's comes from its own billing (GET /api/usage/actions
   // netAmount), not from here. `resetDays` has the day each provider's month starts on, where it
-  // isn't the 1st, and `reportedDays` the day a connected provider says its own does.
+  // isn't the 1st, and `reportedDays` the day a connected provider says its own does. A provider with
+  // free minutes caps only what's spent past them (paidUsd), from what one is worth
+  // (`freeMinuteUsd`) and what the provider itself billed (`billed`).
   .get("/spend", requireUser, requireWorkspace, async (c) => {
     const { db, workspace } = c.var;
     const { installationId } = workspace;
-    const [month, totals] = await Promise.all([
+    const [month, totals, book] = await Promise.all([
       resetDays(db, installationId).then(async (days) => ({
-        spend: await workspaceSpend(db, installationId, days.resetDays),
+        ...(await workspaceSpend(db, installationId, days.resetDays)),
         ...days,
       })),
       workspaceSpendTotals(db, installationId),
+      loadPriceBook(db),
     ]);
-    return c.json({ ...month, totals });
+    return c.json({ ...month, totals, freeMinuteUsd: freeMinuteUsd(book) });
   })
   // Evaluate's Boat Connect step: whether Boat can run the workspace's jobs yet, read live.
   .get("/boat/readiness", requireUser, requireWorkspace, async (c) =>

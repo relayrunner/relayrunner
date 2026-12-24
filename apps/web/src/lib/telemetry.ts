@@ -19,22 +19,27 @@ export type ExportStatus = {
   logsSkipped: { reason: string; at: string } | null;
 };
 
-/** Settings → Telemetry (GET /api/telemetry). Header values never come back, only their last four. */
+/** A saved header: the last four characters of its value (none of a short secret), and all of it only when it isn't secret. */
+export type SavedHeader = { name: string; hint: string; value?: string };
+
+/** A header to save. Leave value or secret out to keep what's saved under that name. */
+export type HeaderInput = { name: string; value?: string; secret?: boolean };
+
+/** Settings → Telemetry (GET /api/telemetry). */
 export type Telemetry = ExportStatus & {
   configured: boolean;
   endpoint: string;
-  headers: { name: string; hint: string }[];
+  headers: SavedHeader[];
   // Only job logs get these, on top of `headers` or in place of the one with the same name.
-  logHeaders: { name: string; hint: string }[];
+  logHeaders: SavedHeader[];
   serviceName: string;
   enabled: boolean;
 };
 
 export type TelemetryInput = {
   endpoint: string;
-  // Leave value out to keep the one saved under that name.
-  headers: { name: string; value?: string }[];
-  logHeaders: { name: string; value?: string }[];
+  headers: HeaderInput[];
+  logHeaders: HeaderInput[];
   serviceName: string;
   enabled: boolean;
   logs: LogChoice;

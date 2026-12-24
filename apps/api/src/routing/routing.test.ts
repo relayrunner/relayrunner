@@ -2232,7 +2232,7 @@ describe("decideRoute with a spend limit", () => {
       undefined,
       read,
     );
-    expect(read).toHaveBeenCalledWith("depot", false);
+    expect(read).toHaveBeenCalledWith("depot", { usd: 200 });
     expect(failed.runner === null && failed.reason).toContain(
       "acme has spent $250 on Depot this month, past its $200 limit",
     );
@@ -2244,7 +2244,7 @@ describe("decideRoute with a spend limit", () => {
       steps: [{ key: "depot", spendLimit: { usd: 10, once: true } }, { key: "github" }],
     };
     const decision = await decideRoute(once, job, none, undefined, undefined, read);
-    expect(read).toHaveBeenCalledWith("depot", true);
+    expect(read).toHaveBeenCalledWith("depot", { usd: 10, once: true });
     expect(decision).toMatchObject({
       step: "github",
       skipped: [{ key: "depot", reason: "spend_limit", spend: { limitUsd: 10, once: true } }],

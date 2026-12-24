@@ -10,7 +10,7 @@
 import { and, gte, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { type DecisionCount, decisionsQuery } from "../routing/route-decisions.ts";
+import { readDecisions } from "../reports/route-decision-read.ts";
 import { DAY_MS, utcDayKey } from "../time.ts";
 import { loadExclusions } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
@@ -22,8 +22,9 @@ export const OUTSIZED_MIN_ROUTED = 2_000;
 /** The workspaces past the share in the 24 hours before `at`, with their routed and seen jobs. */
 export async function outsizedWorkspaces(db: Db, at: Date, ignoredGithubIds: number[] = []) {
   const since = new Date(at.getTime() - DAY_MS);
+  const day = { from: since.getTime(), to: at.getTime() };
   const [rows, { ours }] = await Promise.all([
-    db.all<DecisionCount>(decisionsQuery(since, at)),
+    readDecisions(db, day, { origin: day.from, bucketMs: DAY_MS }),
     loadExclusions(db, ignoredGithubIds),
   ]);
   const byWorkspace = new Map<string, number>();

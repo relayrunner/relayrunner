@@ -112,6 +112,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   auto_job: "own",
   route_decision: "own",
   route_decision_relay: "own",
+  route_decision_hour: "own",
+  route_decision_hour_state: "own",
   routed_job_day: "own",
   job_rollup_hour: "own",
   job_rollup_day: "own",

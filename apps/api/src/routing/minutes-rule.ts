@@ -13,7 +13,7 @@
 // A usage that can't be read (no quota, not read yet, a read error) never blocks a step, unless its
 // limit is strict: then the step goes by the last count for STALE_MINUTES_HOURS, so one failed read
 // doesn't move jobs, and passes the job on after that until a fresh count says there's room.
-import { isUsableCount, type MinutesLimit } from "@relayrunner/runner-order";
+import { isUsableCount, limitMinutes, type MinutesLimit } from "@relayrunner/runner-order";
 
 /** What a minutes limit reads: a GitHub account's usage (AccountUsage), or Blacksmith's. */
 export interface MinutesUsage {
@@ -32,7 +32,7 @@ export const RUNWAY_HOURS = 2;
 
 /** Why a limited GitHub or Blacksmith step passed a job on, with the numbers the Activity page shows. */
 export interface MinutesSkip {
-  // minutes_limit: used is at or past `percent` of the quota.
+  // minutes_limit: used is at or past `percent` of the quota, or `limitMinutes`.
   // minutes_runway: under the limit, but fewer quota minutes are left than RUNWAY_HOURS of
   // recent burn.
   reason: "minutes_limit" | "minutes_runway";
@@ -40,6 +40,8 @@ export interface MinutesSkip {
   usedMinutes: number;
   quotaMinutes: number;
   percent: number;
+  // The limit in minutes, when it was set that way.
+  limitMinutes?: number;
   burnRatePerHour: number | null;
 }
 
@@ -61,7 +63,7 @@ export function minutesCheck(
   limit: MinutesLimit,
   now = Date.now(),
 ): MinutesSkip | MinutesUnknown | null {
-  const { percent, strict = false } = limit;
+  const { percent, minutes, strict = false } = limit;
   if (!isUsableCount(usage, strict, now)) {
     if (!strict) return null;
     // Without a quota there's no count to go by, however recent the read.
@@ -69,8 +71,15 @@ export function minutesCheck(
     return { reason: "minutes_unknown", account: usage?.accountLogin ?? "", readAt };
   }
   const { usedMinutes, quotaMinutes, burnRatePerHour, accountLogin } = usage;
-  const skip = { account: accountLogin, usedMinutes, quotaMinutes, percent, burnRatePerHour };
-  if (usedMinutes >= (quotaMinutes * percent) / 100) return { reason: "minutes_limit", ...skip };
+  const skip = {
+    account: accountLogin,
+    usedMinutes,
+    quotaMinutes,
+    percent,
+    ...(minutes && { limitMinutes: minutes }),
+    burnRatePerHour,
+  };
+  if (usedMinutes >= limitMinutes(limit, quotaMinutes)) return { reason: "minutes_limit", ...skip };
   if (burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * RUNWAY_HOURS)
     return { reason: "minutes_runway", ...skip };
   return null;
