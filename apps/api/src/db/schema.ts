@@ -2842,10 +2842,11 @@ export const jobTypeSetting = sqliteTable(
   ],
 );
 
-// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts): a cron
-// task, an installation's queued task, or a workspace's broken integration. One row per
-// thing, by `key`. It opens on a failure and clears on the next success; alerts go out when it
-// passes its threshold, twice more over the next week while it stays open, and when it clears.
+// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts):
+// a cron task, an installation's queued task, a provider's usage syncs, or a workspace's broken
+// integration. One row per thing, by `key`. It opens on a failure and clears on the next success;
+// alerts go out when it passes its threshold, twice more over the next week while it stays open,
+// and when it clears.
 export const healthIssue = sqliteTable(
   "health_issue",
   {

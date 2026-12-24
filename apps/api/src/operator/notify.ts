@@ -18,7 +18,7 @@ type Route = { slack: boolean; email: boolean };
 
 export const OPERATOR_ROUTES = {
   // Problems: something of ours needs an operator, so they go to both.
-  "health-alert": { slack: true, email: true }, // failing crons, tasks, relays, and their recoveries; email only for ours (health-issues.ts)
+  "health-alert": { slack: true, email: true }, // failing crons, tasks, provider syncs, relays, and their recoveries; email only for ours (health-issues.ts)
   "dead-letter-alert": { slack: true, email: true }, // webhook dead letters rising
   "d1-overload": { slack: true, email: false }, // D1 turned queries away; most of the work retries itself
   "price-check": { slack: true, email: true }, // new prices, or a price page that stopped reading or reads again
