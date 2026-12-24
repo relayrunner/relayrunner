@@ -106,6 +106,7 @@ const API_EVENTS = [
   "installation_task.pr_files_failed",
   "installation_task.retrying",
   "installation_task.usage_month_failed",
+  "job_report_day.too_long",
   "machine.connection_taken_over",
   "machine.job",
   "machine.mac_app_first_use_not_saved",

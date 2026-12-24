@@ -3,13 +3,15 @@
 // provider labels the workspace's jobs ran on. The page's "Route a repo" sheet steps through one
 // repo at a time from this.
 //
-// Database cost: a count per day from job_timing_installation_idx alone, then ranges of that index over
-// the window, and a lookup of github_repository_installation_idx; none is a scan. A busy workspace's
-// window is read a day at a time, and days read before are kept (day-reads.ts).
-import { inWorkspace, matrixName, PICK } from "./job-sql.ts";
+// Database cost: a job_report_day row per finished day (saved-days.ts). For the rest of the window, a
+// count per day from job_timing_installation_idx alone, then ranges of that index; a busy workspace's
+// are read a day at a time, and days read before are kept (day-reads.ts). Then a lookup of
+// github_repository_installation_idx. None is a scan.
+import { finishedIn, inWorkspace, matrixName, PICK } from "./job-sql.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { type DayCount, readDays } from "./day-reads.ts";
 import type { Window } from "./report-window.ts";
+import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -27,12 +29,12 @@ export async function routerSetup(
 ): Promise<RouterSetup> {
   const since = now - DEFAULT_DAYS * DAY_MS;
   const [days, repos, installation] = await Promise.all([
-    // One after another too, for the same reason as the days (day-reads.ts).
-    readJobDays("router-setup", db, workspaceId, since, async (where) => ({
-      runs: await db.all<RunsRow>(runsQuery(where)),
-      jobs: await db.all<JobRow>(jobsQuery(where)),
-      labels: await db.all<LabelRow>(labelsQuery(where)),
-    })),
+    readSavedDays(db, workspaceId, savedSetup, sinceThen(since), {
+      read: (window) =>
+        readJobDays("router-setup", db, workspaceId, window, (part, owner) =>
+          readSetup(db, owner, part),
+        ),
+    }),
     db
       .select({
         id: repo.id,
@@ -86,39 +88,66 @@ export async function routerSetup(
  * Only jobs that asked for one label, as a relay's pick does.
  */
 export async function hostedLabelUse(db: Db, workspaceId: string, since: number) {
-  const days = await readJobDays("hosted-labels", db, workspaceId, since, (where) =>
-    db.all<LabelRow>(labelsQuery(where)),
-  );
-  return labelUse(days.flat());
+  const days = await readSavedDays(db, workspaceId, savedSetup, sinceThen(since), {
+    // The days between only need their labels read.
+    read: async (window) => {
+      const days = await readJobDays("hosted-labels", db, workspaceId, window, (part, owner) =>
+        db.all<LabelRow>(labelsQuery(finishedIn(owner, part))),
+      );
+      return days.map((labels) => ({ runs: [], jobs: [], labels }));
+    },
+  });
+  return labelUse(days.flatMap((day) => day.labels));
 }
 
-/** Reads the workspace's jobs that finished since `since`, through readDays by UTC day. */
+const sinceThen = (from: number): Window => ({ from, to: Number.MAX_SAFE_INTEGER });
+
+/** Reads the workspace's jobs that finished in `window`, through readDays by UTC day. */
 async function readJobDays<T>(
   name: string,
   db: Db,
   workspaceId: string,
-  since: number,
-  read: (where: SQL) => Promise<T>,
+  window: Window,
+  read: (window: Window, installationId: number) => Promise<T>,
 ) {
-  const origin = utcDay(since);
+  const origin = utcDay(window.from);
   // The installation comes with the counts, so days kept for one the workspace has left aren't used.
   const counts = await db.all<DayCount & { installation: number }>(sql`
     select ${table.installationId} as installation,
       cast((${table.completedAt} - ${origin}) / ${DAY_MS} as integer) as day, count(*) as rows
     from ${table}
-    where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
+    where ${finishedIn(workspaceId, window)}
     group by 1, 2`);
   const installation = counts[0]?.installation;
-  return readDays(
-    [name, installation],
-    { from: since, to: Number.MAX_SAFE_INTEGER },
-    origin,
-    counts,
-    ({ from, to }: Window) =>
-      read(sql`${table.installationId} = ${installation}
-        and ${table.completedAt} >= ${from} and ${table.completedAt} < ${to}`),
+  return readDays([name, installation], window, origin, counts, (part) =>
+    read(part, installation!),
   );
 }
+
+/** What the report reads of a stretch of its window. */
+interface SetupRows {
+  runs: RunsRow[];
+  jobs: JobRow[];
+  labels: LabelRow[];
+}
+
+// One after another, for the same reason as the days (day-reads.ts).
+async function readSetup(db: Db, installationId: number, window: Window): Promise<SetupRows> {
+  const where = finishedIn(installationId, window);
+  return {
+    runs: await db.all<RunsRow>(runsQuery(where)),
+    jobs: await db.all<JobRow>(jobsQuery(where)),
+    labels: await db.all<LabelRow>(labelsQuery(where)),
+  };
+}
+
+/** A finished day, kept as long as hostedLabelUse looks back. */
+export const savedSetup: SavedReport<SetupRows> = {
+  report: "router-setup",
+  version: 1,
+  days: 31,
+  read: readSetup,
+};
 
 interface RunsRow {
   repository_id: number;
