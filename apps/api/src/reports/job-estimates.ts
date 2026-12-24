@@ -14,12 +14,13 @@
 // Savings are orderAlternatives' (@relayrunner/api-types), over the runs that went to the runner a step's estimate is for: a run on
 // one the job no longer asks for has another price.
 //
-// Database cost: a range of job_timing_installation_idx, each job looking up its pick by
-// route_decision_pick_idx (as router-flow.ts), then each job's recent picks by primary key. The range is
-// read a day at a time, so no statement holds up D1 for long, and a day that's over is kept for
-// DAY_MS. What they add up to is kept for HISTORY_MS. Only repos the Router placed jobs in are read,
-// so a workspace that routed nothing reads a row per repo. Measured on D1 for a workspace with
-// 230,000 such jobs in the window: 6.5 seconds over the 30 days, 0.7 for the longest.
+// Database cost: a job_report_day row per finished day (saved-days.ts). A day that isn't saved is a
+// range of job_timing_installation_idx, each job looking up its pick by route_decision_pick_idx (as
+// router-flow.ts), one day per statement so that none holds up D1 for long, and is kept for DAY_MS
+// once it's over. Then each job's recent picks by primary key. What they add up to is kept for
+// HISTORY_MS. A workspace that routed nothing reads a row per repo. Measured on D1 for a workspace
+// with 230,000 routed jobs in the window, none of its days saved: 6.5 seconds over the 30 days, 0.7
+// for the longest.
 import {
   type AutoJobRow,
   type JobEstimate,
@@ -70,7 +71,14 @@ import { relayNameOf } from "../routing/route-decisions.ts";
 import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { environmentFor } from "./environments.ts";
-import { inWorkspace, jobRoutingPick, matrixName, OK, windowWhere } from "./job-sql.ts";
+import {
+  ESTIMATE_DAYS,
+  type EstimateRow,
+  historyQuery,
+  MACHINE_LABELS,
+  savedEstimates,
+} from "./job-estimate-days.ts";
+import { inWorkspace, matrixName } from "./job-sql.ts";
 import {
   addBucket,
   type Bucket,
@@ -83,17 +91,15 @@ import {
   statsOf,
   versusBaseline,
 } from "./job-times.ts";
-import { jobPerMinute, PUBLIC } from "./provider-report.ts";
+import { jobPerMinute } from "./provider-report.ts";
 import { jobBilledMinutes } from "./billed-minutes.ts";
 import { freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
+import { readSavedDays } from "./saved-days.ts";
 
-const timing = schema.jobTiming;
 const decision = schema.routeDecision;
 const repo = schema.githubRepository;
 const installation = schema.githubInstallation;
 
-/** How many days of runs, today's included, the estimates and savings are worked out from. */
-export const ESTIMATE_DAYS = 30;
 // How long the runs read for them are kept. Half an hour more or less doesn't move a month's medians.
 const HISTORY_MS = 30 * 60_000;
 // How many of a job's picks to look at to tell which relay is its own. They're of different days or
@@ -103,9 +109,6 @@ const RECENT_PICKS = 10;
 const MAX_JOBS = 100;
 // A job whose runs are usually further than this from its median, as a share of it, has no usual time.
 const MAX_SPREAD = 0.5;
-// What every job on a machine counts as asking for. All machines are one runner here, since the
-// Router picks whichever is free, and a machine's one-time label (`rr-<id>`) says nothing more.
-const MACHINE_LABELS = ["self-hosted"];
 
 // `macos-15-intel`, `macos-15-large`, `macos-latest-xlarge`.
 const MAC_VARIANT = /^macos-.+-(intel|large|xlarge)$/i;
@@ -197,55 +200,6 @@ function laneOf(labels: string[], group: string | null, isPublic: boolean): Keye
   return { ...lane, vcpus, platform };
 }
 
-interface Row {
-  repository_id: number;
-  repository: string;
-  public: number;
-  workflow_name: string | null;
-  name: string;
-  lane_labels: string;
-  lane_group: string | null;
-  step: string | null;
-  /** The keys of the steps passed over, comma separated. */
-  passed: string | null;
-  pick: number | null;
-  runs: number;
-  successes: number;
-  samples: string | null;
-}
-
-/** The jobs of `repositoryIds` in the window, by where they ran and how the Router placed them. */
-export const historyQuery = (
-  workspaceId: string,
-  repositoryIds: number[],
-  since: Date,
-  until?: number,
-) => sql`
-  with jobs as (
-    select ${timing.repositoryId} as repository_id, ${timing.repositoryFullName} as repository,
-      ${PUBLIC} as public, ${timing.workflowName} as workflow_name, ${timing.name} as name,
-      ${timing.labels} as labels, ${timing.runnerGroupName} as runner_group_name,
-      ${timing.machineId} as machine_id, ${OK} as ok, ${timing.completedAt} as completed_at,
-      ${timing.completedAt} - ${timing.startedAt} as run_ms, ${jobRoutingPick} as pick
-    from ${timing} left join ${repo} on ${repo.id} = ${timing.repositoryId}
-    where ${windowWhere(workspaceId, since, until)}
-      and ${timing.repositoryId} in (select value from json_each(${JSON.stringify(repositoryIds)}))
-  ), placed as (
-    select jobs.*, ${decision.id} as pick_id, ${decision.step} as step,
-      (select group_concat(json_extract(skip.value, '$.key'))
-        from json_each(${decision.skipped}) as skip) as passed,
-      -- One group for all machines: each job there has a label of its own.
-      jobs.machine_id is not null or coalesce(${decision.step} = 'machine', 0) as on_machine
-    from jobs left join ${decision} on ${decision.id} = jobs.pick
-  )
-  select repository_id, min(repository) as repository, public, workflow_name, name,
-    case when on_machine then ${JSON.stringify(MACHINE_LABELS)} else labels end as lane_labels,
-    case when on_machine then null else runner_group_name end as lane_group,
-    step, passed, max(pick_id) as pick, count(*) as runs, sum(ok) as successes,
-    group_concat(case when ok then completed_at || ':' || run_ms || ':' end) as samples
-  from placed
-  group by repository_id, public, workflow_name, name, lane_labels, lane_group, step, passed`;
-
 /** What an estimate needs from the history besides the job itself. */
 type Estimable = Pick<History, "lanes" | "ratios">;
 
@@ -263,12 +217,13 @@ interface Collected {
 }
 
 /**
- * The workspace's repos with a pick, read from route_decision_pick_idx alone: a row per repo, however
- * many picks each has. Most of a busy workspace's jobs can be in repos it doesn't route.
+ * The workspace's repos with a pick, and whether each is public. Reads route_decision_pick_idx alone
+ * for the picks: a row per repo, however many it has. Most of a busy workspace's jobs can be in repos
+ * it doesn't route.
  */
 export async function routedRepositories(db: Db, workspaceId: string) {
   const rows = await db
-    .select({ id: repo.id })
+    .select({ id: repo.id, private: repo.private })
     .from(repo)
     .where(
       and(
@@ -277,7 +232,7 @@ export async function routedRepositories(db: Db, workspaceId: string) {
       ),
     )
     .orderBy(repo.id);
-  return rows.map(({ id }) => id);
+  return new Map(rows.map((row) => [row.id, !row.private]));
 }
 
 /** The rows of one UTC day, kept for a day once it's over (and its last jobs are in). */
@@ -285,22 +240,32 @@ const readDay = (db: Db, workspaceId: string, repositoryIds: number[], day: numb
   cached(
     JSON.stringify(["job-estimates-day", workspaceId, repositoryIds, day]),
     now > day + DAY_MS + HOUR_MS ? DAY_MS : HISTORY_MS,
-    () => db.all<Row>(historyQuery(workspaceId, repositoryIds, new Date(day), day + DAY_MS)),
+    () =>
+      db.all<EstimateRow>(
+        historyQuery(workspaceId, { from: day, to: day + DAY_MS }, repositoryIds),
+      ),
   );
 
 async function readHistory(db: Db, workspaceId: string, now: number): Promise<History> {
   const today = utcDay(now);
   const since = today - (ESTIMATE_DAYS - 1) * DAY_MS;
-  const repositoryIds = await routedRepositories(db, workspaceId);
-  if (repositoryIds.length === 0) return { lanes: {}, ratios: {}, jobs: [] };
-  const rows: Row[] = [];
-  for (let day = since; day <= today; day += DAY_MS)
-    rows.push(...(await readDay(db, workspaceId, repositoryIds, day, now)));
+  const repositories = await routedRepositories(db, workspaceId);
+  if (repositories.size === 0) return { lanes: {}, ratios: {}, jobs: [] };
+  const window = { from: since, to: today + DAY_MS };
+  const days = await readSavedDays(db, workspaceId, savedEstimates, window, {
+    ofDay: (rows) => rows.filter((row) => repositories.has(row.repository_id)),
+    read: async ({ from, to }) => {
+      const parts: EstimateRow[][] = [];
+      for (let day = from; day < to; day += DAY_MS)
+        parts.push(await readDay(db, workspaceId, [...repositories.keys()], day, now));
+      return parts;
+    },
+  });
 
   const lanes: Record<string, Lane> = {};
   const jobs = new Map<string, Collected>();
-  for (const row of rows) {
-    const isPublic = Boolean(Number(row.public));
+  for (const row of days.flat()) {
+    const isPublic = repositories.get(row.repository_id) ?? false;
     const { key: lane, ...runner } = laneOf(
       JSON.parse(row.lane_labels) as string[],
       row.lane_group,
@@ -327,8 +292,6 @@ async function readHistory(db: Db, workspaceId: string, now: number): Promise<Hi
       picks: new Set(),
     };
     jobs.set(id, entry);
-    // The days come oldest first, so this ends up as the repo is now.
-    entry.job.isPublic = isPublic;
     addBucket(entry.buckets, lane, bucketOf(row));
     if (row.step === null || row.pick === null) continue;
     entry.picks.add(Number(row.pick));

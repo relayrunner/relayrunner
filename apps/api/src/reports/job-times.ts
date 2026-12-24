@@ -261,8 +261,8 @@ export const savedJobTimes: SavedReport<JobTimesRows> = {
   },
 };
 
-// SAMPLES' text cut to the newest SAMPLE_CAP. Each part starts with when its run completed.
-function newestSamples(text: string | null) {
+/** SAMPLES' text cut to the newest SAMPLE_CAP. Each part starts with when its run completed. */
+export function newestSamples(text: string | null) {
   const parts = text?.split(",") ?? [];
   if (parts.length <= SAMPLE_CAP) return text;
   return parts
