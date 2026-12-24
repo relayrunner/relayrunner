@@ -5,9 +5,10 @@
 import { matrixName, PICK } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import type { JobType, JobTypeSource } from "@relayrunner/api-types";
-import { and, eq, gte, sql } from "drizzle-orm";
+import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { createReplicaDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import type { Window } from "../reports/report-window.ts";
 import { partOf, type Part, type StepTime } from "../reports/step-phases.ts";
 import { classify, defineClassifier } from "./classify.ts";
 import { nameType } from "./job-type-rules.ts";
@@ -65,11 +66,14 @@ const jobType = defineClassifier({
 // big workspace fills in over a few hours instead of spending its budget at once.
 const RECENT_DAYS = 7;
 const PER_RUN = 25;
-// Most runs read only jobs that finished lately, which holds every new job a busy workspace runs.
-// Every FULL_READ_HOURS, at an hour of the installation's own, a run reads the whole week, for
-// jobs that ran once and the rest of a backlog: that read costs D1 a row per job in the week.
+// Each run reads the jobs that finished lately, which holds every new job, and one older piece of
+// the week, for jobs that ran once and the rest of a backlog. Each run's piece is further back than
+// the last's, so the hourly runs get to every job within 34 hours: 28 pieces, and a few more for
+// jobs that got older meanwhile. In one query, a busy workspace's week takes D1 seconds, which can
+// make it turn away everything else.
 const LATELY_MS = 3 * HOUR_MS;
-const FULL_READ_HOURS = 6;
+const PIECE_MS = 6 * HOUR_MS;
+const PIECES = (RECENT_DAYS * DAY_MS) / PIECE_MS;
 // An unsure answer is asked again after this long, once the job's steps or the questions may
 // have changed. The same question again is answered from the cache.
 const RECHECK_DAYS = 7;
@@ -183,12 +187,9 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
   if (!workspace || !(await aiAccess(db, workspace.id, "job_type", now))) return 0;
 
   const timing = schema.jobTiming;
-  const fullRead =
-    new Date(now).getUTCHours() % FULL_READ_HOURS === installationId % FULL_READ_HOURS;
-  const since = new Date(now - (fullRead ? RECENT_DAYS * DAY_MS : LATELY_MS));
-  const [seen, answers, settings] = await Promise.all([
-    // Each job's latest run, for its labels and steps (SQLite takes the bare columns from the
-    // row max() picks).
+  // Each job's latest run in the window, for its labels and steps (SQLite takes the bare columns
+  // from the row max() picks).
+  const jobsIn = ({ from, to }: Window) =>
     db
       .select({
         repositoryId: timing.repositoryId,
@@ -202,12 +203,20 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
       .where(
         and(
           eq(timing.installationId, installationId),
-          gte(timing.completedAt, since),
+          gte(timing.completedAt, new Date(from)),
+          lt(timing.completedAt, new Date(to)),
           // A pick only routes its run, and takes its workflow's name, so it reads as that work.
           sql`not ${PICK}`,
         ),
       )
-      .groupBy(timing.repositoryId, timing.workflowName, timing.name),
+      .groupBy(timing.repositoryId, timing.workflowName, timing.name);
+  const pieceEnd = now - (Math.floor(now / HOUR_MS) % PIECES) * PIECE_MS;
+  // One after another, the latest first: a job in both keeps its latest run.
+  const seen = [
+    ...(await jobsIn({ from: now - LATELY_MS, to: now + DAY_MS })),
+    ...(await jobsIn({ from: pieceEnd - PIECE_MS, to: pieceEnd })),
+  ];
+  const [answers, settings] = await Promise.all([
     readAnswers(db, workspace.id),
     readJobTypeSettings(db, workspace.id),
   ]);
