@@ -522,8 +522,12 @@ export async function breakdown(
   }
 
   await nameMachines(db, workspaceId, envs);
+  // Ties go by key, or the rows past `limit` would depend on the order the jobs were read in.
   const sorted = [...groups.values()].sort(
-    (a, b) => b.sums[sort] - a.sums[sort] || b.sums.minutes - a.sums.minutes,
+    (a, b) =>
+      b.sums[sort] - a.sums[sort] ||
+      b.sums.minutes - a.sums.minutes ||
+      a.meta.key.localeCompare(b.meta.key),
   );
   const shown = sorted.slice(0, limit);
   const left = sorted.slice(shown.length);

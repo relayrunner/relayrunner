@@ -168,7 +168,9 @@ function runnersOf(groups: Group[]): ProviderRunner[] {
       perMinute: group.perMinute,
       ...countsOf(group.times, group),
     }))
-    .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label));
+    .sort(
+      (a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label) || a.key.localeCompare(b.key),
+    );
 }
 
 function countsOf(times: Times, c: Sums): ProviderCounts & { stat: Stat } {
@@ -224,7 +226,12 @@ async function busiestWorkflows(
     workflows.set(key, workflow);
   }
   return [...workflows.values()]
-    .sort((a, b) => b.jobs - a.jobs || a.workflow.localeCompare(b.workflow))
+    .sort(
+      (a, b) =>
+        b.jobs - a.jobs ||
+        a.workflow.localeCompare(b.workflow) ||
+        a.repository.localeCompare(b.repository),
+    )
     .slice(0, WORKFLOW_LIMIT);
 }
 
@@ -329,7 +336,8 @@ export async function providersOverview(
     runners: runnersOf(groups),
     priorBilledMinutes: prior && totalOf(prior.get(provider) ?? []).billedMinutes,
   }));
-  providers.sort((a, b) => b.jobs - a.jobs);
+  // Ties go by name, or they'd follow the order the rows were read in.
+  providers.sort((a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider));
   return {
     days: windowDays(window),
     pricesChecked: PRICES_CHECKED,
