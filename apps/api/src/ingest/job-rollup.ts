@@ -70,9 +70,9 @@ const SPREAD_SECONDS = 20 * 60;
 // that holds up webhook writes. D1 runs one query at a time. The wait is random: with a fixed one,
 // tasks that once ran together (after a stall or a shared retry) would run together every minute.
 const CATCH_UP_DELAY_SECONDS = { min: 30, max: 90 };
-// A refill of job_detail_day's runs builds this many days per hourly run, for this many installations,
-// so its reads and writes stay a few short ones a minute.
-const RUNS_REFILL = { days: 15, installations: 20 };
+// A refill of job_detail_day's runs builds this many days per hourly run, for this many installations.
+// The busiest installation's day takes D1 about half a second, so few of them go one after another.
+const RUNS_REFILL = { days: 5, installations: 60 };
 const KEYS = ["runner", "provider", "usageType", "public", "step", "ran"] as const;
 const HISTOGRAMS = ["okRunHist", "otherRunHist", "waitHist"] as const;
 // A row's representative runner, outside the key (src/db/schema.ts).

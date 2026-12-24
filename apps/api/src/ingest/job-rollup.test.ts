@@ -653,7 +653,7 @@ describe("job rollup", () => {
     ]);
     const from = async () => (await stateOf(db, ws.installationId))?.detailRunsFrom?.getTime();
     await refillDetailRuns(db, ws.installationId, now);
-    expect(await from()).toBe(utcDay(now) - 15 * DAY_MS);
+    expect(await from()).toBe(utcDay(now) - 5 * DAY_MS);
     await refillDetailRuns(db, ws.installationId, now, 100);
     expect(await from()).toBe(oldestRollupDay(now));
     await enqueueJobRollups(queued, now);
