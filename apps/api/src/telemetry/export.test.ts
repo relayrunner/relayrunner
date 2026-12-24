@@ -152,6 +152,58 @@ describe("telemetry settings", () => {
     expect(samePath.status).toBe(200);
   });
 
+  test("headers for job logs are kept, moved and removed like the shared ones", async () => {
+    const { cookie } = await owner();
+    const logHeaders = [{ name: "x-dataset", value: "secret-logs-5678" }];
+    const view = await (await save(cookie, { ...settings, logHeaders })).json();
+    expect(view).toMatchObject({ logHeaders: [{ name: "x-dataset", hint: "5678" }] });
+    expect(JSON.stringify(view)).not.toContain("secret-logs");
+
+    // Left blank or left out, the saved value stays.
+    for (const kept of [{ logHeaders: [{ name: "x-dataset" }] }, {}])
+      expect(await (await save(cookie, { ...settings, ...kept })).json()).toMatchObject({
+        logHeaders: [{ name: "x-dataset", hint: "5678" }],
+      });
+
+    // The shared header's saved value isn't one for logs.
+    const unset = await save(cookie, { ...settings, logHeaders: [{ name: "x-honeycomb-team" }] });
+    expect(await unset.json()).toMatchObject({
+      error: {
+        code: "TELEMETRY_HEADER_MISSING",
+        message: "Enter a value for x-honeycomb-team for job logs.",
+      },
+    });
+
+    // A new host needs the value again, whether or not the request names the header.
+    const moved = { ...settings, endpoint: "https://collector.example.test" };
+    for (const blank of [{ logHeaders: [{ name: "x-dataset" }] }, {}])
+      expect(await (await save(cookie, { ...moved, ...blank })).json()).toMatchObject({
+        error: { code: "TELEMETRY_HEADER_MISSING" },
+      });
+
+    const cleared = await save(cookie, { ...settings, logHeaders: [] });
+    expect(await cleared.json()).toMatchObject({ logHeaders: [] });
+  });
+
+  test("still works before the migration adds the log headers", async () => {
+    const early = await testing.createTestEnv({
+      env: { PROVIDER_TOKEN_KEY: env.PROVIDER_TOKEN_KEY },
+    });
+    const { cookie } = await testing.signIn(early);
+    const { workspace } = await testing.createWorkspace(early, cookie, "Acme", "acme-early");
+    await testing.call(early, "/telemetry", cookie, settings, "PUT");
+    for (const column of ["log_headers", "log_header_hints"])
+      await early.DB.prepare(`alter table telemetry_export drop column ${column}`).run();
+
+    const view = await testing.call(early, "/telemetry", cookie);
+    expect(await view.json()).toMatchObject({ configured: true, logHeaders: [] });
+    const sent = stubEndpoint();
+    const { batch, acked } = batchOf([{ workspaceId: workspace.id, resource: {}, spans: [] }]);
+    await handleTelemetryBatch(batch, early);
+    expect(sent[0]!.headers.get("x-honeycomb-team")).toBe("hc-key-abcd1234");
+    expect(acked).toEqual([0]);
+  });
+
   test("refuses endpoints it shouldn't call", async () => {
     const { cookie } = await owner();
     for (const endpoint of [

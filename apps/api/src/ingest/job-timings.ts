@@ -564,7 +564,6 @@ export async function usageReport(
     shortJobSeconds: SHORT_JOB_SECONDS,
     totals: rounded(totals),
     wholeMinutes: total(ran, (row) => row.billedMinutes),
-    // Ties by name: the rollups and the raw jobs come in different orders.
     byRunner: [...byRunner.values()]
       .map(rounded)
       .sort((a, b) => b.shortCost - a.shortCost || b.jobs - a.jobs || a.key.localeCompare(b.key)),

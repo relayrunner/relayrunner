@@ -168,7 +168,9 @@ function runnersOf(groups: Group[]): ProviderRunner[] {
       perMinute: group.perMinute,
       ...countsOf(group.times, group),
     }))
-    .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label));
+    .sort(
+      (a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label) || a.key.localeCompare(b.key),
+    );
 }
 
 function countsOf(times: Times, c: Sums): ProviderCounts & { stat: Stat } {
@@ -334,7 +336,7 @@ export async function providersOverview(
     runners: runnersOf(groups),
     priorBilledMinutes: prior && totalOf(prior.get(provider) ?? []).billedMinutes,
   }));
-  // Ties by name: the rollups and the raw jobs come in different orders.
+  // Ties go by name, or they'd follow the order the rows were read in.
   providers.sort((a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider));
   return {
     days: windowDays(window),
