@@ -77,6 +77,8 @@ The check keeps its name in GitHub, so required checks keep working. `os` is `li
 
 `init` writes one relay per job. If the user wants fewer relay jobs in a busy workflow, one relay can route several jobs that start together with its `jobs` input, and each job reads its label with `runs-on: ${{ fromJSON(needs.relay.outputs.runners).test }}`. Only offer it when asked: machines don't take jobs routed this way. For a matrix job that only runs on the user's own runners, keep their labels in `runs-on` rather than routing it. See "Several jobs from one relay" in the relay inputs reference.
 
+If the user wants a job to run even when its relay fails, give it a fallback by hand: `if: ${{ !cancelled() }}` and `runs-on: ${{ needs.relay-test.outputs.runner || 'ubuntu-latest' }}`. The failed relay still fails the run unless the relay also sets `continue-on-error: true`. See "When the relay fails" in the relay inputs reference.
+
 ### Offer pull request checks
 
 If the repo has no `relayrunner.yml` (in `.github/` or the root), offer to add one with pull request checks in the same PR. They run on every pull request with no runner and no billed minute, in any repo, public ones included:
