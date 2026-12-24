@@ -235,6 +235,10 @@ export const activeKeys = (order: RunnerOrder): RunnerKey[] => [
 export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;
 
+/** Whether a step's spend limit counts only what's spent past the provider's free minutes. */
+export const isPastFreeLimit = (step: RunnerStep) =>
+  "spendLimit" in step && step.spendLimit?.pastFree === true;
+
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
   key === "machine"

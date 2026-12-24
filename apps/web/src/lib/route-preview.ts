@@ -1,4 +1,5 @@
 import {
+  limitName,
   accessText,
   fullText,
   heldText,
@@ -13,6 +14,8 @@ import {
   isFreeMinutesProvider,
   isStrictLimit,
   isUsableCount,
+  limitMinutes,
+  type MinutesLimit,
   STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
@@ -124,12 +127,12 @@ function machineVerdict(
  */
 function minutesVerdict(
   usage: { usedMinutes: number; quotaMinutes: number; burnRatePerHour: number | null },
-  limit: number,
+  limit: MinutesLimit,
   until: string,
 ) {
   const { usedMinutes, quotaMinutes, burnRatePerHour } = usage;
   const percent = usedPercent(usage);
-  const past = usedMinutes >= (quotaMinutes * limit) / 100;
+  const past = usedMinutes >= limitMinutes(limit, quotaMinutes);
   const runwayShort = !!burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * 2;
   const skip = past ? until : runwayShort ? "Skipped · under 2 hours left" : undefined;
   return { percent, past, runwayShort, takes: !skip, skip };
@@ -242,16 +245,16 @@ export function previewRoute(
         const quota = judged.account.quotaMinutes!;
         const check = minutesVerdict(
           { ...judged.account, quotaMinutes: quota },
-          step.limit.percent,
+          step.limit,
           capUntil(step),
         );
         takes = check.takes;
         skip = check.skip;
         reason = check.past
-          ? `${who} ${check.percent}% of included minutes, past the ${step.limit.percent}% limit`
+          ? `${who} ${check.percent}% of included minutes, past the ${limitName(step.limit.percent, step.limit.minutes)} limit`
           : check.runwayShort
             ? `${who} ${check.percent}% of included minutes, under 2 hours of use left`
-            : `${who} ${check.percent}% of included minutes, under the ${step.limit.percent}% limit`;
+            : `${who} ${check.percent}% of included minutes, under the ${limitName(step.limit.percent, step.limit.minutes)} limit`;
       }
     } else if (step.key === "github" && worst && worst.percent >= 100) {
       reason = billsPastQuota(worst.account)
@@ -271,14 +274,14 @@ export function previewRoute(
       } else if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
-        const check = minutesVerdict(count, step.limit.percent, capUntil(step));
+        const check = minutesVerdict(count, step.limit, capUntil(step));
         takes = check.takes;
         skip = check.skip;
         reason = check.past
-          ? `Used ${check.percent}% of the free minutes, past the ${step.limit.percent}% limit`
+          ? `Used ${check.percent}% of the free minutes, past the ${limitName(step.limit.percent, step.limit.minutes)} limit`
           : check.runwayShort
             ? `Used ${check.percent}% of the free minutes, under 2 hours of use left`
-            : `Used ${check.percent}% of the free minutes, under the ${step.limit.percent}% limit`;
+            : `Used ${check.percent}% of the free minutes, under the ${limitName(step.limit.percent, step.limit.minutes)} limit`;
       }
     } else if (
       step.key === "blacksmith" &&
@@ -289,7 +292,7 @@ export function previewRoute(
     }
     // A spend limit that's used up passes every job on until the month resets (a one-time limit,
     // until it's reset), like the Router's spend_limit skip.
-    const over = takes ? spendCapReached(step, accounts, spend) : null;
+    const over = takes ? spendCapReached(step, accounts, spend, free) : null;
     if (over) {
       takes = false;
       reason = spendText(label, { account: "This workspace", ...over });

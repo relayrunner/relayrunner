@@ -18,7 +18,7 @@
 // calendar month, or starts on the day someone set for the provider (reset-days.ts).
 // https://checklane.sh/docs/billing/free-minutes, https://usejog.com/docs/runners/#billing
 import { FREE_MINUTES, nextReset, periodStart } from "@relayrunner/runner-order";
-import { listRate } from "@relayrunner/providers";
+import { twoVcpuMinute } from "@relayrunner/providers";
 import type { Db } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { loadPriceBook } from "../prices/prices.ts";
@@ -27,12 +27,6 @@ import { resetDay } from "./reset-days.ts";
 
 /** The providers whose free minutes RelayRunner counts from their jobs' spend. */
 export type SpendMinutesProvider = "checklane" | "jog";
-
-/** The label whose minute is one of each provider's free minutes. */
-const FREE_MINUTE_LABEL: Record<SpendMinutesProvider, string> = {
-  checklane: "checklane-2vcpu",
-  jog: "jog-2vcpu",
-};
 
 export interface SpendMinutes extends MinutesUsage {
   // Always counted: there's no connection to miss. Matches the other providers' shape.
@@ -59,7 +53,7 @@ export async function spendMinutes(
   ]);
   const start = periodStart(now, day);
   const { account, spentUsd } = await spendSince(db, installationId, provider, start);
-  const perMinute = listRate(book, provider, FREE_MINUTE_LABEL[provider], now);
+  const perMinute = twoVcpuMinute(provider, book, now);
   return {
     status: "ok",
     reason: null,

@@ -27,31 +27,52 @@ import { MAX_RUNNING } from "./running.ts";
 // The Zod schemas for a runner order and retry settings, and the readers for their stored
 // columns. Kept apart from core.ts so code that only needs the constants doesn't load Zod.
 
+const MAX_LIMIT_MINUTES = 1_000_000;
+const MINUTES_RANGE = "Pick a limit from 1 to 1,000,000 minutes.";
+
 /**
  * "While under a limit": the GitHub step passes a job on once the job's GitHub account has used
  * `percent` of its included minutes this month (#117), and the Blacksmith and Groundbox steps once
  * the workspace has used `percent` of that provider's free minutes (counted only with the provider
- * connected on its provider page). A step without one always takes the job.
+ * connected on its provider page). With `minutes`, it stops at that many minutes instead (limitMinutes in
+ * caps.ts). A step without one always takes the job.
  */
-export const minutesLimitSchema = z.object({
-  percent: z
-    .number()
-    .int()
-    .min(1, "Pick a limit from 1 to 100%.")
-    .max(100, "Pick a limit from 1 to 100%."),
-  // Strict: the step also passes a job on while the usage was never read, or was last read more
-  // than STALE_MINUTES_HOURS ago. Without it, a step whose usage isn't known takes the job.
-  strict: z.literal(true).optional(),
-});
+const minutesLimitSchema = z
+  .object({
+    percent: z
+      .number()
+      .int()
+      .min(1, "Pick a limit from 1 to 100%.")
+      .max(100, "Pick a limit from 1 to 100%.")
+      .optional(),
+    minutes: z
+      .number()
+      .int("Use whole minutes.")
+      .min(1, MINUTES_RANGE)
+      .max(MAX_LIMIT_MINUTES, MINUTES_RANGE)
+      .optional(),
+    // Strict: the step also passes a job on while the usage was never read, or was last read more
+    // than STALE_MINUTES_HOURS ago. Without it, a step whose usage isn't known takes the job.
+    strict: z.literal(true).optional(),
+  })
+  .refine(
+    ({ percent, minutes }) => (minutes ? (percent ?? 100) === 100 : percent !== undefined),
+    "Set the limit's percent or its minutes, one of the two.",
+  )
+  // `percent` is 100 beside `minutes`, so a reader that only knows `percent` stops at the included
+  // or free minutes.
+  .transform(({ percent = 100, ...limit }) => ({ percent, ...limit }));
 export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
 
 /**
  * A spend cap: a hosted provider step passes a job on once the job's GitHub account has spent
  * `usd` on that provider this calendar month (UTC), at list prices. Only providers with list
- * prices (SPEND_LIMIT_PROVIDERS) can count spend. On GitHub-hosted it's what GitHub billed the
+ * prices (SPEND_LIMIT_PROVIDERS) can count spend. With `pastFree`, a provider's monthly free
+ * minutes don't count (paidUsd in caps.ts), so the limit is what the account pays past them. On GitHub-hosted it's what GitHub billed the
  * account for Actions this month, as its billing reports it.
  *
- * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: spend counts from
+ * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: all spend,
+ * free minutes included, counts from
  * when the provider's spend was last reset (or from the first job RelayRunner counted) and never
  * starts over by itself, so once it's used the step stays skipped until someone resets the
  * spend or removes the limit. Not for GitHub-hosted, whose spend is its monthly bill.
@@ -63,6 +84,9 @@ export const spendLimitSchema = z.object({
     .min(1, "Pick a limit from $1 to $100,000.")
     .max(100_000, "Pick a limit from $1 to $100,000."),
   once: z.literal(true).optional(),
+  // Counts only what's spent past the provider's monthly free minutes. Without it their list price
+  // counts too, as in every limit saved before this field, so none of those lets more through.
+  pastFree: z.literal(true).optional(),
 });
 export type SpendLimit = z.infer<typeof spendLimitSchema>;
 
@@ -189,6 +213,18 @@ export const runnerOrderSchema = z.object({
             code: "custom",
             path: [index, "spendLimit"],
             message: `${RUNNER_LABELS[step.key]} has no list prices, so its spend can't be counted.`,
+          });
+        if (
+          "spendLimit" in step &&
+          step.spendLimit?.pastFree &&
+          (step.spendLimit.once || !isFreeMinutesProvider(step.key))
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "spendLimit", "pastFree"],
+            message: step.spendLimit.once
+              ? "A one-time limit counts free minutes too."
+              : `${RUNNER_LABELS[step.key]} has no monthly free minutes to leave out.`,
           });
         if (step.key === "github" && step.spendLimit?.once)
           ctx.addIssue({
