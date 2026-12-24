@@ -102,7 +102,7 @@
       "labels": ["instabox-macos"],
       "from": "2026-12-08",
       "source": "https://instabox.sh/docs/use-cases/ci",
-      "note": "M6 macOS CI jobs, per minute, billed per second with no Mac lease."
+      "note": "M6 macOS CI jobs, per minute, rounded up to the whole minute per job, with no Mac lease."
     },
     {
       "rate": "instabox-macos-large",

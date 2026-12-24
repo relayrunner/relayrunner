@@ -6,9 +6,11 @@
 // provider for the GitHub account, from the workflow_job webhooks, at list price
 // (provider_spend_month, src/providers/prices/provider-spend.ts). That includes jobs that didn't go
 // through a relay, in every repo the RelayRunner App is installed on. Jobs in repos without the App
-// aren't seen, so the count can only fall behind.
+// aren't seen, and both bill a machine's boot and shutdown, which GitHub's job times leave out, so
+// the count runs a little behind theirs.
 //
-// Both count free minutes in 2-vCPU minutes, a bigger runner's minute using its size's share, so a
+// Both bill by the second (billedBySecond in their provider.json), so the spend counts their jobs to
+// the second. Both count free minutes in 2-vCPU minutes, a bigger runner's minute using its size's share, so a
 // month's list-price spend over the 2-vCPU minute price is the free minutes used. Checklane bills
 // the same rate per vCPU at every size, so that's exact. Jog's 8, 16 and 32 vCPU runners cost a
 // little less per vCPU (8% at 8 vCPU), so their minutes count a little short; Jog Max costs twice

@@ -8,6 +8,9 @@
   "setup": "Sign up for StarSling with GitHub and install its GitHub App on your organization from its dashboard. It doesn't run personal accounts' repos.",
   "dashboardUrl": "https://runners.starsling.dev",
   "docsUrl": "https://docs.starsling.dev",
+  "billedBySecond": {
+    "source": "https://starsling.dev/pricing"
+  },
   "routing": {
     "labelPrefixes": ["starsling-"],
     "appSlug": "starsling",

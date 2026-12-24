@@ -8,6 +8,9 @@
   "setup": "Sign in to Runloft with GitHub and install its GitHub App. Windows and macOS runners run once Runloft turns them on for your account.",
   "dashboardUrl": "https://runloft.dev/app/",
   "docsUrl": "https://runloft.dev/docs/",
+  "billedBySecond": {
+    "source": "https://runloft.dev/pricing/"
+  },
   "routing": {
     "labelPrefixes": ["runloft-"],
     "appSlug": "runloft"
