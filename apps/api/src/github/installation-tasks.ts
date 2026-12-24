@@ -36,7 +36,7 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
     case "pick-sweep":
       return removeLeftoverRunnersIn(env, task.installationId, task.scopes);
     case "provider-sync":
-      return syncConnection(env, task.workspaceId, task.provider);
+      return syncConnection(env, task.workspaceId, task.provider, new Date(), task.retries);
     case "signals":
       return signals(env, task.installationId);
     case "job-rollup":
