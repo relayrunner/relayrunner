@@ -63,7 +63,12 @@ export async function providerTrends(
   }
 
   const runners = [...groups.values()]
-    .sort((a, b) => b.jobs - a.jobs || a.env.label.localeCompare(b.env.label))
+    .sort(
+      (a, b) =>
+        b.jobs - a.jobs ||
+        a.env.label.localeCompare(b.env.label) ||
+        a.env.key.localeCompare(b.env.key),
+    )
     .slice(0, TREND_RUNNERS)
     .map(({ env, jobs, bars }) => ({
       ...env,

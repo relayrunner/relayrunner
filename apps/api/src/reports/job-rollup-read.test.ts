@@ -159,19 +159,56 @@ describe("reports on the job rollups", () => {
   test("a day's least busy jobs count in the total and the rest, without a name", async () => {
     const named = await cut({ by: "job" });
     const day = today - 3 * DAY_MS;
-    const [folded] = await db.all<{ jobs: number }>(sql`
-      select sum(jobs) as jobs from job_detail_day
-      where installation_id = ${installationId} and day = ${day} and job = 'job 1'`);
-    expect(folded!.jobs).toBeGreaterThan(0);
+    // One job on one runner: two would land on the same row without their names.
+    const [folded] = await db.all<{
+      repo: number;
+      workflow: string;
+      job: string;
+      runner: string;
+      jobs: number;
+    }>(sql`
+      select repository_id as repo, workflow, job, runner, sum(jobs) as jobs from job_detail_day
+      where installation_id = ${installationId} and day = ${day}
+      group by 1, 2, 3, 4 order by 1, 2, 3, 4 limit 1`);
+    const { repo, workflow, job: name, runner, jobs } = folded!;
     await db.run(sql`
       update job_detail_day set repository_id = 0, repository = '', workflow = '', job = ''
-      where installation_id = ${installationId} and day = ${day} and job = 'job 1'`);
+      where installation_id = ${installationId} and day = ${day} and repository_id = ${repo}
+        and workflow = ${workflow} and job = ${name} and runner = ${runner}`);
     const capped = await cut({ by: "job" });
     expect(capped.total).toEqual(named.total);
-    expect(capped.rest).toMatchObject({ jobs: folded!.jobs, rows: 1 });
+    expect(capped.rest).toMatchObject({ jobs, rows: 1 });
     const types = await cut({ by: "job_type" });
     expect(types.total.jobs).toBe(named.total.jobs);
   });
+});
+
+test("providers and rows with as many jobs come back by name", async () => {
+  const at = today - 5 * DAY_MS;
+  const tied = { startedAt: new Date(at - 60_000), queuedAt: new Date(at - 60_000) };
+  const from = at - 1;
+  const { cookie } = await testing.signIn(env);
+  const { workspace } = await testing.createWorkspace(env, cookie, "Ties", "ties");
+  // Read by their labels, `nscloud` before `ubuntu`, which isn't the order of the providers' names.
+  for (const label of [
+    "nscloud-ubuntu-24.04-amd64-4x16",
+    "ubuntu-latest",
+    "blacksmith-4vcpu-ubuntu-2404",
+  ])
+    await db.insert(schema.jobTiming).values(
+      job(at, {
+        ...tied,
+        labels: [label],
+        runnerGroupName: "Default",
+        installationId: workspace.installationId,
+      }),
+    );
+  const span = withPrior({ from, to: at + HOUR_MS });
+  const names = ["blacksmith", "github", "namespace"];
+  const overview = await providersOverview(db, workspace.id, span, null, now);
+  expect(overview.providers.map((p) => p.provider)).toEqual(names);
+  const { rows } = await breakdown(db, workspace.id, span, { by: "provider", limit: 2, now });
+  expect(rows.map((row) => row.key)).toEqual(names.slice(0, 2));
 });
 
 test("a run whose jobs finish on two days counts once, on the first", async () => {
