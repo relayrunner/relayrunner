@@ -233,3 +233,25 @@ export async function linkLeasePrice(
   await db.insert(schema.leasePrice).values({ requestId, item: "machine", listedPriceId: id });
   return id;
 }
+
+/** `db`, and the most of its `all` queries that ran at once, as D1 would have queued them. */
+export function watchOverlap(db: Db) {
+  let running = 0;
+  let most = 0;
+  const watched = new Proxy(db, {
+    get(target, name) {
+      const value = Reflect.get(target, name, target) as unknown;
+      if (name !== "all" || typeof value !== "function") return value;
+      return async (...args: unknown[]) => {
+        running += 1;
+        most = Math.max(most, running);
+        try {
+          return await (value.apply(target, args) as Promise<unknown>);
+        } finally {
+          running -= 1;
+        }
+      };
+    },
+  });
+  return { db: watched, most: () => most };
+}

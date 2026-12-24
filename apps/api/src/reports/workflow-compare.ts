@@ -26,11 +26,12 @@ import type {
   WorkflowRunner,
   WorkflowRunPoint,
 } from "@relayrunner/api-types";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { EVALUABLE_PROVIDERS, jobRate, median } from "./evaluations.ts";
 import { type Environment, FEW_RUNS } from "./job-times.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { repoPrivacy } from "./repo-privacy.ts";
 import { type Window, windowDays } from "./report-window.ts";
 
 const timing = schema.jobTiming;
@@ -40,22 +41,6 @@ export const BASELINE = "github:linux-2-core";
 
 /** Most job rows one workflow page reads, newest first. */
 export const JOB_LIMIT = 5000;
-
-// D1 allows 100 bound parameters a statement.
-const CHUNK = 90;
-
-/** Whether each repository is private, by id. Unknown repos are left out (priced as private). */
-async function repoPrivacy(db: Db, ids: number[]) {
-  const privacy = new Map<number, boolean>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const rows = await db
-      .select({ id: schema.githubRepository.id, private: schema.githubRepository.private })
-      .from(schema.githubRepository)
-      .where(inArray(schema.githubRepository.id, ids.slice(i, i + CHUNK)));
-    for (const row of rows) privacy.set(row.id, row.private);
-  }
-  return privacy;
-}
 
 const key = (repositoryId: number, workflow: string | null) =>
   `${repositoryId}\u001f${workflow ?? ""}`;

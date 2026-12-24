@@ -18,7 +18,7 @@ import { sendUninstallEvent } from "../operator/product-events.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
-import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
+import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, isNull } from "drizzle-orm";
 import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -90,7 +90,7 @@ export async function handleWebhookBatch(
   batch: MessageBatch<WebhookMessage>,
   env: Env,
 ): Promise<void> {
-  const handle = batch.queue === WEBHOOK_DLQ ? deadLetter : processMessage;
+  const handle = queueName(batch.queue) === WEBHOOK_DLQ ? deadLetter : processMessage;
   await Promise.all(batch.messages.map((msg) => handle(env, msg)));
 }
 

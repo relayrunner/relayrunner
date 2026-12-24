@@ -3,16 +3,21 @@
 // provider labels the workspace's jobs ran on. The page's "Route a repo" sheet steps through one
 // repo at a time from this.
 //
-// Database cost: four statements, run together. Three are ranges of job_timing_installation_idx
-// over the window, one a lookup of github_repository_installation_idx; none is a scan.
-import { inWorkspace, matrixName, PICK } from "./job-sql.ts";
-import { DAY_MS } from "../time.ts";
+// Database cost: a job_report_day row per finished day (saved-days.ts). For the rest of the window, a
+// count per day from job_timing_installation_idx alone, then ranges of that index; a busy workspace's
+// are read a day at a time, and days read before are kept (day-reads.ts). Then a lookup of
+// github_repository_installation_idx. None is a scan.
+import { finishedIn, inWorkspace, matrixName, PICK } from "./job-sql.ts";
+import { DAY_MS, utcDay } from "../time.ts";
+import { type DayCount, readDays } from "./day-reads.ts";
+import type { Window } from "./report-window.ts";
+import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { installationSettingsUrl } from "../github/github.ts";
 import { DEFAULT_DAYS } from "./job-times.ts";
-import type { RouterSetup, SetupJob } from "@relayrunner/api-types";
+import type { LabelUse, RouterSetup, SetupJob } from "@relayrunner/api-types";
 
 const table = schema.jobTiming;
 const repo = schema.githubRepository;
@@ -23,45 +28,13 @@ export async function routerSetup(
   now = Date.now(),
 ): Promise<RouterSetup> {
   const since = now - DEFAULT_DAYS * DAY_MS;
-  const [workflows, labels, jobs, repos, installation] = await Promise.all([
-    db.all<{
-      repository_id: number;
-      repository: string;
-      workflow: string;
-      runs: number;
-      routed_runs: number;
-    }>(sql`
-      with runs as (
-        select ${table.repositoryId} as repository_id,
-          min(${table.repositoryFullName}) as repository,
-          min(${table.workflowName}) as workflow,
-          max(${PICK}) as routed
-        from ${table}
-        where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
-          and ${table.workflowName} is not null
-        group by ${table.repositoryId}, ${table.runId}, ${table.runAttempt})
-      select repository_id, min(repository) as repository, workflow, count(*) as runs,
-        sum(routed) as routed_runs
-      from runs
-      group by repository_id, workflow`),
-    hostedLabelUse(db, workspaceId, since),
-    db.all<{
-      repository_id: number;
-      workflow: string;
-      name: string;
-      label: string;
-      runs: number;
-      ms: number | null;
-    }>(sql`
-      select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow,
-        ${table.name} as name, max(${table.labels}) as label, count(*) as runs,
-        avg(case when ${table.conclusion} = 'success'
-          then ${table.completedAt} - ${table.startedAt} end) as ms
-      from ${table}
-      where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
-        and ${table.workflowName} is not null and not ${PICK}
-        and coalesce(${table.conclusion}, '') <> 'skipped'
-      group by ${table.repositoryId}, ${table.workflowName}, ${table.name}`),
+  const [days, repos, installation] = await Promise.all([
+    readSavedDays(db, workspaceId, savedSetup, sinceThen(since), {
+      read: (window) =>
+        readJobDays("router-setup", db, workspaceId, window, (part, owner) =>
+          readSetup(db, owner, part),
+        ),
+    }),
     db
       .select({
         id: repo.id,
@@ -81,9 +54,9 @@ export async function routerSetup(
       .get(),
   ]);
 
-  const workflowKey = (row: { repository_id: number; workflow: string }) =>
-    `${row.repository_id}:${row.workflow}`;
-  const jobsByWorkflow = Map.groupBy(jobs, workflowKey);
+  const workflows = countRuns(days.flatMap(({ runs }) => runs));
+  const labels = labelUse(days.flatMap((day) => day.labels));
+  const jobsByWorkflow = Map.groupBy(sumJobs(days.flatMap(({ jobs }) => jobs)), workflowKey);
 
   return {
     days: DEFAULT_DAYS,
@@ -92,8 +65,8 @@ export async function routerSetup(
         repositoryId: row.repository_id,
         repository: row.repository,
         workflow: row.workflow,
-        runs: Number(row.runs),
-        routedRuns: Number(row.routed_runs),
+        runs: row.runs,
+        routedRuns: row.routedRuns,
         jobs: setupJobs(jobsByWorkflow.get(workflowKey(row)) ?? []),
       }))
       // Not routed first: those are what's left to set up. Then the busiest.
@@ -115,29 +88,191 @@ export async function routerSetup(
  * Only jobs that asked for one label, as a relay's pick does.
  */
 export async function hostedLabelUse(db: Db, workspaceId: string, since: number) {
-  const rows = await db.all<{ labels: string; jobs: number }>(sql`
-    select ${table.labels} as labels, count(*) as jobs
+  const days = await readSavedDays(db, workspaceId, savedSetup, sinceThen(since), {
+    // The days between only need their labels read.
+    read: async (window) => {
+      const days = await readJobDays("hosted-labels", db, workspaceId, window, (part, owner) =>
+        db.all<LabelRow>(labelsQuery(finishedIn(owner, part))),
+      );
+      return days.map((labels) => ({ runs: [], jobs: [], labels }));
+    },
+  });
+  return labelUse(days.flatMap((day) => day.labels));
+}
+
+const sinceThen = (from: number): Window => ({ from, to: Number.MAX_SAFE_INTEGER });
+
+/** Reads the workspace's jobs that finished in `window`, through readDays by UTC day. */
+async function readJobDays<T>(
+  name: string,
+  db: Db,
+  workspaceId: string,
+  window: Window,
+  read: (window: Window, installationId: number) => Promise<T>,
+) {
+  const origin = utcDay(window.from);
+  // The installation comes with the counts, so days kept for one the workspace has left aren't used.
+  const counts = await db.all<DayCount & { installation: number }>(sql`
+    select ${table.installationId} as installation,
+      cast((${table.completedAt} - ${origin}) / ${DAY_MS} as integer) as day, count(*) as rows
     from ${table}
-    where ${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since}
-      and json_array_length(${table.labels}) = 1 and coalesce(${table.conclusion}, '') <> 'skipped'
-    group by ${table.labels}`);
-  return rows
-    .flatMap((row) => {
-      const [label] = JSON.parse(row.labels) as string[];
+    where ${finishedIn(workspaceId, window)}
+    group by 1, 2`);
+  const installation = counts[0]?.installation;
+  return readDays([name, installation], window, origin, counts, (part) =>
+    read(part, installation!),
+  );
+}
+
+/** What the report reads of a stretch of its window. */
+interface SetupRows {
+  runs: RunsRow[];
+  jobs: JobRow[];
+  labels: LabelRow[];
+}
+
+// One after another, for the same reason as the days (day-reads.ts).
+async function readSetup(db: Db, installationId: number, window: Window): Promise<SetupRows> {
+  const where = finishedIn(installationId, window);
+  return {
+    runs: await db.all<RunsRow>(runsQuery(where)),
+    jobs: await db.all<JobRow>(jobsQuery(where)),
+    labels: await db.all<LabelRow>(labelsQuery(where)),
+  };
+}
+
+/** A finished day, kept as long as hostedLabelUse looks back. */
+export const savedSetup: SavedReport<SetupRows> = {
+  report: "router-setup",
+  version: 1,
+  days: 31,
+  read: readSetup,
+};
+
+interface RunsRow {
+  repository_id: number;
+  repository: string;
+  workflow: string;
+  routed: number;
+  /** Its run attempts, as `run:attempt`, comma separated. */
+  attempts: string;
+}
+
+// Lists run attempts instead of counting them: one whose jobs finish on both sides of midnight is
+// in two days, and counts once.
+const runsQuery = (where: SQL) => sql`
+  with runs as (
+    select ${table.repositoryId} as repository_id,
+      min(${table.repositoryFullName}) as repository,
+      min(${table.workflowName}) as workflow,
+      max(${PICK}) as routed,
+      ${table.runId} || ':' || ${table.runAttempt} as attempt
+    from ${table}
+    where ${where} and ${table.workflowName} is not null
+    group by ${table.repositoryId}, ${table.runId}, ${table.runAttempt})
+  select repository_id, repository, workflow, routed, group_concat(attempt) as attempts
+  from runs
+  group by repository_id, repository, workflow, routed`;
+
+interface JobRow {
+  repository_id: number;
+  workflow: string;
+  name: string;
+  label: string;
+  runs: number;
+  /** Its successful runs with a start time, and their time in all. */
+  timed: number;
+  ms: number;
+}
+
+const jobsQuery = (where: SQL) => sql`
+  select repository_id, workflow, name, max(labels) as label, count(*) as runs, count(ms) as timed,
+    coalesce(sum(ms), 0) as ms
+  from (
+    select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow,
+      ${table.name} as name, ${table.labels} as labels,
+      case when ${table.conclusion} = 'success'
+        then ${table.completedAt} - ${table.startedAt} end as ms
+    from ${table}
+    where ${where} and ${table.workflowName} is not null and not ${PICK}
+      and coalesce(${table.conclusion}, '') <> 'skipped')
+  group by repository_id, workflow, name`;
+
+interface LabelRow {
+  labels: string;
+  jobs: number;
+}
+
+const labelsQuery = (where: SQL) => sql`
+  select ${table.labels} as labels, count(*) as jobs
+  from ${table}
+  where ${where} and json_array_length(${table.labels}) = 1
+    and coalesce(${table.conclusion}, '') <> 'skipped'
+  group by ${table.labels}`;
+
+const workflowKey = (row: { repository_id: number; workflow: string }) =>
+  `${row.repository_id}:${row.workflow}`;
+const least = (a: string, b: string) => (b < a ? b : a);
+
+/** Each workflow's run attempts across the days, and how many of them had a relay. */
+function countRuns(rows: RunsRow[]) {
+  const attempts = new Map<string, Omit<RunsRow, "attempts">>();
+  for (const { attempts: list, ...row } of rows)
+    for (const attempt of list.split(",")) {
+      const id = `${row.repository_id}:${attempt}`;
+      const seen = attempts.get(id);
+      if (!seen) attempts.set(id, { ...row });
+      else {
+        seen.repository = least(seen.repository, row.repository);
+        seen.workflow = least(seen.workflow, row.workflow);
+        seen.routed = Math.max(seen.routed, row.routed);
+      }
+    }
+  return [...Map.groupBy(attempts.values(), workflowKey).values()].map((runs) => ({
+    repository_id: runs[0]!.repository_id,
+    repository: runs.map((run) => run.repository).reduce(least),
+    workflow: runs[0]!.workflow,
+    runs: runs.length,
+    routedRuns: runs.filter((run) => run.routed).length,
+  }));
+}
+
+/** Each job's runs and times summed across the days, by name, so a matrix's legs keep one order. */
+function sumJobs(rows: JobRow[]) {
+  const jobs = new Map<string, JobRow>();
+  for (const row of rows) {
+    const id = JSON.stringify([row.repository_id, row.workflow, row.name]);
+    const seen = jobs.get(id);
+    if (!seen) {
+      jobs.set(id, { ...row });
+      continue;
+    }
+    if (row.label > seen.label) seen.label = row.label;
+    seen.runs += row.runs;
+    seen.timed += row.timed;
+    seen.ms += row.ms;
+  }
+  return [...jobs.values()].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+function labelUse(rows: LabelRow[]): LabelUse[] {
+  const jobs = new Map<string, number>();
+  for (const row of rows) jobs.set(row.labels, (jobs.get(row.labels) ?? 0) + row.jobs);
+  return [...jobs]
+    .flatMap(([labels, count]) => {
+      const [label] = JSON.parse(labels) as string[];
       const key = hostedProviderOf(label);
-      return key ? [{ key, label, jobs: Number(row.jobs) }] : [];
+      return key && label ? [{ key, label, jobs: count }] : [];
     })
     .sort((a, b) => b.jobs - a.jobs || a.label.localeCompare(b.label));
 }
 
-function setupJobs(
-  rows: { name: string; label: string; runs: number; ms: number | null }[],
-): SetupJob[] {
+function setupJobs(rows: JobRow[]): SetupJob[] {
   // A matrix's legs (`test (18)`, `test (20)`) are one job in the workflow file.
   const merged = new Map<string, Omit<SetupJob, "minutes"> & { ms: number | null }>();
   for (const row of rows) {
     const name = matrixName(row.name) ?? row.name;
-    const ms = row.ms === null ? null : Number(row.ms);
+    const ms = row.timed === 0 ? null : row.ms / row.timed;
     const seen = merged.get(name);
     if (!seen) {
       const labels = JSON.parse(row.label) as string[];
@@ -145,14 +280,14 @@ function setupJobs(
         name,
         legs: 1,
         label: labels.length === 1 ? (labels[0] ?? null) : null,
-        runs: Number(row.runs),
+        runs: row.runs,
         ms,
       });
       continue;
     }
     // Legs run side by side, so the job's runs are its busiest leg's, its time the slowest leg's.
     seen.legs += 1;
-    seen.runs = Math.max(seen.runs, Number(row.runs));
+    seen.runs = Math.max(seen.runs, row.runs);
     if (ms !== null) seen.ms = Math.max(seen.ms ?? 0, ms);
   }
   return [...merged.values()]

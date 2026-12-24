@@ -2,7 +2,7 @@ import { pollActionsUsage } from "./providers/minutes/actions-billing.ts";
 import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
-import type { WebhookMessage } from "@relayrunner/github-webhooks";
+import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
@@ -99,13 +99,13 @@ async function consume(
   // Webhooks, signal rollups and trace exports work out jobs' providers (environmentFor), so
   // operator-added providers have to be loaded here too, not only for dashboard routes.
   await loadCatalog(createDb(env.DB));
-  if (batch.queue === INSTALLATION_TASK_QUEUE)
+  const queue = queueName(batch.queue);
+  if (queue === INSTALLATION_TASK_QUEUE)
     return handleInstallationTaskBatch(batch as MessageBatch<InstallationTask>, env);
-  if (batch.queue === TELEMETRY_QUEUE)
+  if (queue === TELEMETRY_QUEUE)
     return handleTelemetryBatch(batch as MessageBatch<TelemetryMessage>, env);
-  if (batch.queue === JOB_LOG_QUEUE)
-    return handleJobLogBatch(batch as MessageBatch<JobLogMessage>, env);
-  if (batch.queue === OPERATOR_PINGS_QUEUE)
+  if (queue === JOB_LOG_QUEUE) return handleJobLogBatch(batch as MessageBatch<JobLogMessage>, env);
+  if (queue === OPERATOR_PINGS_QUEUE)
     return handleOperatorPingBatch(batch as MessageBatch<OperatorPingMessage>, env);
   return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env);
 }

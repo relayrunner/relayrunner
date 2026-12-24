@@ -1,0 +1,13 @@
+import { sql } from "drizzle-orm";
+import { type Db, schema } from "../db/index.ts";
+
+const repo = schema.githubRepository;
+
+/** Whether each repository is private, by id. Unknown repos are left out (priced as private). */
+export async function repoPrivacy(db: Db, ids: number[]) {
+  // `cross join` starts from the list, so each repo is a lookup by key.
+  const rows = await db.all<{ id: number; private: number }>(sql`
+    select ${repo.id} as id, ${repo.private} as private from json_each(${JSON.stringify(ids)}) as wanted
+      cross join ${repo} on ${repo.id} = wanted.value`);
+  return new Map(rows.map((row) => [row.id, Boolean(row.private)]));
+}

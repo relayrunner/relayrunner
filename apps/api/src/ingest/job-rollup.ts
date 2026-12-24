@@ -18,6 +18,7 @@
  *    changed after it was built.
  * 4. Moves the oldest day of hours older than JOB_ROLLUP_HOURLY_DAYS into job_rollup_day, and
  *    deletes job_detail_day's days past JOB_DETAIL_DAYS.
+ * 5. Saves the next day of job_report_day and deletes its old ones (src/ingest/job-report-days.ts).
  *
  * job_rollup_day outlives the installation (src/db/schema.ts): jobRollupFlush writes everything the
  * rollup would hold into it, for the batch that deletes the installation.
@@ -35,7 +36,13 @@ import { environmentFor } from "../reports/environments.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { addHistogram, type Histogram, histogramOf } from "./job-histogram.ts";
 import { purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
-import { oldestRollupDay, ROLLUP_REBUILD_HOURS } from "./job-rollup-dirty.ts";
+import { resaveReportDay, saveNextReportDays } from "./job-report-days.ts";
+import {
+  lastMarked,
+  NOT_A_MARK,
+  oldestRollupDay,
+  ROLLUP_REBUILD_HOURS,
+} from "./job-rollup-dirty.ts";
 import {
   COUNTER_COLUMNS,
   COUNTERS,
@@ -343,8 +350,8 @@ async function flushStatements(db: Db, installationId: number, now: number) {
 /**
  * One run of an installation's rollup: builds forward from built_through (a day at a time while
  * behind today), builds the next day of job_detail_day, builds one dirty day again, compacts one
- * old day and purges job_detail_day's old days. Returns whether days are still to build. Dirty
- * days wait for the hourly runs.
+ * old day, purges job_detail_day's old days and saves the next day of job_report_day. Returns
+ * whether days are still to build. Dirty days wait for the hourly runs.
  */
 export async function runJobRollup(
   db: Db,
@@ -383,10 +390,7 @@ export async function runJobRollup(
   // max(): a task retried alongside another never moves it back.
   await db
     .update(state)
-    .set({
-      builtThrough: sql`max(${state.builtThrough}, ${built})`,
-      updatedAt: new Date(now),
-    })
+    .set({ ...NOT_A_MARK, builtThrough: sql`max(${state.builtThrough}, ${built})` })
     .where(sql`${state.installationId} = ${installationId}`);
 
   // job_detail_day builds whole UTC days, one a run, once the hours they end in are built and past
@@ -399,45 +403,37 @@ export async function runJobRollup(
     detail += DAY_MS;
     await db
       .update(state)
-      .set({ detailBuiltThrough: sql`max(coalesce(${state.detailBuiltThrough}, 0), ${detail})` })
-      .where(sql`${state.installationId} = ${installationId}`);
-  }
-
-  // The newest dirty day first. Its mark goes before the jobs are read, so a write while it's built
-  // marks it again; days job_timing no longer holds whole are dropped.
-  const dirty = current.dirtyDays
-    .filter((day) => day >= floor && day < built)
-    .sort((a, b) => b - a);
-  const [day] = dirty;
-  const stale = current.dirtyDays.filter((d) => d < floor);
-  if (day !== undefined || stale.length) {
-    await db
-      .update(state)
       .set({
-        dirtyDays: sql`(select json_group_array(value) from json_each(${state.dirtyDays})
-          where value >= ${floor} and value <> ${day ?? -1})`,
+        ...NOT_A_MARK,
+        detailBuiltThrough: sql`max(coalesce(${state.detailBuiltThrough}, 0), ${detail})`,
       })
       .where(sql`${state.installationId} = ${installationId}`);
   }
-  if (day !== undefined) {
-    try {
+
+  // The newest dirty day first. It stays marked until it's built, and after that if a write marked a
+  // day meanwhile. Days job_timing no longer holds whole are dropped.
+  const [day] = current.dirtyDays.filter((d) => d >= floor && d < built).sort((a, b) => b - a);
+  if (day !== undefined || current.dirtyDays.some((d) => d < floor)) {
+    const marked = await lastMarked(db, installationId);
+    if (day !== undefined) {
       await rebuildJobRollup(db, installationId, day, Math.min(day + DAY_MS, built), now);
       if (day < detail) await rebuildJobDetail(db, installationId, day, now);
-    } catch (error) {
-      await db
-        .update(state)
-        .set({
-          dirtyDays: sql`(select json_group_array(value) from (
-            select value from json_each(${state.dirtyDays}) union select ${day}))`,
-        })
-        .where(sql`${state.installationId} = ${installationId}`);
-      throw error;
+      await resaveReportDay(db, installationId, day, detailTo);
     }
+    await db
+      .update(state)
+      .set({
+        ...NOT_A_MARK,
+        dirtyDays: sql`(select json_group_array(value) from json_each(${state.dirtyDays})
+          where value >= ${floor} and not (value = ${day ?? -1} and ${state.updatedAt} is ${marked}))`,
+      })
+      .where(sql`${state.installationId} = ${installationId}`);
   }
 
   await compactJobRollup(db, installationId, now);
   await purgeJobDetail(db, installationId, now);
-  return built < today || detail < detailTo;
+  const saving = await saveNextReportDays(db, installationId, floor, detailTo);
+  return built < today || detail < detailTo || saving;
 }
 
 /**

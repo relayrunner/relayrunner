@@ -77,10 +77,19 @@ export function inWorkspace(
 export const before = (until?: number) =>
   until === undefined ? sql`` : sql` and ${table.completedAt} < ${until}`;
 
-/** The jobs a report counts: the workspace's, finished since `since`, run by a runner, not picks. */
-export const windowWhere = (workspaceId: string, since: Date, until?: number) =>
-  sql`${inWorkspace(workspaceId)} and ${table.completedAt} >= ${since.getTime()}${before(until)}
-    and ${RAN}`;
+/** Whose jobs a query reads: a workspace's, by its id, or an installation's, by its number. */
+export type JobOwner = string | number;
+
+const ownedBy = (owner: JobOwner) =>
+  typeof owner === "number" ? sql`${table.installationId} = ${owner}` : inWorkspace(owner);
+
+/** The owner's jobs that finished in a stretch of time, picks and jobs that never ran included. */
+export const finishedIn = (owner: JobOwner, { from, to }: { from: number; to?: number }) =>
+  sql`${ownedBy(owner)} and ${table.completedAt} >= ${from}${before(to)}`;
+
+/** The jobs a report counts: the owner's, finished since `since`, run by a runner, not picks. */
+export const windowWhere = (owner: JobOwner, since: Date, until?: number) =>
+  sql`${finishedIn(owner, { from: since.getTime(), to: until })} and ${RAN}`;
 
 // `test (node 24)` is a leg of matrix job `test`.
 export function matrixName(name: string) {

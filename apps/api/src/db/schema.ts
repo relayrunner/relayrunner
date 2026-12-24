@@ -980,6 +980,28 @@ export const jobRollupState = sqliteTable("job_rollup_state", {
   ...timestamps,
 });
 
+// A finished UTC day of an installation's jobs, as the rows a heavy report would read from job_timing
+// for it (src/ingest/job-report-days.ts), so the report reads one row a day instead of every job.
+// Built by the job rollup's runs once the day is over, and again when the day is marked dirty.
+// Purged once its report no longer reads it. Goes away with its installation.
+export const jobReportDay = sqliteTable(
+  "job_report_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The SavedReport it holds (src/reports/saved-days.ts).
+    report: text("report").notNull(),
+    // The UTC midnight starting the day the jobs finished on, as epoch ms.
+    day: integer("day").notNull(),
+    // The SavedReport's version when it was built: a report reads only rows of its own version.
+    version: integer("version").notNull(),
+    // The report's rows as gzipped JSON in base64, or null when they're too long to save.
+    rows: text("rows"),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.report, table.day] })],
+);
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
 // rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
