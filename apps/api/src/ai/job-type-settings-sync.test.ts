@@ -1,20 +1,28 @@
+import { sql } from "drizzle-orm";
 import { beforeAll, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { readJobTypeSources } from "./job-type.ts";
+import { DAILY_READ_ROWS } from "../reports/day-reads.ts";
+import { DAY_MS } from "../time.ts";
 import { syncRepoJobTypes } from "./job-type-settings.ts";
 
 // Each repo's .github/relayrunner.yml, by full name.
 const files = new Map<string, string | null>();
+// The repos whose file was asked for, in order.
+const read: string[] = [];
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/github-app.ts")>()),
   appInstallationToken: async () => "ghs_test",
 }));
 vi.mock("../github/repos-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/repos-api.ts")>()),
-  repoFile: async (_token: string, repo: string, path: string) =>
-    path === ".github/relayrunner.yml" ? (files.get(repo) ?? null) : null,
+  repoFile: async (_token: string, repo: string, path: string) => {
+    if (path !== ".github/relayrunner.yml") return null;
+    read.push(repo);
+    return files.get(repo) ?? null;
+  },
 }));
 
 let env: Env;
@@ -78,4 +86,46 @@ test("the hourly task copies job-types from relayrunner.yml, and they win over t
   expect(await syncRepoJobTypes(env, installationId, now)).toBe(1);
   types = await readJobTypeSources(db, workspace.id);
   expect(types(repositoryId, "Infra", "plan")).toEqual({ type: "other", by: "dashboard" });
+});
+
+test("a busy installation's repos are counted over the whole week, the busiest first", async () => {
+  const { cookie } = await testing.signIn(env);
+  const suffix = crypto.randomUUID().slice(0, 8);
+  const { workspace } = await testing.createWorkspace(env, cookie, "Busy", `busy-${suffix}`);
+  const db = createDb(env.DB);
+  const installationId = workspace.installationId!;
+  const now = Date.now();
+  // Above the first test's ids, which stay under 1e9.
+  const base = 2e9;
+  const repo = async (index: number, days: number[], perDay: number, removed = false) => {
+    const id = base + index;
+    const fullName = `acme/busy-${index}-${suffix}`;
+    await db.insert(schema.githubRepository).values({
+      id,
+      fullName,
+      installationId,
+      private: true,
+      githubStateAt: new Date(),
+      removedAt: removed ? new Date() : null,
+    });
+    for (const day of days) {
+      await db.run(sql`
+        insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+          run_attempt, name, labels, completed_at, created_at, updated_at)
+        with recursive n(i) as (select 1 union all select i + 1 from n where i < ${perDay})
+        select ${base + index * 1e4 + day * 1000} + i, ${installationId}, ${id}, ${fullName}, i, 1, 'test', '[]',
+          ${now - day * DAY_MS - 1000}, ${now}, ${now} from n`);
+    }
+    return fullName;
+  };
+  // The first ran the most jobs in one day, the second the most over the week.
+  const oneDay = await repo(1, [0], 900);
+  const allWeek = await repo(2, [0, 1, 2, 3, 4, 5, 6], 700);
+  await repo(3, [1], 5, true);
+  await repo(4, [9], 5);
+  expect(900 + 7 * 700).toBeGreaterThan(DAILY_READ_ROWS);
+
+  read.length = 0;
+  await syncRepoJobTypes(env, installationId, now);
+  expect(read).toEqual([allWeek, oneDay]);
 });

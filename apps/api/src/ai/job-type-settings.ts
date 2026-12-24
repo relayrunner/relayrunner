@@ -3,13 +3,15 @@
 // over the dashboard for the jobs it names. A type is one of the built-in ids or any other name,
 // which is a custom type: it shows under its own name on Job types and counts as `other`
 // wherever a built-in type is needed (builtInType).
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import type { JobTypeSource } from "@relayrunner/api-types";
 import { createDb, createReplicaDb, type Db, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { loadRepoConfigs } from "../checks/repo-config.ts";
-import { DAY_MS } from "../time.ts";
+import { readDays } from "../reports/day-reads.ts";
+import type { Window } from "../reports/report-window.ts";
+import { DAY_MS, utcDay } from "../time.ts";
 import { z } from "zod";
 import { jobTypeNameSchema } from "./job-type-names.ts";
 
@@ -168,23 +170,8 @@ export async function syncRepoJobTypes(env: Env, installationId: number, now = D
     .where(eq(schema.workspace.installationId, installationId));
   if (!workspace) return 0;
 
-  const timing = schema.jobTiming;
-  const repo = schema.githubRepository;
   const [active, saved] = await Promise.all([
-    replica
-      .select({ id: timing.repositoryId, fullName: repo.fullName })
-      .from(timing)
-      .innerJoin(repo, eq(repo.id, timing.repositoryId))
-      .where(
-        and(
-          eq(timing.installationId, installationId),
-          gte(timing.completedAt, new Date(now - ACTIVE_DAYS * DAY_MS)),
-          isNull(repo.removedAt),
-        ),
-      )
-      .groupBy(timing.repositoryId)
-      .orderBy(sql`count(*) desc`)
-      .limit(MAX_REPOS),
+    activeRepos(replica, installationId, now),
     readJobTypeSettings(replica, workspace.id),
   ]);
   if (!active.length) return 0;
@@ -209,6 +196,49 @@ export async function syncRepoJobTypes(env: Env, installationId: number, now = D
   });
   if (changed.length) await replaceRepoRows(createDb(env.DB), workspace.id, changed, now);
   return changed.length;
+}
+
+/**
+ * The installation's repos that ran jobs in the last ACTIVE_DAYS, the busiest first. Jobs are counted
+ * a day at a time (day-reads.ts), and only the days that changed since the last read: a busy
+ * workspace's week in one query held up D1 for seconds.
+ */
+async function activeRepos(db: Db, installationId: number, now: number) {
+  const timing = schema.jobTiming;
+  const repo = schema.githubRepository;
+  const origin = utcDay(now) - ACTIVE_DAYS * DAY_MS;
+  const window = { from: origin, to: now + DAY_MS };
+  const inWindow = ({ from, to }: Window) =>
+    and(
+      eq(timing.installationId, installationId),
+      gte(timing.completedAt, new Date(from)),
+      lt(timing.completedAt, new Date(to)),
+    );
+  const day = sql<number>`cast((${timing.completedAt} - ${origin}) / ${DAY_MS} as integer)`;
+  const [counts, repos] = await Promise.all([
+    db
+      .select({ day, rows: sql<number>`count(*)` })
+      .from(timing)
+      .where(inWindow(window))
+      .groupBy(sql`1`),
+    db
+      .select({ id: repo.id, fullName: repo.fullName })
+      .from(repo)
+      .where(and(eq(repo.installationId, installationId), isNull(repo.removedAt))),
+  ]);
+  const days = await readDays(["active-repos", installationId], window, origin, counts, (part) =>
+    db
+      .select({ id: timing.repositoryId, jobs: sql<number>`count(*)` })
+      .from(timing)
+      .where(inWindow(part))
+      .groupBy(timing.repositoryId),
+  );
+  const jobs = new Map<number, number>();
+  for (const row of days.flat()) jobs.set(row.id, (jobs.get(row.id) ?? 0) + row.jobs);
+  return repos
+    .filter(({ id }) => jobs.has(id))
+    .sort((a, b) => jobs.get(b.id)! - jobs.get(a.id)!)
+    .slice(0, MAX_REPOS);
 }
 
 const sameMap = (a: Record<string, string>, b: Record<string, string>) =>
