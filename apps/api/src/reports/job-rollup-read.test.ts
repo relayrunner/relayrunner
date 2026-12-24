@@ -163,11 +163,11 @@ describe("reports on the job rollups", () => {
     const day = today - 3 * DAY_MS;
     const [folded] = await db.all<{ jobs: number }>(sql`
       select sum(jobs) as jobs from job_detail_day
-      where installation_id = ${installationId} and day = ${day} and job = 'job 1'`);
+      where installation_id = ${installationId} and day = ${day} and workflow = 'CI' and job = 'job 1'`);
     expect(folded!.jobs).toBeGreaterThan(0);
     await db.run(sql`
       update job_detail_day set repository_id = 0, repository = '', workflow = '', job = ''
-      where installation_id = ${installationId} and day = ${day} and job = 'job 1'`);
+      where installation_id = ${installationId} and day = ${day} and workflow = 'CI' and job = 'job 1'`);
     const capped = await cut({ by: "job" });
     expect(capped.total).toEqual(named.total);
     expect(capped.rest).toMatchObject({ jobs: folded!.jobs, rows: 1 });
