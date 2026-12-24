@@ -13,6 +13,9 @@
     "text": "Next to its runners",
     "url": "https://depot.dev/docs/cache/integrations/github-actions"
   },
+  "billedBySecond": {
+    "source": "https://depot.dev/docs/github-actions/overview#pricing"
+  },
   "routing": {
     "labelPrefixes": ["depot-"],
     "appSlug": "depot"

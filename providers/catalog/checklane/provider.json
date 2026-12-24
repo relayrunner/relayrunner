@@ -9,6 +9,9 @@
   "dashboardUrl": "https://checklane.sh",
   "docsUrl": "https://checklane.sh/docs",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://checklane.sh/docs/billing"
+  },
   "routing": {
     "labelPrefixes": ["checklane-"],
     "appSlug": "checklane"

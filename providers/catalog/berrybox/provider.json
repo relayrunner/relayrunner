@@ -8,6 +8,9 @@
   "setup": "Sign up for BerryBox, install its GitHub App on your organization, add credit and turn on the sizes you want in team settings. It runs organizations' private repos only.",
   "dashboardUrl": "https://berrybox.io/login",
   "docsUrl": "https://docs.berrybox.io",
+  "billedBySecond": {
+    "source": "https://docs.berrybox.io/docs/teams-and-billing/billing"
+  },
   "routing": {
     "labelPrefixes": ["berrybox-"],
     "appSlug": "berrybox",

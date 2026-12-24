@@ -1,16 +1,16 @@
 /**
  * Spend limits on hosted provider steps. Each GitHub account's spend on each priced provider this
- * UTC month is kept in provider_spend_month at list prices (billed whole minutes times the
- * runner's per-minute price), counted when job_timing first records a job finished. A step with a
- * spend limit passes a job on once the job's account has spent its limit, judged per account like
- * the GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still running aren't counted until they
- * finish, so a busy month can go a little past the limit.
+ * UTC month is kept in provider_spend_month at list prices (the seconds billedJobSeconds
+ * says the provider bills, times the runner's price), counted when job_timing first records a job
+ * finished. A step with a spend limit passes a job on once the job's account has spent its limit,
+ * judged per account like the GitHub minutes limit (src/routing/minutes-rule.ts). Jobs still
+ * running aren't counted until they finish, so a busy month can go a little past the limit.
  *
  * A limit set as a one-time limit (`once`) counts provider_spend_total instead: every dollar the
  * account has spent on the provider since someone last reset it, never starting over.
  */
-import { billedMinutes } from "../../reports/runner-rates.ts";
 import {
+  billedJobSeconds,
   hasListPrices,
   type HostedProviderId,
   listRate,
@@ -37,15 +37,31 @@ export interface FinishedJob {
   completedAt: Date;
 }
 
+/**
+ * What a finished job cost at its provider's list price, in millionths of a dollar, or null for a
+ * job that never started or that nothing prices.
+ */
+export function jobSpendMicros(
+  book: PriceBook,
+  { runner, startedAt, completedAt }: Omit<FinishedJob, "installationId">,
+): number | null {
+  if (!runner || !startedAt || !hasListPrices(runner.provider)) return null;
+  const provider = runner.provider as HostedProviderId;
+  const label = runner.label.toLowerCase();
+  const at = completedAt.getTime();
+  const rate = listRate(book, provider, label, at);
+  if (!rate) return null;
+  const seconds = billedJobSeconds(provider, label, at - startedAt.getTime());
+  return Math.round((seconds / 60) * rate * MICROS);
+}
+
 /** Adds a finished job to its account's month on its provider. Does nothing without a price. */
 export async function addProviderSpend(db: Db, book: PriceBook, job: FinishedJob) {
-  const { runner, startedAt, installationId } = job;
-  if (!runner || !startedAt || !hasListPrices(runner.provider)) return;
-  const at = job.completedAt.getTime();
-  const rate = listRate(book, runner.provider as HostedProviderId, runner.label.toLowerCase(), at);
-  if (!rate) return;
-  const usdMicros = Math.round(billedMinutes(at - startedAt.getTime()) * rate * MICROS);
-  const provider = runner.provider;
+  const { installationId, runner, completedAt } = job;
+  const usdMicros = jobSpendMicros(book, job);
+  if (!runner || usdMicros === null) return;
+  const { provider } = runner;
+  const at = completedAt.getTime();
   const month = db
     .insert(table)
     .values({ installationId, month: monthOf(at), provider, usdMicros, jobs: 1 })

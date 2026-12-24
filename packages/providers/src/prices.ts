@@ -21,6 +21,7 @@ import {
   ratesOf,
 } from "@relayrunner/provider-catalog";
 import type { ProviderId } from "./index.ts";
+import { billableSeconds } from "./lease-terms.ts";
 
 export { isNamespaceProfile, type NamespaceShape, platformOf } from "@relayrunner/provider-catalog";
 
@@ -425,6 +426,21 @@ export function listRate(
   const usd = book.usd(provider, sized.rate, at);
   if (usd === null) return null;
   return isRunnerRate(provider, sized.rate) ? usd : usd * sized.vcpus;
+}
+
+/**
+ * The seconds a provider bills for a job that ran `ms` on a label: to the second for a provider
+ * whose provider.json says it bills so (`billedBySecond`), else whole minutes, rounded up. A price
+ * file's own minimum and increment aren't read here: most files leave them out, whoever bills how.
+ */
+export function billedJobSeconds(provider: ProviderId, label: string, ms: number): number {
+  const terms = isCatalogId(provider) ? CATALOG[provider].provider.billedBySecond : undefined;
+  const platform = terms?.exceptPlatforms && runnerPlatform(provider, label);
+  const bySecond = terms && !(platform && terms.exceptPlatforms?.includes(platform));
+  return billableSeconds(Math.max(0, ms) / 1000, {
+    minimumSeconds: bySecond ? 0 : 60,
+    incrementSeconds: bySecond ? 1 : 60,
+  });
 }
 
 /** How big a runner is: its vCPUs, and its memory when the label or the service says. */
