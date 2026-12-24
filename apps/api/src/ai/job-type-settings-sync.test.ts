@@ -95,7 +95,8 @@ test("a busy installation's repos are counted over the whole week, the busiest f
   const db = createDb(env.DB);
   const installationId = workspace.installationId!;
   const now = Date.now();
-  const base = Math.floor(Math.random() * 1e9) * 1000;
+  // Above the first test's ids, which stay under 1e9.
+  const base = 2e9;
   const repo = async (index: number, days: number[], perDay: number, removed = false) => {
     const id = base + index;
     const fullName = `acme/busy-${index}-${suffix}`;
@@ -112,7 +113,7 @@ test("a busy installation's repos are counted over the whole week, the busiest f
         insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
           run_attempt, name, labels, completed_at, created_at, updated_at)
         with recursive n(i) as (select 1 union all select i + 1 from n where i < ${perDay})
-        select ${id * 1e4 + day * 1000} + i, ${installationId}, ${id}, ${fullName}, i, 1, 'test', '[]',
+        select ${base + index * 1e4 + day * 1000} + i, ${installationId}, ${id}, ${fullName}, i, 1, 'test', '[]',
           ${now - day * DAY_MS - 1000}, ${now}, ${now} from n`);
     }
     return fullName;
