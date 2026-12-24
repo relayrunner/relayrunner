@@ -101,7 +101,7 @@ quantile_over_time(0.95, {service_name="relayrunner-api"} |= "pick.finished" | j
 
 ### D1 overloads
 
-D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". It also turns every query away for a few seconds once the database uses too much in 10 seconds ("Too many resources consumed within a 10 second window"). Heavy reads on a replica seem to count toward that too: on 2026-12-24 they were followed by refusals on a primary that was nearly idle. Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
+D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". It also turns every query away for a few seconds once the database uses too much in 10 seconds ("Too many resources consumed within a 10 second window"). Heavy reads on a replica seem to count toward that too: on 2026-12-24 they were followed by refusals on a primary that was nearly idle, and later that day by refusals of report reads alone. Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
 
 `d1.slow_query` (`apps/api/src/db/watch.ts`) is written for every query that took a second or more, and for every one turned away. Only 5% of traces are kept, so use these lines to find the cause:
 
@@ -116,7 +116,7 @@ D1 runs one query at a time, so one long query holds up the rest, and past a few
 | `query`      | The SQL, without its values. `table` is the first table it names, and `statements` counts a batch's                                                                                              |
 
 1. List the lines from 30 seconds before the first `overloaded` one to the end of the burst, sorted by `startedAt`.
-2. The cause is usually the earliest line with a long `durationMs`, sent before the others started to wait. The lines that start after it and end with it were waiting.
+2. The cause is usually the earliest line with a long `durationMs`, sent before the others started to wait. The lines that start after it and end with it were waiting. When `reason` says too many resources and no slow line comes first, look for many reports in the 10 seconds before: list the `/api/` requests that ended then. An agent's come from `https://relayrunner-api/`.
 3. The `overloaded` lines show what was affected, by `work`. `http.request_failed`, `webhook.dead_lettered`, `installation_task.dropped` and `pick.errored` in the same minutes show work that didn't recover.
 
 ```logql
