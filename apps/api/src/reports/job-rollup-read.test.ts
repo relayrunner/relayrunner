@@ -2,14 +2,14 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { runJobRollup } from "../ingest/job-rollup.ts";
+import { refillDetailRuns, runJobRollup } from "../ingest/job-rollup.ts";
 import { usageReport } from "../ingest/job-timings.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { breakdown, type BreakdownOptions } from "./breakdown.ts";
 import { providerReport, providersOverview } from "./provider-report.ts";
 import { providerTrends } from "./provider-trends.ts";
-import { withPrior } from "./report-window.ts";
+import { type Window, withPrior } from "./report-window.ts";
 
 const RUNNERS: [string[], string][] = [
   [["blacksmith-4vcpu-ubuntu-2404"], "Default"],
@@ -72,6 +72,8 @@ const answers = async () => ({
   inRepo: await cut({ by: "provider", repo: "acme/app" }),
   job: await cut({ by: "job", perDay: true }),
   jobType: await cut({ by: "job_type" }),
+  repository: await cut({ by: "repository", perDay: true }),
+  workflow: await cut({ by: "workflow" }),
 });
 
 async function rollUp() {
@@ -211,16 +213,92 @@ test("providers and rows with as many jobs come back by name", async () => {
   expect(rows.map((row) => row.key)).toEqual(names.slice(0, 2));
 });
 
-test("a run whose jobs finish on two days counts once, on the first", async () => {
-  const midnight = today - DAY_MS;
-  const run = { runId: 1, repositoryId: PRIVATE, repositoryFullName: "acme/night" };
-  await db
-    .insert(schema.jobTiming)
-    .values([job(midnight - 60_000, run), job(midnight + 60_000, run)]);
-  const { rows, days } = await cut({ by: "repository", perDay: true });
-  const night = rows.find((row) => row.key === "acme/night");
-  expect(night).toMatchObject({ runs: 1, jobs: 2 });
-  const first = days!.indexOf(new Date(midnight - DAY_MS).toISOString().slice(0, 10));
-  expect(night!.perDay!.runs!.slice(first, first + 2)).toEqual([1, 0]);
-  expect(night!.perDay!.jobs.slice(first, first + 2)).toEqual([1, 1]);
+describe("runs", () => {
+  const midnight = today - 2 * DAY_MS;
+  const byRepo = async (options: Partial<BreakdownOptions> = {}, span: Window = window) =>
+    breakdown(db, workspaceId, span, { by: "repository", limit: 100, now, ...options });
+  const runsOf = async (repository: string, span?: Window) =>
+    (await byRepo({}, span)).rows.find((row) => row.key === repository)?.runs;
+  const night = { runId: 1, repositoryId: 77_003, repositoryFullName: "acme/night" };
+
+  async function rebuild(days: number[]) {
+    for (const day of days) {
+      await db.run(sql`update job_rollup_state set dirty_days = ${JSON.stringify([day])}
+        where installation_id = ${installationId}`);
+      await rollUp();
+    }
+  }
+
+  beforeAll(async () => {
+    await db.insert(schema.jobTiming).values([
+      job(midnight - 60_000, night),
+      // Another job of the run, on another runner, and a re-run of it the day after.
+      job(midnight + 60_000, { ...night, name: "late" }),
+      job(midnight + 90_000, { ...night, name: "again", runAttempt: 2 }),
+    ]);
+    await rebuild([midnight - DAY_MS, midnight]);
+  });
+
+  test("count once across midnight and a re-run, on the day the first job finished", async () => {
+    const stored = await db.all<{ day: number; runs: number }>(sql`
+      select day, sum(runs) as runs from job_detail_day
+      where repository = 'acme/night' group by day order by day`);
+    expect(stored).toEqual([
+      { day: midnight - DAY_MS, runs: 1 },
+      { day: midnight, runs: 0 },
+    ]);
+    const { rows, days } = await byRepo({ perDay: true });
+    const row = rows.find(({ key }) => key === "acme/night")!;
+    expect(row).toMatchObject({ runs: 1, jobs: 3 });
+    const first = days!.indexOf(new Date(midnight - DAY_MS).toISOString().slice(0, 10));
+    expect(row.perDay!.runs!.slice(first, first + 2)).toEqual([1, 0]);
+    expect(row.perDay!.jobs.slice(first, first + 2)).toEqual([1, 2]);
+  });
+
+  test("count in the window they start in, or when it starts mid-day, in what's left of the run", async () => {
+    expect(await runsOf("acme/night", { from: midnight - DAY_MS, to: midnight })).toBe(1);
+    expect(await runsOf("acme/night", { from: midnight, to: today })).toBe(0);
+    expect(await runsOf("acme/night", { from: midnight + 70_000, to: today })).toBe(1);
+  });
+
+  test("come from the raw jobs for a day that isn't filled, and from the rollup once it is", async () => {
+    const day = midnight - DAY_MS;
+    const filled = await byRepo();
+    await db.run(sql`update job_detail_day set runs = null
+      where installation_id = ${installationId} and day < ${today}`);
+    await db.run(sql`update job_rollup_state set detail_runs_from = null
+      where installation_id = ${installationId}`);
+    // The unfilled days' raw jobs that an earlier test deleted can't be counted again.
+    const [held] = await db.all<{ jobs: number }>(sql`select count(*) as jobs from job_timing
+      where installation_id = ${installationId} and completed_at >= ${day}
+        and completed_at < ${midnight}`);
+    expect(held!.jobs).toBeGreaterThan(0);
+    expect(await runsOf("acme/night")).toBe(1);
+
+    const unfilledDays = async () =>
+      (
+        await db.all<{ day: number }>(sql`select distinct day from job_detail_day
+          where installation_id = ${installationId} and runs is null order by day`)
+      ).map((row) => row.day);
+    const before = await unfilledDays();
+    // Newest first, and detail_built_through stays.
+    const through = () =>
+      db.all<{ at: number }>(sql`select detail_built_through as at from job_rollup_state
+        where installation_id = ${installationId}`);
+    const built = await through();
+    // Yesterday isn't built yet in the first hours of a day.
+    await refillDetailRuns(db, installationId, now, (built[0]!.at - midnight) / DAY_MS);
+    expect(await unfilledDays()).toEqual(before.filter((d) => d < midnight));
+    // Half filled: the run's first day comes from the raw jobs and its second from the rollup.
+    const half = await byRepo({ perDay: true });
+    const nightRow = half.rows.find((row) => row.key === "acme/night")!;
+    expect(nightRow).toMatchObject({ runs: 1, jobs: 3 });
+    const first = half.days!.indexOf(new Date(day).toISOString().slice(0, 10));
+    expect(nightRow.perDay!.runs!.slice(first, first + 2)).toEqual([1, 0]);
+    await refillDetailRuns(db, installationId, now, 100);
+    expect(await unfilledDays()).toEqual([]);
+    expect(await through()).toEqual(built);
+    expect(await runsOf("acme/night")).toBe(1);
+    expect(filled.rows.find((row) => row.key === "acme/night")?.runs).toBe(1);
+  });
 });

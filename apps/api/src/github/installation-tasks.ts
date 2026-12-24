@@ -40,7 +40,7 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
     case "signals":
       return signals(env, task.installationId);
     case "job-rollup":
-      return jobRollupTask(env, task.installationId);
+      return jobRollupTask(env, task.installationId, task.refillRuns);
     case "run-history":
       return importRunHistory(env, task.installationId);
     case "weekly-digest":
