@@ -1,9 +1,9 @@
 // Reads real usage from the third-party providers workspaces connected (provider_connection). The
 // hourly cron queues one sync per connection on the installation task queue
-// (src/github/installation-tasks.ts), so connections sync in parallel. Each sync reads from where the last
-// one ended, with an overlap for jobs that were still running, and replaces the rows it sees. A
-// failure is recorded on the connection for the dashboard rather than thrown: the next hour tries
-// again.
+// (src/github/installation-tasks.ts), spread over the first 20 minutes of the hour. Each sync reads
+// from where the last one ended, with an overlap for jobs that were still running, and replaces the
+// rows it sees. A failure is recorded on the connection for the dashboard rather than thrown: the
+// next hour tries again.
 import { purgeBefore } from "../../ingest/purge.ts";
 import {
   BILLING_PROVIDERS,
@@ -39,6 +39,9 @@ const OVERLAP_MS = 7 * HOUR_MS;
 // Every provider answers at least this far back (Depot's limit is 90 days).
 const MAX_WINDOW_MS = 89 * DAY_MS;
 export const USAGE_RETENTION_MS = 90 * DAY_MS;
+// The hourly syncs are spread over this many seconds, as signals' are: all at once, their reads and
+// writes held up D1 for webhooks and picks.
+const SPREAD_SECONDS = 20 * 60;
 
 export type ProviderSyncTask = { kind: "provider-sync"; workspaceId: string; provider: string };
 
@@ -68,6 +71,7 @@ export async function syncProviderConnections(env: Env) {
   await enqueueInstallationTasks(
     env,
     connections.map((row) => syncTask(row.workspaceId, row.provider)),
+    SPREAD_SECONDS,
   );
 }
 
