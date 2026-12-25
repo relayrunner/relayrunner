@@ -30,7 +30,20 @@ The hourly cron does three things:
 2. Looks for installations, workspaces, users and machines that are gone from D1 but still have rows in Postgres, and queues their deletes again. A lost message can't leave a deleted person's data behind.
 3. Compares an hour of each table in both databases, the one before the last whole hour, and copies a table's rows for that hour again when they differ.
 
-It compares each hour once, so a change lost for an older row, or in an outage of more than a day, still has to be copied again by hand.
+It compares each hour once, so a change lost for an older row, or in an outage of more than a day, needs the backfill below to run again.
+
+## Copying old rows
+
+Rows from before copying began are copied by [`src/history/backfill.ts`](../apps/api/src/history/backfill.ts). It starts by itself on a database that hasn't had it:
+
+1. The 15-minute cron puts one message that asks for old rows on the `history-copy` queue.
+2. The consumer queues the keys of a table's next 1,000 rows like any other change, saves where it got to in Postgres (`history_backfill`), and sends the message again. Changes keep being copied in between.
+3. Once every table is done, it compares the two databases six hours at a time, from 89 days ago to now. Hours that differ are copied and compared again, up to three times.
+4. It logs `history.backfilled` with how many rows it queued. `rangesDiffering` is how many of those six-hour ranges never matched, and each has a `history.compared` warning.
+
+If it stops, because of a deploy or because Postgres is down, the cron starts it again within half an hour from where it got to. To run it again from the start, `delete from history_backfill`.
+
+## Log events
 
 | Log event                 | What it says                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
@@ -39,6 +52,8 @@ It compares each hour once, so a change lost for an older row, or in an outage o
 | `history.copy_dropped`    | A message ran out of retries, with the rows it named                                        |
 | `history.copy_not_queued` | A change couldn't be queued, with the rows it named                                         |
 | `history.delete_repeated` | Deletes that never reached Postgres were queued again, with how many of each                |
+| `history.backfill_failed` | A page of old rows failed, and the cron starts the backfill again                           |
+| `history.backfilled`      | All old rows were copied and compared: `rows` and `rangesDiffering`                         |
 | `history.compared`        | `same`, or the tables that `differ`, each with its row count, sum of ids and sum of changes |
 
 ## Queries
@@ -75,7 +90,7 @@ To set it up:
 
 To stop copying, remove the `HISTORY` and `HISTORY_COPY` bindings and the queue's consumer from `apps/api/wrangler.jsonc` and deploy. Nothing reads from Postgres yet, so the dashboard and routing don't change.
 
-Deletes and the hourly cleanup stop too, so people and workspaces deleted from then on stay in Postgres. If copying stays off for more than a few days, empty the tables: `truncate workflow_job, job_timing, workflow_run, route_decision, route_decision_relay, activity_event`. When copying is back on, the hourly task removes whoever was deleted in between, but rows that changed in between have to be copied again by hand.
+Deletes and the hourly cleanup stop too, so people and workspaces deleted from then on stay in Postgres. If copying stays off for more than a few days, empty the tables: `truncate workflow_job, job_timing, workflow_run, route_decision, route_decision_relay, activity_event, history_backfill`. The backfill then fills them again when copying is back on. If you didn't empty them, `delete from history_backfill` then, to copy what changed in between.
 
 ## Staging
 

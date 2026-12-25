@@ -5,7 +5,7 @@ import { defineConfig } from "drizzle-kit";
 // same reason as in drizzle.config.ts.
 export default defineConfig({
   dialect: "postgresql",
-  schema: "./src/history/schema.ts",
+  schema: ["./src/history/schema.ts", "./src/history/backfill-schema.ts"],
   out: "./migrations-history",
   migrations: { prefix: "timestamp" },
 });
