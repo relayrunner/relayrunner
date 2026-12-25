@@ -749,13 +749,35 @@ export interface TypicalJobKey {
 export const typicalKey = (job: TypicalJobKey) =>
   [job.repositoryId, job.workflow ?? "", job.name, job.environment].join("\u001f");
 
-// Jobs per statement: three bound values each, under D1's 100 per statement.
-const TYPICAL_CHUNK = 25;
+/**
+ * Newest successful runs read per job, across every environment it ran on. A busy job has thousands
+ * in the window, and the Runners page asks for up to 200 jobs at once. The SAMPLE_CAP cut comes
+ * after, so this leaves room for a job that runs in a few places.
+ */
+export const TYPICAL_RUNS = 200;
+
+/** typicalJobTimes' statement. `asked` is JSON: `[repositoryId, workflow, name]` of each job. */
+export function typicalQuery(workspaceId: string, asked: string, since: number) {
+  // `is`, since a job's workflow can be unknown.
+  const newest = sql`select ${table.id} from ${table}
+    where ${table.repositoryId} = asked.value ->> 0 and ${table.workflowName} is asked.value ->> 1
+      and ${table.name} = asked.value ->> 2 and ${table.completedAt} >= ${since}
+      and ${inWorkspace(workspaceId)} and ${RAN} and ${OK}
+    order by ${table.completedAt} desc limit ${TYPICAL_RUNS}`;
+  return sql`
+    select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow_name,
+      ${table.name} as name, ${table.labels} as labels,
+      ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
+      count(*) as runs, count(*) as successes, ${SAMPLES} as samples
+    from json_each(${asked}) as asked cross join ${table} on ${table.id} in (${newest})
+    group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
+      ${table.runnerGroupName}, ${table.machineId}`;
+}
 
 /**
  * Each job's typical time on its environment, keyed by typicalKey. A job with under FEW_RUNS
- * successful runs there in the window has no entry, since a time that thin isn't worth comparing
- * with. Each statement is a range of job_timing_job_idx per distinct job, never a scan.
+ * successful runs there, among its TYPICAL_RUNS newest in the window, has no entry, since a time that
+ * thin isn't worth comparing with. Reads the end of a range of job_timing_job_idx per distinct job.
  */
 export async function typicalJobTimes(
   db: Db,
@@ -771,36 +793,13 @@ export async function typicalJobTimes(
   ];
   if (!distinct.length) return typical;
   const since = now - DEFAULT_DAYS * DAY_MS;
-  const chunks: TypicalJobKey[][] = [];
-  for (let i = 0; i < distinct.length; i += TYPICAL_CHUNK)
-    chunks.push(distinct.slice(i, i + TYPICAL_CHUNK));
-  const results = await Promise.all(
-    chunks.map((chunk) => {
-      const which = sql.join(
-        chunk.map(
-          (job) =>
-            sql`(${table.repositoryId} = ${job.repositoryId} and ${
-              job.workflow === null
-                ? sql`${table.workflowName} is null`
-                : sql`${table.workflowName} = ${job.workflow}`
-            } and ${table.name} = ${job.name})`,
-        ),
-        sql` or `,
-      );
-      return db.all<Omit<WindowRow, "repository">>(sql`
-        select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow_name,
-          ${table.name} as name, ${table.labels} as labels,
-          ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
-          count(*) as runs, sum(${OK}) as successes, ${SAMPLES} as samples
-        from ${table}
-        where (${which}) and ${table.completedAt} >= ${since} and ${inWorkspace(workspaceId)}
-          and ${RAN}
-        group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
-          ${table.runnerGroupName}, ${table.machineId}`);
-    }),
+  // One bound value however many jobs there are, as D1 takes 100 per statement.
+  const asked = JSON.stringify(
+    distinct.map((job) => [job.repositoryId, job.workflow, job.name] as const),
   );
+  const rows = await db.all<Omit<WindowRow, "repository">>(typicalQuery(workspaceId, asked, since));
   const buckets: Buckets = new Map();
-  for (const row of results.flat()) {
+  for (const row of rows) {
     const environment = environmentFor(
       JSON.parse(row.labels) as string[],
       row.runner_group_name,

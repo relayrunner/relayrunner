@@ -390,19 +390,20 @@ describe("saved report days", () => {
     expect(timesOf(partly)).toEqual(timesOf(unsaved));
   });
 
-  test("saves job estimates' days without queuing runs for them", async () => {
+  // Each run that catches up does the rest of the hourly rollup too, so these wait for the hour.
+  test.each(["job-estimates", "run-parts"])("saves %s a day an hour", async (report) => {
     const ws = await workspace();
     await fill(ws);
     await saveAll(ws.installationId);
     await db.run(sql`delete from job_report_day
-      where installation_id = ${ws.installationId} and report = 'job-estimates'`);
-    const estimated = async () =>
-      (await savedRows(ws.installationId)).filter((row) => row.report === "job-estimates").length;
+      where installation_id = ${ws.installationId} and report = ${report}`);
+    const saved = async () =>
+      (await savedRows(ws.installationId)).filter((row) => row.report === report).length;
     for (const days of [1, 2]) {
       expect(await saveNextReportDays(db, ws.installationId, oldestRollupDay(NOW), TODAY)).toBe(
         false,
       );
-      expect(await estimated()).toBe(days);
+      expect(await saved()).toBe(days);
     }
   });
 

@@ -150,6 +150,9 @@ export const savedRunParts: SavedReport<Columns> = {
   report: "run-parts",
   version: 1,
   days: RAW_RETENTION_DAYS,
+  // Catching up a day a minute, for every installation at once, overloaded D1: each of those runs does
+  // the rest of the hourly rollup too.
+  gradual: true,
   read: async (db, installationId, day) => {
     const parts = await readParts(db, installationId, day);
     return toColumns(
