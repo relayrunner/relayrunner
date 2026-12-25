@@ -23,7 +23,8 @@ export interface ChangedRows {
 }
 
 export type HistoryMessage =
-  | { kind: "rows"; rows: ChangedRows }
+  // With `backfill`, also asks for the next page of old rows (backfill.ts).
+  | { kind: "rows"; rows: ChangedRows; backfill?: true }
   // Installations deleted from D1 at `at` (Unix milliseconds), with their workspaces.
   | { kind: "installations_deleted"; installationIds: number[]; workspaceIds: string[]; at: number }
   // Users deleted from D1, whose names and machines the rows that stay no longer carry.

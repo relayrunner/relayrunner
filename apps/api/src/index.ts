@@ -105,7 +105,7 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
   const queue = queueName(batch.queue);
   // Imported here, as in the cron, so that Workers without a history database don't load its driver.
   if (queue === HISTORY_COPY_QUEUE)
-    return (await import("./history/copy.ts")).handleHistoryCopyBatch(
+    return (await import("./history/backfill.ts")).handleHistoryBatch(
       batch as MessageBatch<HistoryMessage>,
       env,
     );
@@ -155,6 +155,7 @@ export default {
             ...(env.HISTORY && {
               checkHistoryDb: async () =>
                 (await import("./history/index.ts")).checkHistoryDb(env.HISTORY!),
+              startBackfill: async () => (await import("./history/backfill.ts")).startBackfill(env),
             }),
             ...(waitsDay !== null && {
               rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),

@@ -17,8 +17,10 @@ import { recordPick, recordRelays } from "../routing/route-decisions.ts";
 import { createTestHistory, historyTables as tables, d1TableOf } from "../testing-history.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
+import { BACKFILL, startBackfill } from "./backfill.ts";
+import { historyBackfill } from "./backfill-schema.ts";
 import { copyToHistory, type HistoryMessage } from "./copy-queue.ts";
-import { compareHistory, MAX_COPY_RETRIES, tidyHistory } from "./copy.ts";
+import { compareHistory, handleHistoryCopyBatch, MAX_COPY_RETRIES, tidyHistory } from "./copy.ts";
 import { withHistoryDb } from "./index.ts";
 import * as historySchema from "./schema.ts";
 
@@ -43,6 +45,7 @@ beforeAll(async () => {
     ...(await testing.createTestEnv()),
     HISTORY: history as unknown as Hyperdrive,
     HISTORY_COPY: {
+      send: (message: HistoryMessage) => send(message),
       sendBatch: async (batch: { body: HistoryMessage }[]) => {
         for (const { body } of batch) await send(body);
       },
@@ -61,21 +64,25 @@ beforeEach(async () => {
   for (const table of tables) await db.delete(d1TableOf(table));
   await withHistoryDb(history, async (pg) => {
     for (const table of tables) await pg.delete(table);
+    await pg.delete(historyBackfill);
   });
   bindings.HISTORY_COPY = { send };
   for (const level of ["log", "info", "warn", "error"] as const)
     vi.spyOn(console, level).mockImplementation(() => {});
 });
 
-/** Hands messages to the Worker as the queue would, and says what became of each. */
-async function deliver(messages: HistoryMessage[], { attempts = 1, HISTORY = env.HISTORY } = {}) {
-  const batch = messages.map((body) => ({
+const asMessages = (bodies: HistoryMessage[], attempts = 1) =>
+  bodies.map((body) => ({
     body,
     attempts,
     timestamp: new Date(),
     ack: vi.fn(),
     retry: vi.fn(),
   }));
+
+/** Hands messages to the Worker as the queue would, and says what became of each. */
+async function deliver(messages: HistoryMessage[], { attempts = 1, HISTORY = env.HISTORY } = {}) {
+  const batch = asMessages(messages, attempts);
   await worker.queue({ queue: "relayrunner-staging-history-copy", messages: batch } as never, {
     ...env,
     HISTORY,
@@ -547,4 +554,127 @@ test("the hourly comparison finds a missing row and a stale one, and copies them
   await drain();
   await expectSame();
   expect(await compare()).toEqual({ same: true, differ: {} });
+});
+
+/** Runs the backfill to its end, as the cron and the queue would. Answers how many messages it took. */
+async function backfill() {
+  await startBackfill(env);
+  let messages = 0;
+  while (queued.length) {
+    messages += queued.length;
+    expect(messages).toBeLessThan(1_000);
+    await drain();
+  }
+  return messages;
+}
+
+const progress = () =>
+  withHistoryDb(history, async (pg) =>
+    Object.fromEntries((await pg.select().from(historyBackfill)).map((row) => [row.step, row])),
+  );
+
+test("rows from before copying began are copied page by page, then compared", async () => {
+  const on = await connected();
+  for (let i = 0; i < 3; i++) await routedRun(on);
+  // More than two pages, and a second attempt, which has the same id.
+  await env.DB.prepare(
+    `with recursive n(i) as (select 1 union all select i + 1 from n where i < 2100)
+     insert into activity_event (workspace_id, type, data, occurred_at)
+     select ?, 'machine.connected', '{}', ? + i from n`,
+  )
+    .bind(on.workspaceId, NOW - 5 * DAY_MS)
+    .run();
+  const again = runMessage(on, ids + 1, "completed");
+  await recordWorkflowRun(db, { ...again, run: { ...again.run, runAttempt: 2 } });
+  queued.length = 0;
+
+  await backfill();
+  const rows = await expectSame();
+  expect(rows.activity_event!.length).toBe(2_103);
+  expect(await progress()).toMatchObject({
+    activity_event: { total: 2_103, done: true },
+    workflow_run: { total: 4, done: true },
+    route_decision: { total: 3, done: true },
+    compare: { total: 0, done: true },
+  });
+  // Once it's done, the cron has nothing to start.
+  await startBackfill(env, Date.now() + HOUR_MS);
+  expect(queued).toEqual([]);
+});
+
+test("a consumer from before the backfill takes its message as nothing to copy", async () => {
+  const on = await connected();
+  await routedRun(on);
+  const messages = asMessages([BACKFILL, ...queued.splice(0)]);
+  await handleHistoryCopyBatch({ messages: messages as never }, env);
+  for (const { ack } of messages) expect(ack).toHaveBeenCalledOnce();
+  await expectSame();
+});
+
+test("the backfill carries on from where it stopped, and only one runs", async () => {
+  const on = await connected();
+  await routedRun(on);
+  queued.length = 0;
+  await startBackfill(env);
+  expect(queued).toEqual([BACKFILL]);
+  await drain();
+  const started = await progress();
+  expect(Object.keys(started)).toEqual(["workflow_job"]);
+
+  // Postgres goes down. The page and other changes are retried, and nothing asks for the next page.
+  const change: HistoryMessage = { kind: "rows", rows: { jobTiming: [1] } };
+  const page = queued.shift()!;
+  expect(queued).toEqual([BACKFILL]);
+  expect(await deliver([page, change, ...queued.splice(0)], { HISTORY: DOWN })).toEqual([
+    "retried",
+    "retried",
+    "copied",
+  ]);
+  expect(queued).toEqual([]);
+  await deliver([page, change], { attempts: 2 });
+  // The cron waits until it's sure that nothing is running.
+  await startBackfill(env);
+  expect(queued).toEqual([]);
+  await startBackfill(env, Date.now() + 11 * 60_000);
+  expect(queued).toEqual([BACKFILL]);
+  while (queued.length) await drain();
+  await expectSame();
+  expect((await progress()).workflow_job).toEqual(started.workflow_job);
+});
+
+test("a row Postgres won't take doesn't stop the backfill", async () => {
+  const on = await connected();
+  const id = await routedRun(on);
+  await routedRun(on);
+  await env.DB.prepare(
+    "update workflow_run set pull_request_number = 3000000000, github_updated_at = ? where id = ?",
+  )
+    .bind(NOW - 2 * DAY_MS, id + 1)
+    .run();
+  queued.length = 0;
+  await startBackfill(env);
+  // While the queue refuses the page with that row, the backfill doesn't move past it.
+  await drain();
+  await drain();
+  expect(await progress()).toMatchObject({ job_timing: { done: true } });
+  send.mockRejectedValueOnce(new Error("Too Many Requests"));
+  await drain();
+  expect(queued).toEqual([]);
+  expect((await progress()).workflow_run).toBeUndefined();
+
+  await startBackfill(env, Date.now() + HOUR_MS);
+  let refused = 0;
+  for (let i = 0; queued.length; i++) {
+    expect(i).toBeLessThan(1_000);
+    refused += (await drain()).filter((result) => result === "retried").length;
+  }
+  expect(refused).toBeGreaterThan(0);
+  const runs = await withHistoryDb(history, (pg) => pg.select().from(historySchema.workflowRun));
+  expect(runs.length).toBe(1);
+  // The comparison gives up on the hours with that row, and says so.
+  expect(await progress()).toMatchObject({
+    workflow_run: { done: true },
+    activity_event: { done: true },
+    compare: { total: 1, done: true },
+  });
 });

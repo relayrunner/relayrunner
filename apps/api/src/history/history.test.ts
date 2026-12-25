@@ -81,7 +81,7 @@ describe("the history schema", () => {
       db.execute<{ table: string; column: string; type: string; nullable: string }>(
         sql`select table_name as table, column_name as column, data_type as type, is_nullable as nullable
           from information_schema.columns
-          where table_schema = 'public' and table_name <> 'history_migration'`,
+          where table_schema = 'public' and table_name not in ('history_migration', 'history_backfill')`,
       ),
     );
     const described = tables.flatMap((table) =>

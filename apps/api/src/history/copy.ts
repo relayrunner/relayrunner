@@ -45,7 +45,7 @@ const EVENT_TYPES = ActivityEvent.options.map((option) => option.shape.type.valu
  * else the index needs, and a sum that shows a change that wasn't copied. A relay never changes and
  * goes with its decision, so it isn't compared.
  */
-const COPIED: {
+export const COPIED: {
   table: keyof typeof history;
   key: string[];
   namedBy: keyof ChangedRows;
@@ -187,7 +187,7 @@ function isRefusedRow(error: unknown) {
 
 // The database's own error. Drizzle's, around it, holds every value in the query, and people's
 // names and emails don't belong in the logs.
-function rootCause(error: unknown): unknown {
+export function rootCause(error: unknown): unknown {
   return error instanceof Error && error.cause ? rootCause(error.cause) : error;
 }
 
@@ -323,11 +323,13 @@ export async function tidyHistory(env: Env, now = Date.now()) {
     const purged = await purgeOldHistory(db, now);
     if (purged) log.info("history.purged", "old history dropped", { rows: purged });
     await repeatLostDeletes(env, db);
-    // The hour before the last whole one, so what it holds has settled and been copied.
-    const end = Math.floor(now / HOUR_MS) * HOUR_MS - HOUR_MS;
+    const end = settledUntil(now);
     await compareHistory(createReplicaDb(env.DB), db, end - HOUR_MS, end);
   });
 }
+
+/** An hour before the last whole one, so that what came before has settled and been copied. */
+export const settledUntil = (now: number) => Math.floor(now / HOUR_MS) * HOUR_MS - HOUR_MS;
 
 /**
  * Queues the deletes of installations and users again for any that left rows here but are gone from
@@ -451,6 +453,20 @@ async function purgeOldHistory(db: HistoryDb, now: number) {
   return results.reduce((total, result) => total + (result.rowCount ?? 0), 0);
 }
 
+/** A table's key columns, for a query that reads only keys, and the keys in what it finds. */
+export function keyColumns({ table, key }: Pick<(typeof COPIED)[number], "table" | "key">) {
+  const columns: Record<string, PgColumn> = getTableColumns(history[table]);
+  const names = key.map((each) => columns[each]!.name);
+  return {
+    names: sql.raw(names.join()),
+    keysOf: (found: Record<string, unknown>[]): Key[] =>
+      found.map((row) => {
+        const values = names.map((each) => Number(row[each]));
+        return values.length > 1 ? values : values[0]!;
+      }),
+  };
+}
+
 /**
  * Counts each table's rows from `start` to `end` (Unix milliseconds) in both databases, and logs
  * the tables that differ, whose rows are then copied again. The sums catch a row that's missing from
@@ -476,17 +492,14 @@ export async function compareHistory(db: Db, historyDb: HistoryDb, start: number
     rows[name] = inD1[0]!;
     if (inD1.join() === inHistory.join()) continue;
     differ[name] = { d1: inD1, history: inHistory };
-    const columns: Record<string, PgColumn> = getTableColumns(history[table]);
-    const names = key.map((each) => columns[each]!.name);
-    const keysOf = (found: Record<string, unknown>[]) =>
-      found.map((row) => names.map((each) => Number(row[each])));
-    const keys = sql`select ${sql.raw(names.join())} ${hour}`;
+    const { names, keysOf } = keyColumns({ table, key });
+    const keys = sql`select ${names} ${hour}`;
     const named = [
       ...keysOf(await db.all(keys)),
       // Rows only the history database has are deleted by the copy.
       ...keysOf((await historyDb.execute(keys)).rows),
     ];
-    copyToHistory({ [namedBy]: names.length > 1 ? named : named.flat() });
+    copyToHistory({ [namedBy]: named });
   }
   const same = Object.keys(differ).length === 0;
   const fields = { same, from: new Date(start).toISOString(), rows, ...(!same && { differ }) };
