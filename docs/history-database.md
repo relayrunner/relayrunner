@@ -1,6 +1,6 @@
 # History database
 
-Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Production and staging each have a database. Everything is still written to D1 and read from it, and each change is copied to Postgres as well.
+Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Production and staging each have a database. Everything is still written to D1, and each change is copied to Postgres as well. Reports read from D1, except the ones under [Reports](#reports) for whoever has the flag on.
 
 ## Tables
 
@@ -45,26 +45,42 @@ If it stops, because of a deploy or because Postgres is down, the cron starts it
 
 ## Log events
 
-| Log event                 | What it says                                                                                |
-| ------------------------- | ------------------------------------------------------------------------------------------- |
-| `history.copied`          | A batch was copied: `saved`, `deleted`, and `lagMs`, how long its oldest message waited     |
-| `history.copy_failed`     | A batch will be tried again                                                                 |
-| `history.copy_dropped`    | A message ran out of retries, with the rows it named                                        |
-| `history.copy_not_queued` | A change couldn't be queued, with the rows it named                                         |
-| `history.delete_repeated` | Deletes that never reached Postgres were queued again, with how many of each                |
-| `history.backfill_failed` | A page of old rows failed, and the cron starts the backfill again                           |
-| `history.backfilled`      | All old rows were copied and compared: `rows` and `rangesDiffering`                         |
-| `history.compared`        | `same`, or the tables that `differ`, each with its row count, sum of ids and sum of changes |
+| Log event                  | What it says                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------- |
+| `history.copied`           | A batch was copied: `saved`, `deleted`, and `lagMs`, how long its oldest message waited     |
+| `history.copy_failed`      | A batch will be tried again                                                                 |
+| `history.copy_dropped`     | A message ran out of retries, with the rows it named                                        |
+| `history.copy_not_queued`  | A change couldn't be queued, with the rows it named                                         |
+| `history.delete_repeated`  | Deletes that never reached Postgres were queued again, with how many of each                |
+| `history.backfill_failed`  | A page of old rows failed, and the cron starts the backfill again                           |
+| `history.backfilled`       | All old rows were copied and compared: `rows` and `rangesDiffering`                         |
+| `history.report_read`      | A report was read from Postgres: how many `queries`, and `queryMs` for all of them          |
+| `history.report_fell_back` | A report was read from D1 because Postgres was down, failed, slow or behind                 |
+| `history.compared`         | `same`, or the tables that `differ`, each with its row count, sum of ids and sum of changes |
 
 ## Queries
 
 Run queries inside `withHistoryDb(env.HISTORY, async (db) => …)` from [`src/history/index.ts`](../apps/api/src/history/index.ts). It opens a connection and closes it after. `HISTORY` is optional, so check it's there first.
 
-SQL that works in D1 can give a different answer in Postgres without failing:
+SQL that works in D1 can fail in Postgres, or give a different answer without failing. [Reports](#reports) lists what to write instead.
 
-- `max(0, null)` with several values is `null` in D1. Postgres writes it `greatest(0, null)`, which is `0`.
-- `like` ignores case in D1. In Postgres that's `ilike`.
-- `sum()` of whole numbers comes back as text, because Postgres makes it a `numeric`. Cast it: `sum(cost_micros)::bigint`.
+## Reports
+
+A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job from over two minutes ago hasn't been copied. A job that finished in the last few seconds may be missing.
+
+Reports that can read from Postgres:
+
+- Performance, and job times for agents (`GET /api/job-times`)
+
+Both databases run the same SQL, so write it for both:
+
+- Use `case when` where D1 would take `max(0, x)`, since `greatest(0, null)` is `0` in Postgres and not `null`. Use `string_agg(x, ',')` for `group_concat(x)`.
+- A condition is true or false in Postgres, so count with `countIf(condition)` instead of `sum(condition)`, and use `true` instead of `1`.
+- Cast JSON to text before matching or selecting it (`LABELS_TEXT`), and compare it parsed, since the spacing differs.
+- Lowercase what `like` matches, since it ignores case only in D1, and give `coalesce` values of one type.
+- Pass `source.owner` to `inWorkspace`. Workspaces aren't in Postgres, so there it's the installation's number.
+
+Saved days, prices and machine names stay in D1. To move another report, give it a `source`, and add it to `job-source.test.ts`, which checks that both databases give the same answer.
 
 ## Tests
 
@@ -88,7 +104,7 @@ To set it up:
 2. Save the `main` branch's direct connection URL (port 5432) as the `HISTORY_DATABASE_URL` secret on the GitHub repo.
 3. Create the `relayrunner-history-copy` queue. A deploy fails without it.
 
-To stop copying, remove the `HISTORY` and `HISTORY_COPY` bindings and the queue's consumer from `apps/api/wrangler.jsonc` and deploy. Nothing reads from Postgres yet, so the dashboard and routing don't change.
+To stop copying, remove the `HISTORY` and `HISTORY_COPY` bindings and the queue's consumer from `apps/api/wrangler.jsonc` and deploy. Turn the `postgres-reports` flag off first, so reports read from D1. Routing never reads from Postgres.
 
 Deletes and the hourly cleanup stop too, so people and workspaces deleted from then on stay in Postgres. If copying stays off for more than a few days, empty the tables: `truncate workflow_job, job_timing, workflow_run, route_decision, route_decision_relay, activity_event, history_backfill`. The backfill then fills them again when copying is back on. If you didn't empty them, `delete from history_backfill` then, to copy what changed in between.
 

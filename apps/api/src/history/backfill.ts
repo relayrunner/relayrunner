@@ -13,10 +13,9 @@ import {
   compareHistory,
   handleHistoryCopyBatch,
   keyColumns,
-  rootCause,
   settledUntil,
 } from "./copy.ts";
-import { type HistoryDb, withHistoryDb } from "./index.ts";
+import { type HistoryDb, rootCause, withHistoryDb } from "./index.ts";
 import * as history from "./schema.ts";
 
 /** Rows per message. Changes wait while a page is copied, well under a second. */

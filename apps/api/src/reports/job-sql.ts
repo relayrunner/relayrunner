@@ -1,5 +1,9 @@
 // SQL fragments over job_timing that the reports share: which jobs ran, passed or were picks, their
 // run and wait times, and the workspace and window they belong to.
+//
+// The reports that can read either database (job-source.ts) run the same SQL in SQLite and Postgres,
+// so what they use here is written for both: conditions are true or false, never 0 or 1, and labels
+// are text only after a cast. docs/history-database.md lists the differences.
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "../db/index.ts";
@@ -8,16 +12,21 @@ import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
 const table = schema.jobTiming;
 
 /** A finished job's run time, start to finish, in SQL. */
-export const DURATION_MS = sql`max(0, ${table.completedAt} - ${table.startedAt})`;
+export const DURATION_MS = sql`(case when ${table.completedAt} < ${table.startedAt} then 0
+  else ${table.completedAt} - ${table.startedAt} end)`;
 /** The minutes GitHub bills a job: its run time rounded up, at least one. */
-export const BILLED_MINUTES = sql`max(1, (${DURATION_MS} + 59999) / 60000)`;
+export const BILLED_MINUTES = sql`(case when ${table.completedAt} <= ${table.startedAt} then 1
+  else (${table.completedAt} - ${table.startedAt} + 59999) / 60000 end)`;
 /** How long a job waited for a runner, queued to started. Null when either is unknown. */
 export const WAIT_MS = sql`(${table.startedAt} - ${table.queuedAt})`;
 /** A failed job whose runner gave up before any of its steps ran. */
 export const RUNNER_FAILED = sql`(${table.conclusion} = 'failure' and ${table.ranSteps} = 0)`;
 
+/** A job's `runs-on` labels, as JSON text. */
+export const LABELS_TEXT = sql`cast(${table.labels} as text)`;
+
 /** A pick (`runs-on: relayrunner`): it only routes its run. */
-export const PICK = sql`lower(${table.labels}) like ${`%"${RELAYRUNNER_LABEL}"%`}`;
+export const PICK = sql`lower(${LABELS_TEXT}) like ${`%"${RELAYRUNNER_LABEL}"%`}`;
 
 /** A job a runner ran: started and not skipped. Cancelled jobs that started count. */
 export const RAN_ON_RUNNER = sql`${table.startedAt} is not null and ${table.runnerName} is not null
@@ -41,7 +50,7 @@ export const jobRoutingPick = sql`(select d.id from route_decision as d
       where lower(label.value) = lower(d.runner))
   order by d.id limit 1)`;
 
-export const OK = sql`coalesce(${table.conclusion} = 'success', 0)`;
+export const OK = sql`(coalesce(${table.conclusion}, '') = 'success')`;
 /** A job that failed or timed out. Cancelled jobs are neither this nor OK. */
 export const FAILED = sql`coalesce(${table.conclusion} in ('failure', 'timed_out'), 0)`;
 
@@ -54,42 +63,43 @@ export const NOT_PICKED_UP = sql`(${table.startedAt} is null or ${table.runnerNa
   and coalesce(${table.conclusion}, '') <> 'skipped' and not ${PICK}
   and ${table.completedAt} - ${table.queuedAt} >= ${MISSED_AFTER_MS}`;
 
+/** How many of a group's jobs `condition` holds for. */
+export const countIf = (condition: SQL) => sql`count(case when ${condition} then 1 end)`;
+
 // `completedAt:runMs:waitMs` per successful run, comma separated, as parseSamples reads it.
-export const SAMPLES = sql`group_concat(case when ${OK} then ${table.completedAt} || ':'
+export const SAMPLES = sql`string_agg(case when ${OK} then ${table.completedAt} || ':'
   || (${table.completedAt} - ${table.startedAt}) || ':'
-  || coalesce(${table.startedAt} - ${table.queuedAt}, '') end)`;
+  || coalesce(cast(${table.startedAt} - ${table.queuedAt} as text), '') end, ',')`;
 
 /** When jobs ran, picks left out: `started:completed` of each on a runner, joined by commas. */
-export const SPANS = sql`group_concat(case when not ${PICK} and ${table.startedAt} is not null
-  then ${table.startedAt} || ':' || ${table.completedAt} end)`;
+export const SPANS = sql`string_agg(case when not ${PICK} and ${table.startedAt} is not null
+  then ${table.startedAt} || ':' || ${table.completedAt} end, ',')`;
+
+/** Whose rows a query reads: a workspace's, by its id, or an installation's, by its number. */
+export type JobOwner = string | number;
 
 /**
- * The row's installation (job_timing's unless another column is given) is the workspace's. An
+ * The row's installation (job_timing's unless another column is given) is the owner's. An
  * equality, not `in`: with `in`, SQLite walks the all-workspaces completed_at index for a newest-first
  * list and reads every workspace's jobs in the window.
  */
 export function inWorkspace(
-  workspaceId: string,
+  owner: JobOwner,
   installationId: SQLiteColumn = table.installationId,
 ): SQL {
+  if (typeof owner === "number") return sql`${installationId} = ${owner}`;
   return sql`${installationId} = (
     select ${schema.workspace.installationId} from ${schema.workspace}
-    where ${schema.workspace.id} = ${workspaceId})`;
+    where ${schema.workspace.id} = ${owner})`;
 }
 
 /** Before `until` (epoch ms), when the window ends before now. */
 export const before = (until?: number) =>
   until === undefined ? sql`` : sql` and ${table.completedAt} < ${until}`;
 
-/** Whose jobs a query reads: a workspace's, by its id, or an installation's, by its number. */
-export type JobOwner = string | number;
-
-const ownedBy = (owner: JobOwner) =>
-  typeof owner === "number" ? sql`${table.installationId} = ${owner}` : inWorkspace(owner);
-
 /** The owner's jobs that finished in a stretch of time, picks and jobs that never ran included. */
 export const finishedIn = (owner: JobOwner, { from, to }: { from: number; to?: number }) =>
-  sql`${ownedBy(owner)} and ${table.completedAt} >= ${from}${before(to)}`;
+  sql`${inWorkspace(owner)} and ${table.completedAt} >= ${from}${before(to)}`;
 
 /** The jobs a report counts: the owner's, finished since `since`, run by a runner, not picks. */
 export const windowWhere = (owner: JobOwner, since: Date, until?: number) =>

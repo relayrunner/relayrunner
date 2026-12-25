@@ -13,6 +13,7 @@ import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
 import { readJobsByDay } from "../reports/day-reads.ts";
+import { d1Source } from "../reports/job-source.ts";
 import {
   installationOf,
   rowRunners,
@@ -702,7 +703,7 @@ async function filteredUsage(
   prices: PricePeriods,
   filters: RunFilters,
 ): Promise<UsageRows> {
-  const parts = await readJobsByDay(db, workspaceId, window, (part) =>
+  const parts = await readJobsByDay(d1Source(db, workspaceId), window, (part) =>
     filteredRows(db, workspaceId, part, prices, filters),
   );
   const rows = parts.flat();

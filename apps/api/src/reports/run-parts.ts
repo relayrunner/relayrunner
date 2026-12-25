@@ -16,14 +16,17 @@ import { RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import {
   BILLED_MINUTES,
+  countIf,
   DURATION_MS,
   finishedIn,
   type JobOwner,
+  LABELS_TEXT,
   OK,
   PICK,
   RAN_ON_RUNNER,
   SPANS,
 } from "./job-sql.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import type { Window } from "./report-window.ts";
 import { jobFilterSql } from "./run-filters.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
@@ -61,8 +64,8 @@ export interface RunPart {
 // Every job on a connected machine has a label of its own (`rr-<route id>`), which says nothing its
 // machine doesn't. As one label, a run's jobs on a machine are one part.
 const LABELS = sql`case when ${timing.machineId} is not null
-    and ${timing.labels} like ${JSON.stringify([routeLabel("_".repeat(12))])}
-  then ${JSON.stringify([routeLabel("0".repeat(12))])} else ${timing.labels} end`;
+    and ${LABELS_TEXT} like ${JSON.stringify([routeLabel("_".repeat(12))])}
+  then ${JSON.stringify([routeLabel("0".repeat(12))])} else ${LABELS_TEXT} end`;
 
 const QUEUED_AT = sql`coalesce(${timing.queuedAt}, ${timing.startedAt})`;
 
@@ -70,14 +73,14 @@ const partsQuery = (owner: JobOwner, window: Window, filters: RunFilters = {}) =
   select ${timing.repositoryId} as repository_id, ${timing.runId} as run_id,
     ${timing.runAttempt} as run_attempt, min(${timing.workflowName}) as workflow_name,
     ${LABELS} as part_labels, ${timing.runnerGroupName} as runner_group_name,
-    ${timing.machineId} as machine_id, max(${PICK}) as pick,
-    sum(coalesce(${timing.conclusion} = 'failure', 0)) as failed,
-    sum(coalesce(${timing.conclusion} = 'timed_out', 0)) as timed_out,
-    sum(coalesce(${timing.conclusion} = 'cancelled', 0)) as cancelled,
+    ${timing.machineId} as machine_id, max(case when ${PICK} then 1 else 0 end) as pick,
+    ${countIf(sql`${timing.conclusion} = 'failure'`)} as failed,
+    ${countIf(sql`${timing.conclusion} = 'timed_out'`)} as timed_out,
+    ${countIf(sql`${timing.conclusion} = 'cancelled'`)} as cancelled,
     min(${QUEUED_AT}) as first_queued, max(${timing.completedAt}) as last_completed,
     ${SPANS} as spans,
-    sum(${RAN_ON_RUNNER}) as ran,
-    sum(${RAN_ON_RUNNER} and ${OK}) as ok,
+    ${countIf(RAN_ON_RUNNER)} as ran,
+    ${countIf(sql`${RAN_ON_RUNNER} and ${OK}`)} as ok,
     sum(case when ${RAN_ON_RUNNER} then ${BILLED_MINUTES} end) as billed,
     sum(case when ${RAN_ON_RUNNER} then ${DURATION_MS} end) as run_ms,
     nullif(min(case when ${RAN_ON_RUNNER} then ${QUEUED_AT} end), min(${QUEUED_AT})) as ran_from,
@@ -88,9 +91,9 @@ const partsQuery = (owner: JobOwner, window: Window, filters: RunFilters = {}) =
   group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}, part_labels,
     ${timing.runnerGroupName}, ${timing.machineId}`;
 
-const readParts = async (db: Db, owner: JobOwner, window: Window, filters?: RunFilters) => {
+const readParts = async (source: JobSource, window: Window, filters?: RunFilters) => {
   type Row = Omit<RunPart, "labels"> & { part_labels: string };
-  const rows = await db.all<Row>(partsQuery(owner, window, filters));
+  const rows = await source.all<Row>(partsQuery(source.owner, window, filters));
   return rows.map(({ part_labels, ...row }): RunPart => ({ ...row, labels: part_labels }));
 };
 
@@ -154,7 +157,7 @@ export const savedRunParts: SavedReport<Columns> = {
   // the rest of the hourly rollup too.
   gradual: true,
   read: async (db, installationId, day) => {
-    const parts = await readParts(db, installationId, day);
+    const parts = await readParts(d1Source(db, installationId), day);
     return toColumns(
       parts.map((part) => ({
         ...part,
@@ -176,13 +179,14 @@ export async function readRunParts(
   db: Db,
   workspaceId: string,
   window: Window,
-  filters: RunFilters = {},
+  filters: RunFilters,
+  source: JobSource,
 ): Promise<RunPart[]> {
   const days = await readSavedDays(db, workspaceId, savedRunParts, window, {
     filters,
     read: async (stretch) => {
-      const parts = await readJobsByDay(db, workspaceId, stretch, (part) =>
-        readParts(db, workspaceId, part, filters),
+      const parts = await readJobsByDay(source, stretch, (part) =>
+        readParts(source, part, filters),
       );
       return parts.map(toColumns);
     },

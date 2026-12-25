@@ -1,0 +1,256 @@
+import { sql } from "drizzle-orm";
+import type { Context } from "hono";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import type { AppEnv } from "../app.ts";
+import { createDb, type Db, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { withHistoryDb } from "../history/index.ts";
+import * as historySchema from "../history/schema.ts";
+import { saveNextReportDays } from "../ingest/job-report-days.ts";
+import { oldestRollupDay } from "../ingest/job-rollup-dirty.ts";
+import { log } from "../log.ts";
+import * as testing from "../testing.ts";
+import { createTestHistory } from "../testing-history.ts";
+import { DAY_MS } from "../time.ts";
+import { withJobSource } from "./job-source.ts";
+
+const NOW = Date.now();
+const TODAY = NOW - (NOW % DAY_MS);
+const DOWN = { connectionString: "postgres://postgres@127.0.0.1:1/postgres" };
+
+type Job = typeof schema.jobTiming.$inferInsert;
+type Run = typeof schema.workflowRun.$inferInsert;
+type History = Awaited<ReturnType<typeof createTestHistory>>;
+
+let history: History;
+let env: Env;
+let db: Db;
+let cookie: string;
+let installationId: number;
+const info = vi.spyOn(log, "info");
+const warn = vi.spyOn(log, "warn");
+
+beforeAll(async () => {
+  history = await createTestHistory();
+});
+beforeAll(async () => {
+  env = await testing.createTestEnv();
+  db = createDb(env.DB);
+  ({ cookie } = await testing.signIn(env));
+  const { workspace } = await testing.createWorkspace(env, cookie, "Source", "source");
+  installationId = workspace.installationId;
+  await fill();
+  await copy(history);
+});
+afterAll(() => history.close());
+beforeEach(() => {
+  info.mockReset();
+  warn.mockReset();
+});
+
+const RUNNERS: { labels: string[]; runnerGroupName?: string; machineId?: string }[] = [
+  { labels: ["ubuntu-latest"], runnerGroupName: "GitHub Actions" },
+  { labels: ["self-hosted", "linux", 'quo"ted'] },
+  // One machine's jobs, each with a label of its own.
+  { labels: ["rr-aaaaaaaaaaaa"], machineId: "machine-1" },
+  { labels: ["rr-bbbbbbbbbbbb"], machineId: "machine-1" },
+  { labels: ["Blacksmith-2vcpu-ubuntu-2404"] },
+];
+
+const STARTERS: Partial<Run>[] = [
+  { startedByLogin: "ada", headBranch: "main" },
+  { startedByLogin: null, actorLogin: "renovate[bot]", headBranch: "renovate/x" },
+  { startedByLogin: "ada", headBranch: "Claude/fix", event: "pull_request" },
+  { startedByLogin: "grace", headBranch: null, event: "schedule" },
+  { startedByLogin: "grace", headBranch: "x", agent: "codex,claude" },
+];
+
+/** Jobs and runs with every kind of value the reports' SQL tells apart, over the last 16 days. */
+async function fill() {
+  const jobs: Job[] = [];
+  const runs: Run[] = [];
+  for (let i = 0; i < 480; i += 1) {
+    const run = Math.floor(i / 4);
+    const end = NOW - 60_000 - i * 48 * 60_000 - (i % 7) * 1_013;
+    const pick = i % 4 === 3 && run % 2 === 0;
+    jobs.push({
+      // Past 32 bits, like GitHub's.
+      id: 60_000_000_000 + i,
+      installationId,
+      repositoryId: 10 + (run % 2),
+      repositoryFullName: run % 2 ? "acme/oss" : "acme/app",
+      runId: 50_000_000_000 + run,
+      runAttempt: 1 + (run % 3 === 0 ? i % 2 : 0),
+      workflowName: run % 11 === 0 ? null : run % 5 ? "CI" : "Deploy",
+      name: i % 4 === 1 ? "test (node 24)" : i % 4 === 2 ? "test (node 26)" : "build",
+      conclusion: ["success", "success", "failure", "cancelled", "success", "timed_out", null][
+        i % 7
+      ],
+      runnerName: "runner",
+      queuedAt: i % 17 === 0 ? null : new Date(end - 20 * 60_000),
+      // Some finished as they started, and some clocks say before.
+      startedAt: new Date(end - (i % 29 === 0 ? 0 : i % 31 === 0 ? -5_000 : (i % 13) * 47_001)),
+      completedAt: new Date(end),
+      ...RUNNERS[(run + i) % RUNNERS.length]!,
+      ...(pick && { labels: ["RelayRunner"], machineId: null }),
+      ...(i % 19 === 0 && { conclusion: "cancelled", startedAt: null, runnerName: null }),
+      ...(i % 23 === 0 && { conclusion: "skipped" }),
+    });
+    // Some runs were never stored.
+    if (i % 4 === 0 && run % 7 !== 0)
+      runs.push({
+        id: 50_000_000_000 + run,
+        runAttempt: 1,
+        installationId,
+        repositoryId: 10 + (run % 2),
+        repositoryFullName: run % 2 ? "acme/oss" : "acme/app",
+        workflowName: run % 5 ? "CI" : "Deploy",
+        event: "push",
+        headSha: "abc",
+        status: run % 10 === 0 ? "in_progress" : "completed",
+        conclusion: run % 10 === 0 ? null : run % 4 ? "success" : "failure",
+        runStartedAt: run % 13 === 0 ? null : new Date(end - 30 * 60_000),
+        githubUpdatedAt: new Date(end + 2_000),
+        ...STARTERS[run % STARTERS.length]!,
+      });
+  }
+  const [first, ...rest] = [
+    ...jobs.map((job) => db.insert(schema.jobTiming).values(job)),
+    ...runs.map((run) => db.insert(schema.workflowRun).values(run)),
+  ];
+  await db.batch([first!, ...rest]);
+}
+
+/** Copies the runs and jobs, or only the newest `jobs`, whose ids start at the newest. */
+const copy = (to: History, jobs = 480) =>
+  withHistoryDb(to, async (pg) => {
+    await pg
+      .insert(historySchema.jobTiming)
+      .values(await db.select().from(schema.jobTiming).orderBy(schema.jobTiming.id).limit(jobs));
+    await pg.insert(historySchema.workflowRun).values(await db.select().from(schema.workflowRun));
+  });
+
+/** The report as someone with the flag on gets it, from this history database. */
+async function load(query: string, from?: { connectionString: string }) {
+  const bindings = from && { FLAGS_ALL_ON: "on", HISTORY: from };
+  const res = await testing.call({ ...env, ...bindings } as Env, `/job-times${query}`, cookie);
+  expect(res.status).toBe(200);
+  return testing.ordered(await res.json());
+}
+
+const logged = (spy: typeof info, event: string) =>
+  spy.mock.calls.filter(([name]) => name === event).map(([, , fields]) => fields);
+
+describe("Job times from Postgres", () => {
+  const FILTERS = [
+    "",
+    "&workflow=CI",
+    "&person=ada",
+    "&person=bots",
+    "&branch=main",
+    "&trigger=pull_request",
+    "&agent=any",
+    "&agent=none",
+    "&agent=claude",
+    "&workflow=CI&person=grace&agent=codex",
+  ];
+
+  test.each(FILTERS)("answers what D1 does for %j", async (filter) => {
+    for (const jobsOnly of [true, false]) {
+      const query = `?days=7&jobsOnly=${jobsOnly}${filter}`;
+      const expected = (await load(query)) as { environments: unknown[] };
+      expect(expected.environments.length).toBeGreaterThan(0);
+      expect(await load(query, history)).toEqual(expected);
+    }
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+    expect(logged(info, "history.report_read")).toHaveLength(2);
+  });
+
+  test("reads jobs from Postgres, and only with the flag on", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      const runs = (report: unknown) =>
+        (report as { environments: { stat: { runs: number } }[] }).environments.reduce(
+          (sum, { stat }) => sum + stat.runs,
+          0,
+        );
+      const query = "/job-times?days=7&jobsOnly=true";
+      const load = async (bindings: object) =>
+        runs(await (await testing.call({ ...env, ...bindings } as Env, query, cookie)).json());
+      expect(await load({ HISTORY: some, FLAGS_ALL_ON: "on" })).toBeLessThan(4);
+      expect(await load({ HISTORY: some })).toBeGreaterThan(100);
+    } finally {
+      await some.close();
+    }
+  });
+
+  test("reads from D1 while the newest jobs haven't been copied", async () => {
+    const empty = await createTestHistory();
+    try {
+      expect(await load("?days=7", empty)).toEqual(await load("?days=7"));
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+    } finally {
+      await empty.close();
+    }
+  });
+
+  test("reads from D1 when Postgres can't be reached, or stops answering partway", async () => {
+    const expected = await load("?days=7");
+    expect(await load("?days=7", DOWN)).toEqual(expected);
+    expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+
+    const broken = await createTestHistory();
+    try {
+      await copy(broken);
+      // Runs are read after jobs.
+      await withHistoryDb(broken, (pg) => pg.execute(sql`drop table workflow_run`));
+      warn.mockClear();
+      expect(await load("?days=7", broken)).toEqual(expected);
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+      // Only the database's own words: the query around them names people.
+      expect(String(logged(warn, "history.report_fell_back")[0]!.error)).toBe(
+        'error: relation "workflow_run" does not exist',
+      );
+      expect(logged(info, "history.report_read")).toEqual([]);
+    } finally {
+      await broken.close();
+    }
+  });
+
+  test("reads the rest from D1 once Postgres has taken too long", async () => {
+    const some = await createTestHistory();
+    const c = {
+      env: { ...env, HISTORY: some, FLAGS_ALL_ON: "on" },
+      var: { db, workspace: { id: "none", installationId } },
+      set: () => {},
+    } as unknown as Context<AppEnv>;
+    const real = Date.now.bind(Date);
+    let waited = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + waited);
+    try {
+      await copy(some, 3);
+      const jobs = await withJobSource(c, async (source) => {
+        const count = async () => {
+          const query = sql`select count(*) as jobs from ${schema.jobTiming}`;
+          return (await source.all<{ jobs: number }>(query))[0]!.jobs;
+        };
+        const before = await count();
+        waited = 11_000;
+        return [before, await count()];
+      });
+      expect(jobs).toEqual([3, 480]);
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+    } finally {
+      clock.mockRestore();
+      await some.close();
+    }
+  });
+
+  test("adds the days saved in D1 to what it reads", async () => {
+    const expected = await load("?days=7");
+    for (let more = true; more;)
+      more = await saveNextReportDays(db, installationId, oldestRollupDay(NOW), TODAY);
+    expect(await load("?days=7", history)).toEqual(expected);
+  });
+});

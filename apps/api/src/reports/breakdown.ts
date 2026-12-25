@@ -35,6 +35,7 @@ import { providerOfEnvironment } from "@relayrunner/providers";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { billedMinutesReader } from "./billed-minutes.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { d1Source } from "./job-source.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
 import {
   installationOf,
@@ -389,7 +390,7 @@ export async function breakdown(
     const dayOf = (at: number) => (perDay ? Math.floor((at + offsetMs) / DAY_MS) : 0);
     parts.push(...(await rolledUp(db, workspaceId, { from, to }, source, options, dayOf)));
   } else {
-    const read = await readJobsByDay(db, workspaceId, { from, to }, async (window) => ({
+    const read = await readJobsByDay(d1Source(db, workspaceId), { from, to }, async (window) => ({
       parts: await readParts(window),
       runs: await readRuns(window),
     }));
