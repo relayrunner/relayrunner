@@ -46,7 +46,7 @@ code --add-mcp '{"name":"relayrunner","type":"http","url":"https://agents.relayr
 Add the server, then sign in.
 
 ```sh
-opencode mcp add relayrunner --global --url https://agents.relayrunner.dev/mcp
+opencode mcp add relayrunner --url https://agents.relayrunner.dev/mcp
 opencode mcp auth relayrunner
 ```
 
