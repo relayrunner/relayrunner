@@ -4,11 +4,12 @@ import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableConfig as getD1TableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb } from "../db/index.ts";
 import * as d1Schema from "../db/schema.ts";
 import { applyHistoryMigrations } from "../../scripts/history-migrations.ts";
+import type { Env } from "../env.ts";
 import worker from "../index.ts";
 import * as testing from "../testing.ts";
 import { createTestHistory } from "../testing-history.ts";
@@ -63,8 +64,24 @@ describe("the history schema", () => {
           ]),
         );
       expect(shape(getTableColumns(table))).toEqual(shape(getTableColumns(d1Tables.get(name)!)));
+      // What stops a repeated write from adding a second row.
+      expect(uniqueKeys(getTableConfig(table))).toEqual(
+        uniqueKeys(getD1TableConfig(d1Tables.get(name)!)),
+      );
     },
   );
+
+  // D1's integers hold 64 bits and Postgres's 32, so an id or a time copied as one would overflow.
+  test("only small numbers are 32-bit integers", () => {
+    const small = tables.flatMap((table) =>
+      getTableConfig(table)
+        .columns.filter((column) => column.getSQLType() === "integer")
+        .map((column) => column.name),
+    );
+    expect(new Set(small)).toEqual(
+      new Set(["run_attempt", "pull_request_number", "usage_type", "cost_basis"]),
+    );
+  });
 
   test("its migrations make the tables it describes", async () => {
     const columns = await withHistoryDb(history, (db) =>
@@ -107,9 +124,24 @@ test("a migration from a branch that lands late still runs, and a failed one lea
 });
 
 /** What a column holds, whichever database it's in. */
-function kind(column: { dataType: string; columnType: string }) {
+function kind(column: { dataType: string }) {
   // The history schema's times are a custom type, and D1's a Date over an integer.
   return column.dataType === "custom" ? "date" : column.dataType;
+}
+
+/** The columns of a table's primary key and of each unique index, whichever database it's in. */
+function uniqueKeys(config: {
+  columns: { name: string; primary: boolean }[];
+  primaryKeys: { columns: { name: string }[] }[];
+  indexes: { config: { unique: boolean; columns: unknown[] } }[];
+}) {
+  const names = (columns: unknown[]) =>
+    columns.map((column) => (column as { name?: string }).name ?? "expression").join();
+  return [
+    ...config.columns.filter((column) => column.primary).map((column) => column.name),
+    ...config.primaryKeys.map((key) => names(key.columns)),
+    ...config.indexes.filter((index) => index.config.unique).map((i) => names(i.config.columns)),
+  ].toSorted();
 }
 
 describe("withHistoryDb", () => {
@@ -140,8 +172,8 @@ describe("withHistoryDb", () => {
 
 describe("checkHistoryDb", () => {
   // The 15-minute cron, as Cloudflare calls it. Its other tasks reach for GitHub and may fail here.
-  const runCron = async (HISTORY?: { connectionString: string }) => {
-    const env = { ...(await testing.createTestEnv()), HISTORY: HISTORY as Hyperdrive | undefined };
+  const runCron = async (testEnv: Env, HISTORY?: { connectionString: string }) => {
+    const env = { ...testEnv, HISTORY: HISTORY as Hyperdrive | undefined };
     const controller = { cron: "*/15 * * * *", scheduledTime: NOW.getTime(), noRetry() {} };
     await Promise.resolve(worker.scheduled(controller as ScheduledController, env)).catch(() => {});
     const issues = await createDb(env.DB).select().from(d1Schema.healthIssue);
@@ -149,15 +181,16 @@ describe("checkHistoryDb", () => {
   };
 
   test("runs in the cron only where there's a history database, and reports one that's down", async () => {
+    const env = await testing.createTestEnv();
     const info = vi.spyOn(console, "info").mockImplementation(() => {});
     const checked = () =>
       info.mock.calls.filter((line) => JSON.stringify(line).includes("history.checked")).length;
-    expect(await runCron()).not.toContain("cron:checkHistoryDb");
+    expect(await runCron(env)).not.toContain("cron:checkHistoryDb");
     expect(checked()).toBe(0);
-    expect(await runCron(history)).not.toContain("cron:checkHistoryDb");
+    expect(await runCron(env, history)).not.toContain("cron:checkHistoryDb");
     expect(checked()).toBe(1);
     const gone = { connectionString: "postgres://postgres@127.0.0.1:1/postgres" };
-    expect(await runCron(gone)).toContain("cron:checkHistoryDb");
+    expect(await runCron(env, gone)).toContain("cron:checkHistoryDb");
     info.mockRestore();
   });
 

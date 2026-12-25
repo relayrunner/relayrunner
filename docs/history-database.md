@@ -35,13 +35,14 @@ HISTORY_DATABASE_URL=postgres://localhost:5432/relayrunner pnpm --filter @relayr
 
 ## Staging
 
-Staging uses its own branch of the PlanetScale database. Branches share no data, so nothing on staging reaches the main branch. Each staging deploy applies the branch's migrations, and `staging:reset` drops the tables first.
+Staging uses its own branch of the PlanetScale database. Branches share no data, so nothing on staging reaches the main branch. Each staging deploy applies the branch's migrations, and `staging:reset` drops the tables first. A reset only runs on the branch whose id is in `HISTORY_RESET_BRANCH` in the [Staging workflow](../.github/workflows/staging.yml), so a wrong URL can't wipe another one.
 
 To set it up:
 
 1. In PlanetScale, create a branch named `staging` in the same region as `main`, then create its default role.
 2. In Cloudflare, create a Hyperdrive configuration named `relayrunner-staging` for that branch, with query caching off. Put its id in `env.staging.hyperdrive` in `apps/api/wrangler.jsonc`.
 3. Save the role's direct connection URL (port 5432) as the `STAGING_HISTORY_DATABASE_URL` secret on the GitHub repo.
+4. Put the branch's id, the part of the role's username after the dot, in `HISTORY_RESET_BRANCH` in the Staging workflow.
 
 Caching stays off because a report has to show the job that just finished, and Hyperdrive would repeat an earlier answer for up to a minute.
 

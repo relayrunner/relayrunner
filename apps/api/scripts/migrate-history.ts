@@ -2,22 +2,25 @@
 // Postgres database in HISTORY_DATABASE_URL (docs/history-database.md). The URL has to be the
 // direct one, on port 5432, and not the connection pooler's.
 //
-//   --reset  Drops every table first. Staging only: it also needs HISTORY_ALLOW_RESET=staging.
+//   --reset  Drops every table first. Only on this machine, or on the PlanetScale branch whose id is
+//            in HISTORY_RESET_BRANCH, so a wrong URL can't wipe another branch.
 import pg from "pg";
 import { applyHistoryMigrations } from "./history-migrations.ts";
 
-const url = process.env.HISTORY_DATABASE_URL;
-if (!url) throw new Error("Set HISTORY_DATABASE_URL to the database's direct URL.");
+if (!process.env.HISTORY_DATABASE_URL)
+  throw new Error("Set HISTORY_DATABASE_URL to the database's direct URL.");
+const url = new URL(process.env.HISTORY_DATABASE_URL);
 // PlanetScale's URLs carry this. It means the system's certificates, which Node already uses, but pg
 // would look for a file called "system".
-const connectionString = url.replace(/([?&])sslrootcert=system(&|$)/, (_, before, after) =>
-  after ? before : "",
-);
+if (url.searchParams.get("sslrootcert") === "system") url.searchParams.delete("sslrootcert");
 const reset = process.argv.includes("--reset");
-if (reset && process.env.HISTORY_ALLOW_RESET !== "staging")
-  throw new Error("--reset drops every table. Set HISTORY_ALLOW_RESET=staging if you mean it.");
+// PlanetScale's usernames are `<role>.<branch id>`, and the branch id is what picks the branch.
+const branch = decodeURIComponent(url.username).split(".")[1];
+const local = ["localhost", "127.0.0.1"].includes(url.hostname);
+if (reset && !local && (!branch || branch !== process.env.HISTORY_RESET_BRANCH))
+  throw new Error("--reset drops every table, and this isn't the branch in HISTORY_RESET_BRANCH.");
 
-const client = new pg.Client({ connectionString, connectionTimeoutMillis: 15_000 });
+const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
 await client.connect();
 try {
   if (reset) {

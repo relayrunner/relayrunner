@@ -1,6 +1,6 @@
 // The Postgres tables that job history is moving to from D1 (docs/history-database.md, issue #1388).
 // Each is a copy of the D1 table of the same name in src/db/schema.ts, which says what the columns
-// mean, and schema.test.ts fails when the two differ. After changing anything here, run
+// mean, and history.test.ts fails when the two differ. After changing anything here, run
 // `pnpm --filter @relayrunner/api history:generate` to write a new migration.
 //
 // What differs from D1:
