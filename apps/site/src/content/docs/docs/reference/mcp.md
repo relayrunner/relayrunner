@@ -41,6 +41,15 @@ Add the server, then start it from the **MCP Servers** list to sign in.
 code --add-mcp '{"name":"relayrunner","type":"http","url":"https://agents.relayrunner.dev/mcp"}'
 ```
 
+### OpenCode
+
+Add the server, then sign in.
+
+```sh
+opencode mcp add relayrunner --global --url https://agents.relayrunner.dev/mcp
+opencode mcp auth relayrunner
+```
+
 ### Other agents
 
 Add the URL as a remote MCP server (streamable HTTP). The agent signs in with OAuth, so there's no key to paste.

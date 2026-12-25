@@ -65,6 +65,11 @@ export function agentOAuth(env: Env) {
     clientRegistrationDefaultResources: [primary, ...fallback, ...ops],
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
+    // Agents on the person's computer, such as OpenCode, take the code on http://127.0.0.1:<port>
+    // and often leave application_type out. The default, "web", refuses that address, so treat a
+    // client that registers a loopback address or an app's own scheme as native. Plain http on any
+    // other host is still refused.
+    clientRegistrationDefaultApplicationType: "infer",
     // Access tokens can't be revoked once issued, so keep them short; refresh re-checks membership.
     accessTokenExpiresIn: 15 * 60,
     postLogin: {

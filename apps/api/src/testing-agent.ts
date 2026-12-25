@@ -66,16 +66,17 @@ export function agentFlows(env: () => Env) {
       workspaceIds,
       scope = "workspace:read offline_access",
       resource = env().AGENTS_MCP_URL,
-    }: { workspaceIds?: string[]; scope?: string; resource?: string } = {},
+      redirectUri = REDIRECT_URI,
+    }: { workspaceIds?: string[]; scope?: string; resource?: string; redirectUri?: string } = {},
   ) {
     const registered = await post("/auth/oauth2/register", {
       client_name: "Test agent",
-      redirect_uris: [REDIRECT_URI],
+      redirect_uris: [redirectUri],
       token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
     });
-    expect(registered.status).toBe(201);
+    expect(registered.status, await registered.clone().text()).toBe(201);
     const { client_id } = (await registered.json()) as { client_id: string };
 
     const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -85,7 +86,7 @@ export function agentFlows(env: () => Env) {
     const authorize = new URLSearchParams({
       response_type: "code",
       client_id,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: redirectUri,
       scope,
       state: "state-1",
       code_challenge: challenge,
@@ -131,13 +132,13 @@ export function agentFlows(env: () => Env) {
     );
     expect(consented.status, await consented.clone().text()).toBe(200);
     const callback = new URL(((await consented.json()) as { url: string }).url);
-    expect(callback.origin + callback.pathname).toBe(REDIRECT_URI);
+    expect(callback.origin + callback.pathname).toBe(redirectUri);
     const code = callback.searchParams.get("code")!;
 
     const tokens = await postForm("/api/auth/oauth2/token", {
       grant_type: "authorization_code",
       code,
-      redirect_uri: REDIRECT_URI,
+      redirect_uri: redirectUri,
       client_id,
       code_verifier: verifier,
       resource,
