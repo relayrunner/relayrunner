@@ -3,12 +3,8 @@
 // direct one, on port 5432, and not the connection pooler's.
 //
 //   --reset  Drops every table first. Staging only: it also needs HISTORY_ALLOW_RESET=staging.
-import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { sql } from "drizzle-orm";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
 import pg from "pg";
+import { applyHistoryMigrations } from "./history-migrations.ts";
 
 const url = process.env.HISTORY_DATABASE_URL;
 if (!url) throw new Error("Set HISTORY_DATABASE_URL to the database's direct URL.");
@@ -24,18 +20,16 @@ if (reset && process.env.HISTORY_ALLOW_RESET !== "staging")
 const client = new pg.Client({ connectionString, connectionTimeoutMillis: 15_000 });
 await client.connect();
 try {
-  const db = drizzle(client);
   if (reset) {
-    await db.execute(sql`drop schema if exists drizzle cascade`);
-    const { rows } = await db.execute<{ name: string }>(
-      sql`select tablename as name from pg_tables where schemaname = 'public'`,
+    const { rows } = await client.query<{ name: string }>(
+      "select tablename as name from pg_tables where schemaname = 'public'",
     );
-    for (const { name } of rows) await db.execute(sql`drop table ${sql.identifier(name)} cascade`);
+    for (const { name } of rows)
+      await client.query(`drop table ${client.escapeIdentifier(name)} cascade`);
     console.log(`Dropped ${rows.length} tables from the history database.`);
   }
-  const folder = join(dirname(fileURLToPath(import.meta.url)), "../migrations-history");
-  await migrate(db, { migrationsFolder: folder });
-  console.log("The history database's migrations are applied.");
+  const names = await applyHistoryMigrations(client);
+  console.log(names.length > 0 ? `Applied ${names.join(", ")}.` : "No migrations to apply.");
 } finally {
   await client.end();
 }

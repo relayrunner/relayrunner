@@ -1,10 +1,6 @@
-import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
-import { drizzle } from "drizzle-orm/pglite";
-import { migrate } from "drizzle-orm/pglite/migrator";
-
-const migrationsFolder = fileURLToPath(new URL("../migrations-history", import.meta.url));
+import { applyHistoryMigrations } from "../scripts/history-migrations.ts";
 
 /**
  * A history database for tests: Postgres compiled to WebAssembly, in this process, answering on a
@@ -13,7 +9,7 @@ const migrationsFolder = fileURLToPath(new URL("../migrations-history", import.m
  */
 export async function createTestHistory({ migrated = true } = {}) {
   const postgres = await PGlite.create();
-  if (migrated) await migrate(drizzle(postgres), { migrationsFolder });
+  if (migrated) await applyHistoryMigrations(postgres);
   const server = new PGLiteSocketServer({ db: postgres, host: "127.0.0.1", port: 0 });
   await server.start();
   return {

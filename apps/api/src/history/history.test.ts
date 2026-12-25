@@ -1,9 +1,14 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { PGlite } from "@electric-sql/pglite";
 import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
 import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
 import { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb } from "../db/index.ts";
 import * as d1Schema from "../db/schema.ts";
+import { applyHistoryMigrations } from "../../scripts/history-migrations.ts";
 import worker from "../index.ts";
 import * as testing from "../testing.ts";
 import { createTestHistory } from "../testing-history.ts";
@@ -65,7 +70,8 @@ describe("the history schema", () => {
     const columns = await withHistoryDb(history, (db) =>
       db.execute<{ table: string; column: string; type: string; nullable: string }>(
         sql`select table_name as table, column_name as column, data_type as type, is_nullable as nullable
-          from information_schema.columns where table_schema = 'public'`,
+          from information_schema.columns
+          where table_schema = 'public' and table_name <> 'history_migration'`,
       ),
     );
     const described = tables.flatMap((table) =>
@@ -80,6 +86,24 @@ describe("the history schema", () => {
       rows.toSorted((a, b) => `${a.table}.${a.column}`.localeCompare(`${b.table}.${b.column}`));
     expect(order(columns.rows)).toEqual(order(described));
   });
+});
+
+test("a migration from a branch that lands late still runs, and a failed one leaves nothing", async () => {
+  const postgres = await PGlite.create();
+  const folder = mkdtempSync(join(tmpdir(), "history-"));
+  const add = (name: string, statements: string) => writeFileSync(join(folder, name), statements);
+  add("20260102_later.sql", "create table later (id int)");
+  expect(await applyHistoryMigrations(postgres, folder)).toEqual(["20260102_later.sql"]);
+  add("20260101_earlier.sql", "create table earlier (id int)");
+  expect(await applyHistoryMigrations(postgres, folder)).toEqual(["20260101_earlier.sql"]);
+  expect(await applyHistoryMigrations(postgres, folder)).toEqual([]);
+
+  add("20260103_bad.sql", "create table half (id int);\n--> statement-breakpoint\nselect nothing");
+  await expect(applyHistoryMigrations(postgres, folder)).rejects.toThrow("20260103_bad.sql");
+  const { rows } = await postgres.query("select to_regclass('half') as half");
+  expect(rows).toEqual([{ half: null }]);
+  rmSync(folder, { recursive: true });
+  await postgres.close();
 });
 
 /** What a column holds, whichever database it's in. */

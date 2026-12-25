@@ -78,8 +78,13 @@ jobs:
         run: pnpm --filter @relayrunner/api staging:sync --reset
       - name: Apply migrations to staging D1
         run: pnpm --filter @relayrunner/api db:migrate:staging
-      # Postgres (docs/history-database.md), wiped first on a reset like D1.
+      - name: Copy operator tables from production
+        if: env.RESET == 'true'
+        run: pnpm --filter @relayrunner/api staging:sync --tables
+      # Postgres (docs/history-database.md), wiped first on a reset like D1. Nothing on staging
+      # depends on it yet, so the deploy goes on without it. The API's cron reports it if it's down.
       - name: Apply migrations to staging's history database
+        continue-on-error: true
         env:
           HISTORY_DATABASE_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
           HISTORY_ALLOW_RESET: staging
@@ -93,9 +98,6 @@ jobs:
           else
             pnpm --filter @relayrunner/api history:migrate
           fi
-      - name: Copy operator tables from production
-        if: env.RESET == 'true'
-        run: pnpm --filter @relayrunner/api staging:sync --tables
       - name: Deploy the API
         run: pnpm --filter @relayrunner/api deploy:staging
       - name: Deploy webhooks
