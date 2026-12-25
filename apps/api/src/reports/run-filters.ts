@@ -20,7 +20,7 @@ import {
 } from "@relayrunner/api-types";
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { inWorkspace } from "./job-sql.ts";
+import { inWorkspace, type JobOwner } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 
 const runs = schema.workflowRun;
@@ -64,6 +64,20 @@ function runConditions(filters: RunFilters): SQL[] {
   return conditions;
 }
 
+const allOf = (parts: SQL[]) => (parts.length ? sql.join(parts, sql` and `) : sql`true`);
+
+/** The owner's runs last updated in a stretch of time: a range of workflow_run_installation_idx. */
+export const updatedIn = (owner: JobOwner, { from, to }: Window) =>
+  sql`${inWorkspace(owner, runs.installationId)}
+    and ${runs.githubUpdatedAt} >= ${from} and ${runs.githubUpdatedAt} < ${to}`;
+
+/** The filters as one condition over workflow_run (`true` without any), as rowMatches decides it. */
+export function runFilterSql(filters: RunFilters): SQL {
+  const parts = runConditions(filters);
+  if (filters.workflow) parts.push(sql`${runs.workflowName} = ${filters.workflow}`);
+  return allOf(parts);
+}
+
 /**
  * The filters as one condition over job_timing (`true` without any), for after an ` and `. Jobs match
  * through their run's row.
@@ -77,7 +91,7 @@ export function jobFilterSql(filters: RunFilters): SQL {
     // one lookup by key per job in both databases, and null, so no match, for a run that isn't stored.
     parts.push(sql`(select ${sql.join(conditions, sql` and `)} from ${runs}
       where ${runs.id} = ${timing.runId} and ${runs.runAttempt} = ${timing.runAttempt})`);
-  return parts.length ? sql.join(parts, sql` and `) : sql`true`;
+  return allOf(parts);
 }
 
 type RunRow = Pick<
@@ -111,7 +125,7 @@ const BRANCH_LIMIT = 30;
 export async function runFilterOptions(
   db: Db,
   workspaceId: string,
-  { from, to }: Window,
+  window: Window,
 ): Promise<RunFilterOptions> {
   const rows = await db
     .select({
@@ -123,10 +137,7 @@ export async function runFilterOptions(
       runs: sql<number>`count(*)`,
     })
     .from(runs)
-    .where(
-      sql`${inWorkspace(workspaceId, runs.installationId)}
-        and ${runs.githubUpdatedAt} >= ${from} and ${runs.githubUpdatedAt} < ${to}`,
-    )
+    .where(updatedIn(workspaceId, window))
     .groupBy(runs.workflowName, PERSON, runs.headBranch, runs.event, runs.agent);
 
   const options = tallyRunFilters(

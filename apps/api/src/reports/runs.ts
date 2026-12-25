@@ -5,17 +5,18 @@
 // before the App sent workflow_run still show, with less detail. A run's detail also lists the jobs
 // still going.
 //
-// Database cost: the run list reads a range of two installation indexes over the window
-// (job_timing_installation_idx, workflow_run_installation_idx), never a scan. A busy workspace's are
-// read a day at a time and one after another (day-reads.ts), since D1 runs one query at a time and
-// picks and webhooks wait behind a long one. Whole-run times read the same runs, with a saved row for
-// each finished day of jobs (run-parts.ts). The job list is one range of job_timing_installation_idx,
-// newest first and capped. One run's jobs are a range of job_timing_run_idx.
+// Database cost: the run list reads a range of two installation indexes (job_timing_installation_idx,
+// workflow_run_installation_idx), never a scan, and only back to the oldest run it shows. Whole-run
+// and usual times read a whole window's runs, with a saved row for each finished day of jobs
+// (run-parts.ts); usual times are kept for an hour. A busy workspace's rows are read a day at a time
+// and one after another (day-reads.ts), since D1 runs one query at a time and picks and webhooks wait
+// behind a long one. The job list is one range of job_timing_installation_idx, newest first and
+// capped. One run's jobs are a range of job_timing_run_idx.
 import { copyToHistory } from "../history/copy-queue.ts";
 import { purgeBefore } from "../ingest/purge.ts";
 import { readJobsByDay, readRunsByDay } from "./day-reads.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
-import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER, SPANS } from "./job-sql.ts";
+import { DURATION_MS, finishedIn, inWorkspace, PICK, RAN_ON_RUNNER, SPANS } from "./job-sql.ts";
 import { d1Source, type JobSource, selectRows } from "./job-source.ts";
 import type { RouteWalk } from "@relayrunner/activity";
 import {
@@ -32,7 +33,8 @@ import {
   runAgent,
 } from "@relayrunner/api-types";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
 import { findInstallation } from "../github/installations.ts";
 import {
@@ -44,14 +46,14 @@ import {
   typicalJobTimes,
   typicalKey,
 } from "./job-times.ts";
-import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
-import { hasTrend, lastDays, type ReportWindow, type Window, windowDays } from "./report-window.ts";
+import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS } from "../time.ts";
+import { hasTrend, lastDays, type ReportWindow, type Window } from "./report-window.ts";
 import { parseDate } from "../ingest/jobs.ts";
 import { archiveOldRuns, type ArchiveStreams } from "../ingest/archive.ts";
 import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { covered, parseSpans, readRunParts, type RunPart } from "./run-parts.ts";
-import { rowMatches } from "./run-filters.ts";
+import { rowMatches, runFilterSql, updatedIn } from "./run-filters.ts";
 import { cached, SETTLED_MS, settledWindow } from "../report-cache.ts";
 import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
 
@@ -60,7 +62,7 @@ type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 const table = schema.workflowRun;
 const timing = schema.jobTiming;
 
-/** The Runs list's default window. A workflow's usual time is the p90 of its successful runs in it. */
+/** The Runs list's default window, and how far back usual times go (the p90 of successful runs). */
 const USUAL_DAYS = 14;
 /** Most runs one list returns. */
 const RUN_LIMIT = 200;
@@ -167,8 +169,8 @@ interface JobGroup {
   spans: string | null;
 }
 
-/** The finished jobs of each run in the window, grouped by run: a range of the installation index. */
-function jobGroupsQuery(workspaceId: string, { from, to }: Window) {
+/** Finished jobs grouped by run. `from` is the tables to read, down to the `where` conditions. */
+function jobGroupsQuery(from: SQL) {
   return sql`
     select ${timing.repositoryId} as repository_id, min(${timing.repositoryFullName}) as repository,
       ${timing.runId} as run_id, ${timing.runAttempt} as run_attempt,
@@ -185,10 +187,38 @@ function jobGroupsQuery(workspaceId: string, { from, to }: Window) {
         || char(31) || coalesce(${timing.runnerGroupName}, '')
         || char(31) || coalesce(${timing.machineId}, '') || char(30) end) as envs,
       ${SPANS} as spans
-    from ${timing}
-    where ${inWorkspace(workspaceId)} and ${timing.completedAt} >= ${from}
-      and ${timing.completedAt} < ${to}
+    from ${from}
     group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}`;
+}
+
+/** A run attempt. Its id is GitHub's, so no two repositories share one. */
+interface RunId {
+  runId: number;
+  runAttempt: number;
+}
+
+/** The runs as rows to join a table to: one bound value for all of them, since D1 takes at most 100. */
+const wantedRuns = (runs: RunId[]) =>
+  sql`json_each(${JSON.stringify(runs.map((run) => [run.runId, run.runAttempt]))}) as wanted`;
+const WANTED_ID = sql`wanted.value ->> 0`;
+const WANTED_ATTEMPT = sql`wanted.value ->> 1`;
+
+/**
+ * The jobs of `runs` finished before `to`, grouped by run: a range of job_timing_run_idx for each. The
+ * `+` keeps SQLite from reading everything the installation finished by then for each run instead.
+ */
+async function jobGroupsOf(
+  db: Db,
+  workspaceId: string,
+  runs: RunId[],
+  to: number,
+): Promise<JobGroup[]> {
+  if (!runs.length) return [];
+  return db.all<JobGroup>(
+    jobGroupsQuery(sql`${wantedRuns(runs)} cross join ${timing}
+      where ${timing.runId} = ${WANTED_ID} and ${timing.runAttempt} = ${WANTED_ATTEMPT}
+        and ${inWorkspace(workspaceId)} and +${timing.completedAt} < ${to}`),
+  );
 }
 
 const least = <T extends number | string>(a: T | null, b: T | null) =>
@@ -337,21 +367,53 @@ export const workflowKey = (repositoryId: number, workflow: string | null) =>
 /** The source's workflow_run rows last updated in the window. */
 async function readRuns(source: JobSource, window: Window): Promise<SummaryRow[]> {
   const rows = await readRunsByDay(source, window, (part) =>
-    selectRows(
-      source,
-      summaryColumns,
-      sql`from ${table} where ${inWorkspace(source.owner, table.installationId)}
-        and ${table.githubUpdatedAt} >= ${part.from} and ${table.githubUpdatedAt} < ${part.to}`,
-    ),
+    selectRows(source, summaryColumns, sql`from ${table} where ${updatedIn(source.owner, part)}`),
   );
   return rows.flat();
 }
 
-/** Every run that changed in the window: its status, result and wall time, newest first. */
-async function runSummaries(db: Db, workspaceId: string, window: Window) {
-  // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
+/** What a run list is narrowed to. */
+type RunQuery = RunFilters & { repository?: string };
+
+/** `columns` of each run's workflow_run row, for the runs that have one: a lookup by key for each. */
+async function rowsOf<C extends Record<string, SQLiteColumn>>(
+  source: JobSource,
+  columns: C,
+  runs: RunId[],
+) {
+  if (!runs.length) return [];
+  return selectRows(
+    source,
+    columns,
+    sql`from ${wantedRuns(runs)} cross join ${table}
+      where ${table.id} = ${WANTED_ID} and ${table.runAttempt} = ${WANTED_ATTEMPT}
+        and ${inWorkspace(source.owner, table.installationId)}`,
+  );
+}
+
+/**
+ * The end of `window` that holds its newest RUN_LIMIT runs matching `query` and one more, or all of
+ * it when it holds fewer. Without filters that reads only those runs' index entries.
+ */
+async function newestPart(source: JobSource, window: Window, query: RunQuery): Promise<Window> {
+  const { repository } = query;
+  const [oldest] = await source.all<{ at: number }>(sql`
+    select ${table.githubUpdatedAt} as at from ${table}
+    where ${updatedIn(source.owner, window)} and ${runFilterSql(query)}
+      and ${repository ? sql`${table.repositoryFullName} = ${repository}` : sql`true`}
+    order by ${table.githubUpdatedAt} desc limit 1 offset ${RUN_LIMIT}`);
+  return oldest ? { from: oldest.at, to: window.to } : window;
+}
+
+/**
+ * The runs matching `query` that changed in the window, newest first: the newest RUN_LIMIT, and at
+ * least one more when there are more. `from` is how far back they were read.
+ */
+async function newestRuns(db: Db, workspaceId: string, window: Window, query: RunQuery) {
   const source = d1Source(db, workspaceId);
-  const rows = await readRuns(source, window);
+  const part = await newestPart(source, window, query);
+  // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
+  const rows = await readRuns(source, part);
   // Runs with a job running now. Finished jobs are in `groups`.
   const going = await db
     .selectDistinct({
@@ -368,12 +430,48 @@ async function runSummaries(db: Db, workspaceId: string, window: Window) {
         sql`not ${PICK}`,
       ),
     );
-  const groups = await readJobsByDay(source, window, (part) =>
-    db.all<JobGroup>(jobGroupsQuery(workspaceId, part)),
-  );
   const running = new Set(going.map((run) => runKey(run.repositoryId, run.runId, run.runAttempt)));
-  return summarize(rows, groups.flat(), { running });
+  let groups = (
+    await readJobsByDay(source, part, (each) =>
+      db.all<JobGroup>(jobGroupsQuery(sql`${timing} where ${finishedIn(workspaceId, each)}`)),
+    )
+  ).flat();
+
+  // GitHub last updated a run that's still going when it was queued, which can be before the part.
+  const read = new Set(rows.map(rowKey));
+  const older = groups.filter((group) => !read.has(groupKey(group)));
+  for (const row of await rowsOf(source, summaryColumns, older.map(idOfGroup)))
+    if (row.githubUpdatedAt.getTime() < window.to) rows.push(row);
+
+  // A run that started before the part can have jobs from before it too, so all of its jobs are read.
+  // One without a start time might have.
+  const cut = new Map([
+    ...rows.map((row) => [rowKey(row), { runId: row.id, runAttempt: row.runAttempt }] as const),
+    ...groups.map((group) => [groupKey(group), idOfGroup(group)] as const),
+  ]);
+  for (const row of rows)
+    if (row.runStartedAt && row.runStartedAt.getTime() >= part.from) cut.delete(rowKey(row));
+  groups = groups.filter((group) => !cut.has(groupKey(group)));
+  groups.push(...(await jobGroupsOf(db, workspaceId, [...cut.values()], window.to)));
+  const runs = summarize(rows, groups, { running, filters: query }).filter(
+    ({ row, group }) =>
+      !query.repository || (row?.repositoryFullName ?? group?.repository) === query.repository,
+  );
+  return { runs, from: part.from };
 }
+
+const rowKey = (row: Pick<SummaryRow, "repositoryId" | "id" | "runAttempt">) =>
+  runKey(row.repositoryId, row.id, row.runAttempt);
+const groupKey = (group: JobGroup) => runKey(group.repository_id, group.run_id, group.run_attempt);
+const idOfGroup = (group: JobGroup): RunId => ({
+  runId: group.run_id,
+  runAttempt: group.run_attempt,
+});
+
+const idOf = ({ row, group }: RunSummary): RunId => ({
+  runId: row?.id ?? group?.run_id ?? 0,
+  runAttempt: row?.runAttempt ?? group?.run_attempt ?? 1,
+});
 
 /**
  * Runs from their workflow_run rows and finished jobs, newest first: those `filters` match. `running`
@@ -387,13 +485,13 @@ function summarize(
   // First the cheap parts of every run: enough for the usual times and the order.
   const sources = new Map<string, { group?: JobGroup; row?: SummaryRow }>();
   for (const group of groups) {
-    const key = runKey(group.repository_id, group.run_id, group.run_attempt);
+    const key = groupKey(group);
     // A run whose jobs finished in two parts of the window, or a part per runner, has several.
     const other = sources.get(key)?.group;
     sources.set(key, { group: other ? mergeGroups(other, group) : group });
   }
   for (const row of rows) {
-    const key = runKey(row.repositoryId, row.id, row.runAttempt);
+    const key = rowKey(row);
     sources.set(key, { ...sources.get(key), row });
   }
   const summaries = [];
@@ -408,6 +506,7 @@ function summarize(
         ? (group?.last_completed ?? row?.githubUpdatedAt.getTime() ?? null)
         : null;
     const summary = {
+      key,
       group,
       row,
       status,
@@ -434,24 +533,6 @@ function summarize(
 
 type RunSummary = ReturnType<typeof summarize>[number];
 type SummaryRow = { [K in keyof typeof summaryColumns]: WorkflowRunRow[K] };
-
-/** The rest of each run's workflow_run row (detailColumns), by runKey. */
-async function runDetails(db: Db, workspaceId: string, rows: SummaryRow[]) {
-  if (rows.length === 0) return new Map<string, DetailOf>();
-  // One bound value for every run: D1 takes at most 100.
-  const keys = JSON.stringify(rows.map((row) => [row.id, row.runAttempt]));
-  const details = await db
-    .select(detailColumns)
-    .from(table)
-    .where(
-      sql`(${table.id}, ${table.runAttempt}) in (select value ->> 0, value ->> 1 from json_each(${keys}))
-        and ${inWorkspace(workspaceId, table.installationId)}`,
-    );
-  return new Map(
-    details.map((detail) => [runKey(detail.repositoryId, detail.id, detail.runAttempt), detail]),
-  );
-}
-type DetailOf = { [K in keyof typeof detailColumns]: WorkflowRunRow[K] };
 
 // How long after a run ended a newer run's start still counts as what cancelled it, for clock skew
 // between GitHub's run and job times.
@@ -487,6 +568,28 @@ export function supersedingRuns(summaries: RunSummary[], targets: RunSummary[]) 
   return found;
 }
 
+/**
+ * The runs that could have superseded those of `shown` that were cancelled after starting before
+ * `from`: they can have changed last before then too, so the list didn't read them. A range of
+ * workflow_run_branch_idx for each.
+ */
+async function earlierOnBranch(source: JobSource, shown: RunSummary[], from: number) {
+  const cancelled = shown.flatMap(({ row, conclusion, completedAt }) => {
+    const started = row?.runStartedAt?.getTime();
+    if (conclusion !== "cancelled" || !row?.headBranch || !started || started >= from) return [];
+    return [[row.repositoryId, row.headBranch, started, completedAt! + SUPERSEDE_SLACK_MS]];
+  });
+  if (!cancelled.length) return [];
+  return selectRows(
+    source,
+    summaryColumns,
+    sql`from json_each(${JSON.stringify(cancelled)}) as wanted cross join ${table}
+      where ${table.repositoryId} = wanted.value ->> 0 and ${table.headBranch} = wanted.value ->> 1
+        and ${table.runStartedAt} > wanted.value ->> 2 and ${table.runStartedAt} <= wanted.value ->> 3
+        and ${inWorkspace(source.owner, table.installationId)}`,
+  );
+}
+
 /** Each workflow's successful run times, by workflowKey, newest first. */
 function successfulWalls(summaries: RunSummary[]) {
   const walls = new Map<string, RunSummary[]>();
@@ -500,9 +603,9 @@ function successfulWalls(summaries: RunSummary[]) {
 }
 
 /** Each workflow's usual time: the p90 of its successful runs, with at least FEW_RUNS of them. */
-function usualTimes(summaries: RunSummary[]) {
+function usualTimes(walls: Map<string, RunSummary[]>) {
   const usual = new Map<string, number | null>();
-  for (const [workflow, runs] of successfulWalls(summaries))
+  for (const [workflow, runs] of walls)
     if (runs.length >= FEW_RUNS)
       usual.set(
         workflow,
@@ -514,13 +617,17 @@ function usualTimes(summaries: RunSummary[]) {
   return usual;
 }
 
-/** How long usual times read over a window are kept (src/report-cache.ts). */
-const USUAL_KEPT_MS = 10 * 60_000;
-
-/** Usual times' cache key: windows on the same 10-minute marks share them. */
-function usualKey(workspaceId: string, read: Window) {
-  const { from, to } = settledWindow(read);
-  return JSON.stringify(["usual-times", workspaceId, from, to]);
+/** The window's runs, filtered, with what a run's result and times need of its jobs (`parts`). */
+async function readWholeRuns(
+  db: Db,
+  workspaceId: string,
+  window: Window,
+  filters: RunFilters,
+  source: JobSource,
+) {
+  const rows = await readRuns(source, window);
+  const parts = await readRunParts(db, workspaceId, window, filters, source);
+  return { parts, runs: summarize(rows, parts.map(groupOf), { filters }) };
 }
 
 /**
@@ -534,29 +641,22 @@ export async function listRuns(
   only?: { repository: string; workflow: string },
   filters: RunFilters = {},
 ): Promise<RunsReport> {
-  // Usual times come from at least USUAL_DAYS, so a short window still has enough runs. They barely
-  // move from one minute to the next, so they're kept a while, and a load that finds them reads
-  // only its own window. One that doesn't reads the longer range once, for both.
-  const read = { from: Math.min(window.from, window.to - USUAL_DAYS * DAY_MS), to: window.to };
-  let all: RunSummary[] | undefined;
+  const source = d1Source(db, workspaceId);
+  const { runs: summaries, from } = await newestRuns(db, workspaceId, window, {
+    ...filters,
+    ...only,
+  });
+  // The same for every window and filter, so whatever's opened in the hour shares one read.
   const usual = new Map(
-    await cached(usualKey(workspaceId, read), USUAL_KEPT_MS, async () => {
-      all = await runSummaries(db, workspaceId, read);
-      return [...usualTimes(all)];
+    await cached(JSON.stringify(["usual-times", workspaceId]), HOUR_MS, async () => {
+      const { runs } = await readWholeRuns(db, workspaceId, lastDays(USUAL_DAYS), {}, source);
+      return [...usualTimes(successfulWalls(runs))];
     }),
-  );
-  all ??= await runSummaries(db, workspaceId, window);
-  const summaries = all.filter(
-    ({ updatedAt, row, group }) =>
-      updatedAt >= window.from &&
-      rowMatches(filters, row, row?.workflowName ?? group?.workflow_name ?? null) &&
-      (!only ||
-        ((row?.repositoryFullName ?? group?.repository) === only.repository &&
-          (row?.workflowName ?? group?.workflow_name) === only.workflow)),
   );
   // Then the whole run, for the newest RUN_LIMIT only.
   const shown = summaries.slice(0, RUN_LIMIT);
-  const superseded = supersedingRuns(summaries, shown);
+  const earlier = summarize(await earlierOnBranch(source, shown, from), [], { filters });
+  const superseded = supersedingRuns([...summaries, ...earlier], shown);
   const envs = new Map<string, Environment>();
   const envUse = new Map<string, number>();
   const parsed = new Map<string, Environment>();
@@ -575,32 +675,23 @@ export async function listRuns(
     for (const key of keys) envUse.set(key, (envUse.get(key) ?? 0) + 1);
     return keys;
   });
-  const [details] = await Promise.all([
-    runDetails(
-      db,
-      workspaceId,
-      shown.flatMap(({ row }) => (row ? [row] : [])),
-    ),
+  const [detailRows] = await Promise.all([
+    rowsOf(source, detailColumns, shown.map(idOf)),
     nameMachines(db, workspaceId, envs),
   ]);
+  const details = new Map(detailRows.map((row) => [rowKey(row), row]));
   const runs = shown.map((summary, i): Run => {
     const { group, row } = summary;
     const keys = envKeys[i]!;
     const repository = row?.repositoryFullName ?? group?.repository ?? "";
-    const runId = row?.id ?? group?.run_id ?? 0;
-    const runAttempt = row?.runAttempt ?? group?.run_attempt ?? 1;
+    const id = idOf(summary);
     return {
-      ...runFields(
-        row && { ...row, ...details.get(runKey(row.repositoryId, row.id, row.runAttempt)) },
-        {
-          repository,
-          runId,
-          runAttempt,
-        },
-      ),
+      ...runFields(row && { ...row, ...details.get(summary.key) }, {
+        repository,
+        ...id,
+      }),
       repositoryId: row?.repositoryId ?? group?.repository_id ?? 0,
-      runId,
-      runAttempt,
+      ...id,
       workflow: row?.workflowName ?? group?.workflow_name ?? null,
       status: summary.status,
       conclusion: summary.conclusion,
@@ -615,7 +706,7 @@ export async function listRuns(
     };
   });
   return {
-    days: windowDays(read),
+    days: USUAL_DAYS,
     environments: [...envs.values()].sort(
       (a, b) => (envUse.get(b.key) ?? 0) - (envUse.get(a.key) ?? 0),
     ),
@@ -871,13 +962,12 @@ async function priorWalls(
   const window = settledWindow(prior);
   const key = JSON.stringify(["prior-walls", source.owner, window.from, window.to, filters]);
   const entries = await cached(key, SETTLED_MS, async () => {
-    const rows = await readRuns(source, window);
-    const parts = await readRunParts(db, workspaceId, window, filters, source);
-    return [...successfulWalls(summarize(rows, parts.map(groupOf), { filters }))].map(
-      ([workflow, runs]) =>
+    const { runs } = await readWholeRuns(db, workspaceId, window, filters, source);
+    return [...successfulWalls(runs)].map(
+      ([workflow, walls]) =>
         [
           workflow,
-          runs.map(({ updatedAt, wallMs, waitMs }) => ({ updatedAt, wallMs, waitMs })),
+          walls.map(({ updatedAt, wallMs, waitMs }) => ({ updatedAt, wallMs, waitMs })),
         ] as const,
     );
   });
@@ -920,11 +1010,7 @@ export async function performanceReport(
 
   // On its own, so a long window's jobs are out of memory before the window before's are read.
   async function readWindow() {
-    const rows = await readRuns(source, window);
-    const parts = await readRunParts(db, workspaceId, window, filters, source);
-    return {
-      costs: await workflowCosts(db, workspaceId, parts),
-      runs: summarize(rows, parts.map(groupOf), { filters }),
-    };
+    const { parts, runs } = await readWholeRuns(db, workspaceId, window, filters, source);
+    return { costs: await workflowCosts(db, workspaceId, parts), runs };
   }
 }

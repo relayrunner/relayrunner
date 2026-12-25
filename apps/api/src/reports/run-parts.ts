@@ -1,5 +1,6 @@
 // Each run's finished jobs as the Performance page's Workflows tab needs them, for its whole-run times
-// (runs.ts) and costs (workflow-compare.ts), and what's saved of each finished day (saved-days.ts). In
+// (runs.ts, which works out the Runs page's usual times from them too) and costs
+// (workflow-compare.ts), and what's saved of each finished day (saved-days.ts). In
 // a module of its own because the job rollup saves the days, and those reports import what the rollup
 // does.
 //
