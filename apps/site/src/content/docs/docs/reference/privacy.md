@@ -31,7 +31,7 @@ Members of a workspace see its machines, runners, activity and usage. The mainta
 
 ## Where it lives
 
-The service runs on Cloudflare. Data is kept while you use the service.
+The service runs on Cloudflare, and a copy of job history is kept in a PlanetScale database in the United States. Data is kept while you use the service.
 
 ## Delete your data
 
