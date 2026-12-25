@@ -1,6 +1,6 @@
 # History database
 
-Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). So far only staging is connected. Everything is still written to D1 and read from it, and staging copies each change to Postgres as well.
+Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Production and staging each have a database. Everything is still written to D1 and read from it, and each change is copied to Postgres as well.
 
 ## Tables
 
@@ -60,6 +60,22 @@ To run the migrations on your own Postgres:
 ```sh
 HISTORY_DATABASE_URL=postgres://localhost:5432/relayrunner pnpm --filter @relayrunner/api history:migrate
 ```
+
+`wrangler dev` copies to that same database, `relayrunner` on `localhost:5432`. Without one, everything else works and the copies are retried.
+
+## Production
+
+Production uses the PlanetScale database's `main` branch. Merging a change to `apps/api/migrations-history` applies it there ([workflow](../.github/workflows/history-migrations.yml)). The Worker deploys at the same time, so its copies can fail until the new tables or columns are there. They're retried.
+
+To set it up:
+
+1. In Cloudflare, turn query caching off on the `relayrunner` Hyperdrive configuration. Its id is in `hyperdrive` in `apps/api/wrangler.jsonc`.
+2. Save the `main` branch's direct connection URL (port 5432) as the `HISTORY_DATABASE_URL` secret on the GitHub repo.
+3. Create the `relayrunner-history-copy` queue. A deploy fails without it.
+
+To stop copying, remove the `HISTORY` and `HISTORY_COPY` bindings and the queue's consumer from `apps/api/wrangler.jsonc` and deploy. Nothing reads from Postgres yet, so the dashboard and routing don't change.
+
+Deletes and the hourly cleanup stop too, so people and workspaces deleted from then on stay in Postgres. If copying stays off for more than a few days, empty the tables: `truncate workflow_job, job_timing, workflow_run, route_decision, route_decision_relay, activity_event`. When copying is back on, the hourly task removes whoever was deleted in between, but rows that changed in between have to be copied again by hand.
 
 ## Staging
 

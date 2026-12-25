@@ -24,8 +24,8 @@ import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
   DB: D1Database;
-  // The Postgres database job history is moving to. Not every environment has one yet
-  // (docs/history-database.md).
+  // The Postgres database job history is moving to (docs/history-database.md). Optional, so
+  // removing the binding turns it off.
   HISTORY?: Hyperdrive;
   // Changed rows to copy there (src/history/copy-queue.ts), wherever HISTORY is bound.
   HISTORY_COPY?: Queue<HistoryMessage>;
