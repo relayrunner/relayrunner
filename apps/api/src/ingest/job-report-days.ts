@@ -13,6 +13,7 @@ import { log } from "../log.ts";
 import { savedEstimates } from "../reports/job-estimate-days.ts";
 import { finishedIn } from "../reports/job-sql.ts";
 import { savedJobTimes } from "../reports/job-times.ts";
+import { savedRunParts } from "../reports/run-parts.ts";
 import { savedFlow } from "../reports/router-flow.ts";
 import { savedSetup } from "../reports/router-setup.ts";
 import { pack, type SavedReport } from "../reports/saved-days.ts";
@@ -21,7 +22,13 @@ import { lastMarked, unmarkedSince } from "./job-rollup-dirty.ts";
 
 const saved = schema.jobReportDay;
 
-const REPORTS: SavedReport<unknown>[] = [savedJobTimes, savedFlow, savedSetup, savedEstimates];
+const REPORTS: SavedReport<unknown>[] = [
+  savedJobTimes,
+  savedFlow,
+  savedSetup,
+  savedEstimates,
+  savedRunParts,
+];
 
 // A report reads up to about 60 days in one query, whose answer D1 limits to 50 MB. A longer day
 // stays unsaved and is read from job_timing.

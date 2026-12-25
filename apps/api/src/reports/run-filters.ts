@@ -33,7 +33,8 @@ export const PERSON = sql`coalesce(${runs.startedByLogin}, ${runs.actorLogin})`;
 function branchLike(prefixes: readonly string[]): SQL {
   if (!prefixes.length) return sql`0`;
   return sql.join(
-    prefixes.map((prefix) => sql`lower(${runs.headBranch}) like ${`${prefix}%`}`),
+    // A run without a branch isn't an agent's. A null would leave it out of `none` too.
+    prefixes.map((prefix) => sql`lower(coalesce(${runs.headBranch}, '')) like ${`${prefix}%`}`),
     sql` or `,
   );
 }

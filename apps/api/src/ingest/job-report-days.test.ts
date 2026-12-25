@@ -7,6 +7,8 @@ import type { Env } from "../env.ts";
 import { forgetPriceBook } from "../providers/prices/prices.ts";
 import { jobEstimates } from "../reports/job-estimates.ts";
 import { jobTimesReport } from "../reports/job-times.ts";
+import { forgetReportCache } from "../report-cache.ts";
+import { performanceReport } from "../reports/runs.ts";
 import { withPrior } from "../reports/report-window.ts";
 import { routerFlow } from "../reports/router-flow.ts";
 import { hostedLabelUse, routerSetup } from "../reports/router-setup.ts";
@@ -31,6 +33,7 @@ const NOW = utcDay(Date.now()) - DAY_MS / 2;
 const TODAY = utcDay(NOW);
 
 type Timing = typeof schema.jobTiming.$inferInsert;
+type Run = typeof schema.workflowRun.$inferInsert;
 
 async function workspace() {
   const { cookie } = await testing.signIn(env);
@@ -89,7 +92,7 @@ async function fill(ws: { id: string; installationId: number }) {
       timing(ws.installationId, completedAt, {
         repositoryId: repos[repo],
         repositoryFullName: `acme/${repo ? "oss" : "app"}`,
-        runId: 1_000 + run,
+        runId: ws.installationId * 1_000 + run,
         workflowName: run % 11 === 0 ? null : run % 5 ? "CI" : "Deploy",
         name: pick ? "relay / RelayRunner" : i % 4 === 1 ? "test (node 24)" : `job ${i % 4}`,
         labels: pick ? ["relayrunner"] : labels,
@@ -105,7 +108,7 @@ async function fill(ws: { id: string; installationId: number }) {
       await db.insert(schema.routeDecision).values({
         workspaceId: ws.id,
         repositoryId: repos[repo]!,
-        runId: 1_000 + run,
+        runId: ws.installationId * 1_000 + run,
         runAttempt: 1,
         pickJobId: `pick-${ws.id}-${run}`,
         step: "github",
@@ -117,10 +120,13 @@ async function fill(ws: { id: string; installationId: number }) {
         waitedAt: run % 8 === 0 ? new Date(completedAt) : null,
       });
   }
+  await fillRuns(ws.installationId);
 }
 
-// Lists in one order: reports break ties by which day they read first.
+// Lists in one order: reports break ties by which day they read first. Sums of dollars differ in
+// their last digits by the order they were added in.
 function ordered(value: unknown): unknown {
+  if (typeof value === "number") return Number(value.toPrecision(12));
   if (Array.isArray(value))
     return value
       .map(ordered)
@@ -138,17 +144,69 @@ function ordered(value: unknown): unknown {
 
 const window = { from: NOW - 7 * DAY_MS, to: NOW };
 
+function workflowRun(installationId: number, updatedAt: number, run: Partial<Run> = {}): Run {
+  ids += 1;
+  return {
+    id: ids,
+    runAttempt: 1,
+    installationId,
+    repositoryId: installationId * 10,
+    repositoryFullName: "acme/app",
+    workflowName: "CI",
+    event: "push",
+    headSha: "abc",
+    status: "completed",
+    conclusion: "success",
+    htmlUrl: "https://github.com/acme/app",
+    runStartedAt: new Date(updatedAt - 30 * 60_000),
+    githubUpdatedAt: new Date(updatedAt),
+    ...run,
+  };
+}
+
+/** GitHub's own rows for most of the installation's runs, and for a few that had no jobs. */
+async function fillRuns(installationId: number) {
+  const jobs = await db.query.jobTiming.findMany({
+    where: (t, { eq }) => eq(t.installationId, installationId),
+  });
+  const rows = [2, 3, 5].map((days) =>
+    workflowRun(installationId, NOW - days * DAY_MS, { conclusion: "skipped" }),
+  );
+  for (const [id, ofRun] of Map.groupBy(jobs, (job) => job.runId)) {
+    const [{ repositoryId, repositoryFullName, workflowName }] = ofRun as [(typeof ofRun)[0]];
+    const last = Math.max(...ofRun.map((job) => job.completedAt!.getTime()));
+    const failed = ofRun.some((job) => job.conclusion === "failure");
+    // Some were never stored, and some never heard that they completed.
+    if (id % 7 === 0) continue;
+    rows.push(
+      workflowRun(installationId, last + 2_000, {
+        id,
+        repositoryId,
+        repositoryFullName,
+        workflowName,
+        runStartedAt: new Date(last - (10 + (id % 11)) * 60_000),
+        conclusion: failed ? "failure" : "success",
+        ...(id % 10 === 0 && { status: "in_progress", conclusion: null }),
+      }),
+    );
+  }
+  for (const row of rows) await db.insert(schema.workflowRun).values(row);
+}
+
 const estimatesOf = async (workspaceId: string) =>
   jobEstimates(db, workspaceId, await resolveRunnerOrder(db, workspaceId), undefined, NOW);
 
 async function reports(workspaceId: string) {
+  forgetReportCache();
   return ordered({
+    performance: await performanceReport(db, workspaceId, withPrior(window)),
     times: await jobTimesReport(db, workspaceId, withPrior(window), {}, NOW),
     flow: await routerFlow(db, workspaceId, window, {}, NOW),
     setup: await routerSetup(db, workspaceId, NOW),
     labels: await hostedLabelUse(db, workspaceId, NOW - 10 * DAY_MS),
     estimates: await estimatesOf(workspaceId),
   }) as {
+    performance: Awaited<ReturnType<typeof performanceReport>>;
     times: Awaited<ReturnType<typeof jobTimesReport>>;
     flow: Awaited<ReturnType<typeof routerFlow>>;
     setup: Awaited<ReturnType<typeof routerSetup>>;
@@ -190,9 +248,13 @@ describe("saved report days", () => {
     expect(before.setup.workflows.some((row) => row.routedRuns > 0)).toBe(true);
     expect(before.labels.length).toBeGreaterThan(0);
     expect(before.estimates.jobs.length).toBeGreaterThan(0);
+    const timed = before.performance.workflows.filter(
+      (row) => row.wall?.trend != null && row.usd !== null,
+    );
+    expect(timed.length).toBeGreaterThan(0);
 
     expect(await saveAll(ws.installationId)).toBe(16);
-    expect(await savedRows(ws.installationId)).toHaveLength(16 * 4);
+    expect(await savedRows(ws.installationId)).toHaveLength(16 * 5);
     expect(await reports(ws.id)).toEqual(before);
   });
 
@@ -209,6 +271,7 @@ describe("saved report days", () => {
       `/workspaces/${ws.id}/job-estimates`,
     ];
     const answers = async () => {
+      forgetReportCache();
       const all = [];
       for (const path of paths) {
         const res = await testing.call(env, path, cookie);
@@ -227,7 +290,8 @@ describe("saved report days", () => {
     expect((await testing.call(env, paths[2]!, stranger.cookie)).status).toBeGreaterThanOrEqual(
       400,
     );
-    expect((await testing.call(env, paths[0]!, "")).status).toBe(401);
+    for (const path of paths.slice(0, 2))
+      expect((await testing.call(env, path, "")).status).toBe(401);
   });
 
   test("reads only the hours around the saved days from job_timing", async () => {
@@ -273,7 +337,7 @@ describe("saved report days", () => {
     await markJobsDirty(db, ws.installationId, sql`completed_at = ${late + HOUR_MS}`, NOW);
     expect(await flow()).toBe(3);
     await runJobRollup(db, ws.installationId, NOW);
-    expect(await savedRows(ws.installationId)).toHaveLength(12);
+    expect(await savedRows(ws.installationId)).toHaveLength(15);
     expect(await flow()).toBe(3);
   });
 
@@ -446,10 +510,12 @@ describe("saved report days", () => {
     expect((await savedRows(ws.installationId)).map((row) => row.report)).toEqual([
       "job-times",
       "router-flow",
+      "run-parts",
       "job-estimates",
       "job-times",
       "router-flow",
       "router-setup",
+      "run-parts",
     ]);
     await saveNextReportDays(db, ws.installationId, floor + DAY_MS, TODAY);
     expect(await days()).toEqual([TODAY - 3 * DAY_MS]);
@@ -463,10 +529,10 @@ describe("saved report days", () => {
         .insert(schema.jobTiming)
         .values(timing(ws.installationId, TODAY - day * DAY_MS + HOUR_MS));
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(true);
-    expect(await savedRows(ws.installationId)).toHaveLength(4);
+    expect(await savedRows(ws.installationId)).toHaveLength(5);
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(false);
     const rows = await savedRows(ws.installationId);
-    expect(rows).toHaveLength(8);
+    expect(rows).toHaveLength(10);
 
     await db
       .insert(schema.jobTiming)
@@ -475,8 +541,8 @@ describe("saved report days", () => {
     await runJobRollup(db, ws.installationId, NOW);
     const again = await savedRows(ws.installationId);
     // Its newest marked day is the one with the new job.
-    expect(again.slice(4).map((row) => row.rows)).not.toEqual(rows.slice(4).map((row) => row.rows));
-    expect(again.slice(0, 4)).toEqual(rows.slice(0, 4));
+    expect(again.slice(5).map((row) => row.rows)).not.toEqual(rows.slice(5).map((row) => row.rows));
+    expect(again.slice(0, 5)).toEqual(rows.slice(0, 5));
   });
 
   test("keeps nothing read before a day was marked", async () => {
@@ -547,6 +613,43 @@ describe("saved report days", () => {
       where installation_id = ${ws.installationId}
         and day between ${TODAY - 5 * DAY_MS} and ${TODAY - 3 * DAY_MS}`);
     expect(await reports(ws.id)).toEqual(before);
+  });
+
+  test("counts runs as they are now, whenever their jobs' days were saved", async () => {
+    const ws = await workspace();
+    await upToDate(ws.installationId);
+    const at = (days: number) => TODAY - days * DAY_MS + HOUR_MS;
+    const job = async (days: number) => {
+      const row = timing(ws.installationId, at(days));
+      await db.insert(schema.jobTiming).values(row);
+      return row;
+    };
+    const run = (days: number, row: Partial<Run>) =>
+      db.insert(schema.workflowRun).values(workflowRun(ws.installationId, at(days), row));
+    await job(2);
+    const slow = await job(5);
+    await run(5, { id: slow.runId, status: "queued", conclusion: null });
+    const late = await job(4);
+    // Skipped, on a day no job finished.
+    await run(3, { conclusion: "skipped" });
+    const wall = async (over = window) => {
+      forgetReportCache();
+      const { workflows } = await performanceReport(db, ws.id, withPrior(over));
+      return workflows[0]!.wall;
+    };
+    const before = await wall();
+    expect(before).toMatchObject({ runs: 3, successes: 2 });
+    await saveAll(ws.installationId);
+    expect(await wall()).toEqual(before);
+
+    // A late webhook says one failed, and the other completes days after its job.
+    await run(4, { id: late.runId, conclusion: "failure" });
+    expect(await wall()).toMatchObject({ runs: 3, successes: 1 });
+    await db.run(sql`update workflow_run set status = 'completed', conclusion = 'success',
+      github_updated_at = ${TODAY + HOUR_MS} where id = ${slow.runId}`);
+    expect(await wall()).toMatchObject({ runs: 4, successes: 2 });
+    // A window that ended before then counts it from its job.
+    expect(await wall({ from: at(6), to: at(3) })).toMatchObject({ runs: 2, successes: 1 });
   });
 
   test("reads every job while a deploy is ahead of the migration", async () => {
