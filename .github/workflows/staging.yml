@@ -5,8 +5,9 @@ name: Staging
 #
 # - Add the `deploy:staging` label to a PR: deploys it now and again on every push while the label
 #   stays. Staging runs one branch at a time, so this takes the label off any other PR that had it.
-# - Add the `staging:reset` label (with or without `deploy:staging`): wipes staging D1, rebuilds it
-#   from the branch's migrations, copies the operator tables from production, then deploys.
+# - Add the `staging:reset` label (with or without `deploy:staging`): wipes staging D1 and its
+#   history database, rebuilds both from the branch's migrations, copies the operator tables from
+#   production, then deploys.
 # - Or run it by hand (Actions > Staging > Run workflow) with a branch and an optional reset.
 #
 # Uses the CLOUDFLARE_STAGING_API_TOKEN repo secret if set, else CLOUDFLARE_API_TOKEN (docs/staging.md lists
@@ -77,6 +78,21 @@ jobs:
         run: pnpm --filter @relayrunner/api staging:sync --reset
       - name: Apply migrations to staging D1
         run: pnpm --filter @relayrunner/api db:migrate:staging
+      # Postgres (docs/history-database.md), wiped first on a reset like D1.
+      - name: Apply migrations to staging's history database
+        env:
+          HISTORY_DATABASE_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          HISTORY_ALLOW_RESET: staging
+        run: |
+          if [ -z "$HISTORY_DATABASE_URL" ]; then
+            echo "::warning::No STAGING_HISTORY_DATABASE_URL secret, so its migrations were skipped (docs/history-database.md)."
+            exit 0
+          fi
+          if [ "$RESET" = "true" ]; then
+            pnpm --filter @relayrunner/api history:migrate --reset
+          else
+            pnpm --filter @relayrunner/api history:migrate
+          fi
       - name: Copy operator tables from production
         if: env.RESET == 'true'
         run: pnpm --filter @relayrunner/api staging:sync --tables

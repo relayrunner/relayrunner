@@ -50,6 +50,7 @@ import {
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
+import { checkHistoryDb } from "./history/index.ts";
 import { sweepHolds } from "./holds.ts";
 import { runAutoTopUps } from "./auto-top-up.ts";
 
@@ -141,6 +142,7 @@ export default {
             sendProductEvents: () => sendProductEvents(env, at),
             buildRouteDecisionHours: () => buildRouteDecisionHours(db, at.getTime()),
             sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
+            ...(env.HISTORY && { checkHistoryDb: () => checkHistoryDb(env.HISTORY!) }),
             ...(waitsDay !== null && {
               rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),
             }),
