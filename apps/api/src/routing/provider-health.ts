@@ -12,15 +12,17 @@
 // labels and hands them to the workspace's Router, which keeps the state (updateHealth).
 
 import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
-import { isOtherTakeoverRunner, isTakeoverRunner } from "./labels.ts";
+import { isOtherTakeoverRunner, isTakeoverRunner, TAKEOVER_RUNNER_PREFIX } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
-import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
-import { createDb, schema } from "../db/index.ts";
+import { and, eq, gte, isNull, max, or, sql } from "drizzle-orm";
+import { createDb, createReplicaDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { Unhealthy } from "./routing.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 import { openStalls, recordStalls } from "../alerts/provider-stalls.ts";
+
+const table = schema.jobTiming;
 
 // This many jobs in a row that didn't get going trip a runner type.
 export const TRIP_AFTER = 3;
@@ -222,26 +224,28 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
   return byWorkspace;
 }
 
+// A job its own runner started that got past setup, as jobSignals reads it.
+const GOT_GOING = sql`(${table.startedAt} is not null and ${table.runnerName} is not null
+  and ${table.runnerName} not like ${`${TAKEOVER_RUNNER_PREFIX}%`} and not coalesce(${RUNNER_FAILED}, false))`;
+
 /**
- * Every 15 minutes: each workspace's jobs on hosted provider labels from the last WINDOW_MS (plus
- * the wait it takes to count as missed), handed to its Router. The runner types it finds stalled are
- * told to the workspace (src/alerts/provider-stalls.ts).
+ * Every workspace's jobs with one label queued since `since`, for jobSignals. Of a label's jobs that
+ * got going only the newest start matters, so those are one row with the latest of each time. Most
+ * jobs get going, and D1 answers nothing else while it sends every one. Read from a replica, so
+ * routing doesn't wait for it.
  */
-export async function sweepProviderHealth(env: Env, now = Date.now()) {
-  const db = createDb(env.DB);
-  const table = schema.jobTiming;
-  const since = new Date(now - WINDOW_MS - MISSED_AFTER_MS);
-  const rows = await db
+const recentJobs = (env: Env, since: Date): Promise<SweepRow[]> =>
+  createReplicaDb(env.DB)
     .select({
-      id: table.id,
+      id: sql<number>`max(${table.id})`,
       workspaceId: schema.workspace.id,
       labels: table.labels,
-      queuedAt: table.queuedAt,
-      startedAt: table.startedAt,
-      completedAt: table.completedAt,
-      runnerName: table.runnerName,
-      conclusion: table.conclusion,
-      runnerFailed: sql<number | null>`${RUNNER_FAILED}`,
+      queuedAt: max(table.queuedAt),
+      startedAt: max(table.startedAt),
+      completedAt: max(table.completedAt),
+      runnerName: max(table.runnerName),
+      conclusion: max(table.conclusion),
+      runnerFailed: sql<number | null>`max(${RUNNER_FAILED})`,
     })
     .from(table)
     .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))
@@ -251,8 +255,23 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
         or(gte(table.completedAt, since), isNull(table.completedAt)),
         gte(table.queuedAt, since),
         sql`json_array_length(${table.labels}) = 1`,
+        sql`coalesce(${table.conclusion}, '') <> 'skipped'`,
       ),
+    )
+    .groupBy(
+      schema.workspace.id,
+      table.labels,
+      sql`case when ${GOT_GOING} then null else ${table.id} end`,
     );
+
+/**
+ * Every 15 minutes: each workspace's jobs on hosted provider labels from the last WINDOW_MS (plus
+ * the wait it takes to count as missed), handed to its Router. The runner types it finds stalled are
+ * told to the workspace (src/alerts/provider-stalls.ts).
+ */
+export async function sweepProviderHealth(env: Env, now = Date.now()) {
+  const db = createDb(env.DB);
+  const rows = await recentJobs(env, new Date(now - WINDOW_MS - MISSED_AFTER_MS));
   const byWorkspace = jobSignals(rows, now);
   // A workspace that stopped sending jobs is asked too, so its stall can clear.
   const open = await openStalls(db);

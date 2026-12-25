@@ -27,6 +27,7 @@ let cookie: string;
 let workspace: { id: string; installationId: number };
 let states: Map<string, LabelHealth>;
 let isRouterDown: boolean;
+let asked: JobSignal[];
 const send = vi.fn(async (_message: { to: string; subject: string; text: string }) => ({
   messageId: "m",
 }));
@@ -34,10 +35,12 @@ const send = vi.fn(async (_message: { to: string; subject: string; text: string 
 beforeEach(async () => {
   states = new Map();
   isRouterDown = false;
+  asked = [];
   // The Router's own rules over a plain map.
   const router = {
     updateHealth: async (jobs: JobSignal[], now: number) => {
       if (isRouterDown) throw new Error("unreachable");
+      asked = jobs;
       for (const [id, state] of updateHealth(states, jobs, now))
         if (state) states.set(id, state);
         else states.delete(id);
@@ -59,7 +62,14 @@ beforeEach(async () => {
 
 let ids = 7_000_000;
 /** A job on `label` queued at `queuedAt`, picked up a minute later when `isStarted`. */
-async function job(queuedAt: number, { label = DEPOT, isStarted = false } = {}) {
+async function job(
+  queuedAt: number,
+  {
+    label = DEPOT,
+    isStarted = false,
+    ...row
+  }: { label?: string; isStarted?: boolean } & Partial<typeof schema.jobTiming.$inferInsert> = {},
+) {
   const id = (ids += 1);
   await db.insert(schema.jobTiming).values({
     id,
@@ -79,6 +89,7 @@ async function job(queuedAt: number, { label = DEPOT, isStarted = false } = {}) 
     }),
     createdAt: new Date(queuedAt),
     updatedAt: new Date(queuedAt),
+    ...row,
   });
 }
 
@@ -140,6 +151,34 @@ test("clears by itself a day after jobs stopped going there, without a reminder"
   await sweep(start);
   expect(await sweep(start + 2 * DAY)).toEqual([]);
   expect(await alerts()).toEqual([]);
+});
+
+test("reads one row for all the jobs that got going, and every job that didn't", async () => {
+  for (const waited of [38, 36, 34, 32, 30]) await job(start - waited * MIN, { isStarted: true });
+  await job(start - 28 * MIN, { conclusion: "skipped", completedAt: new Date(start - 27 * MIN) });
+  // Never picked up, failed in setup, and taken over by our own runner.
+  await job(start - 28 * MIN);
+  await job(start - 20 * MIN, { isStarted: true, conclusion: "failure", ranSteps: false });
+  await job(start - 18 * MIN, {
+    id: 5,
+    isStarted: true,
+    startedAt: new Date(start - 6 * MIN),
+    completedAt: new Date(start - 5 * MIN),
+    runnerName: "relayrunner-move-5",
+  });
+  expect(await sweep(start)).toHaveLength(1);
+  expect(asked.filter((signal) => signal.startedAt !== null)).toEqual([
+    expect.objectContaining({ startedAt: start - 29 * MIN, missed: false }),
+  ]);
+  expect(asked.filter((signal) => signal.missed)).toHaveLength(3);
+  expect([...states.values()]).toMatchObject([{ misses: 3 }]);
+});
+
+test("a job that ran its steps and failed got going", async () => {
+  for (const waited of [28, 25, 22]) await job(start - waited * MIN);
+  await job(start - 11 * MIN, { isStarted: true, conclusion: "failure", ranSteps: true });
+  expect(await sweep(start)).toEqual([]);
+  expect(states.size).toBe(0);
 });
 
 test('"Try again now" clears the alert', async () => {
