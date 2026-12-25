@@ -11,6 +11,7 @@
 // picks and webhooks wait behind a long one. Whole-run times read the same runs, with a saved row for
 // each finished day of jobs (run-parts.ts). The job list is one range of job_timing_installation_idx,
 // newest first and capped. One run's jobs are a range of job_timing_run_idx.
+import { copyToHistory } from "../history/copy-queue.ts";
 import { purgeBefore } from "../ingest/purge.ts";
 import { readJobsByDay, readRunsByDay } from "./day-reads.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
@@ -89,6 +90,7 @@ export async function recordWorkflowRun(db: Db, message: WorkflowRunMessage): Pr
       set: { ...changing, updatedAt: new Date() },
       setWhere: sql`excluded.github_updated_at >= ${table.githubUpdatedAt}`,
     });
+  copyToHistory({ workflowRun: [[run.id, run.runAttempt]] });
   return true;
 }
 

@@ -23,7 +23,7 @@ run() {
 
 # The D1 database (relayrunner-staging) already exists; its id is in apps/api/wrangler.jsonc.
 
-for queue in github-webhooks github-webhooks-dlq installation-tasks telemetry job-logs operator-pings; do
+for queue in github-webhooks github-webhooks-dlq installation-tasks telemetry job-logs operator-pings history-copy; do
   run wrangler queues create "relayrunner-staging-$queue"
 done
 

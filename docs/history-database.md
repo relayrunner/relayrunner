@@ -1,6 +1,6 @@
 # History database
 
-Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). So far only staging is connected, and the only thing that uses it is a check every 15 minutes that it answers. D1 still holds everything.
+Job history is moving from D1 to a Postgres database on PlanetScale, reached through [Hyperdrive](https://developers.cloudflare.com/hyperdrive/). The plan and its steps are in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). So far only staging is connected. Everything is still written to D1 and read from it, and staging copies each change to Postgres as well.
 
 ## Tables
 
@@ -12,6 +12,34 @@ pnpm --filter @relayrunner/api history:generate --name <what_changed>  # Postgre
 ```
 
 The daily summary tables aren't here yet. They're added when the reports that read them move.
+
+## Copying changes
+
+D1 and Postgres can't share a transaction, so a change is written to D1 first and copied after:
+
+1. Code that writes, changes or deletes a row in one of these tables calls `copyToHistory({ jobTiming: [id] })` from [`src/history/copy-queue.ts`](../apps/api/src/history/copy-queue.ts) after the write. That puts the row's id on the `history-copy` queue, and nothing else. It never throws, and does nothing where `HISTORY_COPY` isn't bound.
+2. The consumer in [`src/history/copy.ts`](../apps/api/src/history/copy.ts) takes a lock in Postgres, reads those rows from D1 as they are by then, and saves them. A row that's gone from D1 is deleted.
+
+Because a message only names a row, it can arrive late, twice or out of order and the copy still ends up right. **A new write to one of these tables has to call `copyToHistory` too**, or the copy goes out of date. `write-sites.test.ts` fails until someone has looked. Deleting an installation or a user has its own message, since D1's foreign keys change those rows without naming them.
+
+When Postgres is down, jobs, routing and webhooks carry on, and the messages wait in the queue. They retry for about a day. A row Postgres refuses is split off from its batch, so only that row is held up.
+
+The hourly cron does three things:
+
+1. Drops the rows that D1's own cleanup drops.
+2. Looks for installations, workspaces, users and machines that are gone from D1 but still have rows in Postgres, and queues their deletes again. A lost message can't leave a deleted person's data behind.
+3. Compares an hour of each table in both databases, the one before the last whole hour, and copies a table's rows for that hour again when they differ.
+
+It compares each hour once, so a change lost for an older row, or in an outage of more than a day, still has to be copied again by hand.
+
+| Log event                 | What it says                                                                                |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `history.copied`          | A batch was copied: `saved`, `deleted`, and `lagMs`, how long its oldest message waited     |
+| `history.copy_failed`     | A batch will be tried again                                                                 |
+| `history.copy_dropped`    | A message ran out of retries, with the rows it named                                        |
+| `history.copy_not_queued` | A change couldn't be queued, with the rows it named                                         |
+| `history.delete_repeated` | Deletes that never reached Postgres were queued again, with how many of each                |
+| `history.compared`        | `same`, or the tables that `differ`, each with its row count, sum of ids and sum of changes |
 
 ## Queries
 
@@ -43,6 +71,7 @@ To set it up:
 2. In Cloudflare, create a Hyperdrive configuration named `relayrunner-staging` for that branch, with query caching off. Put its id in `env.staging.hyperdrive` in `apps/api/wrangler.jsonc`.
 3. Save the role's direct connection URL (port 5432) as the `STAGING_HISTORY_DATABASE_URL` secret on the GitHub repo.
 4. Put the branch's id, the part of the role's username after the dot, in `HISTORY_RESET_BRANCH` in the Staging workflow.
+5. Create the `relayrunner-staging-history-copy` queue (`apps/api/scripts/staging-setup.sh` does).
 
 Caching stays off because a report has to show the job that just finished, and Hyperdrive would repeat an earlier answer for up to a minute.
 

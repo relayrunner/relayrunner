@@ -18,6 +18,7 @@ import type { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 import type { InstallationTask } from "./github/installation-queue.ts";
 import type { TelemetryMessage } from "./telemetry/export.ts";
 import type { JobLogMessage } from "./telemetry/logs.ts";
+import type { HistoryMessage } from "./history/copy-queue.ts";
 import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
@@ -26,6 +27,8 @@ export interface Env extends AccessEnv {
   // The Postgres database job history is moving to. Not every environment has one yet
   // (docs/history-database.md).
   HISTORY?: Hyperdrive;
+  // Changed rows to copy there (src/history/copy-queue.ts), wherever HISTORY is bound.
+  HISTORY_COPY?: Queue<HistoryMessage>;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;

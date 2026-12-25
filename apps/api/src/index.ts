@@ -19,6 +19,7 @@ import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { pingWaitingWorkspaces } from "./operator/waiting-workspaces.ts";
+import { HISTORY_COPY_QUEUE, type HistoryMessage } from "./history/copy-queue.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
@@ -92,16 +93,25 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
   };
 }
 
-async function consume(
-  batch: MessageBatch<
-    WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage | OperatorPingMessage
-  >,
-  env: Env,
-) {
+type QueueMessage =
+  | WebhookMessage
+  | InstallationTask
+  | TelemetryMessage
+  | JobLogMessage
+  | OperatorPingMessage
+  | HistoryMessage;
+
+async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
+  const queue = queueName(batch.queue);
+  // Imported here, as in the cron, so that Workers without a history database don't load its driver.
+  if (queue === HISTORY_COPY_QUEUE)
+    return (await import("./history/copy.ts")).handleHistoryCopyBatch(
+      batch as MessageBatch<HistoryMessage>,
+      env,
+    );
   // Webhooks, signal rollups and trace exports work out jobs' providers (environmentFor), so
   // operator-added providers have to be loaded here too, not only for dashboard routes.
   await loadCatalog(createDb(env.DB));
-  const queue = queueName(batch.queue);
   if (queue === INSTALLATION_TASK_QUEUE)
     return handleInstallationTaskBatch(batch as MessageBatch<InstallationTask>, env);
   if (queue === TELEMETRY_QUEUE)
@@ -163,6 +173,10 @@ export default {
                 rebuildJobCounts: () => rebuildJobCounts(db, at.getTime()),
                 purgeOldWorkflowRuns: () => purgeOldWorkflowRuns(db, at.getTime(), archive),
                 purgeOldActivity: () => purgeOldActivity(db),
+                ...(env.HISTORY && {
+                  tidyHistory: async () =>
+                    (await import("./history/copy.ts")).tidyHistory(env, at.getTime()),
+                }),
                 syncSpendInstallations: () => syncSpendInstallations(env, at),
                 syncAppInstallations: () => syncAppInstallations(env, db, at),
                 syncProviderConnections: () => syncProviderConnections(env),
@@ -187,7 +201,4 @@ export default {
     // failing reaches operators (src/operator/health-issues.ts).
     await runCronTasks(db, tasks);
   },
-} satisfies ExportedHandler<
-  Env,
-  WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage | OperatorPingMessage
->;
+} satisfies ExportedHandler<Env, QueueMessage>;

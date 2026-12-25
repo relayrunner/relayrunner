@@ -1,3 +1,4 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
@@ -81,6 +82,11 @@ export async function recordPick(db: Db, pick: PickRecord) {
           })
           .onConflictDoNothing()
           .returning({ id: table.id })
+          .then((rows) => {
+            // Before anything below can fail.
+            copyToHistory({ routeDecision: rows.map((row) => row.id) });
+            return rows;
+          })
       : null,
     step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
   ]);
@@ -140,6 +146,7 @@ export async function recordRelays(
   try {
     await db.run(sql`insert into ${schema.routeDecisionRelay} (decision_id, job)
       select value ->> 'id', value ->> 'job' from json_each(${JSON.stringify(rows)})`);
+    copyToHistory({ routeDecision: rows.map((row) => row.id) });
   } catch (error) {
     // Until the table's migration has run.
     if (!isMissingTable(error)) throw error;

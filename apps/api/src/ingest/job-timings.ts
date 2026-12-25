@@ -1,3 +1,4 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
 import {
@@ -120,11 +121,12 @@ export async function claimRunnerJobs(
       : eq(table.repositoryId, machine.githubRepositoryId),
   )!;
   // The job rollup keys jobs by machine, so the days these jobs finished on are built again.
-  await writeMarked(
+  const claimed = await writeMarked(
     db,
     markJobsDirty(db, machine.installationId, jobs),
-    db.update(table).set({ machineId: machine.id }).where(jobs),
+    db.update(table).set({ machineId: machine.id }).where(jobs).returning({ id: table.id }),
   );
+  copyToHistory({ jobTiming: claimed.map((job) => job.id) });
 }
 
 // The runner's annotation on a job that ran past its `timeout-minutes`.
@@ -178,6 +180,7 @@ export async function recordJobTiming(
   // the Runs page doesn't show it as still going.
   if (message.job.conclusion === "skipped") {
     await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
+    copyToHistory({ jobTiming: [message.job.id] });
     return null;
   }
   const { job, completedAt, startedAt, values } = jobTimingValues(
@@ -250,6 +253,8 @@ export async function recordJobTiming(
   const mark =
     completedAt && markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
   const [written] = await writeMarked(db, mark, write);
+  // Even when nothing was written: a retry may follow a write whose copy was never queued.
+  copyToHistory({ jobTiming: [job.id] });
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
       await addProviderSpend(db, book, {
@@ -262,6 +267,7 @@ export async function recordJobTiming(
       // The row says the job is finished, so the queue's retry would skip the spend and the job
       // would never be counted. Reopen it so the retry writes it, and counts it, again.
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
+      copyToHistory({ jobTiming: [job.id] });
       throw error;
     }
     if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);
@@ -338,7 +344,7 @@ export function failedStep(
 const ROLLUP_DAYS_PER_RUN = 10;
 // A job GitHub never said finished (a lost `completed` webhook) is dropped this long after it was
 // first seen: past a day in the queue and five days running, GitHub has given up on it too.
-const UNFINISHED_RETENTION_DAYS = 7;
+export const UNFINISHED_RETENTION_DAYS = 7;
 
 /**
  * The hourly cleanup: rolls finished jobs past RAW_RETENTION_DAYS up into job_timing_daily, drops
