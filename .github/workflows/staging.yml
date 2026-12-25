@@ -5,8 +5,9 @@ name: Staging
 #
 # - Add the `deploy:staging` label to a PR: deploys it now and again on every push while the label
 #   stays. Staging runs one branch at a time, so this takes the label off any other PR that had it.
-# - Add the `staging:reset` label (with or without `deploy:staging`): wipes staging D1, rebuilds it
-#   from the branch's migrations, copies the operator tables from production, then deploys.
+# - Add the `staging:reset` label (with or without `deploy:staging`): wipes staging D1 and its
+#   history database, rebuilds both from the branch's migrations, copies the operator tables from
+#   production, then deploys.
 # - Or run it by hand (Actions > Staging > Run workflow) with a branch and an optional reset.
 #
 # Uses the CLOUDFLARE_STAGING_API_TOKEN repo secret if set, else CLOUDFLARE_API_TOKEN (docs/staging.md lists
@@ -80,6 +81,23 @@ jobs:
       - name: Copy operator tables from production
         if: env.RESET == 'true'
         run: pnpm --filter @relayrunner/api staging:sync --tables
+      # Postgres (docs/history-database.md), wiped first on a reset like D1. Nothing on staging
+      # depends on it yet, so the deploy goes on when this fails, and the PR comment says so.
+      - name: Apply migrations to staging's history database
+        id: history
+        continue-on-error: true
+        env:
+          HISTORY_DATABASE_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          # The PlanetScale id of the staging branch, the only one a reset may wipe.
+          HISTORY_RESET_BRANCH: 91b1gj8vr0he
+        run: |
+          if [ -z "$HISTORY_DATABASE_URL" ]; then
+            echo "::error::No STAGING_HISTORY_DATABASE_URL secret (docs/history-database.md)."
+            exit 1
+          fi
+          reset=""
+          if [ "$RESET" = "true" ]; then reset="--reset"; fi
+          pnpm --filter @relayrunner/api history:migrate $reset
       - name: Deploy the API
         run: pnpm --filter @relayrunner/api deploy:staging
       - name: Deploy webhooks
@@ -92,6 +110,8 @@ jobs:
         run: pnpm --filter @relayrunner/api staging:sync --credits
       - name: Hand staging to this PR
         if: github.event_name == 'pull_request'
+        env:
+          HISTORY: ${{ steps.history.outcome }}
         run: |
           repo="$GITHUB_REPOSITORY"
           footer=$'\n\n---\n_Posted by the Staging workflow._'
@@ -105,4 +125,5 @@ jobs:
           gh api -X DELETE "repos/$repo/issues/$PR/labels/staging:reset" >/dev/null 2>&1 || true
           note=""
           if [ "$RESET" = "true" ]; then note=" Staging D1 was reset and the operator tables copied from production."; fi
+          if [ "$HISTORY" != "success" ]; then note="$note The history database's migrations failed, so it may be missing or out of date (see the workflow's log)."; fi
           gh api "repos/$repo/issues/$PR/comments" -f body="Deployed ${HEAD_SHA::7} to https://staging.relayrunner.dev.$note$footer" >/dev/null

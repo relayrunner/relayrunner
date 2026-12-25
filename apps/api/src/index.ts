@@ -141,6 +141,11 @@ export default {
             sendProductEvents: () => sendProductEvents(env, at),
             buildRouteDecisionHours: () => buildRouteDecisionHours(db, at.getTime()),
             sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
+            // Imported here so that Workers without a history database don't load its driver.
+            ...(env.HISTORY && {
+              checkHistoryDb: async () =>
+                (await import("./history/index.ts")).checkHistoryDb(env.HISTORY!),
+            }),
             ...(waitsDay !== null && {
               rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),
             }),

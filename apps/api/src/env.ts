@@ -23,6 +23,9 @@ import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
   DB: D1Database;
+  // The Postgres database job history is moving to. Not every environment has one yet
+  // (docs/history-database.md).
+  HISTORY?: Hyperdrive;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;

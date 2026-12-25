@@ -213,6 +213,8 @@ const API_EVENTS = [
   "report_cache.put_failed",
   "d1.read_retried",
   "d1.slow_query",
+  "history.checked",
+  "history.connection_lost",
   "object.call_retried",
   "auth.log",
   "flags.evaluation_failed",
