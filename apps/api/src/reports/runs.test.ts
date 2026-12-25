@@ -16,7 +16,14 @@ import {
   recordWorkflowRun,
   type PerformanceReport,
 } from "./runs.ts";
-import type { HistoryJob, Run, RunHeader, RunJob, RunsReport } from "@relayrunner/api-types";
+import type {
+  HistoryJob,
+  JobTimesReport,
+  Run,
+  RunHeader,
+  RunJob,
+  RunsReport,
+} from "@relayrunner/api-types";
 import * as testing from "../testing.ts";
 import type { ArchivedRun } from "../ingest/archive.ts";
 import type { LiveJobs } from "@relayrunner/api-types";
@@ -492,6 +499,13 @@ describe("workflow times and the job list", () => {
       medianMs: 65_000,
       waitMs: 5_000,
     });
+
+    // An agent's answer has the same job times without the whole-run ones.
+    const jobsOnly = await testing.call(env, "/job-times?jobsOnly=true", cookie);
+    const { workflows } = (await jobsOnly.json()) as JobTimesReport;
+    const { repositoryId, repository, workflow, jobs } = ci!;
+    expect(workflows).toContainEqual({ repositoryId, repository, workflow, jobs });
+    expect((await testing.call(env, "/job-times?jobsOnly=yes", cookie)).status).toBe(400);
   });
 
   test("reads a busy workspace's runs a day at a time, with the same answer", async () => {

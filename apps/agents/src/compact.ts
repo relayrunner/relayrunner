@@ -8,8 +8,8 @@ import {
 } from "@relayrunner/activity";
 import type {
   JobRow,
+  JobTimesReport,
   Percentiles,
-  PerformanceReport,
   ProviderCounts,
   Stat,
 } from "@relayrunner/api-types";
@@ -116,7 +116,7 @@ export const contains = (value: string | null, part: string | undefined) =>
  * them, and without the environments nothing left ran on.
  */
 export function compactJobTimes(
-  report: PerformanceReport,
+  report: JobTimesReport,
   { repository, workflow }: { repository?: string; workflow?: string },
 ) {
   const workflows = report.workflows
