@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { recordOutcomes } from "./health-issues.ts";
 import * as testing from "../testing.ts";
 import { accessEnv, accessJwt } from "../testing-access.ts";
 
@@ -113,6 +114,10 @@ async function onboardedUser() {
     githubCreatedAt: new Date(),
   });
   await recordEvent(db, { workspaceId: workspace.id, jobId, type: "job.routed", data: {} });
+  await recordOutcomes(db, [
+    { key: `task:job-rollup:${installationId}`, kind: "task", error: new Error("failed") },
+    { key: `lost:run-history:${installationId}`, kind: "lost", error: new Error("failed") },
+  ]);
   return { ...signedIn, workspace, installationId, machineId, runnerId };
 }
 
@@ -145,6 +150,10 @@ async function leftovers(ids: { userId?: string; workspaceId: string; installati
     ),
     jobs: await one(
       "select count(*) n from workflow_job where installation_id = ?",
+      ids.installationId,
+    ),
+    healthIssues: await one(
+      "select count(*) n from health_issue where key like '%:' || ?",
       ids.installationId,
     ),
   };

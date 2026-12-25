@@ -22,6 +22,15 @@ export type InstallationTask =
   // One workspace's weekly CI digest for the week starting at `from` (src/reports/weekly-digest.ts).
   | { kind: "weekly-digest"; workspaceId: string; from: number };
 
+/**
+ * The keys of every health issue an installation's tasks can open, for the batch that deletes the
+ * installation: no later run would clear them.
+ */
+export const installationIssueKeys = (installationId: number) =>
+  (["pick-sweep", "signals", "job-rollup"] as const)
+    .map((kind) => `task:${kind}:${installationId}`)
+    .concat(`lost:run-history:${installationId}`);
+
 // sendBatch takes at most 100 messages.
 const SEND_BATCH = 100;
 

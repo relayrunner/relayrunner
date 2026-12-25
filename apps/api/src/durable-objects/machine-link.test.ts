@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
+
+// The installation `runner` belongs to.
+const install = (env: Env) =>
+  createDb(env.DB)
+    .insert(schema.githubInstallation)
+    .values({ id: 7, accountId: 7, accountLogin: "leonel", accountType: "User" });
 
 // GitHub as the machine's runner sees it: tests set the answers.
 const github = vi.hoisted(() => ({
@@ -48,6 +55,7 @@ vi.mock("../github/workspace-token.ts", () => ({
 }));
 vi.mock("../reports/run-job.ts", () => ({ runJob: async () => undefined }));
 
+const { ROUTE_TTL_MS } = await import("../routing/routing.ts");
 const { MachineLink, CLAIM_CHECK_MS, CONNECT_WITHIN_MS, STOP_WAIT_MS } =
   await import("./machine-link.ts");
 
@@ -92,6 +100,7 @@ const sent = (rest: object = {}) => ({
 describe("MachineLink: jobs that never reach their runner", () => {
   let state: ReturnType<typeof memoryCtx>;
   let link: InstanceType<typeof MachineLink>;
+  let env: Env;
   const requeueSent = vi.fn();
 
   beforeEach(async () => {
@@ -100,10 +109,11 @@ describe("MachineLink: jobs that never reach their runner", () => {
     github.runnerOnline.mockReset().mockResolvedValue(false);
     github.deleteRunner.mockReset().mockResolvedValue(undefined);
     requeueSent.mockReset();
-    const env = {
+    env = {
       ...(await createTestEnv()),
       ROUTER: { getByName: () => ({ requeueSent }) },
     } as unknown as Env;
+    await install(env);
     state = memoryCtx();
     link = new MachineLink(state.ctx as never, env);
   });
@@ -152,6 +162,35 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect(state.alarm()).toBe(kept.checkAt);
   });
 
+  test("a job GitHub can't answer about isn't checked again once its org uninstalled", async () => {
+    github.jobStatus.mockRejectedValue(new Error("access_tokens failed with 404"));
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    // Still installed: GitHub may answer next time.
+    expect(state.data.get("sent:r1")).toHaveProperty("checkAt", expect.any(Number));
+
+    await createDb(env.DB).delete(schema.githubInstallation);
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, checkAt: undefined });
+    expect(requeueSent).not.toHaveBeenCalled();
+  });
+
+  test("a job too old to still be queued isn't checked again when GitHub can't say", async () => {
+    github.jobStatus.mockRejectedValue(new Error("GET failed with 404"));
+    state.data.set("sent:r1", sent({ sentAt: Date.now() - ROUTE_TTL_MS - 1 }));
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ checkAt: undefined });
+  });
+
+  test("a job from an org that reinstalled is checked", async () => {
+    await createDb(env.DB).delete(schema.githubInstallation);
+    await install(env);
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
+  });
+
   test("a check that isn't due waits for its time", async () => {
     const checkAt = Date.now() + 30_000;
     state.data.set("sent:r1", sent({ checkAt }));
@@ -164,6 +203,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
 describe("MachineLink: runners whose job went elsewhere", () => {
   let state: ReturnType<typeof memoryCtx>;
   let link: InstanceType<typeof MachineLink>;
+  let env: Env;
   const watching = (rest: object = {}) =>
     sent({ checkAt: undefined, claimAt: Date.now() - 1, ...rest });
 
@@ -172,7 +212,8 @@ describe("MachineLink: runners whose job went elsewhere", () => {
     github.jobRunner.mockReset();
     github.runnerBusy.mockReset().mockResolvedValue(false);
     github.deleteRunner.mockReset().mockResolvedValue(undefined);
-    const env = (await createTestEnv()) as unknown as Env;
+    env = (await createTestEnv()) as unknown as Env;
+    await install(env);
     state = memoryCtx();
     link = new MachineLink(state.ctx as never, env);
   });
@@ -235,6 +276,15 @@ describe("MachineLink: runners whose job went elsewhere", () => {
     const kept = state.data.get("sent:r1") as { claimAt: number };
     expect(kept.claimAt).toBeGreaterThan(Date.now());
     expect(state.alarm()).toBe(kept.claimAt);
+  });
+
+  test("a check GitHub can't answer stops once the org uninstalled", async () => {
+    github.jobRunner.mockRejectedValue(new Error("access_tokens failed with 404"));
+    await createDb(env.DB).delete(schema.githubInstallation);
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, claimAt: undefined });
+    expect(state.alarm()).toBeNull();
   });
 });
 
