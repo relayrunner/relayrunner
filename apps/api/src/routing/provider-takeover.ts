@@ -64,7 +64,7 @@ export const APP_CHECKED: readonly HostedProviderId[] = [
 ];
 
 // What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
-// (no single relay routed the job, or the run was re-run too often), say how to.
+// (it can't tell which relay routed the job, or the run was re-run too often), say how to.
 const nextStep = (rerun: boolean) =>
   rerun
     ? "so RelayRunner ended it and is re-running the relay to pick another runner."
@@ -82,12 +82,18 @@ export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boo
 }
 
 /**
- * The error on a job a takeover's runner was offered in place of the one it came for. It's re-run
- * once the run finishes: a routed job by its relay when a single one routed it, any other by itself
- * or with the run's other failed jobs.
+ * The error on a job a takeover's runner was offered in place of the one it came for. `rerun`: it's
+ * re-run once the run finishes, a routed job by its relay when that can be told, any other by itself
+ * or with the run's other failed jobs. False on a run that was re-run too often.
  */
-export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId): string {
-  return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
+export function takenByMistakeMessage(
+  key: HostedProviderId | SandboxProviderId,
+  rerun: boolean,
+): string {
+  const took = `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}`;
+  return rerun
+    ? `${took}, and re-runs it once the run finishes.`
+    : `${took}. This run was already re-run several times, so use "Re-run all jobs" to run it again.`;
 }
 
 /** The error on a job whose sandbox provider couldn't start a sandbox for it. */
@@ -113,22 +119,30 @@ export interface RepoMiss {
   backoffMs: number;
   // When the trial job went, or null while none is out.
   trialAt: number | null;
+  // The runs whose jobs it missed, newest last. Absent before Dec 2026.
+  runIds?: number[];
 }
+
+// How many of a miss's runs are kept: enough for the ones still being re-run.
+const MISSED_RUNS = 50;
 
 /**
  * The state after a miss by a job that queued at `queuedAt`: the first starts the backoff, a missed
  * trial doubles it. A slow miss by a job that queued before the last one is from the same backlog,
- * so it changes nothing.
+ * so it only adds its run.
  */
 export function missed(
   state: RepoMiss | undefined,
   now: number,
   slow: boolean,
   queuedAt: number,
+  runId: number,
 ): RepoMiss {
-  if (state && slow && !pickupEnds(state, queuedAt)) return state;
+  const before = state?.runIds ?? [];
+  const runIds = before.includes(runId) ? before : [...before, runId].slice(-MISSED_RUNS);
+  if (state && slow && !pickupEnds(state, queuedAt)) return { ...state, runIds };
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
+  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null, runIds };
 }
 
 /**

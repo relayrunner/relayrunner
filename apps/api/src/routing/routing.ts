@@ -1070,6 +1070,10 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
   return { key, reason, minutes };
 }
 
+// Whether the job of a re-run already waited on the provider without starting, and the provider isn't
+// starting or running the account's other jobs either.
+type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
+
 /**
  * Walks the order top to bottom. A step whose provider the job didn't configure is skipped, and a
  * provider the job configures but the order leaves out is never tried. `pickMachine` is only
@@ -1090,7 +1094,8 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
  * about to take the job. `running` says whether the job would pass a step's `maxRunning`, and is
  * only called when a step with one is about to take it; `releaseRunning` gives back the room it held
  * once the walk moves past that step. A backed-up or full step still takes the job
- * when no other step can.
+ * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
+ * that provider doesn't take it when no other step can, and the relay fails with the reasons.
  */
 export async function decideRoute(
   order: WalkOrder,
@@ -1111,6 +1116,7 @@ export async function decideRoute(
   backlog: BacklogCheck = async () => null,
   running: RunningCheck = async () => null,
   releaseRunning: () => void = () => {},
+  stuck: StuckCheck = async () => false,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -1335,18 +1341,31 @@ export async function decideRoute(
   // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
   // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
   // moves the job on if it misses again; a machine's job is its trial.
+  const stuckOn = new Set<RunnerKey>();
+  for (const { key, reason, access: cannot } of skipped) {
+    const beaten =
+      reason === "provider_unhealthy" ||
+      (reason === "provider_no_access" && cannot?.cause !== "not_installed");
+    if (beaten && (await stuck(key as HostedProviderId, job[key][0]))) stuckOn.add(key);
+  }
+  const canTake = ({ key }: SkippedStep) => !stuckOn.has(key);
   let fallback = skipped.findIndex(
-    (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
+    (step) =>
+      (step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy") &&
+      canTake(step),
   );
   if (fallback >= 0 && skipped[fallback].key === "machine") {
     const pick = await pickMachine(true, skipped[fallback].runners);
     if (typeof pick === "string")
       return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
-    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy" && canTake(step));
   }
   if (fallback < 0)
     fallback = skipped.findIndex(
-      (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
+      (step) =>
+        step.reason === "provider_no_access" &&
+        step.access?.cause !== "not_installed" &&
+        canTake(step),
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
@@ -1449,7 +1468,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return heldText(RUNNER_LABELS[key], held);
         case "provider_no_access":
           return accessText(RUNNER_LABELS[key], cannot);
-        // Never the reason nothing fit: an unhealthy step takes the job when no other can.
+        // Only on a re-run whose job got stuck there: otherwise the step takes a job no other can.
         case "provider_unhealthy":
           return `${RUNNER_LABELS[key]} isn't starting jobs`;
         case "no_size":

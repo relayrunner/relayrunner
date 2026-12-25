@@ -10,6 +10,7 @@ export const FLAG_KEYS = [
   "billing",
   "overview",
   "added-runner-timeout",
+  "fail-stuck-reruns",
 ] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];
