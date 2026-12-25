@@ -92,6 +92,8 @@ The 15-minute sweep logs `sweep.relays_waiting`: relays queued over 5 minutes th
 
 The same sweep logs `sweep.unfinished_jobs`. GitHub sometimes never delivers a job's `in_progress` or `completed` webhook, which leaves the job looking queued or running on the Runners page and keeps its spend out of the totals. Each job left open over an hour is checked against GitHub at most once an hour and saved as its webhook would have saved it (`apps/api/src/ingest/unfinished-jobs.ts`). A steady `settled` count means webhooks are going missing.
 
+When an org uninstalls the App, its queued installation tasks are dropped without counting as failures, its tasks' health issues are deleted, and its connected machines stop asking GitHub about jobs already sent to them. An org that reinstalls gets its checks back with its new installation. `machine.sent_job_not_checked` also stops a day after the job was sent, since GitHub no longer has it queued.
+
 ```logql
 # Claim failures by stage, per 10 minutes
 sum by (stage) (count_over_time({service_name="relayrunner-api"} |= "pick.finished" | json | result="error" [10m]))

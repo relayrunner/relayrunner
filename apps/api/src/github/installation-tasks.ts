@@ -10,12 +10,16 @@
  * that still throws is retried once and then dropped. A weekly digest or a new installation's run
  * history runs only once, so it gets ONE_OFF_ATTEMPTS tries with backoff (max_retries in
  * wrangler.jsonc), and one that uses them all opens a `lost` health issue for operators.
+ *
+ * A task still queued when its installation is uninstalled has nothing to do: it's dropped, and
+ * counts as no failure.
  */
 import { pollAccount } from "../providers/minutes/actions-billing.ts";
 import type { Env } from "../env.ts";
 import { removeLeftoverRunnersIn } from "../routing/pick-sweep.ts";
 import { syncConnection } from "../providers/connections/provider-sync.ts";
 import type { InstallationTask } from "./installation-queue.ts";
+import { findInstallation } from "./installations.ts";
 import { createDb, createReplicaDb } from "../db/index.ts";
 import { syncPullRequestPaths } from "../checks/pull-request-paths.ts";
 import { rollUpSignals } from "../reports/signals.ts";
@@ -106,6 +110,11 @@ export async function handleInstallationTaskBatch(
         msg.ack();
         if (issue) outcomes.push(issue);
       } catch (error) {
+        if (await uninstalled(env, msg.body)) {
+          msg.ack();
+          if (issue) outcomes.push(issue);
+          return;
+        }
         const lastTry = msg.attempts >= (oneOff ? ONE_OFF_ATTEMPTS : REPEATED_ATTEMPTS);
         if (issue && (lastTry || !oneOff)) outcomes.push({ ...issue, error });
         if (lastTry) {
@@ -128,6 +137,16 @@ export async function handleInstallationTaskBatch(
   );
   // One round trip for the whole batch.
   await recordOutcomes(createDb(env.DB), outcomes);
+}
+
+// Whether a failed task's installation is gone. If that can't be read, the failure counts as usual.
+async function uninstalled(env: Env, task: InstallationTask) {
+  if (!("installationId" in task)) return false;
+  try {
+    return (await findInstallation(createDb(env.DB), task.installationId)) === null;
+  } catch {
+    return false;
+  }
 }
 
 // Tries for a task the next cron run repeats anyway.

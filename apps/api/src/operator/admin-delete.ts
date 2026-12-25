@@ -17,6 +17,7 @@ import { costDayFlush } from "../ingest/cost-days.ts";
 import { jobRollupFlush } from "../ingest/job-rollup.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation } from "../github/github-app.ts";
+import { installationIssueKeys } from "../github/installation-queue.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
 import type { DeletedWorkspace } from "@relayrunner/api-types";
 
@@ -110,7 +111,7 @@ export async function forgetInstallation(env: Env, db: Db, installationId: numbe
 // Deletes installations, which cascades to their jobs, workspaces and everything under them.
 // Each one's un-rolled job costs go to cost_day (src/ingest/cost-days.ts), and everything its job
 // rollup would hold to job_rollup_day (src/ingest/job-rollup.ts), in the same batch first, so its
-// spend history outlives it.
+// spend history outlives it. Its tasks' health issues go too, or they'd stay open and remind operators.
 async function deleteInstallations(db: Db, ids: number[]) {
   if (!ids.length) return;
   const [rollups, workspaces] = await Promise.all([
@@ -126,6 +127,12 @@ async function deleteInstallations(db: Db, ids: number[]) {
     prepare(
       db,
       db.delete(schema.githubInstallation).where(inArray(schema.githubInstallation.id, ids)),
+    ),
+    prepare(
+      db,
+      db
+        .delete(schema.healthIssue)
+        .where(inArray(schema.healthIssue.key, ids.flatMap(installationIssueKeys))),
     ),
   ]);
   await queueHistoryMessage({
