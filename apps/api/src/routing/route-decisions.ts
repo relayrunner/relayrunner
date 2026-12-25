@@ -131,7 +131,7 @@ export function relayNameOf(displayName: string | null, pickJobId: string | null
 
 /**
  * Keeps which relay the decisions of one pick runner were for, in one statement however many jobs
- * the relay routed. Only the job estimates read it, so the picks themselves are recorded first.
+ * the relay routed. The job estimates and missedRelay (retries.ts) read it; the picks themselves are recorded first.
  */
 export async function recordRelays(
   db: Db,

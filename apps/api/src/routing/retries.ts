@@ -393,7 +393,7 @@ async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt
  * The relay that sent a job to `label` in a run with several: the only one whose newest pick
  * answered it. Each relay is followed by its name, since re-running one leaves the others' picks in
  * an earlier attempt. Null when two relays sent jobs there, or the one that did routed several jobs
- * (`jobs`), whose re-run would re-run all of them. Undefined when the picks don't name their relays.
+ * (`jobs`), whose re-run would re-run all of them.
  */
 function relayByName({ relays, decisions }: Picks, label: string) {
   // A relay that answered without its pick being kept could be the one that sent the job.
@@ -404,18 +404,14 @@ function relayByName({ relays, decisions }: Picks, label: string) {
     decisions.some(
       (pick) => pick.runAttempt === job.runAttempt && pick.relay === relayNameOf(job.name, null),
     );
-  const newest = new Map<string, Picks["decisions"]>();
-  // Oldest first, so a relay's later attempt replaces its earlier one.
-  for (const pick of decisions) {
-    if (pick.relay === null) return undefined;
-    const picks = newest.get(pick.relay);
-    if (picks && picks[0]!.runAttempt === pick.runAttempt) picks.push(pick);
-    else newest.set(pick.relay, [pick]);
-  }
   if ([...last.values()].some((job) => job.conclusion === "success" && !kept(job))) return null;
-  const sent = [...newest.values()]
-    .flat()
-    .filter((pick) => pick.runner?.toLowerCase() === label.toLowerCase());
+  // Oldest first, so a relay's newest attempt is the one left.
+  const newest = new Map(decisions.map((pick) => [pick.relay, pick.runAttempt]));
+  const sent = decisions.filter(
+    (pick) =>
+      pick.runAttempt === newest.get(pick.relay) &&
+      pick.runner?.toLowerCase() === label.toLowerCase(),
+  );
   const [pick] = sent;
   if (sent.length !== 1 || isBatchPick(pick!)) return null;
   const [relay, ...others] = relays.filter(
@@ -441,9 +437,10 @@ export async function missedRelay(
   label: string,
 ): Promise<{ id: number } | null> {
   const all = await runPicks(db, repositoryId, runId, runAttempt);
-  if (new Set(all.relays.map((job) => job.name)).size > 1) {
+  const several = new Set(all.relays.map((job) => job.name)).size > 1;
+  if (several && all.decisions.every((pick) => pick.relay !== null)) {
     const relay = relayByName(all, label);
-    if (relay !== undefined) return relay && { id: relay.id };
+    return relay && { id: relay.id };
   }
   const picks = newestPicks(all);
   const single = singleRelay(picks);

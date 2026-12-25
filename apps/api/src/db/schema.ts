@@ -1633,7 +1633,8 @@ export const routeDecision = sqliteTable(
 );
 
 // Which relay a route_decision was for. The job estimates (src/reports/job-estimates.ts) tell the
-// relays of a run apart by it when they got the same runner.
+// relays of a run apart by it when they got the same runner, and a stuck job's re-run finds the relay
+// that sent it (missedRelay in src/routing/retries.ts).
 // A table of its own, because a new route_decision column would lose every pick between a deploy and
 // its migration: Drizzle's inserts name every column. No row for a pick before #1366.
 export const routeDecisionRelay = sqliteTable("route_decision_relay", {

@@ -1341,31 +1341,27 @@ export async function decideRoute(
   // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
   // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
   // moves the job on if it misses again; a machine's job is its trial.
-  const stuckOn = new Set<RunnerKey>();
-  for (const { key, reason, access: cannot } of skipped) {
-    const beaten =
-      reason === "provider_unhealthy" ||
-      (reason === "provider_no_access" && cannot?.cause !== "not_installed");
-    if (beaten && (await stuck(key as HostedProviderId, job[key][0]))) stuckOn.add(key);
-  }
-  const canTake = ({ key }: SkippedStep) => !stuckOn.has(key);
-  let fallback = skipped.findIndex(
-    (step) =>
-      (step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy") &&
-      canTake(step),
+  // `stuck` can read the database, so it's only asked about a step that would take the job.
+  const lastResort = async (fits: (step: SkippedStep) => boolean) => {
+    for (const [index, step] of skipped.entries()) {
+      if (!fits(step)) continue;
+      const { key } = step;
+      if (key === "machine" || !(await stuck(key as HostedProviderId, job[key][0]))) return index;
+    }
+    return -1;
+  };
+  let fallback = await lastResort(
+    (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
   );
   if (fallback >= 0 && skipped[fallback].key === "machine") {
     const pick = await pickMachine(true, skipped[fallback].runners);
     if (typeof pick === "string")
       return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
-    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy" && canTake(step));
+    fallback = await lastResort((step) => step.reason === "provider_unhealthy");
   }
   if (fallback < 0)
-    fallback = skipped.findIndex(
-      (step) =>
-        step.reason === "provider_no_access" &&
-        step.access?.cause !== "not_installed" &&
-        canTake(step),
+    fallback = await lastResort(
+      (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
