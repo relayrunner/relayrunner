@@ -2,7 +2,15 @@ import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
 
 /** Reports one agent connection loads at once. The rest wait their turn. */
-export const AGENT_REPORTS_AT_ONCE = 4;
+export const AGENT_REPORTS_AT_ONCE = 2;
+/**
+ * After a report, its turn rests for this many times as long as the report took. D1 also turns queries
+ * away once a database has used too much CPU and memory within 10 seconds, so heavy reports one after
+ * another are as bad as many at once.
+ */
+export const AGENT_REPORT_REST = 2;
+/** The longest a turn rests. */
+export const AGENT_REPORT_REST_MAX_MS = 10_000;
 /** The days its reports can cover between them in a minute: 20 month-long reports. */
 export const AGENT_REPORT_DAYS_PER_MINUTE = 600;
 /** How long a report waits for its turn before the agent is told to try again. */
@@ -36,17 +44,22 @@ export class AgentReports extends DurableObject<Env> {
   }
 
   /**
-   * Calls `report`, which covers `days`, once it's this one's turn, and keeps the turn until it ends.
+   * Calls `report`, which covers `days`, once it's this one's turn, and keeps the turn until it ends
+   * and has rested. The answer doesn't wait for the rest.
    * `report` is the caller's own function, called over RPC, so it fails, and gives the turn and the
    * days back, when the caller has gone away.
    */
   async take(days: number, report: () => Promise<void>): Promise<AgentReportTurn> {
     if (this.#daysUsed()) return "days-used";
     if (!(await this.#turn())) return "busy";
+    // Those ahead of it may have used the days up.
+    if (this.#daysUsed()) {
+      this.#passTurn();
+      return "days-used";
+    }
+    const startedAt = Date.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      // Those ahead of it may have used the days up.
-      if (this.#daysUsed()) return "days-used";
       const minute = this.#minute;
       this.#count(minute, days);
       const longest = new Promise<void>((resolve) => {
@@ -59,12 +72,17 @@ export class AgentReports extends DurableObject<Env> {
       await Promise.race([running, longest]);
     } finally {
       clearTimeout(timer);
-      // The turn goes straight to the next one waiting.
-      const next = this.#waiting.shift();
-      if (next) next();
-      else this.#running -= 1;
+      const rest = (Date.now() - startedAt) * AGENT_REPORT_REST;
+      setTimeout(() => this.#passTurn(), Math.min(rest, AGENT_REPORT_REST_MAX_MS));
     }
     return "ran";
+  }
+
+  /** Gives a turn to the next one waiting, or back. */
+  #passTurn() {
+    const next = this.#waiting.shift();
+    if (next) next();
+    else this.#running -= 1;
   }
 
   #count(minute: Minute, days: number) {

@@ -3,6 +3,8 @@ import type { Env } from "../env.ts";
 import {
   AGENT_REPORT_DAYS_PER_MINUTE,
   AGENT_REPORT_MAX_MS,
+  AGENT_REPORT_REST,
+  AGENT_REPORT_REST_MAX_MS,
   AGENT_REPORT_WAIT_MS,
   AGENT_REPORTS_AT_ONCE,
   AgentReports,
@@ -26,23 +28,44 @@ const settle = () => vi.advanceTimersByTimeAsync(0);
 test("runs a few reports at once, and the rest in the order they were asked for", async () => {
   const turns = open();
   const first = Array.from({ length: AGENT_REPORTS_AT_ONCE }, () => ask(turns));
-  const fifth = ask(turns);
-  const sixth = ask(turns);
+  const next = ask(turns);
+  const last = ask(turns);
   await settle();
   for (const { report } of first) expect(report).toHaveBeenCalledOnce();
-  expect(fifth.report).not.toHaveBeenCalled();
+  expect(next.report).not.toHaveBeenCalled();
 
   first[0]!.end();
   await settle();
-  expect(fifth.report).toHaveBeenCalledOnce();
-  expect(sixth.report).not.toHaveBeenCalled();
+  expect(next.report).toHaveBeenCalledOnce();
+  expect(last.report).not.toHaveBeenCalled();
 
   // A report that fails, as when its caller went away, gives its turn back too.
   first[1]!.fail(new Error("disconnected"));
   await expect(first[1]!.took).rejects.toThrow("disconnected");
   await settle();
-  expect(sixth.report).toHaveBeenCalledOnce();
+  expect(last.report).toHaveBeenCalledOnce();
   expect(await first[0]!.took).toBe("ran");
+});
+
+test("rests a turn in proportion to its report, without holding up the answer", async () => {
+  const turns = open();
+  const [quick, slow] = [ask(turns), ask(turns)];
+  const [second, third] = [ask(turns), ask(turns)];
+  await vi.advanceTimersByTimeAsync(2_000);
+  quick!.end();
+  expect(await quick!.took).toBe("ran");
+  await vi.advanceTimersByTimeAsync(2_000 * AGENT_REPORT_REST - 1);
+  expect(second!.report).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(second!.report).toHaveBeenCalledOnce();
+
+  // However long a report took, its turn is back within the longest rest.
+  await vi.advanceTimersByTimeAsync(12_000);
+  slow!.end();
+  await vi.advanceTimersByTimeAsync(AGENT_REPORT_REST_MAX_MS - 1);
+  expect(third!.report).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(third!.report).toHaveBeenCalledOnce();
 });
 
 test("gives up on a turn that doesn't come, without losing it for later reports", async () => {
@@ -54,16 +77,16 @@ test("gives up on a turn that doesn't come, without losing it for later reports"
   expect(late.report).not.toHaveBeenCalled();
 
   for (const { end } of running) end();
-  await settle();
+  await vi.advanceTimersByTimeAsync(AGENT_REPORT_REST_MAX_MS);
   const next = Array.from({ length: AGENT_REPORTS_AT_ONCE + 1 }, () => ask(turns));
   await settle();
-  expect(next.map(({ report }) => report.mock.calls.length)).toEqual([1, 1, 1, 1, 0]);
+  expect(next.map(({ report }) => report.mock.calls.length)).toEqual([1, 1, 0]);
 });
 
 test("takes a turn back from a report whose end is never heard", async () => {
   const turns = open();
   for (let i = 0; i < AGENT_REPORTS_AT_ONCE; i += 1) void ask(turns);
-  await vi.advanceTimersByTimeAsync(AGENT_REPORT_MAX_MS);
+  await vi.advanceTimersByTimeAsync(AGENT_REPORT_MAX_MS + AGENT_REPORT_REST_MAX_MS);
   const next = ask(turns);
   await settle();
   expect(next.report).toHaveBeenCalledOnce();

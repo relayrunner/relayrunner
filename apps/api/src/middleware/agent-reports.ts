@@ -29,9 +29,10 @@ function reportDays(query: Record<string, string>) {
 }
 
 /**
- * Keeps an agent's reports (isAgentReport) from filling D1's queue: AgentReports runs them a few at a
- * time, and caps the days they cover in a minute, so a long range costs more than a short one. The
- * dashboard and an agent's other calls skip both. If the object keeps failing, the report runs anyway.
+ * Keeps an agent's reports (isAgentReport) from overloading D1: AgentReports runs them a few at a time
+ * with a pause after each, and caps the days they cover in a minute, so a long range costs more than a
+ * short one. The dashboard and an agent's other calls skip both. If the object keeps failing, the
+ * report runs anyway.
  */
 export const agentReportLimits = createMiddleware<AppEnv>(async (c, next) => {
   const { agent, user } = c.var;
