@@ -935,7 +935,6 @@ export class Router extends DurableObject<Env> {
   // fixed what kept the provider from starting it.
   private async stuckOn(key: HostedProviderId, label: string, job: PickedJob): Promise<boolean> {
     if (job.retry?.kind !== "provider_missed" || job.retry.failedStep !== key) return false;
-    if (!(await isWorkspaceFlagOn(this.env, "fail-stuck-reruns", job.workspaceId))) return false;
     try {
       return !(await withoutOutlasting(() => this.staysInLine(key, { ...job, label }, false)));
     } catch (error) {

@@ -1951,11 +1951,8 @@ describe("Router: hosted providers that can't see the repo", () => {
       triggeredBy: null,
     };
     const rerun = { ...groundboxJob, github: [], runAttempt: 2, retry };
-    const missedRouter = async (on = true) => {
-      const router = new Router(memoryState().ctx as never, {
-        ...env,
-        FLAGS_ALL_ON: on ? "on" : undefined,
-      });
+    const missedRouter = async () => {
+      const router = new Router(memoryState().ctx as never, env);
       await router.providerMissed("groundbox", 1, true, Date.now());
       return router;
     };
@@ -1978,11 +1975,6 @@ describe("Router: hosted providers that can't see the repo", () => {
     test("goes back while the provider runs the account's other jobs", async () => {
       const router = await missedRouter();
       vi.spyOn(router, "staysInLine").mockResolvedValue(true);
-      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
-    });
-
-    test("goes back with the flag off", async () => {
-      const router = await missedRouter(false);
       expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
     });
   });
