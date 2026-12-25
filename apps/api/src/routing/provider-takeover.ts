@@ -64,7 +64,7 @@ export const APP_CHECKED: readonly HostedProviderId[] = [
 ];
 
 // What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
-// (no single relay routed the job, or the run was re-run too often), say how to.
+// (it can't tell which relay routed the job, or the run was re-run too often), say how to.
 const nextStep = (rerun: boolean) =>
   rerun
     ? "so RelayRunner ended it and is re-running the relay to pick another runner."
@@ -82,12 +82,18 @@ export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boo
 }
 
 /**
- * The error on a job a takeover's runner was offered in place of the one it came for. It's re-run
- * once the run finishes: a routed job by its relay when a single one routed it, any other by itself
- * or with the run's other failed jobs.
+ * The error on a job a takeover's runner was offered in place of the one it came for. `rerun`: it's
+ * re-run once the run finishes, a routed job by its relay when that can be told, any other by itself
+ * or with the run's other failed jobs. False on a run that was re-run too often.
  */
-export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId): string {
-  return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
+export function takenByMistakeMessage(
+  key: HostedProviderId | SandboxProviderId,
+  rerun: boolean,
+): string {
+  const took = `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}`;
+  return rerun
+    ? `${took}, and re-runs it once the run finishes.`
+    : `${took}. This run was already re-run several times, so use "Re-run all jobs" to run it again.`;
 }
 
 /** The error on a job whose sandbox provider couldn't start a sandbox for it. */

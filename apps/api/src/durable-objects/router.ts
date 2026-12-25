@@ -893,6 +893,7 @@ export class Router extends DurableObject<Env> {
         }
       },
       () => this.runningRoom.release(pick),
+      (key, label) => this.stuckOn(key, label, job),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -923,6 +924,21 @@ export class Router extends DurableObject<Env> {
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
+  }
+
+  // Whether RelayRunner re-ran this job because it waited on the provider without starting, so going
+  // back there would only fail it again. Not while the provider starts or runs the account's other
+  // jobs, since the job may then only be in line. A person's own re-run may go back: they may have
+  // fixed what kept the provider from starting it.
+  private async stuckOn(key: HostedProviderId, label: string, job: PickedJob): Promise<boolean> {
+    if (job.retry?.kind !== "provider_missed" || job.retry.failedStep !== key) return false;
+    if (!(await isWorkspaceFlagOn(this.env, "fail-stuck-reruns", job.workspaceId))) return false;
+    try {
+      return !(await withoutOutlasting(() => this.staysInLine(key, { ...job, label }, false)));
+    } catch (error) {
+      this.log.warn("router.line_jobs_unread", "jobs on the provider not read", { error });
+      return false;
+    }
   }
 
   /** The workspace's relays so far this minute and UTC day (src/routing/usage-limits.ts). */

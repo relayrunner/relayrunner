@@ -36,7 +36,7 @@ import { attemptJobs, jobAnnotations, rerunJob } from "../github/actions-api.ts"
 import { appInstallationToken } from "../github/github-app.ts";
 import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
-import { actor } from "./route-decisions.ts";
+import { actor, relayNameOf } from "./route-decisions.ts";
 import { routeIdFromLabels } from "./routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
@@ -278,17 +278,15 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   });
 }
 
-/**
- * The newest attempt's relays (pick jobs) and decisions, at or before `runAttempt`: "Re-run failed
- * jobs" reuses an earlier attempt's relays.
- */
-async function attemptPicks(db: Db, repositoryId: number, runId: number, runAttempt: number) {
+/** The run's relays (pick jobs) and decisions, of every attempt at or before `runAttempt`. */
+async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt: number) {
   const [relays, decisions] = await Promise.all([
     db
       .select({
         id: schema.workflowJob.id,
         runAttempt: schema.workflowJob.runAttempt,
         conclusion: schema.workflowJob.conclusion,
+        name: schema.workflowJob.name,
       })
       .from(schema.workflowJob)
       .where(
@@ -305,8 +303,14 @@ async function attemptPicks(db: Db, repositoryId: number, runId: number, runAtte
         runner: schema.routeDecision.runner,
         runAttempt: schema.routeDecision.runAttempt,
         pickJobId: schema.routeDecision.pickJobId,
+        // The relay it was for (relayNameOf). Null when that wasn't kept.
+        relay: schema.routeDecisionRelay.job,
       })
       .from(schema.routeDecision)
+      .leftJoin(
+        schema.routeDecisionRelay,
+        eq(schema.routeDecisionRelay.decisionId, schema.routeDecision.id),
+      )
       .where(
         and(
           eq(schema.routeDecision.repositoryId, repositoryId),
@@ -316,6 +320,14 @@ async function attemptPicks(db: Db, repositoryId: number, runId: number, runAtte
       )
       .orderBy(schema.routeDecision.id),
   ]);
+  return { relays, decisions };
+}
+
+/**
+ * The newest attempt's relays and decisions: "Re-run failed jobs" reuses an earlier attempt's
+ * relays.
+ */
+function newestPicks({ relays, decisions }: Picks): Picks {
   const newest = Math.max(...relays.map((job) => job.runAttempt));
   return {
     relays: relays.filter((job) => job.runAttempt === newest),
@@ -328,7 +340,7 @@ async function attemptPicks(db: Db, repositoryId: number, runId: number, runAtte
 // its jobs are only re-run off a runner the Router skips, after "Re-run failed jobs" sent one back.
 export const isBatchPick = (pick: { pickJobId: string | null }) => !!pick.pickJobId?.includes(":");
 
-type Picks = Awaited<ReturnType<typeof attemptPicks>>;
+type Picks = Awaited<ReturnType<typeof runPicks>>;
 
 /** Where a pick sent a job: its runner order step and label. */
 interface Leg {
@@ -373,17 +385,49 @@ function reusedBatch({ relays, decisions }: Picks, runAttempt: number): RoutedRu
  * in this same attempt.
  */
 async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt: number) {
-  const picks = await attemptPicks(db, repositoryId, runId, runAttempt);
+  const picks = newestPicks(await runPicks(db, repositoryId, runId, runAttempt));
   return singleRelay(picks) ?? reusedBatch(picks, runAttempt);
 }
 
 /**
+ * The relay that sent a job to `label` in a run with several: the only one whose newest pick
+ * answered it. Each relay is followed by its name, since re-running one leaves the others' picks in
+ * an earlier attempt. Null when two relays sent jobs there, or the one that did routed several jobs
+ * (`jobs`), whose re-run would re-run all of them.
+ */
+function relayByName({ relays, decisions }: Picks, label: string) {
+  // A relay that answered without its pick being kept could be the one that sent the job.
+  const last = new Map<string, Picks["relays"][number]>();
+  for (const job of relays)
+    if (job.runAttempt >= (last.get(job.name)?.runAttempt ?? 0)) last.set(job.name, job);
+  const kept = (job: Picks["relays"][number]) =>
+    decisions.some(
+      (pick) => pick.runAttempt === job.runAttempt && pick.relay === relayNameOf(job.name, null),
+    );
+  if ([...last.values()].some((job) => job.conclusion === "success" && !kept(job))) return null;
+  // Oldest first, so a relay's newest attempt is the one left.
+  const newest = new Map(decisions.map((pick) => [pick.relay, pick.runAttempt]));
+  const sent = decisions.filter(
+    (pick) =>
+      pick.runAttempt === newest.get(pick.relay) &&
+      pick.runner?.toLowerCase() === label.toLowerCase(),
+  );
+  const [pick] = sent;
+  if (sent.length !== 1 || isBatchPick(pick!)) return null;
+  const [relay, ...others] = relays.filter(
+    (job) => job.runAttempt === pick!.runAttempt && relayNameOf(job.name, null) === pick!.relay,
+  );
+  return relay && others.length === 0 ? relay : null;
+}
+
+/**
  * The relay whose pick sent a job to `label`, for a run whose job a provider missed
- * (ProviderTakeover). A run with one relay is routedRun's. A run with several relays still has one
- * to re-run when only one of the attempt's relays answered with a runner and its pick sent jobs to
- * `label`: the others failed, so nothing else could have routed the job. A relay that routed
- * several jobs (`jobs`) is re-run only in an attempt that reused it ("Re-run failed jobs"), since
- * its re-run re-runs all of them. Null when that can't be told.
+ * (ProviderTakeover). A run with one relay is routedRun's, and one with several goes by the relays'
+ * names (relayByName). Without the names, there's still one to re-run when only one of the attempt's
+ * relays answered with a runner and its pick sent jobs to `label`: the others failed, so nothing
+ * else could have routed the job. A relay that routed several jobs (`jobs`) is re-run only in an
+ * attempt that reused it ("Re-run failed jobs"), since its re-run re-runs all of them. Null when
+ * that can't be told.
  */
 export async function missedRelay(
   db: Db,
@@ -392,11 +436,17 @@ export async function missedRelay(
   runAttempt: number,
   label: string,
 ): Promise<{ id: number } | null> {
-  const picks = await attemptPicks(db, repositoryId, runId, runAttempt);
+  const all = await runPicks(db, repositoryId, runId, runAttempt);
+  const several = new Set(all.relays.map((job) => job.name)).size > 1;
+  if (several && all.decisions.every((pick) => pick.relay !== null)) {
+    const relay = relayByName(all, label);
+    return relay && { id: relay.id };
+  }
+  const picks = newestPicks(all);
   const single = singleRelay(picks);
-  if (single) return single.relay;
+  if (single) return { id: single.relay.id };
   const batch = reusedBatch(picks, runAttempt);
-  if (batch) return batch.legs.some((leg) => leg.label === label) ? batch.relay : null;
+  if (batch) return batch.legs.some((leg) => leg.label === label) ? { id: batch.relay.id } : null;
   const answered = picks.relays.filter((job) => job.conclusion === "success");
   const routed = picks.decisions.filter((pick) => pick.runner !== null);
   if (answered.length !== 1 || routed.length !== 1 || routed[0]!.runner !== label) return null;
@@ -680,6 +730,7 @@ async function failedOn(db: Db, machineId: string | null, label: string) {
 
 /** What a retry's pick needs: where the retry goes, where it failed, and who started it. */
 export interface RetryPick {
+  kind: RetryKind;
   runner: RetryRunner;
   failedStep: string | null;
   failedMachineId: string | null;
@@ -711,6 +762,7 @@ export async function retryOf(
     .limit(1);
   if (!row) return null;
   return {
+    kind: row.kind as RetryKind,
     runner: row.runner,
     failedStep: row.failedStep,
     failedMachineId: row.failedMachineId,

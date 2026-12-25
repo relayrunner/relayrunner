@@ -40,6 +40,7 @@ const API_EVENTS = [
   "router.added_job_ended",
   "router.added_job_unchecked",
   "router.queued_jobs_unread",
+  "router.line_jobs_unread",
   "router.running_hold_unsaved",
   "router.running_jobs_unread",
   "router.skip_not_sent",

@@ -1942,6 +1942,51 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
+  describe("a re-run whose job got stuck on the only provider that can take it", () => {
+    const retry = {
+      kind: "provider_missed" as const,
+      runner: "other" as const,
+      failedStep: "groundbox",
+      failedMachineId: null,
+      triggeredBy: null,
+    };
+    const rerun = { ...groundboxJob, github: [], runAttempt: 2, retry };
+    const missedRouter = async (on = true) => {
+      const router = new Router(memoryState().ctx as never, {
+        ...env,
+        FLAGS_ALL_ON: on ? "on" : undefined,
+      });
+      await router.providerMissed("groundbox", 1, true, Date.now());
+      return router;
+    };
+
+    test("fails with the reason instead of going back there", async () => {
+      const router = await missedRouter();
+      expect(await router.route(rerun)).toMatchObject({
+        runner: null,
+        reason: expect.stringContaining("Groundbox didn't start this repo's last job"),
+      });
+    });
+
+    test("goes back when a person re-ran it, or it got stuck somewhere else", async () => {
+      const router = await missedRouter();
+      expect((await router.route({ ...rerun, retry: null })).runner).toBe("groundbox-2vcpu");
+      const elsewhere = { ...retry, failedStep: "blacksmith" };
+      expect((await router.route({ ...rerun, retry: elsewhere })).runner).toBe("groundbox-2vcpu");
+    });
+
+    test("goes back while the provider runs the account's other jobs", async () => {
+      const router = await missedRouter();
+      vi.spyOn(router, "staysInLine").mockResolvedValue(true);
+      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
+    });
+
+    test("goes back with the flag off", async () => {
+      const router = await missedRouter(false);
+      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
+    });
+  });
+
   test("skipsProvider says whether a pick skips a provider's runner type for the repo", async () => {
     const label = "blacksmith-2vcpu-ubuntu-2404";
     expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(false);
