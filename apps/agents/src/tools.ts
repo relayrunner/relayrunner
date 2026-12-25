@@ -330,7 +330,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Job times",
       description:
-        "How long each job usually takes on each runner environment, for comparing machines against GitHub-hosted runners: median and p90 run time, median wait for a runner, and the trend against the window before (0.18 is 18% slower). When AI is on for the workspace, a job also has `type`: lint, test, e2e, build, deploy or other. Times with no successful runs behind them are left out. Narrow with repository and workflow to keep the answer small; person, branch, trigger and agent count only those runs.",
+        "How long each job usually takes on each runner environment, for comparing machines against GitHub-hosted runners: median and p90 run time, median wait for a runner, and the trend against the window before (0.18 is 18% slower). When AI is on for the workspace, a job also has `type`: lint, test, e2e, build, deploy or other. Times with no successful runs behind them are left out. For cost, use get_breakdown. Narrow with repository and workflow to keep the answer small; person, branch, trigger and agent count only those runs.",
       inputSchema: z.object({
         workspace: workspaceArg,
         days: days(30, 14),
@@ -345,10 +345,10 @@ export function registerTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, days, repository, workflow, ...filters }) =>
       answer(async () =>
-        compactJobTimes(await scoped(workspace)("/job-times", { days, ...filters }), {
-          repository,
-          workflow,
-        }),
+        compactJobTimes(
+          await scoped(workspace)("/job-times", { days, jobsOnly: "true", ...filters }),
+          { repository, workflow },
+        ),
       ),
   );
 

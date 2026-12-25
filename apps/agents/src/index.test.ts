@@ -327,7 +327,7 @@ describe("mcp server", () => {
 
   test("get_job_times filters workflows and leaves out times without samples", async () => {
     const stat = (samples: number) => ({ runs: samples + 1, successes: samples, samples });
-    const { env } = fakeEnv({
+    const { env, asked } = fakeEnv({
       "/api/job-times": {
         days: 14,
         sampleCap: 30,
@@ -372,6 +372,7 @@ describe("mcp server", () => {
     expect(report.workflows).toHaveLength(1);
     expect(report.workflows[0].jobs[0].byEnvironment).toEqual({ "github:linux-2-core": stat(5) });
     expect(report.workflows[0].jobs.map((job: { name: string }) => job.name)).toEqual(["test"]);
+    expect(asked.at(-1)).toContain("jobsOnly=true");
   });
 
   test("list_workflows filters by repository and get_signals asks for the breakdown only when wanted", async () => {
