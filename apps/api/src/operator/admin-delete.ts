@@ -9,6 +9,7 @@
  * pointers, RelayRunner's label on adopted GitHub runners, and, when asked, the GitHub App
  * installation itself.
  */
+import { queueHistoryMessage } from "../history/copy-queue.ts";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { prepare, schema } from "../db/index.ts";
@@ -112,7 +113,13 @@ export async function forgetInstallation(env: Env, db: Db, installationId: numbe
 // spend history outlives it.
 async function deleteInstallations(db: Db, ids: number[]) {
   if (!ids.length) return;
-  const rollups = await Promise.all(ids.map((id) => jobRollupFlush(db, id)));
+  const [rollups, workspaces] = await Promise.all([
+    Promise.all(ids.map((id) => jobRollupFlush(db, id))),
+    db
+      .select({ id: schema.workspace.id })
+      .from(schema.workspace)
+      .where(inArray(schema.workspace.installationId, ids)),
+  ]);
   await db.$client.batch([
     ...ids.map((id) => costDayFlush(db, id)),
     ...rollups.flat(),
@@ -121,6 +128,12 @@ async function deleteInstallations(db: Db, ids: number[]) {
       db.delete(schema.githubInstallation).where(inArray(schema.githubInstallation.id, ids)),
     ),
   ]);
+  await queueHistoryMessage({
+    kind: "installations_deleted",
+    installationIds: ids,
+    workspaceIds: workspaces.map((workspace) => workspace.id),
+    at: Date.now(),
+  });
 }
 
 // Closes machine sockets and wipes the Durable Objects nothing will call again, clears sessions'
@@ -238,6 +251,11 @@ export async function removeUser(env: Env, db: Db, userId: string) {
       ),
     db.delete(schema.user).where(eq(schema.user.id, userId)),
   ]);
+  await queueHistoryMessage({
+    kind: "user_deleted",
+    userId,
+    machineIds: machines.map((machine) => machine.id),
+  });
 }
 
 /** The name member events show for someone whose account was deleted. */

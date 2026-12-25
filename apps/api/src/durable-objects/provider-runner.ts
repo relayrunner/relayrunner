@@ -1,3 +1,4 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "../env.ts";
 import { createDb } from "../db/index.ts";
@@ -1083,7 +1084,10 @@ export class ProviderRunner extends DurableObject<Env> {
           closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
         ]);
         // The job rollup builds the job's day again with its final cost.
-        if (sold?.jobId != null) await applyMark(markJobDirty(db, sold.jobId, now));
+        if (sold?.jobId != null) {
+          await applyMark(markJobDirty(db, sold.jobId, now));
+          await copyToHistory({ jobTiming: [sold.jobId] });
+        }
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
           listedPriceId: bought.listedPriceId,

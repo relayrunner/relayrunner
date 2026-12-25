@@ -71,6 +71,8 @@ export const workflowJob = pgTable(
       table.githubCreatedAt,
     ),
     index("workflow_job_run_idx").on(table.runId, table.kind),
+    // The hourly cleanup and comparison (src/history/copy.ts).
+    index("workflow_job_created_idx").on(table.githubCreatedAt),
   ],
 );
 
