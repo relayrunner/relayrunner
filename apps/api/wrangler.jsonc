@@ -456,6 +456,9 @@
           "migrations_dir": "migrations",
         },
       ],
+      // The Postgres history database's staging branch (docs/history-database.md). Production has no
+      // binding yet, so nothing there connects to it.
+      "hyperdrive": [{ "binding": "HISTORY", "id": "1482ce083d8e445dbd704570f8c98924" }],
       "durable_objects": {
         "bindings": [
           { "name": "PICK_RUNNER", "class_name": "PickRunner" },
