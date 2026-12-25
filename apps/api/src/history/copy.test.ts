@@ -20,6 +20,7 @@ import { DAY_MS, HOUR_MS } from "../time.ts";
 import { copyToHistory, type HistoryMessage } from "./copy-queue.ts";
 import { compareHistory, MAX_COPY_RETRIES, tidyHistory } from "./copy.ts";
 import { withHistoryDb } from "./index.ts";
+import * as historySchema from "./schema.ts";
 
 const DOWN = { connectionString: "postgres://postgres@127.0.0.1:1/postgres" } as Hyperdrive;
 const NOW = Date.now();
@@ -41,6 +42,11 @@ beforeAll(async () => {
   env = {
     ...(await testing.createTestEnv()),
     HISTORY: history as unknown as Hyperdrive,
+    HISTORY_COPY: {
+      sendBatch: async (batch: { body: HistoryMessage }[]) => {
+        for (const { body } of batch) await send(body);
+      },
+    },
     ROUTER: purge,
     MACHINE_LINK: purge,
   } as unknown as Env;
@@ -338,6 +344,89 @@ test("a row Postgres won't take is retried alone, and reported when it runs out 
   expect(JSON.stringify(error.mock.calls)).toContain("history.copy_dropped");
 });
 
+test("a message that names a bad row is split until only that row is left", async () => {
+  const on = await connected();
+  const good = [await routedRun(on), await routedRun(on), await routedRun(on)];
+  // Longer than a Postgres index entry can be, and random so it doesn't compress.
+  const name = Array.from({ length: 200 }, () => crypto.randomUUID()).join("");
+  const bad = (ids += 10);
+  await deliverJob(on, jobMessage(on, bad, "completed", { name }));
+  queued.length = 0;
+  let messages: HistoryMessage[] = [
+    { kind: "rows", rows: { jobTiming: [good[0]!, bad, good[1]!, good[2]!] } },
+  ];
+  // Each round's halves come back from the queue.
+  for (let round = 0; round < 4 && messages.length; round++) {
+    await deliver(messages);
+    messages = queued.splice(0);
+  }
+  const copied = await withHistoryDb(history, (pg) => pg.select().from(historySchema.jobTiming));
+  expect(copied.map((row) => row.id).toSorted()).toEqual(good.toSorted());
+});
+
+test("a failed copy keeps people's names out of the logs", async () => {
+  const on = await connected();
+  await recordEvent(db, {
+    workspaceId: on.workspaceId,
+    type: "member.joined",
+    data: { name: "Dana Doe", email: "dana@example.com", role: "member", via: "invite" } as never,
+    actorUserId: on.userId,
+  });
+  await withHistoryDb(history, (pg) =>
+    pg.execute("alter table activity_event rename column data to hidden"),
+  );
+  try {
+    expect(await deliver(queued.splice(0), { attempts: MAX_COPY_RETRIES + 1 })).toEqual([
+      "retried",
+    ]);
+  } finally {
+    await withHistoryDb(history, (pg) =>
+      pg.execute("alter table activity_event rename column hidden to data"),
+    );
+  }
+  const lines = JSON.stringify(
+    [console.log, console.info, console.warn, console.error].map(
+      (log) => vi.mocked(log).mock.calls,
+    ),
+  );
+  expect(lines).toContain("history.copy_dropped");
+  expect(lines).toContain("does not exist");
+  expect(lines).not.toContain("dana@example.com");
+});
+
+test("a redelivered webhook queues the copy again", async () => {
+  const on = await connected();
+  const done = jobMessage(on, (ids += 10), "completed");
+  await deliverJob(on, done);
+  // The Worker stopped before the first copy was sent.
+  queued.length = 0;
+  await deliverJob(on, done);
+  await drain();
+  expect((await expectSame()).job_timing).toHaveLength(1);
+});
+
+test("deletes that never arrived are repeated by the hourly cleanup", async () => {
+  const gone = await connected();
+  const left = await connected();
+  const kept = await connected();
+  for (const on of [gone, left, kept]) await routedRun(on);
+  await drain();
+  await tidyHistory(env, NOW);
+  expect(queued).toEqual([]);
+  await forgetInstallation(env, db, gone.installationId);
+  await removeUser(env, db, left.userId);
+  queued.length = 0;
+  await tidyHistory(env, NOW);
+  expect(queued.map((message) => message.kind)).toEqual(
+    expect.arrayContaining(["installations_deleted", "users_deleted"]),
+  );
+  await drain();
+  await expectSame();
+  // Nothing is left to repeat.
+  await tidyHistory(env, NOW);
+  expect(queued).toEqual([]);
+});
+
 test("deleting an installation deletes its rows, and only its own", async () => {
   const gone = await connected();
   const kept = await connected();
@@ -434,7 +523,7 @@ test("the hourly cleanup drops what D1's drops", async () => {
     expect(after[table]!.length).toBeLessThan(before[table]!.length);
 });
 
-test("the hourly comparison finds a missing row and a stale one", async () => {
+test("the hourly comparison finds a missing row and a stale one, and copies them again", async () => {
   const on = await connected();
   const id = await routedRun(on);
   await drain();
@@ -455,4 +544,7 @@ test("the hourly comparison finds a missing row and a stale one", async () => {
     "workflow_job",
     "workflow_run",
   ]);
+  await drain();
+  await expectSame();
+  expect(await compare()).toEqual({ same: true, differ: {} });
 });

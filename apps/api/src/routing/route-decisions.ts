@@ -82,6 +82,11 @@ export async function recordPick(db: Db, pick: PickRecord) {
           })
           .onConflictDoNothing()
           .returning({ id: table.id })
+          .then((rows) => {
+            // Before anything below can fail.
+            copyToHistory({ routeDecision: rows.map((row) => row.id) });
+            return rows;
+          })
       : null,
     step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
   ]);
@@ -107,9 +112,7 @@ export async function recordPick(db: Db, pick: PickRecord) {
         triggeredBy: context.triggeredBy,
       },
     });
-  const id = kept?.[0]?.id ?? null;
-  if (id !== null) copyToHistory({ routeDecision: [id] });
-  return id;
+  return kept?.[0]?.id ?? null;
 }
 
 /**

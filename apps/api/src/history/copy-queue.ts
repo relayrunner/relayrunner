@@ -26,8 +26,8 @@ export type HistoryMessage =
   | { kind: "rows"; rows: ChangedRows }
   // Installations deleted from D1 at `at` (Unix milliseconds), with their workspaces.
   | { kind: "installations_deleted"; installationIds: number[]; workspaceIds: string[]; at: number }
-  // A user deleted from D1, whose name and machines the rows that stay no longer carry.
-  | { kind: "user_deleted"; userId: string; machineIds: string[] };
+  // Users deleted from D1, whose names and machines the rows that stay no longer carry.
+  | { kind: "users_deleted"; userIds: string[]; machineIds: string[] };
 
 // Keeps a message well under the queue's 128 KB.
 const KEYS_PER_MESSAGE = 1_000;

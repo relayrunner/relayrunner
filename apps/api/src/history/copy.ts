@@ -24,7 +24,12 @@ import { UNFINISHED_RETENTION_DAYS } from "../ingest/job-timings.ts";
 import { log } from "../log.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { DAY_MS, HOUR_MS, JOB_TIMING_RETENTION_DAYS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
-import type { ChangedRows, HistoryMessage } from "./copy-queue.ts";
+import {
+  type ChangedRows,
+  copyToHistory,
+  type HistoryMessage,
+  queueHistoryMessage,
+} from "./copy-queue.ts";
 import { type HistoryDb, withHistoryDb } from "./index.ts";
 import * as history from "./schema.ts";
 
@@ -121,34 +126,69 @@ export async function handleHistoryCopyBatch(
     });
   } catch (error) {
     // One row Postgres won't take mustn't hold up the rest, so each half goes on its own.
-    if (messages.length > 1 && isRefusedRow(error)) {
-      const half = Math.ceil(messages.length / 2);
-      await handleHistoryCopyBatch({ messages: messages.slice(0, half) }, env);
-      await handleHistoryCopyBatch({ messages: messages.slice(half) }, env);
-      return;
+    if (isRefusedRow(error)) {
+      if (messages.length > 1) {
+        const half = Math.ceil(messages.length / 2);
+        await handleHistoryCopyBatch({ messages: messages.slice(0, half) }, env);
+        await handleHistoryCopyBatch({ messages: messages.slice(half) }, env);
+        return;
+      }
+      if (await requeueHalves(messages[0]!, env)) return;
     }
     const attempts = Math.max(...messages.map((message) => message.attempts));
     log.warn("history.copy_failed", "copy to the history database failed; retrying", {
       messages: messages.length,
       attempts,
-      error,
+      error: rootCause(error),
     });
     for (const message of messages) {
       if (message.attempts > MAX_COPY_RETRIES)
         log.error("history.copy_dropped", "copy to the history database gave up", {
           message: message.body,
-          error,
+          error: rootCause(error),
         });
       message.retry({ delaySeconds: retryDelaySeconds(message.attempts) });
     }
   }
 }
 
-/** Whether Postgres turned down a value (SQLSTATE class 22) or a constraint did (class 23). */
-function isRefusedRow(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const { code } = error as { code?: unknown };
-  return (typeof code === "string" && /^2[23]/.test(code)) || isRefusedRow(error.cause);
+/** Splits a message that names several rows into two on the queue. Answers whether it did. */
+async function requeueHalves(message: Message<HistoryMessage>, env: Env) {
+  if (message.body.kind !== "rows") return false;
+  const halves = [{}, {}] as [ChangedRows, ChangedRows];
+  const named = Object.entries(message.body.rows).flatMap(([table, keys]: [string, Key[]]) =>
+    keys.map((key) => ({ table, key })),
+  );
+  if (named.length < 2) return false;
+  for (const [i, { table, key }] of named.entries()) {
+    const half = halves[i < named.length / 2 ? 0 : 1] as Record<string, Key[]>;
+    (half[table] ??= []).push(key);
+  }
+  try {
+    await env.HISTORY_COPY!.sendBatch(halves.map((rows) => ({ body: { kind: "rows", rows } })));
+  } catch {
+    // The whole message is tried again instead.
+    return false;
+  }
+  message.ack();
+  return true;
+}
+
+/**
+ * Whether the error is about a row and not the connection: a value Postgres can't hold (SQLSTATE
+ * class 22), a constraint (23), a limit such as an index entry's size (54), or JSON in D1 that
+ * doesn't parse.
+ */
+function isRefusedRow(error: unknown) {
+  const cause = rootCause(error);
+  const { code } = (cause ?? {}) as { code?: unknown };
+  return cause instanceof SyntaxError || (typeof code === "string" && /^(22|23|54)/.test(code));
+}
+
+// The database's own error. Drizzle's, around it, holds every value in the query, and people's
+// names and emails don't belong in the logs.
+function rootCause(error: unknown): unknown {
+  return error instanceof Error && error.cause ? rootCause(error.cause) : error;
 }
 
 /** Makes the rows the messages name the same as in D1. Returns how many were saved and deleted. */
@@ -163,7 +203,7 @@ async function copyMessages(env: Env, messages: HistoryMessage[]) {
       for (const message of messages) {
         if (message.kind === "rows") changed.push(message.rows);
         else if (message.kind === "installations_deleted") await deleteInstallations(tx, message);
-        else changed.push(await forgetUser(tx, message));
+        else changed.push(await forgetUsers(tx, message));
       }
       return copyRows(db, tx, changed);
     }),
@@ -256,11 +296,11 @@ async function deleteInstallations(
     await tx.delete(table).where(inArray(table.workspaceId, gone.workspaceIds));
 }
 
-// What removeUser and D1's foreign keys do to the rows that stay when a user is deleted. Returns
-// the user's own events, which are copied again without their name.
-async function forgetUser(
+// What removeUser and D1's foreign keys do to the rows that stay when users are deleted. Returns
+// their own events, which are copied again without their names.
+async function forgetUsers(
   tx: Transaction,
-  gone: Extract<HistoryMessage, { kind: "user_deleted" }>,
+  gone: Extract<HistoryMessage, { kind: "users_deleted" }>,
 ): Promise<ChangedRows> {
   for (const table of [history.workflowJob, history.activityEvent])
     await tx
@@ -270,22 +310,81 @@ async function forgetUser(
   const events = await tx
     .select({ id: history.activityEvent.id })
     .from(history.activityEvent)
-    .where(eq(history.activityEvent.actorUserId, gone.userId));
+    .where(inArray(history.activityEvent.actorUserId, gone.userIds));
   return { activityEvent: events.map((event) => event.id) };
 }
 
 /**
- * The hourly cron's work on the history database: drops the rows D1 no longer keeps either, then
- * checks that an hour of each table is the same in both.
+ * The hourly cron's work on the history database: drops the rows D1 no longer keeps either, repeats
+ * deletes that never arrived, then checks that an hour of each table is the same in both.
  */
 export async function tidyHistory(env: Env, now = Date.now()) {
   await withHistoryDb(env.HISTORY!, async (db) => {
     const purged = await purgeOldHistory(db, now);
     if (purged) log.info("history.purged", "old history dropped", { rows: purged });
+    await repeatLostDeletes(env, db);
     // The hour before the last whole one, so what it holds has settled and been copied.
     const end = Math.floor(now / HOUR_MS) * HOUR_MS - HOUR_MS;
     await compareHistory(createReplicaDb(env.DB), db, end - HOUR_MS, end);
   });
+}
+
+/**
+ * Queues the deletes of installations and users again for any that left rows here but are gone from
+ * D1. A message can be lost, and someone's data mustn't stay because of it.
+ */
+async function repeatLostDeletes(env: Env, historyDb: HistoryDb) {
+  const { workflowJob, jobTiming, workflowRun, routeDecision, activityEvent } = history;
+  const at = Date.now();
+  const db = createDb(env.DB);
+  const goneFrom = async (from: SQLiteTable, columns: PgColumn[]) => {
+    const ids = new Set<unknown>();
+    for (const column of columns) for (const id of await distinct(historyDb, column)) ids.add(id);
+    const rows = await db.all<{ id: unknown }>(
+      sql`select value as id from json_each(${JSON.stringify([...ids])})
+        where value not in (select id from ${from})`,
+    );
+    return rows.map((row) => row.id);
+  };
+  const installationIds = (await goneFrom(d1Schema.githubInstallation, [
+    workflowJob.installationId,
+    jobTiming.installationId,
+    workflowRun.installationId,
+  ])) as number[];
+  const workspaceIds = (await goneFrom(d1Schema.workspace, [
+    routeDecision.workspaceId,
+    activityEvent.workspaceId,
+  ])) as string[];
+  const machineIds = (await goneFrom(d1Schema.machine, [
+    workflowJob.machineId,
+    activityEvent.machineId,
+  ])) as string[];
+  const userIds = (await goneFrom(d1Schema.user, [activityEvent.actorUserId])) as string[];
+  if (installationIds.length || workspaceIds.length)
+    await queueHistoryMessage({ kind: "installations_deleted", installationIds, workspaceIds, at });
+  if (userIds.length || machineIds.length)
+    await queueHistoryMessage({ kind: "users_deleted", userIds, machineIds });
+  if (installationIds.length || workspaceIds.length || userIds.length || machineIds.length)
+    log.warn("history.delete_repeated", "deletes repeated in the history database", {
+      installations: installationIds.length,
+      workspaces: workspaceIds.length,
+      users: userIds.length,
+      machines: machineIds.length,
+    });
+}
+
+/** A column's different values, each found by one step along an index that starts with it. */
+async function distinct(db: HistoryDb, column: PgColumn) {
+  const name = sql.identifier(column.name);
+  const { rows } = await db.execute<{ id: unknown }>(sql`
+    with recursive ids as (
+      select min(${name}) as id from ${column.table}
+      union all
+      select (select min(${name}) from ${column.table} where ${name} > ids.id)
+        from ids where ids.id is not null
+    )
+    select id from ids where id is not null`);
+  return rows.map((row) => row.id);
 }
 
 /** Drops what purgeOldJobTimings, purgeOldWorkflowRuns and purgeOldActivity drop from D1. */
@@ -354,27 +453,40 @@ async function purgeOldHistory(db: HistoryDb, now: number) {
 
 /**
  * Counts each table's rows from `start` to `end` (Unix milliseconds) in both databases, and logs
- * the tables that differ. The sums catch a row that's missing from one side while another is extra,
- * and a row whose last change wasn't copied. Each reads an index's range, in D1 too.
+ * the tables that differ, whose rows are then copied again. The sums catch a row that's missing from
+ * one side while another is extra, and a row whose last change wasn't copied. Each reads an index's
+ * range, in D1 too.
  */
 export async function compareHistory(db: Db, historyDb: HistoryDb, start: number, end: number) {
   const differ: Record<string, { d1: number[]; history: number[] }> = {};
   const rows: Record<string, number> = {};
-  for (const { table, compare } of COPIED) {
+  for (const { table, key, namedBy, compare } of COPIED) {
     if (!compare) continue;
     const name = getTableName(history[table]);
     // Columns by name, since the two databases' tables share their names.
     const time = sql.identifier(compare.time);
-    const query = sql`select count(*) as total, coalesce(sum(id), 0) as ids,
-        coalesce(${compare.changes ?? sql`0`}, 0) as changes
-      from ${sql.identifier(name)}
+    const hour = sql`from ${sql.identifier(name)}
       where ${time} >= ${start} and ${time} < ${end} ${compare.where}`;
+    const query = sql`select count(*) as total, coalesce(sum(id), 0) as ids,
+      coalesce(${compare.changes ?? sql`0`}, 0) as changes ${hour}`;
     const numbers = (row: Record<string, unknown> | undefined) =>
       ["total", "ids", "changes"].map((key) => Number(row?.[key]));
     const inD1 = numbers((await db.all<Record<string, unknown>>(query))[0]);
     const inHistory = numbers((await historyDb.execute(query)).rows[0]);
     rows[name] = inD1[0]!;
-    if (inD1.join() !== inHistory.join()) differ[name] = { d1: inD1, history: inHistory };
+    if (inD1.join() === inHistory.join()) continue;
+    differ[name] = { d1: inD1, history: inHistory };
+    const columns: Record<string, PgColumn> = getTableColumns(history[table]);
+    const names = key.map((each) => columns[each]!.name);
+    const keysOf = (found: Record<string, unknown>[]) =>
+      found.map((row) => names.map((each) => Number(row[each])));
+    const keys = sql`select ${sql.raw(names.join())} ${hour}`;
+    const named = [
+      ...keysOf(await db.all(keys)),
+      // Rows only the history database has are deleted by the copy.
+      ...keysOf((await historyDb.execute(keys)).rows),
+    ];
+    copyToHistory({ [namedBy]: names.length > 1 ? named : named.flat() });
   }
   const same = Object.keys(differ).length === 0;
   const fields = { same, from: new Date(start).toISOString(), rows, ...(!same && { differ }) };

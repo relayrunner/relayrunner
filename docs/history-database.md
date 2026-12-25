@@ -22,9 +22,15 @@ D1 and Postgres can't share a transaction, so a change is written to D1 first an
 
 Because a message only names a row, it can arrive late, twice or out of order and the copy still ends up right. **A new write to one of these tables has to call `copyToHistory` too**, or the copy goes out of date. `write-sites.test.ts` fails until someone has looked. Deleting an installation or a user has its own message, since D1's foreign keys change those rows without naming them.
 
-When Postgres is down, jobs, routing and webhooks carry on, and the messages wait in the queue. They retry for about a day. A copy lost after that has to be made again, and so does a delete.
+When Postgres is down, jobs, routing and webhooks carry on, and the messages wait in the queue. They retry for about a day. A row Postgres refuses is split off from its batch, so only that row is held up.
 
-The hourly cron drops the rows that D1's own cleanup drops, then compares an hour of each table in both databases.
+The hourly cron does three things:
+
+1. Drops the rows that D1's own cleanup drops.
+2. Looks for installations, workspaces, users and machines that are gone from D1 but still have rows in Postgres, and queues their deletes again. A lost message can't leave a deleted person's data behind.
+3. Compares an hour of each table in both databases, the one before the last whole hour, and copies a table's rows for that hour again when they differ.
+
+It compares each hour once, so a change lost for an older row, or in an outage of more than a day, still has to be copied again by hand.
 
 | Log event                 | What it says                                                                                |
 | ------------------------- | ------------------------------------------------------------------------------------------- |
@@ -32,6 +38,7 @@ The hourly cron drops the rows that D1's own cleanup drops, then compares an hou
 | `history.copy_failed`     | A batch will be tried again                                                                 |
 | `history.copy_dropped`    | A message ran out of retries, with the rows it named                                        |
 | `history.copy_not_queued` | A change couldn't be queued, with the rows it named                                         |
+| `history.delete_repeated` | Deletes that never reached Postgres were queued again, with how many of each                |
 | `history.compared`        | `same`, or the tables that `differ`, each with its row count, sum of ids and sum of changes |
 
 ## Queries

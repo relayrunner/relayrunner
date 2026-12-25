@@ -41,7 +41,7 @@ test("every write to a copied table is known", () => {
     "ingest/jobs.ts": 7,
     "ingest/run-history.ts": 2,
     "ingest/unfinished-jobs.ts": 3,
-    "operator/admin-delete.ts": 2, // Copied by its user_deleted message.
+    "operator/admin-delete.ts": 2, // Copied by its users_deleted message.
     "reports/runs.ts": 2, // One is the hourly cleanup's.
     "routing/route-decisions.ts": 2,
     // Copied by its caller, once the batch it's part of is written.

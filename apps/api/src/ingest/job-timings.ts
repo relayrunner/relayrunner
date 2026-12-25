@@ -253,7 +253,8 @@ export async function recordJobTiming(
   const mark =
     completedAt && markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
   const [written] = await writeMarked(db, mark, write);
-  if (written) copyToHistory({ jobTiming: [job.id] });
+  // Even when nothing was written: a retry may follow a write whose copy was never queued.
+  copyToHistory({ jobTiming: [job.id] });
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
       await addProviderSpend(db, book, {

@@ -252,8 +252,8 @@ export async function removeUser(env: Env, db: Db, userId: string) {
     db.delete(schema.user).where(eq(schema.user.id, userId)),
   ]);
   await queueHistoryMessage({
-    kind: "user_deleted",
-    userId,
+    kind: "users_deleted",
+    userIds: [userId],
     machineIds: machines.map((machine) => machine.id),
   });
 }
