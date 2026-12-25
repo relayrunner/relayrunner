@@ -10,7 +10,7 @@ export function usesRelayRunner(labels: string[]) {
 }
 
 // The runners that take a stuck job off a hosted provider (src/routing/provider-takeover.ts).
-const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
+export const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
 
 /** The name of the runner that takes a job over. */
 export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;

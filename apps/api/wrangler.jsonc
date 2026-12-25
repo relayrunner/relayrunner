@@ -369,12 +369,13 @@
         "max_batch_timeout": 2,
         "max_retries": 6,
       },
-      // One batch at a time, since each waits for the last one's lock (src/history/copy.ts). The
-      // retries last about a day, and MAX_COPY_RETRIES there has the same number.
+      // One batch at a time, since each waits for the last one's lock (src/history/copy.ts). A short
+      // wait, so reports from Postgres have the newest jobs; more messages gather while a batch runs.
+      // The retries last about a day, and MAX_COPY_RETRIES there has the same number.
       {
         "queue": "relayrunner-history-copy",
         "max_batch_size": 100,
-        "max_batch_timeout": 5,
+        "max_batch_timeout": 1,
         "max_concurrency": 1,
         "max_retries": 100,
       },
@@ -573,7 +574,7 @@
           {
             "queue": "relayrunner-staging-history-copy",
             "max_batch_size": 100,
-            "max_batch_timeout": 5,
+            "max_batch_timeout": 1,
             "max_concurrency": 1,
             "max_retries": 100,
           },
