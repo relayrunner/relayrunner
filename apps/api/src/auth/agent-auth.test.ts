@@ -345,6 +345,38 @@ describe("agent sign-in", () => {
     expect(after.agents).toEqual([]);
   });
 
+  // What OpenCode sends: a loopback address and no application_type.
+  test.each(["http://127.0.0.1:19876/mcp/oauth/callback", "http://[::1]:19876/callback"])(
+    "an agent on the person's computer signs in at %s",
+    async (redirectUri) => {
+      const { cookie } = await testing.signIn(env);
+      const { cookie: jar } = await testing.createWorkspace(
+        env,
+        cookie,
+        "Loopback",
+        `agents-loopback-${crypto.randomUUID().slice(0, 8)}`,
+      );
+      const { access_token } = await signInAgent(jar, { redirectUri });
+      expect((await asAgent("/me", access_token)).status).toBe(200);
+    },
+  );
+
+  test.each([
+    ["http on another host", ["http://agent.example.com/callback"]],
+    ["a host that only looks like loopback", ["http://127.0.0.1.example.com/callback"]],
+    ["http on another host beside loopback", ["http://127.0.0.1:1/cb", "http://example.com/cb"]],
+  ])("registration refuses %s", async (_, redirect_uris) => {
+    const refused = await post("/auth/oauth2/register", {
+      client_name: "Test agent",
+      redirect_uris,
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: "invalid_redirect_uri" });
+  });
+
   test("discovery metadata names the dashboard's auth server", async () => {
     const response = await wellKnown(
       new Request(`${env.BETTER_AUTH_URL}/.well-known/oauth-authorization-server/api/auth`),
