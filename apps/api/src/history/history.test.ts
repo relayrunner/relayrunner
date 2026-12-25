@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
-import { getTableColumns, getTableName, is, sql } from "drizzle-orm";
-import { getTableConfig, PgTable } from "drizzle-orm/pg-core";
-import { getTableConfig as getD1TableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableColumns, getTableName, sql } from "drizzle-orm";
+import { getTableConfig } from "drizzle-orm/pg-core";
+import { getTableConfig as getD1TableConfig } from "drizzle-orm/sqlite-core";
 import { afterAll, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb } from "../db/index.ts";
 import * as d1Schema from "../db/schema.ts";
@@ -12,16 +12,9 @@ import { applyHistoryMigrations } from "../../scripts/history-migrations.ts";
 import type { Env } from "../env.ts";
 import worker from "../index.ts";
 import * as testing from "../testing.ts";
-import { createTestHistory } from "../testing-history.ts";
+import { createTestHistory, d1TableOf, historyTables as tables } from "../testing-history.ts";
 import { checkHistoryDb, withHistoryDb } from "./index.ts";
 import * as schema from "./schema.ts";
-
-const tables = Object.values(schema).filter((value) => is(value, PgTable));
-const d1Tables = new Map(
-  Object.values(d1Schema)
-    .filter((value) => is(value, SQLiteTable))
-    .map((table) => [getTableName(table), table]),
-);
 
 let history: Awaited<ReturnType<typeof createTestHistory>>;
 beforeAll(async () => {
@@ -63,10 +56,10 @@ describe("the history schema", () => {
             { name: column.name, notNull: column.notNull, type: kind(column) },
           ]),
         );
-      expect(shape(getTableColumns(table))).toEqual(shape(getTableColumns(d1Tables.get(name)!)));
+      expect(shape(getTableColumns(table))).toEqual(shape(getTableColumns(d1TableOf(table))));
       // What stops a repeated write from adding a second row.
       expect(uniqueKeys(getTableConfig(table))).toEqual(
-        uniqueKeys(getD1TableConfig(d1Tables.get(name)!)),
+        uniqueKeys(getD1TableConfig(d1TableOf(table))),
       );
     },
   );

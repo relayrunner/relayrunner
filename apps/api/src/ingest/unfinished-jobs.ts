@@ -73,7 +73,7 @@ export async function settleUnfinishedJobs(env: Env, now = Date.now()) {
       if (!payload) {
         // The run was deleted: nothing will ever finish it.
         await db.delete(timing).where(and(eq(timing.id, job.id), isNull(timing.completedAt)));
-        await copyToHistory({ jobTiming: [job.id] });
+        copyToHistory({ jobTiming: [job.id] });
         return "gone";
       }
       return (await saveJob(db, job, payload, now)) ? "settled" : "still_open";
@@ -145,6 +145,6 @@ async function saveJob(
       .update(schema.jobTiming)
       .set({ updatedAt: new Date(now) })
       .where(eq(schema.jobTiming.id, job.id));
-  await copyToHistory({ jobTiming: [job.id] });
+  copyToHistory({ jobTiming: [job.id] });
   return finished;
 }

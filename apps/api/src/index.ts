@@ -93,17 +93,15 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
   };
 }
 
-async function consume(
-  batch: MessageBatch<
-    | WebhookMessage
-    | InstallationTask
-    | TelemetryMessage
-    | JobLogMessage
-    | OperatorPingMessage
-    | HistoryMessage
-  >,
-  env: Env,
-) {
+type QueueMessage =
+  | WebhookMessage
+  | InstallationTask
+  | TelemetryMessage
+  | JobLogMessage
+  | OperatorPingMessage
+  | HistoryMessage;
+
+async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
   const queue = queueName(batch.queue);
   // Imported here, as in the cron, so that Workers without a history database don't load its driver.
   if (queue === HISTORY_COPY_QUEUE)
@@ -203,12 +201,4 @@ export default {
     // failing reaches operators (src/operator/health-issues.ts).
     await runCronTasks(db, tasks);
   },
-} satisfies ExportedHandler<
-  Env,
-  | WebhookMessage
-  | InstallationTask
-  | TelemetryMessage
-  | JobLogMessage
-  | OperatorPingMessage
-  | HistoryMessage
->;
+} satisfies ExportedHandler<Env, QueueMessage>;

@@ -126,7 +126,7 @@ export async function claimRunnerJobs(
     markJobsDirty(db, machine.installationId, jobs),
     db.update(table).set({ machineId: machine.id }).where(jobs).returning({ id: table.id }),
   );
-  await copyToHistory({ jobTiming: claimed.map((job) => job.id) });
+  copyToHistory({ jobTiming: claimed.map((job) => job.id) });
 }
 
 // The runner's annotation on a job that ran past its `timeout-minutes`.
@@ -180,7 +180,7 @@ export async function recordJobTiming(
   // the Runs page doesn't show it as still going.
   if (message.job.conclusion === "skipped") {
     await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
-    await copyToHistory({ jobTiming: [message.job.id] });
+    copyToHistory({ jobTiming: [message.job.id] });
     return null;
   }
   const { job, completedAt, startedAt, values } = jobTimingValues(
@@ -253,7 +253,7 @@ export async function recordJobTiming(
   const mark =
     completedAt && markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
   const [written] = await writeMarked(db, mark, write);
-  if (written) await copyToHistory({ jobTiming: [job.id] });
+  if (written) copyToHistory({ jobTiming: [job.id] });
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
       await addProviderSpend(db, book, {
@@ -266,7 +266,7 @@ export async function recordJobTiming(
       // The row says the job is finished, so the queue's retry would skip the spend and the job
       // would never be counted. Reopen it so the retry writes it, and counts it, again.
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
-      await copyToHistory({ jobTiming: [job.id] });
+      copyToHistory({ jobTiming: [job.id] });
       throw error;
     }
     if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);

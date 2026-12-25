@@ -5,7 +5,7 @@
  * of order (docs/history-database.md).
  * Its own module so the write sites don't load the Postgres driver.
  */
-import { env } from "cloudflare:workers";
+import { env, waitUntil } from "cloudflare:workers";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
 
@@ -35,9 +35,10 @@ const KEYS_PER_MESSAGE = 1_000;
 /**
  * Queues rows to copy to the history database. Call it after the write to D1, never before, or the
  * copy could miss the change. Does nothing where the Worker has no history database. Never throws:
- * D1 has the row, and a copy that can't be queued mustn't fail the webhook or pick that wrote it.
+ * D1 has the row, and a copy that can't be queued mustn't fail the webhook or pick that wrote it. It
+ * sends in the background, since a job's start waits behind some of these writes.
  */
-export async function copyToHistory(rows: ChangedRows) {
+export function copyToHistory(rows: ChangedRows) {
   if (!historyQueue()) return;
   const changed = Object.entries(rows).flatMap(([table, keys]: [string, unknown[]]) =>
     keys.map((key) => ({ table, key })),
@@ -47,11 +48,11 @@ export async function copyToHistory(rows: ChangedRows) {
     const part = Object.fromEntries(
       [...byTable].map(([table, each]) => [table, each.map(({ key }) => key)]),
     );
-    await queueHistoryMessage({ kind: "rows", rows: part });
+    waitUntil(queueHistoryMessage({ kind: "rows", rows: part }));
   }
 }
 
-/** Queues any message for the history database, as copyToHistory does. */
+/** Queues any message for the history database. Never throws, as copyToHistory. */
 export async function queueHistoryMessage(message: HistoryMessage) {
   const queue = historyQueue();
   if (!queue) return;

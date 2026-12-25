@@ -90,7 +90,7 @@ export async function recordWorkflowRun(db: Db, message: WorkflowRunMessage): Pr
       set: { ...changing, updatedAt: new Date() },
       setWhere: sql`excluded.github_updated_at >= ${table.githubUpdatedAt}`,
     });
-  await copyToHistory({ workflowRun: [[run.id, run.runAttempt]] });
+  copyToHistory({ workflowRun: [[run.id, run.runAttempt]] });
   return true;
 }
 

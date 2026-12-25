@@ -34,7 +34,7 @@ export async function recordEvent(db: Db, event: NewActivityEvent) {
     })
     .onConflictDoNothing()
     .returning({ id: table.id });
-  if (written) await copyToHistory({ activityEvent: [written.id] });
+  if (written) copyToHistory({ activityEvent: [written.id] });
   // A machine arriving may be the workspace's first, which operators hear about.
   if (type === "machine.enrolled" || type === "machine.connected")
     await enqueueOperatorPing({ kind: "first_machine", workspaceId: event.workspaceId });

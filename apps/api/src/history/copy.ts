@@ -13,11 +13,12 @@ import {
   lte,
   notInArray,
   or,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import { createDb, type Db, schema as d1Schema } from "../db/index.ts";
+import { createDb, createReplicaDb, type Db, schema as d1Schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { UNFINISHED_RETENTION_DAYS } from "../ingest/job-timings.ts";
 import { log } from "../log.ts";
@@ -29,6 +30,64 @@ import * as history from "./schema.ts";
 
 type Transaction = Parameters<Parameters<HistoryDb["transaction"]>[0]>[0];
 type Key = number | number[];
+
+const MOVED = sql`sum(updated_at - created_at)`;
+const EVENT_TYPES = ActivityEvent.options.map((option) => option.shape.type.value);
+
+/**
+ * The tables that are copied, each after any it points at. `namedBy` is where a message lists its
+ * rows. `compare` is what the hourly comparison reads: a time with an index in both databases, what
+ * else the index needs, and a sum that shows a change that wasn't copied. A relay never changes and
+ * goes with its decision, so it isn't compared.
+ */
+const COPIED: {
+  table: keyof typeof history;
+  key: string[];
+  namedBy: keyof ChangedRows;
+  compare?: { time: string; where?: SQL; changes?: SQL };
+}[] = [
+  {
+    table: "workflowJob",
+    key: ["id"],
+    namedBy: "workflowJob",
+    // Noting a job's machine leaves its updated_at alone.
+    compare: {
+      time: "github_created_at",
+      where: sql`and kind in ('pick', 'job')`,
+      changes: sql`${MOVED} + count(machine_id)`,
+    },
+  },
+  {
+    table: "jobTiming",
+    key: ["id"],
+    namedBy: "jobTiming",
+    compare: { time: "completed_at", changes: MOVED },
+  },
+  {
+    table: "workflowRun",
+    key: ["id", "runAttempt"],
+    namedBy: "workflowRun",
+    compare: { time: "github_updated_at", changes: MOVED },
+  },
+  {
+    table: "routeDecision",
+    key: ["id"],
+    namedBy: "routeDecision",
+    compare: { time: "created_at" },
+  },
+  { table: "routeDecisionRelay", key: ["decisionId"], namedBy: "routeDecision" },
+  {
+    table: "activityEvent",
+    key: ["id"],
+    namedBy: "activityEvent",
+    compare: {
+      time: "occurred_at",
+      // Written out, since D1 takes at most 100 bound values. They're our own fixed names.
+      where: sql.raw(`and type in (${EVENT_TYPES.map((type) => `'${type}'`).join()})`),
+      changes: sql`count(machine_id) + count(actor_user_id)`,
+    },
+  },
+];
 
 /** The history-copy consumer's max_retries in wrangler.jsonc: about a day of 15-minute retries. */
 export const MAX_COPY_RETRIES = 100;
@@ -61,9 +120,11 @@ export async function handleHistoryCopyBatch(
       durationMs: Date.now() - started,
     });
   } catch (error) {
-    // One row Postgres won't take mustn't hold up the rest, so each message goes on its own.
+    // One row Postgres won't take mustn't hold up the rest, so each half goes on its own.
     if (messages.length > 1 && isRefusedRow(error)) {
-      for (const message of messages) await handleHistoryCopyBatch({ messages: [message] }, env);
+      const half = Math.ceil(messages.length / 2);
+      await handleHistoryCopyBatch({ messages: messages.slice(0, half) }, env);
+      await handleHistoryCopyBatch({ messages: messages.slice(half) }, env);
       return;
     }
     const attempts = Math.max(...messages.map((message) => message.attempts));
@@ -110,53 +171,14 @@ async function copyMessages(env: Env, messages: HistoryMessage[]) {
 }
 
 async function copyRows(db: Db, tx: Transaction, changed: ChangedRows[]) {
-  const keysOf = (table: keyof ChangedRows) => changed.flatMap((rows): Key[] => rows[table] ?? []);
-  const copied = [
-    await copyTable(
-      db,
-      tx,
-      d1Schema.workflowJob,
-      history.workflowJob,
-      ["id"],
-      keysOf("workflowJob"),
-    ),
-    await copyTable(db, tx, d1Schema.jobTiming, history.jobTiming, ["id"], keysOf("jobTiming")),
-    await copyTable(
-      db,
-      tx,
-      d1Schema.workflowRun,
-      history.workflowRun,
-      ["id", "runAttempt"],
-      keysOf("workflowRun"),
-    ),
-    // Before its relay, which points at it.
-    await copyTable(
-      db,
-      tx,
-      d1Schema.routeDecision,
-      history.routeDecision,
-      ["id"],
-      keysOf("routeDecision"),
-    ),
-    await copyTable(
-      db,
-      tx,
-      d1Schema.routeDecisionRelay,
-      history.routeDecisionRelay,
-      ["decisionId"],
-      keysOf("routeDecision"),
-    ),
-    await copyTable(
-      db,
-      tx,
-      d1Schema.activityEvent,
-      history.activityEvent,
-      ["id"],
-      keysOf("activityEvent"),
-    ),
-  ];
-  const sum = (of: "saved" | "deleted") => copied.reduce((total, each) => total + each[of], 0);
-  return { saved: sum("saved"), deleted: sum("deleted") };
+  const total = { saved: 0, deleted: 0 };
+  for (const { table, key, namedBy } of COPIED) {
+    const keys = changed.flatMap((rows): Key[] => rows[namedBy] ?? []);
+    const copied = await copyTable(db, tx, d1Schema[table], history[table], key, keys);
+    total.saved += copied.saved;
+    total.deleted += copied.deleted;
+  }
+  return total;
 }
 
 /** Saves the rows with these keys as D1 has them now, and deletes the ones it no longer has. */
@@ -262,7 +284,7 @@ export async function tidyHistory(env: Env, now = Date.now()) {
     if (purged) log.info("history.purged", "old history dropped", { rows: purged });
     // The hour before the last whole one, so what it holds has settled and been copied.
     const end = Math.floor(now / HOUR_MS) * HOUR_MS - HOUR_MS;
-    await compareHistory(createDb(env.DB), db, end - HOUR_MS, end);
+    await compareHistory(createReplicaDb(env.DB), db, end - HOUR_MS, end);
   });
 }
 
@@ -330,42 +352,23 @@ async function purgeOldHistory(db: HistoryDb, now: number) {
   return results.reduce((total, result) => total + (result.rowCount ?? 0), 0);
 }
 
-const EVENT_TYPES = ActivityEvent.options.map((option) => option.shape.type.value);
-
 /**
  * Counts each table's rows from `start` to `end` (Unix milliseconds) in both databases, and logs
  * the tables that differ. The sums catch a row that's missing from one side while another is extra,
  * and a row whose last change wasn't copied. Each reads an index's range, in D1 too.
  */
 export async function compareHistory(db: Db, historyDb: HistoryDb, start: number, end: number) {
-  const changed = sql`coalesce(sum(updated_at - created_at), 0)`;
-  const none = sql`0`;
-  // Named by column, since the two databases' tables share their names.
-  const checks = [
-    { table: d1Schema.jobTiming, time: "completed_at", changed },
-    { table: d1Schema.workflowRun, time: "github_updated_at", changed },
-    {
-      table: d1Schema.workflowJob,
-      time: "github_created_at",
-      changed,
-      where: sql`and kind in ('pick', 'job')`,
-    },
-    { table: d1Schema.routeDecision, time: "created_at", changed: none },
-    {
-      table: d1Schema.activityEvent,
-      time: "occurred_at",
-      changed: none,
-      // Types are our own fixed names, and D1 takes at most 100 bound values.
-      where: sql.raw(`and type in (${EVENT_TYPES.map((type) => `'${type}'`).join()})`),
-    },
-  ];
   const differ: Record<string, { d1: number[]; history: number[] }> = {};
   const rows: Record<string, number> = {};
-  for (const check of checks) {
-    const name = getTableName(check.table);
-    const time = sql.identifier(check.time);
-    const query = sql`select count(*) as total, coalesce(sum(id), 0) as ids, ${check.changed} as changes
-      from ${sql.identifier(name)} where ${time} >= ${start} and ${time} < ${end} ${check.where}`;
+  for (const { table, compare } of COPIED) {
+    if (!compare) continue;
+    const name = getTableName(history[table]);
+    // Columns by name, since the two databases' tables share their names.
+    const time = sql.identifier(compare.time);
+    const query = sql`select count(*) as total, coalesce(sum(id), 0) as ids,
+        coalesce(${compare.changes ?? sql`0`}, 0) as changes
+      from ${sql.identifier(name)}
+      where ${time} >= ${start} and ${time} < ${end} ${compare.where}`;
     const numbers = (row: Record<string, unknown> | undefined) =>
       ["total", "ids", "changes"].map((key) => Number(row?.[key]));
     const inD1 = numbers((await db.all<Record<string, unknown>>(query))[0]);

@@ -1086,7 +1086,7 @@ export class ProviderRunner extends DurableObject<Env> {
         // The job rollup builds the job's day again with its final cost.
         if (sold?.jobId != null) {
           await applyMark(markJobDirty(db, sold.jobId, now));
-          await copyToHistory({ jobTiming: [sold.jobId] });
+          copyToHistory({ jobTiming: [sold.jobId] });
         }
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),

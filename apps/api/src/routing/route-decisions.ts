@@ -108,7 +108,7 @@ export async function recordPick(db: Db, pick: PickRecord) {
       },
     });
   const id = kept?.[0]?.id ?? null;
-  if (id !== null) await copyToHistory({ routeDecision: [id] });
+  if (id !== null) copyToHistory({ routeDecision: [id] });
   return id;
 }
 
@@ -143,7 +143,7 @@ export async function recordRelays(
   try {
     await db.run(sql`insert into ${schema.routeDecisionRelay} (decision_id, job)
       select value ->> 'id', value ->> 'job' from json_each(${JSON.stringify(rows)})`);
-    await copyToHistory({ routeDecision: rows.map((row) => row.id) });
+    copyToHistory({ routeDecision: rows.map((row) => row.id) });
   } catch (error) {
     // Until the table's migration has run.
     if (!isMissingTable(error)) throw error;

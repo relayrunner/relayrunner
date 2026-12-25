@@ -206,7 +206,7 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
           .onConflictDoNothing(),
       ),
     );
-    await copyToHistory({ workflowRun: runs.map(({ run }) => [run.id, run.runAttempt]) });
+    copyToHistory({ workflowRun: runs.map(({ run }) => [run.id, run.runAttempt]) });
     written += runs.length;
 
     const wanted = baselineRuns(runs).slice(0, jobReads);
@@ -241,7 +241,7 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
       db,
       rows.map((values) => db.insert(schema.jobTiming).values(values).onConflictDoNothing()),
     );
-    await copyToHistory({ jobTiming: rows.map((values) => values.id) });
+    copyToHistory({ jobTiming: rows.map((values) => values.id) });
     // Days the job rollup already built get these jobs too.
     await applyMark(
       markDirtyTimes(

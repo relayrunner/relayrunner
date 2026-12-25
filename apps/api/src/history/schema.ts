@@ -73,6 +73,10 @@ export const workflowJob = pgTable(
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The hourly cleanup and comparison (src/history/copy.ts).
     index("workflow_job_created_idx").on(table.githubCreatedAt),
+    // Clearing machine_id when a machine is deleted.
+    index("workflow_job_machine_idx")
+      .on(table.machineId)
+      .where(sql`${table.machineId} is not null`),
   ],
 );
 
@@ -232,5 +236,12 @@ export const activityEvent = pgTable(
     uniqueIndex("activity_event_job_idx").on(table.jobId, table.type),
     index("activity_event_type_idx").on(table.workspaceId, table.type, table.occurredAt),
     index("activity_event_type_time_idx").on(table.type, table.occurredAt),
+    // Clearing machine_id when a machine is deleted, and a deleted user's name.
+    index("activity_event_machine_idx")
+      .on(table.machineId)
+      .where(sql`${table.machineId} is not null`),
+    index("activity_event_actor_idx")
+      .on(table.actorUserId)
+      .where(sql`${table.actorUserId} is not null`),
   ],
 );

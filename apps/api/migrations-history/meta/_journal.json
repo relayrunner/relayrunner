@@ -15,6 +15,13 @@
       "when": 1798162954454,
       "tag": "20261225014234_workflow_job_created",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798163590916,
+      "tag": "20261225015310_forget_user",
+      "breakpoints": true
     }
   ]
 }

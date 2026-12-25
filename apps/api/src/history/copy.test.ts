@@ -1,10 +1,9 @@
 import { env as workerEnv } from "cloudflare:workers";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { relayInputs } from "@relayrunner/runner-order";
-import { getTableName, is } from "drizzle-orm";
-import { PgTable } from "drizzle-orm/pg-core";
-import { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { getTableName } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { canonicalJson } from "../canonical-json.ts";
 import { createDb, type Db, schema as d1Schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import worker from "../index.ts";
@@ -15,20 +14,13 @@ import { purgeOldActivity } from "../ingest/retention.ts";
 import { forgetInstallation, removeUser } from "../operator/admin-delete.ts";
 import { purgeOldWorkflowRuns, recordWorkflowRun } from "../reports/runs.ts";
 import { recordPick, recordRelays } from "../routing/route-decisions.ts";
-import { createTestHistory } from "../testing-history.ts";
+import { createTestHistory, historyTables as tables, d1TableOf } from "../testing-history.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { copyToHistory, type HistoryMessage } from "./copy-queue.ts";
 import { compareHistory, MAX_COPY_RETRIES, tidyHistory } from "./copy.ts";
 import { withHistoryDb } from "./index.ts";
-import * as schema from "./schema.ts";
 
-const tables = Object.values(schema).filter((value) => is(value, PgTable));
-const d1Tables = new Map(
-  Object.values(d1Schema)
-    .filter((value) => is(value, SQLiteTable))
-    .map((table) => [getTableName(table), table]),
-);
 const DOWN = { connectionString: "postgres://postgres@127.0.0.1:1/postgres" } as Hyperdrive;
 const NOW = Date.now();
 const at = (ms: number) => new Date(ms).toISOString();
@@ -60,7 +52,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   queued.length = 0;
-  for (const table of tables) await db.delete(d1Tables.get(getTableName(table))!);
+  for (const table of tables) await db.delete(d1TableOf(table));
   await withHistoryDb(history, async (pg) => {
     for (const table of tables) await pg.delete(table);
   });
@@ -90,55 +82,33 @@ async function deliver(messages: HistoryMessage[], { attempts = 1, HISTORY = env
 
 const drain = () => deliver(queued.splice(0));
 
-/** Every row of each table, from both databases, in the same order and shape. */
-async function bothSides() {
-  const sorted = (rows: Record<string, unknown>[]) =>
-    rows.map((row) => JSON.stringify(sortKeys(row))).toSorted();
-  const d1: Record<string, string[]> = {};
-  const postgres: Record<string, string[]> = {};
+/** Checks that every row of each table is the same in both databases, and answers them. */
+async function expectSame() {
+  // jsonb keeps no key order. The JSON round trip turns times into text.
+  const sorted = (rows: unknown[]) =>
+    rows.map((row) => canonicalJson(JSON.parse(JSON.stringify(row)))).toSorted();
+  const rows: Record<string, string[]> = {};
   for (const table of tables) {
     const name = getTableName(table);
-    d1[name] = sorted(await db.select().from(d1Tables.get(name)!));
-    postgres[name] = sorted(await withHistoryDb(history, (pg) => pg.select().from(table)));
+    rows[name] = sorted(await db.select().from(d1TableOf(table)));
+    const copied = await withHistoryDb(history, (pg) => pg.select().from(table));
+    expect(sorted(copied), name).toEqual(rows[name]);
   }
-  return { d1, postgres };
-}
-
-// jsonb keeps no key order.
-function sortKeys(value: unknown): unknown {
-  if (value instanceof Date || value === null || typeof value !== "object") return value;
-  if (Array.isArray(value)) return value.map(sortKeys);
-  return Object.fromEntries(
-    Object.entries(value)
-      .toSorted(([a], [b]) => a.localeCompare(b))
-      .map(([key, each]) => [key, sortKeys(each)]),
-  );
-}
-
-async function expectSame() {
-  const { d1, postgres } = await bothSides();
-  expect(postgres).toEqual(d1);
-  return d1;
+  return rows;
 }
 
 let ids = 58_000_000_000;
 
 async function connected() {
-  const installationId = (ids += 1);
+  const n = (ids += 1);
   const signedIn = await testing.signIn(env);
   const { workspace } = await testing.createWorkspace(
     env,
     signedIn.cookie,
-    `Copy ${installationId}`,
-    `copy-${installationId}`,
+    `Copy ${n}`,
+    `copy-${n}`,
   );
-  await db.insert(d1Schema.githubInstallation).values({
-    id: installationId,
-    accountId: installationId,
-    accountLogin: `org-${installationId}`,
-    accountType: "Organization",
-  });
-  await testing.useInstallation(env, workspace.id, installationId);
+  const { installationId } = workspace;
   const machineId = `machine-${installationId}`;
   await db
     .insert(d1Schema.machine)
@@ -325,19 +295,24 @@ test("jobs keep being saved while Postgres is down, and are copied once it's bac
 
 test("the write goes through when the queue refuses the copy, or there's no queue", async () => {
   send.mockRejectedValueOnce(new Error("queue is down"));
-  await expect(copyToHistory({ jobTiming: [1] })).resolves.toBeUndefined();
+  copyToHistory({ jobTiming: [1] });
+  await vi.waitFor(() =>
+    expect(JSON.stringify(vi.mocked(console.error).mock.calls)).toContain(
+      "history.copy_not_queued",
+    ),
+  );
   expect(queued).toEqual([]);
   // Production, until it has a history database.
   delete bindings.HISTORY_COPY;
   send.mockClear();
-  await copyToHistory({ jobTiming: [1] });
+  copyToHistory({ jobTiming: [1] });
   expect(send).not.toHaveBeenCalled();
 });
 
 test("many changed rows are split into messages the queue takes", async () => {
   const runs = Array.from({ length: 1_500 }, (_, i): [number, number] => [ids + i, 1]);
   const jobTiming = Array.from({ length: 1_200 }, (_, i) => ids + i);
-  await copyToHistory({ workflowRun: runs, jobTiming });
+  copyToHistory({ workflowRun: runs, jobTiming });
   const rows = queued.map((message) => (message.kind === "rows" ? message.rows : {}));
   expect(rows.length).toBe(3);
   expect(rows.flatMap((each) => each.workflowRun ?? [])).toEqual(runs);
@@ -470,8 +445,14 @@ test("the hourly comparison finds a missing row and a stale one", async () => {
   await env.DB.prepare("update job_timing set updated_at = updated_at + 1 where id = ?")
     .bind(id)
     .run();
-  await env.DB.prepare("delete from workflow_job where id = ?").bind(id).run();
-  const { same, differ } = await compare();
-  expect(same).toBe(false);
-  expect(Object.keys(differ).toSorted()).toEqual(["activity_event", "job_timing", "workflow_job"]);
+  await env.DB.prepare("update workflow_job set machine_id = null where id = ?").bind(id).run();
+  expect(Object.keys((await compare()).differ).toSorted()).toEqual(["job_timing", "workflow_job"]);
+  await env.DB.prepare("delete from workflow_run where id = ?")
+    .bind(id + 1)
+    .run();
+  expect(Object.keys((await compare()).differ).toSorted()).toEqual([
+    "job_timing",
+    "workflow_job",
+    "workflow_run",
+  ]);
 });

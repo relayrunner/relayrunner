@@ -20,7 +20,7 @@ D1 and Postgres can't share a transaction, so a change is written to D1 first an
 1. Code that writes, changes or deletes a row in one of these tables calls `copyToHistory({ jobTiming: [id] })` from [`src/history/copy-queue.ts`](../apps/api/src/history/copy-queue.ts) after the write. That puts the row's id on the `history-copy` queue, and nothing else. It never throws, and does nothing where `HISTORY_COPY` isn't bound.
 2. The consumer in [`src/history/copy.ts`](../apps/api/src/history/copy.ts) takes a lock in Postgres, reads those rows from D1 as they are by then, and saves them. A row that's gone from D1 is deleted.
 
-Because a message only names a row, it can arrive late, twice or out of order and the copy still ends up right. **A new write to one of these tables has to call `copyToHistory` too**, or the copy goes out of date. Deleting an installation or a user has its own message, since D1's foreign keys change those rows without naming them.
+Because a message only names a row, it can arrive late, twice or out of order and the copy still ends up right. **A new write to one of these tables has to call `copyToHistory` too**, or the copy goes out of date. `write-sites.test.ts` fails until someone has looked. Deleting an installation or a user has its own message, since D1's foreign keys change those rows without naming them.
 
 When Postgres is down, jobs, routing and webhooks carry on, and the messages wait in the queue. They retry for about a day. A copy lost after that has to be made again, and so does a delete.
 
