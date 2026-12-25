@@ -320,7 +320,8 @@ const relayInputsShape = () => byRunnerKey(() => z.array(z.string()).default([])
 
 /**
  * How a pick walked the workspace's runner order. `step` is the provider that took the job (null
- * when nothing fit), `skipped` the earlier steps in order with why, and `notInOrder` the providers
+ * when nothing fit), `skipped` the earlier steps in order with why (every step, with the one that
+ * took the job marked `lastResort`, when it went to one the Router was skipping), and `notInOrder` the providers
  * the relay set that the order leaves out. The rest are the relay's inputs, one per provider; a
  * walk kept before a provider existed reads with no labels for it.
  */
@@ -336,6 +337,8 @@ export const RouteWalk = z.object({
         (reason) => (reason === "not_blacksmith_label" ? "not_provider_label" : reason),
         z.enum(SKIP_REASONS),
       ),
+      // The step that took the job anyway, because no other step could.
+      lastResort: z.literal(true).optional(),
       // machine_paused: the paused machines' names.
       paused: z.array(z.string()).optional(),
       // machine_not_shared: the machines that fit but only run their owner's jobs, with the

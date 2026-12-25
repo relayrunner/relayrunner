@@ -6,6 +6,7 @@
  * same schedule as a broken integration (first alert, two reminders over a week, then quiet), and
  * operators in Slack.
  */
+import { type MachineUnhealthy, parseUnhealthyCause } from "@relayrunner/activity";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -26,38 +27,53 @@ function parseKey(key: string) {
   return workspaceId && machineId ? { workspaceId, machineId } : null;
 }
 
+type Health = Pick<MachineUnhealthy, "cause" | "failures">;
+type Due = { machineId: string } & Pick<HealthAlert, "reminder" | "since" | "error">;
+
 /**
  * The machine problems due to be told (from sendHealthAlerts). The Router is asked again for each
  * machine, so one that recovered since stays quiet.
  */
-export async function machineAlerts(
-  env: Env,
+export const machineAlerts = (env: Env, db: Db, alerts: HealthAlert[]) =>
+  alertsFor(db, alerts, (workspaceId) => env.ROUTER.getByName(workspaceId).unhealthyMachines());
+
+/** The same from the issues alone, for reads that stay off the Router (src/alerts/open-alerts.ts). */
+export const openMachineAlerts = (db: Db, alerts: HealthAlert[]) =>
+  alertsFor(db, alerts, async (_workspaceId, due) =>
+    Object.fromEntries(due.map(({ machineId, error }) => [machineId, parseUnhealthyCause(error)])),
+  );
+
+async function alertsFor(
   db: Db,
   alerts: HealthAlert[],
+  readHealth: (workspaceId: string, due: Due[]) => Promise<Record<string, Health>>,
 ): Promise<WorkspaceAlert[]> {
-  const byWorkspace = new Map<string, { machineId: string; reminder: boolean }[]>();
+  const byWorkspace = new Map<string, Due[]>();
   for (const alert of alerts) {
     if (alert.kind !== "machine" || alert.state !== "failing") continue;
     const named = parseKey(alert.key);
     if (!named) continue;
     const list = byWorkspace.get(named.workspaceId) ?? [];
-    list.push({ machineId: named.machineId, reminder: alert.reminder });
+    const { reminder, since, error } = alert;
+    list.push({ machineId: named.machineId, reminder, since, error });
     byWorkspace.set(named.workspaceId, list);
   }
   const found = await Promise.all(
-    [...byWorkspace].map(([workspaceId, due]) => workspaceAlerts(env, db, workspaceId, due)),
+    [...byWorkspace].map(([workspaceId, due]) =>
+      workspaceAlerts(db, workspaceId, due, readHealth(workspaceId, due)),
+    ),
   );
   return found.flat();
 }
 
 async function workspaceAlerts(
-  env: Env,
   db: Db,
   workspaceId: string,
-  due: { machineId: string; reminder: boolean }[],
+  due: Due[],
+  health: Promise<Record<string, Health>>,
 ): Promise<WorkspaceAlert[]> {
   const [unhealthy, [workspace], machines] = await Promise.all([
-    env.ROUTER.getByName(workspaceId).unhealthyMachines(),
+    health,
     db
       .select({ skip: schema.workspace.skipUnhealthyRunners })
       .from(schema.workspace)
@@ -77,7 +93,7 @@ async function workspaceAlerts(
   ]);
   if (!workspace) return [];
   const names = new Map(machines.map((machine) => [machine.id, machine.name]));
-  return due.flatMap(({ machineId, reminder }) => {
+  return due.flatMap(({ machineId, reminder, since }) => {
     const health = unhealthy[machineId];
     const machine = names.get(machineId);
     if (!health || !machine) return [];
@@ -85,6 +101,7 @@ async function workspaceAlerts(
       {
         workspaceId,
         reminder,
+        since,
         problem: {
           kind: "machine-unhealthy" as const,
           machine,

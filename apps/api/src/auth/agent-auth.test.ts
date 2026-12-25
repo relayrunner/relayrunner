@@ -70,6 +70,7 @@ describe("agent sign-in", () => {
     for (const path of [
       "/workspaces/current",
       `/workspaces/${workspace.id}/runner-order`,
+      `/workspaces/${workspace.id}/alerts`,
       "/machines",
       "/runs",
       "/activity",
@@ -99,6 +100,7 @@ describe("agent sign-in", () => {
     );
     expect(otherJar).toBeTruthy();
     expect((await asAgent(`/workspaces/${other.id}/runner-order`, access_token)).status).toBe(404);
+    expect((await asAgent(`/workspaces/${other.id}/alerts`, access_token)).status).toBe(404);
     expect((await asAgent("/github/installations/unclaimed", access_token)).status).toBe(403);
     expect((await asAgent("/auth/get-session", access_token)).status).toBe(403);
 

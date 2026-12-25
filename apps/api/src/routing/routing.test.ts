@@ -1355,7 +1355,15 @@ describe("decideRoute", () => {
             undefined,
             depotDown,
           ),
-        ).toEqual({ runner: "depot-ubuntu-24.04", step: "depot", skipped: [], notInOrder: [] });
+        ).toEqual({
+          runner: "depot-ubuntu-24.04",
+          step: "depot",
+          skipped: [
+            { key: "depot", reason: "provider_unhealthy", unhealthy, lastResort: true },
+            { key: "github", reason: "not_configured" },
+          ],
+          notInOrder: [],
+        });
       });
     });
 
@@ -1572,7 +1580,15 @@ describe("decideRoute", () => {
         expect(await decideRoute(machineFirst, { ...both, github: [] }, sick)).toEqual({
           runner: "rr-runner-0123abcd",
           step: "machine",
-          skipped: [],
+          skipped: [
+            {
+              key: "machine",
+              reason: "machine_unhealthy",
+              unhealthyMachines: unhealthy,
+              lastResort: true,
+            },
+            { key: "github", reason: "not_configured" },
+          ],
           notInOrder: [],
         });
       });
@@ -2543,7 +2559,11 @@ describe("decideRoute with a Groundbox step", () => {
         ...args,
         access,
       ),
-    ).toMatchObject({ runner: job.groundbox[0], step: "groundbox", skipped: [] });
+    ).toMatchObject({
+      runner: job.groundbox[0],
+      step: "groundbox",
+      skipped: [{ key: "groundbox", reason: "provider_no_access", lastResort: true }, {}],
+    });
     // Its spend limit still holds.
     const capped = await decideRoute(
       { steps: [{ key: "groundbox", spendLimit: { usd: 1 } }] },

@@ -4,6 +4,7 @@ import {
   healthGate,
   healthId,
   jobSignals,
+  stalledRunners,
   TRIAL_TIMEOUT_MS,
   updateHealth,
   type JobSignal,
@@ -42,6 +43,19 @@ const tripped: LabelHealth = {
   trialAt: null,
   clearedAt: null,
 };
+
+test("stalledRunners leaves out healthy types and ones nobody has sent a job for a day", () => {
+  const stalled = (state: LabelHealth) => stalledRunners(new Map([[id, state]]), now);
+  expect(stalled(tripped)).toEqual([{ key: "depot", label, misses: 3 }]);
+  expect(stalled({ ...tripped, trippedAt: null })).toEqual([]);
+  const old = { ...tripped, retryAt: now - 25 * 60 * MIN };
+  expect(stalled(old)).toEqual([]);
+  // With skipping turned off, jobs still go there and miss without a trial.
+  const missedSince = updateHealth(new Map([[id, old]]), [missed(20)], now).get(id)!;
+  expect(missedSince).toEqual({ ...old, missedAt: now - 10 * MIN });
+  expect(stalled(missedSince)).toHaveLength(1);
+  expect(updateHealth(new Map([[id, missedSince]]), [missed(20)], now).size).toBe(0);
+});
 
 describe("updateHealth", () => {
   test("trips after 3 jobs in a row didn't start", () => {

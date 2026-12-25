@@ -1,6 +1,6 @@
 ---
 title: Email alerts
-description: Get an email when a shared runner goes offline, runs low on disk, or jobs can't find a runner or wait a long time for one.
+description: Get an email when a shared runner goes offline, runs low on disk, jobs can't find a runner or wait a long time for one, or a provider stops starting jobs.
 ---
 
 Owners and admins of a workspace get an email when something in it needs a fix:
@@ -9,6 +9,7 @@ Owners and admins of a workspace get an email when something in it needs a fix:
 - **Runner problems**: a shared runner has less than 5 GB of disk left or was removed on GitHub, or the Router skips a runner because its jobs keep failing in setup.
 - **Jobs that can't be routed**: 3 or more jobs in an hour find no runner in your order they can use. The subject says what's wrong, such as "build-mac was paused, so 12 jobs couldn't run". The email names the repos most of the jobs came from, and the Router page's **Couldn't route** card shows every reason.
 - **Long job waits**: 3 or more routed jobs have each waited over 30 minutes for a runner, or one has waited over 2 hours. See [When jobs wait a long time](#when-jobs-wait-a-long-time).
+- **A provider that stops starting jobs**: the last 3 or more jobs you sent to one of a hosted provider's runner types waited over 10 minutes without a runner, or failed in setup. See [When a provider stops starting jobs](#when-a-provider-stops-starting-jobs). It shares the switch for long job waits.
 - **Relay limits**: your workspace passes its [relay limit](/docs/concepts/runner-order#relay-limits) for the minute or, on the Free plan, the day. The email for the daily limit links to the Plan page, where you can upgrade. It shares the switch for jobs that can't be routed.
 - **Integration problems**: the GitHub App is paused, a provider rejects its API token, or a telemetry export or log archive paused.
 
@@ -27,6 +28,21 @@ The email's subject says what the jobs wait for and how long the longest has wai
 - **A provider hasn't started the jobs.** They may be in line behind your other jobs there. You can have new jobs [skip the step when jobs wait](/docs/concepts/runner-order#skip-a-step-when-jobs-wait). For a provider RelayRunner starts each runner on, such as Modal, the email says how to send the jobs through your runner order again.
 
 Laptops and personal runners count here, unlike in the offline email. Time a job spends waiting for an approval or a concurrency group doesn't count.
+
+## When a provider stops starting jobs
+
+The email's subject names the provider, such as "Depot isn't starting your jobs". The Router [skips that runner type](/docs/concepts/routing#when-a-provider-stops-picking-up-jobs) and sends new jobs to the next step in your runner order. It tries the provider again with one job at a time, and the alert clears once a job starts there. If nothing else in your order can take a job, it still goes to that provider as a last resort.
+
+Check the provider's status page first, then your plan limits and billing there. If it goes on, turn the step off on the Router page or add another provider after it. The alert also clears a day after the last job was sent there.
+
+## Ask an agent or the CLI
+
+You can read the same alerts without waiting for an email:
+
+- **An [AI agent](/docs/reference/mcp)** connected to RelayRunner has a `list_alerts` tool. Its other answers about your runners, runs and activity mention an open alert too, so it can tell you while it's working on something else.
+- **The CLI** lists them with [`relayrunner alerts`](/docs/reference/cli#alerts). Add `--json` for a script.
+
+Both show what's wrong, since when and how to fix it, to anyone in the workspace. Your email settings don't change what they show.
 
 ## On the Overview page
 

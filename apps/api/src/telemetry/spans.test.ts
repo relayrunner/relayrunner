@@ -115,6 +115,34 @@ describe("spans", () => {
     expect(span!.error).toBeUndefined();
   });
 
+  test("a job RelayRunner ended says so, and used no minutes", async () => {
+    const ended = async (runnerName: string) => {
+      const [span] = await jobSpans({
+        repository,
+        job: { ...job, runnerName, steps: [] },
+        ranOn: { provider: "depot", runner: "depot-ubuntu-24.04" },
+        usage: null,
+      });
+      return span!;
+    };
+    const stuck = await ended("relayrunner-move-501");
+    expect(stuck.attributes).toMatchObject({
+      "cicd.pipeline.task.run.result": "failure",
+      "relayrunner.provider": "depot",
+      "relayrunner.ended_reason": "provider_not_started",
+      "relayrunner.billed_minutes": null,
+    });
+    expect(stuck.error).toContain("its provider didn't start it");
+    // Another job's takeover got this one.
+    const mistaken = await ended("relayrunner-move-777");
+    expect(mistaken.attributes["relayrunner.ended_reason"]).toBe("ended_by_mistake");
+    const stranded = await ended("relayrunner-end-0123456789ab");
+    expect(stranded.attributes["relayrunner.ended_reason"]).toBe("no_runner");
+    const ran = await ended("depot-runner-1");
+    expect(ran.attributes["relayrunner.ended_reason"]).toBeNull();
+    expect(ran.error).toBe("failure");
+  });
+
   test("the run is the root, with its route and whether it was a retry", async () => {
     const span = await runSpan({
       repository,

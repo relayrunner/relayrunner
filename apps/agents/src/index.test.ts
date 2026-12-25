@@ -594,6 +594,45 @@ describe("mcp server", () => {
     expect(unknown.content[0].text).toContain("Gamma");
   });
 
+  test("answers mention open alerts, and list_alerts has the details", async () => {
+    const alert = {
+      kind: "provider-stalled",
+      title: "Depot isn't starting your jobs",
+      detail: "Check Depot's status page.",
+      since: "2026-12-25T10:00:00.000Z",
+      url: "https://app.example/router",
+    };
+    let alerts: unknown = { alerts: [alert] };
+    const { env, asked } = fakeEnv({
+      "/api/machines": { machines: [] },
+      "/api/activity": { items: [], nextBefore: null },
+      "/api/workspaces/w1/alerts": () => alerts,
+    });
+    const call = async (name: string, args: object = {}) => {
+      const response = await rpc(env, { method: "tools/call", params: { name, arguments: args } });
+      const { result } = (await response.json()) as { result: { content: { text: string }[] } };
+      return JSON.parse(result.content[0]!.text);
+    };
+    const { kind, title, since } = alert;
+    expect(await call("list_runners")).toEqual({
+      openAlerts: [{ kind, title, since }],
+      runners: [],
+    });
+    expect(await call("list_activity")).toHaveProperty("openAlerts");
+    expect(await call("list_alerts")).toEqual({ alerts: [alert] });
+
+    // A later page doesn't ask again.
+    asked.length = 0;
+    expect(await call("list_activity", { before: "x" })).not.toHaveProperty("openAlerts");
+    expect(asked).not.toContain("/api/workspaces/w1/alerts");
+
+    // None open, or none that can be read: just the answer.
+    alerts = { alerts: [] };
+    expect(await call("list_runners")).toEqual({ runners: [] });
+    alerts = undefined;
+    expect(await call("list_runners")).toEqual({ runners: [] });
+  });
+
   test("send_feedback posts the report and doesn't repeat it back", async () => {
     const { env, asked, posted } = fakeEnv(
       { "/api/feedback": { id: "f1", redacted: 1 } },

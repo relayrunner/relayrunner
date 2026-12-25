@@ -75,6 +75,12 @@ describe("moveReason", () => {
     expect(moveReason([{ reason: "not_configured" }, { reason: "machine_full" }])).toBe("machines");
     expect(moveReason([{ reason: "spend_limit" }, { reason: "provider_unhealthy" }])).toBe("limit");
   });
+
+  test("a step that took the run as a last resort, and the ones after it, didn't move it on", () => {
+    const last = { reason: "provider_unhealthy", lastResort: true };
+    expect(moveReason([last, { reason: "spend_limit" }])).toBeNull();
+    expect(moveReason([{ reason: "spend_limit" }, last])).toBe("limit");
+  });
 });
 
 describe("buildRouteDecisionHours", () => {

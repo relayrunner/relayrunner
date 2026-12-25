@@ -116,7 +116,8 @@ export async function sweepLongWaits(env: Env, db: Db, now = new Date()) {
       const key = PREFIX + workspaceId;
       try {
         const queued = await stillQueued(env, db, jobs, (some) => isLong(some, at));
-        return isLong(queued, at) ? [{ key, kind: "long-waits", error: "long waits" }] : [];
+        // Kept for the open alerts, which don't ask GitHub again (openLongWait).
+        return isLong(queued, at) ? [{ key, kind: "long-waits", error: mainStep(queued) }] : [];
       } catch (error) {
         notConfirmed(workspaceId, error);
         unread.add(key);
@@ -171,7 +172,7 @@ export async function longWaitAlerts(
   if (!due.length) return [];
   const waiting = await waitingJobs(db, now.getTime());
   const found = await Promise.all(
-    due.map(async ({ key, reminder }) => {
+    due.map(async ({ key, reminder, since }) => {
       const workspaceId = key.slice(PREFIX.length);
       const rows = waiting.get(workspaceId) ?? [];
       // Too few are left since the check.
@@ -182,15 +183,30 @@ export async function longWaitAlerts(
         return rows;
       });
       if (!isLong(jobs, now.getTime())) return [];
-      return [{ workspaceId, reminder, problem: await waitingProblem(env, db, jobs, now) }];
+      return [{ workspaceId, reminder, since, problem: await waitingProblem(env, db, jobs, now) }];
     }),
   );
   return found.flat();
 }
 
+/** The runner order step most of the jobs wait for. */
+const mainStep = (jobs: WaitingJob[]) => mostCommon(jobs.map((job) => job.step))[0]!;
+
+/** An open long wait in words, from its issue alone: the step most of the jobs wait for. */
+export function openLongWait(step: string) {
+  const runners =
+    step === "machine"
+      ? "self-hosted runners"
+      : `${RUNNER_LABELS[step as RunnerKey] ?? "their"} runners`;
+  return {
+    title: `Jobs have waited a long time for ${runners}`,
+    body: `At the last check, 3 or more jobs had each waited over 30 minutes for a runner, or one over 2 hours, most of them for ${runners}. The runners may be busy, stuck or at a limit on the account. See which jobs are queued, and add or fix a later step in the runner order so new jobs can go there.`,
+  };
+}
+
 /** What the email says: about the runners most of the jobs wait for, counting the others. */
 async function waitingProblem(env: Env, db: Db, jobs: WaitingJob[], now: Date) {
-  const step = mostCommon(jobs.map((job) => job.step))[0]!;
+  const step = mainStep(jobs);
   const main = jobs.filter((job) => job.step === step);
   return {
     kind: "jobs-waiting" as const,

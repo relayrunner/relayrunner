@@ -26,9 +26,13 @@ export const HOURS_PER_RUN = 24;
 export const SETTLE_MS = 10 * 60_000;
 const STATE_ID = 1;
 
-/** The first skip that moved a run on, or null when every skip was down to how the job is set up. */
-export function moveReason(skipped: { reason: string }[]): MoveReason | null {
+/**
+ * The first skip that moved a run on, or null when every skip was down to how the job is set up.
+ * Steps from a last resort on didn't: that step took the job.
+ */
+export function moveReason(skipped: { reason: string; lastResort?: boolean }[]): MoveReason | null {
   for (const step of skipped) {
+    if (step.lastResort) return null;
     const reason = MOVE_REASONS[step.reason as SkipReason];
     if (reason) return reason;
   }

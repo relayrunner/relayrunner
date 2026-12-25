@@ -77,6 +77,8 @@ import {
   updateHealth,
   type JobSignal,
   type LabelHealth,
+  type StalledRunner,
+  stalledRunners,
 } from "../routing/provider-health.ts";
 import { earlierPick, jobKey } from "../routing/route-decisions.ts";
 import {
@@ -676,6 +678,7 @@ export class Router extends DurableObject<Env> {
                   "relayrunner.runner": decision.runner,
                   "relayrunner.step": decision.step,
                   "relayrunner.waited": Boolean(decision.waited),
+                  "relayrunner.last_resort": decision.skipped.some((step) => step.lastResort),
                 }),
           });
           return decision;
@@ -1696,8 +1699,11 @@ export class Router extends DurableObject<Env> {
     await this.ctx.storage.put(storageKey, { ...state, trialAt: Date.now() });
   }
 
-  /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
-  async updateHealth(jobs: JobSignal[], now: number): Promise<void> {
+  /**
+   * The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). Answers the
+   * runner types that aren't starting jobs, for the workspace's alerts.
+   */
+  async updateHealth(jobs: JobSignal[], now: number): Promise<StalledRunner[]> {
     const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
     const states = new Map(
       [...stored].map(([key, state]) => [key.slice(HEALTH_KEY.length), state]),
@@ -1707,6 +1713,7 @@ export class Router extends DurableObject<Env> {
     for (const [id, state] of updateHealth(states, jobs, now)) {
       if (!state) {
         deletes.push(HEALTH_KEY + id);
+        states.delete(id);
         continue;
       }
       puts[HEALTH_KEY + id] = state;
@@ -1716,10 +1723,12 @@ export class Router extends DurableObject<Env> {
           state.trippedAt === null ? "runner type recovered" : "runner type unhealthy",
           { runnerType: id, healthy: state.trippedAt === null, misses: state.misses },
         );
+      states.set(id, state);
     }
     // put() and delete() take at most 128 keys at a time; a workspace has far fewer runner types.
     if (Object.keys(puts).length) await this.ctx.storage.put(puts);
     if (deletes.length) await this.ctx.storage.delete(deletes);
+    return stalledRunners(states, now);
   }
 
   /** The runner types the Router skips now, for the Router page. */
@@ -2773,6 +2782,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
           ? (topSkip(decision.skipped)?.reason ?? "not_configured")
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
+    lastResort: decision.skipped.some((step) => step.lastResort),
     ownOrder: Boolean(decision.ownOrder),
     ...(decision.router && { router: decision.router }),
     retry: Boolean(job.retry),

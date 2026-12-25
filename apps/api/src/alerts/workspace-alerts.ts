@@ -1,7 +1,7 @@
 /**
  * Tells a workspace's owners and admins about problems in it: broken integrations, runners that
  * are offline, low on disk, gone from GitHub or failing jobs in setup, jobs that couldn't be
- * routed, and jobs waiting a long time for a runner. Each problem is a health issue
+ * routed, jobs waiting a long time for a runner, and providers that stopped starting jobs. Each problem is a health issue
  * (src/operator/health-issues.ts), so it's told once, then reminded at most twice over the next week while it lasts, then quiet.
  *
  * Everything due for a workspace in one sweep goes out together: one email per person per kind
@@ -12,6 +12,7 @@
 import type { WorkspaceProblem } from "@relayrunner/email";
 import { inArray } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { valuesOf } from "../db/values.ts";
 import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
 import type { NotificationType } from "@relayrunner/email/catalog";
@@ -21,6 +22,7 @@ import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
 import { longWaitAlerts } from "./long-waits.ts";
+import { stallAlerts } from "./provider-stalls.ts";
 import { unroutableAlerts } from "./routing-issues.ts";
 import { offerUpgrades, usageLimitAlerts } from "./usage-issues.ts";
 import { runnerAlerts } from "./runner-issues.ts";
@@ -40,6 +42,7 @@ const PROBLEM_TYPES = {
   "jobs-unroutable": "routing-problem",
   "usage-limited": "routing-problem",
   "jobs-waiting": "long-wait",
+  "provider-stalled": "long-wait",
 } as const satisfies Record<WorkspaceProblem["kind"], NotificationType>;
 
 /** The health alert sweep's next step: tells each workspace what's due for it. */
@@ -50,6 +53,7 @@ export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[], n
     runnerAlerts(db, alerts),
     unroutableAlerts(db, alerts, now),
     longWaitAlerts(env, db, alerts, now),
+    stallAlerts(db, alerts),
     offerUpgrades(env, db, usageLimitAlerts(alerts)),
   ]);
   await sendWorkspaceAlerts(env, db, due.flat());
@@ -79,7 +83,7 @@ async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
           slug: schema.workspace.slug,
         })
         .from(schema.workspace)
-        .where(inArray(schema.workspace.id, ids))
+        .where(inArray(schema.workspace.id, valuesOf(ids)))
     ).map((workspace) => [workspace.id, workspace]),
   );
   await Promise.all(

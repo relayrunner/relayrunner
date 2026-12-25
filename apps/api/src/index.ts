@@ -81,11 +81,15 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     sweepRunners: cronWork("sweepRunners", () => sweepRunners(env, db, at)),
     sweepUnroutable: cronWork("sweepUnroutable", () => sweepUnroutable(db, at)),
     sweepLongWaits: cronWork("sweepLongWaits", () => sweepLongWaits(env, db, at)),
+    sweepProviderHealth: cronWork("sweepProviderHealth", () =>
+      sweepProviderHealth(env, at.getTime()),
+    ),
   };
   return {
     sweepRunners: () => checks.sweepRunners,
     sweepUnroutable: () => checks.sweepUnroutable,
     sweepLongWaits: () => checks.sweepLongWaits,
+    sweepProviderHealth: () => checks.sweepProviderHealth,
     sendHealthAlerts: () =>
       Promise.allSettled(Object.values(checks))
         .then(() => sendHealthAlerts(env, at))
@@ -150,7 +154,6 @@ export default {
             pingWaitingWorkspaces: () => pingWaitingWorkspaces(env, db, at),
             sendProductEvents: () => sendProductEvents(env, at),
             buildRouteDecisionHours: () => buildRouteDecisionHours(db, at.getTime()),
-            sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
             // Imported here so that Workers without a history database don't load its driver.
             ...(env.HISTORY && {
               checkHistoryDb: async () =>

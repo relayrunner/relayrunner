@@ -7,7 +7,7 @@
 //! person on a personal account, where GitHub can't tell), a workflow whose jobs go through a relay,
 //! then five runs compared with the workflow's recent passing runs.
 
-use crate::api::{self, Reply};
+use crate::api::{self, Reply, encode};
 use crate::credentials::Credentials;
 use crate::error::Error;
 use crate::history::duration;
@@ -157,10 +157,6 @@ impl Scope {
             (None, None) => String::new(),
         }
     }
-}
-
-fn encode(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 enum Got {

@@ -230,10 +230,13 @@ export type WalkTone = "fallback" | "info";
  */
 export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } | null {
   const parts: string[] = [];
+  // Said last: the other steps are why it got the job.
+  let lastResort: string | null = null;
   let tone: WalkTone = "info";
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
-    if (text) parts.push(text);
+    if (step.lastResort) lastResort = `${text}, but nothing else could take the job`;
+    else if (text) parts.push(text);
     if (
       !["not_configured", "public_repo", "batch_relay", "personal_account", "turned_off"].includes(
         step.reason,
@@ -241,6 +244,7 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
     )
       tone = "fallback";
   }
+  if (lastResort) parts.push(lastResort);
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);
   return parts.length ? { text: parts.join("; "), tone } : null;
 }
@@ -260,19 +264,22 @@ export interface WalkLine {
  * `runner` names where the answering step sent the job: its line reads "on <runner>".
  */
 export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
+  const on = runner ? `on ${runner}` : "";
   const lines: WalkLine[] = walk.skipped.map((step, index) => ({
     position: index + 1,
     key: step.key,
     runners: step.runners,
-    state: "skipped",
-    text: longSkip(walk, step),
+    state: step.lastResort ? "ran" : "skipped",
+    text: step.lastResort
+      ? [on, `as a last resort: ${shortSkip(walk, step)}`].filter(Boolean).join(" ")
+      : longSkip(walk, step),
   }));
-  if (walk.step)
+  if (walk.step && !walk.skipped.some((step) => step.lastResort))
     lines.push({
       position: lines.length + 1,
       key: walk.step,
       state: "ran",
-      text: runner ? `on ${runner}` : "",
+      text: on,
     });
   // Once a runner took the job, the providers its labels name but the order leaves out are noise:
   // a relay often lists every provider. They only help explain a job nothing could take.

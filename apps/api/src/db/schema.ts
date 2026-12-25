@@ -1581,9 +1581,10 @@ export const routeDecision = sqliteTable(
     // What the pick answered: a route's `rr-<id>`, or a GitHub or hosted provider's label. Null
     // when nothing fit.
     runner: text("runner"),
-    // The earlier steps, in order, as [{key, reason}].
+    // The earlier steps, in order, as [{key, reason}]. When the run went to a step the pick was
+    // skipping, because nothing else could take it, every step, with that one marked lastResort.
     skipped: text("skipped", { mode: "json" })
-      .$type<{ key: string; reason: string; paused?: string[] }[]>()
+      .$type<{ key: string; reason: string; paused?: string[]; lastResort?: true }[]>()
       .notNull(),
     // Providers the relay set that the order leaves out.
     notInOrder: text("not_in_order", { mode: "json" }).$type<string[]>().notNull(),

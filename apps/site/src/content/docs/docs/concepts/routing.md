@@ -72,7 +72,9 @@ If a hosted provider's runner type leaves 3 jobs in a row waiting 10 minutes wit
 
 After 10 minutes, the Router sends one job back to try it. If that job gets past setup, the runner type is back in use. If not, the Router waits twice as long before the next try, up to an hour.
 
-The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay.
+The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay. The job's route in **Activity** says it went there as a last resort, with why each other step couldn't take it.
+
+Owners and admins get [an email](/docs/dashboard/alerts#when-a-provider-stops-starting-jobs) when this starts, and agents and the CLI can list it as an open alert.
 
 **Re-run failed jobs** on GitHub sends a job straight back to the provider it had. If that provider fails it in setup again while the Router skips it, the relay runs again once the run finishes, so the job goes to the next step. This happens whether or not automatic retries are on.
 
