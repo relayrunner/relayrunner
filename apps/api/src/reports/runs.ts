@@ -16,6 +16,7 @@ import { purgeBefore } from "../ingest/purge.ts";
 import { readJobsByDay, readRunsByDay } from "./day-reads.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
 import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER, SPANS } from "./job-sql.ts";
+import { d1Source, type JobSource, selectRows } from "./job-source.ts";
 import type { RouteWalk } from "@relayrunner/activity";
 import {
   agentColumn,
@@ -333,19 +334,15 @@ function runFields(
 export const workflowKey = (repositoryId: number, workflow: string | null) =>
   `${repositoryId}\u001f${workflow ?? ""}`;
 
-/** The workspace's workflow_run rows last updated in the window. */
-async function readRuns(db: Db, workspaceId: string, window: Window): Promise<SummaryRow[]> {
-  const rows = await readRunsByDay(db, workspaceId, window, (part) =>
-    db
-      .select(summaryColumns)
-      .from(table)
-      .where(
-        and(
-          inWorkspace(workspaceId, table.installationId),
-          sql`${table.githubUpdatedAt} >= ${part.from}`,
-          sql`${table.githubUpdatedAt} < ${part.to}`,
-        ),
-      ),
+/** The source's workflow_run rows last updated in the window. */
+async function readRuns(source: JobSource, window: Window): Promise<SummaryRow[]> {
+  const rows = await readRunsByDay(source, window, (part) =>
+    selectRows(
+      source,
+      summaryColumns,
+      sql`from ${table} where ${inWorkspace(source.owner, table.installationId)}
+        and ${table.githubUpdatedAt} >= ${part.from} and ${table.githubUpdatedAt} < ${part.to}`,
+    ),
   );
   return rows.flat();
 }
@@ -353,7 +350,8 @@ async function readRuns(db: Db, workspaceId: string, window: Window): Promise<Su
 /** Every run that changed in the window: its status, result and wall time, newest first. */
 async function runSummaries(db: Db, workspaceId: string, window: Window) {
   // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
-  const rows = await readRuns(db, workspaceId, window);
+  const source = d1Source(db, workspaceId);
+  const rows = await readRuns(source, window);
   // Runs with a job running now. Finished jobs are in `groups`.
   const going = await db
     .selectDistinct({
@@ -370,7 +368,7 @@ async function runSummaries(db: Db, workspaceId: string, window: Window) {
         sql`not ${PICK}`,
       ),
     );
-  const groups = await readJobsByDay(db, workspaceId, window, (part) =>
+  const groups = await readJobsByDay(source, window, (part) =>
     db.all<JobGroup>(jobGroupsQuery(workspaceId, part)),
   );
   const running = new Set(going.map((run) => runKey(run.repositoryId, run.runId, run.runAttempt)));
@@ -863,12 +861,18 @@ type Wall = Pick<RunSummary, "updatedAt" | "wallMs" | "waitMs">;
  * Each workflow's successful runs in the window before, for trends. That window has ended, so
  * they're kept a while (src/report-cache.ts) rather than read again on every load.
  */
-async function priorWalls(db: Db, workspaceId: string, prior: Window, filters: RunFilters) {
+async function priorWalls(
+  db: Db,
+  workspaceId: string,
+  prior: Window,
+  filters: RunFilters,
+  source: JobSource,
+) {
   const window = settledWindow(prior);
-  const key = JSON.stringify(["prior-walls", workspaceId, window.from, window.to, filters]);
+  const key = JSON.stringify(["prior-walls", source.owner, window.from, window.to, filters]);
   const entries = await cached(key, SETTLED_MS, async () => {
-    const rows = await readRuns(db, workspaceId, window);
-    const parts = await readRunParts(db, workspaceId, window, filters);
+    const rows = await readRuns(source, window);
+    const parts = await readRunParts(db, workspaceId, window, filters, source);
     return [...successfulWalls(summarize(rows, parts.map(groupOf), { filters }))].map(
       ([workflow, runs]) =>
         [
@@ -893,11 +897,14 @@ export async function performanceReport(
   workspaceId: string,
   window: ReportWindow,
   filters: RunFilters = {},
+  { source = d1Source(db, workspaceId) }: { source?: JobSource } = {},
 ): Promise<PerformanceReport> {
   // One after another: together they would queue up in D1 as one long read does.
-  const report = await jobTimesReport(db, workspaceId, window, filters);
+  const report = await jobTimesReport(db, workspaceId, window, filters, { source });
   const { runs, costs } = await readWindow();
-  const prior = hasTrend(window) ? await priorWalls(db, workspaceId, window.prior, filters) : null;
+  const prior = hasTrend(window)
+    ? await priorWalls(db, workspaceId, window.prior, filters, source)
+    : null;
   const walls = workflowTimes(runs, prior);
   return {
     ...report,
@@ -913,8 +920,8 @@ export async function performanceReport(
 
   // On its own, so a long window's jobs are out of memory before the window before's are read.
   async function readWindow() {
-    const rows = await readRuns(db, workspaceId, window);
-    const parts = await readRunParts(db, workspaceId, window, filters);
+    const rows = await readRuns(source, window);
+    const parts = await readRunParts(db, workspaceId, window, filters, source);
     return {
       costs: await workflowCosts(db, workspaceId, parts),
       runs: summarize(rows, parts.map(groupOf), { filters }),

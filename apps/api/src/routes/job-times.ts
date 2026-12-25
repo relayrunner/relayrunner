@@ -10,6 +10,7 @@ import {
 } from "../reports/job-times.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
+import { withJobSource } from "../reports/job-source.ts";
 import { jobTypeTimes } from "../reports/job-type-times.ts";
 import { performanceReport } from "../reports/runs.ts";
 import { parseRunFilters } from "@relayrunner/api-types";
@@ -71,7 +72,11 @@ export const jobTimesRoutes = new Hono<AppEnv>()
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
     const read = parsed.data.jobsOnly === "true" ? jobTimesReport : performanceReport;
     const filters = parseRunFilters(query);
-    return c.json(await read(c.var.db, c.var.workspace.id, jobWindow(query), filters));
+    const window = jobWindow(query);
+    const { db, workspace } = c.var;
+    return c.json(
+      await withJobSource(c, (source) => read(db, workspace.id, window, filters, { source })),
+    );
   })
   .get("/runs", requireUser, requireWorkspace, async (c) => {
     const parsed = RunsQuery.safeParse(c.req.query());

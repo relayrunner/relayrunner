@@ -270,3 +270,24 @@ export function watchOverlap(db: Db) {
   } as D1Database);
   return { db: watched, most: () => most };
 }
+
+/**
+ * A report's answer with its lists in one order, to compare two ways of reading it: ties come in the
+ * order they were read, and sums of dollars differ in their last digits by the order of adding.
+ */
+export function ordered(value: unknown): unknown {
+  if (typeof value === "number") return Number(value.toPrecision(12));
+  if (Array.isArray(value))
+    return value
+      .map(ordered)
+      .map((item) => [JSON.stringify(item), item] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, item]) => item);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, item]) => [key, ordered(item)]),
+    );
+  return value;
+}

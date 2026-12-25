@@ -123,25 +123,6 @@ async function fill(ws: { id: string; installationId: number }) {
   await fillRuns(ws.installationId);
 }
 
-// Lists in one order: reports break ties by which day they read first. Sums of dollars differ in
-// their last digits by the order they were added in.
-function ordered(value: unknown): unknown {
-  if (typeof value === "number") return Number(value.toPrecision(12));
-  if (Array.isArray(value))
-    return value
-      .map(ordered)
-      .map((item) => [JSON.stringify(item), item] as const)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-      .map(([, item]) => item);
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value)
-        .sort(([a], [b]) => (a < b ? -1 : 1))
-        .map(([key, item]) => [key, ordered(item)]),
-    );
-  return value;
-}
-
 const window = { from: NOW - 7 * DAY_MS, to: NOW };
 
 function workflowRun(installationId: number, updatedAt: number, run: Partial<Run> = {}): Run {
@@ -198,9 +179,9 @@ const estimatesOf = async (workspaceId: string) =>
 
 async function reports(workspaceId: string) {
   forgetReportCache();
-  return ordered({
+  return testing.ordered({
     performance: await performanceReport(db, workspaceId, withPrior(window)),
-    times: await jobTimesReport(db, workspaceId, withPrior(window), {}, NOW),
+    times: await jobTimesReport(db, workspaceId, withPrior(window), {}, { now: NOW }),
     flow: await routerFlow(db, workspaceId, window, {}, NOW),
     setup: await routerSetup(db, workspaceId, NOW),
     labels: await hostedLabelUse(db, workspaceId, NOW - 10 * DAY_MS),
@@ -278,7 +259,7 @@ describe("saved report days", () => {
         expect(res.status, path).toBe(200);
         // The window is the last seven days as of each request.
         const { from: _from, to: _to, ...body } = (await res.json()) as Record<string, unknown>;
-        all.push(ordered(body));
+        all.push(testing.ordered(body));
       }
       return all;
     };
@@ -348,9 +329,9 @@ describe("saved report days", () => {
     const before = await routerFlow(db, ws.id, window, {}, NOW);
     await saveAll(ws.installationId);
     expect(jobsIn(filtered)).toBeLessThan(jobsIn(before));
-    expect(ordered(await routerFlow(db, ws.id, window, { workflow: "Deploy" }, NOW))).toEqual(
-      ordered(filtered),
-    );
+    expect(
+      testing.ordered(await routerFlow(db, ws.id, window, { workflow: "Deploy" }, NOW)),
+    ).toEqual(testing.ordered(filtered));
 
     await db
       .update(schema.githubRepository)
@@ -386,7 +367,7 @@ describe("saved report days", () => {
     await db.run(sql`delete from job_report_day where installation_id = ${ws.installationId}`);
     const unsaved = await estimatesOf(ws.id);
     const timesOf = ({ jobs }: typeof unsaved) =>
-      ordered(jobs.map(({ runs: _runs, ...job }) => job));
+      testing.ordered(jobs.map(({ runs: _runs, ...job }) => job));
     expect(timesOf(partly)).toEqual(timesOf(unsaved));
   });
 
@@ -476,10 +457,10 @@ describe("saved report days", () => {
           startedAt: new Date(day + HOUR_MS + i * 1_000 - (i < 20 ? 600_000 : 60_000)),
         }),
       );
-    const before = await jobTimesReport(db, ws.id, withPrior(window), {}, NOW);
+    const before = await jobTimesReport(db, ws.id, withPrior(window), {}, { now: NOW });
     expect(before.environments[0]!.stat).toMatchObject({ runs: 70, samples: 50, p90Ms: 60_000 });
     await saveAll(ws.installationId);
-    expect(await jobTimesReport(db, ws.id, withPrior(window), {}, NOW)).toEqual(before);
+    expect(await jobTimesReport(db, ws.id, withPrior(window), {}, { now: NOW })).toEqual(before);
   });
 
   test("ignores days saved in another version, and builds them again", async () => {

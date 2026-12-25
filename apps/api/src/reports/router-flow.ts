@@ -28,6 +28,7 @@ import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { d1Source } from "./job-source.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { billedMinutesReader } from "./billed-minutes.ts";
@@ -129,7 +130,7 @@ export async function routerFlow(
         return rows.map((row) => ({ ...row, period }));
       },
       read: (stretch) =>
-        readJobsByDay(db, workspaceId, stretch, (part) =>
+        readJobsByDay(d1Source(db, workspaceId), stretch, (part) =>
           db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
         ),
     },

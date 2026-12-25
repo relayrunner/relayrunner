@@ -29,9 +29,11 @@ import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
 import {
   before,
+  countIf,
   finishedIn,
   inWorkspace,
   type JobOwner,
+  LABELS_TEXT,
   matrixName,
   NOT_PICKED_UP,
   OK,
@@ -40,6 +42,7 @@ import {
   windowWhere,
 } from "./job-sql.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { jobFilterSql } from "./run-filters.ts";
@@ -191,9 +194,9 @@ export function windowQuery(
 ) {
   return sql`
     select ${table.repositoryId} as repository_id, min(${table.repositoryFullName}) as repository,
-      ${table.workflowName} as workflow_name, ${table.name} as name, ${table.labels} as labels,
+      ${table.workflowName} as workflow_name, ${table.name} as name, ${LABELS_TEXT} as labels,
       ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
-      count(*) as runs, sum(${OK}) as successes, ${SAMPLES} as samples
+      count(*) as runs, ${countIf(OK)} as successes, ${SAMPLES} as samples
     from ${table} where ${windowWhere(owner, since, until)} and ${jobFilterSql(filters)}
     group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
       ${table.runnerGroupName}, ${table.machineId}`;
@@ -215,7 +218,7 @@ export function missedQuery(
   filters: RunFilters = {},
 ) {
   return sql`
-    select ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
+    select ${LABELS_TEXT} as labels, ${table.runnerGroupName} as runner_group_name,
       ${table.machineId} as machine_id, count(*) as missed
     from ${table}
     where ${finishedIn(owner, { from: since.getTime(), to: until })} and ${NOT_PICKED_UP} and ${jobFilterSql(filters)}
@@ -241,13 +244,12 @@ interface JobTimesRows {
 }
 
 const readJobTimes = async (
-  db: Db,
-  owner: JobOwner,
+  { owner, all }: JobSource,
   { from, to }: Window,
   filters: RunFilters = {},
 ): Promise<JobTimesRows> => ({
-  rows: await db.all<WindowRow>(windowQuery(owner, new Date(from), to, filters)),
-  missed: await db.all<MissedRow>(missedQuery(owner, new Date(from), to, filters)),
+  rows: await all<WindowRow>(windowQuery(owner, new Date(from), to, filters)),
+  missed: await all<MissedRow>(missedQuery(owner, new Date(from), to, filters)),
 });
 
 /** A finished day, with only the samples the report can use. */
@@ -256,7 +258,7 @@ export const savedJobTimes: SavedReport<JobTimesRows> = {
   version: 1,
   days: RAW_RETENTION_DAYS,
   read: async (db, installationId, day) => {
-    const { rows, missed } = await readJobTimes(db, installationId, day);
+    const { rows, missed } = await readJobTimes(d1Source(db, installationId), day);
     return { rows: rows.map((row) => ({ ...row, samples: newestSamples(row.samples) })), missed };
   },
 };
@@ -356,13 +358,19 @@ export function versusBaseline(jobs: Record<string, Stat>[], envKey: string, bas
   return { ratio: Math.round(Math.exp(log) * 100) / 100, sharedJobs: logs.length };
 }
 
-/** The workspace's job times in the window, with a trend against its prior window. */
+/**
+ * The workspace's job times in the window, with a trend against its prior window. Jobs that aren't
+ * in a saved day come from `source`, and everything else from D1.
+ */
 export async function jobTimesReport(
   db: Db,
   workspaceId: string,
   window: ReportWindow = withPrior(lastDays(DEFAULT_DAYS)),
   filters: RunFilters = {},
-  now = Date.now(),
+  {
+    source = d1Source(db, workspaceId),
+    now = Date.now(),
+  }: { source?: JobSource; now?: number } = {},
 ): Promise<JobTimesReport> {
   const trend = hasTrend(window, now);
   // Finished days as saved (saved-days.ts). The rest of a busy workspace's days are read one by one
@@ -370,16 +378,16 @@ export async function jobTimesReport(
   const read = (window: Window, readPart: (part: Window) => Promise<JobTimesRows>) =>
     readSavedDays(db, workspaceId, savedJobTimes, window, {
       filters,
-      read: (stretch) => readJobsByDay(db, workspaceId, stretch, readPart),
+      read: (stretch) => readJobsByDay(source, stretch, readPart),
     });
-  const days = await read(window, (part) => readJobTimes(db, workspaceId, part, filters));
+  const days = await read(window, (part) => readJobTimes(source, part, filters));
   // The window before, for each time's trend: the same read again, a range just as long, once the
   // first is done. It has ended, so its rows are kept a while (src/report-cache.ts).
-  const times = ({ from, to }: Window) => windowQuery(workspaceId, new Date(from), to, filters);
+  const times = ({ from, to }: Window) => windowQuery(source.owner, new Date(from), to, filters);
   const priorRows = trend
     ? await cachedPrior<WindowRow>(db, window.prior, times, async (query, prior) => {
         const parts = await read(prior, async (part) => ({
-          rows: await db.all<WindowRow>(query(part)),
+          rows: await source.all<WindowRow>(query(part)),
           missed: [],
         }));
         return parts.flatMap((part) => part.rows);

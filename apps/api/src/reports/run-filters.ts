@@ -31,7 +31,7 @@ export const PERSON = sql`coalesce(${runs.startedByLogin}, ${runs.actorLogin})`;
 
 /** A branch name that starts with one of an agent's prefixes, in SQL. */
 function branchLike(prefixes: readonly string[]): SQL {
-  if (!prefixes.length) return sql`0`;
+  if (!prefixes.length) return sql`false`;
   return sql.join(
     // A run without a branch isn't an agent's. A null would leave it out of `none` too.
     prefixes.map((prefix) => sql`lower(coalesce(${runs.headBranch}, '')) like ${`${prefix}%`}`),
@@ -65,7 +65,7 @@ function runConditions(filters: RunFilters): SQL[] {
 }
 
 /**
- * The filters as one condition over job_timing (`1` without any), for after an ` and `. Jobs match
+ * The filters as one condition over job_timing (`true` without any), for after an ` and `. Jobs match
  * through their run's row.
  */
 export function jobFilterSql(filters: RunFilters): SQL {
@@ -73,10 +73,11 @@ export function jobFilterSql(filters: RunFilters): SQL {
   if (filters.workflow) parts.push(sql`${timing.workflowName} = ${filters.workflow}`);
   const conditions = runConditions(filters);
   if (conditions.length)
-    parts.push(sql`exists (select 1 from ${runs}
-      where ${runs.id} = ${timing.runId} and ${runs.runAttempt} = ${timing.runAttempt}
-        and ${sql.join(conditions, sql` and `)})`);
-  return parts.length ? sql.join(parts, sql` and `) : sql`1`;
+    // Not `exists`: Postgres turns that into a join, and reads every workspace's runs for it. This is
+    // one lookup by key per job in both databases, and null, so no match, for a run that isn't stored.
+    parts.push(sql`(select ${sql.join(conditions, sql` and `)} from ${runs}
+      where ${runs.id} = ${timing.runId} and ${runs.runAttempt} = ${timing.runAttempt})`);
+  return parts.length ? sql.join(parts, sql` and `) : sql`true`;
 }
 
 type RunRow = Pick<

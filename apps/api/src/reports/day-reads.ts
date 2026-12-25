@@ -8,10 +8,11 @@
 // is read again. The answer is always what one query over the whole window would give.
 import { sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { type Db, schema } from "../db/index.ts";
+import { schema } from "../db/index.ts";
 import { cached } from "../report-cache.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { inWorkspace } from "./job-sql.ts";
+import type { JobSource } from "./job-source.ts";
 import type { Window } from "./report-window.ts";
 
 /** Windows with fewer rows than this are read with one query, which is quick enough. */
@@ -88,31 +89,30 @@ export async function readDays<T>(
 const byDay =
   (table: typeof schema.jobTiming | typeof schema.workflowRun, at: SQLiteColumn) =>
   async <T>(
-    db: Db,
-    workspaceId: string,
+    source: JobSource,
     window: Window,
     read: (window: Window) => Promise<T>,
   ): Promise<T[]> => {
     // A day or less is one read however many rows it holds, so there is nothing to count.
     if (window.to - window.from <= DAY_MS) return [await read(window)];
-    const counts = await db.all<DayCount>(sql`
+    const counts = await source.all<DayCount>(sql`
       select cast((${at} - ${window.from}) / ${DAY_MS} as integer) as day, count(*) as rows
       from ${table}
-      where ${inWorkspace(workspaceId, table.installationId)} and ${at} >= ${window.from}
+      where ${inWorkspace(source.owner, table.installationId)} and ${at} >= ${window.from}
         and ${at} < ${window.to}
       group by 1`);
     return readDays(null, window, window.from, counts, read);
   };
 
 /**
- * What `read` answers for the workspace's finished jobs in `window`, a day or a few at a time when
+ * What `read` answers for the source's finished jobs in `window`, a day or a few at a time when
  * there are many. A job's machine can be set later (a runner added after it ran), and so can its
  * run's row and its repo's visibility, so no day is kept.
  */
 export const readJobsByDay = byDay(schema.jobTiming, schema.jobTiming.completedAt);
 
 /**
- * The same for the workspace's runs (workflow_run) last updated in `window`. A run moves to a later
+ * The same for the source's runs (workflow_run) last updated in `window`. A run moves to a later
  * day when it's updated, so one that's updated during the read can be in two answers, the later one
  * newer.
  */

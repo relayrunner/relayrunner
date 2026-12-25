@@ -225,6 +225,8 @@ const API_EVENTS = [
   "history.copy_not_queued",
   "history.delete_repeated",
   "history.purged",
+  "history.report_fell_back",
+  "history.report_read",
   "object.call_retried",
   "auth.log",
   "flags.evaluation_failed",

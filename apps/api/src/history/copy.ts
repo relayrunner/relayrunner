@@ -30,7 +30,7 @@ import {
   type HistoryMessage,
   queueHistoryMessage,
 } from "./copy-queue.ts";
-import { type HistoryDb, withHistoryDb } from "./index.ts";
+import { type HistoryDb, rootCause, withHistoryDb } from "./index.ts";
 import * as history from "./schema.ts";
 
 type Transaction = Parameters<Parameters<HistoryDb["transaction"]>[0]>[0];
@@ -183,12 +183,6 @@ function isRefusedRow(error: unknown) {
   const cause = rootCause(error);
   const { code } = (cause ?? {}) as { code?: unknown };
   return cause instanceof SyntaxError || (typeof code === "string" && /^(22|23|54)/.test(code));
-}
-
-// The database's own error. Drizzle's, around it, holds every value in the query, and people's
-// names and emails don't belong in the logs.
-export function rootCause(error: unknown): unknown {
-  return error instanceof Error && error.cause ? rootCause(error.cause) : error;
 }
 
 /** Makes the rows the messages name the same as in D1. Returns how many were saved and deleted. */
