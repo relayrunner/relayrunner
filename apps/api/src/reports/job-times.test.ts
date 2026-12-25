@@ -11,9 +11,11 @@ import {
   SAMPLE_CAP,
   type Stat,
   statOf,
+  TYPICAL_RUNS,
   typicalJobTime,
   typicalJobTimes,
   typicalKey,
+  typicalQuery,
   versusBaseline,
   windowQuery,
 } from "./job-times.ts";
@@ -784,5 +786,35 @@ describe("typical job times", () => {
     // Another workspace sees none of it.
     const other = await connectedWorkspace();
     expect((await typicalJobTimes(db, other.workspaceId, [linux])).size).toBe(0);
+  });
+
+  test("reads only a busy job's newest runs", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const old = Array.from({ length: 50 }, () => timing(installationId, 90, { hoursAgo: 48 }));
+    const recent = Array.from({ length: TYPICAL_RUNS }, (_, i) =>
+      timing(installationId, 40, { hoursAgo: 1 + i / 100 }),
+    );
+    // Runs only on the older days, so it's past what's read.
+    const moved = old.map((row) => ({ ...row, labels: ["windows-latest"] }));
+    await insert([...moved, ...recent]);
+    const lint = { repositoryId: installationId * 10, workflow: "CI", name: "lint" };
+    const linux = { ...lint, environment: "github:linux-2-core" };
+    const windows = { ...lint, environment: environmentFor(["windows-latest"], null, null).key };
+    const times = await typicalJobTimes(db, workspaceId, [linux, windows]);
+    expect([...times]).toEqual([
+      [typicalKey(linux), { medianMs: 40_000, p90Ms: 40_000, samples: SAMPLE_CAP }],
+    ]);
+
+    const plan = await db.all<{ detail: string }>(
+      sql`explain query plan ${typicalQuery(workspaceId, JSON.stringify([[1, "CI", "lint"]]), 0)}`,
+    );
+    const steps = plan.map((row) => row.detail).join("\n");
+    expect(steps).toContain(
+      "job_timing_job_idx (repository_id=? AND workflow_name=? AND name=? AND completed_at>?)",
+    );
+    // Newest first straight from the index, so it stops at the limit.
+    expect(steps).not.toContain("ORDER BY");
+    expect(steps).not.toContain("SCAN job_timing");
   });
 });
