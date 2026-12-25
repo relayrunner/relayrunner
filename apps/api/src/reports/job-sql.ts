@@ -59,6 +59,10 @@ export const SAMPLES = sql`group_concat(case when ${OK} then ${table.completedAt
   || (${table.completedAt} - ${table.startedAt}) || ':'
   || coalesce(${table.startedAt} - ${table.queuedAt}, '') end)`;
 
+/** When jobs ran, picks left out: `started:completed` of each on a runner, joined by commas. */
+export const SPANS = sql`group_concat(case when not ${PICK} and ${table.startedAt} is not null
+  then ${table.startedAt} || ':' || ${table.completedAt} end)`;
+
 /**
  * The row's installation (job_timing's unless another column is given) is the workspace's. An
  * equality, not `in`: with `in`, SQLite walks the all-workspaces completed_at index for a newest-first

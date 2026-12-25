@@ -360,9 +360,11 @@ describe("rollUpSignals", () => {
       await job(ctx, { start, minutes: 0.25, labels: ["depot-ubuntu-24.04-4"] });
     await rollUpSignals(createDb(env.DB), ctx.installationId);
     expect(await dayRows(ctx.installationId, "short-jobs")).toEqual([]);
-    const [total] = await dayRows(ctx.installationId, "total");
+    // A row per UTC day: two when midnight is between the jobs.
+    const totals = await dayRows(ctx.installationId, "total");
     const perMinute = minuteRate(BASE_BOOK, ["depot-ubuntu-24.04-4"], null, true, NOW);
-    expect(total!.cost).toBeCloseTo(0.5 * perMinute, 3);
+    const cost = totals.reduce((all, row) => all + row.cost, 0);
+    expect(cost).toBeCloseTo(0.5 * perMinute, 3);
   });
 
   test("counts jobs that waited over a minute for a runner, picks left out", async () => {

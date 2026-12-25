@@ -1,19 +1,20 @@
 // Runs: each workflow run in the workspace's repos, newest first, for the dashboard's History page
-// (Workflows), plus each workflow's usual time for Performance (Workflows) and a flat list of jobs
-// for History (Jobs). A run's title, trigger and status come from workflow_run webhooks (stored
+// (Workflows), plus each workflow's whole-run times for Performance (Workflows) and a flat list of
+// jobs for History (Jobs). A run's title, trigger and status come from workflow_run webhooks (stored
 // here); its jobs, wall time and runners come from job_timing (src/ingest/job-timings.ts), so runs from
 // before the App sent workflow_run still show, with less detail. A run's detail also lists the jobs
 // still going.
 //
-// Database cost: the run list and workflow times read a range of two installation indexes over the
-// window (job_timing_installation_idx, workflow_run_installation_idx), never a scan. A busy
-// workspace's are read a day at a time and one after another (day-reads.ts), since D1 runs one query
-// at a time and picks and webhooks wait behind a long one. The job list is one range of job_timing_installation_idx, newest first and
-// capped. One run's jobs are a range of job_timing_run_idx.
+// Database cost: the run list reads a range of two installation indexes over the window
+// (job_timing_installation_idx, workflow_run_installation_idx), never a scan. A busy workspace's are
+// read a day at a time and one after another (day-reads.ts), since D1 runs one query at a time and
+// picks and webhooks wait behind a long one. Whole-run times read the same runs, with a saved row for
+// each finished day of jobs (run-parts.ts). The job list is one range of job_timing_installation_idx,
+// newest first and capped. One run's jobs are a range of job_timing_run_idx.
 import { purgeBefore } from "../ingest/purge.ts";
 import { readJobsByDay, readRunsByDay } from "./day-reads.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
-import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER } from "./job-sql.ts";
+import { DURATION_MS, inWorkspace, PICK, RAN_ON_RUNNER, SPANS } from "./job-sql.ts";
 import type { RouteWalk } from "@relayrunner/activity";
 import {
   agentColumn,
@@ -37,7 +38,6 @@ import {
   FEW_RUNS,
   jobTimesReport,
   quantile,
-  type Stat,
   statOf,
   typicalJobTimes,
   typicalKey,
@@ -48,6 +48,7 @@ import { parseDate } from "../ingest/jobs.ts";
 import { archiveOldRuns, type ArchiveStreams } from "../ingest/archive.ts";
 import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
+import { covered, parseSpans, readRunParts, type RunPart } from "./run-parts.ts";
 import { rowMatches } from "./run-filters.ts";
 import { cached, SETTLED_MS, settledWindow } from "../report-cache.ts";
 import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
@@ -159,7 +160,7 @@ interface JobGroup {
   last_completed: number | null;
   /** Each environment that ran a job, `labels␟group␟machine␞`, joined by commas. */
   envs: string | null;
-  /** Each job's `started:completed` on a runner, joined by commas. */
+  /** When its jobs ran (SPANS). */
   spans: string | null;
 }
 
@@ -180,8 +181,7 @@ function jobGroupsQuery(workspaceId: string, { from, to }: Window) {
       group_concat(distinct case when not ${PICK} and ${RAN_ON_RUNNER} then ${timing.labels}
         || char(31) || coalesce(${timing.runnerGroupName}, '')
         || char(31) || coalesce(${timing.machineId}, '') || char(30) end) as envs,
-      group_concat(case when not ${PICK} and ${timing.startedAt} is not null
-        then ${timing.startedAt} || ':' || ${timing.completedAt} end) as spans
+      ${SPANS} as spans
     from ${timing}
     where ${inWorkspace(workspaceId)} and ${timing.completedAt} >= ${from}
       and ${timing.completedAt} < ${to}
@@ -226,18 +226,9 @@ export function splitEnvs(text: string | null): string[] {
  * JobGroup.spans.
  */
 export function waitingMs(start: number, end: number, spans: string | null): number {
-  const intervals = (spans ? spans.split(",") : [])
-    .map((span) => span.split(":").map(Number))
-    .map(([from, to]) => [Math.max(start, from), Math.min(end, to)])
-    .filter(([from, to]) => to > from)
-    .sort((a, b) => a[0] - b[0]);
   let running = 0;
-  let reach = start;
-  for (const [from, to] of intervals) {
-    if (to <= reach) continue;
-    running += to - Math.max(from, reach);
-    reach = to;
-  }
+  for (const [from, to] of covered(parseSpans(spans)))
+    running += Math.max(0, Math.min(end, to) - Math.max(start, from));
   return Math.max(0, end - start - running);
 }
 
@@ -340,12 +331,8 @@ function runFields(
 export const workflowKey = (repositoryId: number, workflow: string | null) =>
   `${repositoryId}\u001f${workflow ?? ""}`;
 
-/**
- * Every run that changed in the window: its status, result and wall time, newest first. With
- * `filters`, only the runs they match.
- */
-async function runSummaries(db: Db, workspaceId: string, window: Window, filters: RunFilters = {}) {
-  // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
+/** The workspace's workflow_run rows last updated in the window. */
+async function readRuns(db: Db, workspaceId: string, window: Window): Promise<SummaryRow[]> {
   const rows = await readRunsByDay(db, workspaceId, window, (part) =>
     db
       .select(summaryColumns)
@@ -358,6 +345,13 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
         ),
       ),
   );
+  return rows.flat();
+}
+
+/** Every run that changed in the window: its status, result and wall time, newest first. */
+async function runSummaries(db: Db, workspaceId: string, window: Window) {
+  // Runs first: one updated after the window ends leaves it, so the sooner they're read the fewer do.
+  const rows = await readRuns(db, workspaceId, window);
   // Runs with a job running now. Finished jobs are in `groups`.
   const going = await db
     .selectDistinct({
@@ -378,16 +372,27 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
     db.all<JobGroup>(jobGroupsQuery(workspaceId, part)),
   );
   const running = new Set(going.map((run) => runKey(run.repositoryId, run.runId, run.runAttempt)));
+  return summarize(rows, groups.flat(), { running });
+}
 
+/**
+ * Runs from their workflow_run rows and finished jobs, newest first: those `filters` match. `running`
+ * is the ones with a job running now, by runKey, which only an unfinished run's status needs.
+ */
+function summarize(
+  rows: SummaryRow[],
+  groups: JobGroup[],
+  { running, filters = {} }: { running?: Set<string>; filters?: RunFilters } = {},
+) {
   // First the cheap parts of every run: enough for the usual times and the order.
   const sources = new Map<string, { group?: JobGroup; row?: SummaryRow }>();
-  for (const group of groups.flat()) {
+  for (const group of groups) {
     const key = runKey(group.repository_id, group.run_id, group.run_attempt);
-    // A run whose jobs finished in two parts of the window has a group in each.
+    // A run whose jobs finished in two parts of the window, or a part per runner, has several.
     const other = sources.get(key)?.group;
     sources.set(key, { group: other ? mergeGroups(other, group) : group });
   }
-  for (const row of rows.flat()) {
+  for (const row of rows) {
     const key = runKey(row.repositoryId, row.id, row.runAttempt);
     sources.set(key, { ...sources.get(key), row });
   }
@@ -396,7 +401,7 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
     // A run seen only as a pick (its jobs still running, no workflow_run yet) has nothing to show.
     if (!row && !Number(group?.jobs)) continue;
     if (!rowMatches(filters, row, row?.workflowName ?? group?.workflow_name ?? null)) continue;
-    const status = runStatus(row?.status, Number(group?.jobs) > 0 || running.has(key));
+    const status = runStatus(row?.status, Number(group?.jobs) > 0 || !!running?.has(key));
     const startedAt = row?.runStartedAt?.getTime() ?? group?.first_queued ?? null;
     const completedAt =
       status === "completed"
@@ -427,7 +432,7 @@ async function runSummaries(db: Db, workspaceId: string, window: Window, filters
   return summaries.sort((a, b) => b.updatedAt - a.updatedAt);
 }
 
-type RunSummary = Awaited<ReturnType<typeof runSummaries>>[number];
+type RunSummary = ReturnType<typeof summarize>[number];
 type SummaryRow = { [K in keyof typeof summaryColumns]: WorkflowRunRow[K] };
 
 /** The rest of each run's workflow_run row (detailColumns), by runKey. */
@@ -811,23 +816,22 @@ export async function jobSource(db: Db, workspaceId: string, jobId: number) {
   return row ?? null;
 }
 
+/** The part's jobs as a group, with what a run's result and times need. */
+const groupOf = ({ pick, ...part }: RunPart): JobGroup => ({
+  ...part,
+  repository: "",
+  jobs: pick ? 0 : 1,
+  job_ms: null,
+  routed: pick,
+  envs: null,
+});
+
 /**
- * Each workflow's whole-run times in the window, by workflowKey, for the Performance page: like a
- * job's times, from its newest successful runs, but first job queued to last job finished. Its
- * wait is the time no job was running (waitingMs). When hasTrend, it reads the prior window too.
+ * Each workflow's whole-run times, by workflowKey, for the Performance page: like a job's times,
+ * from its newest successful runs, but first job queued to last job finished. Its wait is the time
+ * no job was running (waitingMs). `prior` is the window before's successful runs, for the trend.
  */
-export async function workflowTimes(
-  db: Db,
-  workspaceId: string,
-  window: ReportWindow,
-  filters: RunFilters = {},
-  now = Date.now(),
-): Promise<Map<string, Stat>> {
-  const trend = hasTrend(window, now);
-  const current = await runSummaries(db, workspaceId, window, filters);
-  const prior = trend
-    ? await priorWalls(db, workspaceId, window.prior, filters)
-    : new Map<string, Wall[]>();
+function workflowTimes(current: RunSummary[], prior: Map<string, Wall[]> | null) {
   const finished = new Map<string, number>();
   for (const summary of current)
     if (summary.status === "completed" && summary.conclusion !== "cancelled")
@@ -845,7 +849,7 @@ export async function workflowTimes(
   return new Map(
     [...finished].map(([key, total]) => [
       key,
-      statOf(bucket(walls.get(key), total), trend ? bucket(prior.get(key)) : undefined),
+      statOf(bucket(walls.get(key), total), prior ? bucket(prior.get(key)) : undefined),
     ]),
   );
 }
@@ -860,15 +864,17 @@ type Wall = Pick<RunSummary, "updatedAt" | "wallMs" | "waitMs">;
 async function priorWalls(db: Db, workspaceId: string, prior: Window, filters: RunFilters) {
   const window = settledWindow(prior);
   const key = JSON.stringify(["prior-walls", workspaceId, window.from, window.to, filters]);
-  const entries = await cached(key, SETTLED_MS, async () =>
-    [...successfulWalls(await runSummaries(db, workspaceId, window, filters))].map(
+  const entries = await cached(key, SETTLED_MS, async () => {
+    const rows = await readRuns(db, workspaceId, window);
+    const parts = await readRunParts(db, workspaceId, window, filters);
+    return [...successfulWalls(summarize(rows, parts.map(groupOf), { filters }))].map(
       ([workflow, runs]) =>
         [
           workflow,
           runs.map(({ updatedAt, wallMs, waitMs }) => ({ updatedAt, wallMs, waitMs })),
         ] as const,
-    ),
-  );
+    );
+  });
   return new Map<string, Wall[]>(entries);
 }
 
@@ -888,8 +894,9 @@ export async function performanceReport(
 ): Promise<PerformanceReport> {
   // One after another: together they would queue up in D1 as one long read does.
   const report = await jobTimesReport(db, workspaceId, window, filters);
-  const walls = await workflowTimes(db, workspaceId, window, filters);
-  const costs = await workflowCosts(db, workspaceId, window, filters);
+  const { runs, costs } = await readWindow();
+  const prior = hasTrend(window) ? await priorWalls(db, workspaceId, window.prior, filters) : null;
+  const walls = workflowTimes(runs, prior);
   return {
     ...report,
     workflows: report.workflows.map((row) => {
@@ -901,4 +908,14 @@ export async function performanceReport(
       };
     }),
   };
+
+  // On its own, so a long window's jobs are out of memory before the window before's are read.
+  async function readWindow() {
+    const rows = await readRuns(db, workspaceId, window);
+    const parts = await readRunParts(db, workspaceId, window, filters);
+    return {
+      costs: await workflowCosts(db, workspaceId, parts),
+      runs: summarize(rows, parts.map(groupOf), { filters }),
+    };
+  }
 }
