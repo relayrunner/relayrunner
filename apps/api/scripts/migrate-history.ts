@@ -7,20 +7,25 @@
 import pg from "pg";
 import { applyHistoryMigrations } from "./history-migrations.ts";
 
-if (!process.env.HISTORY_DATABASE_URL)
+// Checked first because the error for a malformed URL would print it, password included.
+if (!URL.canParse(process.env.HISTORY_DATABASE_URL ?? ""))
   throw new Error("Set HISTORY_DATABASE_URL to the database's direct URL.");
-const url = new URL(process.env.HISTORY_DATABASE_URL);
+const url = new URL(process.env.HISTORY_DATABASE_URL!);
 // PlanetScale's URLs carry this. It means the system's certificates, which Node already uses, but pg
 // would look for a file called "system".
 if (url.searchParams.get("sslrootcert") === "system") url.searchParams.delete("sslrootcert");
+const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
+
 const reset = process.argv.includes("--reset");
-// PlanetScale's usernames are `<role>.<branch id>`, and the branch id is what picks the branch.
-const branch = decodeURIComponent(url.username).split(".")[1];
-const local = ["localhost", "127.0.0.1"].includes(url.hostname);
-if (reset && !local && (!branch || branch !== process.env.HISTORY_RESET_BRANCH))
+// PlanetScale's usernames are `<role>.<branch id>`, and the branch id is what picks the branch, even
+// through a tunnel on this machine. Read from the client, since a URL's query can override both.
+const branch = client.user?.split(".")[1];
+const allowed = branch
+  ? branch === process.env.HISTORY_RESET_BRANCH
+  : ["localhost", "127.0.0.1"].includes(client.host);
+if (reset && !allowed)
   throw new Error("--reset drops every table, and this isn't the branch in HISTORY_RESET_BRANCH.");
 
-const client = new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
 await client.connect();
 try {
   if (reset) {
