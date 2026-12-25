@@ -228,6 +228,9 @@ const sameMap = (a: Record<string, string>, b: Record<string, string>) =>
   Object.keys(a).length === Object.keys(b).length &&
   Object.entries(a).every(([key, value]) => b[key] === value);
 
+// D1 allows 100 bound parameters per statement, and each row binds 8.
+const ROWS_PER_INSERT = 10;
+
 /** Replaces the repo rows of each changed repo, in one batch. */
 async function replaceRepoRows(
   db: Db,
@@ -256,7 +259,10 @@ async function replaceRepoRows(
           eq(table.source, "repo"),
         ),
       );
-    return rows.length ? [remove, db.insert(table).values(rows)] : [remove];
+    const inserts = [];
+    for (let i = 0; i < rows.length; i += ROWS_PER_INSERT)
+      inserts.push(db.insert(table).values(rows.slice(i, i + ROWS_PER_INSERT)));
+    return [remove, ...inserts];
   });
   await db.batch([first!, ...rest]);
 }

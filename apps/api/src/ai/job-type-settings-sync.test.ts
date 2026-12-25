@@ -82,6 +82,14 @@ test("the hourly task copies job-types from relayrunner.yml, and they win over t
   files.set(fullName, "job-types: [plan]\n");
   expect(await syncRepoJobTypes(env, installationId, now)).toBe(0);
 
+  // More than D1 takes in one statement.
+  const many = Array.from({ length: 45 }, (_, i) => `  'lint-${i}': lint\n`).join("");
+  files.set(fullName, `job-types:\n  plan: plan\n${many}`);
+  expect(await syncRepoJobTypes(env, installationId, now)).toBe(1);
+  types = await readJobTypeSources(db, workspace.id);
+  for (const job of ["lint-0", "lint-44"])
+    expect(types(repositoryId, "Infra", job)).toEqual({ type: "lint", by: "repo" });
+
   // Taken out of the file: the dashboard's pick shows again.
   files.set(fullName, "retry: true\n");
   expect(await syncRepoJobTypes(env, installationId, now)).toBe(1);
