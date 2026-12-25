@@ -396,14 +396,23 @@ async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt
  * (`jobs`), whose re-run would re-run all of them. Undefined when the picks don't name their relays.
  */
 function relayByName({ relays, decisions }: Picks, label: string) {
+  // A relay that answered without its pick being kept could be the one that sent the job.
+  const last = new Map<string, Picks["relays"][number]>();
+  for (const job of relays)
+    if (job.runAttempt >= (last.get(job.name)?.runAttempt ?? 0)) last.set(job.name, job);
+  const kept = (job: Picks["relays"][number]) =>
+    decisions.some(
+      (pick) => pick.runAttempt === job.runAttempt && pick.relay === relayNameOf(job.name, null),
+    );
   const newest = new Map<string, Picks["decisions"]>();
   // Oldest first, so a relay's later attempt replaces its earlier one.
   for (const pick of decisions) {
     if (pick.relay === null) return undefined;
-    const kept = newest.get(pick.relay);
-    if (kept && kept[0]!.runAttempt === pick.runAttempt) kept.push(pick);
+    const picks = newest.get(pick.relay);
+    if (picks && picks[0]!.runAttempt === pick.runAttempt) picks.push(pick);
     else newest.set(pick.relay, [pick]);
   }
+  if ([...last.values()].some((job) => job.conclusion === "success" && !kept(job))) return null;
   const sent = [...newest.values()]
     .flat()
     .filter((pick) => pick.runner?.toLowerCase() === label.toLowerCase());

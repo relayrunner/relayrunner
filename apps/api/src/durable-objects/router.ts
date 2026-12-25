@@ -926,18 +926,13 @@ export class Router extends DurableObject<Env> {
     return decision;
   }
 
-  // Whether this re-run's job just waited on the provider without starting, so going back there would
-  // only fail it again: its retry says so, or the provider missed the run (RepoMiss.runIds). Not while
-  // the provider starts or runs the account's other jobs: then the job may only be in line.
+  // Whether RelayRunner re-ran this job because it waited on the provider without starting, so going
+  // back there would only fail it again. Not while the provider starts or runs the account's other
+  // jobs, since the job may then only be in line. A person's own re-run may go back: they may have
+  // fixed what kept the provider from starting it.
   private async stuckOn(key: HostedProviderId, label: string, job: PickedJob): Promise<boolean> {
-    if (!job.runAttempt || job.runAttempt <= 1) return false;
+    if (job.retry?.kind !== "provider_missed" || job.retry.failedStep !== key) return false;
     if (!(await isWorkspaceFlagOn(this.env, "fail-stuck-reruns", job.workspaceId))) return false;
-    const { retry } = job;
-    const retried = retry?.kind === "provider_missed" && retry.failedStep === key;
-    if (!retried) {
-      const miss = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
-      if (!miss?.runIds?.includes(job.runId)) return false;
-    }
     try {
       return !(await withoutOutlasting(() => this.staysInLine(key, { ...job, label }, false)));
     } catch (error) {
@@ -1548,14 +1543,12 @@ export class Router extends DurableObject<Env> {
     repositoryId: number,
     slow: boolean,
     queuedAt: number,
-    runId: number,
   ): Promise<void> {
     const id = MISS_KEY + missId(key, repositoryId);
     const before = await this.ctx.storage.get<RepoMiss>(id);
-    const state = missed(before, Date.now(), slow, queuedAt, runId);
+    const state = missed(before, Date.now(), slow, queuedAt);
+    if (state === before) return;
     await this.ctx.storage.put(id, state);
-    // From the same backlog as the last miss.
-    if (state.missedAt === before?.missedAt) return;
     // One that may not see the repo gets the minute again on its next job, not the slow-start wait.
     if (!slow) await this.ctx.storage.delete(SEEN_KEY + seenId(key, repositoryId));
     this.log.info("provider.repo_missed", "provider missed a job of the repo", {

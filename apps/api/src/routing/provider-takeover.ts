@@ -119,30 +119,22 @@ export interface RepoMiss {
   backoffMs: number;
   // When the trial job went, or null while none is out.
   trialAt: number | null;
-  // The runs whose jobs it missed, newest last. Absent before Dec 2026.
-  runIds?: number[];
 }
-
-// How many of a miss's runs are kept: enough for the ones still being re-run.
-const MISSED_RUNS = 50;
 
 /**
  * The state after a miss by a job that queued at `queuedAt`: the first starts the backoff, a missed
  * trial doubles it. A slow miss by a job that queued before the last one is from the same backlog,
- * so it only adds its run.
+ * so it changes nothing.
  */
 export function missed(
   state: RepoMiss | undefined,
   now: number,
   slow: boolean,
   queuedAt: number,
-  runId: number,
 ): RepoMiss {
-  const before = state?.runIds ?? [];
-  const runIds = before.includes(runId) ? before : [...before, runId].slice(-MISSED_RUNS);
-  if (state && slow && !pickupEnds(state, queuedAt)) return { ...state, runIds };
+  if (state && slow && !pickupEnds(state, queuedAt)) return state;
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null, runIds };
+  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }
 
 /**

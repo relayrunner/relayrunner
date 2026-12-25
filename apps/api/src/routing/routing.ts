@@ -1070,8 +1070,8 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
   return { key, reason, minutes };
 }
 
-// Whether the job of a re-run already waited on the provider without starting, and the provider isn't
-// starting or running the account's other jobs either.
+// Whether RelayRunner re-ran the job because it waited on the provider without starting, and the
+// provider isn't starting or running the account's other jobs either.
 type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
 
 /**

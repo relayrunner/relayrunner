@@ -309,7 +309,7 @@ describe("Router: jobs wait for a full machine", () => {
       await env.DB.prepare("update workspace set runner_order = ?1")
         .bind(JSON.stringify({ steps }))
         .run();
-      await router.providerMissed("depot", 1, true, Date.now(), 1);
+      await router.providerMissed("depot", 1, true, Date.now());
       const [[id, miss]] = [...(await state.ctx.storage.list({ prefix: "miss:" }))];
       const due = { ...(miss as object), retryAt: Date.now() - 1 };
       await state.ctx.storage.put(id, due);
@@ -1913,7 +1913,7 @@ describe("Router: hosted providers that can't see the repo", () => {
 
   test("a miss skips the provider for that repo until a runner picks one of its jobs up", async () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
-    await router.providerMissed("groundbox", 1, false, Date.now(), 1);
+    await router.providerMissed("groundbox", 1, false, Date.now());
     const skipped = await router.route(groundboxJob);
     expect(skipped).toMatchObject({
       runner: "ubuntu-latest",
@@ -1929,7 +1929,7 @@ describe("Router: hosted providers that can't see the repo", () => {
 
   test("a slow start keeps skipping the repo while older jobs start, and keeps it seen", async () => {
     await router.providerPicked("groundbox", 1, Date.now() - 60_000);
-    await router.providerMissed("groundbox", 1, true, Date.now(), 1);
+    await router.providerMissed("groundbox", 1, true, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(true);
     // A job that queued before the miss starting there doesn't end it: it was in the backlog.
     await router.providerPicked("groundbox", 1, Date.now() - 60_000);
@@ -1943,61 +1943,54 @@ describe("Router: hosted providers that can't see the repo", () => {
   });
 
   describe("a re-run whose job got stuck on the only provider that can take it", () => {
-    const only = {
-      ...groundboxJob,
-      github: [],
-      runId: 77,
-      runAttempt: 2,
+    const retry = {
+      kind: "provider_missed" as const,
+      runner: "other" as const,
+      failedStep: "groundbox",
+      failedMachineId: null,
+      triggeredBy: null,
     };
-    const flagged = (on = true) =>
-      new Router(memoryState().ctx as never, { ...env, FLAGS_ALL_ON: on ? "on" : undefined });
+    const rerun = { ...groundboxJob, github: [], runAttempt: 2, retry };
+    const missedRouter = async (on = true) => {
+      const router = new Router(memoryState().ctx as never, {
+        ...env,
+        FLAGS_ALL_ON: on ? "on" : undefined,
+      });
+      await router.providerMissed("groundbox", 1, true, Date.now());
+      return router;
+    };
 
     test("fails with the reason instead of going back there", async () => {
-      const router = flagged();
-      await router.providerMissed("groundbox", 1, true, Date.now(), 77);
-      expect(await router.route(only)).toMatchObject({
+      const router = await missedRouter();
+      expect(await router.route(rerun)).toMatchObject({
         runner: null,
         reason: expect.stringContaining("Groundbox didn't start this repo's last job"),
       });
-      // Its other runs, and a first attempt, still go there.
-      expect((await router.route({ ...only, runId: 78 })).runner).toBe("groundbox-2vcpu");
-      expect((await router.route({ ...only, runAttempt: 1 })).runner).toBe("groundbox-2vcpu");
-      // A second miss from the same backlog counts for its own run too.
-      await router.providerMissed("groundbox", 1, true, Date.now() - 60_000, 78);
-      expect((await router.route({ ...only, runId: 78 })).runner).toBeNull();
     });
 
-    test("fails when the retry came from there, such as for a job ended by mistake", async () => {
-      const router = flagged();
-      await router.providerMissed("groundbox", 1, true, Date.now(), 1);
-      const retry = {
-        kind: "provider_missed" as const,
-        runner: "other" as const,
-        failedStep: "groundbox",
-        failedMachineId: null,
-        triggeredBy: null,
-      };
-      expect((await router.route({ ...only, retry })).runner).toBeNull();
+    test("goes back when a person re-ran it, or it got stuck somewhere else", async () => {
+      const router = await missedRouter();
+      expect((await router.route({ ...rerun, retry: null })).runner).toBe("groundbox-2vcpu");
+      const elsewhere = { ...retry, failedStep: "blacksmith" };
+      expect((await router.route({ ...rerun, retry: elsewhere })).runner).toBe("groundbox-2vcpu");
     });
 
-    test("still goes there while the provider runs the account's other jobs", async () => {
-      const router = flagged();
-      await router.providerMissed("groundbox", 1, true, Date.now(), 77);
+    test("goes back while the provider runs the account's other jobs", async () => {
+      const router = await missedRouter();
       vi.spyOn(router, "staysInLine").mockResolvedValue(true);
-      expect((await router.route(only)).runner).toBe("groundbox-2vcpu");
+      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
     });
 
-    test("still goes there with the flag off", async () => {
-      const router = flagged(false);
-      await router.providerMissed("groundbox", 1, true, Date.now(), 77);
-      expect((await router.route(only)).runner).toBe("groundbox-2vcpu");
+    test("goes back with the flag off", async () => {
+      const router = await missedRouter(false);
+      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
     });
   });
 
   test("skipsProvider says whether a pick skips a provider's runner type for the repo", async () => {
     const label = "blacksmith-2vcpu-ubuntu-2404";
     expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(false);
-    await router.providerMissed("groundbox", 1, false, Date.now(), 1);
+    await router.providerMissed("groundbox", 1, false, Date.now());
     expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 1)).toBe(true);
     expect(await router.skipsProvider("groundbox", "groundbox-2vcpu", 2)).toBe(false);
     const now = Date.now();
@@ -2022,7 +2015,7 @@ describe("Router: hosted providers that can't see the repo", () => {
     await router.providerPicked("groundbox", 1, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(true);
     expect(await router.providerSeen("groundbox", 2)).toBe(false);
-    await router.providerMissed("groundbox", 1, false, Date.now(), 1);
+    await router.providerMissed("groundbox", 1, false, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
   });
 });
