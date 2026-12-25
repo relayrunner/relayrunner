@@ -96,12 +96,20 @@ export const relaysPerWindow = ({ window, limit }: UsageOver) =>
 /** "Depot is turned off in the runner order", for a turned_off skip. */
 export const turnedOffText = (provider: string) => `${provider} is turned off in the runner order`;
 
+const DISK_FULL = "its disk is full";
+
 /** "its disk is full" or "its last 3 jobs failed in setup", for one machine_unhealthy machine. */
 export const unhealthyCauseText = ({
   cause,
   failures,
 }: Pick<MachineUnhealthy, "cause" | "failures">) =>
-  cause === "disk_full" ? "its disk is full" : `its last ${failures} jobs failed in setup`;
+  cause === "disk_full" ? DISK_FULL : `its last ${failures} jobs failed in setup`;
+
+/** The cause and failures unhealthyCauseText put in words, which a health issue keeps. */
+export const parseUnhealthyCause = (text: string): Pick<MachineUnhealthy, "cause" | "failures"> =>
+  text === DISK_FULL
+    ? { cause: "disk_full", failures: 1 }
+    : { cause: "setup_failed", failures: Number(/\d+/.exec(text)?.[0] ?? 0) };
 
 /**
  * "mac-mini is skipped because its disk is full", or "every machine that fits keeps failing jobs

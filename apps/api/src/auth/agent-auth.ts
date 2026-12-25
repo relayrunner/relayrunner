@@ -368,7 +368,7 @@ const AGENT_ROUTES: RegExp[] = [
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|auto-jobs|retry-settings|ai|provider-health|spend-totals|reset-days|provider-setup)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|auto-jobs|retry-settings|ai|provider-health|spend-totals|reset-days|provider-setup|alerts)$/,
   // What disconnecting a provider would change, read before the agent asks the person.
   /^\/api\/workspaces\/[^/]+\/providers\/[a-z0-9-]+\/disconnect$/,
   /^\/api\/machines$/,

@@ -19,6 +19,8 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { Unhealthy } from "./routing.ts";
 import { log } from "../log.ts";
+import { DAY_MS } from "../time.ts";
+import { openStalls, recordStalls } from "../alerts/provider-stalls.ts";
 
 // This many jobs in a row that didn't get going trip a runner type.
 export const TRIP_AFTER = 3;
@@ -44,6 +46,8 @@ export interface LabelHealth {
   backoffMs: number;
   // When the trial job went, or null while none is out.
   trialAt: number | null;
+  // When its newest missed job counted as missed. Not on states from before 2026-12-25.
+  missedAt?: number;
   // When it last recovered or someone cleared it: older jobs never trip it again.
   clearedAt: number | null;
 }
@@ -84,6 +88,12 @@ function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
 const outcomeAt = (job: JobSignal) =>
   job.startedAt ?? job.failedAt ?? job.queuedAt + MISSED_AFTER_MS;
 
+// When the newest missed job counted as missed, from outcomes in order.
+function lastMiss(outcomes: JobSignal[]) {
+  const job = outcomes.findLast((outcome) => outcome.missed);
+  return job && outcomeAt(job);
+}
+
 /**
  * The next state of every runner type with recent jobs or a state: trips one whose last TRIP_AFTER
  * outcomes were all misses, clears one a job got going on after it tripped, and backs off
@@ -104,12 +114,13 @@ export function updateHealth(
       .sort((a, b) => outcomeAt(a) - outcomeAt(b));
     if (state?.trippedAt != null) {
       const { trippedAt, trialAt } = state;
+      const missedAt = lastMiss(outcomes) ?? state.missedAt;
       if (outcomes.some((job) => job.startedAt !== null && job.startedAt >= trippedAt))
         changes.set(id, cleared(state, now));
       else if (trialAt !== null && outcomes.some((job) => job.missed && job.queuedAt >= trialAt)) {
         const backoffMs = Math.min(state.backoffMs * 2, MAX_BACKOFF_MS);
-        changes.set(id, { ...state, backoffMs, retryAt: now + backoffMs, trialAt: null });
-      }
+        changes.set(id, { ...state, backoffMs, retryAt: now + backoffMs, trialAt: null, missedAt });
+      } else if (missedAt !== state.missedAt) changes.set(id, { ...state, missedAt });
       continue;
     }
     const since = Math.max(now - WINDOW_MS, state?.clearedAt ?? 0);
@@ -125,11 +136,29 @@ export function updateHealth(
         retryAt: now + FIRST_BACKOFF_MS,
         backoffMs: FIRST_BACKOFF_MS,
         trialAt: null,
+        missedAt: outcomeAt(last.at(-1)!),
         clearedAt: state?.clearedAt ?? null,
       });
     } else if (state && (state.clearedAt ?? 0) < now - WINDOW_MS) changes.set(id, null);
   }
   return changes;
+}
+
+/** A runner type that isn't starting a workspace's jobs. */
+export type StalledRunner = Pick<LabelHealth, "key" | "label" | "misses">;
+
+/**
+ * The tripped runner types worth telling someone about. One nobody has sent a job for a day, such as
+ * a provider that left the runner order, stays tripped but is no longer anyone's problem.
+ */
+export function stalledRunners(states: Map<string, LabelHealth>, now: number): StalledRunner[] {
+  // Without a time of its last miss, its last trial's is close.
+  return [...states.values()]
+    .filter(
+      ({ trippedAt, retryAt, missedAt = retryAt }) =>
+        trippedAt !== null && missedAt >= now - DAY_MS,
+    )
+    .map(({ key, label, misses }) => ({ key, label, misses }));
 }
 
 /** What a pick does with a runner type: take it, take it as the trial job, or skip it. */
@@ -195,7 +224,8 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
 
 /**
  * Every 15 minutes: each workspace's jobs on hosted provider labels from the last WINDOW_MS (plus
- * the wait it takes to count as missed), handed to its Router.
+ * the wait it takes to count as missed), handed to its Router. The runner types it finds stalled are
+ * told to the workspace (src/alerts/provider-stalls.ts).
  */
 export async function sweepProviderHealth(env: Env, now = Date.now()) {
   const db = createDb(env.DB);
@@ -224,14 +254,24 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
       ),
     );
   const byWorkspace = jobSignals(rows, now);
-  const results = await Promise.allSettled(
-    [...byWorkspace].map(([workspaceId, jobs]) =>
-      env.ROUTER.getByName(workspaceId).updateHealth(jobs, now),
-    ),
+  // A workspace that stopped sending jobs is asked too, so its stall can clear.
+  const open = await openStalls(db);
+  const stalled: { workspaceId: string; runner: StalledRunner }[] = [];
+  const unread = new Set<string>();
+  await Promise.all(
+    [...new Set([...byWorkspace.keys(), ...open.keys()])].map(async (workspaceId) => {
+      try {
+        const jobs = byWorkspace.get(workspaceId) ?? [];
+        const runners = await env.ROUTER.getByName(workspaceId).updateHealth(jobs, now);
+        stalled.push(...runners.map((runner) => ({ workspaceId, runner })));
+      } catch (error) {
+        for (const key of open.get(workspaceId) ?? []) unread.add(key);
+        log.warn("provider.health_update_failed", "provider health update failed", {
+          workspaceId,
+          error,
+        });
+      }
+    }),
   );
-  for (const result of results)
-    if (result.status === "rejected")
-      log.warn("provider.health_update_failed", "provider health update failed", {
-        error: result.reason,
-      });
+  await recordStalls(db, stalled, unread, new Date(now));
 }

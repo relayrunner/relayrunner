@@ -58,7 +58,7 @@ export const NOTIFICATION_TYPES = {
     workspace: true,
     label: "Long job waits",
     description:
-      "When 3 or more routed jobs have each waited over 30 minutes for a runner, or one has waited over 2 hours.",
+      "When 3 or more routed jobs have each waited over 30 minutes for a runner, one has waited over 2 hours, or a provider stops starting your jobs.",
   },
   // To a workspace's owners and admins on Mondays (apps/api/src/reports/weekly-digest.ts).
   "weekly-digest": {

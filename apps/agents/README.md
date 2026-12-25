@@ -29,6 +29,7 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 | --------------------- | ---------------------------------------------------------------------------- |
 | `list_workspaces`     | The workspaces this connection reads, by id and name                         |
 | `get_workspace`       | One workspace, your role and its connected GitHub accounts                   |
+| `list_alerts`         | What's wrong now, as emailed to owners and admins, and how to fix it         |
 | `list_runners`        | Runners, their status, labels, pause state and current job                   |
 | `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)   |
 | `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result   |
@@ -45,6 +46,8 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 | `get_provider_setup`  | How far each runner cloud is set up: app, account, Router steps, what's left |
 | `connect_provider`    | Sends the person to the dashboard to install a provider's app or link it     |
 | `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team          |
+
+`get_workspace`, `list_runners`, `get_runner_order`, `list_runs`, `list_activity` and `get_run_failures` also read the open alerts (`GET /api/workspaces/:id/alerts`, `apps/api/src/alerts/open-alerts.ts`) and add their titles as `openAlerts` when there are any, so an agent notices a problem nobody asked it about.
 
 ## Connecting a provider
 

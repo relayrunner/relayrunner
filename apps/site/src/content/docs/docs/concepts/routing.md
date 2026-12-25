@@ -72,7 +72,9 @@ If a hosted provider's runner type leaves 3 jobs in a row waiting 10 minutes wit
 
 After 10 minutes, the Router sends one job back to try it. If that job gets past setup, the runner type is back in use. If not, the Router waits twice as long before the next try, up to an hour.
 
-The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay.
+The Router page shows each runner type it's skipping, with a **Try again now** button for owners and admins. When no other step can take a job, the Router still sends it to the skipped runner type rather than failing the relay. The job's route in **Activity** says it went there as a last resort, with why each other step couldn't take it.
+
+Owners and admins get [an email](/docs/dashboard/alerts#when-a-provider-stops-starting-jobs) when this starts, and agents and the CLI can list it as an open alert.
 
 **Re-run failed jobs** on GitHub sends a job straight back to the provider it had. If that provider fails it in setup again while the Router skips it, the relay runs again once the run finishes, so the job goes to the next step. This happens whether or not automatic retries are on.
 
@@ -103,6 +105,8 @@ If a hosted provider doesn't pick a job up within a minute, the Router ends the 
 While the Router moves a stuck job, GitHub sometimes gives it another job that's waiting for the same runner label. The Router can't hand that job back, so it ends it with a message that says it was taken by mistake, and re-runs it once the run finishes. When the Router can't tell which relay to re-run, the job goes back to the same provider. If that happens after the run has already been re-run twice, the job isn't re-run, and its message asks you to use **Re-run all jobs**. If several jobs in the run ended this way, the Router re-runs all of the run's failed jobs, including any that failed on their own.
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
+
+When the Router re-runs a job that got stuck and no other step can take it, it doesn't send the job back to that provider, where it would get stuck again. The job fails with the reason each step couldn't take it. It does go back if the provider is starting or running your other jobs, or if you re-run it yourself.
 
 A job stays in line past 10 minutes when the provider is only full and ending the job would do harm:
 

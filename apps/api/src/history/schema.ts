@@ -179,7 +179,7 @@ export const routeDecision = pgTable(
     step: text("step"),
     runner: text("runner"),
     skipped: jsonb("skipped")
-      .$type<{ key: string; reason: string; paused?: string[] }[]>()
+      .$type<{ key: string; reason: string; paused?: string[]; lastResort?: true }[]>()
       .notNull(),
     notInOrder: jsonb("not_in_order").$type<string[]>().notNull(),
     ownOrder: boolean("own_order").notNull().default(false),

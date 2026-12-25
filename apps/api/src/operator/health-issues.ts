@@ -11,6 +11,7 @@
 import type { WorkspaceProblem } from "@relayrunner/email";
 import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
+import { valuesOf } from "../db/values.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { providerName } from "@relayrunner/providers";
@@ -55,6 +56,9 @@ export const HEALTH_ISSUE_KINDS = {
   // Routed jobs waiting a long time for a runner (src/alerts/long-waits.ts). Nobody hears until
   // GitHub confirms they're still queued, so at once.
   "long-waits": { threshold: 1, workspace: true },
+  // A hosted provider's runner type stopped starting the workspace's jobs
+  // (src/alerts/provider-stalls.ts), which already takes 3 jobs in a row, so at once.
+  "provider-stalled": { threshold: 1, workspace: true },
   // The workspace passed its relay limit today (src/routing/usage-limits.ts), at once.
   "usage-limit": { threshold: 1, workspace: true },
 } satisfies Record<string, { threshold: number; workspace?: true; ownersEmailed?: true }>;
@@ -82,6 +86,15 @@ export const REMINDER_GAPS_MS = [2 * DAY_MS, 4 * DAY_MS];
 
 export type HealthIssueKind = keyof typeof HEALTH_ISSUE_KINDS;
 
+type Rules = typeof HEALTH_ISSUE_KINDS;
+
+/** The kinds a workspace's owners and admins hear about. */
+export type OwnerIssueKind = {
+  [K in HealthIssueKind]: Rules[K] extends { workspace: true } | { ownersEmailed: true }
+    ? K
+    : never;
+}[HealthIssueKind];
+
 /** One run of something that can fail: `error` is set when it failed. */
 export type Outcome = { key: string; kind: HealthIssueKind; error?: unknown };
 
@@ -105,10 +118,7 @@ export async function recordOutcomes(db: Db, outcomes: Outcome[], now = new Date
             .set({ clearedAt: now })
             .where(
               and(
-                inArray(
-                  issue.key,
-                  succeeded.map((outcome) => outcome.key),
-                ),
+                inArray(issue.key, valuesOf(succeeded.map((outcome) => outcome.key))),
                 isNull(issue.clearedAt),
               ),
             ),
@@ -220,7 +230,13 @@ export type HealthAlert = {
 };
 
 /** A problem due to be told to a workspace's owners and admins (src/alerts/workspace-alerts.ts). */
-export type WorkspaceAlert = { workspaceId: string; problem: WorkspaceProblem; reminder: boolean };
+export type WorkspaceAlert = {
+  workspaceId: string;
+  problem: WorkspaceProblem;
+  reminder: boolean;
+  /** When its issue opened, the earliest when it covers several. */
+  since: Date;
+};
 
 /**
  * The alerts due now, marked as sent: issues past their threshold that are due their first alert or
@@ -267,14 +283,18 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
   }
   await inOneBatch(db, [
     ...(cleared.length
-      ? [db.delete(issue).where(and(inArray(issue.key, cleared), isNotNull(issue.clearedAt)))]
+      ? [
+          db
+            .delete(issue)
+            .where(and(inArray(issue.key, valuesOf(cleared)), isNotNull(issue.clearedAt))),
+        ]
       : []),
     ...(told.length
       ? [
           db
             .update(issue)
             .set({ alerts: sql`${issue.alerts} + 1`, alertedAt: now })
-            .where(inArray(issue.key, told)),
+            .where(inArray(issue.key, valuesOf(told))),
         ]
       : []),
   ]);

@@ -769,6 +769,8 @@ export interface SkippedStep {
   platform?: ShapePlatform;
   key: RunnerKey;
   reason: SkipReason;
+  // The step that took the job anyway, because no other step could.
+  lastResort?: true;
   // machine_paused: the paused machines' names.
   paused?: string[];
   // machine_not_shared: the machines that fit but only run their owner's jobs.
@@ -1350,13 +1352,16 @@ export async function decideRoute(
     }
     return -1;
   };
+  // The whole walk, since what kept the other steps from the job is why this one got it.
+  const walked = (at: number) =>
+    skipped.map((step, index) => (index === at ? { ...step, lastResort: true as const } : step));
   let fallback = await lastResort(
     (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
   );
   if (fallback >= 0 && skipped[fallback].key === "machine") {
     const pick = await pickMachine(true, skipped[fallback].runners);
     if (typeof pick === "string")
-      return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
+      return { runner: pick, step: "machine", skipped: walked(fallback), notInOrder };
     fallback = await lastResort((step) => step.reason === "provider_unhealthy");
   }
   if (fallback < 0)
@@ -1365,7 +1370,7 @@ export async function decideRoute(
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
-    return { runner: job[key][0], step: key, skipped: skipped.slice(0, fallback), notInOrder };
+    return { runner: job[key][0], step: key, skipped: walked(fallback), notInOrder };
   }
   return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
 }

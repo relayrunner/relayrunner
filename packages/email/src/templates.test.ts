@@ -340,6 +340,26 @@ describe("templates", () => {
     expect(offer).not.toContain("Feedback");
   });
 
+  it("a provider that isn't starting jobs says what the Router does about it", () => {
+    const render = (labels: string[], skipping = true) =>
+      renderWorkspaceProblemEmail({
+        problems: [
+          { kind: "provider-stalled", providerName: "Depot", labels, misses: 4, skipping },
+        ],
+        workspace: "Acme",
+        slug: "acme",
+        dashboardUrl: "https://app.example",
+      });
+    const one = render(["depot-ubuntu-24.04"]);
+    expect(one.subject).toBe("Depot isn't starting your jobs (Acme)");
+    expect(one.text).toContain("The last 4 jobs sent to depot-ubuntu-24.04 waited over 10 minutes");
+    expect(one.text).toContain("sends new jobs to the next runner in your order");
+    expect(one.text).toContain("https://app.example/router?workspace=acme");
+    const three = render(["a", "b", "c"], false).text;
+    expect(three).toContain("The last few jobs sent to each of a, b and c waited");
+    expect(three).toContain("turned off, so jobs keep going to Depot");
+  });
+
   describe("jobs waiting a long time", () => {
     type Waiting = Extract<
       Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],

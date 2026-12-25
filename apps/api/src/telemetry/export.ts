@@ -141,7 +141,10 @@ export async function exportRun(env: Env, db: Db, message: WorkflowRunMessage) {
       route: decision
         ? {
             provider: decision.step,
-            skipped: decision.skipped.map(({ key, reason }) => `${key}: ${reason}`),
+            skipped: decision.skipped.flatMap(({ key, reason, lastResort }) =>
+              lastResort ? [] : [`${key}: ${reason}`],
+            ),
+            lastResort: decision.skipped.find((step) => step.lastResort)?.reason,
           }
         : null,
       retry: !!retried,

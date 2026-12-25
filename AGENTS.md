@@ -35,7 +35,7 @@ The API answers every failure with a code from `@relayrunner/errors`: `throw new
 
 ## Feature flags
 
-Use a Cloudflare Flagship flag when unreleased work changes what existing users see or how their CI behaves, or carries real risk, so it can merge and deploy before anyone sees it. Low-risk additions that change nothing until someone opts in, such as a new setting, don't need one. Guard both the API and the dashboard, following [docs/feature-flags.md](docs/feature-flags.md). Don't create or change flags in Flagship unless a maintainer asks.
+Ship changes on for everyone, without a flag. Each flag adds friction: someone has to create it, turn it on and retire it. Changing what people see or how their CI behaves isn't a reason by itself. Add a Cloudflare Flagship flag only for a specific reason, such as a feature that takes several PRs and would look broken until the last one, a trial with a few workspaces first, or a change you must be able to turn off faster than a deploy. Say the reason in the PR. Then guard both the API and the dashboard, following [docs/feature-flags.md](docs/feature-flags.md). Don't create or change flags in Flagship unless a maintainer asks.
 
 The dashboard's sample data (`apps/web/src/lib/sample`) is also a public demo: use made-up names, claim nothing about a real provider beyond its list price, and give a new `GET` a sample answer. See [docs/demo.md](docs/demo.md).
 
