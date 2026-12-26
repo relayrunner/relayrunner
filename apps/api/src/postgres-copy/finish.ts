@@ -48,12 +48,15 @@ class Finish extends ToPostgres {
       const to = await this.copyingTo();
       if (to === "d1") return true;
       if (!to) await this.startState();
-      // After a reset there's nothing to copy.
-      const isEmpty = !(await this.read(IS_USED)).rows[0]!.used;
-      // Asked before taking the lease, so the copier can go on until it's ready.
-      const problem = await this.unready(isEmpty);
-      if (problem) return this.refuse(problem);
-      if (await this.takeOver()) return this.finishNow(isEmpty);
+      // D1 is left to the request that's finishing, which reads the last changes from it.
+      if (!(await this.isFinishing())) {
+        // After a reset there's nothing to copy.
+        const isEmpty = !(await this.read(IS_USED)).rows[0]!.used;
+        // Asked before taking the lease, so the copier can go on until it's ready.
+        const problem = await this.unready(isEmpty);
+        if (problem) return this.refuse(problem);
+        if (await this.takeOver()) return this.finishNow(isEmpty);
+      }
       if (Date.now() > until) return false;
       await sleep(250);
     }
@@ -72,6 +75,15 @@ class Finish extends ToPostgres {
       `begin; select pg_advisory_xact_lock(hashtext('d1_copy')); ${STATE}
         update d1_copy.state set copying_to = 'postgres' where copying_to is null; commit`,
     );
+  }
+
+  /** Whether another request holds the lease. */
+  private async isFinishing() {
+    const { rowCount } = await this.client.query(
+      "select 1 from d1_copy.state where holder like 'finish %' and held_until >= $1",
+      [Date.now()],
+    );
+    return rowCount === 1;
   }
 
   /** Takes the lease from the copier, which stops at its next step, but not from another request. */

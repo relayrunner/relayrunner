@@ -698,6 +698,21 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       expect(await finish()).toBe(true);
     });
 
+    test("a request leaves D1 alone while another one finishes the copy", async () => {
+      await close();
+      const until = Date.now() + 500;
+      await query("update d1_copy.state set holder = 'finish other', held_until = $1", [until]);
+      const asked: number[] = [];
+      const DB = {
+        prepare: (sql: string) => {
+          asked.push(Date.now());
+          return env.DB.prepare(sql);
+        },
+      } as D1Database;
+      expect(await finishCopy({ ...env, DB } as Env)).toBe(true);
+      expect(asked[0]).toBeGreaterThan(until);
+    });
+
     test("an early switch goes on copying to Postgres first", async () => {
       await addUsage(1, "a");
       await listForeignKeys();
