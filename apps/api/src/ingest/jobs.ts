@@ -1,3 +1,4 @@
+import { routeIdFromLabels } from "../routing/labels.ts";
 import { copyToHistory } from "../history/copy-queue.ts";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import { hostedProviderOf } from "@relayrunner/providers";
@@ -12,7 +13,6 @@ import { and, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { WorkflowJobState } from "../github/actions-api.ts";
 import type { InstallationLookup } from "../github/installations.ts";
-import { routeIdFromLabels } from "../routing/routing.ts";
 
 type WorkflowJobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
 

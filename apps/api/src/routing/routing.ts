@@ -9,7 +9,7 @@
 // 3. The `queued` webhook for that job claims the route (same repo, same run) and the machine's
 //    MachineLink mints a JIT runner on the label and sends the machine a `run` message.
 
-import { usesRelayRunner } from "./labels.ts";
+import { routeIdFromLabels, usesRelayRunner } from "./labels.ts";
 import {
   type HostedProviderId,
   isProviderLabel,
@@ -73,10 +73,6 @@ import {
 import { context, dictionary, scalar } from "./pipeline-context.ts";
 import type { AccountUsage } from "@relayrunner/api-types";
 
-export const ROUTE_LABEL_PREFIX = "rr-";
-// 12 lowercase hex characters.
-const ROUTE_LABEL = /^rr-([0-9a-f]{12})$/;
-
 // How long a picked machine is held for its route's job before the hold lapses. The job is
 // normally queued seconds after the pick finishes.
 export const ROUTE_HOLD_MS = 10 * 60_000;
@@ -117,17 +113,6 @@ export interface Route {
 export function newRouteId() {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export const routeLabel = (routeId: string) => `${ROUTE_LABEL_PREFIX}${routeId}`;
-
-/** The route id of the first `rr-<route id>` label, or null. GitHub labels ignore case. */
-export function routeIdFromLabels(labels: string[]): string | null {
-  for (const label of labels) {
-    const match = ROUTE_LABEL.exec(label.toLowerCase());
-    if (match) return match[1];
-  }
-  return null;
 }
 
 /**

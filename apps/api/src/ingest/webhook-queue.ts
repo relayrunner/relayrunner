@@ -15,7 +15,7 @@
  * keyed on the job's state, not on arrival order.
  */
 import { sendUninstallEvent } from "../operator/product-events.ts";
-import { usesRelayRunner } from "../routing/labels.ts";
+import { routeIdFromLabels, routeLabel, usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
@@ -59,7 +59,6 @@ import { retryFailedRun } from "../routing/retries.ts";
 import { noteLongWait } from "../routing/long-waits.ts";
 import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
 import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
-import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";

@@ -19,7 +19,8 @@ import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
 import { HOUR_MS } from "../time.ts";
 import { readDecisions } from "../reports/route-decision-read.ts";
-import { ROUTE_LABEL_PREFIX, ROUTE_TTL_MS } from "../routing/routing.ts";
+import { ROUTE_LABEL_PREFIX } from "../routing/labels.ts";
+import { ROUTE_TTL_MS } from "../routing/routing.ts";
 import { leadReason } from "../reports/unroutable.ts";
 import type {
   ReasonCount,

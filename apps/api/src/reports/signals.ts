@@ -22,6 +22,7 @@
  * Those queries run on D1 or on its copy in Postgres (job-source.ts), so they're written for both.
  * Pull requests' folders, prices and signal_day are only in D1.
  */
+import { routeIdFromLabels } from "../routing/labels.ts";
 import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
 import { cents, SHORT_JOB_SECONDS } from "./runner-rates.ts";
@@ -73,7 +74,6 @@ import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import type { ReportWindow } from "./report-window.ts";
 import { LIVE_DAYS, DAY_MS, utcDay } from "../time.ts";
-import { routeIdFromLabels } from "../routing/routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import {
   type Part,
