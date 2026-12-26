@@ -75,6 +75,7 @@ Reports that can read from Postgres:
 - The Usage page's totals, runners, repositories and routed jobs (`GET /api/usage`). Hours and days the job rollup has built still come from D1, so only the newest jobs, or all of a filtered report's, are read from Postgres.
 - The Overview page (`GET /api/overview`), which reads only the hours and days the job rollup hasn't built yet
 - Agents' breakdowns (`GET /api/usage/breakdown`), which read all of a cut the job rollup doesn't hold, such as by person or trigger, and all of a filtered one
+- A filtered Signals page (`GET /api/signals`) and the runs behind a signal (`GET /api/signals/runs`), except when filtered by folder. Without a filter, the page reads the days the hourly task saved in D1. The task itself reads today's jobs from D1, with the same SQL.
 
 Both databases run the same SQL, so write it for both:
 
@@ -86,9 +87,12 @@ Both databases run the same SQL, so write it for both:
 - `cross join` with the condition in `where`, not `on`.
 - Lowercase what `like` matches, since it ignores case only in D1, and give `coalesce` values of one type.
 - Pass `source.owner` to `inWorkspace`. Workspaces aren't in Postgres, so there it's the installation's number.
-- Look up whether a repository is public afterwards, with `repoPrivacy`. Repositories aren't in Postgres either.
+- Look up whether a repository is public afterwards, with `repoPrivacy`. Repositories aren't in Postgres either, and neither are the folders a pull request changed (`readPullRequests` in `signals.ts`).
+- Join `workflow_run` on its `installation_id` too, or Postgres can read every workspace's runs for the join.
+- Compare two values that can be null with `is not distinct from`, since `a is b` only works in D1.
+- Don't count on the order of rows without an `order by`. The two databases answer in different orders.
 
-Saved days, prices and machine names stay in D1. To move another report, give it a `source`, and add it to `job-source.test.ts`, which checks that both databases give the same answer.
+Saved days, prices and machine names stay in D1. To move another report, give it a `source`, and test that both databases give the same answer, as `job-source.test.ts` and `signals-source.test.ts` do.
 
 ## Tests
 
