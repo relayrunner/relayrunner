@@ -60,7 +60,7 @@ export class ToD1 extends Run {
     );
     await this.ask(() =>
       this.d1.batch([
-        ...old.map(({ name }) => this.d1.prepare(`drop trigger if exists ${name}`)),
+        ...old.map(({ name }) => this.d1.prepare(`drop trigger if exists "${name}"`)),
         this.d1.prepare(`drop table if exists ${CHANGES}`),
       ]),
     );

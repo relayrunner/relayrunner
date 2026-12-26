@@ -77,6 +77,10 @@ export const TURN = `with again as (delete from d1_copy.progress)
   update d1_copy.state set
     change_position = 0, copying_to = $1, refused_to = null, closing = false, d1_runs = 0`;
 
+/** Tables whose columns aren't the ones they were copied with. */
+const OLD_COLUMNS = `json_to_recordset($1) as now (name text, columns text)
+  where p.table_name = now.name and p.columns is distinct from now.columns`;
+
 /** Whether a database holds anybody's rows. The migrations add a few of their own to other tables. */
 export const IS_USED =
   'select exists (select 1 from "user") or exists (select 1 from github_installation) as used';
@@ -222,10 +226,18 @@ export abstract class Run {
     await this.client.query(
       `update d1_copy.progress as p set
           position = null, done_at = null, passes = 0, rows = 0, differed = 0, columns = now.columns
-        from json_to_recordset($1) as now (name text, columns text)
-        where p.table_name = now.name and p.columns is distinct from now.columns`,
-      [JSON.stringify(TABLES.map(({ name, columns }) => ({ name, columns: names(columns) })))],
+        from ${OLD_COLUMNS}`,
+      [columnsNow()],
     );
+  }
+
+  /** How many tables have other columns than when they were copied. */
+  protected async countOldColumns() {
+    const { rows } = await this.client.query(
+      `select count(*)::int as tables from d1_copy.progress as p, ${OLD_COLUMNS}`,
+      [columnsNow()],
+    );
+    return rows[0].tables as number;
   }
 
   private async takeLease() {
@@ -452,6 +464,9 @@ export abstract class Run {
 
 /** A table to read next, and how far its pass got. */
 export type Next = { table: CopiedTable; position: string | null; passes: number };
+
+const columnsNow = () =>
+  JSON.stringify(TABLES.map(({ name, columns }) => ({ name, columns: names(columns) })));
 
 export const names = (columns: string[], of = "") =>
   columns.map((column) => `${of}"${column}"`).join(", ");
