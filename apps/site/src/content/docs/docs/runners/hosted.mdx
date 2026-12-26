@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox and Jog for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox and Lizard for personal accounts.
 
 ## The providers
 
@@ -61,6 +61,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Heaven     | `heaven`     |
 | Tuist      | `tuist`      |
 | Beam       | `beam`       |
+| bead       | `bead`       |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -165,6 +166,10 @@ Tuist runs macOS on Apple silicon and Linux x64 next to its build cache. Every a
 <Provider id="beam" />
 
 Beam runs Linux x64 on Ubuntu 24.04 with Docker in five sizes: `beam-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-`, `-16vcpu-` and `-32vcpu-`, with 4 GB of memory a vCPU and 50 GB of disk. Each job gets a fresh VM, billed per second. The Developer plan is $20 a month with $20 of usage included, and runs up to 30 vCPUs at once. Team is $89 a month plus usage, and runs up to 1,000. While your Beam workspace is at its limit or out of credit, Beam leaves new jobs queued. To set it up, open Virtual Machines, then GitHub Runners in Beam's dashboard and select Connect GitHub. It works for organizations and personal accounts.
+
+<Provider id="bead" />
+
+bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare `bead` (4), `bead-large` (8) and `bead-xlarge` (16), at one price per vCPU-minute with memory and disk included, billed per second from prepaid credit. There's no free tier, and a job starts once the organization's credit covers its full time limit. Organizations and personal accounts. Pull requests from forks of public repos never run on bead, so the Router skips it for public repos.
 
 ## Good to know
 

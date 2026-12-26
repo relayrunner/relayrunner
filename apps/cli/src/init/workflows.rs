@@ -1311,6 +1311,8 @@ mod tests {
         );
         assert_eq!(hosted_provider_of("tuist-xcode-26-4"), Some("tuist"));
         assert_eq!(hosted_provider_of("beam-4vcpu-ubuntu-2404"), Some("beam"));
+        assert_eq!(hosted_provider_of("bead"), Some("bead"));
+        assert_eq!(hosted_provider_of("bead-xlarge"), Some("bead"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1728,6 +1730,7 @@ jobs:
                 "avrea",
                 ("windows", None, Some(16)),
             ),
+            ("bead-large", "bead", ("linux", None, None)),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

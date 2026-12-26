@@ -66,6 +66,11 @@ describe("labelRate", () => {
     ["namespace", "nscloud-windows-2022-amd64-4x8", "windows", 4],
     ["namespace", "nscloud-macos-sequoia-arm64-6x14", "macos", 6],
     ["namespace", "nscloud-macos-sequoia-arm64-12x56", "macos", 18],
+    ["bead", "bead-small", "linux", 2],
+    ["bead", "bead", "linux", 4],
+    ["bead", "bead-xlarge", "linux", 16],
+    ["bead", "bead-small-snapshot-ci-compiler", "linux", 2],
+    ["bead", "bead-snapshot-ci-tools", "linux", 4],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -79,6 +84,8 @@ describe("labelRate", () => {
     expect(labelRate("beam", "beam-64vcpu-ubuntu-2404")).toBeNull();
     // A profile the account made can be any size.
     expect(labelRate("tuist", "tuist-linux-large")).toBeNull();
+    expect(labelRate("bead", "bead-medium")).toBeNull();
+    expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
   });
 });
 

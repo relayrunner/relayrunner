@@ -160,6 +160,12 @@ import beamPrices from "./beam/prices.json" with { type: "json" };
 import beamPlans from "./beam/plans.json" with { type: "json" };
 import beamLabels from "./beam/labels.ts";
 
+import bead from "./bead/provider.json" with { type: "json" };
+import beadRunners from "./bead/runners.json" with { type: "json" };
+import beadPrices from "./bead/prices.json" with { type: "json" };
+import beadPlans from "./bead/plans.json" with { type: "json" };
+import beadLabels from "./bead/labels.ts";
+
 import githubPrices from "./github/prices.json" with { type: "json" };
 
 export interface CatalogProvider {
@@ -199,6 +205,7 @@ export const CATALOG_IDS = [
   "heaven",
   "tuist",
   "beam",
+  "bead",
 ] as const;
 export type CatalogId = (typeof CATALOG_IDS)[number];
 
@@ -400,6 +407,13 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
     prices: beamPrices as PricesManifest,
     plans: beamPlans as PlansManifest,
     labels: beamLabels,
+  },
+  bead: {
+    provider: bead as ProviderManifest,
+    runners: beadRunners as RunnersManifest,
+    prices: beadPrices as PricesManifest,
+    plans: beadPlans as PlansManifest,
+    labels: beadLabels,
   },
 };
 
