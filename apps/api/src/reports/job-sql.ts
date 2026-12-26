@@ -8,6 +8,7 @@ import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "../db/index.ts";
 import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
+import { routeLabel } from "../routing/routing.ts";
 
 const table = schema.jobTiming;
 
@@ -26,6 +27,14 @@ export const RUNNER_FAILED = sql`(${table.conclusion} = 'failure' and not ${tabl
 
 /** A job's `runs-on` labels, as JSON text. */
 export const LABELS_TEXT = sql`cast(${table.labels} as text)`;
+
+/**
+ * LABELS_TEXT for reports that group jobs by it. Every job on a connected machine has a label of its
+ * own (`rr-<route id>`), which says nothing its machine doesn't, so those all get the same one.
+ */
+export const groupLabels = () => sql`case when ${table.machineId} is not null
+    and ${LABELS_TEXT} like ${JSON.stringify([routeLabel("_".repeat(12))])}
+  then ${JSON.stringify([routeLabel("0".repeat(12))])} else ${LABELS_TEXT} end`;
 
 /** A pick (`runs-on: relayrunner`): it only routes its run. */
 export const PICK = sql`lower(${LABELS_TEXT}) like ${`%"${RELAYRUNNER_LABEL}"%`}`;

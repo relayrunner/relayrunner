@@ -235,7 +235,7 @@ describe("saved report days", () => {
     expect(timed.length).toBeGreaterThan(0);
 
     expect(await saveAll(ws.installationId)).toBe(16);
-    expect(await savedRows(ws.installationId)).toHaveLength(16 * 5);
+    expect(await savedRows(ws.installationId)).toHaveLength(16 * 6);
     expect(await reports(ws.id)).toEqual(before);
   });
 
@@ -318,7 +318,7 @@ describe("saved report days", () => {
     await markJobsDirty(db, ws.installationId, sql`completed_at = ${late + HOUR_MS}`, NOW);
     expect(await flow()).toBe(3);
     await runJobRollup(db, ws.installationId, NOW);
-    expect(await savedRows(ws.installationId)).toHaveLength(15);
+    expect(await savedRows(ws.installationId)).toHaveLength(18);
     expect(await flow()).toBe(3);
   });
 
@@ -372,21 +372,24 @@ describe("saved report days", () => {
   });
 
   // Each run that catches up does the rest of the hourly rollup too, so these wait for the hour.
-  test.each(["job-estimates", "run-parts"])("saves %s a day an hour", async (report) => {
-    const ws = await workspace();
-    await fill(ws);
-    await saveAll(ws.installationId);
-    await db.run(sql`delete from job_report_day
+  test.each(["job-estimates", "run-parts", "jobs"])(
+    "saves %s four days an hour",
+    async (report) => {
+      const ws = await workspace();
+      await fill(ws);
+      await saveAll(ws.installationId);
+      await db.run(sql`delete from job_report_day
       where installation_id = ${ws.installationId} and report = ${report}`);
-    const saved = async () =>
-      (await savedRows(ws.installationId)).filter((row) => row.report === report).length;
-    for (const days of [1, 2]) {
-      expect(await saveNextReportDays(db, ws.installationId, oldestRollupDay(NOW), TODAY)).toBe(
-        false,
-      );
-      expect(await saved()).toBe(days);
-    }
-  });
+      const saved = async () =>
+        (await savedRows(ws.installationId)).filter((row) => row.report === report).length;
+      for (const days of [4, 8]) {
+        expect(await saveNextReportDays(db, ws.installationId, oldestRollupDay(NOW), TODAY)).toBe(
+          false,
+        );
+        expect(await saved()).toBe(days);
+      }
+    },
+  );
 
   test("splits a day whose prices changed partway", async () => {
     const ws = await workspace();
@@ -491,10 +494,12 @@ describe("saved report days", () => {
     // Router setup and job estimates only look back a month.
     expect((await savedRows(ws.installationId)).map((row) => row.report)).toEqual([
       "job-times",
+      "jobs",
       "router-flow",
       "run-parts",
       "job-estimates",
       "job-times",
+      "jobs",
       "router-flow",
       "router-setup",
       "run-parts",
@@ -503,7 +508,7 @@ describe("saved report days", () => {
     expect(await days()).toEqual([TODAY - 3 * DAY_MS]);
   });
 
-  test("the rollup saves a day a run, and a marked day again", async () => {
+  test("the rollup saves a day a run, or a few of a gradual report, and a marked day again", async () => {
     const ws = await workspace();
     await upToDate(ws.installationId);
     for (const day of [2, 3])
@@ -511,10 +516,10 @@ describe("saved report days", () => {
         .insert(schema.jobTiming)
         .values(timing(ws.installationId, TODAY - day * DAY_MS + HOUR_MS));
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(true);
-    expect(await savedRows(ws.installationId)).toHaveLength(5);
+    expect(await savedRows(ws.installationId)).toHaveLength(3 * 1 + 3 * 2);
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(false);
     const rows = await savedRows(ws.installationId);
-    expect(rows).toHaveLength(10);
+    expect(rows).toHaveLength(6 * 2);
 
     await db
       .insert(schema.jobTiming)
