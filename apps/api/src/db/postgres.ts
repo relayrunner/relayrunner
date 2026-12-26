@@ -1,4 +1,5 @@
 import { types, type Client, type QueryArrayConfig, type QueryConfig } from "pg";
+import { isRetryable, markUnsaved } from "./errors.ts";
 
 /**
  * Postgres behind D1's API, so the same queries run on either database while the app moves from one
@@ -8,7 +9,26 @@ import { types, type Client, type QueryArrayConfig, type QueryConfig } from "pg"
  * It changes as little SQL as it can. A query that only SQLite understands is better rewritten so
  * that both do, and SQLite functions with no rewrite are defined in Postgres (postgres-functions.ts).
  */
-export function postgresD1(client: Client): D1Database {
+export function postgresD1(connect: () => Promise<Client>): D1Database {
+  // Opened for the first query, and again for the next one after it drops.
+  let connection: Promise<Client> | undefined;
+  const connected = () => {
+    if (connection) return connection;
+    const opening = connect();
+    const forget = () => {
+      if (connection === opening) connection = undefined;
+    };
+    // The query that was running gets the error. Unheard, it would also be an uncaught one.
+    opening.then((client) => client.on("error", forget).on("end", forget), forget);
+    return (connection = opening);
+  };
+  // After a failover the old primary may keep its connections, and refuse every write on them.
+  const leaveIfAway = (client: Client, error: unknown) => {
+    if (!isRetryable(error)) return;
+    connection = undefined;
+    client.end().catch(() => {});
+  };
+
   // One connection, so a batch's transaction has to keep other statements out.
   let last: Promise<unknown> = Promise.resolve();
   const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
@@ -22,24 +42,43 @@ export function postgresD1(client: Client): D1Database {
    * transaction: when two would end differently than one after the other, Postgres refuses one, and
    * it runs again. A write is a whole statement or batch, so nothing outside it is repeated.
    */
-  const write = <T>(work: () => Promise<T>) =>
+  const write = <T>(work: (client: Client) => Promise<T>) =>
     inTurn(async () => {
       for (let tries = 1; ; tries++) {
+        const client = await connected().catch((error) => {
+          throw markUnsaved(error);
+        });
+        let committing = false;
         try {
           await client.query("begin isolation level serializable");
-          const result = await work();
+          const result = await work(client);
+          committing = true;
           await client.query("commit");
           return result;
         } catch (error) {
           // A lost connection has nothing to roll back, and its own error says more.
           await client.query("rollback").catch(() => {});
+          // Postgres keeps nothing before the commit. After it, the answer may be all that was lost.
+          if (!committing) markUnsaved(error);
+          leaveIfAway(client, error);
           if (tries === MAX_TRIES || !isConflict(error)) throw error;
           await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
         }
       }
     });
 
-  const run = async (statement: Statement) => {
+  const read = <T>(work: (client: Client) => Promise<T>) =>
+    inTurn(async () => {
+      const client = await connected();
+      try {
+        return await work(client);
+      } catch (error) {
+        leaveIfAway(client, error);
+        throw error;
+      }
+    });
+
+  const run = async (client: Client, statement: Statement) => {
     const { rows, command, rowCount } = await send(client, statement);
     const changes = command === "SELECT" ? 0 : (rowCount ?? 0);
     return { success: true as const, results: rows, meta: meta(changes) };
@@ -54,11 +93,11 @@ export function postgresD1(client: Client): D1Database {
       return new Statement(this.sql, values.map(toPostgres));
     }
     // Reads need no transaction: each sees one moment's data.
-    private send<T>(work: () => Promise<T>) {
-      return /^\s*select\b/i.test(this.sql) ? inTurn(work) : write(work);
+    private send<T>(work: (client: Client) => Promise<T>) {
+      return /^\s*select\b/i.test(this.sql) ? read(work) : write(work);
     }
     all() {
-      return this.send(() => run(this));
+      return this.send((client) => run(client, this));
     }
     run() {
       return this.all();
@@ -69,7 +108,7 @@ export function postgresD1(client: Client): D1Database {
       return column === undefined ? row : row[column];
     }
     async raw() {
-      return (await this.send(() => send(client, this, "array"))).rows;
+      return (await this.send((client) => send(client, this, "array"))).rows;
     }
   }
 
@@ -77,13 +116,13 @@ export function postgresD1(client: Client): D1Database {
     prepare: (sql: string) => new Statement(sql),
     // D1 runs a batch as one transaction.
     batch: (statements: Statement[]) =>
-      write(async () => {
+      write(async (client) => {
         const results = [];
-        for (const statement of statements) results.push(await run(statement));
+        for (const statement of statements) results.push(await run(client, statement));
         return results;
       }),
     exec: (sql: string) =>
-      inTurn(async () => {
+      read(async (client) => {
         await client.query(sql);
         return { count: 1, duration: 0 };
       }),

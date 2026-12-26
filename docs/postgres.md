@@ -18,6 +18,12 @@ The layer keeps D1's promise. Every write, a single statement or a batch, is a `
 - Every write to these tables has to go through the layer. Postgres only compares serializable transactions with each other.
 - Keep writes short, and do long reads before them, as the job rollup does. A long write loses to the short ones around it and starts over.
 
+## When Postgres goes away
+
+A restart, a failover or a dropped connection lasts seconds, and `isRetryable` in [`src/db/errors.ts`](../apps/api/src/db/errors.ts) knows Postgres's and Hyperdrive's words for them. The layer opens a new connection, and the same retries as on D1 apply ([`src/db/retry.ts`](../apps/api/src/db/retry.ts)), for up to 8 minutes inside a pick.
+
+Writes are retried too, which D1 never allows. Postgres keeps nothing until the commit, so a write that failed before it can run again. One that failed during the commit can't, because only the answer may have been lost.
+
 ## Writing SQL that runs on both
 
 Queries built with Drizzle need no care. In SQL written by hand:
@@ -61,5 +67,6 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing.
-- A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused.
+- Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
+- A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.
 - Postgres picks its own indexes and join order, whatever `indexed by` and `cross join` say, and the tests that check for full table reads only run on SQLite. Check the plans of the queries on the big tables (`job_timing`, `workflow_run`, `route_decision`) against a full copy.

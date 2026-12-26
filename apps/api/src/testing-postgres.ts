@@ -17,7 +17,7 @@ const urlOf = (database: string) => {
   return url.href;
 };
 
-async function connect(connectionString: string) {
+export async function connect(connectionString: string) {
   const client = new Client({ connectionString });
   // Dropping a database ends its connections, which is no test's business.
   client.on("error", () => {});
@@ -62,8 +62,11 @@ export async function createTestPostgres(testFile: string | undefined) {
   names.push(name);
   for (const old of done) await server.query(`drop database ${old} with (force)`);
   await server.query(`create database ${name} template ${TEMPLATE} strategy file_copy`);
-  return postgresD1(await connect(urlOf(name)));
+  return postgresD1(() => connect(urlOf(name)));
 }
 
 /** Another connection to the database this worker made last, for a test where two requests race. */
-export const connectAgain = async () => postgresD1(await connect(urlOf(names.at(-1)!)));
+export function connectAgain(open = connect) {
+  const url = urlOf(names.at(-1)!);
+  return postgresD1(() => open(url));
+}
