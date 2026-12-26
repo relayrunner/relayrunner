@@ -1,4 +1,5 @@
 import type { UnhealthyMachine } from "../../durable-objects/router.ts";
+import { recentMachineFailures, shownFailures } from "../../operator/machine-issues.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -40,6 +41,7 @@ import {
   revokeMachines,
   setMachineSharing,
 } from "../../machines/machines.ts";
+import type { RecentFailures } from "@relayrunner/activity";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { canControlMachine, requireManager } from "../../auth/roles.ts";
@@ -224,6 +226,12 @@ export const machineRoutes = new Hono<AppEnv>()
         return {};
       }
     })();
+    // How often they failed lately, which outlasts the skip. The page loads without it too, and
+    // agents have list_alerts.
+    const loadingFailures: Promise<Record<string, RecentFailures>> =
+      !c.var.agent && rows.length > 0
+        ? recentMachineFailures(c.var.db, c.var.workspace.id).catch(() => ({}))
+        : Promise.resolve({});
     const github = new Map(
       await Promise.all(
         [...reads].map(async ([key, { installationId, scope }]) => {
@@ -281,7 +289,11 @@ export const machineRoutes = new Hono<AppEnv>()
     const otherStatuses = await Promise.all(
       others.map(({ machine }) => c.env.MACHINE_LINK.getByName(machine.id).status()),
     );
-    const [releases, health] = await Promise.all([loadingReleases, loadingHealth]);
+    const [releases, health, failures] = await Promise.all([
+      loadingReleases,
+      loadingHealth,
+      loadingFailures,
+    ]);
     return c.json({
       usedMacApp,
       others: others.map(({ machine, workspaces }, i) => ({
@@ -314,6 +326,8 @@ export const machineRoutes = new Hono<AppEnv>()
           job: jobs.get(row.machine.id)?.[0] ?? null,
           // Set while the Router skips it because its jobs keep failing in setup.
           unhealthy: health[row.machine.id] ?? null,
+          // How often that happened, kept until it's been fine for 3 days.
+          recentFailures: shownFailures(failures[row.machine.id], row.machine.id in health),
         };
         if (row.machine.source !== "github")
           return {

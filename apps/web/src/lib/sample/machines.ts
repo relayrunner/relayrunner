@@ -62,6 +62,19 @@ const busy = (key: string, slots: number): Pick<Machine, "status" | "job" | "job
   };
 };
 
+/** The machine as it looks when its disk keeps filling up: skipped now, or working again. */
+export const failingMachine = (machine: Machine, skipped: boolean): Machine => ({
+  ...machine,
+  canRevoke: true,
+  unhealthy: skipped ? { cause: "disk_full", failures: 1, retryAt: Date.now() + 600_000 } : null,
+  recentFailures: {
+    cause: "disk_full",
+    times: 4,
+    since: Date.now() - 50 * 3_600_000,
+    recoveredAt: skipped ? null : Date.now() - 20 * 60_000,
+  },
+});
+
 export const SAMPLE_MACHINES: Machine[] = [
   { ...SAMPLE_MACHINE, ...busy(RUNNERS.adaMbp.key, 4) },
   {

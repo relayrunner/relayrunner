@@ -1,3 +1,4 @@
+import { sinceText } from "./since-text.ts";
 import { escapeHtml, renderEmailCard, type RenderedEmail, withUnsubscribe } from "./card.ts";
 import { joinNames } from "./machine-connected.ts";
 
@@ -229,15 +230,6 @@ const runnerLink = (input: { dashboardUrl: string; slug?: string; machineId: str
   ),
   label: "Open the runner",
 });
-
-/** "20 minutes", "3 hours", "2 days": how long something has been going on, roughly. */
-function sinceText(since: Date, now = new Date()) {
-  const minutes = Math.max(1, Math.round((now.getTime() - since.getTime()) / 60_000));
-  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
-  if (minutes < 120) return unit(minutes, "minute");
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? unit(hours, "hour") : unit(Math.round(hours / 24), "day");
-}
 
 /** A problem in words: what's wrong, what it does and how to fix it, and the page that helps. */
 export type ProblemCopy = { title: string; body: string; url: string; label: string };

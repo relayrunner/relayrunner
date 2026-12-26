@@ -26,7 +26,7 @@ import { log, withLogContext } from "../log.ts";
  * How long a skipped machine has to go without failing before its problem counts as fixed. Three
  * days, so a machine that sits idle over a weekend doesn't look fixed on Monday.
  */
-const MACHINE_FIXED_AFTER_MS = 3 * DAY_MS;
+export const MACHINE_FIXED_AFTER_MS = 3 * DAY_MS;
 
 /**
  * Failures in a row before anyone hears: three runs of a cron task; both tries of a queued task in

@@ -147,6 +147,33 @@ describe("attentionItems", () => {
     ]);
   });
 
+  test("a machine that keeps failing stays listed while it works, but not after one failure", () => {
+    const recentFailures = {
+      cause: "disk_full" as const,
+      times: 4,
+      since: Date.now() - 50 * 3_600_000,
+      recoveredAt: Date.now(),
+    };
+    const flaky = machine({ id: "f", name: "build-box", recentFailures });
+    const once = machine({
+      id: "o",
+      name: "mini",
+      recentFailures: { ...recentFailures, times: 1 },
+    });
+    const skipped = machine({
+      id: "s",
+      name: "studio",
+      recentFailures: { ...recentFailures, recoveredAt: null },
+      unhealthy: { cause: "disk_full", failures: 1, retryAt: 0 },
+    });
+    const items = attentionItems([flaky, once, skipped], NO_LIVE_JOBS);
+    expect(items.map(({ text }) => text)).toEqual([
+      "build-box keeps running out of disk: jobs started failing 4 times in the last 2 days",
+      "studio is skipped because its disk is full. Jobs started failing 4 times in the last 2 days",
+    ]);
+    expect(items[0]!.fix).toEqual({ kind: "runner", machine: flaky });
+  });
+
   test("an online machine running out of disk, unless it's already skipped for it", () => {
     const disk = (freeMb: number) => ({
       online: true,

@@ -1,7 +1,7 @@
 import { AppError } from "@relayrunner/errors";
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import type { MachineUnhealthy } from "@relayrunner/activity";
+import type { MachineUnhealthy, RecentFailures } from "@relayrunner/activity";
 import type { MachineDevice, MachineVm } from "./device.ts";
 /**
  * A machine jobs can route to (GET /api/machines): enrolled with `relayrunner connect`, or a
@@ -32,6 +32,8 @@ export type Machine = {
    * full, or its last few jobs failed in "Set up job". Missing from an API that predates it.
    */
   unhealthy?: Omit<MachineUnhealthy, "machine"> | null;
+  /** How often that happened, kept until it's been fine for 3 days. Missing from an older API. */
+  recentFailures?: RecentFailures | null;
   /** Whether the signed-in user may revoke it. Missing from an API that predates roles. */
   canRevoke?: boolean;
   /** "github" for a runner added from GitHub. Missing from an API that predates them. */
