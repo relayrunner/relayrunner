@@ -354,9 +354,10 @@ function WorkspaceLayout() {
           )}
         </MobileMenu>
       </header>
+      {/* Collapsed, it scrolls without a scrollbar, which would take the width its icons need. */}
       <aside
         data-collapsed={collapsed || undefined}
-        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 sm:flex"
+        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 data-[collapsed]:[scrollbar-width:none] sm:flex"
       >
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
