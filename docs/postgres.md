@@ -29,6 +29,8 @@ So a batch of six takes one trip, and six writes in a row take six.
 
 Each request, queue batch and cron run gets connections of its own, because a Worker can't share one between them. A Durable Object keeps them for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens one, and they close after a second without a query, because an object with an open connection can't hibernate. Queries that go out together each get one, up to 5 in all, because Hyperdrive answers one query before it takes the next. Don't count on two queries running in the order they were sent, unless the first was awaited. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
 
+The server has room for few of those: PlanetScale's smallest sizes allow 25 (`max_connections`), and its own services and the reserved ones take about 11. Beyond that it refuses queries, and also the scripts that migrate it. Together, the limits of all Hyperdrive configurations on a server have to leave some free. `app-postgres.ts` logs how many are allowed and open.
+
 A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `cloudflare:workers` always has D1.
 
 ## The database
@@ -149,6 +151,7 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 
 - Make production's database: run the workflow "Apply D1 migrations" by hand with `create`. From then on each merge's migrations go to both databases.
 - Run the code that makes many queries near the database. API requests do on staging (`placement` in `wrangler.jsonc`). Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
+- Raise `max_connections` in PlanetScale (Clusters, then Parameters), so the app, the job history and the scripts all fit. The server restarts for it.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
 - A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.
 - Postgres picks its own indexes and join order, whatever `indexed by` and `cross join` say, and the tests that check for full table reads only run on SQLite. Check the plans of the queries on the big tables (`job_timing`, `workflow_run`, `route_decision`) against a full copy.
