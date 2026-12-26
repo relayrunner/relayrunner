@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
@@ -60,17 +61,61 @@ export const DISABLED_WORKSPACE_PATHS = [
   "/organization/get-full-organization",
 ] as const;
 
-// Workers only expose bindings per request, so build the auth instance per request too. It is
-// cheap: no I/O happens until a handler runs. `waitUntil` (the request's ExecutionContext) lets
-// mail go out after the response; without it (tests, scripts) the hook waits for the send.
-// `host` is the request's hostname, which decides whether the session cookie is shared.
-export function createAuth(
-  env: Env,
-  waitUntil?: (promise: Promise<unknown>) => void,
-  host?: string,
-) {
-  const background = (promise: Promise<unknown>) => (waitUntil ? waitUntil(promise) : promise);
+type WaitUntil = (promise: Promise<unknown>) => void;
+
+// The request's waitUntil, for the work the hooks below start (mail, a membership sync). Requests
+// share the auth instance, so it can't hold one request's.
+const requestWaitUntil = new AsyncLocalStorage<WaitUntil>();
+
+/**
+ * Runs `run` so the sign-in hooks inside it finish their mail and membership syncs after the
+ * response. Without a waitUntil (tests, crons) the hooks wait for that work instead.
+ */
+export const withBackgroundWork = <T>(waitUntil: WaitUntil | undefined, run: () => T) =>
+  waitUntil ? requestWaitUntil.run(waitUntil, run) : run();
+
+const background = (promise: Promise<unknown>) => {
+  const waitUntil = requestWaitUntil.getStore();
+  return waitUntil ? waitUntil(promise) : promise;
+};
+
+// The instance that started cleanly, per env (one per isolate; tests make many) and cookie domain.
+const started = new WeakMap<Env, Map<string, Auth>>();
+
+/**
+ * The auth instance for `env`. `host` is the request's hostname, which decides whether the session
+ * cookie is shared.
+ *
+ * Starting an instance reads D1: the OAuth provider checks that each of its resources has a row.
+ * So the first one that starts cleanly is kept for the isolate's life, and requests after it share
+ * that one. Until then every request builds its own, because a request must never wait on work
+ * another request began: when that request is cancelled, the wait never ends. For the same reason
+ * an instance that warned or failed while starting isn't kept. The provider would check its
+ * resources again on first use, and requests sharing the instance would wait on one another there.
+ *
+ * Nothing that belongs to one request may live in the instance or in a plugin's closure: see
+ * requestWaitUntil above, github-busy.ts and user-tokens.ts.
+ */
+export function createAuth(env: Env, host?: string): Auth {
   const cookieDomain = sharedCookieDomain(env, host);
+  const kept = started.get(env)?.get(cookieDomain ?? "");
+  if (kept) return kept;
+  let clean = true;
+  const auth = buildAuth(env, cookieDomain, () => (clean = false));
+  auth.$context.then(
+    () => {
+      if (!clean) return;
+      let byDomain = started.get(env);
+      if (!byDomain) started.set(env, (byDomain = new Map()));
+      if (!byDomain.has(cookieDomain ?? "")) byDomain.set(cookieDomain ?? "", auth);
+    },
+    // Whoever uses the instance gets the error.
+    () => {},
+  );
+  return auth;
+}
+
+function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => void) {
   const auth = betterAuth({
     // Always the production dashboard origin, so GitHub only ever sees one OAuth callback URL.
     baseURL: env.BETTER_AUTH_URL,
@@ -85,7 +130,12 @@ export function createAuth(
     // own error page. Root-relative, so it stays on whichever dashboard host the browser is on.
     // Sign-in buttons pass errorCallbackURL to keep their redirect (apps/web/src/lib/sign-in.ts).
     onAPIError: { errorURL: "/login" },
-    logger: { log: logAuth },
+    logger: {
+      log(level, message, ...args) {
+        if (level === "warn" || level === "error") onTrouble();
+        logAuth(level, message, ...args);
+      },
+    },
     database: drizzleAdapter(createDb(env.DB), { provider: "sqlite", schema }),
     // Global role (schema.ts): "operator" sees the dashboard's Admin section. On session.user, so
     // it rides the session cookie cache. Granted by SQL only, never by the user.
@@ -237,7 +287,7 @@ export function createAuth(
   return auth;
 }
 
-export type Auth = ReturnType<typeof createAuth>;
+export type Auth = ReturnType<typeof buildAuth>;
 export type Session = Auth["$Infer"]["Session"];
 
 // Workspaces are Better Auth organizations, stored under gateway names (workspace,

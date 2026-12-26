@@ -113,6 +113,26 @@ describe("sign-in errors", () => {
     expect(response.headers.get("location")).toBe("/login?error=github_busy");
   });
 
+  test("a code GitHub refuses after a busy sign-in is still an invalid code", async () => {
+    const busy = await startSignIn({});
+    const realFetch = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(input instanceof Request ? input.url : input.toString());
+      if (url.href === "https://github.com/login/oauth/access_token") {
+        return new Response("Access to this site has been restricted.", { status: 429 });
+      }
+      return realFetch(input, init);
+    });
+    const turnedAway = await pastRetryPause(() => callback(busy.state, busy.cookie));
+    expect(turnedAway.headers.get("location")).toBe("/login?error=github_busy");
+    vi.useRealTimers();
+
+    const refused = await startSignIn({});
+    stubRefusedCode();
+    const response = await callback(refused.state, refused.cookie);
+    expect(response.headers.get("location")).toBe("/login?error=invalid_code");
+  });
+
   test("a sign-in that GitHub lets through on the retry succeeds", async () => {
     const { state, cookie } = await startSignIn({});
     let calls = 0;

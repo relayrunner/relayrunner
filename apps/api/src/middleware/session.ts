@@ -1,19 +1,23 @@
-import type { Context } from "hono";
+import type { Context, Next } from "hono";
 import { createMiddleware } from "hono/factory";
 import { agentBearer, agentKey, agentMayCall, agentSession } from "../auth/agent-auth.ts";
-import { createAuth } from "../auth/auth.ts";
+import { createAuth, withBackgroundWork } from "../auth/auth.ts";
 import { bearerToken } from "../auth/bearer.ts";
 import type { AppEnv } from "../app.ts";
 import { AppError } from "@relayrunner/errors";
 import { isMachineToken } from "../machines/machines.ts";
 import { annotate } from "../tracing.ts";
 
-// Builds this request's auth instance and attaches the signed-in user and session, or null.
+// Attaches the auth instance and the signed-in user and session, or null.
 // An agent access token (agent-auth.ts) attaches its user and c.var.agent instead of a session, and
 // may only reach the read-only agent routes, at AGENT_LIMITER's rate.
-export const attachSession = createMiddleware<AppEnv>(async (c, next) => {
+export const attachSession = createMiddleware<AppEnv>((c, next) =>
+  withBackgroundWork(waitUntil(c), () => attach(c, next)),
+);
+
+async function attach(c: Context<AppEnv>, next: Next) {
   const url = new URL(c.req.url);
-  const auth = createAuth(c.env, waitUntil(c), url.hostname);
+  const auth = createAuth(c.env, url.hostname);
   c.set("auth", auth);
   // A machine's own token is no one's session, and requireMachine (middleware/machine.ts) is what
   // checks it. Asking Better Auth would read `session` for a token that is never there.
@@ -46,7 +50,7 @@ export const attachSession = createMiddleware<AppEnv>(async (c, next) => {
   c.set("session", result?.session ?? null);
   annotate({ "user.id": result?.user.id });
   await next();
-});
+}
 
 // The request's waitUntil, or undefined where Hono has no ExecutionContext (app.request in tests).
 export function waitUntil(c: Pick<Context, "executionCtx">) {
