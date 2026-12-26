@@ -249,6 +249,10 @@ export class PickRunner extends DurableObject<Env> {
       // minutes for nothing, so before that fallback the first runner checks the group allows the
       // repo, and says why when it doesn't.
       stage = "register";
+      // Read while the runner registers, which it doesn't depend on. A failure is the pick's only
+      // once it's awaited below, so until then it mustn't count as unhandled.
+      const versionRead = latestRunnerVersion({ db: createDb(this.env.DB) });
+      versionRead.catch(() => {});
       const minted = await mintRepoFirst(
         token,
         work.repo,
@@ -292,7 +296,7 @@ export class PickRunner extends DurableObject<Env> {
       runnerId = jit.runnerId;
 
       stage = "runner_version";
-      const version = await latestRunnerVersion({ db: createDb(this.env.DB) });
+      const version = await versionRead;
       stage = "session";
       client = new RunnerClient(decodeJitConfig(jit.encodedJitConfig), version);
       await client.openSession();
