@@ -100,6 +100,8 @@ export type UnhealthyMachineProblem = {
   cause: "disk_full" | "setup_failed";
   failures: number;
   skipping: boolean;
+  /** How often it started failing again, when it got a job through in between. */
+  repeated?: { times: number; since: Date };
 };
 
 /**
@@ -297,9 +299,12 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
       const next = ctx.skipping
         ? "RelayRunner is sending its jobs to the next runner in your order until one gets past setup there."
         : "Skipping runners that aren't working is turned off, so jobs keep going to it.";
+      const again = ctx.repeated
+        ? ` Jobs there started failing ${ctx.repeated.times} times in the last ${sinceText(ctx.repeated.since)}, with some getting through in between.`
+        : "";
       return {
         title,
-        body: `${failing} ${next} ${fix}, then press Try again now on the Runners page.`,
+        body: `${failing}${again} ${next} ${fix}, then press Try again now on the Runners page.`,
         ...runnerLink(ctx),
       };
     }

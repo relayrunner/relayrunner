@@ -280,6 +280,24 @@ describe("templates", () => {
     expect(off.subject).toBe("Jobs keep failing in setup on build-box (Acme)");
     expect(off.text).toContain("build-box's last 3 jobs failed");
     expect(off.text).toContain("jobs keep going to it");
+    const again = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "machine-unhealthy",
+          machine: "build-box",
+          machineId: "m1",
+          cause: "disk_full",
+          failures: 1,
+          skipping: true,
+          repeated: { times: 4, since: new Date(Date.now() - 50 * 3_600_000) },
+        },
+      ],
+      reminder: true,
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(again.subject).toBe("Reminder: build-box's disk is full (Acme)");
+    expect(again.text).toContain("Jobs there started failing 4 times in the last 2 days");
   });
 
   it("runner problems batch into one email per workspace, with a one-click unsubscribe", () => {

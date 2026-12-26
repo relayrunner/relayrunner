@@ -2859,7 +2859,8 @@ export const healthIssue = sqliteTable(
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),
-    // Failures in a row since the last success.
+    // Failures in a row since the last success, or, for a kind that waits to count as fixed
+    // (fixedAfterMs), since it was last fixed.
     failures: integer("failures").notNull(),
     firstFailedAt: integer("first_failed_at", { mode: "timestamp_ms" }).notNull(),
     // Set by the first success after failures; the row is deleted once that's been told.
