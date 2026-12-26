@@ -39,6 +39,8 @@ export default defineConfig({
     // Starting a test Postgres (apps/api/src/testing-history.ts) can take over ten seconds when every
     // core is busy.
     hookTimeout: 30_000,
+    // The app logs a line per request and webhook, so print them only for tests that fail.
+    silent: "passed-only",
     setupFiles: ["tests/no-network.ts"],
     projects: [
       // Most files share one module graph per worker, so each doesn't load the app again. That

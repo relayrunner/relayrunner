@@ -1,10 +1,19 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
+// In Node since 24.16, but not in @types/node yet.
+declare module "node:sqlite" {
+  interface DatabaseSync {
+    serialize(): Uint8Array;
+    deserialize(database: Uint8Array): void;
+  }
+}
+
 // An in-memory D1 for tests, on Node's built-in SQLite, so a query costs microseconds instead of a
 // round trip to workerd. It covers the D1 API the app and Drizzle use: prepare/bind/first/all/
-// run/raw, batch, exec and withSession.
-export function createTestD1(): D1Database {
+// run/raw, batch, exec, dump and withSession. `from` is another one's dump(), to start as a copy.
+export function createTestD1(from?: ArrayBuffer): D1Database {
   const db = new DatabaseSync(":memory:");
+  if (from) db.deserialize(new Uint8Array(from));
   const cache = new Map<string, StatementSync>();
   const compile = (sql: string) => {
     let statement = cache.get(sql);
@@ -84,9 +93,7 @@ export function createTestD1(): D1Database {
     },
     // Sessions hand back a bookmark like D1's, which moves on with every write.
     withSession: () => ({ ...d1, getBookmark: () => `bookmark-${totalChanges()}` }),
-    dump: () => {
-      throw new Error("dump isn't supported in tests");
-    },
+    dump: async () => new Uint8Array(db.serialize()).buffer,
   };
   return d1 as unknown as D1Database;
 }

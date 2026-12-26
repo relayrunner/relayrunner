@@ -21,7 +21,7 @@ export async function createTestEnv({
 }: { before?: string; env?: Partial<Env> } = {}) {
   const env: Env = {
     ...vars,
-    DB: createTestD1(),
+    DB: before ? await migratedD1(before) : createTestD1(await (migrated ??= dumpMigrated())),
     DEAD_LETTERS: createTestR2(),
     BETTER_AUTH_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret",
@@ -35,10 +35,6 @@ export async function createTestEnv({
     } as unknown as Env["INSTALLATION_TASKS"],
     ...overrides,
   };
-  for (const file of readdirSync(migrations)
-    .filter((name) => name.endsWith(".sql") && (!before || name < before))
-    .sort())
-    await applyMigration(env, file);
   // Test files share modules, so another file's installation could have the same id.
   forgetRecentInstallations();
   return env;
@@ -48,7 +44,21 @@ const migrations = new URL("../migrations/", import.meta.url);
 const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const { vars } = parseJsonc(wrangler) as { vars: Env };
 
-export async function applyMigration(env: Env, file: string) {
+// Running every migration takes far longer than most tests, so each worker does it once and every
+// test starts from a copy.
+let migrated: Promise<ArrayBuffer> | undefined;
+const dumpMigrated = async () => (await migratedD1()).dump();
+
+async function migratedD1(before?: string) {
+  const DB = createTestD1();
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql") && (!before || name < before))
+    .sort())
+    await applyMigration({ DB }, file);
+  return DB;
+}
+
+export async function applyMigration(env: Pick<Env, "DB">, file: string) {
   for (const statement of readFileSync(new URL(file, migrations), "utf8").split(
     "--> statement-breakpoint",
   )) {

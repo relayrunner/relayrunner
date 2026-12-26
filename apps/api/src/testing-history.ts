@@ -21,12 +21,13 @@ export const d1TableOf = (table: PgTable) => d1Tables.get(getTableName(table))!;
 
 /**
  * A history database for tests: Postgres compiled to WebAssembly, in this process, answering on a
- * local port, so the app reaches it with the same driver as Hyperdrive. Starting one takes a second
- * or two, so share it across a file's tests. It takes one connection at a time.
+ * local port, so the app reaches it with the same driver as Hyperdrive. Setting one up takes a
+ * second or two, so each worker does it once and starts the rest from a copy, which still takes a
+ * few hundred milliseconds: share one across a file's tests. It takes one connection at a time.
  */
 export async function createTestHistory({ migrated = true } = {}) {
-  const postgres = await PGlite.create();
-  if (migrated) await applyHistoryMigrations(postgres);
+  const loadDataDir = migrated ? await (migratedDir ??= dumpMigrated()) : undefined;
+  const postgres = await PGlite.create({ loadDataDir });
   const server = new PGLiteSocketServer({ db: postgres, host: "127.0.0.1", port: 0 });
   await server.start();
   return {
@@ -36,4 +37,14 @@ export async function createTestHistory({ migrated = true } = {}) {
       await postgres.close();
     },
   };
+}
+
+let migratedDir: Promise<Blob> | undefined;
+
+async function dumpMigrated() {
+  const postgres = await PGlite.create();
+  await applyHistoryMigrations(postgres);
+  const dir = await postgres.dumpDataDir("none");
+  await postgres.close();
+  return dir;
 }

@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
+import { BILLING_PROVIDER_IDS } from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../../db/index.ts";
@@ -141,17 +142,7 @@ describe("connecting a provider", () => {
     const response = await testing.call(env, "/providers/connections", cookie);
     expect(response.status).toBe(200);
     const { connections } = (await response.json()) as { connections: { provider: string }[] };
-    expect(connections.map((c) => c.provider)).toEqual([
-      "avrea",
-      "blacksmith",
-      "boat",
-      "depot",
-      "groundbox",
-      "jog",
-      "namespace",
-      "ubicloud",
-      "warpbuild",
-    ]);
+    expect(connections.map((c) => c.provider)).toEqual(BILLING_PROVIDER_IDS);
     expect(connections.find((c) => c.provider === "namespace")).toMatchObject({
       connected: false,
       options: { region: "us" },
