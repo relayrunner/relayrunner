@@ -45,7 +45,7 @@ if (reset && target === "production") throw new Error("Only staging can be reset
 const { branch, hyperdrive } = TARGETS[target];
 
 const url = serverUrl("APP_POSTGRES_URL");
-type Vars = { APP_DATABASE?: string };
+type Vars = { APP_DATABASE?: string; APP_DATABASE_COPY?: string };
 const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")) as {
   account_id: string;
   vars: Vars;
@@ -53,6 +53,8 @@ const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.
 };
 const { vars } = target === "staging" ? config.env.staging : config;
 const onPostgres = vars.APP_DATABASE === "postgres";
+// Without the copier (src/postgres-copy), the database starts with nothing but the migrations' rows.
+const startsEmpty = onPostgres && !vars.APP_DATABASE_COPY;
 
 const server = await connect();
 if (!isBranch(server, branch)) throw new Error(`APP_POSTGRES_URL isn't ${target}'s branch.`);
@@ -67,12 +69,12 @@ try {
 async function prepare() {
   const applied = reset ? undefined : await appliedMigrations();
   if (!applied && target === "production" && !flags.includes("--create"))
-    return console.log(`There's no ${DATABASE} database yet. Make it with --create.`);
-  if (applied) {
-    if (onPostgres && flags.includes("--finished")) await copyFinished();
-    await migrate(applied);
-  } else if (reset || !onPostgres) await build();
+    return console.log(`The ${DATABASE} database isn't made yet. Make it with --create.`);
+  if (applied) await migrate(applied);
+  else if (reset || !onPostgres) await build();
   else throw new Error("No record of its migrations, and building again would lose its rows.");
+  // After the migrations, because the copy waits for the tables and columns that D1 has.
+  if (onPostgres && flags.includes("--finished")) await copyFinished();
   await addForeignKeys();
   if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
 }
@@ -138,14 +140,15 @@ function recordOf(names: string[]) {
 }
 
 async function build() {
-  if (target === "staging") await server.query(`drop database if exists ${DATABASE} with (force)`);
+  // Without a record of its migrations, it's one that wasn't finished.
+  await server.query(`drop database if exists ${DATABASE} with (force)`);
   await server.query(createDatabase(DATABASE));
   // As long as D1 gives a query. And a Worker that stops halfway can't keep its locks.
   await server.query(`alter database ${DATABASE} set statement_timeout = '30s'`);
   await server.query(`alter database ${DATABASE} set idle_in_transaction_session_timeout = '15s'`);
   const statements = [...schema.functions, ...schema.tables, ...schema.indexes];
-  // The rows the migrations add. Before the app runs on it, they come from D1 with the others.
-  if (onPostgres) statements.push(...rows);
+  // The rows the migrations add. Otherwise they come from D1 with the others.
+  if (startsEmpty) statements.push(...rows);
   statements.push(
     // Not one of the app's tables, so it has a schema of its own.
     "create schema app_migrations",
@@ -188,7 +191,7 @@ async function addForeignKeys() {
 async function isCopying(client: Client) {
   if (!onPostgres) return true;
   const { rows } = await client.query("select to_regclass('d1_copy.state') as made");
-  if (!rows[0]!.made) return false;
+  if (!rows[0]!.made) return !startsEmpty;
   const { rowCount } = await client.query("select 1 from d1_copy.state where copying_to = 'd1'");
   return !rowCount;
 }

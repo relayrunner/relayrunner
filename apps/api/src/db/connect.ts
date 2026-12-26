@@ -52,7 +52,9 @@ async function copyFinished(bindings: Bindings) {
   if (!copiesAppDatabase(bindings) || complete.has(bindings.APP_DB!)) return;
   // Imported here so that a Worker on D1 doesn't load it.
   const { finishCopy } = await import("../postgres-copy/finish.ts");
-  if (!(await finishCopy(bindings))) throw new Error("The copy from D1 to Postgres isn't finished");
+  // Worded so that isRetryable takes it.
+  if (!(await finishCopy(bindings)))
+    throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
   complete.add(bindings.APP_DB!);
 }
 
