@@ -22,6 +22,9 @@ const t = schema.jobTiming;
 /** Whole hours the rollup task builds again on every run, for jobs that finish a little late. */
 export const ROLLUP_REBUILD_HOURS = 3;
 
+/** Whole UTC days the daily safety net marks (markRecentDaysDirty). */
+export const SAFETY_NET_DAYS = 3;
+
 /**
  * The oldest UTC day the rollup builds: the oldest one job_timing still holds whole and won't purge
  * before the next run.
@@ -131,7 +134,7 @@ export const markJobsDirty = (db: Db, installationId: number, where: SQL, now = 
  * Marks the last `days` whole UTC days dirty for every installation: the daily safety net for a
  * writer nobody marks.
  */
-export function markRecentDaysDirty(db: Db, now = Date.now(), days = 3) {
+export function markRecentDaysDirty(db: Db, now = Date.now(), days = SAFETY_NET_DAYS) {
   const today = utcDay(now);
   const times = Array.from({ length: days }, (_, i) => today - (i + 1) * DAY_MS);
   return markTimes(

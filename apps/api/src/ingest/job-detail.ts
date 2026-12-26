@@ -70,8 +70,8 @@ export const DETAIL: Level<DetailRow> = {
   addedField: "runs",
 };
 
-// The jobs the table holds.
-const COUNTED = sql`coalesce(${schema.jobTiming.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}`;
+/** The jobs the table holds. */
+export const COUNTED = sql`coalesce(${schema.jobTiming.conclusion}, '') <> 'skipped' and not ${PICK} and ${RAN}`;
 
 const keyOf = (row: DetailRow) => JSON.stringify(KEYS.map((key) => row[key]));
 const sampleOf = (row: DetailRow) => JSON.stringify(SAMPLE.map((field) => row[field]));

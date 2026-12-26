@@ -36,7 +36,7 @@ import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
 import type { Db } from "../db/index.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
-import { HOUR_MS } from "../time.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
@@ -47,17 +47,17 @@ import {
   type Pool,
 } from "./included-minutes.ts";
 import { d1Source, type JobSource } from "./job-source.ts";
-import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
+import {
+  overviewMarks,
+  type RanRow,
+  readJobSpend,
+  readRanHours,
+  rollupReachesBack,
+} from "./job-rollup-read.ts";
 import { minuteRate } from "./minute-rates.ts";
 import { labelProviders } from "./provider-report.ts";
 import { freeInPublicRepos, jobOs, tenths } from "./runner-rates.ts";
-import {
-  type Buckets,
-  bucketStarts,
-  type ReportWindow,
-  type Window,
-  windowDays,
-} from "./report-window.ts";
+import { type Buckets, bucketStarts, type ReportWindow, windowDays } from "./report-window.ts";
 
 /** The jobs that cost the most, at most this many. */
 export const TOP_JOBS = 5;
@@ -188,15 +188,6 @@ function counter(price: ReturnType<typeof pricer>, pools: Pool[]) {
 
 const byTime = <T extends { at: number }>(rows: T[]) => rows.toSorted((a, b) => a.at - b.at);
 
-/** A rollup row of jobs that ran, as the bars read it. */
-type HourRow = RunnerRow & {
-  at: number;
-  jobs: number;
-  failed: number;
-  okRunHist: Histogram;
-  waitHist: Histogram;
-};
-
 /** A bar's or the range's sums, before percentiles. */
 interface Sums {
   jobs: number;
@@ -224,7 +215,7 @@ const emptySums = (): Sums => ({
   waits: {},
 });
 
-function add(sums: Sums, row: HourRow, counted: Counted) {
+function add(sums: Sums, row: RanRow, counted: Counted) {
   sums.jobs += row.jobs;
   sums.failed += row.failed;
   sums.minutes += counted.minutes;
@@ -262,42 +253,22 @@ function totalsOf(sums: Sums): OverviewTotals {
   };
 }
 
-/** The installation's rollup rows of jobs that ran in `window`. */
-async function ranRows(
-  db: Db,
-  installationId: number,
-  { from, to }: Window,
-  now: number,
-  source: JobSource,
-) {
-  const rows = await readJobRollup(db, installationId, from, to, now, source);
-  return rows.filter((row) => row.ran === 1);
-}
-
 /**
- * The rows from the start of the earliest of the pools' months that `from` is in up to `edge`, where
- * the range's own rows start: the range before, and the jobs before both that used the month's
- * included minutes first. Read as one span and cut at `edge`, so no row is read twice where two
- * ranges meet.
+ * Where to read rows from for a range from `from`: the start of the earliest of the pools' months it's
+ * in, since the jobs before the range used the month's included minutes first.
  */
-async function earlierRows(
-  db: Db,
-  installationId: number,
-  from: number,
-  edge: number,
-  pools: Pool[],
-  now: number,
-  source: JobSource,
-) {
-  const start = Math.min(
+const monthStart = (from: number, pools: Pool[]) =>
+  Math.min(
     ...[DEFAULT_RESET_DAY, ...pools.map((pool) => pool.resetDay)].map((day) =>
       periodStart(from, day).getTime(),
     ),
   );
-  if (start >= edge) return [];
-  const rows = await ranRows(db, installationId, { from: start, to: edge }, now, source);
-  return rows.filter((row) => row.at < edge);
-}
+
+const hourOf = (at: number) => Math.floor(at / HOUR_MS) * HOUR_MS;
+
+/** Whether a row is in a range from `from`: from its hour on, or a day most of which is after it. */
+const startsIn = (row: RanRow, from: number) =>
+  row.at >= (row.wholeDay ? utcDay(hourOf(from) + DAY_MS / 2) : hourOf(from));
 
 export async function overviewReport(
   db: Db,
@@ -326,31 +297,23 @@ export async function overviewReport(
 
   if (installationId !== null) {
     const source = jobSource ?? d1Source(db, installationId);
-    const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
-    const price = pricer(book);
-    const [rows, detail, reach, loaded] = await Promise.all([
-      ranRows(db, installationId, window, now, source),
-      readJobDetail(db, installationId, window.from, window.to, source),
+    const [book, marks, reach, loaded] = await Promise.all([
+      loadWorkspacePriceBook(db, { workspaceId }, now),
+      overviewMarks(db, installationId),
       rollupReachesBack(db, installationId, now),
       loadPools(db, installationId, plans),
     ]);
+    const price = pricer(book);
     pools = loaded;
     const withPrior = window.prior.from >= reach;
-    // The range's rows start at the hour (or UTC day, past the hourly rollup) its start is in.
-    const edge = rows.reduce(
-      (min, row) => Math.min(min, row.at),
-      Math.floor(window.from / HOUR_MS) * HOUR_MS,
-    );
-    const earlier = await earlierRows(
-      db,
-      installationId,
-      withPrior ? window.prior.from : window.from,
-      edge,
-      pools,
-      now,
-      source,
-    );
-    const priorFrom = Math.floor(window.prior.from / HOUR_MS) * HOUR_MS;
+    const from = monthStart(withPrior ? window.prior.from : window.from, pools);
+    const [all, spend] = await Promise.all([
+      readRanHours(db, installationId, marks, { from, to: window.to }, now, source),
+      readJobSpend(db, installationId, marks, window, source),
+    ]);
+    const rows = all.filter((row) => startsIn(row, window.from));
+    const earlier = all.filter((row) => !startsIn(row, window.from));
+    const priorFrom = hourOf(window.prior.from);
     const inPrior = (at: number) => withPrior && at >= priorFrom && at < window.prior.to;
     // One count of included minutes, oldest rows first, from the first range's month on. Only the
     // range before's rows add up to its totals; the rest only use included minutes.
@@ -406,9 +369,7 @@ export async function overviewReport(
       }
     }
 
-    for (const row of detail) {
-      // A day's least busy jobs, summed past job_detail_day's cap: in no job of their own.
-      if (row.repositoryId === 0 && !row.job) continue;
+    for (const row of spend) {
       const key = JSON.stringify([row.repositoryId, row.workflow, row.job]);
       const entry = byJob.get(key) ?? {
         repository: row.repository,
@@ -421,7 +382,7 @@ export async function overviewReport(
       };
       entry.runs += row.jobs;
       entry.runMs += row.runMs;
-      entry.cost += price(row, row.at).cost;
+      entry.cost += row.unpricedMinutes ? price(row, row.at).cost : row.costMicros / MICROS;
       byJob.set(key, entry);
     }
   }

@@ -205,20 +205,27 @@ describe("overview", () => {
     expect(await db.$count(schema.jobDetailDay, sql`installation_id = ${installationId}`)).toBe(6);
     expect(await read()).toEqual(fromJobs);
 
-    // A job written to a built day counts before the day is built again.
+    // A job written to a built day counts once the day is built again.
+    const markDirty = (dirtyDays: number[]) =>
+      db
+        .update(schema.jobRollupState)
+        .set({ dirtyDays })
+        .where(sql`installation_id = ${installationId}`);
     const late = timing(installationId, { name: "lint", repositoryId: 813 });
     await db.insert(schema.jobTiming).values({ ...late, completedAt: new Date(days[0]!) });
-    await db
-      .update(schema.jobRollupState)
-      .set({ dirtyDays: [utcDay(days[0]!)] })
-      .where(sql`installation_id = ${installationId}`);
-    const dirty = await read();
-    expect(dirty.totals.jobs).toBe(7);
-    await runJobRollup(db, installationId, now);
+    await markDirty([utcDay(days[0]!)]);
+    expect(await read()).toEqual(fromJobs);
 
-    // Once it is, the jobs can go: every row comes from the rollup.
+    // With more days marked than the daily safety net marks, it counts right away.
+    await markDirty([2, 3, 4, 5].map((ago) => utcDay(now) - ago * DAY_MS));
+    const withLate = await read();
+    expect(withLate.totals.jobs).toBe(7);
+    expect(withLate.jobs.find((job) => job.job === "lint")).toMatchObject({ runs: 3 });
+    for (let i = 0; i < 4; i++) await runJobRollup(db, installationId, now);
+
+    // Once every day is built, the jobs can go: every row comes from the rollup.
     await db.run(sql`delete from job_timing where installation_id = ${installationId}`);
-    expect(await read()).toEqual(dirty);
+    expect(await read()).toEqual(withLate);
   });
 
   test("takes GitHub's included minutes off what its jobs cost, on both lines", async () => {

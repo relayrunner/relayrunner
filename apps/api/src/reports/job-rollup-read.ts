@@ -5,7 +5,8 @@
  *
  * - the hours or days after the installation's watermark, which is most of the range while the
  *   rollup backfills, and only the last hour or day once it's caught up;
- * - days marked dirty that the rollup hasn't built again yet.
+ * - days marked dirty that the rollup hasn't built again yet. The Overview's readers (readRanHours and
+ *   readJobSpend) take a few of those as they were built (overviewMarks).
  *
  * Hours older than JOB_ROLLUP_HOURLY_DAYS come from job_rollup_day, a UTC day a row.
  *
@@ -17,8 +18,10 @@
 import type { Environment } from "@relayrunner/api-types";
 import { providerOfEnvironment } from "@relayrunner/providers";
 import { type SQL, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
-import { DETAIL, jobDetailRows, type JobDetailRow } from "../ingest/job-detail.ts";
+import { numbersIn } from "../db/values.ts";
+import { COUNTED, DETAIL, jobDetailRows, type JobDetailRow } from "../ingest/job-detail.ts";
 import {
   DAILY,
   HOURLY,
@@ -26,17 +29,20 @@ import {
   jobRollupRows,
   type JobRollupRow,
 } from "../ingest/job-rollup.ts";
-import { ROLLUP_REBUILD_HOURS } from "../ingest/job-rollup-dirty.ts";
+import { ROLLUP_REBUILD_HOURS, SAFETY_NET_DAYS } from "../ingest/job-rollup-dirty.ts";
 import { labelsOf, type Level, type Row, selectRows } from "../ingest/job-rollup-rows.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
+import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import type { JobSource } from "./job-source.ts";
+import { BILLED_MINUTES, DURATION_MS, finishedIn, groupLabels, matrixName } from "./job-sql.ts";
+import { repoPrivacy } from "./repo-privacy.ts";
 import type { Window } from "./report-window.ts";
 
 const state = schema.jobRollupState;
 
-interface Watermarks {
+export interface Watermarks {
   // Every hour before this is built; every UTC day of job_detail_day before `detail`.
   hours: number;
   detail: number;
@@ -78,38 +84,77 @@ function rawStretches(from: number, to: number, through: number, dirty: Set<numb
 }
 
 /**
- * One installation's rollup rows (job_rollup_hour's shape) for the jobs that finished in [from,
- * to), every `ran` and step. `from` is taken to its hour; past JOB_ROLLUP_HOURLY_DAYS, rows are whole
- * UTC days, taken when most of the day is in the range. Single jobs are read from
- * `source`, here and in readJobDetail.
+ * Where the Overview's readers find an installation's jobs. Days marked dirty are read as they were
+ * built while there are no more of them than the daily safety net marks: the rollup builds one again
+ * each hour, so a correction is at most a few hours late, and most marked days haven't changed. More
+ * than that is imported history or a machine's past jobs, which are read from job_timing meanwhile.
  */
-export async function readJobRollup(
+export async function overviewMarks(db: Db, installationId: number): Promise<Watermarks> {
+  const marks = await watermarks(db, installationId);
+  return marks.dirty.size > SAFETY_NET_DAYS ? marks : { ...marks, dirty: new Set() };
+}
+
+const RAN_FIELDS = [
+  "runner",
+  "labels",
+  "runnerGroupName",
+  "provider",
+  "public",
+  "jobs",
+  "failed",
+  "runMs",
+  "roundedMinutes",
+  "costMicros",
+  "unpricedMinutes",
+  "okRunHist",
+  "waitHist",
+] as const;
+
+/** Jobs that ran in the hour `at`, or in the UTC day `at` when `wholeDay`. */
+export type RanRow = Pick<JobRollupRow, (typeof RAN_FIELDS)[number] | "at"> & {
+  wholeDay: boolean;
+};
+
+/**
+ * The installation's rollup rows of jobs a runner ran that finished in [from, to). `from` is taken
+ * to its hour; past JOB_ROLLUP_HOURLY_DAYS, rows are whole UTC days, taken when most of the day is in
+ * the range. Single jobs are read from `source`.
+ */
+export async function readRanHours(
   db: Db,
   installationId: number,
-  from: number,
-  to: number,
+  { hours: through, dirty }: Watermarks,
+  { from, to }: Window,
   now: number,
   source: JobSource,
-): Promise<JobRollupRow[]> {
+): Promise<RanRow[]> {
   const start = Math.floor(from / HOUR_MS) * HOUR_MS;
-  const { hours: through, dirty } = await watermarks(db, installationId);
   const built = Math.min(to, through);
   const cutoff = utcDay(now) - JOB_ROLLUP_HOURLY_DAYS * DAY_MS;
-  const [hourRows, dayRows] = await Promise.all([
-    start < built ? selectRows(db, HOURLY, installationId, start, built) : [],
-    start < Math.min(built, cutoff)
-      ? selectRows(db, DAILY, installationId, utcDay(start + DAY_MS / 2), Math.min(built, cutoff))
-      : [],
+  const saved = (level: Level<JobRollupRow>, ran: SQLiteColumn, a: number, b: number) =>
+    a < b
+      ? selectRows(db, level, installationId, a, b, { where: sql`${ran} = 1`, fields: RAN_FIELDS })
+      : [];
+  const unbuilt = async () => {
+    const rows: JobRollupRow[] = [];
+    for (const [a, b] of rawStretches(start, to, through, dirty))
+      rows.push(...(await jobRollupRows(db, installationId, a, b, source)));
+    return rows.filter((row) => row.ran === 1);
+  };
+  const [hourRows, dayRows, rawRows] = await Promise.all([
+    saved(HOURLY, schema.jobRollupHour.ran, start, built),
+    saved(DAILY, schema.jobRollupDay.ran, utcDay(start + DAY_MS / 2), Math.min(built, cutoff)),
+    unbuilt(),
   ]);
   // A day compaction has moved, or is moving, is read from job_rollup_day alone.
   const compacted = new Set(dayRows.map((row) => row.at));
-  const rows = [
-    ...dayRows.filter((row) => !dirty.has(row.at)),
-    ...hourRows.filter((row) => !compacted.has(utcDay(row.at)) && !dirty.has(utcDay(row.at))),
+  return [
+    ...dayRows.filter((row) => !dirty.has(row.at)).map((row) => ({ ...row, wholeDay: true })),
+    ...hourRows
+      .filter((row) => !compacted.has(utcDay(row.at)) && !dirty.has(utcDay(row.at)))
+      .map((row) => ({ ...row, wholeDay: false })),
+    ...rawRows.map((row) => ({ ...row, wholeDay: false })),
   ];
-  for (const [a, b] of rawStretches(start, to, through, dirty))
-    rows.push(...(await jobRollupRows(db, installationId, a, b, source)));
-  return rows;
 }
 
 /**
@@ -171,7 +216,9 @@ async function settledRows<R extends Row>(
   // The last stretch runs on past the window: the table holds nothing settled from its start on.
   const settledTo = Math.min(to, stretches.at(-1)?.[0] ?? to);
   const rows = (
-    start < settledTo ? await selectRows(db, level, installationId, start, settledTo, where) : []
+    start < settledTo
+      ? await selectRows(db, level, installationId, start, settledTo, { where })
+      : []
   ).filter((row) => !unsettled(row.at));
   // One after another, so webhooks get in between.
   for (const [a, b] of stretches) {
@@ -283,30 +330,137 @@ export function rowRunners() {
   };
 }
 
+/** Some of one job's runs in a range, with what they cost. */
+export interface JobSpendRow {
+  repositoryId: number;
+  repository: string;
+  workflow: string;
+  // Without a matrix leg's values.
+  job: string;
+  jobs: number;
+  runMs: number;
+  costMicros: number;
+  roundedMinutes: number;
+  // Minutes of runs with no stored cost, to price from the fields below. Those are only filled in
+  // when there are some.
+  unpricedMinutes: number;
+  // The UTC day.
+  at: number;
+  runner: string;
+  provider: string;
+  public: number;
+  labels: string;
+  runnerGroupName: string;
+}
+
 /**
- * One installation's job_detail_day rows for the jobs that finished in [from, to), a UTC day a
- * row: the days most of which are in the range, through the day `to` falls in.
+ * What the installation's jobs that finished in [from, to) cost, by job. Counts whole UTC days: those
+ * most of which are in the range, through the day `to` falls in. Leaves out the least busy jobs of a
+ * day past job_detail_day's cap, which it holds without names.
  */
-export async function readJobDetail(
+export async function readJobSpend(
   db: Db,
   installationId: number,
-  from: number,
-  to: number,
+  { detail: through, dirty }: Watermarks,
+  { from, to }: Window,
   source: JobSource,
-): Promise<JobDetailRow[]> {
+): Promise<JobSpendRow[]> {
   const start = utcDay(from + DAY_MS / 2);
-  const { detail: through, dirty } = await watermarks(db, installationId);
   // Built days most of which are before `to`.
   const built = Math.min(through, utcDay(to - DAY_MS / 2) + DAY_MS);
-  const rows =
-    start < built
-      ? (await selectRows(db, DETAIL, installationId, start, built)).filter(
-          (row) => !dirty.has(row.at),
-        )
-      : [];
-  for (const [a, b] of rawStretches(start, to, through, dirty))
-    rows.push(...(await jobDetailRows(db, installationId, a, b, { source })));
-  return rows;
+  const unbuilt = async () => {
+    const rows: JobSpendRow[] = [];
+    for (const [a, b] of rawStretches(start, to, through, dirty))
+      rows.push(...(await unbuiltJobSpend(db, source, { from: a, to: b })));
+    return rows;
+  };
+  const [saved, raw] = await Promise.all([
+    start < built ? savedJobSpend(db, installationId, { from: start, to: built }, dirty) : [],
+    unbuilt(),
+  ]);
+  return [...saved, ...raw];
+}
+
+function savedJobSpend(
+  db: Db,
+  installationId: number,
+  { from, to }: Window,
+  dirty: Set<number>,
+): Promise<JobSpendRow[]> {
+  const d = schema.jobDetailDay;
+  const ifUnpriced = (value: SQL | SQLiteColumn, none: SQL) =>
+    sql`case when ${d.unpricedMinutes} > 0 then ${value} else ${none} end`;
+  const none = sql`''`;
+  return db.all<JobSpendRow>(sql`
+    select ${d.repositoryId} as "repositoryId", ${d.workflow} as workflow, ${d.job} as job,
+      ${ifUnpriced(d.day, sql`0`)} as at, ${ifUnpriced(d.runner, none)} as runner,
+      ${ifUnpriced(d.provider, none)} as provider, ${ifUnpriced(d.public, sql`0`)} as public,
+      ${ifUnpriced(d.labels, none)} as labels,
+      ${ifUnpriced(d.runnerGroupName, none)} as "runnerGroupName",
+      min(${d.repository}) as repository, sum(${d.jobs}) as jobs, sum(${d.runMs}) as "runMs",
+      sum(${d.costMicros}) as "costMicros", sum(${d.roundedMinutes}) as "roundedMinutes",
+      sum(${d.unpricedMinutes}) as "unpricedMinutes"
+    from ${d}
+    where ${d.installationId} = ${installationId} and ${d.day} >= ${from} and ${d.day} < ${to}
+      and not (${d.repositoryId} = 0 and ${d.job} = '')
+      and ${d.day} not in ${numbersIn(JSON.stringify([...dirty]))}
+    group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
+}
+
+async function unbuiltJobSpend(db: Db, source: JobSource, window: Window): Promise<JobSpendRow[]> {
+  const t = schema.jobTiming;
+  // A few days at a time when there are many jobs, so webhooks and picks get in between.
+  const parts = await readJobsByDay(source, window, (part) =>
+    source.all<
+      Omit<JobSpendRow, "job" | "runner" | "public"> & { name: string; machineId: string }
+    >(
+      sql`
+      select ${t.repositoryId} as "repositoryId",
+        coalesce(${t.workflowName}, '') as workflow,
+        ${t.name} as name,
+        ${groupLabels()} as labels,
+        coalesce(${t.runnerGroupName}, '') as "runnerGroupName",
+        coalesce(${t.machineId}, '') as "machineId",
+        coalesce(${t.provider}, '') as provider,
+        ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(DAY_MS))} as at,
+        min(${t.repositoryFullName}) as repository,
+        count(*) as jobs,
+        sum(${DURATION_MS}) as "runMs",
+        sum(${BILLED_MINUTES}) as "roundedMinutes",
+        coalesce(sum(${t.costMicros}), 0) as "costMicros",
+        sum(case when ${t.costMicros} is null then ${BILLED_MINUTES} else 0 end) as "unpricedMinutes"
+      from ${t}
+      where ${finishedIn(source.owner, part)} and ${COUNTED}
+      group by 1, 2, 3, 4, 5, 6, 7, 8`,
+    ),
+  );
+  const groups = parts.flat();
+  const privacy = await repoPrivacy(
+    db,
+    groups.map((group) => Number(group.repositoryId)),
+  );
+  return groups.map((group) => {
+    const labels = labelsOf(group.labels);
+    const repositoryId = Number(group.repositoryId);
+    return {
+      repositoryId,
+      repository: group.repository,
+      workflow: group.workflow,
+      job: matrixName(group.name) ?? group.name,
+      jobs: Number(group.jobs),
+      runMs: Number(group.runMs),
+      costMicros: Number(group.costMicros),
+      roundedMinutes: Number(group.roundedMinutes),
+      unpricedMinutes: Number(group.unpricedMinutes),
+      at: Number(group.at),
+      runner: environmentFor(labels, group.runnerGroupName || null, group.machineId || null).key,
+      provider: group.provider,
+      public: privacy.get(repositoryId) === false ? 1 : 0,
+      // Postgres spaces a list its own way.
+      labels: JSON.stringify(labels),
+      runnerGroupName: group.runnerGroupName,
+    };
+  });
 }
 
 /**
