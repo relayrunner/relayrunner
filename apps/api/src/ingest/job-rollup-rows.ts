@@ -119,6 +119,7 @@ export async function selectRows<R extends Row>(
   installationId: number,
   from: number,
   to: number,
+  where: SQL = sql`true`,
 ): Promise<R[]> {
   const { table, at } = level;
   const read = (columns: Record<string, SQLiteColumn>): Promise<Record<string, unknown>[]> =>
@@ -126,7 +127,8 @@ export async function selectRows<R extends Row>(
       .select(columns)
       .from(table)
       .where(
-        sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}`,
+        sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}
+          and ${where}`,
       );
   const columns: Record<string, SQLiteColumn> = getTableColumns(table);
   const rows = await read(columns).catch(async (error: unknown) => {
