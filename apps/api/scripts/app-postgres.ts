@@ -23,6 +23,9 @@ import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 const DATABASE = "app";
 const reset = process.argv.includes("--reset");
 const HYPERDRIVE = "relayrunner-staging-app";
+// As many as the history database's configuration has. Cloudflare's own default is 60, more than a
+// small Postgres server has room for.
+const CONNECTIONS = 15;
 
 const url = serverUrl("STAGING_POSTGRES_URL");
 const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")) as {
@@ -130,12 +133,22 @@ async function addForeignKeys() {
 }
 
 async function hyperdriveId() {
-  type Config = { id: string; name: string; origin: { host: string; user: string } };
+  type Config = {
+    id: string;
+    name: string;
+    origin: { host: string; user: string };
+    origin_connection_limit: number;
+  };
   const configs = await cloudflare<Config[]>("GET");
   const found = configs.find(({ name }) => name === HYPERDRIVE);
   const { host, port, user } = server;
   // PlanetScale gives each password a role of its own, so a new password is a new user too.
-  if (found?.origin.host === host && found.origin.user === user) return found.id;
+  if (
+    found?.origin.host === host &&
+    found.origin.user === user &&
+    found.origin_connection_limit === CONNECTIONS
+  )
+    return found.id;
   const origin = {
     scheme: "postgres",
     host,
@@ -145,12 +158,13 @@ async function hyperdriveId() {
     password: decodeURIComponent(url.password),
   };
   if (found) {
-    await cloudflare("PATCH", { origin }, `/${found.id}`);
+    await cloudflare("PATCH", { origin, origin_connection_limit: CONNECTIONS }, `/${found.id}`);
     return found.id;
   }
   const made = await cloudflare<{ id: string }>("POST", {
     name: HYPERDRIVE,
     origin,
+    origin_connection_limit: CONNECTIONS,
     // An answer from a minute ago would be wrong everywhere the app reads what it just wrote.
     caching: { disabled: true },
   });

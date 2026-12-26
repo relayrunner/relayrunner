@@ -486,8 +486,12 @@
           "migrations_dir": "migrations",
         },
       ],
-      // The Postgres history database's staging branch (docs/history-database.md).
-      "hyperdrive": [{ "binding": "HISTORY", "id": "1482ce083d8e445dbd704570f8c98924" }],
+      "hyperdrive": [
+        // The Postgres history database's staging branch (docs/history-database.md).
+        { "binding": "HISTORY", "id": "1482ce083d8e445dbd704570f8c98924" },
+        // The database the app is moving to, on the same server (docs/postgres.md).
+        { "binding": "APP_DB", "id": "96311f1fcbf94ad7a7105d9eb64b180a" },
+      ],
       "durable_objects": {
         "bindings": [
           { "name": "PICK_RUNNER", "class_name": "PickRunner" },
