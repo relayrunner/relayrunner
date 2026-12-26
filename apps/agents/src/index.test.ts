@@ -215,6 +215,32 @@ describe("mcp server", () => {
     expect(next.headers.get("www-authenticate")).toContain('error="invalid_token"');
   });
 
+  test("list_workspaces asks the API again, so a change the person just made shows", async () => {
+    const workspaceIds = ["w1"];
+    const { env, asked } = fakeEnv({ "/api/machines": { machines: [] } }, { workspaceIds });
+    const call = async (name: string, args: object = {}) => {
+      const response = await rpc(env, { method: "tools/call", params: { name, arguments: args } });
+      const { result } = (await response.json()) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+      return result;
+    };
+    await rpc(env, { method: "tools/list" });
+    // The person adds a workspace to the agent in Settings: the remembered list doesn't have it.
+    workspaceIds.push("w2");
+    expect((await call("list_runners", { workspace: "w2" })).isError).toBe(true);
+    expect(JSON.parse((await call("list_workspaces")).content[0].text)).toEqual({
+      workspaces: [
+        { id: "w1", name: "w1" },
+        { id: "w2", name: "w2" },
+      ],
+    });
+    // The requests after it know the new one too.
+    expect((await call("list_runners", { workspace: "w2" })).isError).toBeUndefined();
+    expect(asked.filter((path) => path === "/api/me")).toHaveLength(2);
+    expect(asked).toContain("/api/machines @w2");
+  });
+
   test("lists read-only tools and answers them from the API", async () => {
     const { env, asked } = fakeEnv({
       "/api/workspaces/w1/runner-order": {

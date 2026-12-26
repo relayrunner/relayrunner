@@ -83,15 +83,15 @@ async function tokenKey(token: string) {
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
-// When the token's JWT says it expires, in ms, or none when it can't be read. Only to stop
+// When the token's JWT says it expires, in ms: never, when it can't be read. Only to stop
 // remembering it sooner: the API is what checks the token.
 function tokenExpiry(token: string) {
   try {
     const payload = token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
     const { exp } = JSON.parse(atob(payload)) as { exp?: unknown };
-    return typeof exp === "number" ? exp * 1000 : undefined;
+    return typeof exp === "number" ? exp * 1000 : Infinity;
   } catch {
-    return undefined;
+    return Infinity;
   }
 }
 
@@ -99,17 +99,29 @@ function tokenExpiry(token: string) {
  * GET /api/me for `token`, remembered per isolate for ME_TTL_MS, and never past the token's own
  * expiry. An agent sends several MCP requests in a row (the handshake, the lists, then each tool
  * call), and this was a round trip to the API and its database before every one. A refused token
- * is never remembered, and whatever a tool then asks the API is still checked there against the
- * live grant, so a removed workspace or a revoked permission takes effect at once. forgetMe drops
- * a token the API has since refused.
+ * is never remembered. Whatever a tool then asks the API is still checked there against the live
+ * grant, so a removed workspace or a revoked permission is refused at once. What can lag by up to
+ * ME_TTL_MS is this Worker's own idea of the workspaces' names, and a disconnected agent can still
+ * list the tools that long. `fresh` asks again regardless, which list_workspaces does: it's what
+ * an agent calls after the person changes something. forgetMe drops a token the API has since
+ * refused.
  */
-export async function loadMe(api: WorkspaceApi, token: string, now = Date.now()): Promise<Me> {
+export async function loadMe(
+  api: WorkspaceApi,
+  token: string,
+  { now = Date.now(), fresh = false } = {},
+): Promise<Me> {
   const key = await tokenKey(token);
-  const hit = remembered.get(key);
+  const hit = fresh ? undefined : remembered.get(key);
   if (hit && now < hit.until) return hit.me;
   remembered.delete(key);
-  const me = await api<Me>("/me");
-  remembered.set(key, { me, until: Math.min(now + ME_TTL_MS, tokenExpiry(token) ?? Infinity) });
+  const { user, agent } = await api<Me>("/me");
+  // Only what this Worker reads: the API's answer also has the person's profile.
+  const me = {
+    user: { id: user.id },
+    agent: { grantId: agent.grantId, workspaces: agent.workspaces },
+  };
+  remembered.set(key, { me, until: Math.min(now + ME_TTL_MS, tokenExpiry(token)) });
   if (remembered.size > MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
   return me;
 }

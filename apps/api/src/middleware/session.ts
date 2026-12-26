@@ -5,7 +5,7 @@ import { createAuth } from "../auth/auth.ts";
 import { bearerToken } from "../auth/bearer.ts";
 import type { AppEnv } from "../app.ts";
 import { AppError } from "@relayrunner/errors";
-import { MACHINE_TOKEN_PREFIX } from "../machines/machines.ts";
+import { isMachineToken } from "../machines/machines.ts";
 import { annotate } from "../tracing.ts";
 
 // Builds this request's auth instance and attaches the signed-in user and session, or null.
@@ -17,7 +17,7 @@ export const attachSession = createMiddleware<AppEnv>(async (c, next) => {
   c.set("auth", auth);
   // A machine's own token is no one's session, and requireMachine (middleware/machine.ts) is what
   // checks it. Asking Better Auth would read `session` for a token that is never there.
-  if (bearerToken(c.req.raw.headers)?.startsWith(MACHINE_TOKEN_PREFIX)) {
+  if (isMachineToken(bearerToken(c.req.raw.headers))) {
     c.set("user", null);
     c.set("session", null);
     return next();

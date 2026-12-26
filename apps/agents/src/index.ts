@@ -74,7 +74,11 @@ export default {
         { name: "relayrunner", version: SERVER_VERSION },
         { instructions: INSTRUCTIONS },
       );
-      const context = toolContext(api, me.agent.workspaces);
+      const context = toolContext(
+        api,
+        me.agent.workspaces,
+        async () => (await loadMe(api, token, { fresh: true })).agent.workspaces,
+      );
       registerTools(server, context);
       registerWriteTools(server, context);
       registerSetupTools(server, context);

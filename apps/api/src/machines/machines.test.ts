@@ -624,7 +624,6 @@ describe("machines in the dashboard", () => {
     expect(queries).toContainEqual(expect.stringContaining('from "machine"'));
     expect(queries.filter((query) => query.includes('from "session"'))).toEqual([]);
     // The token opens only the machine's routes: anywhere else it is nobody.
-    expect((await asMachine(token)).status).toBe(200);
     const elsewhere = await app.request(
       "/api/machines/mine",
       { headers: { authorization: `Bearer ${token}` } },

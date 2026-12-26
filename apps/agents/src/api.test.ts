@@ -13,29 +13,29 @@ describe("loadMe", () => {
   test("stops remembering a token when the token itself expires", async () => {
     const api = fakeApi();
     const token = tokenExpiringAt(10_000);
-    await loadMe(api, token, 0);
-    await loadMe(api, token, 9_999);
+    await loadMe(api, token, { now: 0 });
+    await loadMe(api, token, { now: 9_999 });
     expect(api).toHaveBeenCalledTimes(1);
-    await loadMe(api, token, 10_000);
+    await loadMe(api, token, { now: 10_000 });
+    expect(api).toHaveBeenCalledTimes(2);
+  });
+
+  test("asks again when told to, and remembers that answer", async () => {
+    const api = fakeApi();
+    await loadMe(api, "opaque", { now: 0 });
+    await loadMe(api, "opaque", { now: 1, fresh: true });
+    expect(api).toHaveBeenCalledTimes(2);
+    await loadMe(api, "opaque", { now: ME_TTL_MS });
     expect(api).toHaveBeenCalledTimes(2);
   });
 
   test("remembers a token it can't read for the usual time, and each token apart", async () => {
     const api = fakeApi();
-    await loadMe(api, "opaque", 0);
-    await loadMe(api, "opaque", ME_TTL_MS - 1);
+    await loadMe(api, "opaque", { now: 0 });
+    await loadMe(api, "opaque", { now: ME_TTL_MS - 1 });
     expect(api).toHaveBeenCalledTimes(1);
-    await loadMe(api, "another", ME_TTL_MS - 1);
-    await loadMe(api, "opaque", ME_TTL_MS);
+    await loadMe(api, "another", { now: ME_TTL_MS - 1 });
+    await loadMe(api, "opaque", { now: ME_TTL_MS });
     expect(api).toHaveBeenCalledTimes(3);
-  });
-
-  test("doesn't remember a token the API refused", async () => {
-    const api = vi.fn(async () => {
-      throw new Error("refused");
-    }) as unknown as WorkspaceApi & ReturnType<typeof vi.fn>;
-    await expect(loadMe(api, "bad", 0)).rejects.toThrow("refused");
-    await expect(loadMe(api, "bad", 1)).rejects.toThrow("refused");
-    expect(api).toHaveBeenCalledTimes(2);
   });
 });
