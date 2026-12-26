@@ -133,7 +133,9 @@ curl -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
      https://app.relayrunner.dev/admin/access
 ```
 
-For a browser, such as Playwright, set the headers as `extraHTTPHeaders` on the context. Access then sets a `CF_Authorization` cookie for the host.
+Access sets no cookie for a service token, so a browser has to send the headers on every request too. In Playwright, add them with `context.route` for that one origin, as `scripts/staging-browser.mjs` does. `extraHTTPHeaders` would send the token to every other site the page loads from.
+
+The token gets you past Access, and the dashboard's own sign-in comes after it. On staging, agents can sign in there as well ([staging.md](staging.md#sign-in-as-an-agent)). In production they can't.
 
 To rotate the token, create a new one, add it to the Service Auth policy, update the agents, and then revoke the old token.
 

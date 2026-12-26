@@ -5,6 +5,7 @@ import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
 import { bearer, jwt, oAuthProxy, organization } from "better-auth/plugins";
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
 import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
+import { stagingSignIn } from "./staging-sign-in.ts";
 import { workloadGrant } from "./workload-grant.ts";
 import { eq } from "drizzle-orm";
 import { appDatabaseKey } from "../db/connect.ts";
@@ -310,6 +311,8 @@ function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => 
       workloadGrant(env),
       // Signing in with the code GitHub sends after an install (routes/github.ts /setup).
       installSignIn({ setupURL: new URL("/api/github/setup", env.BETTER_AUTH_URL).toString() }),
+      // Coding agents signing in to staging (routes/staging.ts). Off everywhere else.
+      stagingSignIn(env),
     ],
   });
   return auth;
