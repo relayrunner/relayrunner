@@ -103,7 +103,10 @@ export async function workflowCosts(
   // A run whose jobs finished on both sides of a split has parts from each, added up below.
   const parts = finished.filter((part) => part.ran && !part.pick);
   const book = await loadWorkspacePriceBook(db, { workspaceId });
-  const privacy = await repoPrivacy(db, [...new Set(parts.map((part) => part.repository_id))]);
+  const privacy = await repoPrivacy(
+    db,
+    parts.map((part) => part.repository_id),
+  );
 
   const runs = new Map<string, WholeRun & { first: number; last: number; runMs: number }>();
   const billedOn = billedMinutesReader();

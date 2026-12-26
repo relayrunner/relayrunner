@@ -25,6 +25,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import { z } from "zod";
 import { breakdown } from "../reports/breakdown.ts";
+import { withJobSource } from "../reports/job-source.ts";
 import { routedTotals } from "../reports/routed-jobs.ts";
 import { routerFlow } from "../reports/router-flow.ts";
 import { planUsage } from "../usage-meter.ts";
@@ -65,11 +66,20 @@ export const usageRoutes = new Hono<AppEnv>()
     const query = c.req.query();
     const window = requireWindow(query, USAGE_RANGE);
     const filters = parseRunFilters(query);
-    const [report, routed] = await Promise.all([
-      usageReport(c.var.db, c.var.workspace.id, window, filters),
-      routedTotals(c.var.db, c.var.workspace, window, filters),
-    ]);
-    return c.json({ ...report, routed } satisfies UsageReport);
+    const { db, workspace } = c.var;
+    return c.json(
+      await withJobSource(
+        c,
+        async (source): Promise<UsageReport> => {
+          const [report, routed] = await Promise.all([
+            usageReport(db, workspace.id, window, filters, source),
+            routedTotals(db, workspace, window, { filters, source }),
+          ]);
+          return { ...report, routed };
+        },
+        { picks: true },
+      ),
+    );
   })
   // Each repo's jobs by how the router placed them and the provider that ran them
   // (src/reports/router-flow.ts). A range past RAW_RETENTION_DAYS reads its last days.

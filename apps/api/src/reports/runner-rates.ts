@@ -76,7 +76,7 @@ export function pricePeriods(book: PriceBook, column: SQLiteColumn, since: numbe
   const changes = book.changes.filter((change) => change > since && change <= now);
   const period = changes.length
     ? sql<number>`(${sql.join(
-        changes.map((change) => sql`(${column} >= ${change})`),
+        changes.map((change) => sql`(case when ${column} >= ${change} then 1 else 0 end)`),
         sql` + `,
       )})`
     : sql<number>`0`;

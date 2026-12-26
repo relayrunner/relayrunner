@@ -136,7 +136,10 @@ export async function routerFlow(
     },
   );
   const rows = days.flat();
-  const privacy = await repoPrivacy(db, [...new Set(rows.map((row) => row.repository_id))]);
+  const privacy = await repoPrivacy(
+    db,
+    rows.map((row) => row.repository_id),
+  );
 
   // Label sets repeat across repos, periods and routes: read each once.
   const runners = new Map<string, { labels: string[]; env: Environment; provider: string }>();

@@ -66,20 +66,25 @@ SQL that works in D1 can fail in Postgres, or give a different answer without fa
 
 ## Reports
 
-A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job from over two minutes ago hasn't been copied. A job that finished in the last few seconds may be missing.
+A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job from over two minutes ago hasn't been copied. A report that reads `route_decision` passes `{ picks: true }` to `withJobSource`, so its newest pick is checked too. A job that finished in the last few seconds may be missing.
 
 Reports that can read from Postgres:
 
 - Performance, and job times for agents (`GET /api/job-times`)
 - The Runs page's usual time per workflow (`GET /api/runs`). The list itself stays in D1, since it's refetched as jobs finish and Postgres gets each change a few seconds later.
+- The Usage page's totals, runners, repositories and routed jobs (`GET /api/usage`). Hours and days the job rollup has built still come from D1, so only the newest jobs, or all of a filtered report's, are read from Postgres.
 
 Both databases run the same SQL, so write it for both:
 
 - Use `case when` where D1 would take `max(0, x)`, since `greatest(0, null)` is `0` in Postgres and not `null`. Use `string_agg(x, ',')` for `group_concat(x)`.
 - A condition is true or false in Postgres, so count with `countIf(condition)` instead of `sum(condition)`, and use `true` instead of `1`.
 - Cast JSON to text before matching or selecting it (`LABELS_TEXT`), and compare it parsed, since the spacing differs.
+- Put a name with capitals in quotes (`as "runMs"`), since Postgres lowercases it otherwise.
+- Group by the column's position (`group by 1, 2`) when it holds a value from the code. Postgres sees the same value passed twice as two different ones.
+- `cross join` with the condition in `where`, not `on`.
 - Lowercase what `like` matches, since it ignores case only in D1, and give `coalesce` values of one type.
 - Pass `source.owner` to `inWorkspace`. Workspaces aren't in Postgres, so there it's the installation's number.
+- Look up whether a repository is public afterwards, with `repoPrivacy`. Repositories aren't in Postgres either.
 
 Saved days, prices and machine names stay in D1. To move another report, give it a `source`, and add it to `job-source.test.ts`, which checks that both databases give the same answer.
 
