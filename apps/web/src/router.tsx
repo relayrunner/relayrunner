@@ -1,7 +1,9 @@
 import { createRouter } from "@tanstack/react-router";
 import { RouteError } from "./components/error-boundary";
+import { AppPending } from "./components/app-pending";
 import { PagePending } from "./components/page-pending";
 import { queryClient } from "./lib/query";
+import { setOnSavedChange } from "./lib/saved-shell";
 import { forgetSession, isWorkspacePage, setOnSessionChange } from "./lib/session";
 import { clearWorkspaceCaches } from "./lib/workspace-cache";
 import { routeTree } from "./routeTree.gen";
@@ -23,6 +25,12 @@ export function getRouter() {
     defaultPendingComponent: PagePending,
     defaultPendingMs: 80,
     defaultPendingMinMs: 150,
+    InnerWrap: ({ children }) => (
+      <>
+        <AppPending />
+        {children}
+      </>
+    ),
   });
 
   // The guards keep the session and workspace (lib/session.ts). Invalidating after a change,
@@ -44,6 +52,8 @@ export function getRouter() {
     clearWorkspaceCaches();
     void invalidate({ forcePending: true, filter: isWorkspacePage });
   });
+
+  setOnSavedChange(() => void invalidate());
 
   return router;
 }

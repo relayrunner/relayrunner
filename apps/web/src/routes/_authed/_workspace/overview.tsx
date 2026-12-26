@@ -2,13 +2,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { TimeRangePicker } from "@/components/range-picker";
-import { Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
-import { Headlines, Trends } from "@/features/overview/trends";
+import { BreakdownPending, Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
+import { Headlines, HeadlinesPending, Trends, TrendsPending } from "@/features/overview/trends";
 import { UnroutableWarning } from "@/features/overview/unroutable-warning";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
 import { requireFlagRoute } from "@/lib/flags";
-import { getOverview } from "@/lib/overview";
-import { loadPage, pageQuery, usePageReport } from "@/lib/query";
+import { getOverview, getOverviewSignals } from "@/lib/overview";
+import { pageQuery, queryClient, useLoadingReport } from "@/lib/query";
 import { isOperator } from "@/lib/roles";
 import { type RangeSearch, rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
 import { type RangeOptions, rangePhrase, type TimeRange, trendPhrase } from "@/lib/time-range";
@@ -22,6 +22,10 @@ const ranges = rangeSearch(RANGES, "30d");
 type OverviewSearch = RangeSearch & { workspace?: string };
 const overviewQuery = (range: TimeRange, workspace: string | undefined) =>
   pageQuery(["overview", workspace ?? null, range], () => getOverview(range, workspace));
+const signalsQuery = (range: TimeRange, workspace: string | undefined) =>
+  pageQuery(["overview-signals", workspace ?? null, range], () =>
+    getOverviewSignals(range, workspace),
+  );
 
 export const Route = createFileRoute("/_authed/_workspace/overview")({
   beforeLoad: requireFlagRoute("overview"),
@@ -30,8 +34,13 @@ export const Route = createFileRoute("/_authed/_workspace/overview")({
     workspace: textParam(search.workspace),
   }),
   loaderDeps: ({ search }) => search,
-  loader: ({ context, deps }) =>
-    loadPage(overviewQuery(ranges.rangeOf(deps), pickedWorkspace(context.user, deps))),
+  // Starts both reads without waiting: the page shows at once and fills in as each comes back.
+  loader: ({ context, deps }) => {
+    const range = ranges.rangeOf(deps);
+    const workspace = pickedWorkspace(context.user, deps);
+    void queryClient.prefetchQuery(overviewQuery(range, workspace));
+    void queryClient.prefetchQuery(signalsQuery(range, workspace));
+  },
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
   component: OverviewPage,
@@ -49,9 +58,8 @@ function OverviewPage() {
   const range = ranges.rangeOf(search);
   const workspace = pickedWorkspace(user, search);
   const setSearch = useSetSearch<OverviewSearch>();
-  const {
-    report: { report, signals },
-  } = usePageReport(overviewQuery(range, workspace), Route.useLoaderData());
+  const report = useLoadingReport(overviewQuery(range, workspace));
+  const signals = useLoadingReport(signalsQuery(range, workspace));
   return (
     <section className="@container">
       <PageHeader
@@ -59,7 +67,7 @@ function OverviewPage() {
         className="mb-6"
         action={
           <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
-            {report.prior && (
+            {(!report || report.prior) && (
               <span className="text-sm text-muted-foreground max-[520px]:order-last max-[520px]:w-full max-[520px]:text-right">
                 Changes compare with {trendPhrase(range)}
               </span>
@@ -85,31 +93,43 @@ function OverviewPage() {
         </p>
       )}
       {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
-      {report.totals.jobs === 0 ? (
+      {report?.totals.jobs === 0 ? (
         <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
           No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees them
           run in a connected repo.
         </p>
       ) : (
         <div className="grid gap-4">
-          <Headlines report={report} />
+          {report ? <Headlines report={report} /> : <HeadlinesPending />}
           <SectionBoundary>
-            <Trends report={report} range={range} />
+            {report ? <Trends report={report} range={range} /> : <TrendsPending range={range} />}
           </SectionBoundary>
           <div className="grid gap-4 @min-[920px]:grid-cols-[1.15fr_1fr]">
             <SectionBoundary>
-              <Providers providers={report.providers} range={range} />
+              {report ? (
+                <Providers providers={report.providers} range={range} />
+              ) : (
+                <BreakdownPending title="Routing mix" />
+              )}
             </SectionBoundary>
             <SectionBoundary>
-              <Signals signals={signals} range={range} />
+              {signals === undefined ? (
+                <BreakdownPending title="Signals" />
+              ) : (
+                <Signals signals={signals} range={range} />
+              )}
             </SectionBoundary>
           </div>
           <SectionBoundary>
-            <TopJobs
-              jobs={report.jobs}
-              cost={report.totals.cost + report.totals.includedCost}
-              range={range}
-            />
+            {report ? (
+              <TopJobs
+                jobs={report.jobs}
+                cost={report.totals.cost + report.totals.includedCost}
+                range={range}
+              />
+            ) : (
+              <BreakdownPending title="Top jobs by spend" />
+            )}
           </SectionBoundary>
           <p className="text-xs text-muted-foreground">
             * Spend is an estimate. It prices each job at its provider's list price and takes off

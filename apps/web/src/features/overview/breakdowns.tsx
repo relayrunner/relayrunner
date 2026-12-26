@@ -18,7 +18,7 @@ function Panel({
 }: {
   title: string;
   note?: string;
-  action: ReactNode;
+  action?: ReactNode;
   children: ReactNode;
 }) {
   return (
@@ -57,6 +57,19 @@ function Share({ value, total, jobs = false }: { value: number; total: number; j
         {fraction > 0 && fraction < 0.005 ? "<1%" : percent(fraction)}
       </span>
     </span>
+  );
+}
+
+/** A panel by its name, while its rows load. */
+export function BreakdownPending({ title }: { title: string }) {
+  return (
+    <Panel title={title}>
+      <div aria-busy aria-label="Loading" className="grid animate-pulse gap-9 px-4 pt-1 pb-5">
+        {Array.from({ length: 5 }, (_, i) => (
+          <div key={i} className="h-5 rounded bg-raised-2" />
+        ))}
+      </div>
+    </Panel>
   );
 }
 

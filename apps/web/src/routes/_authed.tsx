@@ -1,6 +1,8 @@
 import { Outlet, createFileRoute, redirect } from "@tanstack/react-router";
 import { identifyUser } from "@/lib/analytics";
+import { restoreFlags } from "@/lib/flags";
 import { agreedSession } from "@/lib/legal";
+import { restoreSession } from "@/lib/session";
 import { setTimeZone } from "@/lib/time-zone";
 
 // Pathless layout: every route under routes/_authed/ requires a session.
@@ -12,6 +14,8 @@ export const Route = createFileRoute("/_authed")({
       const { SAMPLE_USER } = await import("@/lib/sample/people");
       return { user: SAMPLE_USER, session: null };
     }
+    restoreSession();
+    restoreFlags();
     const session = await agreedSession(location.href);
     if (!session) {
       throw redirect({ to: "/login", search: { redirect: location.href } });
@@ -20,8 +24,8 @@ export const Route = createFileRoute("/_authed")({
     setTimeZone(session.user.timeZone);
     return { user: session.user, session };
   },
-  // The first page load shows nothing until the guards are done, rather than a page skeleton
-  // without the app around it. Later navigations reuse their answer, so only the page is pending.
+  // Nothing until the guards are done: a skeleton shown here would stay up, over the sidebar, until
+  // the page inside has loaded too. The first load draws the app's frame meanwhile (AppPending).
   pendingMs: Infinity,
   component: Outlet,
 });
