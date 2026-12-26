@@ -64,3 +64,6 @@ export async function createTestPostgres(testFile: string | undefined) {
   await server.query(`create database ${name} template ${TEMPLATE} strategy file_copy`);
   return postgresD1(await connect(urlOf(name)));
 }
+
+/** Another connection to the database this worker made last, for a test where two requests race. */
+export const connectAgain = async () => postgresD1(await connect(urlOf(names.at(-1)!)));

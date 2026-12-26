@@ -8,6 +8,16 @@ The app is moving from D1 to Postgres. Until it has, the API's code runs on both
 - [`src/db/postgres-functions.ts`](../apps/api/src/db/postgres-functions.ts) defines the SQLite functions the queries use, such as `json_each`, in Postgres.
 - [`src/testing-postgres-schema.ts`](../apps/api/src/testing-postgres-schema.ts) makes the Postgres tables from D1's migrations, so there's one schema to keep: `src/db/schema.ts`.
 
+## Requests at the same time
+
+D1 runs one query at a time, so a statement can check something and act on it, like placing a hold only when the balance covers it. Postgres runs queries side by side, and by default two such statements can both pass the check.
+
+The layer keeps D1's promise. Every write, a single statement or a batch, is a `serializable` transaction: when two writes would end differently than one after the other, Postgres refuses one, and the layer runs it again. So:
+
+- Put a check and the write that relies on it in one statement or one batch. Two separate queries aren't safe on either database.
+- Every write to these tables has to go through the layer. Postgres only compares serializable transactions with each other.
+- Keep writes short, and do long reads before them, as the job rollup does. A long write loses to the short ones around it and starts over.
+
 ## Writing SQL that runs on both
 
 Queries built with Drizzle need no care. In SQL written by hand:
