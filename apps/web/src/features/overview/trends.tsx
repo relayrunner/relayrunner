@@ -86,6 +86,36 @@ export function Headlines({ report }: { report: OverviewReport }) {
   );
 }
 
+/** The strip's labels, while its numbers load. */
+export function HeadlinesPending() {
+  const labels = ["Jobs", "Median job time", "Median queue wait", "CI spend*", "Saved by routing"];
+  return (
+    <div
+      aria-busy
+      aria-label="Loading"
+      className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[920px]:grid-cols-5"
+    >
+      {labels.map((label) => (
+        <Headline
+          key={label}
+          label={label}
+          value={<Bar className="h-6 w-20" />}
+          detail={<Bar className="h-3.5 w-32" />}
+          change={null}
+          className="last:max-[919px]:col-span-2"
+        />
+      ))}
+    </div>
+  );
+}
+
+/** A bar as tall as the line of text it stands in for. */
+const Bar = ({ className }: { className: string }) => (
+  <span className="flex h-[1lh] items-center">
+    <span className={cn("max-w-full animate-pulse rounded bg-raised-2", className)} />
+  </span>
+);
+
 function Headline({
   label,
   value,
@@ -96,7 +126,7 @@ function Headline({
 }: {
   label: string;
   value: ReactNode;
-  detail: string;
+  detail: ReactNode;
   /** The change from the range before, in percent. */
   change: number | null;
   /** Which way is good, to color the change. Without it, the change stays neutral. */
@@ -222,6 +252,36 @@ const moneyAxis = (value: number) => (value >= 1000 ? `$${value / 1000}K` : `$${
 function runningTotal(values: (number | null)[]) {
   let total = 0;
   return values.map((value) => (total += value ?? 0));
+}
+
+/** The three cards by name, while their charts load. */
+export function TrendsPending({ range }: { range: TimeRange }) {
+  const cards = [
+    { title: "Jobs", to: "/history" },
+    { title: "Job time", to: "/performance" },
+    { title: "CI spend*", to: "/usage" },
+  ] as const;
+  return (
+    <div className="grid min-w-0 gap-4 @min-[920px]:grid-cols-3">
+      {cards.map((card) => (
+        <TrendCard
+          key={card.to}
+          {...card}
+          range={range}
+          footer={
+            <>
+              <Bar className="h-3.5 w-40" />
+              {card.to === "/usage" && <Bar className="h-3.5 w-36" />}
+            </>
+          }
+        >
+          <div aria-busy aria-label="Loading" className="pl-4" style={{ height: BODY }}>
+            <div className="h-full animate-pulse rounded-lg bg-raised-2" />
+          </div>
+        </TrendCard>
+      ))}
+    </div>
+  );
 }
 
 export function Trends({ report, range }: { report: OverviewReport; range: TimeRange }) {

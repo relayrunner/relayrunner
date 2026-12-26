@@ -4,6 +4,7 @@
 import type { FlowLink, FlowRoute, RouterFlow, RunFilters } from "@relayrunner/api-types";
 import { FLOW_ROUTES } from "@relayrunner/api-types";
 import { api } from "./api";
+import type { FlowMeasure, FlowRanOn } from "./router-flow-options";
 import { rangeQuery, type TimeRange } from "./time-range";
 
 export type { FlowLink, FlowRoute, RouterFlow };
@@ -11,14 +12,6 @@ export type { FlowLink, FlowRoute, RouterFlow };
 export function getRouterFlow(range: TimeRange, filters: RunFilters) {
   return api<RouterFlow>(`/usage/flow?${rangeQuery(range, { ...filters })}`);
 }
-
-/** What the chart sizes its ribbons by. */
-export const FLOW_MEASURES = ["jobs", "minutes", "cost"] as const;
-export type FlowMeasure = (typeof FLOW_MEASURES)[number];
-
-/** What the last column groups by. */
-export const FLOW_RAN_ON = ["provider", "size"] as const;
-export type FlowRanOn = (typeof FLOW_RAN_ON)[number];
 
 /** A size node's key: the vCPUs, or UNKNOWN_SIZE when nothing says. */
 export const UNKNOWN_SIZE = "unknown";

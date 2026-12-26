@@ -46,6 +46,7 @@ import {
   WebhookIcon,
 } from "lucide-react";
 import { Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { COLLAPSED_KEY } from "@/components/app-pending";
 import { SectionBoundary } from "@/components/error-boundary";
 import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
@@ -192,8 +193,8 @@ export const Route = createFileRoute("/_authed/_workspace")({
       throw redirect({ to: "/welcome" });
     }
   },
-  // The first page load shows nothing until the guards are done, rather than a page skeleton
-  // without the app around it. Later navigations reuse their answer, so only the page is pending.
+  // Nothing until the guards are done: a skeleton shown here would stay up, over the sidebar, until
+  // the page inside has loaded too. The first load draws the app's frame meanwhile (AppPending).
   pendingMs: Infinity,
   component: WorkspaceLayout,
 });
@@ -289,9 +290,6 @@ const navActiveParent = { className: "font-medium text-sidebar-accent-foreground
 const iconButton =
   "flex items-center justify-center rounded-md text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
-// Whether the sidebar is collapsed to icons, kept per browser. Phones get a top bar with a menu instead.
-// The sidebar's children style themselves off its data-collapsed attribute (the sidebar group).
-const COLLAPSED_KEY = "relayrunner:sidebar:collapsed";
 // Whether an operator opened the Admin group, kept per browser. Closed until they do.
 const ADMIN_OPEN_KEY = "relayrunner:sidebar:admin-open";
 // Whether the provider consoles show in the sidebar, kept per browser. Open until closed.
