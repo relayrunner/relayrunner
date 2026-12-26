@@ -80,16 +80,16 @@ function rawStretches(from: number, to: number, through: number, dirty: Set<numb
 /**
  * One installation's rollup rows (job_rollup_hour's shape) for the jobs that finished in [from,
  * to), every `ran` and step. `from` is taken to its hour; past JOB_ROLLUP_HOURLY_DAYS, rows are whole
- * UTC days, taken when most of the day is in the range. Single jobs are read from `source`, D1 when
- * there is none, here and in readJobDetail.
+ * UTC days, taken when most of the day is in the range. Single jobs are read from
+ * `source`, here and in readJobDetail.
  */
 export async function readJobRollup(
   db: Db,
   installationId: number,
   from: number,
   to: number,
-  now = Date.now(),
-  source?: JobSource,
+  now: number,
+  source: JobSource,
 ): Promise<JobRollupRow[]> {
   const start = Math.floor(from / HOUR_MS) * HOUR_MS;
   const { hours: through, dirty } = await watermarks(db, installationId);
@@ -273,7 +273,7 @@ export async function readJobDetail(
   installationId: number,
   from: number,
   to: number,
-  source?: JobSource,
+  source: JobSource,
 ): Promise<JobDetailRow[]> {
   const start = utcDay(from + DAY_MS / 2);
   const { detail: through, dirty } = await watermarks(db, installationId);

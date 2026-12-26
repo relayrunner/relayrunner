@@ -21,17 +21,13 @@ export const overviewRoutes = new Hono<AppEnv>().get(
   requireUser,
   requireWorkspace,
   requireFlag("overview"),
-  (c) => withJobSource(c, (source) => overviewResponse(c, c.var.workspace, source)),
+  (c) => overviewResponse(c, c.var.workspace),
 );
 
-/**
- * `workspace`'s report for the request's query, also served to the admin routes (admin.ts), which
- * read single jobs from D1.
- */
+/** `workspace`'s report for the request's query, also served to the admin routes (admin.ts). */
 export async function overviewResponse(
   c: Context<AppEnv>,
   { id, installationId }: Pick<typeof schema.workspace.$inferSelect, "id" | "installationId">,
-  source?: JobSource,
 ) {
   const query = c.req.query();
   const window = requireWindow(query, RANGE);
@@ -42,7 +38,8 @@ export async function overviewResponse(
     .from(schema.providerConnection)
     .where(eq(schema.providerConnection.workspaceId, id));
   const plans = Object.fromEntries(connections.map((row) => [row.provider, row.plan]));
-  return c.json(
-    await overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans, source),
-  );
+  const report = (source?: JobSource) =>
+    overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans, source);
+  // The admin routes have no workspace of their own to check the flag for, so they read D1.
+  return c.json(await (c.var.workspace ? withJobSource(c, report) : report()));
 }

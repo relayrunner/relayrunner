@@ -16,7 +16,7 @@ import { finishedIn, type JobOwner } from "./job-sql.ts";
 import { updatedIn } from "./run-filters.ts";
 
 const timing = schema.jobTiming;
-const run = schema.workflowRun;
+const workflowRun = schema.workflowRun;
 const decision = schema.routeDecision;
 
 export interface JobSource {
@@ -158,7 +158,7 @@ const newestRows = (installationId: number, workspaceId: string | null, until: n
   select
     (select max(${timing.completedAt}) from ${timing}
       where ${finishedIn(installationId, { from: 0, to: until })}) as job,
-    (select max(${run.githubUpdatedAt}) from ${run}
+    (select max(${workflowRun.githubUpdatedAt}) from ${workflowRun}
       where ${updatedIn(installationId, { from: 0, to: until })}) as run,
     ${
       workspaceId === null

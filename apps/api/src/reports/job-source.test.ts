@@ -170,7 +170,8 @@ const copy = (to: History, jobs = 480) =>
 
 /** The report as someone with the flag on gets it, from this history database. */
 async function load(query: string, from?: { connectionString: string }, path = "/job-times") {
-  const bindings = from && { FLAGS_ALL_ON: "on", HISTORY: from };
+  // Without a history database, every flag on still reads D1.
+  const bindings = { FLAGS_ALL_ON: "on", ...(from && { HISTORY: from }) };
   const res = await testing.call({ ...env, ...bindings } as Env, `${path}${query}`, cookie);
   expect(res.status).toBe(200);
   return testing.ordered(await res.json());
@@ -421,13 +422,8 @@ describe("The Usage page", () => {
 
 describe("The Overview page", () => {
   type Overview = { totals: { jobs: number }; providers: unknown[]; jobs: unknown[] };
-  const overview = async (query: string, from?: { connectionString: string }) => {
-    const bindings = from && { HISTORY: from };
-    const flagged = { ...env, FLAGS_ALL_ON: "on", ...bindings } as Env;
-    const res = await testing.call(flagged, `/overview${query}`, cookie);
-    expect(res.status).toBe(200);
-    return testing.ordered(await res.json()) as Overview;
-  };
+  const overview = async (query: string, from?: { connectionString: string }) =>
+    (await load(query, from, "/overview")) as Overview;
 
   test.each([1, 7, 30])("answers what D1 does for %d days", async (days) => {
     // A bar a day from a midnight, or bars would start as the request is made.
@@ -489,6 +485,15 @@ describe("Breakdowns", () => {
     expect(expected.total.jobs).toBeGreaterThan(0);
     expect(await breakdown(query, history)).toEqual(expected);
     expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("refuses a cut it doesn't have, and anyone signed out", async () => {
+    const bindings = { ...env, FLAGS_ALL_ON: "on", HISTORY: history } as unknown as Env;
+    const status = async (path: string, as = "") => (await testing.call(bindings, path, as)).status;
+    expect(await status("/usage/breakdown?by=color", cookie)).toBe(400);
+    expect(await status("/usage/breakdown?by=person")).toBe(401);
+    expect(await status("/overview?days=7")).toBe(401);
+    expect(logged(info, "history.report_read")).toEqual([]);
   });
 
   test("reads single jobs from Postgres", async () => {

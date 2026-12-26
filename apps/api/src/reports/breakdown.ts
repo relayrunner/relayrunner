@@ -342,11 +342,8 @@ export async function breakdown(
   const from_ = sql`${job} left join ${run} on ${run.id} = ${job.runId}
     and ${run.runAttempt} = ${job.runAttempt} and ${run.installationId} = ${job.installationId}`;
   const runLevel = RUN_LEVEL.has(by);
-  // The first columns of a query, by their position: Postgres takes an expression with a value from
-  // the code in it as a new one each time.
-  const first = (n: number) => sql.raw(Array.from({ length: n }, (_, i) => i + 1).join(", "));
 
-  const readParts = async (window: Window): Promise<Part[]> => {
+  const readParts = (window: Window) => {
     // The cut's columns and the day, what prices a job, and for the provider and runner cuts the
     // machine it ran on too.
     const grouped = [
@@ -358,14 +355,19 @@ export async function breakdown(
       sql`${job.repositoryId} as repository_id`,
       sql`${byRunner ? job.machineId : sql`null`} as machine_id`,
     ];
-    const rows = await source.all<Row>(sql`
+    // Grouped by position: Postgres takes an expression with a value from the code in it as a new one
+    // each time.
+    const positions = sql.raw(grouped.map((_, i) => i + 1).join(", "));
+    return source.all<Row>(sql`
       select ${sql.join(grouped, sql`, `)},
         count(*) as jobs, sum(${DURATION_MS}) as run_ms, sum(${BILLED_MINUTES}) as billed,
         ${countIf(FAILED)} as failures, ${countIf(RUNNER_FAILED)} as runner_failures,
         sum(${WAITED_MS}) as wait_ms, count(${WAIT_MS}) as waits
       from ${from_}
       where ${where(window)}
-      group by ${first(grouped.length)}`);
+      group by ${positions}`);
+  };
+  const partsOf = async (rows: Row[]): Promise<Part[]> => {
     const privacy = await repoPrivacy(
       db,
       rows.map((row) => Number(row.repository_id)),
@@ -393,9 +395,9 @@ export async function breakdown(
   const readRuns = async (window: Window) =>
     runLevel
       ? await source.all<RunRow>(sql`
-          select ${sql.join([...selected, sql`${day} as day`, sql`${job.runId} as run`], sql`, `)}
+          select distinct ${sql.join([...selected, sql`${day} as day`, sql`${job.runId} as run`], sql`, `)}
           from ${from_} where ${where(window)}
-          group by ${first(selected.length + 2)} order by day`)
+          order by day`)
       : [];
 
   const rollup = rollupFor(options);
@@ -403,16 +405,16 @@ export async function breakdown(
   const runRows: RunRow[] = [];
   if (rollup) {
     const dayOf = (at: number) => (perDay ? Math.floor((at + offsetMs) / DAY_MS) : 0);
-    parts.push(...(await rolledUp(db, workspaceId, { from, to }, rollup, options, dayOf)));
+    parts.push(
+      ...(await rolledUp(db, workspaceId, { from, to }, rollup, { ...options, source }, dayOf)),
+    );
   } else {
     const read = await readJobsByDay(source, { from, to }, async (window) => ({
-      parts: await readParts(window),
+      rows: await readParts(window),
       runs: await readRuns(window),
     }));
-    for (const each of read) {
-      parts.push(...each.parts);
-      runRows.push(...each.runs);
-    }
+    parts.push(...(await partsOf(read.flatMap((each) => each.rows))));
+    for (const each of read) runRows.push(...each.runs);
   }
   const types = by === "job_type" ? await readJobTypeSources(db, workspaceId) : null;
   const access = by === "job_type" ? await aiAccess(db, workspaceId, "job_type", now) : null;
