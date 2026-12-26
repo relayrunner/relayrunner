@@ -15,7 +15,9 @@ Owners and admins of a workspace get an email when something in it needs a fix:
 
 ## How often they arrive
 
-You get one email when a problem starts, then up to two reminders over the next week while it lasts. Problems found at the same time arrive in one email. A runner that comes back and drops again within a week continues the same schedule, so a machine that restarts every night doesn't email every night.
+You get one email when a problem starts, then up to two reminders over the next week while it lasts. The subject of the last one starts with "Last reminder". Problems found at the same time arrive in one email. A runner that comes back and drops again within a week continues the same schedule, so a machine that restarts every night doesn't email every night.
+
+A machine that's skipped because its jobs keep failing in setup, such as one with a nearly full disk, can get a job through now and then and fail the next. You get one email when it starts, a reminder 2 days later and a last one 4 days after that, which say how many times it has happened. Once it goes 3 days without being skipped, the next failure emails you right away again.
 
 When many more jobs can't be routed after the first email, the first reminder comes early and says how many. That takes 25 more jobs, or 5 times as many as the first email said if that's higher.
 

@@ -17,7 +17,11 @@ import { sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
 import type { NotificationType } from "@relayrunner/email/catalog";
 import { workspaceRecipients } from "../notifications.ts";
-import type { HealthAlert, WorkspaceAlert } from "../operator/health-issues.ts";
+import {
+  type HealthAlert,
+  sharedReminder,
+  type WorkspaceAlert,
+} from "../operator/health-issues.ts";
 import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
@@ -100,7 +104,7 @@ async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
               workspace: workspace.name,
               slug: workspace.slug,
               problems: alerts.map((alert) => alert.problem),
-              reminder: alerts.every((alert) => alert.reminder),
+              reminder: sharedReminder(alerts),
               unsubscribeUrl: await unsubscribeUrl(env, userId, workspaceId, type),
             },
           }),

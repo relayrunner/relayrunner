@@ -97,7 +97,7 @@ export async function unroutableAlerts(
       return {
         workspaceId,
         // News, not a reminder.
-        reminder: reminder && !surgeSince,
+        reminder: surgeSince ? false : reminder,
         since,
         problem: {
           kind: "jobs-unroutable" as const,

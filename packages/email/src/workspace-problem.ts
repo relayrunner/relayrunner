@@ -100,6 +100,8 @@ export type UnhealthyMachineProblem = {
   cause: "disk_full" | "setup_failed";
   failures: number;
   skipping: boolean;
+  /** How often it started failing again, when it got a job through in between. */
+  repeated?: { times: number; since: Date };
 };
 
 /**
@@ -147,8 +149,8 @@ export type WorkspaceProblemEmailInput = {
   slug?: string;
   /** One email holds every problem of one kind of email that's due for the workspace at once. */
   problems: WorkspaceProblem[];
-  /** Every problem in it was told before. */
-  reminder?: boolean;
+  /** Every problem in it was told before, and "last" when none of them will be told again. */
+  reminder?: boolean | "last";
   dashboardUrl: string;
   settingsUrl?: string;
   /** Turns this kind of email off for this workspace. */
@@ -182,17 +184,22 @@ export function renderWorkspaceProblemEmail(input: WorkspaceProblemEmailInput): 
           text: items.flatMap((item) => [item.title, item.body, `${item.label}: ${item.url}`, ""]),
           cta: { url: dashboardPage(input, "/runners"), label: "Open RelayRunner →" },
         };
+  const last = input.reminder === "last";
+  const them = items.length === 1 ? "this" : "these";
+  const lastNote = `This is the last email about ${them}. If it's fixed and comes back later, we'll email you again.`;
   const settings = input.settingsUrl ?? `${input.dashboardUrl}/settings/notifications`;
   const unsubscribe = input.unsubscribeUrl;
   const email = renderEmailCard({
     ...listed,
-    subject: `${input.reminder ? "Reminder: " : ""}${listed.title} (${input.workspace})`,
+    bodyHtml: last ? `${listed.bodyHtml}<br><br>${lastNote}` : listed.bodyHtml,
+    subject: `${last ? "Last reminder: " : input.reminder ? "Reminder: " : ""}${listed.title} (${input.workspace})`,
     eyebrow: input.workspace,
     text: [
       ...listed.text,
+      ...(last ? ["", lastNote] : []),
       ...(unsubscribe ? ["", `Unsubscribe from these for this workspace: ${unsubscribe}`] : []),
     ].join("\n"),
-    footNoteHtml: `You're an owner or admin of ${escapeHtml(input.workspace)} on RelayRunner. While a problem lasts we remind you at most twice. ${
+    footNoteHtml: `You're an owner or admin of ${escapeHtml(input.workspace)} on RelayRunner. ${last ? "" : "While a problem lasts we remind you at most twice. "}${
       unsubscribe
         ? `<a href="${escapeHtml(unsubscribe)}" ${linkStyle}>Unsubscribe from these for this workspace</a> · `
         : ""
@@ -297,9 +304,12 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
       const next = ctx.skipping
         ? "RelayRunner is sending its jobs to the next runner in your order until one gets past setup there."
         : "Skipping runners that aren't working is turned off, so jobs keep going to it.";
+      const again = ctx.repeated
+        ? ` Jobs there started failing ${ctx.repeated.times} times in the last ${sinceText(ctx.repeated.since)}, with some getting through in between.`
+        : "";
       return {
         title,
-        body: `${failing} ${next} ${fix}, then press Try again now on the Runners page.`,
+        body: `${failing}${again} ${next} ${fix}, then press Try again now on the Runners page.`,
         ...runnerLink(ctx),
       };
     }
