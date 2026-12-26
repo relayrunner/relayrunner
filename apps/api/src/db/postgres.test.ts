@@ -1,6 +1,6 @@
-import { describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { placeHold, spendableMicros } from "../holds.ts";
-import { connectAgain } from "../testing-postgres.ts";
+import { connect, connectAgain } from "../testing-postgres.ts";
 import { createTestEnv, onPostgres } from "../testing.ts";
 import { createDb, schema } from "./index.ts";
 import { toPostgresSql } from "./postgres.ts";
@@ -65,5 +65,74 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
       expect(holds.filter((hold) => hold.placed)).toHaveLength(3);
       expect(await spendableMicros(db, workspaceId)).toBe(0);
     }
+  });
+});
+
+describe.skipIf(!onPostgres)("a connection that drops", () => {
+  beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
+
+  // A row to count with, and a database whose first connection drops at the statement that starts
+  // with `text`: before Postgres gets it, or after it has run it but before it can answer.
+  async function dropsAt(text: string, when: "before" | "after") {
+    const env = await createTestEnv();
+    await env.DB.prepare("insert into runner_release values ('1', 0)").run();
+    let dropped = false;
+    const { $client } = createDb(
+      connectAgain(async (url) => {
+        const client = await connect(url);
+        const query = client.query.bind(client) as (query: unknown) => Promise<unknown>;
+        return Object.assign(client, {
+          query: async (statement: string | { text: string }) => {
+            const sql = typeof statement === "string" ? statement : statement.text;
+            if (dropped || !sql.startsWith(text)) return query(statement);
+            dropped = true;
+            if (when === "after") await query(statement);
+            client.connection.stream.destroy();
+            return query("select 1");
+          },
+        });
+      }),
+    );
+    return {
+      count: () => $client.prepare("select published_at as n from runner_release").first("n"),
+      add: () => $client.prepare("update runner_release set published_at = published_at + 1"),
+      batch: $client.batch,
+    };
+  }
+
+  test("a read runs again on a new one", async () => {
+    const { count } = await dropsAt("select published_at", "before");
+    expect(await count()).toBe(0);
+  });
+
+  test("a write that wasn't committed runs again, once", async () => {
+    const one = await dropsAt("update", "after");
+    await one.add().run();
+    expect(await one.count()).toBe(1);
+
+    const both = await dropsAt("update", "after");
+    await both.batch([both.add(), both.add()]);
+    expect(await both.count()).toBe(2);
+  });
+
+  test("a write the old primary refuses runs on the new one", async () => {
+    const env = await createTestEnv();
+    await env.DB.prepare("insert into runner_release values ('1', 0)").run();
+    let opened = 0;
+    const { $client } = createDb(
+      connectAgain(async (url) => {
+        const client = await connect(url);
+        if ((opened += 1) === 1) await client.query("set default_transaction_read_only = on");
+        return client;
+      }),
+    );
+    await $client.prepare("update runner_release set published_at = 1").run();
+    expect(opened).toBe(2);
+  });
+
+  test("a write that may have been committed doesn't", async () => {
+    const { add, count } = await dropsAt("commit", "after");
+    await expect(add().run()).rejects.toThrow(/connection terminated/i);
+    expect(await count()).toBe(1);
   });
 });
