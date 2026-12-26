@@ -26,7 +26,8 @@ import {
   legName,
   relayBatch,
 } from "../routing/relay-batch.ts";
-import { isOverloaded, outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
+import { isOverloaded } from "../db/errors.ts";
+import { outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";

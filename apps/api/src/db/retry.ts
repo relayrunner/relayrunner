@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 import { tableOf, watchQuery } from "./watch.ts";
+import { isOverloaded, isRetryable } from "./errors.ts";
 
 // How long to wait before each retry of a read that D1 turned away. D1 sheds load in short bursts
 // (a few seconds), so the later tries usually land after it clears. A read gets the first two;
@@ -134,37 +135,10 @@ async function retry<T>(
   }
 }
 
-/**
- * D1's "D1 DB is overloaded" ("Requests queued for too long", "Too many requests queued"), also
- * when Drizzle wraps it as the cause of its "Failed query" error.
- */
-export const isOverloaded = (error: unknown) => causedBy(error, /D1 DB is overloaded/i);
-
-/**
- * An overload, or one of the errors Cloudflare's D1 docs list as safe to retry: "internal error"
- * (seen with a reference id while D1 stalls for a few seconds), a lost connection, or the database
- * object resetting under it.
- */
-export const isRetryable = (error: unknown) =>
-  causedBy(
-    error,
-    /D1 DB is overloaded|internal error; reference|network connection lost|transient issue|object to be reset|reset because its code was updated/i,
-  );
-
 // A Durable Object call that failed on Cloudflare's side: marked `retryable`, or one of the messages
 // D1 shares, since the mark is lost when the error comes through another object. Not an overloaded
 // object, which Cloudflare says not to call again.
 function isObjectRetryable(error: unknown) {
   const { retryable, overloaded } = (error ?? {}) as { retryable?: boolean; overloaded?: boolean };
   return !overloaded && (retryable === true || isRetryable(error));
-}
-
-/**
- * Whether the error, or one of its causes, matches: Drizzle wraps the database's own error as the
- * cause of its "Failed query" one. A thrown non-Error matches on its text.
- */
-export function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
-  if (!(error instanceof Error)) return depth === 0 && pattern.test(String(error));
-  if (depth > 3) return false;
-  return pattern.test(error.message) || causedBy(error.cause, pattern, depth + 1);
 }

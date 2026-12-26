@@ -8,7 +8,7 @@ import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { githubUsers, type TokenSource } from "./github-users.ts";
 import type { Env } from "../env.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, iso } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { routingReport } from "./admin-routing.ts";
 import { findIntegrationProblems } from "./integration-issues.ts";
@@ -28,8 +28,6 @@ const MAX_MATCHES = 10;
 // Case-insensitive "contains", with no LIKE wildcards to escape.
 const contains = (column: Parameters<typeof sql>[1], query: string) =>
   sql`instr(lower(${column}), ${query.toLowerCase()}) > 0`;
-
-export const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 // Rows grouped by workspace don't need to repeat it.
 function omitWorkspaceId<T extends { workspaceId: string }>(row: T): Omit<T, "workspaceId"> {

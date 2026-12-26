@@ -1,5 +1,5 @@
 import { GitHubError } from "./github/github-api.ts";
-import { isRetryable } from "./db/retry.ts";
+import { isRetryable } from "./db/errors.ts";
 
 /**
  * A failure that trying again usually fixes: GitHub answering 5xx (an outage or a blip), a dropped

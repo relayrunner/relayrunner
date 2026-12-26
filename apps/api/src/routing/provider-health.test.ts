@@ -1,11 +1,10 @@
 import { describe, expect, test } from "vitest";
+import { FIRST_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 import {
-  FIRST_BACKOFF_MS,
   healthGate,
   healthId,
   jobSignals,
   stalledRunners,
-  TRIAL_TIMEOUT_MS,
   updateHealth,
   type JobSignal,
   type LabelHealth,

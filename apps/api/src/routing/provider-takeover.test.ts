@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 import { missed, missGate, pickupEnds, takeoverMessage } from "./provider-takeover.ts";
 
 describe("provider misses per repo", () => {

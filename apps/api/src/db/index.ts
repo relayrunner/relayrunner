@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/d1";
-import { causedBy, retryOverloadedReads } from "./retry.ts";
+import { causedBy } from "./errors.ts";
+import { retryOverloadedReads } from "./retry.ts";
 import * as schema from "./schema.ts";
 
 export function createDb(d1: D1Database | D1DatabaseSession) {

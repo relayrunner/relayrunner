@@ -7,7 +7,7 @@ import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
 import { workloadGrant } from "./workload-grant.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
-import { isOverloaded } from "../db/retry.ts";
+import { isOverloaded } from "../db/errors.ts";
 import { requestOrigin } from "../machines/device-origin.ts";
 import { sendEmail } from "../email.ts";
 import { githubBusy } from "../github/github-busy.ts";

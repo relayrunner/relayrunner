@@ -9,7 +9,7 @@ import type { SQLiteSelect } from "drizzle-orm/sqlite-core";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { githubUsers, type TokenSource } from "./github-users.ts";
-import { iso } from "./ops-lookups.ts";
+import { iso } from "../time.ts";
 import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 
 export const FEEDBACK_STATUSES = schema.feedbackReview.status.enumValues;
