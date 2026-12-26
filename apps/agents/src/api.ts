@@ -47,6 +47,9 @@ export function apiClient(env: Env, token: string): WorkspaceApi {
           }),
     });
     if (!response.ok) {
+      // The token stopped working since loadMe remembered it: ask again on the next request, so
+      // the client is sent to sign in.
+      if (response.status === 401) await forgetMe(token);
       throw parseError(await response.json().catch(() => null), response.status);
     }
     return response.json();
@@ -66,4 +69,56 @@ export interface Workspace {
   id: string;
   name: string;
   canWrite: boolean;
+}
+
+/** How long this isolate remembers whose token it is before asking the API again. */
+export const ME_TTL_MS = 60_000;
+// Room for every agent a busy isolate hears from within a minute; the oldest go first.
+const MAX_REMEMBERED = 500;
+// Keyed by the token's hash, so no token outlives its request here.
+const remembered = new Map<string, { me: Me; until: number }>();
+
+async function tokenKey(token: string) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
+}
+
+// When the token's JWT says it expires, in ms, or none when it can't be read. Only to stop
+// remembering it sooner: the API is what checks the token.
+function tokenExpiry(token: string) {
+  try {
+    const payload = token.split(".")[1].replaceAll("-", "+").replaceAll("_", "/");
+    const { exp } = JSON.parse(atob(payload)) as { exp?: unknown };
+    return typeof exp === "number" ? exp * 1000 : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * GET /api/me for `token`, remembered per isolate for ME_TTL_MS, and never past the token's own
+ * expiry. An agent sends several MCP requests in a row (the handshake, the lists, then each tool
+ * call), and this was a round trip to the API and its database before every one. A refused token
+ * is never remembered, and whatever a tool then asks the API is still checked there against the
+ * live grant, so a removed workspace or a revoked permission takes effect at once. forgetMe drops
+ * a token the API has since refused.
+ */
+export async function loadMe(api: WorkspaceApi, token: string, now = Date.now()): Promise<Me> {
+  const key = await tokenKey(token);
+  const hit = remembered.get(key);
+  if (hit && now < hit.until) return hit.me;
+  remembered.delete(key);
+  const me = await api<Me>("/me");
+  remembered.set(key, { me, until: Math.min(now + ME_TTL_MS, tokenExpiry(token) ?? Infinity) });
+  if (remembered.size > MAX_REMEMBERED) remembered.delete(remembered.keys().next().value!);
+  return me;
+}
+
+export async function forgetMe(token: string) {
+  remembered.delete(await tokenKey(token));
+}
+
+/** For tests: forget every token. */
+export function resetRememberedMe() {
+  remembered.clear();
 }

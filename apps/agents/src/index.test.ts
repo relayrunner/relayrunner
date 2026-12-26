@@ -1,6 +1,7 @@
 import { AppError } from "@relayrunner/errors";
 import { SKILLS_EXTENSION_ID } from "@modelcontextprotocol/server/ext/skills";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ME_TTL_MS, resetRememberedMe } from "./api.ts";
 import worker from "./index.ts";
 import registryEntry from "../server.json" with { type: "json" };
 import { serverCard } from "./server-card.ts";
@@ -101,6 +102,10 @@ async function modernRpc(
 
 const CI_INSIGHTS = "skill://relayrunner-ci-insights/SKILL.md";
 
+// Each test's API answers /api/me differently for the same token.
+beforeEach(resetRememberedMe);
+afterEach(() => void vi.useRealTimers());
+
 describe("mcp server", () => {
   test("publishes where to sign in", async () => {
     const { env } = fakeEnv();
@@ -171,6 +176,43 @@ describe("mcp server", () => {
     const bad = await rpc(env, { method: "tools/list" }, "bad");
     expect(bad.status).toBe(401);
     expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"');
+  });
+
+  test("asks the API whose token it is once a minute, not on every request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    const { env, asked } = fakeEnv({ "/api/machines": { machines: [] } });
+    const meCalls = () => asked.filter((path) => path === "/api/me").length;
+    await rpc(env, { method: "tools/list" });
+    await rpc(env, { method: "tools/call", params: { name: "list_runners", arguments: {} } });
+    // The tool's own request still goes to the API, which checks the token and the grant there.
+    expect(asked).toEqual(["/api/me", "/api/workspaces/w1/alerts", "/api/machines @w1"]);
+    vi.setSystemTime(ME_TTL_MS - 1);
+    await rpc(env, { method: "tools/list" });
+    expect(meCalls()).toBe(1);
+    vi.setSystemTime(ME_TTL_MS);
+    await rpc(env, { method: "tools/list" });
+    expect(meCalls()).toBe(2);
+  });
+
+  test("never remembers a refused token, and forgets one the API starts refusing", async () => {
+    const { env, asked } = fakeEnv();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await rpc(env, { method: "tools/list" }, "bad")).status).toBe(401);
+    }
+    expect(asked).toEqual(["/api/me", "/api/me"]);
+
+    expect((await rpc(env, { method: "tools/list" })).status).toBe(200);
+    // The token expires or its grant ends: the API refuses the tool's request.
+    const api = env.API.fetch;
+    env.API.fetch = (async () =>
+      Response.json({ error: "invalid_token" }, { status: 401 })) as typeof api;
+    const call = { method: "tools/call", params: { name: "list_runners", arguments: {} } };
+    const refused = (await (await rpc(env, call)).json()) as { result: { isError: boolean } };
+    expect(refused.result.isError).toBe(true);
+    // So the next request asks again, and the client is sent to sign in.
+    const next = await rpc(env, { method: "tools/list" });
+    expect(next.status).toBe(401);
+    expect(next.headers.get("www-authenticate")).toContain('error="invalid_token"');
   });
 
   test("lists read-only tools and answers them from the API", async () => {
