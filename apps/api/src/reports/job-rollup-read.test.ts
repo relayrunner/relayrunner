@@ -74,6 +74,10 @@ const answers = async () => ({
   jobType: await cut({ by: "job_type" }),
   repository: await cut({ by: "repository", perDay: true }),
   workflow: await cut({ by: "workflow" }),
+  inWorkflow: await cut({ by: "job", perDay: true, filters: { workflow: "CI" } }),
+  // The hours don't know a job's workflow.
+  workflowRunners: await cut({ by: "runner", filters: { workflow: "Deploy" }, repo: "acme/app" }),
+  workflowRuns: await cut({ by: "workflow", filters: { workflow: "Deploy" } }),
 });
 
 async function rollUp() {
@@ -122,6 +126,11 @@ describe("reports on the job rollups", () => {
     expect(unbuilt.job.total.jobs).toBe(counted!.jobs);
     expect(unbuilt.overview.providers.reduce((sum, p) => sum + p.jobs, 0)).toBe(counted!.jobs);
 
+    // Days in a zone between two hours are always counted from the raw jobs.
+    const oneWorkflow = { filters: { workflow: "CI" }, perDay: true } as const;
+    const zone = { ...oneWorkflow, utcOffset: 330 };
+    expect((await cut({ by: "job", ...zone })).total).toEqual(unbuilt.inWorkflow.total);
+
     await rollUp();
     expect(await answers()).toEqual(unbuilt);
 
@@ -132,9 +141,11 @@ describe("reports on the job rollups", () => {
       returning *`);
     expect(gone.length).toBeGreaterThan(20);
     expect(await answers()).toEqual(unbuilt);
-    // A cut the rollups can't make reads the raw jobs.
-    const raw = await cut({ by: "provider", filters: { workflow: "CI" } });
-    expect(raw.total.jobs).toBeLessThan(unbuilt.provider.total.jobs - gone.length);
+    // A cut the rollups can't make goes through every job: those of the saved days, or the raw ones.
+    expect((await cut({ by: "trigger" })).total.jobs).toBe(unbuilt.provider.total.jobs);
+    await db.delete(schema.jobReportDay);
+    const raw = await cut({ by: "trigger" });
+    expect(raw.total.jobs).toBe(unbuilt.provider.total.jobs - gone.length);
   });
 
   test("reads a dirty day from the raw jobs until it's built again", async () => {
@@ -182,6 +193,13 @@ describe("reports on the job rollups", () => {
     expect(capped.rest).toMatchObject({ jobs, rows: 1 });
     const types = await cut({ by: "job_type" });
     expect(types.total.jobs).toBe(named.total.jobs);
+    // One workflow's could be among them, so they're counted from the raw jobs.
+    const [raw] = await db.all<{ jobs: number }>(sql`
+      select count(*) as jobs from job_timing where installation_id = ${installationId}
+        and runner_name is not null and workflow_name = 'CI'
+        and completed_at >= ${window.from} and completed_at < ${window.to}`);
+    const one = await cut({ by: "job", filters: { workflow: "CI" } });
+    expect(one.total.jobs).toBe(raw!.jobs);
   });
 });
 

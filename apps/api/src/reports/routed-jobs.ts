@@ -21,7 +21,9 @@ import { hasRunFilters } from "@relayrunner/api-types";
 import { sql, type SQLWrapper } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { DAY_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
+import { readJobsByDay, readJobsByHour } from "./day-reads.ts";
 import { unsettledStretches } from "./job-rollup-read.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import { BILLED_MINUTES, jobRoutingPick, RAN, windowWhere } from "./job-sql.ts";
 import type { ReportWindow, Window } from "./report-window.ts";
 import { jobFilterSql } from "./run-filters.ts";
@@ -52,35 +54,43 @@ export function routedDayRollup(db: Db, start: number, end: number) {
 /**
  * The workspace's routed jobs and minutes in the window, with the window before it for the trend
  * and everything kept. The trend is null when the window before reaches past what's kept. With run
- * filters, only single jobs are read, and nothing is reported as kept.
+ * filters, only single jobs are read, and nothing is reported as kept. Single jobs are read from
+ * `source`.
  */
 export async function routedTotals(
   db: Db,
   workspace: { id: string; installationId: number },
   window: ReportWindow,
-  filters: RunFilters = {},
-  now = Date.now(),
+  {
+    filters = {},
+    now = Date.now(),
+    source = d1Source(db, workspace.id),
+  }: { filters?: RunFilters; now?: number; source?: JobSource } = {},
 ): Promise<RoutedTotals> {
   const cutoff = utcDay(now - RAW_RETENTION_DAYS * DAY_MS);
   if (hasRunFilters(filters)) {
     const hasPrior = window.prior.from >= cutoff;
     const since = hasPrior ? window.prior.from : window.from;
-    const { current, prior } = await filteredSums(db, workspace.id, window, filters, since);
-    return { ...current, prior: hasPrior ? prior : null, kept: null };
+    // A few days at a time, so webhooks get in between.
+    const parts = await readJobsByDay(source, { from: since, to: window.to }, (part) =>
+      routedSums(source, window, part, filters),
+    );
+    return {
+      ...added(parts, "current"),
+      prior: hasPrior ? added(parts, "prior") : null,
+      kept: null,
+    };
   }
   const { installationId } = workspace;
   const older = await daySums(db, installationId, window);
   const from = older?.last == null ? 0 : older.last + DAY_MS;
-  const parts = [older, ...(await recentSums(db, installationId, window, from))];
-  const add = (key: "all" | "current" | "prior"): RoutedSums => ({
-    jobs: parts.reduce((sum, part) => sum + (part?.[key].jobs ?? 0), 0),
-    minutes: parts.reduce((sum, part) => sum + (part?.[key].minutes ?? 0), 0),
-  });
-  const all = add("all");
-  const since = Math.min(...parts.map((part) => part?.since ?? Infinity));
+  const recent = await recentSums(db, installationId, window, from, source);
+  const parts = older ? [older, ...recent] : recent;
+  const all = added(parts, "all");
+  const since = Math.min(...parts.map((part) => part.since ?? Infinity));
   return {
-    ...add("current"),
-    prior: window.prior.from >= (older?.since ?? cutoff) ? add("prior") : null,
+    ...added(parts, "current"),
+    prior: window.prior.from >= (older?.since ?? cutoff) ? added(parts, "prior") : null,
     kept: all.jobs > 0 ? { since: utcDay(since), ...all } : null,
   };
 }
@@ -122,43 +132,56 @@ const sumsOf = (row: SumsRow | undefined) => {
   };
 };
 
-// The routed jobs that finished since `since` and match the filters, from job_timing.
-async function filteredSums(
-  db: Db,
-  workspaceId: string,
+type Sums = ReturnType<typeof sumsOf>;
+
+const added = (parts: Sums[], key: "all" | "current" | "prior"): RoutedSums => ({
+  jobs: parts.reduce((sum, part) => sum + part[key].jobs, 0),
+  minutes: parts.reduce((sum, part) => sum + part[key].minutes, 0),
+});
+
+// The routed jobs that finished in one stretch and match the filters, from job_timing.
+async function routedSums(
+  source: JobSource,
   window: ReportWindow,
-  filters: RunFilters,
-  since: number,
+  { from, to }: Window,
+  filters: RunFilters = {},
 ) {
-  const [row] = await db.all<SumsRow>(sql`
+  const [row] = await source.all<SumsRow>(sql`
     ${sumsSelect(job.completedAt, sql`1`, BILLED_MINUTES, window)} from ${job}
-    where ${windowWhere(workspaceId, new Date(since), window.to)}
-      and ${jobFilterSql(filters)} and ${jobRoutingPick} is not null`);
+    where ${windowWhere(source.owner, new Date(from), to)} and ${jobFilterSql(filters)}
+      and ${jobRoutingPick} is not null`);
   return sumsOf(row);
 }
 
 // Every routed job that finished since `from`: the hours the job rollup holds whole, and the single
 // jobs of the stretches it doesn't. No window starts or ends inside one of those hours.
-async function recentSums(db: Db, installationId: number, window: ReportWindow, from: number) {
+async function recentSums(
+  db: Db,
+  installationId: number,
+  window: ReportWindow,
+  from: number,
+  source: JobSource,
+) {
   const { prior } = window;
   const edges = [window.from, window.to, prior.from, prior.to];
-  const stretches = JSON.stringify(await unsettledStretches(db, installationId, from, edges));
-  const starts = sql`json_extract(stretch.value, '$[0]')`;
-  const ends = sql`json_extract(stretch.value, '$[1]')`;
+  const stretches = await unsettledStretches(db, installationId, from, edges);
+  const starts = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
+  const ends = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
   const [hours] = await db.all<SumsRow>(sql`
     ${sumsSelect(hour.hour, hour.jobs, hour.roundedMinutes, window)} from ${hour}
     where ${hour.installationId} = ${installationId} and ${hour.hour} >= ${from}
       and ${hour.step} <> '' and ${hour.ran} = 1
-      and not exists (select 1 from json_each(${stretches}) as stretch
+      and not exists (select 1 from json_each(${JSON.stringify(stretches)}) as stretch
         where ${hour.hour} >= ${starts} and ${hour.hour} < ${ends})`);
-  // cross join: each stretch looks its jobs up in job_timing_installation_idx, in that order.
-  const [jobs] = await db.all<SumsRow>(sql`
-    ${sumsSelect(job.completedAt, sql`1`, BILLED_MINUTES, window)}
-    from json_each(${stretches}) as stretch cross join ${job}
-    where ${job.installationId} = ${installationId}
-      and ${job.completedAt} >= ${starts} and ${job.completedAt} < ${ends}
-      and ${RAN} and ${jobRoutingPick} is not null`);
-  return [sumsOf(hours), sumsOf(jobs)];
+  const parts = [sumsOf(hours)];
+  // One after another, and a day a few hours at a time, so webhooks get in between.
+  for (const [start, end] of stretches)
+    parts.push(
+      ...(await readJobsByHour(source, { from: start, to: end }, (part) =>
+        routedSums(source, window, part),
+      )),
+    );
+  return parts;
 }
 
 // routed_job_day's days, which hold each day's sums. Null until its migration has run.

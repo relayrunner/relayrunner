@@ -119,7 +119,7 @@ sequenceDiagram
   end
 ```
 
-No VM or runner binary is involved. The Durable Object does what GitHub's runner program does on a machine (`RunnerClient` in `apps/api/src/routing/runner-protocol.ts`). It signs a JWT with the RSA key to get an access token, opens a session, and long-polls for work. It reports a recent official runner version, because GitHub won't send jobs to an old one.
+No VM or runner binary is involved. The Durable Object does what GitHub's runner program does on a machine (`RunnerClient` in `apps/api/src/routing/runner-protocol.ts`). It signs a JWT with the RSA key to get an access token, opens a session, and long-polls for work. It reports the newest official runner version, because GitHub won't send jobs to an old one. The version comes from the releases the hourly cron saves in the database (`apps/api/src/machines/runner-releases.ts`), so a pick doesn't wait on github.com for it.
 
 ### 5. GitHub decides whether to offer the job
 

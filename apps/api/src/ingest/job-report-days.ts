@@ -13,15 +13,24 @@ import { log } from "../log.ts";
 import { savedEstimates } from "../reports/job-estimate-days.ts";
 import { finishedIn } from "../reports/job-sql.ts";
 import { savedJobTimes } from "../reports/job-times.ts";
+import { savedRunParts } from "../reports/run-parts.ts";
 import { savedFlow } from "../reports/router-flow.ts";
 import { savedSetup } from "../reports/router-setup.ts";
+import { savedJobs } from "../reports/saved-jobs.ts";
 import { pack, type SavedReport } from "../reports/saved-days.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { lastMarked, unmarkedSince } from "./job-rollup-dirty.ts";
 
 const saved = schema.jobReportDay;
 
-const REPORTS: SavedReport<unknown>[] = [savedJobTimes, savedFlow, savedSetup, savedEstimates];
+const REPORTS: SavedReport<unknown>[] = [
+  savedJobTimes,
+  savedFlow,
+  savedSetup,
+  savedEstimates,
+  savedRunParts,
+  savedJobs,
+];
 
 // A report reads up to about 60 days in one query, whose answer D1 limits to 50 MB. A longer day
 // stays unsaved and is read from job_timing.
@@ -54,7 +63,7 @@ async function saveDay(
     on conflict (installation_id, report, day)
       do update set version = excluded.version, rows = excluded.rows
       -- Most marked days turn out the same.
-      where version <> excluded.version or rows is not excluded.rows`);
+      where ${saved.version} <> excluded.version or ${saved.rows} is distinct from excluded.rows`);
 }
 
 /** Where saving a report has got to: the end of its newest saved day, or null before the first. */
@@ -82,9 +91,13 @@ async function nextUnsaved(
   return row?.at ? utcDay(row.at.getTime()) : null;
 }
 
+// How many days a gradual report saves in one run: about 60 days take 16 hourly runs.
+const GRADUAL_DAYS = 4;
+
 /**
- * Saves each report's next unsaved day in [floor, to), whole UTC days job_timing still holds, and
- * deletes the days it no longer reads. Returns whether more are left, gradual reports aside.
+ * Saves each report's next unsaved day, or a gradual one's next GRADUAL_DAYS, in [floor, to), whole
+ * UTC days job_timing still holds, and deletes the days it no longer reads. Returns whether more are
+ * left, gradual reports aside.
  */
 export async function saveNextReportDays(
   db: Db,
@@ -98,11 +111,13 @@ export async function saveNextReportDays(
     for (const report of REPORTS) {
       const oldest = Math.max(floor, to - report.days * DAY_MS);
       await db.delete(saved).where(and(ofReport(installationId, report), lt(saved.day, oldest)));
-      const day = await nextUnsaved(db, installationId, report, oldest, to);
-      if (day === null) continue;
-      await saveDay(db, installationId, report, day);
-      if (!report.gradual)
-        more ||= (await nextUnsaved(db, installationId, report, oldest, to)) !== null;
+      const next = () => nextUnsaved(db, installationId, report, oldest, to);
+      let day = await next();
+      for (let left = report.gradual ? GRADUAL_DAYS : 1; left > 0 && day !== null; left -= 1) {
+        await saveDay(db, installationId, report, day);
+        day = await next();
+      }
+      if (!report.gradual) more ||= day !== null;
     }
   } catch (error) {
     // A deploy ahead of its migration.

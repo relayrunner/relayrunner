@@ -65,6 +65,7 @@ describe("usage-limit alerts", () => {
       {
         workspaceId: "w1",
         reminder: false,
+        since: alert.since,
         problem: { kind: "usage-limited", window: "day", limit: 10_000 },
       },
     ]);
@@ -79,6 +80,7 @@ describe("usage-limit alerts", () => {
     const alert = (window: "day" | "minute", limit: number) => ({
       workspaceId: workspace.id,
       reminder: false,
+      since: new Date(),
       problem: { kind: "usage-limited" as const, window, limit },
     });
     const day = alert("day", 10_000);

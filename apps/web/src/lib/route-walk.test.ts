@@ -252,6 +252,37 @@ test("walkLines walks the order, then the providers outside it when nothing ran"
   ).toEqual([{ position: 1, key: "github", state: "ran", text: "on ubuntu-latest" }]);
 });
 
+test("a step that took the job as a last resort reads as the one that ran it", () => {
+  const last = walk({
+    step: "depot",
+    skipped: [
+      { key: "blacksmith", reason: "not_configured" },
+      {
+        key: "depot",
+        reason: "provider_unhealthy",
+        unhealthy: { misses: 3, retryAt: 1 },
+        lastResort: true,
+      },
+      { key: "machine", reason: "no_machine" },
+    ],
+    depot: ["depot-ubuntu-24.04"],
+    machine: [],
+  });
+  expect(walkLines(last, "depot-ubuntu-24.04")).toEqual([
+    { position: 1, key: "blacksmith", state: "skipped", text: "the relay doesn't set blacksmith" },
+    {
+      position: 2,
+      key: "depot",
+      state: "ran",
+      text: "on depot-ubuntu-24.04 as a last resort: depot-ubuntu-24.04 isn't starting jobs",
+    },
+    { position: 3, key: "machine", state: "skipped", text: expect.any(String) },
+  ]);
+  expect(walkSummary(last)?.text).toContain(
+    "depot-ubuntu-24.04 isn't starting jobs, but nothing else could take the job",
+  );
+});
+
 test("failureText drops the prefix GitHub shows", () => {
   expect(
     failureText(

@@ -43,10 +43,7 @@ fn fetch(credentials: &Credentials, change: Option<(&str, &str)>) -> Outcome {
         None => ("GET", "/api/machines/me/workspaces".to_string()),
         Some((action, id)) => (
             if action == "add" { "PUT" } else { "DELETE" },
-            format!(
-                "/api/machines/me/workspaces/{}",
-                url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>()
-            ),
+            format!("/api/machines/me/workspaces/{}", api::encode(id)),
         ),
     };
     let failed = |reason: String| Outcome::Failed(Error::new("WORKSPACES_FAILED", reason));

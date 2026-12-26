@@ -1,5 +1,5 @@
-import { DurableObject } from "cloudflare:workers";
-import type { Env } from "../env.ts";
+import { copyToHistory } from "../history/copy-queue.ts";
+import { AppObject } from "./app-object.ts";
 import { createDb } from "../db/index.ts";
 import { errorMessage } from "../errors.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
@@ -208,7 +208,7 @@ const sameName = (a: string | null | undefined, b: string) =>
 // is cancelled, and a re-run of a job on the label gets a runner of its own. It holds one alarm, for whichever of its timers is
 // due first, and is idle in between. Webhooks for jobs on the label reach it through
 // src/ingest/webhook-queue.ts.
-export class ProviderRunner extends DurableObject<Env> {
+export class ProviderRunner extends AppObject {
   // Jobs whose late start is under way, so a redelivered `queued` doesn't start a second runner.
   private lateStarts = new Set<number>();
 
@@ -1083,7 +1083,10 @@ export class ProviderRunner extends DurableObject<Env> {
           closeHoldQuery(db, request.requestId, sold ? "settled" : "released", now),
         ]);
         // The job rollup builds the job's day again with its final cost.
-        if (sold?.jobId != null) await applyMark(markJobDirty(db, sold.jobId, now));
+        if (sold?.jobId != null) {
+          await applyMark(markJobDirty(db, sold.jobId, now));
+          copyToHistory({ jobTiming: [sold.jobId] });
+        }
         log.info("provider_api.receipt", "recorded a provider runner", {
           ...ids(job, request),
           listedPriceId: bought.listedPriceId,

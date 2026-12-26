@@ -35,13 +35,13 @@ const HEARTBEAT = { min: 5_000, max: 60_000, default: 30_000 };
 // tokens last 15 minutes, so a reconnect also picks up a refreshed one.
 const STREAM_MS = 10 * 60_000;
 
-export const FEEDBACK_SOURCES = ["agent", "dashboard", "machine"] as const;
+export const FEEDBACK_SOURCES = ["agent", "dashboard", "machine", "email"] as const;
 
 const FEEDBACK_EVENT_TYPE = {
   name: FEEDBACK_EVENT,
   title: "New feedback",
   description:
-    "Someone sent feedback from the dashboard, an agent sent it with send_feedback, or a Mac sent a crash report. Operators' and test accounts' feedback is left out. Read the whole message, the sender and its review status with list_feedback.",
+    "Someone sent feedback from the dashboard, an agent sent it with send_feedback, a Mac sent a crash report, or someone emailed the feedback inbox. Operators' and test accounts' feedback is left out. Read the whole message, the sender and its review status with list_feedback.",
   delivery: ["poll", "push", "webhook"],
   inputSchema: {
     type: "object",

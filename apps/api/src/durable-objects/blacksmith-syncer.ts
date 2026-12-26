@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import {
   BLACKSMITH_PORT,
   type CliRequest,
@@ -26,7 +26,7 @@ const CALL_TIMEOUT_MS = BOOT_TIMEOUT_MS + RUN_TIMEOUT_MS + 60_000;
 // (packages/blacksmith-cli) for the workspace's Blacksmith connection: a check of the token, or the
 // hourly usage read. Runs go one at a time, so a test of the token never stops the container under
 // an hourly sync. The container stops after each run; the token only travels in the request.
-export class BlacksmithSyncer extends DurableObject<Env> {
+export class BlacksmithSyncer extends AppObject {
   private queue: Promise<unknown> = Promise.resolve();
 
   run(request: CliRequest): Promise<CliResponse> {

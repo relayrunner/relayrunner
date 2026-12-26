@@ -8,9 +8,7 @@ import { createDb, type Db, schema } from "../db/index.ts";
 import { emailOperators } from "../operator/notify.ts";
 import { FEEDBACK_CATEGORIES, FEEDBACK_LIMITS } from "@relayrunner/activity";
 import { FEEDBACK_RATE, sanitizeFeedback, sanitizeMessage } from "../operator/feedback.ts";
-import { enqueueOperatorPing } from "../operator/ping-queue.ts";
-import { feedbackRoutine } from "../operator/feedback-routine.ts";
-import { queueFeedbackDeliveries } from "../operator/event-webhooks.ts";
+import { announceFeedback } from "../operator/new-feedback.ts";
 import { inBackground, requireUser } from "../middleware/session.ts";
 import { membership } from "../middleware/workspace.ts";
 import { AppError } from "@relayrunner/errors";
@@ -190,15 +188,7 @@ export async function saveFeedback(
       },
     });
   };
-  await inBackground(
-    c,
-    Promise.all([
-      emailFeedback(),
-      enqueueOperatorPing({ kind: "feedback", feedbackId: id }),
-      feedbackRoutine(c.env) && enqueueOperatorPing({ kind: "feedback_triage", feedbackId: id }),
-      queueFeedbackDeliveries(db),
-    ]),
-  );
+  await inBackground(c, Promise.all([emailFeedback(), announceFeedback(c.env, db, id)]));
   return id;
 }
 

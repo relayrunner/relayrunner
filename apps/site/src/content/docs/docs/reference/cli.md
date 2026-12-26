@@ -160,6 +160,17 @@ Lists finished jobs newest first, with running and queued ones on top, as the ga
 
 Without `--workspace` it shows this machine's jobs and needs the machine's sign-in. With `--workspace` it shows every job in a workspace, on any runner, and each one names the runner it ran on. It takes the same filters and uses the same agent sign-in as [`order`](#order). `--workspace <id>` picks a workspace when that sign-in covers several.
 
+## `alerts`
+
+```sh
+relayrunner alerts                    # what's wrong in the workspace now
+relayrunner alerts --workspace ws_123 --json
+```
+
+Lists the workspace's open [alerts](/docs/dashboard/alerts), such as a provider that stopped starting jobs, jobs that keep waiting or a runner that's offline. Each one says when it started, how to fix it and which dashboard page helps. With `--json` it prints `{"alerts": [...]}`, which is empty when nothing is wrong.
+
+It uses the same agent sign-in as [`order`](#order). `order` and `jobs --workspace` also say when an alert is open. They print that line to stderr, so it never ends up in their JSON.
+
 ## `order`
 
 ```sh

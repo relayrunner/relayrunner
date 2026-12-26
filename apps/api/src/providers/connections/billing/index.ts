@@ -27,6 +27,7 @@ export {
   type DailyUsage,
   type JobUsage,
   ProviderAuthError,
+  ProviderBusyError,
   type Usage,
   type UsageWindow,
 } from "./types.ts";

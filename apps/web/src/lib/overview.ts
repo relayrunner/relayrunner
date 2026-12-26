@@ -5,22 +5,21 @@ import { getSignals } from "./signals";
 import { reportQuery, resolveRange, type TimeRange } from "./time-range";
 import { startOfDay } from "./time-zone";
 
-/**
- * The page's own report, a bar a day from the reader's midnight (a week past a month), with the
- * signals beside it. The page works without the signals. `workspaceId` is another workspace an
- * operator picked (GET /api/admin/workspaces/:id/overview); without it, the signed-in workspace's.
- */
-export async function getOverview(range: TimeRange, workspaceId?: string) {
+// `workspaceId` is another workspace an operator picked (GET /api/admin/workspaces/:id/overview);
+// without it, the signed-in workspace's.
+const baseOf = (workspaceId?: string) =>
+  workspaceId ? `/admin/workspaces/${encodeURIComponent(workspaceId)}` : "";
+
+/** The page's own report, a bar a day from the reader's midnight (a week past a month). */
+export function getOverview(range: TimeRange, workspaceId?: string) {
   const origin = String(startOfDay(resolveRange(range).from));
-  const base = workspaceId ? `/admin/workspaces/${encodeURIComponent(workspaceId)}` : "";
-  const [report, signals] = await Promise.all([
-    api<OverviewReport>(`${base}/overview?${reportQuery(range, { origin })}`),
-    getSignals(range, {}, base).catch(() => null),
-  ]);
-  return { report, signals };
+  return api<OverviewReport>(`${baseOf(workspaceId)}/overview?${reportQuery(range, { origin })}`);
 }
 
-export type Overview = Awaited<ReturnType<typeof getOverview>>;
+/** The signals beside the report, or null when they can't be read: the page works without them. */
+export function getOverviewSignals(range: TimeRange, workspaceId?: string) {
+  return getSignals(range, {}, baseOf(workspaceId)).catch(() => null);
+}
 
 /** The change from `before` to `now` in whole percent, or null with nothing to compare. */
 export function changeOf(now: number | null, before: number | null | undefined) {

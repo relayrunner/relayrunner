@@ -18,6 +18,7 @@
 import {
   type FlowLink,
   type FlowRoute,
+  hasRunFilters,
   type RouterFlow,
   type RunFilters,
 } from "@relayrunner/api-types";
@@ -28,6 +29,7 @@ import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { d1Source } from "./job-source.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { billedMinutesReader } from "./billed-minutes.ts";
@@ -115,27 +117,25 @@ export async function routerFlow(
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
-  const days = await readSavedDays(
-    db,
-    workspaceId,
-    savedFlow,
-    { from, to },
-    {
-      filters,
-      ofDay: (rows, day) => {
-        const period = prices.of(day);
-        // A day whose prices changed partway is read again, split where they did.
-        if (period !== prices.of(day + DAY_MS - 1)) return null;
-        return rows.map((row) => ({ ...row, period }));
-      },
-      read: (stretch) =>
-        readJobsByDay(db, workspaceId, stretch, (part) =>
-          db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
-        ),
-    },
-  );
+  const read = (stretch: Window) =>
+    readJobsByDay(d1Source(db, workspaceId), stretch, (part) =>
+      db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
+    );
+  const ofDay = (rows: FlowRow[], day: number) => {
+    const period = prices.of(day);
+    // A day whose prices changed partway is read again, split where they did.
+    if (period !== prices.of(day + DAY_MS - 1)) return null;
+    return rows.map((row) => ({ ...row, period }));
+  };
+  // Saved days are summed over every run, so a filter reads the whole window.
+  const days = hasRunFilters(filters)
+    ? await read({ from, to })
+    : await readSavedDays(db, workspaceId, savedFlow, { from, to }, { ofDay, read });
   const rows = days.flat();
-  const privacy = await repoPrivacy(db, [...new Set(rows.map((row) => row.repository_id))]);
+  const privacy = await repoPrivacy(
+    db,
+    rows.map((row) => row.repository_id),
+  );
 
   // Label sets repeat across repos, periods and routes: read each once.
   const runners = new Map<string, { labels: string[]; env: Environment; provider: string }>();

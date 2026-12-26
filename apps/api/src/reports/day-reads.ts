@@ -8,10 +8,11 @@
 // is read again. The answer is always what one query over the whole window would give.
 import { sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
-import { type Db, schema } from "../db/index.ts";
+import { schema } from "../db/index.ts";
 import { cached } from "../report-cache.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import { inWorkspace } from "./job-sql.ts";
+import type { JobSource } from "./job-source.ts";
 import type { Window } from "./report-window.ts";
 
 /** Windows with fewer rows than this are read with one query, which is quick enough. */
@@ -22,7 +23,7 @@ const KEPT_MS = 14 * DAY_MS;
 // somewhere new on each load, so its days would never be found again.
 const QUARTER_MS = HOUR_MS / 4;
 
-/** How many rows a day holds, `day` counted from the window's origin. */
+/** How many rows a day holds, `day` counted from the window's origin. (An hour, in readJobsByHour.) */
 export interface DayCount {
   day: number;
   rows: number;
@@ -60,6 +61,7 @@ export async function readDays<T>(
   origin: number,
   counts: DayCount[],
   read: (window: Window) => Promise<T>,
+  unitMs = DAY_MS,
 ): Promise<T[]> {
   const total = counts.reduce((sum, { rows }) => sum + rows, 0);
   if (total === 0) return [];
@@ -67,10 +69,10 @@ export async function readDays<T>(
   const answers: T[] = [];
   // One after another: together they would queue up in D1 as one long read does.
   for (const { day, end, rows } of key ? eachDay(counts) : quickParts(counts)) {
-    const start = origin + day * DAY_MS;
+    const start = origin + day * unitMs;
     const part = {
       from: Math.max(start, window.from),
-      to: Math.min(origin + end * DAY_MS, window.to),
+      to: Math.min(origin + end * unitMs, window.to),
     };
     // A day the window starts inside loses rows as the window moves, so its count can't name it.
     const whole = key && part.from === start && start % QUARTER_MS === 0;
@@ -86,33 +88,35 @@ export async function readDays<T>(
 // A workspace's rows of a table, by `at`: the time column of an index that starts with the table's
 // installation, so they're counted from the index alone. No day is kept.
 const byDay =
-  (table: typeof schema.jobTiming | typeof schema.workflowRun, at: SQLiteColumn) =>
+  (table: typeof schema.jobTiming | typeof schema.workflowRun, at: SQLiteColumn, unitMs = DAY_MS) =>
   async <T>(
-    db: Db,
-    workspaceId: string,
+    source: JobSource,
     window: Window,
     read: (window: Window) => Promise<T>,
   ): Promise<T[]> => {
-    // A day or less is one read however many rows it holds, so there is nothing to count.
-    if (window.to - window.from <= DAY_MS) return [await read(window)];
-    const counts = await db.all<DayCount>(sql`
-      select cast((${at} - ${window.from}) / ${DAY_MS} as integer) as day, count(*) as rows
+    // A unit or less is one read however many rows it holds, so there is nothing to count.
+    if (window.to - window.from <= unitMs) return [await read(window)];
+    const counts = await source.all<DayCount>(sql`
+      select cast((${at} - ${window.from}) / ${unitMs} as integer) as day, count(*) as rows
       from ${table}
-      where ${inWorkspace(workspaceId, table.installationId)} and ${at} >= ${window.from}
+      where ${inWorkspace(source.owner, table.installationId)} and ${at} >= ${window.from}
         and ${at} < ${window.to}
       group by 1`);
-    return readDays(null, window, window.from, counts, read);
+    return readDays(null, window, window.from, counts, read, unitMs);
   };
 
 /**
- * What `read` answers for the workspace's finished jobs in `window`, a day or a few at a time when
+ * What `read` answers for the source's finished jobs in `window`, a day or a few at a time when
  * there are many. A job's machine can be set later (a runner added after it ran), and so can its
  * run's row and its repo's visibility, so no day is kept.
  */
 export const readJobsByDay = byDay(schema.jobTiming, schema.jobTiming.completedAt);
 
+/** The same an hour or a few at a time, for a read that is slow over a single busy day. */
+export const readJobsByHour = byDay(schema.jobTiming, schema.jobTiming.completedAt, HOUR_MS);
+
 /**
- * The same for the workspace's runs (workflow_run) last updated in `window`. A run moves to a later
+ * The same for the source's runs (workflow_run) last updated in `window`. A run moves to a later
  * day when it's updated, so one that's updated during the read can be in two answers, the later one
  * newer.
  */

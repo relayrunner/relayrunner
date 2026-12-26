@@ -1590,9 +1590,10 @@ export const routeDecision = sqliteTable(
     // What the pick answered: a route's `rr-<id>`, or a GitHub or hosted provider's label. Null
     // when nothing fit.
     runner: text("runner"),
-    // The earlier steps, in order, as [{key, reason}].
+    // The earlier steps, in order, as [{key, reason}]. When the run went to a step the pick was
+    // skipping, because nothing else could take it, every step, with that one marked lastResort.
     skipped: text("skipped", { mode: "json" })
-      .$type<{ key: string; reason: string; paused?: string[] }[]>()
+      .$type<{ key: string; reason: string; paused?: string[]; lastResort?: true }[]>()
       .notNull(),
     // Providers the relay set that the order leaves out.
     notInOrder: text("not_in_order", { mode: "json" }).$type<string[]>().notNull(),
@@ -1642,7 +1643,8 @@ export const routeDecision = sqliteTable(
 );
 
 // Which relay a route_decision was for. The job estimates (src/reports/job-estimates.ts) tell the
-// relays of a run apart by it when they got the same runner.
+// relays of a run apart by it when they got the same runner, and a stuck job's re-run finds the relay
+// that sent it (missedRelay in src/routing/retries.ts).
 // A table of its own, because a new route_decision column would lose every pick between a deploy and
 // its migration: Drizzle's inserts name every column. No row for a pick before #1366.
 export const routeDecisionRelay = sqliteTable("route_decision_relay", {
@@ -2072,10 +2074,11 @@ export const agentIssuer = sqliteTable(
 );
 
 // Feedback from people (the dashboard's feedback popover) and agents (the MCP server's
-// send_feedback tool), both through routes/feedback.ts, already sanitized and with secrets redacted.
-// Also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents only, as plain text so
-// the feedback outlives a disconnected agent; page is the dashboard path it was sent from. It goes
-// with its user.
+// send_feedback tool), both through routes/feedback.ts, and emails to the feedback inbox
+// (src/operator/email-feedback.ts), already sanitized and with secrets redacted.
+// All but the emails are also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents
+// only, as plain text so the feedback outlives a disconnected agent; page is the dashboard path it
+// was sent from. It goes with its user.
 export const feedback = sqliteTable(
   "feedback",
   {
@@ -2093,7 +2096,7 @@ export const feedback = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-    source: text("source", { enum: ["agent", "dashboard", "machine"] })
+    source: text("source", { enum: ["agent", "dashboard", "machine", "email"] })
       .notNull()
       .default("agent"),
     page: text("page"),
@@ -2105,6 +2108,18 @@ export const feedback = sqliteTable(
     index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Who sent each piece of feedback that came in as an email (src/operator/email-feedback.ts). The
+// address is whatever the email said, so it's never matched to a user. message_id is the email's
+// Message-ID without its angle brackets, for finding it in Gmail.
+export const feedbackEmail = sqliteTable("feedback_email", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  name: text("name"),
+  messageId: text("message_id"),
+});
 
 // Operators' own record of where a piece of feedback stands (the operator MCP server's
 // list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
@@ -2851,10 +2866,11 @@ export const jobTypeSetting = sqliteTable(
   ],
 );
 
-// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts): a cron
-// task, an installation's queued task, or a workspace's broken integration. One row per
-// thing, by `key`. It opens on a failure and clears on the next success; alerts go out when it
-// passes its threshold, twice more over the next week while it stays open, and when it clears.
+// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts):
+// a cron task, an installation's queued task, a provider's usage syncs, or a workspace's broken
+// integration. One row per thing, by `key`. It opens on a failure and clears on the next success;
+// alerts go out when it passes its threshold, twice more over the next week while it stays open,
+// and when it clears.
 export const healthIssue = sqliteTable(
   "health_issue",
   {
@@ -2865,7 +2881,8 @@ export const healthIssue = sqliteTable(
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),
-    // Failures in a row since the last success.
+    // Failures in a row since the last success, or, for a kind that waits to count as fixed
+    // (fixedAfterMs), since it was last fixed.
     failures: integer("failures").notNull(),
     firstFailedAt: integer("first_failed_at", { mode: "timestamp_ms" }).notNull(),
     // Set by the first success after failures; the row is deleted once that's been told.

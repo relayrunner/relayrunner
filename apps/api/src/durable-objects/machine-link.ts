@@ -1,9 +1,8 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { DisconnectReason } from "@relayrunner/activity";
 import { recordMachineEvent } from "../reports/activity.ts";
 import { createDb, schema } from "../db/index.ts";
-import type { Env } from "../env.ts";
 import {
   encodeMessage,
   PROTOCOL_VERSION,
@@ -14,7 +13,7 @@ import {
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner, runnerBusy, runnerOnline, type RunnerScope } from "../github/runners-api.ts";
 import { workflowJobRunner } from "../github/actions-api.ts";
-import { installationRunnerScope } from "../github/installations.ts";
+import { findInstallation, installationRunnerScope } from "../github/installations.ts";
 import { setJobUsage } from "../ingest/jobs.ts";
 import { runJob } from "../reports/run-job.ts";
 import { mintMachineRunner } from "../routing/machine-runner.ts";
@@ -126,7 +125,7 @@ const QUEUE_SHOWN = 5;
 // One per enrolled machine, addressed by machine id. Holds the machine's `relayrunner connect`
 // WebSocket, so a live socket that has said hello means the machine is online. Uses the
 // hibernation API: each socket's SessionState lives in its attachment, not in memory.
-export class MachineLink extends DurableObject<Env> {
+export class MachineLink extends AppObject {
   // Called by GET /api/machines/connect once the machine token checks out.
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
@@ -321,7 +320,8 @@ export class MachineLink extends DurableObject<Env> {
     return next === Infinity ? undefined : next;
   }
 
-  // Checks one sent job now (recover). When GitHub couldn't say, returns when to look again.
+  // Checks one sent job now (recover). When GitHub couldn't say, returns when to look again, until
+  // the job is too old to still be queued or its installation is gone.
   private async checkOne(key: string, route: SentRoute, now: number) {
     const routeId = key.slice(SENT_KEY.length);
     // Cleared first, so a check that runs meanwhile (another job report) leaves it alone.
@@ -330,6 +330,10 @@ export class MachineLink extends DurableObject<Env> {
       await this.recover(routeId, route);
       return undefined;
     } catch (error) {
+      if (now - (route.sentAt ?? now) > ROUTE_TTL_MS || (await this.uninstalled(route))) {
+        if (route.runnerGone) await this.ctx.storage.delete(key);
+        return undefined;
+      }
       const checkAt = now + LOST_GRACE_MS;
       await this.ctx.storage.put<SentRoute>(key, { ...route, checkAt });
       log.warn("machine.sent_job_not_checked", "sent job not checked", { routeId, error });
@@ -383,9 +387,20 @@ export class MachineLink extends DurableObject<Env> {
       this.tellJobEnded(routeId);
       return undefined;
     } catch (error) {
+      if (await this.uninstalled(route)) return next();
       log.warn("machine.runner_claim_not_checked", "runner claim not checked", { routeId, error });
       return next(now + CLAIM_CHECK_MS);
     }
+  }
+
+  // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
+  // Only our own missing row says so: GitHub's errors can pass. A reinstall sends its own jobs.
+  private async uninstalled({ runner }: SentRoute) {
+    if (!runner) return false;
+    return findInstallation(createDb(this.env.DB), runner.installationId).then(
+      (installation) => installation === null,
+      () => false,
+    );
   }
 
   /**

@@ -3,6 +3,7 @@ import type { Pipeline } from "cloudflare:pipelines";
 import type { ArchivedJob, ArchivedRun } from "./ingest/archive.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
+import type { AgentReports } from "./durable-objects/agent-reports.ts";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
@@ -17,11 +18,25 @@ import type { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 import type { InstallationTask } from "./github/installation-queue.ts";
 import type { TelemetryMessage } from "./telemetry/export.ts";
 import type { JobLogMessage } from "./telemetry/logs.ts";
+import type { HistoryMessage } from "./history/copy-queue.ts";
 import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
+  // The app's database: D1, or Postgres behind D1's API (src/db/connect.ts).
   DB: D1Database;
+  // The Postgres database the app is moving to (docs/postgres.md), used in DB's place once
+  // APP_DATABASE is "postgres".
+  APP_DB?: Hyperdrive;
+  APP_DATABASE?: string;
+  // The Postgres database job history is moving to (docs/history-database.md). Optional, so
+  // removing the binding turns it off.
+  HISTORY?: Hyperdrive;
+  // Changed rows to copy there (src/history/copy-queue.ts), wherever HISTORY is bound.
+  HISTORY_COPY?: Queue<HistoryMessage>;
+  // "on" keeps the one of D1 and APP_DB that the app isn't on a copy of the other (src/postgres-copy).
+  // "closing" also readies the copy for the switch (docs/postgres.md).
+  APP_DATABASE_COPY?: string;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
@@ -101,6 +116,9 @@ export interface Env extends AccessEnv {
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.
   AGENT_LIMITER?: RateLimit;
+  // One per user and agent grant: the turns its reports take and the days they cover (src/durable-objects/agent-reports.ts).
+  // Optional so tests run without it.
+  AGENT_REPORTS?: DurableObjectNamespace<AgentReports>;
   // Per IP and path: caps sign-in, device code and agent OAuth requests (routes/auth.ts). Optional
   // so tests run without it.
   AUTH_LIMITER?: RateLimit;
@@ -201,3 +219,9 @@ export interface Env extends AccessEnv {
   LOG_FORMAT?: string;
   LOG_ENV?: string;
 }
+
+/**
+ * What Cloudflare hands a Worker. Its `DB` is D1 even when the app is on Postgres, so it has no
+ * type to query with: `withAppDatabase` makes it an `Env` (src/db/connect.ts).
+ */
+export type Bindings = Omit<Env, "DB"> & { DB: unknown };

@@ -86,6 +86,7 @@ it("logs reads, writes and batches D1 turned away, and pings operators once", as
     ["user", "overloaded", undefined],
     ["workspace", "overloaded", 1],
   ]);
+  expect(lines.at(-1)).toMatchObject({ reason: "D1_ERROR: D1 DB is overloaded." });
   expect(send).toHaveBeenCalledTimes(1);
   expect(send).toHaveBeenCalledWith(expect.objectContaining({ kind: "d1_overload" }), {
     delaySeconds: 60,

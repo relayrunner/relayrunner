@@ -1,7 +1,8 @@
 //! Read and replace the runner order through the dashboard's workspace routes.
 
 use crate::agent_auth::{self, Granted, Session};
-use crate::api::{self, Reply};
+use crate::alerts;
+use crate::api::{self, Reply, encode};
 use crate::error::Error;
 use crate::ui;
 use serde::{Deserialize, Serialize};
@@ -433,10 +434,6 @@ fn target_name(args: &Args, workspace: &str) -> String {
     }
 }
 
-fn encode(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
-}
-
 fn order_path(workspace: &str, repo: Option<&str>, router: Option<&str>) -> String {
     let path = format!("/api/workspaces/{}/runner-order", encode(workspace));
     match (repo, router) {
@@ -606,6 +603,7 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
             "{}",
             serde_json::to_string_pretty(&body).expect("serializes")
         );
+        alerts::notice(&mut session, &chosen);
         return Ok(());
     }
     let current = body.as_ref().map(read_current).transpose()?;
@@ -626,6 +624,7 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
         None => return Err(missing()),
     }
     if args.action == Action::Show {
+        alerts::notice(&mut session, &chosen);
         return Ok(());
     }
 

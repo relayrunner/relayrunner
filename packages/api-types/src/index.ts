@@ -1,6 +1,7 @@
 export * from "./account.ts";
 export * from "./admin.ts";
 export * from "./agents.ts";
+export * from "./alerts.ts";
 export * from "./auto-jobs.ts";
 export * from "./balance.ts";
 export * from "./breakdown.ts";

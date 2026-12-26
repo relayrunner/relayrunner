@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1, overloadedD1 } from "../testing-d1.ts";
+import { isOverloaded, isRetryable } from "./errors.ts";
 import {
-  isOverloaded,
-  isRetryable,
   outlastOverload,
   retryOverloadedReads,
   retryRepeatable,
@@ -187,5 +186,20 @@ describe("isRetryable", () => {
     expect(isRetryable(new Error("D1_ERROR: Network connection lost."))).toBe(true);
     expect(isRetryable(new Error("D1_ERROR: no such table: nope"))).toBe(false);
     expect(isOverloaded(internal)).toBe(false);
+  });
+
+  it("covers Postgres going away, as pg and Hyperdrive say it", () => {
+    // What Node throws when every address of a host refuses: no message, and no cause.
+    const refused = Object.assign(new AggregateError([]), { code: "ECONNREFUSED" });
+    for (const error of [
+      refused,
+      new Error("Connection terminated unexpectedly"),
+      new Error("terminating connection due to administrator command"),
+      new Error("the database system is starting up"),
+      new Error("cannot execute UPDATE in a read-only transaction"),
+      new Error("Failed to acquire a connection from the pool."),
+    ])
+      expect(isRetryable(error), String(error)).toBe(true);
+    expect(isRetryable(new Error('relation "nope" does not exist'))).toBe(false);
   });
 });

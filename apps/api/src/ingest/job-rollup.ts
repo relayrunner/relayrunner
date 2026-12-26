@@ -26,11 +26,22 @@
  * no job is left in. It never builds a day job_timing no longer holds, since it would find no jobs
  * there and delete good rows.
  */
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
+import { jsonColumn, numbersIn } from "../db/values.ts";
 import { type Db, createDb, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
-import { DURATION_MS, jobRoutingPick, OK, PICK, WAIT_MS } from "../reports/job-sql.ts";
+import {
+  DURATION_MS,
+  finishedIn,
+  jobRoutingPick,
+  LABELS_TEXT,
+  OK,
+  PICK,
+  WAITED_MS,
+} from "../reports/job-sql.ts";
+import { d1Source } from "../reports/job-source.ts";
+import { repoPrivacy } from "../reports/repo-privacy.ts";
 import { environmentFor } from "../reports/environments.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { addHistogram, type Histogram, histogramOf } from "./job-histogram.ts";
@@ -140,25 +151,28 @@ export const DAILY: Level<RollupRow> = {
 // Hour rows summed per UTC day.
 const toDays = (rows: RollupRow[]) => sumRows(rows, (row) => utcDay(row.at));
 
-// group_concat's list of ms values, as numbers.
+// The ms values of the jobs `condition` holds for, in one text, and that text as numbers.
+const listOf = (condition: SQL, ms: SQL) =>
+  sql`string_agg(case when ${condition} then cast(${ms} as text) end, ',')`;
 const times = (list: string | null) => (list ? list.split(",").map(Number) : []);
 
 /**
  * One installation's jobs that finished in [from, to), summed per hour and rollup key. SQL sums
  * them per hour and job_timing's runner columns, and lists each group's times, which are counted
- * into histograms here. Reads job_timing_installation_idx and each job's pick by key.
+ * into histograms here. Reads job_timing_installation_idx and each job's pick by key, from `source`.
  */
 export async function jobRollupRows(
   db: Db,
   installationId: number,
   from: number,
   to: number,
+  source = d1Source(db, installationId),
 ): Promise<RollupRow[]> {
   const t = schema.jobTiming;
-  const repo = schema.githubRepository;
-  const groups = await db.all<
-    Omit<Key, "runner"> &
+  const groups = await source.all<
+    Omit<Key, "runner" | "public"> &
       Counts & {
+        repositoryId: number;
         machineId: string;
         hour: number;
         okRuns: string | null;
@@ -167,48 +181,50 @@ export async function jobRollupRows(
       }
   >(sql`
     select ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(HOUR_MS))} as hour,
-      ${t.labels} as labels,
-      coalesce(${t.runnerGroupName}, '') as runnerGroupName,
-      coalesce(${t.machineId}, '') as machineId,
+      ${LABELS_TEXT} as labels,
+      coalesce(${t.runnerGroupName}, '') as "runnerGroupName",
+      coalesce(${t.machineId}, '') as "machineId",
       coalesce(${t.provider}, '') as provider,
-      coalesce(${t.usageType}, 0) as usageType,
-      coalesce(${repo.private} = 0, 0) as public,
+      coalesce(${t.usageType}, 0) as "usageType",
+      ${t.repositoryId} as "repositoryId",
       case when rd.id is null then '' else coalesce(rd.step, 'unknown') end as step,
       ${RAN} as ran,
       ${COUNTER_COLUMNS},
-      group_concat(case when ${RAN} and ${OK} then ${DURATION_MS} end) as okRuns,
-      group_concat(case when ${RAN} and not ${OK} then ${DURATION_MS} end) as otherRuns,
-      group_concat(case when ${RAN} and ${QUEUED} then max(0, ${WAIT_MS}) end) as waits
+      ${listOf(sql`${RAN} and ${OK}`, DURATION_MS)} as "okRuns",
+      ${listOf(sql`${RAN} and not ${OK}`, DURATION_MS)} as "otherRuns",
+      ${listOf(sql`${RAN} and ${QUEUED}`, WAITED_MS)} as waits
     from ${t}
-      left join ${repo} on ${repo.id} = ${t.repositoryId}
       left join route_decision as rd on rd.id = ${jobRoutingPick}
-    where ${t.installationId} = ${installationId}
-      and ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
+    where ${finishedIn(source.owner, { from, to })}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
-  // Groups whose labels differ can share a runner (each machine-routed job has its own labels):
-  // summed into one row per runner here.
+  const privacy = await repoPrivacy(
+    db,
+    groups.map((row) => row.repositoryId),
+  );
+  // Groups whose repos or labels differ can share a runner (each machine-routed job has its own
+  // labels): summed into one row per runner here.
   return sumRows(
-    groups.map((group) => ({
-      installationId,
-      at: Number(group.hour),
-      runner: environmentFor(
-        labelsOf(group.labels),
-        group.runnerGroupName || null,
-        group.machineId || null,
-      ).key,
-      labels: group.labels,
-      runnerGroupName: group.runnerGroupName,
-      provider: group.provider,
-      usageType: Number(group.usageType),
-      public: Number(group.public),
-      step: group.step,
-      ran: Number(group.ran),
-      ...countsOf(group),
-      okRunHist: histogramOf(times(group.okRuns)),
-      otherRunHist: histogramOf(times(group.otherRuns)),
-      waitHist: histogramOf(times(group.waits)),
-    })),
+    groups.map((group) => {
+      const labels = labelsOf(group.labels);
+      return {
+        installationId,
+        at: Number(group.hour),
+        runner: environmentFor(labels, group.runnerGroupName || null, group.machineId || null).key,
+        // Postgres spaces a list its own way.
+        labels: JSON.stringify(labels),
+        runnerGroupName: group.runnerGroupName,
+        provider: group.provider,
+        usageType: Number(group.usageType),
+        public: privacy.get(group.repositoryId) === false ? 1 : 0,
+        step: group.step,
+        ran: Number(group.ran),
+        ...countsOf(group),
+        okRunHist: histogramOf(times(group.okRuns)),
+        otherRunHist: histogramOf(times(group.otherRuns)),
+        waitHist: histogramOf(times(group.waits)),
+      };
+    }),
   );
 }
 
@@ -276,7 +292,8 @@ const DAY_FIELDS = [
 ] as const;
 const DAY_COLUMNS = DAY_FIELDS.map((field) => daily[field]);
 const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).join(", ")})
-  select ${DAY_COLUMNS.map((_, i) => `json_extract(value, '$[${i}]')`).join(", ")} from json_each(?1) where true
+  select ${DAY_COLUMNS.map((c, i) => jsonColumn(`json_extract(value, '$[${i}]')`, c)).join(", ")}
+  from json_each(?1) where true
   on conflict (${[daily.installationId, daily.day, ...KEYS.map((key) => daily[key])]
     .map((c) => c.name)
     .join(", ")})
@@ -427,8 +444,10 @@ export async function runJobRollup(
       .update(state)
       .set({
         ...NOT_A_MARK,
-        dirtyDays: sql`(select json_group_array(value) from json_each(${state.dirtyDays})
-          where value >= ${floor} and not (value = ${day ?? -1} and ${state.updatedAt} is ${marked}))`,
+        dirtyDays: sql`(select json_group_array(value)
+          from ${numbersIn(state.dirtyDays)} as dirty
+          where value >= ${floor}
+            and not (value = ${day ?? -1} and ${state.updatedAt} is not distinct from ${marked}))`,
       })
       .where(sql`${state.installationId} = ${installationId}`);
   }
@@ -504,7 +523,7 @@ export async function enqueueJobRollups(env: Env, now = Date.now()) {
   const rows = await db
     .all<{ id: number; unfilled: number }>(
       sql`
-    select ${installation.id} as id, coalesce(${unfilled}, 0) as unfilled from ${installation}
+    select ${installation.id} as id, coalesce(${unfilled}, false) as unfilled from ${installation}
       left join ${state} on ${state.installationId} = ${installation.id}
     where ${installation.suspendedAt} is null
       and exists (select 1 from ${schema.workspace}

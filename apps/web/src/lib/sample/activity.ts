@@ -231,7 +231,16 @@ export function sampleActivityPage(query: ActivityQuery): ActivityPage {
         completedAt: at(0.7),
         walk: {
           step: "blacksmith",
-          skipped: [{ key: "machine", reason: "no_machine" }],
+          skipped: [
+            { key: "machine", reason: "no_machine" },
+            {
+              key: "blacksmith",
+              reason: "provider_unhealthy",
+              unhealthy: { misses: 3, retryAt: 1 },
+              lastResort: true,
+            },
+            { key: "github", reason: "minutes_limit" },
+          ],
           notInOrder: [],
           ...relayInputs({
             machine: ["macOS", "ARM64"],

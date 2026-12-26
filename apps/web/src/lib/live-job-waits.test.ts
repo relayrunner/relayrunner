@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
-import { type LiveJob, runnerCounts, waitReason } from "./live-jobs.ts";
+import { runnerCounts, waitReason } from "./live-job-waits.ts";
+import type { LiveJob } from "./live-jobs.ts";
 import type { Machine } from "./machines.ts";
 
 const machine = (rest: Partial<Machine> & Pick<Machine, "id" | "name">): Machine => ({

@@ -480,7 +480,7 @@ const start = {
 async function repo() {
   const now = Date.now();
   await env.DB.prepare(
-    "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (5, 8, 'acme/web', 1, ?1, ?1, ?1)",
+    "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (5, 8, 'acme/web', true, ?1, ?1, ?1)",
   )
     .bind(now)
     .run();

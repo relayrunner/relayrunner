@@ -166,7 +166,7 @@ test("adds up a busy workspace's days as one read of the window would", async ()
   await db.run(sql`
     insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
       run_attempt, workflow_name, name, labels, conclusion, completed_at, created_at, updated_at)
-    select 7900000 + value, ${installationId}, 1, 'acme/app', 9, 1, 'Fill', 'fill', '["x"]',
+    select 7900000 + cast(value as bigint), ${installationId}, 1, 'acme/app', 9, 1, 'Fill', 'fill', '["x"]',
       'failure', ${midnight}, 0, 0
     from json_each(${JSON.stringify(Array.from({ length: DAILY_READ_ROWS }, (_, i) => i))})`);
 

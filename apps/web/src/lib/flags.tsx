@@ -12,6 +12,7 @@ import { redirect } from "@tanstack/react-router";
 import type { FlagKey, Flags } from "@relayrunner/api-types";
 import { FLAG_KEYS } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
+import { noteChange, savedPart, savePart } from "@/lib/saved-shell";
 
 /** How old a copy can get before the next navigation reads it again, in the background. */
 const REVALIDATE_MS = 60_000;
@@ -23,6 +24,11 @@ export const allFlags = (value: boolean) =>
 // Keyed by the workspace they were read for, so switching workspace never shows the old ones.
 let cached: { workspaceId: string; flags: Flags; at: number } | undefined;
 let loading: { workspaceId: string; promise: Promise<Flags> } | undefined;
+
+/** Starts from the flags this browser saved on the last visit, to be read again behind them. */
+export function restoreFlags() {
+  cached ??= savedPart<typeof cached>("flags");
+}
 
 /**
  * The flags for the workspace layout's guard: the copy for `workspaceId` when there is one (read
@@ -44,7 +50,10 @@ function read(workspaceId: string): Promise<Flags> {
   const promise = api<Flags>("/flags")
     .then(
       (flags) => {
+        const before = cached?.workspaceId === workspaceId ? cached.flags : undefined;
         cached = { workspaceId, flags, at: Date.now() };
+        savePart("flags", { ...cached, at: 0 });
+        if (before) noteChange(before, flags);
         return flags;
       },
       () => cached?.flags ?? allFlags(false),

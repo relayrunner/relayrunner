@@ -141,8 +141,8 @@ async function findUnstarted(env: Env, message: WorkflowRunMessage) {
         and(
           eq(events.workspaceId, workspaceId),
           eq(events.type, "job.matrix_unstarted"),
-          sql`json_extract(${events.data}, '$.runId') = ${run.id}`,
-          sql`json_extract(${events.data}, '$.runAttempt') = ${run.runAttempt}`,
+          sql`cast(json_extract(${events.data}, '$.runId') as bigint) = ${run.id}`,
+          sql`cast(json_extract(${events.data}, '$.runAttempt') as bigint) = ${run.runAttempt}`,
         ),
       )
       .limit(1),

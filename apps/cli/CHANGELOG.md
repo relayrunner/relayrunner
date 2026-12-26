@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.44.0
+
+### Minor Changes
+
+- 9a38a2f: `relayrunner alerts` shows what's wrong in a workspace now, such as a provider that stopped starting jobs, jobs that keep waiting or a runner that's offline, and how to fix it. `--json` prints it for scripts and agents. `relayrunner order` and `relayrunner jobs --workspace` also say when an alert is open.
+
 ## 0.43.0
 
 ### Minor Changes

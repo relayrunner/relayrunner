@@ -70,7 +70,7 @@ describe("ops sign-in", () => {
 
   test("checks the operator role on every call", async () => {
     const op = await operator("Demoted Co", "demoted-co");
-    await env.DB.prepare("update user set role = null where id = ?").bind(op.user.id).run();
+    await env.DB.prepare('update "user" set role = null where id = ?').bind(op.user.id).run();
     expect((await call("/ops/status", op.token)).status).toBe(403);
   });
 
@@ -224,7 +224,7 @@ describe("ops actions", () => {
     const body = (await preview.json()) as { preview: string; confirm: string };
     expect(body.preview).toContain("operator");
     const role = () =>
-      env.DB.prepare("select role from user where id = ?").bind(member.user.id).first("role");
+      env.DB.prepare('select role from "user" where id = ?').bind(member.user.id).first("role");
     expect(await role()).toBeNull();
 
     // The token only covers the action and the exact arguments it was given for.

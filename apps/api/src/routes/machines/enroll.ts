@@ -7,13 +7,13 @@ import { approveDeviceCode, claimDeviceCode, deviceError } from "../../auth/devi
 import { agentClientName } from "../../auth/agent-auth.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { presentOrigin, requestOrigin } from "../../machines/device-origin.ts";
+import { sha256Hex } from "../../sha256.ts";
 import {
   generateMachineToken,
   normalizeUserCode,
   presentMachine,
   presentMachineWorkspaces,
   recordMachineEvents,
-  sha256Hex,
   userWorkspaces,
 } from "../../machines/machines.ts";
 import { sendEmail } from "../../email.ts";

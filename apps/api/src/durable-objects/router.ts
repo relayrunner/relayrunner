@@ -44,11 +44,10 @@ import {
   avreaMinutes,
   readAvreaMinutes,
 } from "../providers/connections/avrea-account.ts";
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { OUTLAST_MS, outlastOverload, retryRepeatable, withoutOutlasting } from "../db/retry.ts";
-import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import {
@@ -77,6 +76,8 @@ import {
   updateHealth,
   type JobSignal,
   type LabelHealth,
+  type StalledRunner,
+  stalledRunners,
 } from "../routing/provider-health.ts";
 import { earlierPick, jobKey } from "../routing/route-decisions.ts";
 import {
@@ -101,7 +102,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { usageLimitOutcome } from "../alerts/usage-issues.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
-import { machineIssue } from "../operator/machine-issues.ts";
+import { machineIssue, updateMachineCause } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
 export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
@@ -134,7 +135,6 @@ import {
   othersQueuedOn,
   queuedJobs,
 } from "../routing/queued-jobs.ts";
-import { isWorkspaceFlagOn } from "../flags.ts";
 import {
   backlogOn,
   type QueuedOnProvider,
@@ -183,6 +183,7 @@ import {
   scopeKey,
   type GroupAccess,
 } from "../github/github-runners.ts";
+import { routeIdFromLabels, routeLabel } from "../routing/labels.ts";
 import {
   NO_RUNNER,
   admits,
@@ -208,8 +209,6 @@ import {
   lastPicked,
   needsOwnerAccess,
   newRouteId,
-  routeIdFromLabels,
-  routeLabel,
   topSkip,
   unavailableMachines,
   waitingDecision,
@@ -405,7 +404,7 @@ export type RunnerList = { runners: GitHubRunner[]; checkedAt: number };
 // One per workspace, addressed by workspace id. Decides where each picked job's run goes and
 // keeps the routes it hands out (src/routing/routing.ts), so the job queued on a route's label can find
 // its machine.
-export class Router extends DurableObject<Env> {
+export class Router extends AppObject {
   // Every line says which workspace's Router wrote it: the object is named by the workspace id.
   private get log() {
     return baseLog.with({ workspaceId: this.ctx.id?.name });
@@ -676,6 +675,7 @@ export class Router extends DurableObject<Env> {
                   "relayrunner.runner": decision.runner,
                   "relayrunner.step": decision.step,
                   "relayrunner.waited": Boolean(decision.waited),
+                  "relayrunner.last_resort": decision.skipped.some((step) => step.lastResort),
                 }),
           });
           return decision;
@@ -893,6 +893,7 @@ export class Router extends DurableObject<Env> {
         }
       },
       () => this.runningRoom.release(pick),
+      (key, label) => this.stuckOn(key, label, job),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -923,6 +924,20 @@ export class Router extends DurableObject<Env> {
     if (waitsForMachine(decision)) return this.wait(job, decision);
     if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
     return decision;
+  }
+
+  // Whether RelayRunner re-ran this job because it waited on the provider without starting, so going
+  // back there would only fail it again. Not while the provider starts or runs the account's other
+  // jobs, since the job may then only be in line. A person's own re-run may go back: they may have
+  // fixed what kept the provider from starting it.
+  private async stuckOn(key: HostedProviderId, label: string, job: PickedJob): Promise<boolean> {
+    if (job.retry?.kind !== "provider_missed" || job.retry.failedStep !== key) return false;
+    try {
+      return !(await withoutOutlasting(() => this.staysInLine(key, { ...job, label }, false)));
+    } catch (error) {
+      this.log.warn("router.line_jobs_unread", "jobs on the provider not read", { error });
+      return false;
+    }
   }
 
   /** The workspace's relays so far this minute and UTC day (src/routing/usage-limits.ts). */
@@ -1310,19 +1325,18 @@ export class Router extends DurableObject<Env> {
     );
     const workspaceId = this.ctx.id?.name;
     if (watched.length === 0 || !workspaceId) return;
-    // The alarm also fires for the waiting line, so often none is due yet.
-    const due = watched.filter((route) => route.unstarted!.checkAt! <= now);
-    if (due.length > 0 && (await isWorkspaceFlagOn(this.env, "added-runner-timeout", workspaceId)))
-      for (const route of due) {
-        try {
-          await this.checkAddedJob(workspaceId, route, now);
-        } catch (error) {
-          this.log.warn("router.added_job_unchecked", "job on an added runner not checked", {
-            routeId: route.id,
-            error,
-          });
-        }
+    for (const route of watched) {
+      // The alarm also fires for the waiting line, so often none is due yet.
+      if (route.unstarted!.checkAt! > now) continue;
+      try {
+        await this.checkAddedJob(workspaceId, route, now);
+      } catch (error) {
+        this.log.warn("router.added_job_unchecked", "job on an added runner not checked", {
+          routeId: route.id,
+          error,
+        });
       }
+    }
     await this.wakeIn(ADDED_CHECK_MS);
   }
 
@@ -1680,8 +1694,11 @@ export class Router extends DurableObject<Env> {
     await this.ctx.storage.put(storageKey, { ...state, trialAt: Date.now() });
   }
 
-  /** The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). */
-  async updateHealth(jobs: JobSignal[], now: number): Promise<void> {
+  /**
+   * The 15-minute sweep's recent jobs on hosted provider labels (sweepProviderHealth). Answers the
+   * runner types that aren't starting jobs, for the workspace's alerts.
+   */
+  async updateHealth(jobs: JobSignal[], now: number): Promise<StalledRunner[]> {
     const stored = await this.ctx.storage.list<LabelHealth>({ prefix: HEALTH_KEY });
     const states = new Map(
       [...stored].map(([key, state]) => [key.slice(HEALTH_KEY.length), state]),
@@ -1691,6 +1708,7 @@ export class Router extends DurableObject<Env> {
     for (const [id, state] of updateHealth(states, jobs, now)) {
       if (!state) {
         deletes.push(HEALTH_KEY + id);
+        states.delete(id);
         continue;
       }
       puts[HEALTH_KEY + id] = state;
@@ -1700,10 +1718,12 @@ export class Router extends DurableObject<Env> {
           state.trippedAt === null ? "runner type recovered" : "runner type unhealthy",
           { runnerType: id, healthy: state.trippedAt === null, misses: state.misses },
         );
+      states.set(id, state);
     }
     // put() and delete() take at most 128 keys at a time; a workspace has far fewer runner types.
     if (Object.keys(puts).length) await this.ctx.storage.put(puts);
     if (deletes.length) await this.ctx.storage.delete(deletes);
+    return stalledRunners(states, now);
   }
 
   /** The runner types the Router skips now, for the Router page. */
@@ -1779,7 +1799,18 @@ export class Router extends DurableObject<Env> {
     else await this.ctx.storage.delete(id);
     if (state?.trippedAt != null || next?.trippedAt != null)
       await this.tellMachine(machineId, next);
-    if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
+    const workspaceId = this.ctx.id?.name;
+    if ((next?.trippedAt == null) === (state?.trippedAt == null)) {
+      // Still skipped, but for another reason, such as a full disk after failed setups.
+      if (workspaceId && next?.trippedAt != null && next.cause !== state?.cause)
+        await updateMachineCause(
+          createDb(this.env.DB),
+          workspaceId,
+          machineId,
+          unhealthyCauseText(next),
+        );
+      return;
+    }
     const healthy = next?.trippedAt == null;
     this.log.info(
       "machine.health_changed",
@@ -1788,7 +1819,6 @@ export class Router extends DurableObject<Env> {
     );
     // Opens (or clears) the issue that emails the workspace's owners and admins
     // (src/operator/machine-issues.ts).
-    const workspaceId = this.ctx.id?.name;
     if (workspaceId)
       await recordOutcomes(createDb(this.env.DB), [
         machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),
@@ -2757,6 +2787,7 @@ function logDecision(job: PickedJob, decision: RouteDecision, decideMs: number) 
           ? (topSkip(decision.skipped)?.reason ?? "not_configured")
           : undefined,
     skipped: decision.skipped.map(({ key, reason }) => `${key}:${reason}`),
+    lastResort: decision.skipped.some((step) => step.lastResort),
     ownOrder: Boolean(decision.ownOrder),
     ...(decision.router && { router: decision.router }),
     retry: Boolean(job.retry),

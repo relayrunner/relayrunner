@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
+import { log } from "./log.ts";
 import * as testing from "./testing.ts";
 import { recordPrimaryQueries } from "./testing-d1.ts";
 import { accessEnv, accessJwt } from "./testing-access.ts";
@@ -19,13 +20,7 @@ async function call(path: string, cookie: string, init: RequestInit = {}, jwt = 
   return app.request(`/api/admin${path}`, { ...init, headers }, on);
 }
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 const setRole = (cookie: string, id: string, role: string | null) =>
   call(`/users/${id}`, cookie, { method: "PATCH", body: JSON.stringify({ role }) });
@@ -72,6 +67,19 @@ describe("/api/admin", () => {
 
     expect((await call("/users", op.cookie, {}, true, primary)).status).toBe(200);
     expect(queries).toContainEqual(expect.stringMatching(/from "user" left join/));
+  });
+
+  test("reads a workspace's Overview from D1, whatever flags are on", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Hooli", "hooli-overview");
+    // Nothing answers here, so asking Postgres would log that the report fell back.
+    const HISTORY = { connectionString: "postgres://postgres@127.0.0.1:1/postgres" };
+    const on = { ...env, FLAGS_ALL_ON: "on", HISTORY } as unknown as Env;
+    const warn = vi.spyOn(log, "warn");
+    const res = await call(`/workspaces/${workspace.id}/overview`, op.cookie, {}, true, on);
+    expect(res.status).toBe(200);
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
   });
 
   test("shows one workspace: members, machines, jobs over time", async () => {
@@ -242,7 +250,7 @@ describe("/api/admin", () => {
     const other = await testing.signIn(env);
 
     expect((await setRole(op.cookie, other.user.id, "operator")).status).toBe(200);
-    const row = await env.DB.prepare("select role from user where id = ?")
+    const row = await env.DB.prepare('select role from "user" where id = ?')
       .bind(other.user.id)
       .first<{ role: string | null }>();
     expect(row?.role).toBe("operator");

@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { getOAuth2Tokens, refreshAccessTokenRequest, type OAuth2Tokens } from "better-auth/oauth2";
 import { type Db, schema } from "../db/index.ts";
-import { isRetryable } from "../db/retry.ts";
+import { isRetryable } from "../db/errors.ts";
 import { log } from "../log.ts";
 
 const TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";
@@ -57,7 +57,9 @@ export class GitHubRefreshError extends Error {
  */
 export function refreshGitHubToken(
   options: { clientId: string; clientSecret: string; db?: Db; secret?: string },
-  fetcher: typeof fetch = fetch,
+  // Looked up on each call. `= fetch` would be read once, when the auth instance is built, and miss
+  // a global a test stubs later.
+  fetcher: typeof fetch = (input, init) => fetch(input, init),
 ) {
   return async (refreshToken: string): Promise<OAuth2Tokens> => {
     const { body, headers } = await refreshAccessTokenRequest({

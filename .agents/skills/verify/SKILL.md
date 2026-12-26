@@ -35,6 +35,8 @@ Look at the changed pages, then run `pnpm --filter @relayrunner/site build:site 
 
 The tests run the Workers against an in-memory D1. Add or extend a test that drives the changed route or webhook from the outside, including one request that should be refused, and run it with `pnpm vitest run <path>`.
 
+When a query on D1 is new, or its SQL changes, check its plan on production before the merge: run `explain query plan <the query>` there, which reads no rows. A `SCAN` of a table that grows, such as `workflow_run` or `job_timing`, can overload D1 for everyone, and a local copy can pick another plan because production's statistics differ. Never run the query itself there to test it. No access to production? Say in the PR that the plan is unchecked.
+
 When a change needs real webhooks, Durable Objects, containers or migrations, add the `deploy:staging` label to the PR (see `docs/staging.md`) and run a job through staging.
 
 ## CLI (`apps/cli`)

@@ -76,7 +76,7 @@ async function toppedUp(slug: string) {
       "insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, stripe_payment_intent_id, stripe_customer_id, created_at) values (?, ?, 1, 20000000, 'stripe', ?, ?, ?, ?)",
     ).bind(crypto.randomUUID(), workspace.id, pi, pi, customer, Date.now() - 1_000),
     env.DB.prepare(
-      "insert into auto_top_up (workspace_id, enabled, threshold_cents, amount_cents, payment_method_id, updated_at) values (?, 1, 1000, 2500, 'pm_1', ?)",
+      "insert into auto_top_up (workspace_id, enabled, threshold_cents, amount_cents, payment_method_id, updated_at) values (?, true, 1000, 2500, 'pm_1', ?)",
     ).bind(workspace.id, Date.now()),
   ]);
   return { cookie, workspaceId: workspace.id, customer, pi };

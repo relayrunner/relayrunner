@@ -13,6 +13,8 @@ export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";
 export { renderHealthAlertEmail, type HealthLine } from "./health-alert.ts";
 export {
+  dashboardPage,
+  describeProblem,
   githubMinutesFix,
   isUnreadReason,
   renderWorkspaceProblemEmail,

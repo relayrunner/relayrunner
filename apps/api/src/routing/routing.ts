@@ -9,7 +9,7 @@
 // 3. The `queued` webhook for that job claims the route (same repo, same run) and the machine's
 //    MachineLink mints a JIT runner on the label and sends the machine a `run` message.
 
-import { usesRelayRunner } from "./labels.ts";
+import { routeIdFromLabels, usesRelayRunner } from "./labels.ts";
 import {
   type HostedProviderId,
   isProviderLabel,
@@ -73,10 +73,6 @@ import {
 import { context, dictionary, scalar } from "./pipeline-context.ts";
 import type { AccountUsage } from "@relayrunner/api-types";
 
-export const ROUTE_LABEL_PREFIX = "rr-";
-// 12 lowercase hex characters.
-const ROUTE_LABEL = /^rr-([0-9a-f]{12})$/;
-
 // How long a picked machine is held for its route's job before the hold lapses. The job is
 // normally queued seconds after the pick finishes.
 export const ROUTE_HOLD_MS = 10 * 60_000;
@@ -117,17 +113,6 @@ export interface Route {
 export function newRouteId() {
   const bytes = crypto.getRandomValues(new Uint8Array(6));
   return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-}
-
-export const routeLabel = (routeId: string) => `${ROUTE_LABEL_PREFIX}${routeId}`;
-
-/** The route id of the first `rr-<route id>` label, or null. GitHub labels ignore case. */
-export function routeIdFromLabels(labels: string[]): string | null {
-  for (const label of labels) {
-    const match = ROUTE_LABEL.exec(label.toLowerCase());
-    if (match) return match[1];
-  }
-  return null;
 }
 
 /**
@@ -769,6 +754,8 @@ export interface SkippedStep {
   platform?: ShapePlatform;
   key: RunnerKey;
   reason: SkipReason;
+  // The step that took the job anyway, because no other step could.
+  lastResort?: true;
   // machine_paused: the paused machines' names.
   paused?: string[];
   // machine_not_shared: the machines that fit but only run their owner's jobs.
@@ -1070,6 +1057,10 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
   return { key, reason, minutes };
 }
 
+// Whether RelayRunner re-ran the job because it waited on the provider without starting, and the
+// provider isn't starting or running the account's other jobs either.
+type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
+
 /**
  * Walks the order top to bottom. A step whose provider the job didn't configure is skipped, and a
  * provider the job configures but the order leaves out is never tried. `pickMachine` is only
@@ -1090,7 +1081,8 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
  * about to take the job. `running` says whether the job would pass a step's `maxRunning`, and is
  * only called when a step with one is about to take it; `releaseRunning` gives back the room it held
  * once the walk moves past that step. A backed-up or full step still takes the job
- * when no other step can.
+ * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
+ * that provider doesn't take it when no other step can, and the relay fails with the reasons.
  */
 export async function decideRoute(
   order: WalkOrder,
@@ -1111,6 +1103,7 @@ export async function decideRoute(
   backlog: BacklogCheck = async () => null,
   running: RunningCheck = async () => null,
   releaseRunning: () => void = () => {},
+  stuck: StuckCheck = async () => false,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -1335,22 +1328,34 @@ export async function decideRoute(
   // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
   // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
   // moves the job on if it misses again; a machine's job is its trial.
-  let fallback = skipped.findIndex(
+  // `stuck` can read the database, so it's only asked about a step that would take the job.
+  const lastResort = async (fits: (step: SkippedStep) => boolean) => {
+    for (const [index, step] of skipped.entries()) {
+      if (!fits(step)) continue;
+      const { key } = step;
+      if (key === "machine" || !(await stuck(key as HostedProviderId, job[key][0]))) return index;
+    }
+    return -1;
+  };
+  // The whole walk, since what kept the other steps from the job is why this one got it.
+  const walked = (at: number) =>
+    skipped.map((step, index) => (index === at ? { ...step, lastResort: true as const } : step));
+  let fallback = await lastResort(
     (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
   );
   if (fallback >= 0 && skipped[fallback].key === "machine") {
     const pick = await pickMachine(true, skipped[fallback].runners);
     if (typeof pick === "string")
-      return { runner: pick, step: "machine", skipped: skipped.slice(0, fallback), notInOrder };
-    fallback = skipped.findIndex((step) => step.reason === "provider_unhealthy");
+      return { runner: pick, step: "machine", skipped: walked(fallback), notInOrder };
+    fallback = await lastResort((step) => step.reason === "provider_unhealthy");
   }
   if (fallback < 0)
-    fallback = skipped.findIndex(
+    fallback = await lastResort(
       (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
     );
   if (fallback >= 0) {
     const { key } = skipped[fallback];
-    return { runner: job[key][0], step: key, skipped: skipped.slice(0, fallback), notInOrder };
+    return { runner: job[key][0], step: key, skipped: walked(fallback), notInOrder };
   }
   return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
 }
@@ -1449,7 +1454,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return heldText(RUNNER_LABELS[key], held);
         case "provider_no_access":
           return accessText(RUNNER_LABELS[key], cannot);
-        // Never the reason nothing fit: an unhealthy step takes the job when no other can.
+        // Only on a re-run whose job got stuck there: otherwise the step takes a job no other can.
         case "provider_unhealthy":
           return `${RUNNER_LABELS[key]} isn't starting jobs`;
         case "no_size":

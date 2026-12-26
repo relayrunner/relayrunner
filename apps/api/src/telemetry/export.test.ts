@@ -297,6 +297,35 @@ describe("telemetry settings", () => {
   });
 });
 
+const runMessage = (installationId: number) =>
+  ({
+    deliveryId: "d",
+    installationId,
+    receivedAt: "2026-11-14T10:03:00Z",
+    event: "workflow_run",
+    action: "completed",
+    repository: { id: 7, fullName: "acme/app" },
+    run: {
+      id: 90,
+      runAttempt: 1,
+      workflowName: "CI",
+      displayTitle: "Fix",
+      event: "push",
+      actorLogin: "octo",
+      startedBy: null,
+      triggeredBy: null,
+      headBranch: "main",
+      headSha: "abc",
+      pullRequestNumber: null,
+      headCommitMessage: null,
+      status: "completed",
+      conclusion: "success",
+      htmlUrl: null,
+      runStartedAt: "2026-11-14T10:00:00Z",
+      updatedAt: "2026-11-14T10:03:00Z",
+    },
+  }) as Extract<WebhookMessage, { event: "workflow_run" }>;
+
 describe("exporting", () => {
   test("queues a finished job only for workspaces with an export on", async () => {
     const { cookie, workspace } = await owner();
@@ -324,36 +353,37 @@ describe("exporting", () => {
   test("queues a finished run's root span", async () => {
     const { cookie, workspace } = await owner();
     await save(cookie, settings);
-    await exportRun(env, createDb(env.DB), {
-      deliveryId: "d",
-      installationId: workspace.installationId,
-      receivedAt: "2026-11-14T10:03:00Z",
-      event: "workflow_run",
-      action: "completed",
-      repository: { id: 7, fullName: "acme/app" },
-      run: {
-        id: 90,
-        runAttempt: 1,
-        workflowName: "CI",
-        displayTitle: "Fix",
-        event: "push",
-        actorLogin: "octo",
-        startedBy: null,
-        triggeredBy: null,
-        headBranch: "main",
-        headSha: "abc",
-        pullRequestNumber: null,
-        headCommitMessage: null,
-        status: "completed",
-        conclusion: "success",
-        htmlUrl: null,
-        runStartedAt: "2026-11-14T10:00:00Z",
-        updatedAt: "2026-11-14T10:03:00Z",
-      },
-    } as Extract<WebhookMessage, { event: "workflow_run" }>);
+    await exportRun(env, createDb(env.DB), runMessage(workspace.installationId));
     expect(queued[0]!.spans[0]).toMatchObject({
       name: "RUN CI",
       attributes: { "relayrunner.routed": false, "relayrunner.retry": false },
+    });
+  });
+
+  test("a run sent to a skipped provider says it was a last resort", async () => {
+    const { cookie, workspace } = await owner();
+    await save(cookie, settings);
+    const db = createDb(env.DB);
+    await db.insert(schema.routeDecision).values({
+      workspaceId: workspace.id,
+      repositoryId: 7,
+      runId: 90,
+      runAttempt: 1,
+      step: "depot",
+      runner: "depot-ubuntu-24.04",
+      skipped: [
+        { key: "depot", reason: "provider_unhealthy", lastResort: true },
+        { key: "github", reason: "minutes_limit" },
+      ],
+      notInOrder: [],
+      machine: [],
+      github: [],
+    });
+    await exportRun(env, db, runMessage(workspace.installationId));
+    expect(queued[0]!.spans[0]!.attributes).toMatchObject({
+      "relayrunner.route.provider": "depot",
+      "relayrunner.route.last_resort": "provider_unhealthy",
+      "relayrunner.route.skipped": ["github: minutes_limit"],
     });
   });
 

@@ -47,6 +47,7 @@ The run span:
 - `relayrunner.run.attempt`, `relayrunner.run.event` (push, pull_request and so on), `relayrunner.run.title`, `relayrunner.run.actor`
 - `relayrunner.routed`: whether the run went through the [Router](/docs/concepts/routing)
 - `relayrunner.route.provider` and `relayrunner.route.skipped`: where the Router sent it, and what it passed over and why
+- `relayrunner.route.last_resort`: set when the Router was skipping that provider but nothing else could take the job. It says why it was being skipped, such as `provider_unhealthy` when the provider wasn't starting jobs
 - `relayrunner.retry`: whether this attempt was an [automatic retry](/docs/concepts/routing#automatic-retries)
 
 Each job span:
@@ -56,9 +57,20 @@ Each job span:
 - `relayrunner.runner`: the machine's name or the runner type
 - `relayrunner.labels`: the job's `runs-on` labels
 - `relayrunner.queue.wait_ms` and `relayrunner.billed_minutes`
+- `relayrunner.ended_reason`: set when RelayRunner ended the job itself, so it isn't a failure of your code. See [Jobs RelayRunner ended](#jobs-relayrunner-ended)
 - `relayrunner.cpu.p95`, `relayrunner.memory.p95_mb`, `relayrunner.cpus`, `relayrunner.memory_mb`: on machines that report usage
 
 The resource carries `service.name` (`github-actions` unless you change it), `vcs.repository.name`, `vcs.repository.url.full` and `vcs.owner.name`.
+
+### Jobs RelayRunner ended
+
+When a provider doesn't start a job, RelayRunner [ends it and routes it again](/docs/concepts/routing#when-a-provider-cant-see-the-repo). GitHub reports that job as failed, so its span has an error status too. To leave these jobs out of a failure rate, or to alert on them, filter on `relayrunner.ended_reason`:
+
+- `provider_not_started`: the provider in `relayrunner.provider` didn't start the job.
+- `ended_by_mistake`: GitHub handed RelayRunner this job in place of another one the provider hadn't started.
+- `no_runner`: the self-hosted runner the job was sent to never started it.
+
+These spans have no `relayrunner.billed_minutes`, because the job never ran on the provider.
 
 ## Job logs
 

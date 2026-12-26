@@ -4,8 +4,9 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
+import { copiesAppDatabase, withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
-import type { Env } from "./env.ts";
+import type { Bindings, Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
@@ -16,9 +17,11 @@ import { rebuildRunnerWaits, runnerWaitsDay } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
+import { handleFeedbackEmail } from "./operator/email-feedback.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { pingWaitingWorkspaces } from "./operator/waiting-workspaces.ts";
+import { HISTORY_COPY_QUEUE, type HistoryMessage } from "./history/copy-queue.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
@@ -27,11 +30,13 @@ import { purgeOldWorkflowRuns } from "./reports/runs.ts";
 import { releasesToken, syncRunnerReleases } from "./machines/runner-releases.ts";
 import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issues.ts";
 import { checkIntegrations } from "./operator/integration-issues.ts";
+import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
+import { RUNNER_RELEASES_SYNC } from "./routing/runner-protocol.ts";
 import { settleUnfinishedJobs } from "./ingest/unfinished-jobs.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
@@ -52,6 +57,7 @@ import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
 import { runAutoTopUps } from "./auto-top-up.ts";
 
+export { AgentReports } from "./durable-objects/agent-reports.ts";
 export { ContainerRunner } from "./durable-objects/container-runner.ts";
 export { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 export { ModalLauncher } from "./durable-objects/modal-launcher.ts";
@@ -66,10 +72,12 @@ export { StrandedJob } from "./durable-objects/stranded-job.ts";
 export { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 
-// Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
+// Match the strings in triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "20 13 * * *";
+// Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
+const POSTGRES_COPY_CRON = "* * * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -78,11 +86,15 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
     sweepRunners: cronWork("sweepRunners", () => sweepRunners(env, db, at)),
     sweepUnroutable: cronWork("sweepUnroutable", () => sweepUnroutable(db, at)),
     sweepLongWaits: cronWork("sweepLongWaits", () => sweepLongWaits(env, db, at)),
+    sweepProviderHealth: cronWork("sweepProviderHealth", () =>
+      sweepProviderHealth(env, at.getTime()),
+    ),
   };
   return {
     sweepRunners: () => checks.sweepRunners,
     sweepUnroutable: () => checks.sweepUnroutable,
     sweepLongWaits: () => checks.sweepLongWaits,
+    sweepProviderHealth: () => checks.sweepProviderHealth,
     sendHealthAlerts: () =>
       Promise.allSettled(Object.values(checks))
         .then(() => sendHealthAlerts(env, at))
@@ -90,16 +102,25 @@ function healthAlertTasks(env: Env, db: Db, at: Date) {
   };
 }
 
-async function consume(
-  batch: MessageBatch<
-    WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage | OperatorPingMessage
-  >,
-  env: Env,
-) {
+type QueueMessage =
+  | WebhookMessage
+  | InstallationTask
+  | TelemetryMessage
+  | JobLogMessage
+  | OperatorPingMessage
+  | HistoryMessage;
+
+async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
+  const queue = queueName(batch.queue);
+  // Imported here, as in the cron, so that Workers without a history database don't load its driver.
+  if (queue === HISTORY_COPY_QUEUE)
+    return (await import("./history/backfill.ts")).handleHistoryBatch(
+      batch as MessageBatch<HistoryMessage>,
+      env,
+    );
   // Webhooks, signal rollups and trace exports work out jobs' providers (environmentFor), so
   // operator-added providers have to be loaded here too, not only for dashboard routes.
   await loadCatalog(createDb(env.DB));
-  const queue = queueName(batch.queue);
   if (queue === INSTALLATION_TASK_QUEUE)
     return handleInstallationTaskBatch(batch as MessageBatch<InstallationTask>, env);
   if (queue === TELEMETRY_QUEUE)
@@ -111,18 +132,36 @@ async function consume(
 }
 
 export default {
-  fetch: (request, env, ctx) => wellKnown(request, env) ?? app.fetch(request, env, ctx),
+  fetch(request, bindings, ctx) {
+    const env = withAppDatabase(bindings);
+    return wellKnown(request, env) ?? app.fetch(request, env, ctx);
+  },
   // GitHub webhooks arrive on a queue from the ingress Worker (apps/webhooks), not over HTTP. The
   // cron's per-installation work, the spans for workspaces' trace exports and the jobs whose logs
   // they export have queues of their own.
-  queue(batch, env) {
+  queue(batch, bindings) {
     // The consumers that name their own work (webhooks, installation tasks) replace this.
-    return withLogContext({ work: `queue:${batch.queue}` }, () => consume(batch, env));
+    return withLogContext({ work: `queue:${batch.queue}` }, () =>
+      consume(batch, withAppDatabase(bindings)),
+    );
+  },
+  // Emails to the feedback inbox, from Cloudflare Email Routing.
+  async email(message, bindings) {
+    await withLogContext({ work: "email" }, () =>
+      handleFeedbackEmail(message, withAppDatabase(bindings)),
+    );
   },
   // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
-  async scheduled(controller, env) {
+  async scheduled(controller, bindings) {
+    const env = withAppDatabase(bindings);
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
+    if (controller.cron === POSTGRES_COPY_CRON) {
+      // Imported here so that Workers without it don't load the Postgres driver.
+      const copyDatabase = async () =>
+        (await import("./postgres-copy/index.ts")).copyAppDatabase(bindings);
+      return runCronTasks(db, copiesAppDatabase(bindings) ? { copyDatabase } : {});
+    }
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
     const waitsDay = runnerWaitsDay(at);
@@ -138,7 +177,12 @@ export default {
             pingWaitingWorkspaces: () => pingWaitingWorkspaces(env, db, at),
             sendProductEvents: () => sendProductEvents(env, at),
             buildRouteDecisionHours: () => buildRouteDecisionHours(db, at.getTime()),
-            sweepProviderHealth: () => sweepProviderHealth(env, at.getTime()),
+            // Imported here so that Workers without a history database don't load its driver.
+            ...(env.HISTORY && {
+              checkHistoryDb: async () =>
+                (await import("./history/index.ts")).checkHistoryDb(env.HISTORY!),
+              startBackfill: async () => (await import("./history/backfill.ts")).startBackfill(env),
+            }),
             ...(waitsDay !== null && {
               rebuildRunnerWaits: () => rebuildRunnerWaits(createReplicaDb(env.DB), waitsDay),
             }),
@@ -156,6 +200,10 @@ export default {
                 rebuildJobCounts: () => rebuildJobCounts(db, at.getTime()),
                 purgeOldWorkflowRuns: () => purgeOldWorkflowRuns(db, at.getTime(), archive),
                 purgeOldActivity: () => purgeOldActivity(db),
+                ...(env.HISTORY && {
+                  tidyHistory: async () =>
+                    (await import("./history/copy.ts")).tidyHistory(env, at.getTime()),
+                }),
                 syncSpendInstallations: () => syncSpendInstallations(env, at),
                 syncAppInstallations: () => syncAppInstallations(env, db, at),
                 syncProviderConnections: () => syncProviderConnections(env),
@@ -172,14 +220,12 @@ export default {
                     : Promise.resolve()
                   ).then(() => enqueueJobRollups(env, at.getTime())),
                 checkIntegrations: () => checkIntegrations(env, db, at),
-                syncRunnerReleases: () =>
+                checkProviderSyncs: () => checkProviderSyncs(db, at),
+                [RUNNER_RELEASES_SYNC]: () =>
                   releasesToken(env, db).then((token) => syncRunnerReleases(db, token)),
               };
     // Each runs even if another throws; a failure still fails the invocation, and one that keeps
     // failing reaches operators (src/operator/health-issues.ts).
     await runCronTasks(db, tasks);
   },
-} satisfies ExportedHandler<
-  Env,
-  WebhookMessage | InstallationTask | TelemetryMessage | JobLogMessage | OperatorPingMessage
->;
+} satisfies ExportedHandler<Bindings, QueueMessage>;

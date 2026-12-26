@@ -1,0 +1,3 @@
+CREATE INDEX "activity_event_machine_idx" ON "activity_event" USING btree ("machine_id") WHERE "activity_event"."machine_id" is not null;--> statement-breakpoint
+CREATE INDEX "activity_event_actor_idx" ON "activity_event" USING btree ("actor_user_id") WHERE "activity_event"."actor_user_id" is not null;--> statement-breakpoint
+CREATE INDEX "workflow_job_machine_idx" ON "workflow_job" USING btree ("machine_id") WHERE "workflow_job"."machine_id" is not null;

@@ -37,7 +37,7 @@ async function workspaceOn(name: string, at: Date) {
   const { cookie, user } = await testing.signIn(env);
   const { workspace } = await testing.createWorkspace(env, cookie, name, `digest-${ids}`);
   await env.DB.batch([
-    env.DB.prepare("update user set created_at = ? where id = ?").bind(at.getTime(), user.id),
+    env.DB.prepare('update "user" set created_at = ? where id = ?').bind(at.getTime(), user.id),
     env.DB.prepare("update workspace set created_at = ? where id = ?").bind(
       at.getTime(),
       workspace.id,
@@ -203,7 +203,7 @@ describe("collectDigest", () => {
     expect(later.activeWorkspaces).toBe(1);
   });
 
-  test("reads only the period's machine jobs", async () => {
+  test.skipIf(testing.onPostgres)("reads only the period's machine jobs", async () => {
     const db = createDb(env.DB);
     const plan = async (query: ReturnType<typeof machineJobsQuery>) =>
       (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
@@ -220,7 +220,7 @@ describe("collectDigest", () => {
     ids += 1;
     const { cookie, user, githubId } = await testing.signIn(env);
     await testing.createWorkspace(env, cookie, "Test Account", `digest-${ids}`);
-    await env.DB.prepare("update user set created_at = ? where id = ?")
+    await env.DB.prepare('update "user" set created_at = ? where id = ?')
       .bind(at.getTime(), user.id)
       .run();
     await env.DB.prepare("update workspace set created_at = ? where slug = ?")

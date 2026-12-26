@@ -1,5 +1,6 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, asc, eq, gte, isNotNull, isNull, lt, ne, not, sql } from "drizzle-orm";
+import { and, asc, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import {
   type Environment,
   USAGE_COUNTERS,
@@ -12,6 +13,7 @@ import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
 import { readJobsByDay } from "../reports/day-reads.ts";
+import { d1Source, type JobSource } from "../reports/job-source.ts";
 import {
   installationOf,
   rowRunners,
@@ -19,8 +21,14 @@ import {
   settledJobRollup,
 } from "../reports/job-rollup-read.ts";
 import { repoPrivacy } from "../reports/repo-privacy.ts";
-import { billedMinutesReader } from "../reports/billed-minutes.ts";
-import { BILLED_MINUTES, DURATION_MS, PICK } from "../reports/job-sql.ts";
+import { billedMinutesReader, roundedMinutes } from "../reports/billed-minutes.ts";
+import {
+  BILLED_MINUTES,
+  countIf,
+  DURATION_MS,
+  LABELS_TEXT,
+  windowWhere,
+} from "../reports/job-sql.ts";
 import { environmentFor, nameMachines } from "../reports/environments.ts";
 import { jobPerMinute } from "../reports/minute-rates.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
@@ -120,11 +128,12 @@ export async function claimRunnerJobs(
       : eq(table.repositoryId, machine.githubRepositoryId),
   )!;
   // The job rollup keys jobs by machine, so the days these jobs finished on are built again.
-  await writeMarked(
+  const claimed = await writeMarked(
     db,
     markJobsDirty(db, machine.installationId, jobs),
-    db.update(table).set({ machineId: machine.id }).where(jobs),
+    db.update(table).set({ machineId: machine.id }).where(jobs).returning({ id: table.id }),
   );
+  copyToHistory({ jobTiming: claimed.map((job) => job.id) });
 }
 
 // The runner's annotation on a job that ran past its `timeout-minutes`.
@@ -178,6 +187,7 @@ export async function recordJobTiming(
   // the Runs page doesn't show it as still going.
   if (message.job.conclusion === "skipped") {
     await db.delete(table).where(and(eq(table.id, message.job.id), isNull(table.completedAt)));
+    copyToHistory({ jobTiming: [message.job.id] });
     return null;
   }
   const { job, completedAt, startedAt, values } = jobTimingValues(
@@ -250,6 +260,8 @@ export async function recordJobTiming(
   const mark =
     completedAt && markDirtyTimes(db, installationId, [completedAt.getTime()], Date.now());
   const [written] = await writeMarked(db, mark, write);
+  // Even when nothing was written: a retry may follow a write whose copy was never queued.
+  copyToHistory({ jobTiming: [job.id] });
   if (written && book && completedAt && !usesRelayRunner(job.labels)) {
     try {
       await addProviderSpend(db, book, {
@@ -262,6 +274,7 @@ export async function recordJobTiming(
       // The row says the job is finished, so the queue's retry would skip the spend and the job
       // would never be counted. Reopen it so the retry writes it, and counts it, again.
       await db.update(table).set({ completedAt: null }).where(eq(table.id, job.id));
+      copyToHistory({ jobTiming: [job.id] });
       throw error;
     }
     if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);
@@ -277,7 +290,7 @@ export interface FinishedRun {
 
 function finishedRun(startedAt: Date, completedAt: Date): FinishedRun {
   const runMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
-  return { runMs, billedMinutes: Math.max(1, Math.ceil(runMs / 60_000)) };
+  return { runMs, billedMinutes: roundedMinutes(runMs) };
 }
 
 /** A job's job_timing row from its workflow_job payload. Also how imported jobs are written. */
@@ -338,7 +351,7 @@ export function failedStep(
 const ROLLUP_DAYS_PER_RUN = 10;
 // A job GitHub never said finished (a lost `completed` webhook) is dropped this long after it was
 // first seen: past a day in the queue and five days running, GitHub has given up on it too.
-const UNFINISHED_RETENTION_DAYS = 7;
+export const UNFINISHED_RETENTION_DAYS = 7;
 
 /**
  * The hourly cleanup: rolls finished jobs past RAW_RETENTION_DAYS up into job_timing_daily, drops
@@ -448,11 +461,11 @@ const ROLLUP_SQL = `
   group by installation_id, repository_id, labels, runner_group
   on conflict (installation_id, day, repository_id, labels, runner_group_name) do update set
     repository_full_name = excluded.repository_full_name,
-    jobs = jobs + excluded.jobs,
-    short_jobs = short_jobs + excluded.short_jobs,
-    run_ms = run_ms + excluded.run_ms,
-    billed_minutes = billed_minutes + excluded.billed_minutes,
-    short_billed_minutes = short_billed_minutes + excluded.short_billed_minutes`;
+    jobs = job_timing_daily.jobs + excluded.jobs,
+    short_jobs = job_timing_daily.short_jobs + excluded.short_jobs,
+    run_ms = job_timing_daily.run_ms + excluded.run_ms,
+    billed_minutes = job_timing_daily.billed_minutes + excluded.billed_minutes,
+    short_billed_minutes = job_timing_daily.short_billed_minutes + excluded.short_billed_minutes`;
 
 // The usage report's job length buckets, in seconds.
 const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];
@@ -463,20 +476,21 @@ const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];
  * Totals, runners and lengths come from the job rollup's hours and repositories from
  * job_detail_day (src/reports/job-rollup-read.ts), for exactly the jobs in the window. Days that
  * have left job_timing come from job_timing_daily, whole days only: the range's first, partial day is
- * left out of those.
+ * left out of those. Single jobs are read from `source`.
  */
 export async function usageReport(
   db: Db,
   workspaceId: string,
   window: Window,
   filters: RunFilters = {},
+  source = d1Source(db, workspaceId),
 ): Promise<Omit<UsageReport, "routed">> {
   const now = Date.now();
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, table.completedAt, window.from, window.to);
   const { ran, repos, lengths } = hasRunFilters(filters)
-    ? await filteredUsage(db, workspaceId, window, prices, filters)
-    : await rolledUpUsage(db, book, workspaceId, window);
+    ? await filteredUsage(db, source, window, prices, filters)
+    : await rolledUpUsage(db, book, workspaceId, window, source);
 
   const billedOn = billedMinutesReader();
   // Label sets repeat across repos and hours: read each once.
@@ -619,6 +633,7 @@ async function rolledUpUsage(
   book: PriceBook,
   workspaceId: string,
   window: Window,
+  source: JobSource,
 ): Promise<UsageRows> {
   const installationId = await installationOf(db, workspaceId);
   if (installationId === null) return { ran: [], repos: [], lengths: lengthsOf(() => 0, 0) };
@@ -627,9 +642,14 @@ async function rolledUpUsage(
   // A day is in job_timing_daily or job_timing. The rollup keeps some of the first's days too.
   const from = Math.max(window.from, ...older.map((row) => row.at + DAY_MS));
   const recent = { from, to: window.to };
-  const hours = (await settledJobRollup(db, installationId, recent)).filter((row) => row.ran === 1);
-  const days = await settledJobDetail(db, installationId, recent);
-  const visibility = await repoPrivacy(db, [...new Set(days.map((row) => row.repositoryId))]);
+  const hours = (await settledJobRollup(db, installationId, recent, source)).filter(
+    (row) => row.ran === 1,
+  );
+  const days = await settledJobDetail(db, installationId, recent, { source });
+  const visibility = await repoPrivacy(
+    db,
+    days.map((row) => row.repositoryId),
+  );
 
   const runnerOf = rowRunners();
   const groupOf = (row: JobRollupRow | JobDetailRow, shortRunMs: number) => {
@@ -691,15 +711,20 @@ async function rolledUpUsage(
 // time: the last RAW_RETENTION_DAYS.
 async function filteredUsage(
   db: Db,
-  workspaceId: string,
+  source: JobSource,
   window: Window,
   prices: PricePeriods,
   filters: RunFilters,
 ): Promise<UsageRows> {
-  const parts = await readJobsByDay(db, workspaceId, window, (part) =>
-    filteredRows(db, workspaceId, part, prices, filters),
+  const parts = await readJobsByDay(source, window, (part) =>
+    filteredRows(source, part, prices, filters),
   );
-  const rows = parts.flat();
+  const found = parts.flat();
+  const privacy = await repoPrivacy(
+    db,
+    found.map((row) => row.repositoryId),
+  );
+  const rows = found.map((row) => ({ ...row, private: privacy.get(row.repositoryId) ?? null }));
   return {
     ran: rows,
     repos: rows,
@@ -713,69 +738,46 @@ async function filteredUsage(
 type PricePeriods = ReturnType<typeof pricePeriods>;
 
 async function filteredRows(
-  db: Db,
-  workspaceId: string,
+  source: JobSource,
   { from, to }: Window,
   prices: PricePeriods,
   filters: RunFilters,
 ) {
-  const durationMs = DURATION_MS;
-  const billed = BILLED_MINUTES;
-  const isShort = sql`(${durationMs} < ${SHORT_JOB_SECONDS * 1000})`;
-  const rows = await db
-    .select({
-      period: prices.period,
-      labels: table.labels,
-      runnerGroupName: table.runnerGroupName,
-      machineId: table.machineId,
-      repository: table.repositoryFullName,
-      private: schema.githubRepository.private,
-      jobs: sql<number>`count(*)`,
-      shortJobs: sql<number>`sum(${isShort})`,
-      runMs: sql<number>`sum(${durationMs})`,
-      billedMinutes: sql<number>`sum(${billed})`,
-      shortRunMs: sql<number>`sum(case when ${isShort} then ${durationMs} else 0 end)`,
-      shortBilledMinutes: sql<number>`sum(case when ${isShort} then ${billed} else 0 end)`,
-      // Jobs under each LENGTH_BUCKETS edge, for the report's lengths.
-      ...Object.fromEntries(
-        LENGTH_BUCKETS.map((seconds) => [
-          `under${seconds}`,
-          sql<number>`sum(${durationMs} < ${seconds * 1000})`,
-        ]),
-      ),
-    })
-    .from(table)
-    .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))
-    .leftJoin(schema.githubRepository, eq(schema.githubRepository.id, table.repositoryId))
-    .where(
-      and(
-        eq(schema.workspace.id, workspaceId),
-        gte(table.completedAt, new Date(from)),
-        lt(table.completedAt, new Date(to)),
-        isNotNull(table.startedAt),
-        isNotNull(table.runnerName),
-        ne(sql`coalesce(${table.conclusion}, '')`, "skipped"),
-        not(PICK),
-        jobFilterSql(filters),
-      ),
-    )
-    .groupBy(
-      ...prices.groupBy,
-      table.labels,
-      table.runnerGroupName,
-      table.machineId,
-      table.repositoryFullName,
-      schema.githubRepository.private,
-    );
-  return rows.map(({ period, ...row }) => ({
+  const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
+  // Jobs under each LENGTH_BUCKETS edge, for the report's lengths.
+  const under = LENGTH_BUCKETS.map(
+    (seconds, i) => sql`${countIf(sql`${DURATION_MS} < ${seconds * 1000}`)} as ${sql.raw(`u${i}`)}`,
+  );
+  const rows = await source.all<FilteredRow>(sql`
+    select ${prices.period} as period, ${LABELS_TEXT} as labels,
+      ${table.runnerGroupName} as "runnerGroupName", ${table.machineId} as "machineId",
+      ${table.repositoryId} as "repositoryId", ${table.repositoryFullName} as repository,
+      count(*) as jobs, ${countIf(isShort)} as "shortJobs", sum(${DURATION_MS}) as "runMs",
+      sum(${BILLED_MINUTES}) as "billedMinutes",
+      sum(case when ${isShort} then ${DURATION_MS} else 0 end) as "shortRunMs",
+      sum(case when ${isShort} then ${BILLED_MINUTES} else 0 end) as "shortBilledMinutes",
+      ${sql.join(under, sql`, `)}
+    from ${table}
+    where ${windowWhere(source.owner, new Date(from), to)} and ${jobFilterSql(filters)}
+    group by 1, 2, 3, 4, 5, 6`);
+  return rows.map(({ period, labels, ...row }) => ({
     ...row,
     ...summed(row),
+    labels: JSON.parse(labels) as string[],
     at: prices.at(Number(period)),
-    under: LENGTH_BUCKETS.map((seconds) =>
-      Number((row as Record<string, unknown>)[`under${seconds}`]),
-    ),
+    under: LENGTH_BUCKETS.map((_, i) => Number(row[`u${i}`])),
   }));
 }
+
+type FilteredRow = Record<(typeof SUMMED)[number], number> &
+  Record<`u${number}`, number> & {
+    period: number;
+    labels: string;
+    runnerGroupName: string | null;
+    machineId: string | null;
+    repositoryId: number;
+    repository: string;
+  };
 
 // A row's sums, which D1 may answer as strings.
 const summed = (row: Record<(typeof SUMMED)[number], unknown>) =>

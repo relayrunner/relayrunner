@@ -1,5 +1,6 @@
 import { drizzle } from "drizzle-orm/d1";
-import { causedBy, retryOverloadedReads } from "./retry.ts";
+import { causedBy } from "./errors.ts";
+import { retryOverloadedReads } from "./retry.ts";
 import * as schema from "./schema.ts";
 
 export function createDb(d1: D1Database | D1DatabaseSession) {
@@ -23,14 +24,15 @@ export function createReplicaDb(d1: D1Database) {
 export { schema };
 
 /**
- * Whether a D1 error is a table that doesn't exist yet. Migrations and the deploy both run on merge,
+ * Whether an error, D1's or Postgres's, is a table that doesn't exist yet. Migrations and the deploy both run on merge,
  * so code that reads or writes a new table can land first.
  */
-export const isMissingTable = (error: unknown) => causedBy(error, /no such table/);
+export const isMissingTable = (error: unknown) =>
+  causedBy(error, /no such table|^relation "[^"]+" does not exist/);
 
 /** A query naming a column its migration hasn't added yet: a read's or a write's error. */
 export const isMissingColumn = (error: unknown) =>
-  causedBy(error, /no such column|has no column named/);
+  causedBy(error, /no such column|has no column named|^column .+ does not exist/);
 
 /**
  * A Drizzle query as a raw D1 statement, for a `$client.batch` that also carries hand-written SQL,

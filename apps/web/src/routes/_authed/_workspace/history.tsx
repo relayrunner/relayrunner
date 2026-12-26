@@ -684,8 +684,8 @@ function Legend({ days, truncated }: { days: number; truncated: boolean }) {
       </p>
       <p className="max-w-[62ch]">
         The bar under each time compares the run with its workflow's usual time, the p90 of its
-        successful runs over {plural(days, "day")}. The tick is the usual time; a run past it shows
-        in amber.
+        successful runs in the last {plural(days, "day")}. The tick is the usual time; a run past it
+        shows in amber.
         {truncated && " Only the newest runs are shown."}
       </p>
     </div>

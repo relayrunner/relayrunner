@@ -86,11 +86,13 @@ sum by (result) (count_over_time({service_name="relayrunner-api"} | json | event
 
 ### Relay claims
 
-A relay job is claimed when a pick runner (`apps/api/src/durable-objects/pick-runner.ts`) registers a JIT runner, opens a session, and GitHub hands it the job. When any step fails, `pick.finished` has `result: "error"` and `stage`, the step it was on: `token`, `status`, `register`, `runner_version`, `session`, `wait`, `claim` or `answer`. `queuedForMs` is how long the job had been queued on GitHub by then. A transient failure (`transient: true`) retries with backoff (`next: "retry"`) without using up an attempt. Once a job is claimed the runner can't start over, so D1 reads (`d1.read_retried`) and the call to the Router (`object.call_retried`, then `router.asked_again` if an earlier try had reached it) are retried inside it for up to 8 minutes. If the pick or check itself fails, `pick.errored` (an `error` line) has the cause, the job is ended as failed, and `pick.finished` has `result: "no_runner"` with `errored: true` (or `check_failed`).
+A relay job is claimed when a pick runner (`apps/api/src/durable-objects/pick-runner.ts`) registers a JIT runner, opens a session, and GitHub hands it the job. When any step fails, `pick.finished` has `result: "error"` and `stage`, the step it was on: `token`, `status`, `register`, `runner_version`, `session`, `wait`, `claim` or `answer`. `queuedForMs` is how long the job had been queued on GitHub by then. A transient failure (`transient: true`) retries with backoff (`next: "retry"`) without using up an attempt. Once a job is claimed the runner can't start over, so D1 reads (`d1.read_retried`, also logged for a write that [Postgres didn't keep](postgres.md#when-postgres-goes-away)) and the call to the Router (`object.call_retried`, then `router.asked_again` if an earlier try had reached it) are retried inside it for up to 8 minutes. If the pick or check itself fails, `pick.errored` (an `error` line) has the cause, the job is ended as failed, and `pick.finished` has `result: "no_runner"` with `errored: true` (or `check_failed`).
 
 The 15-minute sweep logs `sweep.relays_waiting`: relays queued over 5 minutes that are still being tried (`active`) or that it started again (`rescued`), and the ones that don't count as waiting: relays that used up their attempts (`exhausted`), and relays a rescue found already started or gone on GitHub while our row still says queued because their later webhooks never arrived (`settled`). Two sweeps in a row with any waiting raise the `relays:unclaimed` health issue, which posts to the operator Slack webhook and email. When it clears, only Slack hears.
 
 The same sweep logs `sweep.unfinished_jobs`. GitHub sometimes never delivers a job's `in_progress` or `completed` webhook, which leaves the job looking queued or running on the Runners page and keeps its spend out of the totals. Each job left open over an hour is checked against GitHub at most once an hour and saved as its webhook would have saved it (`apps/api/src/ingest/unfinished-jobs.ts`). A steady `settled` count means webhooks are going missing.
+
+When an org uninstalls the App, its queued installation tasks are dropped without counting as failures, its tasks' health issues are deleted, and its connected machines stop asking GitHub about jobs already sent to them. An org that reinstalls gets its checks back with its new installation. `machine.sent_job_not_checked` also stops a day after the job was sent, since GitHub no longer has it queued.
 
 ```logql
 # Claim failures by stage, per 10 minutes
@@ -101,7 +103,7 @@ quantile_over_time(0.95, {service_name="relayrunner-api"} |= "pick.finished" | j
 
 ### D1 overloads
 
-D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
+D1 runs one query at a time, so one long query holds up the rest, and past a few seconds D1 turns them away with "D1 DB is overloaded". It also turns every query away for a few seconds once the database uses too much in 10 seconds ("Too many resources consumed within a 10 second window"). Heavy reads on a replica seem to count toward that too: on 2026-12-24 they were followed by refusals on a primary that was nearly idle, and later that day by refusals of report reads alone. Reads made with SELECT are retried (`d1.read_retried`), and queued work is tried again. Operators get one Slack message an hour at most (`d1_overload` in `apps/api/src/operator/ping-queue.ts`).
 
 `d1.slow_query` (`apps/api/src/db/watch.ts`) is written for every query that took a second or more, and for every one turned away. Only 5% of traces are kept, so use these lines to find the cause:
 
@@ -109,13 +111,14 @@ D1 runs one query at a time, so one long query holds up the rest, and past a few
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `work`       | What ran it: `GET /api/usage`, `webhook:workflow_job`, `task:signals`, `cron:sweepPicks`, or a span's name such as `pick.run`. Without one, the invocation's entrypoint names the Durable Object |
 | `result`     | `ok`, `overloaded` or `failed`                                                                                                                                                                   |
+| `reason`     | D1's message when it turned the query away or failed it: queued for too long, or too many resources                                                                                              |
 | `startedAt`  | When it was sent                                                                                                                                                                                 |
 | `durationMs` | How long it took, counting its wait behind other queries                                                                                                                                         |
 | `session`    | `true` when it went through a D1 session, so a read replica may have run it. The primary often does instead, so don't rule these out. `servedByPrimary` says which, when D1's answer did         |
 | `query`      | The SQL, without its values. `table` is the first table it names, and `statements` counts a batch's                                                                                              |
 
 1. List the lines from 30 seconds before the first `overloaded` one to the end of the burst, sorted by `startedAt`.
-2. The cause is usually the earliest line with a long `durationMs`, sent before the others started to wait. The lines that start after it and end with it were waiting.
+2. The cause is usually the earliest line with a long `durationMs`, sent before the others started to wait. The lines that start after it and end with it were waiting. When `reason` says too many resources and no slow line comes first, look for many reports in the 10 seconds before: list the `/api/` requests that ended then. An agent's come from `https://relayrunner-api/`.
 3. The `overloaded` lines show what was affected, by `work`. `http.request_failed`, `webhook.dead_lettered`, `installation_task.dropped` and `pick.errored` in the same minutes show work that didn't recover.
 
 ```logql

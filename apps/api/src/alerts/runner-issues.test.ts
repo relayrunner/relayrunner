@@ -182,7 +182,7 @@ test("emails again once a lot more jobs fail to route, in place of the first rem
   await unroutable(3, at(4 * day + 29));
   await sweep(at(4 * day + 30));
   expect(subjects()[2]).toBe(
-    "Reminder: GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
+    "Last reminder: GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
   );
 });
 

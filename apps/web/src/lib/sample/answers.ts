@@ -47,8 +47,10 @@ import {
   removeSampleMachine,
   sampleGithubRunners,
   sampleMachines,
+  sampleOtherMachines,
   pauseSampleMachine,
   shareSampleMachine,
+  failingMachine,
 } from "./machines";
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
@@ -356,7 +358,15 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
+  // ?sample=other-machine: none here yet, but the user runs the Mac app in another workspace.
+  [
+    /^\/machines$/,
+    () => ({
+      machines: ["new", "other-machine"].includes(sampleParam() ?? "") ? [] : siteMachines(),
+      others: sampleParam() === "other-machine" ? sampleOtherMachines() : [],
+      usedMacApp: sampleParam() !== "new",
+    }),
+  ],
   // Two more on GitHub to add, and build-01, added already.
   [/^\/machines\/github-runners$/, () => ({ orgs: [sampleGithubRunners()] })],
   [/^\/machines\/[^/]+\/access$/, () => ({ access: "Default group · all private repos" })],
@@ -909,8 +919,15 @@ function sampleBoatReadiness(sample: string | null) {
   };
 }
 
+// `?sample=full-disk` shows a machine skipped for a full disk that keeps filling up, and
+// `?sample=recovered` the same one while jobs get through again.
 function siteMachines() {
-  return sampleParam() === "site"
+  const sample = sampleParam();
+  if (sample === "full-disk" || sample === "recovered")
+    return sampleMachines().map((machine, i) =>
+      i === 0 ? failingMachine(machine, sample === "full-disk") : machine,
+    );
+  return sample === "site"
     ? sampleMachines().filter((machine) => machine.name !== "build-01")
     : sampleMachines();
 }

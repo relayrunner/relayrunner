@@ -162,7 +162,7 @@ describe("routed jobs", () => {
     await finish(db, ws.installationId, { runId: 50, labels: ["rr-abc"] });
 
     const window = withPrior({ from: now - 90 * DAY_MS, to: now });
-    const totals = await routedTotals(db, ws, window, {}, now);
+    const totals = await routedTotals(db, ws, window, { now });
     expect(totals).toMatchObject({ jobs: 41, minutes: 122 });
     // The 90 days before reach past the first kept day.
     expect(totals.prior).toBeNull();
@@ -172,7 +172,7 @@ describe("routed jobs", () => {
       minutes: 127,
     });
     // Filters read single jobs only.
-    const filtered = await routedTotals(db, ws, window, { workflow: "CI" }, now);
+    const filtered = await routedTotals(db, ws, window, { filters: { workflow: "CI" }, now });
     expect(filtered).toMatchObject({ jobs: 1, minutes: 2, kept: null });
   });
 
@@ -191,7 +191,7 @@ describe("routed jobs", () => {
       labels: ["ubuntu-latest"],
       completedAt: now - 2 * DAY_MS,
     });
-    const read = (at = now) => routedTotals(db, ws, withPrior(lastDays(7, at)), {}, at);
+    const read = (at = now) => routedTotals(db, ws, withPrior(lastDays(7, at)), { now: at });
     const expected = { jobs: 1, minutes: 2, prior: { jobs: 1, minutes: 2 }, kept: { jobs: 2 } };
     expect(await read()).toMatchObject(expected);
     while (await runJobRollup(db, installationId, now));
@@ -232,7 +232,7 @@ describe("routed jobs", () => {
     await db.insert(schema.routeDecision).values(at.map((_, i) => pick(ws.id, 70 + i)));
     for (const [i, completedAt] of at.entries())
       await finish(db, installationId, { runId: 70 + i, labels, completedAt });
-    const read = () => routedTotals(db, ws, window, {}, now);
+    const read = () => routedTotals(db, ws, window, { now });
     const raw = await read();
     expect(raw).toMatchObject({ jobs: 0, prior: { jobs: 2, minutes: 4 }, kept: { jobs: 4 } });
     while (await runJobRollup(db, installationId, now));

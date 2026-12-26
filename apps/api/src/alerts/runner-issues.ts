@@ -218,6 +218,6 @@ export async function runnerAlerts(db: Db, alerts: HealthAlert[]): Promise<Works
       case "removed":
         problem = { kind: "runner-removed", ...runner };
     }
-    return [{ workspaceId, reminder, problem }];
+    return [{ workspaceId, reminder, since, problem }];
   });
 }
