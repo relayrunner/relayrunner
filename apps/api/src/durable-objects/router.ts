@@ -7,6 +7,7 @@ import {
   preferFirst,
   queuesJobs,
   type RelayInputs,
+  relayInputs,
   type RunnerKey,
   unknownRouterText,
   usualFreeMinutes,
@@ -570,13 +571,16 @@ export class Router extends AppObject {
    *
    * Asked again with the same `routeId`, by a caller whose call failed, it routes the job once,
    * whether the first call never arrived, is still being answered, or was answered and lost.
+   *
+   * During a deploy, a caller still on the version before may ask. Its job has no entry for a
+   * provider added since, so relayInputs fills it in as one the relay left out.
    */
   async route(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
     const routeId = job.routeId ?? newRouteId();
     return this.answering.get(
       routeId,
       Infinity,
-      () => this.answerOnce({ ...job, routeId }, routeId, retryUntil),
+      () => this.answerOnce({ ...job, ...relayInputs(job), routeId }, routeId, retryUntil),
       () => false,
     );
   }
