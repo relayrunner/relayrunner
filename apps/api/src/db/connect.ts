@@ -1,4 +1,6 @@
+import type { Client } from "pg";
 import type { Bindings, Env } from "../env.ts";
+import { copyingTo } from "../postgres-copy/state.ts";
 import { postgresD1 } from "./postgres.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
@@ -18,7 +20,22 @@ const IDLE_MS = 1_000;
 export function withAppDatabase(bindings: Bindings): Env {
   const env = bindings as Env;
   if (!isOnPostgres(env)) return env;
-  return { ...env, DB: postgresD1(() => connect(env.APP_DB!), IDLE_MS) };
+  // Asked once for connections that open together.
+  let finished: Promise<void> | undefined;
+  return {
+    ...env,
+    DB: postgresD1(async () => {
+      const client = await connect(env.APP_DB!);
+      try {
+        await (finished ??= copyFinished(bindings, client));
+      } catch (error) {
+        finished = undefined;
+        client.end().catch(() => {});
+        throw error;
+      }
+      return client;
+    }, IDLE_MS),
+  };
 }
 
 /** Something of the app's database that stays the same between requests, to keep a cache by. */
@@ -35,6 +52,25 @@ function isOnPostgres(env: Env) {
 export const copiesAppDatabase = ({ APP_DATABASE_COPY, APP_DB }: Bindings) =>
   (APP_DATABASE_COPY === "on" || APP_DATABASE_COPY === "closing") && Boolean(APP_DB);
 
+/** Databases with every row from D1, as far as this isolate has seen. */
+const complete = new WeakSet<Hyperdrive>();
+
+/**
+ * Right after the switch from D1, the first queries wait until the last rows are copied, which
+ * whichever comes first does (src/postgres-copy/finish.ts).
+ */
+async function copyFinished(bindings: Bindings, client: Client) {
+  if (!copiesAppDatabase(bindings) || complete.has(bindings.APP_DB!)) return;
+  if ((await copyingTo(client)) !== "d1") {
+    // Imported here because only the first minutes after the switch need it.
+    const { finishCopy } = await import("../postgres-copy/finish.ts");
+    // Worded so that isRetryable takes it.
+    if (!(await finishCopy(bindings)))
+      throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
+  }
+  complete.add(bindings.APP_DB!);
+}
+
 async function connect({ connectionString }: Hyperdrive) {
   // Imported here so that a Worker on D1 doesn't load it.
   const { Client } = await import("pg");
@@ -42,7 +78,6 @@ async function connect({ connectionString }: Hyperdrive) {
     connectionString,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     query_timeout: ANSWER_TIMEOUT_MS,
-    pipeline: true,
   });
   await client.connect();
   return client;
