@@ -67,6 +67,7 @@ try {
 }
 
 async function prepare() {
+  await logConnections();
   const applied = reset ? undefined : await appliedMigrations();
   if (!applied && target === "production" && !flags.includes("--create"))
     return console.log(`The ${DATABASE} database isn't made yet. Make it with --create.`);
@@ -76,7 +77,6 @@ async function prepare() {
   // After the migrations, because the copy waits for the tables and columns that D1 has.
   if (onPostgres && flags.includes("--finished")) await copyFinished();
   await addForeignKeys();
-  await logConnections();
   if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
 }
 
