@@ -146,8 +146,10 @@ export default {
     );
   },
   // Emails to the feedback inbox, from Cloudflare Email Routing.
-  async email(message, env) {
-    await withLogContext({ work: "email" }, () => handleFeedbackEmail(message, env));
+  async email(message, bindings) {
+    await withLogContext({ work: "email" }, () =>
+      handleFeedbackEmail(message, withAppDatabase(bindings)),
+    );
   },
   // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
   async scheduled(controller, bindings) {

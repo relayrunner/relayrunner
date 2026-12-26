@@ -20,13 +20,16 @@ const IDLE_MS = 1_000;
 export function withAppDatabase(bindings: Bindings): Env {
   const env = bindings as Env;
   if (!isOnPostgres(env)) return env;
+  // Asked once for connections that open together.
+  let finished: Promise<void> | undefined;
   return {
     ...env,
     DB: postgresD1(async () => {
       const client = await connect(env.APP_DB!);
       try {
-        await copyFinished(bindings, client);
+        await (finished ??= copyFinished(bindings, client));
       } catch (error) {
+        finished = undefined;
         client.end().catch(() => {});
         throw error;
       }
@@ -75,7 +78,6 @@ async function connect({ connectionString }: Hyperdrive) {
     connectionString,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     query_timeout: ANSWER_TIMEOUT_MS,
-    pipeline: true,
   });
   await client.connect();
   return client;

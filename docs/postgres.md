@@ -21,16 +21,13 @@ The layer keeps D1's promise. Every write, a single statement or a batch, is a `
 
 ## Trips to the database
 
-Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. Reads that start together share one, as in a `Promise.all`, and so do a batch's statements. The client has to be opened with pg's `pipeline` option.
+Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. Hyperdrive answers one query before it takes the next, so pg's `pipeline` option saves none there. A write or a batch still takes only one: [`one-trip.ts`](../apps/api/src/db/one-trip.ts) sends the begin, the statements and the commit to Postgres as one query.
 
-- A single write takes one trip: begin, the statement and commit go out together.
-- A batch takes two. It waits for the begin first, because if that failed with statements already behind it, each would commit by itself.
-
-So a batch of six takes two trips, and six writes in a row take six.
+So a batch of six takes one trip, and six writes in a row take six.
 
 ## Connections
 
-Each request, queue batch and cron run gets connections of its own, because a Worker can't share one between them. A Durable Object keeps them for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens one, and they close after a second without a query, because an object with an open connection can't hibernate. Reads go out together on one, and each write gets one to itself, up to 5 in all, so the writes of a batch of webhooks don't wait for each other. Don't count on two queries running in the order they were sent, unless the first was awaited. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
+Each request, queue batch and cron run gets connections of its own, because a Worker can't share one between them. A Durable Object keeps them for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens one, and they close after a second without a query, because an object with an open connection can't hibernate. Queries that go out together each get one, up to 5 in all, because Hyperdrive answers one query before it takes the next. Don't count on two queries running in the order they were sent, unless the first was awaited. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
 
 A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `cloudflare:workers` always has D1.
 
