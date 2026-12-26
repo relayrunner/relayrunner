@@ -29,6 +29,7 @@ import { loadRunnerReleases } from "../../machines/runner-releases.ts";
 import {
   addedMachineScope,
   addMachinesToWorkspace,
+  hasUsedMacApp,
   inWorkspace,
   otherMachines,
   pausedByName,
@@ -269,15 +270,20 @@ export const machineRoutes = new Hono<AppEnv>()
       ),
     );
     // The signed-in user's own machines that don't take jobs here (#365). Only they see theirs.
-    // Agents read the workspace, not a user's machines, so they don't get these.
-    const others = c.var.agent
-      ? []
-      : await otherMachines(c.var.db, c.var.user!.id, c.var.workspace.id);
+    // Agents read the workspace, not a user's machines, so they don't get these, nor whether the
+    // user has run the Mac app, which the page stops suggesting once they have.
+    const [others, usedMacApp] = c.var.agent
+      ? [[], undefined]
+      : await Promise.all([
+          otherMachines(c.var.db, c.var.user!.id, c.var.workspace.id),
+          hasUsedMacApp(c.var.db, c.var.user!.id),
+        ]);
     const otherStatuses = await Promise.all(
       others.map(({ machine }) => c.env.MACHINE_LINK.getByName(machine.id).status()),
     );
     const [releases, health] = await Promise.all([loadingReleases, loadingHealth]);
     return c.json({
+      usedMacApp,
       others: others.map(({ machine, workspaces }, i) => ({
         id: machine.id,
         name: machine.name,

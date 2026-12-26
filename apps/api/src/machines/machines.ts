@@ -567,6 +567,15 @@ export async function recordMacAppFirstUse(
   if (saved.length > 0) await enqueueOperatorPing({ kind: "mac_app", userId: machine.userId });
 }
 
+/** Whether the user has run the Mac app on any computer, even one since removed. */
+export async function hasUsedMacApp(db: Db, userId: string) {
+  const [row] = await db
+    .select({ userId: schema.macAppFirstUse.userId })
+    .from(schema.macAppFirstUse)
+    .where(eq(schema.macAppFirstUse.userId, userId));
+  return row !== undefined;
+}
+
 /**
  * Whether a machine row holds anything other than what `columns` (helloColumns) set, apart from
  * when the device was reported.
