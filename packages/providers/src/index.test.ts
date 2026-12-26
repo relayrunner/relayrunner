@@ -84,6 +84,8 @@ describe("provider GitHub Apps", () => {
   });
 
   test("no provider apps, no providers", () => {
+    expect(providersOfAppSlugs(["beam-runners"])).toEqual(["beam"]);
+    expect(providersOfAppSlugs(["beam-analytics"])).toEqual([]);
     expect(providersOfAppSlugs([])).toEqual([]);
     expect(providersOfAppSlugs(["relayrunner", "dependabot"])).toEqual([]);
   });
