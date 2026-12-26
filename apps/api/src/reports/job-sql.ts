@@ -7,8 +7,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { schema } from "../db/index.ts";
-import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
-import { routeLabel } from "../routing/routing.ts";
+import { RELAYRUNNER_LABEL, routeLabel } from "../routing/labels.ts";
 
 const table = schema.jobTiming;
 

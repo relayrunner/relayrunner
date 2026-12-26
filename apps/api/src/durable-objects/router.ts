@@ -184,6 +184,7 @@ import {
   scopeKey,
   type GroupAccess,
 } from "../github/github-runners.ts";
+import { routeIdFromLabels, routeLabel } from "../routing/labels.ts";
 import {
   NO_RUNNER,
   admits,
@@ -209,8 +210,6 @@ import {
   lastPicked,
   needsOwnerAccess,
   newRouteId,
-  routeIdFromLabels,
-  routeLabel,
   topSkip,
   unavailableMachines,
   waitingDecision,

@@ -22,6 +22,7 @@
 // (src/routing/provider-spend-limits.ts) gets the same treatment: its steps are skipped, and the
 // relay is re-run so the job picks the next step, retries on or off.
 
+import { routeIdFromLabels } from "./labels.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { DAY_MS } from "../time.ts";
 import { type GithubActor, type RetryKind } from "@relayrunner/activity";
@@ -37,7 +38,6 @@ import { appInstallationToken } from "../github/github-app.ts";
 import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor, relayNameOf } from "./route-decisions.ts";
-import { routeIdFromLabels } from "./routing.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";

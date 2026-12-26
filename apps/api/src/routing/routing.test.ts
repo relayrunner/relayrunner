@@ -7,6 +7,7 @@ import {
 } from "@relayrunner/runner-order";
 import type { MinutesUsage } from "./minutes-rule.ts";
 import { describe, expect, test, vi } from "vitest";
+import { routeIdFromLabels, routeLabel } from "./labels.ts";
 import {
   admits,
   canClaim,
@@ -27,8 +28,6 @@ import {
   parseLabels,
   pausedMatches,
   ROUTE_HOLD_MS,
-  routeIdFromLabels,
-  routeLabel,
   takeHold,
   type MachineHold,
   fullMachines,
