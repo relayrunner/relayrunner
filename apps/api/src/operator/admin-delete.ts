@@ -256,6 +256,12 @@ export async function removeUser(env: Env, db: Db, userId: string) {
           sql`cast(json_extract(${schema.activityEvent.data}, '$.left') as boolean)`,
         ),
       ),
+    // Feedback they emailed isn't tied to their account, only to the address they wrote from.
+    db
+      .delete(schema.feedback)
+      .where(
+        sql`${schema.feedback.id} in (select fe.feedback_id from feedback_email fe where fe.address = (select lower(u.email) from "user" u where u.id = ${userId}))`,
+      ),
     db.delete(schema.user).where(eq(schema.user.id, userId)),
   ]);
   await queueHistoryMessage({
