@@ -54,6 +54,17 @@ export function rootCause(error: unknown): unknown {
   return error instanceof Error && error.cause ? rootCause(error.cause) : error;
 }
 
+/**
+ * Whether the error is about a row and not the connection: a value Postgres can't hold (SQLSTATE
+ * class 22), a constraint (23), a limit such as an index entry's size (54), or JSON in D1 that
+ * doesn't parse.
+ */
+export function isRefusedRow(error: unknown) {
+  const cause = rootCause(error);
+  const { code } = (cause ?? {}) as { code?: unknown };
+  return cause instanceof SyntaxError || (typeof code === "string" && /^(22|23|54)/.test(code));
+}
+
 /** The 15-minute cron's check that the history database answers and has its tables. */
 export async function checkHistoryDb(hyperdrive: Pick<Hyperdrive, "connectionString">) {
   const started = Date.now();

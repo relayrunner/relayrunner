@@ -41,6 +41,31 @@ A restart, a failover or a dropped connection lasts seconds, and `isRetryable` i
 
 Writes are retried too, which D1 never allows. Postgres keeps nothing until the commit, so a write that failed before it can run again. One that failed during the commit can't, because only the answer may have been lost.
 
+## Copying the rows
+
+Until the switch, a one-minute cron keeps a copy of every D1 table in Postgres ([`src/postgres-copy`](../apps/api/src/postgres-copy/copy.ts)). It runs only where `COPY_TO_POSTGRES` is `on`, `APP_DB` is bound and `APP_DATABASE` isn't `postgres`, which is only staging today.
+
+- **Small tables** are read whole every five minutes, a page at a time.
+- **Big tables**, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts), are read whole once. After that, triggers in D1 write each changed row's key to `postgres_copy_change`, and the copier reads those rows again. It makes the triggers itself. When a migration rebuilds a table and drops them, it makes them again and copies that table from the start.
+- **Only rows that differ are written**, so every pass is also a comparison. A big table's pass after the first should find nothing. When it does, `postgres_copy.missed` is logged and the rows are fixed.
+- **It leaves room for everything else on D1.** It waits four times as long as each read took, and makes pages smaller when they're slow. When a read takes over a second or D1 turns one away, it stops for five minutes and logs `postgres_copy.paused`.
+
+The Postgres database needs the tables, their primary keys and the C collation. It can't have foreign keys yet, because rows arrive in any order. The copier refuses to run otherwise.
+
+Each run logs `postgres_copy.ran`. These should all be empty: `tablesLeft` (not copied yet), `leftovers` (rows Postgres refused, with why, tried again each run) and `missed`. Progress is in Postgres, in the `d1_copy` schema:
+
+```sql
+select * from d1_copy.progress;                    -- how far each table is, and what its last pass found
+select * from d1_copy.leftover;                    -- the rows Postgres refused
+update d1_copy.progress set done_at = null;        -- compare every table with D1 again
+```
+
+Before the switch: stop writes to D1, compare every table again, and wait until every `done_at` is later than that and `postgres_copy_change` is empty. Then set `APP_DATABASE`, which also stops the copier, and add the foreign keys. Nothing copies from Postgres back to D1 yet.
+
+To turn copying off for good, remove `COPY_TO_POSTGRES`, then drop the triggers (their names start with `postgres_copy_`) and `postgres_copy_change` in D1. Left alone, the list keeps growing.
+
+D1's `meta.changes` counts the rows triggers write too, so on a big table it's double. Don't rely on it for more than a rough count.
+
 ## Writing SQL that runs on both
 
 Queries built with Drizzle need no care. In SQL written by hand:
