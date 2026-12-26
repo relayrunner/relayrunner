@@ -24,11 +24,11 @@ test("a skipped machine says how often it failed and how to fix it", () => {
   const unhealthy = { cause: "disk_full" as const, failures: 1, retryAt: 0 };
   const once = { cause: "disk_full" as const, times: 1, since: NOW, recoveredAt: null };
   expect(problemDetail(machine({ unhealthy, recentFailures: once, canRevoke: true }), NOW)).toBe(
-    "Jobs go to the next runner in your order until one gets past setup here. Free up space on it, then try again.",
+    "Free up space on it, then try again.",
   );
   const again = { ...once, times: 4, since: NOW - 50 * HOUR };
   expect(problemDetail(machine({ unhealthy, recentFailures: again }), NOW)).toBe(
-    "Jobs here started failing 4 times in the last 2 days. Jobs go to the next runner in your order until one gets past setup here. Free up space on it.",
+    "Jobs here started failing 4 times in the last 2 days. Free up space on it.",
   );
 });
 

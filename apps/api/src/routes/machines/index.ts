@@ -1,5 +1,5 @@
 import type { UnhealthyMachine } from "../../durable-objects/router.ts";
-import { type RecentFailures, recentMachineFailures } from "../../operator/machine-issues.ts";
+import { recentMachineFailures, shownFailures } from "../../operator/machine-issues.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -41,6 +41,7 @@ import {
   revokeMachines,
   setMachineSharing,
 } from "../../machines/machines.ts";
+import type { RecentFailures } from "@relayrunner/activity";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { canControlMachine, requireManager } from "../../auth/roles.ts";
@@ -225,9 +226,10 @@ export const machineRoutes = new Hono<AppEnv>()
         return {};
       }
     })();
-    // How often they failed lately, which outlasts the skip. The page loads without it too.
+    // How often they failed lately, which outlasts the skip. The page loads without it too, and
+    // agents have list_alerts.
     const loadingFailures: Promise<Record<string, RecentFailures>> =
-      rows.length > 0
+      !c.var.agent && rows.length > 0
         ? recentMachineFailures(c.var.db, c.var.workspace.id).catch(() => ({}))
         : Promise.resolve({});
     const github = new Map(
@@ -325,7 +327,7 @@ export const machineRoutes = new Hono<AppEnv>()
           // Set while the Router skips it because its jobs keep failing in setup.
           unhealthy: health[row.machine.id] ?? null,
           // How often that happened, kept until it's been fine for 3 days.
-          recentFailures: failures[row.machine.id] ?? null,
+          recentFailures: shownFailures(failures[row.machine.id], row.machine.id in health),
         };
         if (row.machine.source !== "github")
           return {

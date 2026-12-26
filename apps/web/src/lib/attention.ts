@@ -4,7 +4,7 @@ import type { LiveJob, LiveJobs } from "./live-jobs.ts";
 import { lowDisk } from "./machine-disk.ts";
 import type { Machine } from "./machines.ts";
 import { isPersonal } from "./personal-runner.ts";
-import { keepsFailing, timesFailed } from "./runner-problem.ts";
+import { startedFailing } from "./runner-problem.ts";
 import { runnerUpdate } from "./runner-update.ts";
 
 /**
@@ -60,32 +60,34 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
       });
       continue;
     }
-    const low = lowDisk(machine);
-    const repeats = keepsFailing(machine);
-    const refills = repeats && machine.recentFailures?.cause === "disk_full";
-    if (low !== null && !machine.unhealthy && !refills)
-      unhealthy.push({
-        key: `low-disk:${machine.id}`,
-        text: `${machine.name} has ${low} GB of disk left`,
-        fix: { kind: "runner", machine },
-      });
-    // Working again for now. One failure that cleared up is only a note in its panel.
-    if (repeats && !machine.unhealthy)
-      unhealthy.push({
-        key: `keeps-failing:${machine.id}`,
-        text: `${machine.name} ${
-          refills ? "keeps running out of disk" : "keeps failing jobs in setup"
-        }: jobs started failing ${timesFailed(machine)}`,
-        fix: { kind: "runner", machine },
-      });
+    const often = startedFailing(machine);
     if (machine.unhealthy)
       unhealthy.push({
         key: `unhealthy:${machine.id}`,
         text: `${unhealthyMachinesText([{ ...machine.unhealthy, machine: machine.name }])}${
-          repeats ? `. Jobs started failing ${timesFailed(machine)}` : ""
+          often ? `. Jobs ${often}` : ""
         }`,
         fix: machine.canRevoke ? { kind: "unhealthy", machine } : { kind: "runner", machine },
       });
+    else {
+      // Working again for now. One failure that cleared up is only a note in its panel.
+      const refills = often && machine.recentFailures?.cause === "disk_full";
+      const low = lowDisk(machine);
+      if (low !== null && !refills)
+        unhealthy.push({
+          key: `low-disk:${machine.id}`,
+          text: `${machine.name} has ${low} GB of disk left`,
+          fix: { kind: "runner", machine },
+        });
+      if (often)
+        unhealthy.push({
+          key: `keeps-failing:${machine.id}`,
+          text: `${machine.name} ${
+            refills ? "keeps running out of disk" : "keeps failing jobs in setup"
+          }: jobs ${often}`,
+          fix: { kind: "runner", machine },
+        });
+    }
     // A week from GitHub's cutoff for a runner update, or past it. Restarting `connect` updates
     // it, so only its owner can.
     const update = runnerUpdate(machine);

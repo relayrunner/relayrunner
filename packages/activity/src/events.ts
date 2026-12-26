@@ -316,6 +316,16 @@ export const MachineUnhealthy = z.object({
 });
 export type MachineUnhealthy = z.infer<typeof MachineUnhealthy>;
 
+/** How often a machine started failing its jobs like that since it was last fine for 3 days. */
+export type RecentFailures = {
+  cause: MachineUnhealthy["cause"];
+  times: number;
+  /** When the first of them was (epoch ms). */
+  since: number;
+  /** When a job last got past setup there, or null while it's skipped. */
+  recoveredAt: number | null;
+};
+
 const relayInputsShape = () => byRunnerKey(() => z.array(z.string()).default([]));
 
 /**

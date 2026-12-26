@@ -3,7 +3,12 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { alertLine, recordOutcomes, takeHealthAlerts } from "./health-issues.ts";
 import { alertWorkspaces } from "../alerts/workspace-alerts.ts";
-import { machineIssue, openMachineAlerts, recentMachineFailures } from "./machine-issues.ts";
+import {
+  machineIssue,
+  openMachineAlerts,
+  recentMachineFailures,
+  shownFailures,
+} from "./machine-issues.ts";
 import { HOUR_MS } from "../time.ts";
 import * as testing from "../testing.ts";
 
@@ -145,4 +150,13 @@ test("how often a machine failed is kept until it's been fine for 3 days, per wo
     m1: { ...m1, recoveredAt: at(4).getTime() },
   });
   expect(await recentMachineFailures(db, "ws", at(76))).toEqual({});
+});
+
+test("an open issue on a machine the Router doesn't skip isn't shown", () => {
+  const open = { cause: "disk_full" as const, times: 2, since: 0, recoveredAt: null };
+  expect(shownFailures(open, true)).toBe(open);
+  expect(shownFailures(open, false)).toBeNull();
+  const recovered = { ...open, recoveredAt: 1 };
+  expect(shownFailures(recovered, false)).toBe(recovered);
+  expect(shownFailures(undefined, true)).toBeNull();
 });

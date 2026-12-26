@@ -1439,6 +1439,19 @@ describe("Router: runners added from a repo", () => {
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
     });
 
+    test("its health issue says so when the disk fills up after failed setups", async () => {
+      for (let i = 0; i < 3; i++)
+        await router.machineJobEnded("gh1", { passed: false, diskFull: false });
+      const issue = () =>
+        db
+          .prepare("select error, failures from health_issue where key = ?1")
+          .bind("machine:w1:gh1")
+          .first();
+      expect(await issue()).toEqual({ error: "its last 3 jobs failed in setup", failures: 1 });
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      expect(await issue()).toEqual({ error: "its disk is full", failures: 1 });
+    });
+
     test("opens a health issue when it trips and clears it once a job gets past setup", async () => {
       const issue = () =>
         db

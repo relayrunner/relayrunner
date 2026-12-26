@@ -7,10 +7,15 @@
  * same schedule as a broken integration (first alert, two reminders over a week, then quiet), and
  * operators in Slack.
  */
-import { type MachineUnhealthy, parseUnhealthyCause } from "@relayrunner/activity";
+import {
+  type MachineUnhealthy,
+  parseUnhealthyCause,
+  type RecentFailures,
+} from "@relayrunner/activity";
 import { and, eq, gt, gte, inArray, isNull, lt, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { log } from "../log.ts";
 import {
   type HealthAlert,
   MACHINE_FIXED_AFTER_MS,
@@ -34,15 +39,17 @@ function parseKey(key: string) {
   return workspaceId && machineId ? { workspaceId, machineId } : null;
 }
 
-/** How often a machine started failing its jobs since it was last fine for a few days. */
-export type RecentFailures = {
-  cause: MachineUnhealthy["cause"];
-  times: number;
-  /** When the first of them was (epoch ms). */
-  since: number;
-  /** When a job last got past setup there, or null while it's skipped. */
-  recoveredAt: number | null;
-};
+/** Says why an open machine issue fails now, for one whose cause changed while it was skipped. */
+export async function updateMachineCause(db: Db, workspaceId: string, id: string, cause: string) {
+  const { key } = machineIssue(workspaceId, id);
+  await db
+    .update(schema.healthIssue)
+    .set({ error: cause })
+    .where(and(eq(schema.healthIssue.key, key), isNull(schema.healthIssue.clearedAt)))
+    .catch((error) =>
+      log.error("operator.health_issues_not_recorded", "health issues not recorded", { error }),
+    );
+}
 
 /**
  * The workspace's machines that are skipped, or were less than 3 days ago, by machine id. One short
@@ -69,20 +76,26 @@ export async function recentMachineFailures(
         ),
       ),
     );
-  return Object.fromEntries(
-    rows.flatMap((row) => {
-      const named = parseKey(row.key);
-      if (!named) return [];
-      const failures: RecentFailures = {
-        cause: parseUnhealthyCause(row.error).cause,
-        times: row.failures,
-        since: row.firstFailedAt.getTime(),
-        recoveredAt: row.clearedAt?.getTime() ?? null,
-      };
-      return [[named.machineId, failures]];
-    }),
-  );
+  const recent: Record<string, RecentFailures> = {};
+  for (const row of rows) {
+    const named = parseKey(row.key);
+    if (!named) continue;
+    recent[named.machineId] = {
+      cause: parseUnhealthyCause(row.error).cause,
+      times: row.failures,
+      since: row.firstFailedAt.getTime(),
+      recoveredAt: row.clearedAt?.getTime() ?? null,
+    };
+  }
+  return recent;
 }
+
+/**
+ * What the Runners page shows of them. An issue that's still open while the Router sends the machine
+ * jobs missed its recovery (or the Router couldn't be read), so it's left out.
+ */
+export const shownFailures = (recent: RecentFailures | undefined, skipped: boolean) =>
+  recent && (skipped || recent.recoveredAt !== null) ? recent : null;
 
 type Health = Pick<MachineUnhealthy, "cause" | "failures">;
 type Due = HealthAlert & { machineId: string };

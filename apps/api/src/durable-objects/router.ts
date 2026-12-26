@@ -103,7 +103,7 @@ import {
 } from "../routing/usage-limits.ts";
 import { usageLimitOutcome } from "../alerts/usage-issues.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
-import { machineIssue } from "../operator/machine-issues.ts";
+import { machineIssue, updateMachineCause } from "../operator/machine-issues.ts";
 
 /** A machine the Router skips, as the Runners page shows it beside the machine's own name. */
 export type UnhealthyMachine = Omit<MachineUnhealthy, "machine">;
@@ -1800,7 +1800,18 @@ export class Router extends DurableObject<Env> {
     else await this.ctx.storage.delete(id);
     if (state?.trippedAt != null || next?.trippedAt != null)
       await this.tellMachine(machineId, next);
-    if ((next?.trippedAt == null) === (state?.trippedAt == null)) return;
+    const workspaceId = this.ctx.id?.name;
+    if ((next?.trippedAt == null) === (state?.trippedAt == null)) {
+      // Still skipped, but for another reason, such as a full disk after failed setups.
+      if (workspaceId && next?.trippedAt != null && next.cause !== state?.cause)
+        await updateMachineCause(
+          createDb(this.env.DB),
+          workspaceId,
+          machineId,
+          unhealthyCauseText(next),
+        );
+      return;
+    }
     const healthy = next?.trippedAt == null;
     this.log.info(
       "machine.health_changed",
@@ -1809,7 +1820,6 @@ export class Router extends DurableObject<Env> {
     );
     // Opens (or clears) the issue that emails the workspace's owners and admins
     // (src/operator/machine-issues.ts).
-    const workspaceId = this.ctx.id?.name;
     if (workspaceId)
       await recordOutcomes(createDb(this.env.DB), [
         machineIssue(workspaceId, machineId, next ? unhealthyCauseText(next) : undefined),

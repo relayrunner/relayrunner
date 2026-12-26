@@ -923,11 +923,11 @@ function sampleBoatReadiness(sample: string | null) {
 // `?sample=recovered` the same one while jobs get through again.
 function siteMachines() {
   const sample = sampleParam();
-  if (sample === "full-disk" || sample === "recovered") {
-    const [first, ...rest] = sampleMachines();
-    return first ? [failingMachine(first, sample === "full-disk"), ...rest] : [];
-  }
-  return sampleParam() === "site"
+  if (sample === "full-disk" || sample === "recovered")
+    return sampleMachines().map((machine, i) =>
+      i === 0 ? failingMachine(machine, sample === "full-disk") : machine,
+    );
+  return sample === "site"
     ? sampleMachines().filter((machine) => machine.name !== "build-01")
     : sampleMachines();
 }
