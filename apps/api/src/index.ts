@@ -24,6 +24,7 @@ import { pingWaitingWorkspaces } from "./operator/waiting-workspaces.ts";
 import { HISTORY_COPY_QUEUE, type HistoryMessage } from "./history/copy-queue.ts";
 import { OPERATOR_PINGS_QUEUE, type OperatorPingMessage } from "./operator/ping-queue.ts";
 import { sendProductEvents } from "./operator/product-events.ts";
+import { sendRoutedUsage } from "./operator/routed-usage-events.ts";
 import { checkPrices } from "./providers/prices/price-check.ts";
 import { purgeExpiredAiAnswers, purgeOldActivity } from "./ingest/retention.ts";
 import { purgeOldWorkflowRuns } from "./reports/runs.ts";
@@ -198,6 +199,7 @@ export default {
                 checkDeadLetterGrowth: () => checkDeadLetterGrowth(env),
                 purgeOldJobTimings: () => purgeOldJobTimings(db, at.getTime(), archive),
                 rebuildJobCounts: () => rebuildJobCounts(db, at.getTime()),
+                sendRoutedUsage: () => sendRoutedUsage(env, at),
                 purgeOldWorkflowRuns: () => purgeOldWorkflowRuns(db, at.getTime(), archive),
                 purgeOldActivity: () => purgeOldActivity(db),
                 ...(env.HISTORY && {
