@@ -66,7 +66,6 @@ const STATE = `
     rows bigint not null default 0, differed bigint not null default 0,
     last_rows bigint, last_differed bigint, done_at bigint, page_size int, columns text
   );
-  alter table d1_copy.progress add column if not exists columns text;
   -- Rows the other database didn't take, tried again in every run.
   create table if not exists d1_copy.leftover (
     table_name text, row_key text, error text not null, tried_at bigint not null,
