@@ -112,14 +112,30 @@ export const keyOf = <R extends Row>(level: Level<R>, row: R) =>
 const same = <R extends Row>(level: Level<R>, a: R, b: R) =>
   level.fields.every((field) => JSON.stringify(a[field]) === JSON.stringify(b[field]));
 
-/** The level's rows for the installation in [from, to). */
+/** The level's rows for the installation in [from, to) that match `where`, or just their `fields`. */
 export async function selectRows<R extends Row>(
   db: Db,
   level: Level<R>,
   installationId: number,
   from: number,
   to: number,
-  where: SQL = sql`true`,
+  options?: { where?: SQL },
+): Promise<R[]>;
+export async function selectRows<R extends Row, K extends keyof R & string>(
+  db: Db,
+  level: Level<R>,
+  installationId: number,
+  from: number,
+  to: number,
+  options: { where?: SQL; fields: readonly K[] },
+): Promise<Pick<R, K | "at">[]>;
+export async function selectRows<R extends Row>(
+  db: Db,
+  level: Level<R>,
+  installationId: number,
+  from: number,
+  to: number,
+  { where = sql`true`, fields }: { where?: SQL; fields?: readonly (keyof R & string)[] } = {},
 ): Promise<R[]> {
   const { table, at } = level;
   const read = (columns: Record<string, SQLiteColumn>): Promise<Record<string, unknown>[]> =>
@@ -130,10 +146,13 @@ export async function selectRows<R extends Row>(
         sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}
           and ${where}`,
       );
-  const columns: Record<string, SQLiteColumn> = getTableColumns(table);
+  const all: Record<string, SQLiteColumn> = getTableColumns(table);
+  const columns: Record<string, SQLiteColumn> = fields
+    ? { [level.atField]: at, ...Object.fromEntries(fields.map((field) => [field, all[field]!])) }
+    : all;
   const rows = await read(columns).catch(async (error: unknown) => {
     const added = level.addedField;
-    if (!added || !isMissingColumn(error)) throw error;
+    if (!added || !(added in columns) || !isMissingColumn(error)) throw error;
     const { [added]: _, ...rest } = columns;
     return (await read(rest)).map((row) => ({ ...row, [added]: null }));
   });
