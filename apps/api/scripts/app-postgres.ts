@@ -29,9 +29,10 @@ import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.t
 
 const DATABASE = "app";
 const HYPERDRIVE = { staging: "relayrunner-staging-app", production: "relayrunner-app" };
-// As many as the history database's configuration has. Cloudflare's own default is 60, more than a
-// small Postgres server has room for.
-const CONNECTIONS = 15;
+// Cloudflare's own default is 60, more than a small Postgres server has room for. Hyperdrive keeps
+// them open, and queries wait for one when all are busy. The history database's configuration,
+// PlanetScale's own services and this script need some too: at 15, a few clicks took them all.
+const CONNECTIONS = 10;
 /** On production the new Worker is still being built when this starts. */
 const FINISH_MS = 10 * 60_000;
 
