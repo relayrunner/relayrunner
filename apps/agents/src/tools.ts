@@ -63,7 +63,7 @@ const runFilterArgs = {
 const { workflow: _, ...runnerFilterArgs } = runFilterArgs;
 
 export function registerTools(server: McpServer, context: ToolContext) {
-  const { request, workspaces, workspaceId, workspacePath } = context;
+  const { request, listWorkspaces, workspaceId, workspacePath } = context;
 
   // The API, about the workspace a call names.
   const scoped =
@@ -102,7 +102,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
         "The RelayRunner workspaces this connection can read, by id and name, and whether it may change settings in each (canWrite: the person turned on Allow changes for it in Settings → Agents). Pass one as `workspace` to the other tools; get_workspace has your role and GitHub accounts in each.",
       annotations: READ_ONLY,
     },
-    () => answer(async () => ({ workspaces })),
+    () => answer(async () => ({ workspaces: await listWorkspaces() })),
   );
 
   server.registerTool(

@@ -2,6 +2,7 @@ import cliPackage from "../../../cli/package.json" with { type: "json" };
 import type { ActivityPage } from "@relayrunner/activity";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { recordPrimaryQueries } from "../testing-d1.ts";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -606,6 +607,29 @@ describe("machines in the dashboard", () => {
       update: "2.331.0",
       updateBy: "2026-10-31T00:00:00.000Z",
     });
+  });
+
+  test("a machine's own requests don't look for a session", async () => {
+    const { token } = await enroll("no-session-read");
+    const { d1, queries } = recordPrimaryQueries(env.DB);
+    const asMachine = (bearer: string) =>
+      app.request(
+        "/api/machines/me",
+        { headers: { authorization: `Bearer ${bearer}` } },
+        { ...env, DB: d1 },
+      );
+    expect((await asMachine(token)).status).toBe(200);
+    // An unknown machine token is refused by the machine check alone.
+    expect((await asMachine("rrm_nope")).status).toBe(401);
+    expect(queries).toContainEqual(expect.stringContaining('from "machine"'));
+    expect(queries.filter((query) => query.includes('from "session"'))).toEqual([]);
+    // The token opens only the machine's routes: anywhere else it is nobody.
+    const elsewhere = await app.request(
+      "/api/machines/mine",
+      { headers: { authorization: `Bearer ${token}` } },
+      env,
+    );
+    expect(elsewhere.status).toBe(401);
   });
 
   test("revoking a machine kills its token and hides it", async () => {

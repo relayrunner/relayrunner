@@ -78,8 +78,23 @@ jobs:
         run: pnpm --filter @relayrunner/api staging:sync --reset
       - name: Apply migrations to staging D1
         run: pnpm --filter @relayrunner/api db:migrate:staging
+      # The database the app is moving to (docs/postgres.md), on the same server. The deploy goes on
+      # without it until staging runs on it. Before the steps that write to it.
+      - name: Get staging's Postgres database for the app ready
+        id: app-postgres
+        continue-on-error: true
+        env:
+          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          STAGING_BRANCH: 91b1gj8vr0he
+        run: |
+          reset=""
+          if [ "$RESET" = "true" ]; then reset="--reset"; fi
+          pnpm --filter @relayrunner/api app-postgres:staging $reset
       - name: Copy operator tables from production
         if: env.RESET == 'true'
+        env:
+          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          STAGING_BRANCH: 91b1gj8vr0he
         run: pnpm --filter @relayrunner/api staging:sync --tables
       # Postgres (docs/history-database.md), wiped first on a reset like D1. Nothing on staging
       # depends on it yet, so the deploy goes on when this fails, and the PR comment says so.
@@ -98,15 +113,6 @@ jobs:
           reset=""
           if [ "$RESET" = "true" ]; then reset="--reset"; fi
           pnpm --filter @relayrunner/api history:migrate $reset
-      # The database the app is moving to (docs/postgres.md), on the same server. The deploy goes on
-      # without it until staging runs on it.
-      - name: Get staging's Postgres database for the app ready
-        id: app-postgres
-        continue-on-error: true
-        env:
-          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          STAGING_BRANCH: 91b1gj8vr0he
-        run: pnpm --filter @relayrunner/api app-postgres:staging
       - name: Deploy the API
         run: pnpm --filter @relayrunner/api deploy:staging
       - name: Deploy webhooks
@@ -114,8 +120,14 @@ jobs:
       - name: Deploy the dashboard
         run: pnpm --filter @relayrunner/web deploy:staging
       - name: Make production's operators operators on staging
+        env:
+          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          STAGING_BRANCH: 91b1gj8vr0he
         run: pnpm --filter @relayrunner/api staging:sync --operators
       - name: Top up staging balances for partner jobs
+        env:
+          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          STAGING_BRANCH: 91b1gj8vr0he
         run: pnpm --filter @relayrunner/api staging:sync --credits
       - name: Hand staging to this PR
         if: github.event_name == 'pull_request'

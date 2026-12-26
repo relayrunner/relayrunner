@@ -5,8 +5,9 @@ import { AppError } from "@relayrunner/errors";
  * They read (tools.ts), and change routing settings where the person allows it
  * (write-tools.ts), and hand the person the dashboard page that connects a provider
  * (setup-tools.ts). Example prompts (prompts.ts) give clients ready-made questions.
- * This Worker holds no state and no secrets: it answers each MCP request with a fresh server whose
- * tools call relayrunner-api with the agent's own token, and the API decides what that token sees.
+ * This Worker stores nothing and holds no secrets: it answers each MCP request with a fresh server
+ * whose tools call relayrunner-api with the agent's own token, and the API decides what that token
+ * sees. All it keeps, for a minute per isolate, is whose token it is (loadMe in api.ts).
  * The server also serves the agent skills in skills/ (skills.ts), and speaks both the 2025 protocol
  * revisions and 2026-07-28.
  */
@@ -17,7 +18,7 @@ import {
   WebStandardStreamableHTTPServerTransport,
 } from "@modelcontextprotocol/server";
 import { tracing } from "cloudflare:workers";
-import { apiClient, type Me } from "./api.ts";
+import { apiClient, loadMe, type Me } from "./api.ts";
 import type { Env } from "./env.ts";
 import { SERVER_CARD_TYPE, SERVER_VERSION, serverCard } from "./server-card.ts";
 import { registerPrompts } from "./prompts.ts";
@@ -45,14 +46,14 @@ export default {
       return errorResponse(new AppError("METHOD_NOT_ALLOWED"), { allow: "POST" });
     }
 
-    // Built once per isolate; start it while the API checks the token.
+    // Built once per isolate; start it while the token is checked.
     const catalog = skillCatalog();
     const token = /^Bearer\s+(\S+)$/i.exec(request.headers.get("authorization") ?? "")?.[1];
     if (!token) return unauthorized(resource);
     const api = apiClient(env, token);
     let me: Me;
     try {
-      me = await api<Me>("/me");
+      me = await loadMe(api, token);
     } catch (error) {
       if (error instanceof AppError && error.status === 401) return unauthorized(resource, true);
       throw error;
@@ -73,7 +74,11 @@ export default {
         { name: "relayrunner", version: SERVER_VERSION },
         { instructions: INSTRUCTIONS },
       );
-      const context = toolContext(api, me.agent.workspaces);
+      const context = toolContext(
+        api,
+        me.agent.workspaces,
+        async () => (await loadMe(api, token, { fresh: true })).agent.workspaces,
+      );
       registerTools(server, context);
       registerWriteTools(server, context);
       registerSetupTools(server, context);
