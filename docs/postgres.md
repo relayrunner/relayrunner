@@ -18,12 +18,6 @@ The layer keeps D1's promise. Every write, a single statement or a batch, is a `
 - Every write to these tables has to go through the layer. Postgres only compares serializable transactions with each other.
 - Keep writes short, and do long reads before them, as the job rollup does. A long write loses to the short ones around it and starts over.
 
-## Trips to the database
-
-Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. A batch's statements share a trip, and so do reads that start together, as in a `Promise.all`. A write takes three: begin, its statements, and commit. The first and last stay separate on purpose. If a begin failed with statements already behind it, each would commit by itself, and with the commit already sent, a lost connection wouldn't say what was kept.
-
-So a batch of six takes as long as one write, and six writes in a row take six times that. The client has to be opened with pg's `pipeline` option.
-
 ## When Postgres goes away
 
 A restart, a failover or a dropped connection lasts seconds, and `isRetryable` in [`src/db/errors.ts`](../apps/api/src/db/errors.ts) knows Postgres's and Hyperdrive's words for them. The layer opens a new connection, and the same retries as on D1 apply ([`src/db/retry.ts`](../apps/api/src/db/retry.ts)), for up to 8 minutes inside a pick.
@@ -73,8 +67,6 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing.
-- Run the code that writes near the database. A write can lose to any other that lands during its trips, so long trips mean more reruns. In a local test at D1's busiest rate, with many writes to the same rows, the slowest 1% took 43 ms with 5 ms trips and 3.6 s with 65 ms ones. Queue, cron and Durable Object handlers run wherever Cloudflare puts them today.
-- Check on staging that Hyperdrive takes several queries at once on one connection. Its docs don't say.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
 - A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.
 - Postgres picks its own indexes and join order, whatever `indexed by` and `cross join` say, and the tests that check for full table reads only run on SQLite. Check the plans of the queries on the big tables (`job_timing`, `workflow_run`, `route_decision`) against a full copy.

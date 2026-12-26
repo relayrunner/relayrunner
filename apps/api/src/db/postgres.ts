@@ -4,8 +4,7 @@ import { isRetryable, markUnsaved } from "./errors.ts";
 /**
  * Postgres behind D1's API, so the same queries run on either database while the app moves from one
  * to the other (docs/postgres.md). Only tests use it so far. It covers what the app and Drizzle
- * call: prepare/bind/first/all/run/raw, batch, exec and withSession. Connect with pg's `pipeline`
- * option, or every statement waits for the answer to the one before.
+ * call: prepare/bind/first/all/run/raw, batch, exec and withSession.
  *
  * It changes as little SQL as it can. A query that only SQLite understands is better rewritten so
  * that both do, and SQLite functions with no rewrite are defined in Postgres (postgres-functions.ts).
@@ -24,29 +23,17 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
     return (connection = opening);
   };
   // After a failover the old primary may keep its connections, and refuse every write on them.
-  const leaveIfAway = async (client: Client, error: unknown) => {
+  const leaveIfAway = (client: Client, error: unknown) => {
     if (!isRetryable(error)) return;
-    // Reads sent together fail together, and by the last one there may be a new connection.
-    if ((await connection?.catch(() => {})) === client) connection = undefined;
+    connection = undefined;
     client.end().catch(() => {});
   };
 
-  // One connection, so a write's transaction has to keep every other statement out. Reads only
-  // wait for the writes before them, and go out together.
-  let lastWrite: Promise<unknown> = Promise.resolve();
-  let everything: Promise<unknown> = Promise.resolve();
-  const afterWrites = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = lastWrite.then(work);
-    // Without their rows, which would pile up here until the next write.
-    everything = Promise.allSettled([everything, next]).then(() => {});
-    return next;
-  };
-  const alone = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = everything.then(work);
-    everything = lastWrite = next.then(
-      () => {},
-      () => {},
-    );
+  // One connection, so a batch's transaction has to keep other statements out.
+  let last: Promise<unknown> = Promise.resolve();
+  const inTurn = <T>(work: () => Promise<T>): Promise<T> => {
+    const next = last.then(work, work);
+    last = next.catch(() => {});
     return next;
   };
 
@@ -56,7 +43,7 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
    * it runs again. A write is a whole statement or batch, so nothing outside it is repeated.
    */
   const write = <T>(work: (client: Client) => Promise<T>) =>
-    alone(async () => {
+    inTurn(async () => {
       for (let tries = 1; ; tries++) {
         const client = await connected().catch((error) => {
           throw markUnsaved(error);
@@ -73,7 +60,7 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
           await client.query("rollback").catch(() => {});
           // Postgres keeps nothing before the commit. After it, the answer may be all that was lost.
           if (!committing) markUnsaved(error);
-          await leaveIfAway(client, error);
+          leaveIfAway(client, error);
           if (tries === MAX_TRIES || !isConflict(error)) throw error;
           await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
         }
@@ -81,12 +68,12 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
     });
 
   const read = <T>(work: (client: Client) => Promise<T>) =>
-    afterWrites(async () => {
+    inTurn(async () => {
       const client = await connected();
       try {
         return await work(client);
       } catch (error) {
-        await leaveIfAway(client, error);
+        leaveIfAway(client, error);
         throw error;
       }
     });
@@ -127,17 +114,12 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
 
   const d1 = {
     prepare: (sql: string) => new Statement(sql),
-    // D1 runs a batch as one transaction. Its statements go out together, one trip for them all.
-    // The begin and the commit don't join them: after a begin that failed, each statement would
-    // commit by itself, and a commit already sent leaves no way to tell what a lost connection kept.
+    // D1 runs a batch as one transaction.
     batch: (statements: Statement[]) =>
       write(async (client) => {
-        const sent = await Promise.allSettled(statements.map((each) => run(client, each)));
-        // Postgres refuses every statement after the one that failed, so the first says why.
-        return sent.map((result) => {
-          if (result.status === "rejected") throw result.reason;
-          return result.value;
-        });
+        const results = [];
+        for (const statement of statements) results.push(await run(client, statement));
+        return results;
       }),
     exec: (sql: string) =>
       read(async (client) => {
