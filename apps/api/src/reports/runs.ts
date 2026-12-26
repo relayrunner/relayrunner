@@ -630,9 +630,15 @@ async function readWholeRuns(
   return { parts, runs: summarize(rows, parts.map(groupOf), { filters }) };
 }
 
+/** Runs a read with the source it should ask. */
+type WithSource = <T>(work: (source: JobSource) => Promise<T>) => Promise<T>;
+
 /**
  * The workspace's runs that changed in the window, newest first, at most RUN_LIMIT. With `only`,
  * just that workflow's runs, so a quiet one isn't crowded out of the limit by busier ones.
+ *
+ * The list itself is always read from D1: it's refetched as jobs finish, and Postgres gets each change
+ * a few seconds later. Usual times can come from either, so `usualFrom` gives them their source.
  */
 export async function listRuns(
   db: Db,
@@ -640,6 +646,7 @@ export async function listRuns(
   window: Window = lastDays(USUAL_DAYS),
   only?: { repository: string; workflow: string },
   filters: RunFilters = {},
+  usualFrom: WithSource = (work) => work(d1Source(db, workspaceId)),
 ): Promise<RunsReport> {
   const source = d1Source(db, workspaceId);
   const { runs: summaries, from } = await newestRuns(db, workspaceId, window, {
@@ -649,7 +656,9 @@ export async function listRuns(
   // The same for every window and filter, so whatever's opened in the hour shares one read.
   const usual = new Map(
     await cached(JSON.stringify(["usual-times", workspaceId]), HOUR_MS, async () => {
-      const { runs } = await readWholeRuns(db, workspaceId, lastDays(USUAL_DAYS), {}, source);
+      const { runs } = await usualFrom((from) =>
+        readWholeRuns(db, workspaceId, lastDays(USUAL_DAYS), {}, from),
+      );
       return [...usualTimes(successfulWalls(runs))];
     }),
   );

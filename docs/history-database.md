@@ -71,6 +71,7 @@ A report that can read either database asks a `JobSource` ([`src/reports/job-sou
 Reports that can read from Postgres:
 
 - Performance, and job times for agents (`GET /api/job-times`)
+- The Runs page's usual time per workflow (`GET /api/runs`). The list itself stays in D1, since it's refetched as jobs finish and Postgres gets each change a few seconds later.
 
 Both databases run the same SQL, so write it for both:
 
