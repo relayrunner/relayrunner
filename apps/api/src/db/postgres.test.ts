@@ -72,8 +72,9 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
   beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
 
   // A row to count with, and a database whose first connection drops at the statement that starts
-  // with `text`: before Postgres gets it, or after it has run it but before it can answer.
-  async function dropsAt(text: string, when: "before" | "after") {
+  // with `text`: before Postgres gets it, after it has run it but before it can answer, or by
+  // Postgres itself, as when it shuts down.
+  async function dropsAt(text: string, when: "before" | "after" | "refused") {
     const env = await createTestEnv();
     await env.DB.prepare("insert into runner_release values ('1', 0)").run();
     let dropped = false;
@@ -86,6 +87,7 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
             const sql = typeof statement === "string" ? statement : statement.text;
             if (dropped || !sql.startsWith(text)) return query(statement);
             dropped = true;
+            if (when === "refused") return query("select pg_terminate_backend(pg_backend_pid())");
             if (when === "after") await query(statement);
             client.connection.stream.destroy();
             return query("select 1");
@@ -105,14 +107,18 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
     expect(await count()).toBe(0);
   });
 
-  test("a write that wasn't committed runs again, once", async () => {
-    const one = await dropsAt("update", "after");
-    await one.add().run();
-    expect(await one.count()).toBe(1);
+  test("a write that never reached Postgres runs again, once", async () => {
+    const { batch, add, count } = await dropsAt("begin", "before");
+    await batch([add(), add()]);
+    expect(await count()).toBe(2);
+  });
 
-    const both = await dropsAt("update", "after");
-    await both.batch([both.add(), both.add()]);
-    expect(await both.count()).toBe(2);
+  test("a write Postgres shut down on runs again, once", async () => {
+    for (const at of ["begin", "update"]) {
+      const { add, count } = await dropsAt(at, "refused");
+      await add().run();
+      expect(await count()).toBe(1);
+    }
   });
 
   test("a write the old primary refuses runs on the new one", async () => {
@@ -183,23 +189,27 @@ describe.skipIf(!onPostgres)("trips to Postgres", () => {
     };
   }
 
-  test("a batch's statements share one, between the begin's and the commit's", async () => {
+  test("a write takes one, and a batch two", async () => {
     const { log, batch, add, count } = await watched();
-    await batch([add(), add(), add()]);
+    await add().run();
+    expect(log.splice(0).join(", ")).toBe(
+      "begin sent, update sent, commit sent, begin answered, update answered, commit answered",
+    );
+    await batch([add(), add()]);
     expect(log.join(", ")).toBe(
       "begin sent, begin answered, " +
-        "update sent, update sent, update sent, " +
-        "update answered, update answered, update answered, " +
-        "commit sent, commit answered",
+        "update sent, update sent, commit sent, " +
+        "update answered, update answered, commit answered",
     );
     expect(await count()).toBe(3);
   });
 
   test("a batch that fails halfway keeps nothing, and says what failed", async () => {
-    const { log, batch, add, addAgain, count } = await watched();
+    const { batch, add, addAgain, count } = await watched();
     await expect(batch([add(), addAgain(), add()])).rejects.toThrow(/duplicate key/);
-    expect(log).not.toContain("commit sent");
     expect(await count()).toBe(0);
+    await add().run();
+    expect(await count()).toBe(1);
   });
 
   test("reads share one, and see only the writes asked for before them", async () => {

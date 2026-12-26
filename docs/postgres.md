@@ -21,9 +21,12 @@ The layer keeps D1's promise. Every write, a single statement or a batch, is a `
 
 ## Trips to the database
 
-Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. A batch's statements share a trip, and so do reads that start together, as in a `Promise.all`. A write takes three: begin, its statements, and commit. The first and last stay separate on purpose. If a begin failed with statements already behind it, each would commit by itself, and with the commit already sent, a lost connection wouldn't say what was kept.
+Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. Reads that start together share one, as in a `Promise.all`, and so do a batch's statements. The client has to be opened with pg's `pipeline` option.
 
-So a batch of six takes as long as one write, and six writes in a row take six times that. The client has to be opened with pg's `pipeline` option.
+- A single write takes one trip: begin, the statement and commit go out together.
+- A batch takes two. It waits for the begin first, because if that failed with statements already behind it, each would commit by itself.
+
+So a batch of six takes two trips, and six writes in a row take six.
 
 ## Connections
 
@@ -33,13 +36,13 @@ A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `c
 
 ## Staging's database
 
-Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. When D1's migrations change, the script drops the database and builds it again, so its rows have to be copied again too. Once staging runs on it, the script stops instead, because those rows are nowhere else.
+Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. It keeps the names of the migrations it has, and each deploy gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). A deploy with a reset builds it again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1.
 
 ## When Postgres goes away
 
 A restart, a failover or a dropped connection lasts seconds, and `isRetryable` in [`src/db/errors.ts`](../apps/api/src/db/errors.ts) knows Postgres's and Hyperdrive's words for them. The layer opens a new connection, and the same retries as on D1 apply ([`src/db/retry.ts`](../apps/api/src/db/retry.ts)), for up to 8 minutes inside a pick.
 
-Writes are retried too, which D1 never allows. Postgres keeps nothing until the commit, so a write that failed before it can run again. One that failed during the commit can't, because only the answer may have been lost.
+A write is retried too when Postgres certainly didn't keep it: it never got a connection, or Postgres refused it because it was shutting down, starting up or only taking reads. When the connection is lost before the answer, the write may have been saved, because the commit goes out with it. That one isn't retried, as on D1.
 
 ## Writing SQL that runs on both
 
@@ -66,6 +69,12 @@ Two things don't fail but answer differently:
 - Rows without an `order by` come back in another order.
 - `like` ignores case in SQLite only, so lowercase what it matches.
 
+## Migrations
+
+Write a migration for D1 as before. Postgres gets the same change from it: new tables, columns and indexes, dropped ones, and plain `insert`, `update` and `delete` statements. For anything else, such as renaming a table or making it again to change a column, write the change for Postgres too, in `apps/api/migrations-postgres` under the same file name. Leave its foreign keys out, since the script adds the missing ones, and don't use `$$` bodies, since it splits the file at semicolons. `postgres-migrations.test.ts` fails until it's there, and checks that a migrated database has the same tables as a new one.
+
+Two changes only reach a new database, so give an existing one the change by hand: one to the functions in `src/db/postgres-functions.ts`, and turning a column into a boolean or back in `schema.ts`, which D1 needs no migration for.
+
 ## Running the tests on Postgres
 
 Tests use an in-memory D1, unless `TEST_POSTGRES_URL` points at a server. Then each test gets its own database there. A run needs about 5 GB of disk and drops its databases at the end. Use a server with nothing else on it:
@@ -84,8 +93,8 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing. Set its `statement_timeout` and `idle_in_transaction_session_timeout` too, as staging's script does.
-- Point staging's sync script (`scripts/staging-sync.ts`) at Postgres, and make the deploy stop when its database is behind D1's migrations. Today the script always writes to D1.
-- Run the code that writes near the database. A write can lose to any other that lands during its trips, so long trips mean more reruns. In a local test at D1's busiest rate, with many writes to the same rows, the slowest 1% took 43 ms with 5 ms trips and 3.6 s with 65 ms ones. Queue, cron and Durable Object handlers run wherever Cloudflare puts them today.
+- Make staging's deploy stop when its database is behind D1's migrations, by taking `continue-on-error` off that step. Give production's database each merge's migrations too, next to D1's.
+- Run the code that makes many queries near the database. Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
 - Check on staging that Hyperdrive takes several queries at once on one connection. Its docs don't say.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
 - A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.

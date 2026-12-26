@@ -1,5 +1,5 @@
-import type { Client, QueryArrayConfig, QueryConfig } from "pg";
-import { isRetryable, markUnsaved } from "./errors.ts";
+import type { Client, QueryConfig, QueryResult } from "pg";
+import { causedBy, isOverloaded, isRetryable, markUnsaved } from "./errors.ts";
 
 /**
  * Postgres behind D1's API, so the same queries run on either database while the app moves from one
@@ -73,47 +73,32 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
    * transaction: when two would end differently than one after the other, Postgres refuses one, and
    * it runs again. A write is a whole statement or batch, so nothing outside it is repeated.
    */
-  const write = <T>(work: (client: Client) => Promise<T>) =>
+  const write = (statements: Statement[], rowMode?: "array") =>
     alone(async () => {
+      // All of them before the first goes out, so one that can't be sent doesn't split the batch.
+      const queries = statements.map((each) => each.query(rowMode));
       for (let tries = 1; ; tries++) {
         const client = await connected().catch((error) => {
           throw markUnsaved(error);
         });
-        let committing = false;
-        try {
-          await client.query("begin isolation level serializable");
-          const result = await work(client);
-          committing = true;
-          await client.query("commit");
-          return result;
-        } catch (error) {
-          // A lost connection has nothing to roll back, and its own error says more.
-          await client.query("rollback").catch(() => {});
-          // Postgres keeps nothing before the commit. After it, the answer may be all that was lost.
-          if (!committing) markUnsaved(error);
-          await leaveIfAway(client, error);
-          if (tries === MAX_TRIES || !isConflict(error)) throw error;
-          await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
-        }
+        const [error, results] = await transaction(client, queries);
+        if (results) return results;
+        await leaveIfAway(client, error);
+        if (tries === MAX_TRIES || !isConflict(error)) throw error;
+        await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
       }
     });
 
-  const read = <T>(work: (client: Client) => Promise<T>) =>
+  const read = (query: Query) =>
     afterWrites(async () => {
       const client = await connected();
       try {
-        return await work(client);
+        return await client.query<Row>(query);
       } catch (error) {
         await leaveIfAway(client, error);
         throw error;
       }
     });
-
-  const run = async (client: Client, statement: Statement) => {
-    const { rows, command, rowCount } = await send(client, statement);
-    const changes = command === "SELECT" ? 0 : (rowCount ?? 0);
-    return { success: true as const, results: rows, meta: meta(changes) };
-  };
 
   class Statement {
     readonly sql: string;
@@ -125,12 +110,18 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
     bind(...values: unknown[]) {
       return new Statement(this.sql, values.map(toPostgres));
     }
-    // Reads need no transaction: each sees one moment's data.
-    private send<T>(work: (client: Client) => Promise<T>) {
-      return /^\s*select\b/i.test(this.sql) ? read(work) : write(work);
+    query(rowMode?: "array") {
+      const query = { text: toPostgresSql(this.sql), values: this.params, rowMode };
+      // pg has a type for each row mode, and they answer alike here.
+      return { ...query, types: { getTypeParser } } as Query;
     }
-    all() {
-      return this.send((client) => run(client, this));
+    // Reads need no transaction: each sees one moment's data.
+    private async send(rowMode?: "array") {
+      if (/^\s*select\b/i.test(this.sql)) return read(this.query(rowMode));
+      return (await write([this], rowMode))[0]!;
+    }
+    async all() {
+      return answer(await this.send());
     }
     run() {
       return this.all();
@@ -141,23 +132,18 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
       return column === undefined ? row : row[column];
     }
     async raw() {
-      return (await this.send((client) => send(client, this, "array"))).rows;
+      return (await this.send("array")).rows;
     }
   }
 
   const d1 = {
     prepare: (sql: string) => new Statement(sql),
-    // D1 runs a batch as one transaction. Its statements go out together, one trip for them all.
-    // The begin and the commit don't join them: after a begin that failed, each statement would
-    // commit by itself, and a commit already sent leaves no way to tell what a lost connection kept.
-    batch: (statements: Statement[]) =>
-      // Postgres refuses every statement after one that fails, so the first error says why.
-      write((client) => Promise.all(statements.map((each) => run(client, each)))),
-    exec: (sql: string) =>
-      read(async (client) => {
-        await client.query(sql);
-        return { count: 1, duration: 0 };
-      }),
+    // D1 runs a batch as one transaction.
+    batch: async (statements: Statement[]) => (await write(statements)).map(answer),
+    exec: async (sql: string) => {
+      await read({ text: sql });
+      return { count: 1, duration: 0 };
+    },
     // Reads and writes share one database, so there's no replica to keep up with.
     withSession: () => ({ ...d1, getBookmark: () => null }),
   };
@@ -168,23 +154,53 @@ const MAX_TRIES = 12;
 const retryWithinMs = (tries: number) => Math.min(5 * 2 ** tries, 500);
 
 // serialization_failure and deadlock_detected, the two Postgres says to try again.
-const isConflict = (error: unknown) =>
-  ["40001", "40P01"].includes((error as { code?: string }).code ?? "");
+const isConflict = (error: unknown) => hasCode(error, ["40001", "40P01"]);
+
+const hasCode = (error: unknown, codes: string[]) =>
+  codes.includes((error as { code?: string } | undefined)?.code ?? "");
+
+/**
+ * Sends one write, and gives either its error or its results. The commit goes out behind the
+ * statements, without waiting for them: when one fails, Postgres refuses the rest and rolls back.
+ *
+ * A lone statement goes out right behind the begin too. Were only the begin to fail, the statement
+ * would still be saved whole, though not kept apart from other writes. A batch waits, or each of its
+ * statements would be saved by itself.
+ */
+async function transaction(client: Client, queries: Query[]) {
+  const begun = client.query("begin isolation level serializable");
+  if (queries.length > 1) {
+    const error = await begun.then(() => {}, markUnsaved);
+    if (error) return [error] as const;
+  }
+  const sent = Promise.all(queries.map((query) => client.query<Row>(query)));
+  const [begin, results, commit] = await Promise.allSettled([begun, sent, client.query("commit")]);
+  if (results.status === "rejected") {
+    // A connection that ends at the begin only says why there. Other errors may come after the
+    // commit went through, like a connection that was lost.
+    const errors = [begin.status === "rejected" && begin.reason, results.reason];
+    const refused = errors.find(isRefused);
+    return [refused ? markUnsaved(refused) : results.reason] as const;
+  }
+  if (begin.status === "fulfilled" && commit.status === "rejected") return [commit.reason] as const;
+  return [undefined, results.value] as const;
+}
+
+// What comes back instead of running a statement: Postgres is shutting down, starting up or only
+// taking reads, or there's no connection to it.
+const isRefused = (error: unknown) =>
+  hasCode(error, ["57P01", "57P03", "25006"]) ||
+  isOverloaded(error) ||
+  causedBy(error, /server connection attempt failed/i);
 
 type Row = Record<string, unknown>;
-type Sent = { sql: string; params: unknown[] };
+type Query = QueryConfig & { rowMode?: "array" };
 
-function send(client: Client, statement: Sent): Promise<Result<Row>>;
-function send(client: Client, statement: Sent, rowMode: "array"): Promise<Result<unknown[]>>;
-function send(client: Client, { sql, params }: Sent, rowMode?: "array") {
-  const query = { text: toPostgresSql(sql), values: params, types: { getTypeParser }, rowMode };
-  return client.query(query as QueryConfig | QueryArrayConfig);
-}
-type Result<R> = {
-  rows: R[];
-  command: string;
-  rowCount: number | null;
-};
+const answer = ({ rows, command, rowCount }: QueryResult<Row>) => ({
+  success: true as const,
+  results: rows,
+  meta: meta(command === "SELECT" ? 0 : (rowCount ?? 0)),
+});
 
 // A string, a quoted name, a comment or a placeholder: whichever starts first.
 const TOKENS = /'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|--[^\n]*|\?(\d*)/g;

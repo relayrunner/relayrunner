@@ -20,6 +20,7 @@ import { timeAgo } from "@/lib/activity";
 import { clock, DAY_MS, HOUR_MS, p90Text, plural } from "@/lib/job-times";
 import { type Machine, useWorkspaceMachine } from "@/lib/machines";
 import { onlineSpans, type RunnerBucket } from "@/lib/runner-days";
+import { problemDetail } from "@/lib/runner-problem";
 import { getRunnerReport, type RunnerJob, type RunnerReport } from "@/lib/runner-report";
 import { groupByBranch } from "@/lib/branch-groups";
 import { isLongWait } from "@/lib/runs";
@@ -112,6 +113,7 @@ function RunnerView({
   onRange: (range: TimeRange) => void;
 }) {
   const loading = reportRange !== range;
+  const problem = machine && problemDetail(machine);
   const { environment: env, stat, missed } = report;
   const provider = providerOf(env);
   const detail = [env.detail, sizeText(env.size)].filter(Boolean).join(" · ");
@@ -129,6 +131,7 @@ function RunnerView({
         {machine && <Labels machine={machine} />}
         {machine && <RunnerUpdateNote machine={machine} className="pl-[38px] text-xs" />}
         {machine && <MachineHealthNote machine={machine} className="pl-[38px] text-xs" />}
+        {problem && <p className="pl-[38px] text-xs text-pretty text-ink-2">{problem}</p>}
       </header>
 
       <div className={cn("grid gap-6 transition-opacity", loading && "opacity-60")}>
