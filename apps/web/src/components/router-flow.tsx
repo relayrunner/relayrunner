@@ -19,13 +19,9 @@ import {
   type FlowColumn,
   type FlowLayout,
   flowLayout,
-  type FlowMeasure,
   type FlowNode,
   type FlowRibbon,
   type FlowRoute,
-  FLOW_MEASURES,
-  FLOW_RAN_ON,
-  type FlowRanOn,
   getRouterFlow,
   OTHER_PROVIDER,
   ROUTE_LABELS,
@@ -35,6 +31,12 @@ import {
   sumOf,
   UNKNOWN_SIZE,
 } from "@/lib/router-flow";
+import {
+  FLOW_MEASURES,
+  FLOW_RAN_ON,
+  type FlowMeasure,
+  type FlowRanOn,
+} from "@/lib/router-flow-options";
 import { rangeDays, type TimeRange } from "@/lib/time-range";
 import { money } from "@/lib/usage";
 import { cn, count, percent } from "@/lib/utils";

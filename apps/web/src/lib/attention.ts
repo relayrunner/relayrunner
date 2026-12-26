@@ -1,5 +1,6 @@
 import { unhealthyMachinesText } from "@relayrunner/activity";
-import { type LiveJob, type LiveJobs, matches, waitReason } from "./live-jobs.ts";
+import { matches, waitReason } from "./live-job-waits.ts";
+import type { LiveJob, LiveJobs } from "./live-jobs.ts";
 import { lowDisk } from "./machine-disk.ts";
 import type { Machine } from "./machines.ts";
 import { isPersonal } from "./personal-runner.ts";
