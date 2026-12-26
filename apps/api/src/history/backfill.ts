@@ -15,7 +15,8 @@ import {
   keyColumns,
   settledUntil,
 } from "./copy.ts";
-import { type HistoryDb, rootCause, withHistoryDb } from "./index.ts";
+import { type HistoryDb, withHistoryDb } from "./index.ts";
+import { rootCause } from "../db/errors.ts";
 import * as history from "./schema.ts";
 
 /** Rows per message. Changes wait while a page is copied, well under a second. */

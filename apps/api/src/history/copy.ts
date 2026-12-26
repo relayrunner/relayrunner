@@ -31,7 +31,8 @@ import {
   type HistoryMessage,
   queueHistoryMessage,
 } from "./copy-queue.ts";
-import { type HistoryDb, rootCause, withHistoryDb } from "./index.ts";
+import { type HistoryDb, withHistoryDb } from "./index.ts";
+import { isRefusedRow, rootCause } from "../db/errors.ts";
 import * as history from "./schema.ts";
 
 type Transaction = Parameters<Parameters<HistoryDb["transaction"]>[0]>[0];
@@ -173,17 +174,6 @@ async function requeueHalves(message: Message<HistoryMessage>, env: Env) {
   }
   message.ack();
   return true;
-}
-
-/**
- * Whether the error is about a row and not the connection: a value Postgres can't hold (SQLSTATE
- * class 22), a constraint (23), a limit such as an index entry's size (54), or JSON in D1 that
- * doesn't parse.
- */
-function isRefusedRow(error: unknown) {
-  const cause = rootCause(error);
-  const { code } = (cause ?? {}) as { code?: unknown };
-  return cause instanceof SyntaxError || (typeof code === "string" && /^(22|23|54)/.test(code));
 }
 
 /** Makes the rows the messages name the same as in D1. Returns how many were saved and deleted. */

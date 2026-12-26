@@ -4,7 +4,7 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
-import { withAppDatabase } from "./db/connect.ts";
+import { copiesAppDatabase, withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
 import type { Bindings, Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
@@ -71,10 +71,12 @@ export { StrandedJob } from "./durable-objects/stranded-job.ts";
 export { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 
-// Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
+// Match the strings in triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "20 13 * * *";
+// Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
+const POSTGRES_COPY_CRON = "* * * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -147,6 +149,12 @@ export default {
     const env = withAppDatabase(bindings);
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
+    if (controller.cron === POSTGRES_COPY_CRON) {
+      // Imported here so that Workers without it don't load the Postgres driver.
+      const copyDatabase = async () =>
+        (await import("./postgres-copy/index.ts")).copyAppDatabase(bindings);
+      return runCronTasks(db, copiesAppDatabase(bindings) ? { copyDatabase } : {});
+    }
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
     const waitsDay = runnerWaitsDay(at);

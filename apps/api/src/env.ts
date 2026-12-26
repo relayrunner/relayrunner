@@ -34,6 +34,9 @@ export interface Env extends AccessEnv {
   HISTORY?: Hyperdrive;
   // Changed rows to copy there (src/history/copy-queue.ts), wherever HISTORY is bound.
   HISTORY_COPY?: Queue<HistoryMessage>;
+  // "on" keeps the one of D1 and APP_DB that the app isn't on a copy of the other (src/postgres-copy).
+  // "closing" also readies the copy for the switch (docs/postgres.md).
+  APP_DATABASE_COPY?: string;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;

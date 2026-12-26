@@ -1,6 +1,7 @@
 import { Client } from "pg";
 import { createDatabase, postgresSchema } from "../scripts/postgres-schema.ts";
 import { postgresD1 } from "./db/postgres.ts";
+import { TABLES, WATCH_POSTGRES, watchInPostgres } from "./postgres-copy/tables.ts";
 
 /**
  * Where the API's tests find a Postgres server to run on instead of an in-memory D1
@@ -33,6 +34,8 @@ export async function setup() {
   await admin.end();
   const template = await connect(urlOf(TEMPLATE));
   for (const statement of Object.values(postgresSchema()).flat()) await template.query(statement);
+  // The app has these while its rows are copied back to D1.
+  await template.query([WATCH_POSTGRES, ...TABLES.map(watchInPostgres)].join("\n"));
   await template.end();
   return dropTestDatabases;
 }

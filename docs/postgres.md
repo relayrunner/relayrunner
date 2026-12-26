@@ -44,6 +44,60 @@ A restart, a failover or a dropped connection lasts seconds, and `isRetryable` i
 
 A write is retried too when Postgres certainly didn't keep it: it never got a connection, or Postgres refused it because it was shutting down, starting up or only taking reads. When the connection is lost before the answer, the write may have been saved, because the commit goes out with it. That one isn't retried, as on D1.
 
+## Copying the rows
+
+Where `APP_DATABASE_COPY` is `on` or `closing` and `APP_DB` is bound, a one-minute cron keeps the database the app isn't on a copy of the one it is on ([`src/postgres-copy`](../apps/api/src/postgres-copy/index.ts)). Until the switch it copies D1 to Postgres. Once `APP_DATABASE` is `postgres` it copies Postgres back to D1, so the switch can be undone without losing anything. Only staging has the cron.
+
+Both ways work alike:
+
+- **Every table is read whole once**, a page at a time in key order. After that, triggers list each changed row's key, and the copier reads those rows again. The copier makes the triggers itself. When a table's triggers are gone, for example because a migration rebuilt it, it makes them again and reads that table from the start. It also does that when a table got a new column.
+- **Only rows that differ are written**, so every pass is also a comparison. After a table's first pass, another should find nothing. When it does, `postgres_copy.missed` is logged and the rows are fixed.
+- **It turns around only when the copy is finished.** After a change of `APP_DATABASE`, it refuses to start while the last direction still has tables, changes or refused rows left, because those rows would be deleted. Setting `APP_DATABASE` too early therefore logs an error every minute and changes nothing in D1.
+
+What differs:
+
+- **To Postgres**, only big tables have triggers, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts). Small ones are read whole every five minutes, which costs D1 less. The copier leaves room for everything else on D1: it waits four times as long as each read took, and makes pages smaller when they're slow. When two reads in a row take over a second, or D1 turns one away, it stops for five minutes and logs `postgres_copy.paused`.
+- **To D1**, every table has triggers, which write to `d1_changes.list` in Postgres. Nothing else uses D1 by then, so the copier goes faster.
+
+The Postgres database needs the tables, their primary keys and the C collation. While D1 is copied to it, it can't have foreign keys, because rows arrive in any order.
+
+Each run logs `postgres_copy.ran`. These should all be empty: `tablesLeft` (not copied yet, or not compared again yet), `leftovers` (rows the other database refused, with why, tried again each run) and `missed`. Progress is in Postgres, in the `d1_copy` schema:
+
+```sql
+select * from d1_copy.progress;                    -- how far each table is, and what its last pass found
+select * from d1_copy.leftover;                    -- the rows the other database refused
+update d1_copy.progress set position = null, done_at = null, rows = 0, differed = 0; -- compare every table again
+```
+
+### Switching, and going back
+
+To switch to Postgres:
+
+1. Some hours before, set `APP_DATABASE_COPY` to `closing` and deploy. D1 then lists the changes to small tables too, and the copier compares every table again. Without this it refuses to turn around, because a small table's last changes could be missing.
+2. Once `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`, stop writes to D1 and wait until `postgres_copy_change` in D1 is empty.
+3. Set `APP_DATABASE` to `postgres` and add the foreign keys.
+4. Within a minute the copier logs `postgres_copy.turned` and makes its triggers. Its first pass over each table also finds rows written before the triggers were there. Until `tablesLeft` is empty, going back can lose writes.
+
+To go back to D1:
+
+1. Stop writes to Postgres. Wait until `tablesLeft`, `d1_changes.list` and `d1_copy.leftover` are empty. Compare every table one last time.
+2. Unset `APP_DATABASE`.
+3. To copy to Postgres again, drop its foreign keys first. The copier refuses until then.
+
+If the app moves to the other database and back before the copier turned around, the copier stops with an error, because rows written in between are only in the database the app left. Copy over by hand what's worth keeping, then run `update d1_copy.state set refused_to = null`. The next pass deletes the rest.
+
+After a reset that empties both databases, the copier starts again by itself, whichever one the app is on. It also starts when only D1 was emptied. If Postgres was emptied while the app is on it and D1 still has rows, it refuses, because D1 then has the only ones. If they can go, run `update d1_copy.state set copying_to = 'd1'`.
+
+A row stays in `leftover` when two rows of a table that others point at, such as `workspace`, swapped a unique value. Give one of them another value for a minute.
+
+While the way back is open, a migration has to reach both databases. The copier stops at a column that only one of them has.
+
+After restoring D1 to an earlier point while the app is on it, `drop schema d1_copy cascade` in Postgres, so everything is copied again.
+
+To stop copying for good, remove `APP_DATABASE_COPY`. Then `drop schema d1_changes cascade` in Postgres, or in D1 drop the triggers whose names start with `postgres_copy_`, `postgres_copy_change` and `postgres_copy_run`. Left alone, the list keeps growing.
+
+D1's `meta.changes` counts the rows triggers write too, so on a big table it's double while D1 is copied. Don't rely on it for more than a rough count.
+
 ## Writing SQL that runs on both
 
 Queries built with Drizzle need no care. In SQL written by hand:
