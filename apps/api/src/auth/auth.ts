@@ -7,6 +7,7 @@ import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
 import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
 import { workloadGrant } from "./workload-grant.ts";
 import { eq } from "drizzle-orm";
+import { appDatabaseKey } from "../db/connect.ts";
 import { createDb, schema } from "../db/index.ts";
 import { isOverloaded } from "../db/errors.ts";
 import { requestOrigin } from "../machines/device-origin.ts";
@@ -88,40 +89,58 @@ let saidNotKept = false;
  * The auth instance for `env`. `host` is the request's hostname, which decides whether the session
  * cookie is shared.
  *
- * Starting an instance reads D1: the OAuth provider checks that each of its resources has a row.
- * So the first one that starts cleanly is kept for the isolate's life, and requests after it share
- * that one. Until then every request builds its own, because a request must never wait on work
- * another request began: when that request is cancelled, the wait never ends. For the same reason
- * an instance that logged a warning or an error while starting isn't kept: when the provider's
- * check fails (D1 shedding load), it checks again on first use, and requests sharing the instance
- * would wait on one another there. Its only quiet failure is a missing oauth_resource table, on a
- * database no migration has reached yet.
+ * Starting an instance reads the database: the OAuth provider checks that each of its resources
+ * has a row. So the first one that starts cleanly is kept for the isolate's life, and requests
+ * after it share that one. Until then every request builds its own, because a request must never
+ * wait on work another request began: when that request is cancelled, the wait never ends.
+ *
+ * On Postgres every request builds its own for good. An instance holds the connection it was built
+ * with, and requests can't share one (db/connect.ts).
  *
  * Nothing that belongs to one request may live in the instance or in a plugin's closure: see
  * requestWaitUntil above, github-busy.ts and user-tokens.ts.
  */
 export function createAuth(env: Env, host?: string): Auth {
   const cookieDomain = sharedCookieDomain(env, host);
+  if (appDatabaseKey(env) !== env.DB) return buildAuth(env, cookieDomain, () => {});
   const key = cookieDomain ?? "";
   const kept = started.get(env)?.get(key);
   if (kept) return kept;
-  let clean = true;
-  const auth = buildAuth(env, cookieDomain, () => (clean = false));
-  auth.$context.then(
-    () => {
-      if (clean) {
-        let byDomain = started.get(env);
-        if (!byDomain) started.set(env, (byDomain = new Map()));
-        byDomain.set(key, auth);
-      } else if (!saidNotKept) {
-        saidNotKept = true;
-        log.warn("auth.instance_not_kept", "an auth instance had trouble starting and isn't kept");
-      }
-    },
-    // Whoever uses the instance gets the error.
-    () => {},
-  );
+  let troubled = false;
+  const auth = buildAuth(env, cookieDomain, () => (troubled = true));
+  void startedCleanly(env, auth, () => troubled).then((clean) => {
+    if (clean) {
+      let byDomain = started.get(env);
+      if (!byDomain) started.set(env, (byDomain = new Map()));
+      // The first to start: the comment above, and tests that then look for it, count on that.
+      if (!byDomain.has(key)) byDomain.set(key, auth);
+    } else if (!saidNotKept) {
+      saidNotKept = true;
+      log.warn("auth.instance_not_kept", "an auth instance had trouble starting and isn't kept");
+    }
+  });
   return auth;
+}
+
+/**
+ * Whether the OAuth provider finished checking its resources as `auth` started. When the check
+ * fails it runs again on first use, and requests sharing the instance would wait on one another
+ * there. The provider logs a failure as an error (D1 shedding load), except a missing table, which
+ * it leaves for the first use without a word: hence the read.
+ */
+async function startedCleanly(env: Env, auth: Auth, troubled: () => boolean) {
+  try {
+    await auth.$context;
+    if (troubled()) return false;
+    await createDb(env.DB)
+      .select({ id: schema.oauthResource.id })
+      .from(schema.oauthResource)
+      .limit(1);
+    return true;
+  } catch {
+    // Whoever uses the instance gets the error.
+    return false;
+  }
 }
 
 function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => void) {
