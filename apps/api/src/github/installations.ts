@@ -6,6 +6,7 @@ import { runnerScope } from "./runners-api.ts";
 import { isExpired, renewingAccount } from "./user-tokens.ts";
 import { type InstallActor, queueInstallPing } from "../operator/install-ping-queue.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import { Recent } from "../recent.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
 // whether it's suspended. `observedAt` orders updates: a retried `suspend` that lands after a newer
@@ -154,6 +155,37 @@ export type InstallationLookup = {
   installation: typeof schema.githubInstallation.$inferSelect | null;
   workspaceId: string | null;
 };
+
+// How long an isolate reuses which workspace an installation belongs to.
+const WORKSPACE_CACHE_MS = 60_000;
+const recentLookups = new Recent<number, InstallationLookup>(10_000);
+
+/**
+ * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
+ * thousands at once, all from one installation, and D1 runs one query at a time. An installation
+ * never changes workspace, so only an uninstall makes a reused answer wrong: writing a job then
+ * fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
+ * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
+ * to arrive.
+ */
+export function recentInstallationAndWorkspace(
+  db: Db,
+  installationId: number,
+  { fresh = false } = {},
+): Promise<InstallationLookup> {
+  return recentLookups.get(
+    installationId,
+    fresh ? 0 : WORKSPACE_CACHE_MS,
+    () => findInstallationAndWorkspace(db, installationId),
+    (lookup) => lookup.workspaceId !== null,
+  );
+}
+
+/** Forgets an uninstalled installation in this isolate, or every one, for tests. */
+export function forgetRecentInstallations(installationId?: number) {
+  if (installationId === undefined) recentLookups.clear();
+  else recentLookups.forget(installationId);
+}
 
 export async function findInstallation(db: Db, installationId: number) {
   const [row] = await db

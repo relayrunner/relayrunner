@@ -31,7 +31,8 @@ import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
 import {
   ensureWorkspace,
-  findInstallationAndWorkspace,
+  forgetRecentInstallations,
+  recentInstallationAndWorkspace,
   upsertInstallation,
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
@@ -275,7 +276,7 @@ export async function processWebhook(
       const db = createDb(env.DB);
       // Read once here instead of by each step below.
       const lookup = message.installationId
-        ? await findInstallationAndWorkspace(db, message.installationId)
+        ? await recentInstallationAndWorkspace(db, message.installationId, { fresh: retry })
         : { installation: null, workspaceId: null };
       // A job that hit its timeout-minutes comes as cancelled: stored as timed out, it reads as the
       // failure it is everywhere the job shows.
@@ -664,6 +665,7 @@ async function recordInstallation(
         ]);
       }
       await forgetInstallation(env, db, message.installationId);
+      forgetRecentInstallations(message.installationId);
     }
     return;
   }
@@ -800,7 +802,7 @@ export async function releaseRouteHolds(
 ) {
   const namespace = env.PROVIDER_RUNNER;
   if (message.action !== "completed" || !message.installationId || !namespace) return;
-  const { workspaceId } = await findInstallationAndWorkspace(db, message.installationId);
+  const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);
   if (!workspaceId) return;
   const labels = await routeHoldLabels(db, workspaceId);
   const run = {
