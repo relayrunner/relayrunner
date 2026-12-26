@@ -59,12 +59,12 @@ export function rawStretches(window: Window, buckets: Buckets, built: Window | n
 
 /** The decisions made in `stretches`, a group per workspace, bar, step and walk. */
 export function stretchesQuery(stretches: Stretch[], buckets: Buckets, workspaceId?: string) {
-  const start = sql`json_extract(stretch.value, '$[0]')`;
-  const end = sql`json_extract(stretch.value, '$[1]')`;
+  const start = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
+  const end = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
   const own = workspaceId ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
   // cross join: each stretch looks its decisions up in an index, in that order.
   return sql`
-    select ${decision.workspaceId} as workspaceId,
+    select ${decision.workspaceId} as "workspaceId",
       cast((${decision.createdAt} - ${buckets.origin}) / ${buckets.bucketMs} as integer) as bucket,
       ${decision.step} as step, ${decision.waitedAt} is not null as waited,
       ${decision.skipped} as skipped, count(*) as jobs
@@ -78,7 +78,7 @@ export function hoursQuery({ from, to }: Window, buckets: Buckets, workspaceId?:
   const own = workspaceId ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
   const since = sql`(${hours.hour} - ${buckets.origin})`;
   return sql`
-    select ${hours.workspaceId} as workspaceId,
+    select ${hours.workspaceId} as "workspaceId",
       cast(${since} / ${buckets.bucketMs} as integer) as bucket,
       nullif(${hours.step}, '') as step, ${hours.outcome} as outcome, ${hours.reason} as reason,
       sum(${hours.decisions}) as jobs

@@ -74,7 +74,7 @@ export function outcomeOf(
  */
 export function decisionGroupsQuery(from: number, to: number) {
   return sql`
-    select ${decision.workspaceId} as workspaceId,
+    select ${decision.workspaceId} as "workspaceId",
       ${decision.createdAt} - ${decision.createdAt} % ${sql.raw(String(HOUR_MS))} as hour,
       ${decision.step} as step, ${decision.waitedAt} is not null as waited,
       ${decision.skipped} as skipped, count(*) as decisions
@@ -118,8 +118,8 @@ async function buildHour(db: Db, hour: number) {
     db.$client
       .prepare(
         `insert into route_decision_hour (workspace_id, hour, step, outcome, reason, decisions)
-        select value ->> 'workspaceId', value ->> 'hour', value ->> 'step', value ->> 'outcome',
-          value ->> 'reason', value ->> 'decisions'
+        select value ->> 'workspaceId', cast(value ->> 'hour' as bigint), value ->> 'step',
+          value ->> 'outcome', value ->> 'reason', cast(value ->> 'decisions' as bigint)
         from json_each(?1) where value ->> 'workspaceId' in (select id from workspace)`,
       )
       .bind(JSON.stringify(rows)),

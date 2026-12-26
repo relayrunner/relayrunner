@@ -74,7 +74,7 @@ describe("Router: jobs wait for a full machine", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
     ])
@@ -443,7 +443,7 @@ describe("Router: jobs wait for a full machine", () => {
       const { installationId } = checklane(1);
       const spend = (usd: number) =>
         env.DB.prepare(
-          "insert into provider_spend_month (installation_id, month, provider, usd_micros, jobs) values (?1, ?2, 'checklane', ?3, 1) on conflict do update set usd_micros = excluded.usd_micros",
+          "insert into provider_spend_month (installation_id, month, provider, usd_micros, jobs) values (?1, ?2, 'checklane', ?3, 1) on conflict (installation_id, month, provider) do update set usd_micros = excluded.usd_micros",
         )
           .bind(installationId, monthOf(Date.now()).getTime(), usd * 1_000_000)
           .run();
@@ -767,7 +767,7 @@ describe("Router: jobs wait for a full machine", () => {
   test("a re-run of failed jobs on its old label waits for a full machine too", async () => {
     const now = Date.now();
     for (const sql of [
-      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', 1, ?1, ?1, ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', true, ?1, ?1, ?1)",
       "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, hosted, started_by_id, started_by_login, triggered_by_id, triggered_by_login, created_at) values ('w1', 1, 5, 1, 'machine', 'rr-0123456789ab', '[]', '[]', '[\"self-hosted\"]', '[]', '{}', 500, 'leonel', 500, 'leonel', ?1)",
       "insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name, event, started_by_id, started_by_login, triggered_by_id, triggered_by_login, head_sha, status, github_updated_at, created_at, updated_at) values (5, 2, 7, 1, 'leonel/cabal', 'push', 500, 'leonel', 500, 'leonel', 'abc', 'in_progress', ?1, ?1, ?1)",
     ])
@@ -870,7 +870,7 @@ describe("Router: GitHub's API limit", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'anyone', ?1, ?1)",
     ])
@@ -1480,7 +1480,7 @@ describe("Router: a machine that goes offline after the pick", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
     ])
@@ -1610,7 +1610,7 @@ describe("Router: a machine that goes offline after the pick", () => {
     const decision = (pickJobId: string, runner: string, machine: string) =>
       `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, started_by_id, started_by_login, triggered_by_id, triggered_by_login, created_at) values ('w1', 1, 5, 1, '${pickJobId}', 'machine', '${runner}', '[]', '[]', '["${machine}"]', '[]', '{}', ?2, ?3, ?2, ?3, ?1)`;
     await env.DB.prepare(
-      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', 1, ?1, ?1, ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', true, ?1, ?1, ?1)",
     )
       .bind(now)
       .run();

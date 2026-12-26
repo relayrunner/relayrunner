@@ -263,16 +263,19 @@ test("open alerts name a broken integration of this workspace only", async () =>
   expect((await alerts()).map(({ kind }) => kind)).toEqual(["provider-token"]);
 });
 
-test("reads a workspace's issues by key, never the whole table", async () => {
-  const { sql, params } = openIssues(db, workspace.id).toSQL();
-  const plan = await env.DB.prepare(`explain query plan ${sql}`)
-    .bind(...params)
-    .all<{ detail: string }>();
-  expect(plan.results.map(({ detail }) => detail)).toEqual([
-    expect.stringMatching(/^SCAN start VIRTUAL TABLE/),
-    expect.stringMatching(/^SEARCH health_issue USING INDEX \S+ \(key>\? AND key<\?\)/),
-  ]);
-});
+test.skipIf(testing.onPostgres)(
+  "reads a workspace's issues by key, never the whole table",
+  async () => {
+    const { sql, params } = openIssues(db, workspace.id).toSQL();
+    const plan = await env.DB.prepare(`explain query plan ${sql}`)
+      .bind(...params)
+      .all<{ detail: string }>();
+    expect(plan.results.map(({ detail }) => detail)).toEqual([
+      expect.stringMatching(/^SCAN start VIRTUAL TABLE/),
+      expect.stringMatching(/^SEARCH health_issue USING INDEX \S+ \(key>\? AND key<\?\)/),
+    ]);
+  },
+);
 
 test("a provider down for over 100 runner types still reaches the email and clears", async () => {
   const labels = Array.from({ length: 120 }, (_, index) => `depot-ubuntu-24.04-${index}`);

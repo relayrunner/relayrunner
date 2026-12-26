@@ -668,41 +668,44 @@ describe("GET /workspaces/:id/job-estimates", () => {
     }
   });
 
-  test("never reads the whole decisions table, whatever its statistics say", async () => {
-    const { add, read } = await twinRelays("plans", 8824);
-    // The two relays differ, so the job's earlier runs are read too.
-    await add({ pickJobId: "twin-1", machine: [] });
-    // Statistics from when the table was small make a full read look cheap.
-    await env.DB.exec("analyze");
-    await env.DB.exec(
-      "update sqlite_stat1 set stat = '10 10 10 1 1' where idx = 'route_decision_pick_idx'",
-    );
-    await env.DB.exec("analyze sqlite_schema");
-    const prepare = vi.spyOn(env.DB, "prepare");
-    try {
-      expect(await read()).toBeDefined();
-      const queries = new Set(prepare.mock.calls.map(([query]) => query));
-      const plans = new Map<string, string[]>();
-      for (const query of queries) {
-        if (!query.includes("route_decision")) continue;
-        const plan = await env.DB.prepare(`explain query plan ${query}`)
-          .bind(...(query.match(/\?/g) ?? []).map(() => null))
-          .all<{ detail: string }>();
-        plans.set(
-          query,
-          plan.results.map(({ detail }) => detail),
-        );
-      }
-      expect([...plans.keys()].some((query) => query.includes("as run cross join"))).toBe(true);
-      expect([...plans.values()].flat()).not.toContainEqual(
-        expect.stringMatching(/^SCAN (route_decision|route_decision_relay|d|a)\b/),
+  test.skipIf(testing.onPostgres)(
+    "never reads the whole decisions table, whatever its statistics say",
+    async () => {
+      const { add, read } = await twinRelays("plans", 8824);
+      // The two relays differ, so the job's earlier runs are read too.
+      await add({ pickJobId: "twin-1", machine: [] });
+      // Statistics from when the table was small make a full read look cheap.
+      await env.DB.exec("analyze");
+      await env.DB.exec(
+        "update sqlite_stat1 set stat = '10 10 10 1 1' where idx = 'route_decision_pick_idx'",
       );
-    } finally {
-      prepare.mockRestore();
-      await env.DB.exec("delete from sqlite_stat1");
       await env.DB.exec("analyze sqlite_schema");
-    }
-  });
+      const prepare = vi.spyOn(env.DB, "prepare");
+      try {
+        expect(await read()).toBeDefined();
+        const queries = new Set(prepare.mock.calls.map(([query]) => query));
+        const plans = new Map<string, string[]>();
+        for (const query of queries) {
+          if (!query.includes("route_decision")) continue;
+          const plan = await env.DB.prepare(`explain query plan ${query}`)
+            .bind(...(query.match(/\?/g) ?? []).map(() => null))
+            .all<{ detail: string }>();
+          plans.set(
+            query,
+            plan.results.map(({ detail }) => detail),
+          );
+        }
+        expect([...plans.keys()].some((query) => query.includes("as run cross join"))).toBe(true);
+        expect([...plans.values()].flat()).not.toContainEqual(
+          expect.stringMatching(/^SCAN (route_decision|route_decision_relay|d|a)\b/),
+        );
+      } finally {
+        prepare.mockRestore();
+        await env.DB.exec("delete from sqlite_stat1");
+        await env.DB.exec("analyze sqlite_schema");
+      }
+    },
+  );
 
   test("estimates a sandbox step from the runs there", async () => {
     const { workspaceId, cookie, db } = await routedWorkspace("sandboxed", 8814);

@@ -913,7 +913,7 @@ describe("GET /api/signals", () => {
           '["ubuntu-latest"]', 'success', 'runner', ${at - MINUTE}, ${at}, ${at}, ${at} from n`,
         `insert into pull_request_paths (installation_id, repository_id, pull_request_number,
           head_sha, areas, docs_only, read_at)
-        ${numbers} select ${ctx.installationId}, ${ctx.repositoryId}, i, 'sha', '["docs"]', 1, ${at}
+        ${numbers} select ${ctx.installationId}, ${ctx.repositoryId}, i, 'sha', '["docs"]', true, ${at}
           from n`,
       ].map((query) => env.DB.prepare(query)),
     );

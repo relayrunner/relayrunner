@@ -3,6 +3,7 @@ import { forgetRecentFailures, logExcerpt, MAX_EXCERPT_CHARS, MAX_LINES } from "
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { numbersIn } from "../db/values.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { DAILY_READ_ROWS } from "./day-reads.ts";
@@ -439,7 +440,7 @@ describe("a busy workspace's run list", () => {
       select ${first} + value, ${installationId}, 1 + value % 2, 'acme/' || (value % 2), ${first} + value,
         1, 'CI', 'lint', '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions',
         ${ended} - 65000, ${ended} - 60000, ${ended}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     await db.run(sql`
       insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name,
         workflow_name, event, actor_login, head_sha, status, conclusion, html_url, run_started_at,
@@ -447,7 +448,7 @@ describe("a busy workspace's run list", () => {
       select ${first} + value, 1, ${installationId}, 1 + value % 2, 'acme/' || (value % 2), 'CI', 'push',
         case when value % 10 = 0 then 'sam' else 'zach' end, 'abc', 'completed', 'success',
         'https://github.com/acme/app', ${ended} - 65000, ${ended}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     // One that began before the oldest run listed (200 hours ago) and is still going: a job finished
     // back then, another just now.
     await insert([
@@ -516,59 +517,62 @@ describe("a busy workspace's run list", () => {
     expect(byId.has(first - 3)).toBe(false);
   });
 
-  test("looks runs up by key and by branch, whatever the statistics say", async () => {
-    const { installationId, workspaceId } = await connectedWorkspace();
-    const db = createDb(env.DB);
-    const now = Date.now();
-    // Over 200 runs, all cancelled and longer than the stretch listed, so every lookup runs.
-    const first = 90_000_000 + installationId * 1000;
-    const many = JSON.stringify(Array.from({ length: 210 }, (_, i) => i + 1));
-    await db.run(sql`
+  test.skipIf(testing.onPostgres)(
+    "looks runs up by key and by branch, whatever the statistics say",
+    async () => {
+      const { installationId, workspaceId } = await connectedWorkspace();
+      const db = createDb(env.DB);
+      const now = Date.now();
+      // Over 200 runs, all cancelled and longer than the stretch listed, so every lookup runs.
+      const first = 90_000_000 + installationId * 1000;
+      const many = JSON.stringify(Array.from({ length: 210 }, (_, i) => i + 1));
+      await db.run(sql`
       insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name,
         workflow_name, event, head_branch, head_sha, status, conclusion, html_url, run_started_at,
         github_updated_at, created_at, updated_at)
       select ${first} + value, 1, ${installationId}, 1, 'acme/app', 'CI', 'push', 'main', 'abc', 'completed',
         'cancelled', 'https://github.com/acme/app', ${now} - value * 60000 - ${24 * HOUR},
         ${now} - value * 60000, 0, 0
-      from json_each(${many})`);
-    // An installation with few jobs makes a range of all of them look cheap.
-    await env.DB.exec("analyze");
-    await env.DB.exec(
-      "update sqlite_stat1 set stat = '100000 2 1' where idx = 'job_timing_installation_idx'",
-    );
-    await env.DB.exec("analyze sqlite_schema");
-    const prepare = vi.spyOn(env.DB, "prepare");
-    try {
-      await listRuns(db, workspaceId, { from: now - 14 * 24 * HOUR, to: now });
-      const queries = new Set(prepare.mock.calls.map(([query]) => query));
-      const used: string[] = [];
-      for (const query of queries) {
-        if (!query.includes("as wanted")) continue;
-        const plan = await env.DB.prepare(`explain query plan ${query}`)
-          .bind(...(query.match(/\?/g) ?? []).map(() => null))
-          .all<{ detail: string }>();
-        for (const { detail } of plan.results) {
-          const [, index] =
-            /^SEARCH (?:job_timing|workflow_run) USING INDEX (\S+)/.exec(detail) ?? [];
-          if (index) used.push(index);
-          expect(detail).not.toMatch(/^SCAN (job_timing|workflow_run)/);
-        }
-      }
-      expect(new Set(used)).toEqual(
-        new Set([
-          "job_timing_run_idx",
-          "sqlite_autoindex_workflow_run_1",
-          "workflow_run_branch_idx",
-        ]),
-      );
-    } finally {
-      prepare.mockRestore();
-      await env.DB.exec("drop table sqlite_stat1").catch(() =>
-        env.DB.exec("delete from sqlite_stat1"),
+      from ${numbersIn(many)} as n`);
+      // An installation with few jobs makes a range of all of them look cheap.
+      await env.DB.exec("analyze");
+      await env.DB.exec(
+        "update sqlite_stat1 set stat = '100000 2 1' where idx = 'job_timing_installation_idx'",
       );
       await env.DB.exec("analyze sqlite_schema");
-    }
-  });
+      const prepare = vi.spyOn(env.DB, "prepare");
+      try {
+        await listRuns(db, workspaceId, { from: now - 14 * 24 * HOUR, to: now });
+        const queries = new Set(prepare.mock.calls.map(([query]) => query));
+        const used: string[] = [];
+        for (const query of queries) {
+          if (!query.includes("as wanted")) continue;
+          const plan = await env.DB.prepare(`explain query plan ${query}`)
+            .bind(...(query.match(/\?/g) ?? []).map(() => null))
+            .all<{ detail: string }>();
+          for (const { detail } of plan.results) {
+            const [, index] =
+              /^SEARCH (?:job_timing|workflow_run) USING INDEX (\S+)/.exec(detail) ?? [];
+            if (index) used.push(index);
+            expect(detail).not.toMatch(/^SCAN (job_timing|workflow_run)/);
+          }
+        }
+        expect(new Set(used)).toEqual(
+          new Set([
+            "job_timing_run_idx",
+            "sqlite_autoindex_workflow_run_1",
+            "workflow_run_branch_idx",
+          ]),
+        );
+      } finally {
+        prepare.mockRestore();
+        await env.DB.exec("drop table sqlite_stat1").catch(() =>
+          env.DB.exec("delete from sqlite_stat1"),
+        );
+        await env.DB.exec("analyze sqlite_schema");
+      }
+    },
+  );
 });
 
 describe("runs that ended early", () => {
@@ -711,14 +715,14 @@ describe("workflow times and the job list", () => {
         queued_at, started_at, completed_at, created_at, updated_at)
       select 60000000 + value, ${installationId}, 1, 'acme/other', 70000000 + value, 1, 'Fill', 'fill',
         '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions', ${at} - 65000, ${at} - 60000, ${at}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     await db.run(sql`
       insert into workflow_run (id, run_attempt, installation_id, repository_id,
         repository_full_name, workflow_name, event, head_sha, status, conclusion, html_url, github_updated_at,
         created_at, updated_at)
       select 70000000 + value, 1, ${installationId}, 1, 'acme/other', 'Fill', 'push', 'abc', 'completed', 'success',
         'https://github.com/acme/other', ${at}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     const { db: watched, most } = testing.watchOverlap(db);
     expect(await read(watched)).toEqual(quiet);
     expect(most()).toBe(1);
@@ -780,8 +784,8 @@ describe("workflow times and the job list", () => {
 test("splitEnvs reads each environment", () => {
   const text = `["ubuntu-latest"]\u001fGitHub Actions\u001f\u001e,["rr-1"]\u001fDefault\u001fm1\u001e`;
   expect(splitEnvs(text)).toEqual([
-    `["ubuntu-latest"]\u001fGitHub Actions\u001f`,
     `["rr-1"]\u001fDefault\u001fm1`,
+    `["ubuntu-latest"]\u001fGitHub Actions\u001f`,
   ]);
   expect(splitEnvs(null)).toEqual([]);
 });

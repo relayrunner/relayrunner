@@ -59,7 +59,7 @@ interface BucketRow {
 }
 
 // The label set and runner group a job was sent with, as one string to match on in SQL.
-const COMBO = sql`${table.labels} || char(31) || coalesce(${table.runnerGroupName}, '')`;
+const COMBO = sql`${table.labels} || '\u001f' || coalesce(${table.runnerGroupName}, '')`;
 const comboOf = (labels: string, group: string | null) => `${labels}\u001f${group ?? ""}`;
 
 /**
@@ -90,9 +90,8 @@ export async function runnerReport(
     : sql`${windowWhere(workspaceId, since, to)} and ${table.machineId} is null`;
   // Cast, since D1 may bind the numbers as reals.
   const bucket = sql`cast((${table.completedAt} + ${offsetMs}) / ${bucketMs} as integer)`;
-  const groupBy = machineId
-    ? sql`${bucket}`
-    : sql`${table.labels}, ${table.runnerGroupName}, ${bucket}`;
+  // The bucket by its place: Postgres takes two copies of it for different values.
+  const groupBy = machineId ? sql`3` : sql`${table.labels}, ${table.runnerGroupName}, 3`;
 
   // A machine's jobs are found by its id; any other runner's by the label sets that map to it,
   // known once the day rows are in.
@@ -178,8 +177,8 @@ export async function runnerReport(
 // A machine's missed jobs, from its own range of job_timing_machine_idx.
 function machineMissed(db: Db, workspaceId: string, machineId: string, since: Date, to: number) {
   return db.all<MissedRow>(sql`
-    select null as labels, null as runner_group_name, ${table.machineId} as machine_id,
-      count(*) as missed
+    select null as labels, null as runner_group_name,
+      max(${table.machineId}) as machine_id, count(*) as missed
     from ${table}
     where ${table.machineId} = ${machineId}
       and ${table.installationId} = (

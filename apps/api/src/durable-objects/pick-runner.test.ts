@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
-import { createTestEnv } from "../testing.ts";
+import { createTestEnv, onPostgres } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
 import { overloadedD1 } from "../testing-d1.ts";
@@ -181,7 +181,7 @@ describe("a claimed relay while D1 is overloaded", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (70, 7, 'acme/app', 1, ?1, ?1, ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (70, 7, 'acme/app', true, ?1, ?1, ?1)",
     ])
       await env.DB.prepare(sql).bind(Date.now()).run();
     endsAt = 0;
@@ -279,20 +279,24 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
   }
 
-  test("asks again, as the same question, while the Router can't be reached", async () => {
-    unreachableRouter(5 * 60_000);
-    await run(0);
-    expect(runner.complete).toHaveBeenCalledTimes(1);
-    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
-      outputs: { runner: "ubuntu-latest" },
-    });
-    expect(route.mock.calls.length).toBeGreaterThan(2);
-    expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
-    // Nothing for Workers Issues to alert on.
-    expect(console.error).not.toHaveBeenCalled();
-  });
+  // Fake time runs out before a real connection answers, so these two can't run on Postgres.
+  test.skipIf(onPostgres)(
+    "asks again, as the same question, while the Router can't be reached",
+    async () => {
+      unreachableRouter(5 * 60_000);
+      await run(0);
+      expect(runner.complete).toHaveBeenCalledTimes(1);
+      expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
+        outputs: { runner: "ubuntu-latest" },
+      });
+      expect(route.mock.calls.length).toBeGreaterThan(2);
+      expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
+      // Nothing for Workers Issues to alert on.
+      expect(console.error).not.toHaveBeenCalled();
+    },
+  );
 
-  test("ends the job in time when the Router stays unreachable", async () => {
+  test.skipIf(onPostgres)("ends the job in time when the Router stays unreachable", async () => {
     unreachableRouter(Infinity);
     let answeredAt = Infinity;
     runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));

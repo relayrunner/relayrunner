@@ -20,13 +20,7 @@ async function call(path: string, cookie: string, init: RequestInit = {}, jwt = 
   return app.request(`/api/admin${path}`, { ...init, headers }, on);
 }
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 const setRole = (cookie: string, id: string, role: string | null) =>
   call(`/users/${id}`, cookie, { method: "PATCH", body: JSON.stringify({ role }) });
@@ -256,7 +250,7 @@ describe("/api/admin", () => {
     const other = await testing.signIn(env);
 
     expect((await setRole(op.cookie, other.user.id, "operator")).status).toBe(200);
-    const row = await env.DB.prepare("select role from user where id = ?")
+    const row = await env.DB.prepare('select role from "user" where id = ?')
       .bind(other.user.id)
       .first<{ role: string | null }>();
     expect(row?.role).toBe("operator");

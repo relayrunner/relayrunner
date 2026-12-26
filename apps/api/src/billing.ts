@@ -69,9 +69,9 @@ export async function syncSubscription(stripe: Stripe, db: Db, subscriptionId: s
         // One checkout sends several events: write only when something changed.
         setWhere: or(
           ne(table.stripeCustomerId, customerId),
-          sql`${table.stripeSubscriptionId} is not ${subscription.id}`,
-          sql`${table.subscriptionStatus} is not ${subscription.status}`,
-          sql`${table.cancelsAt} is not ${billing.cancelsAt?.getTime() ?? null}`,
+          sql`${table.stripeSubscriptionId} is distinct from ${subscription.id}`,
+          sql`${table.subscriptionStatus} is distinct from ${subscription.status}`,
+          sql`${table.cancelsAt} is distinct from ${billing.cancelsAt?.getTime() ?? null}`,
         ),
       })
       .returning({ workspaceId: table.workspaceId }),

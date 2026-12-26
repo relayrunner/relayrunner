@@ -154,7 +154,9 @@ export async function postInstallGroup(
   if (group.at(-1)!.key !== key && now - group[0]!.at.getTime() < MAX_HOLD_MS) return;
 
   const claims = await db.all<{ key: string }>(
-    sql`insert or ignore into ${sent} (key, sent_at) select value, ${now} from json_each(${JSON.stringify(group.map((row) => row.key))}) returning key`,
+    sql`insert into ${sent} (key, sent_at)
+      select value, ${now} from json_each(${JSON.stringify(group.map((row) => row.key))}) where true
+      on conflict do nothing returning key`,
   );
   const claimed = claims.map((row) => row.key);
   if (!claimed.length) return;

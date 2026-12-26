@@ -184,8 +184,8 @@ function jobGroupsQuery(from: SQL) {
       min(coalesce(${timing.queuedAt}, ${timing.startedAt})) as first_queued,
       max(${timing.completedAt}) as last_completed,
       group_concat(distinct case when not ${PICK} and ${RAN_ON_RUNNER} then ${timing.labels}
-        || char(31) || coalesce(${timing.runnerGroupName}, '')
-        || char(31) || coalesce(${timing.machineId}, '') || char(30) end) as envs,
+        || '\u001f' || coalesce(${timing.runnerGroupName}, '')
+        || '\u001f' || coalesce(${timing.machineId}, '') || '\u001e' end) as envs,
       ${SPANS} as spans
     from ${from}
     group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}`;
@@ -200,8 +200,8 @@ interface RunId {
 /** The runs as rows to join a table to: one bound value for all of them, since D1 takes at most 100. */
 const wantedRuns = (runs: RunId[]) =>
   sql`json_each(${JSON.stringify(runs.map((run) => [run.runId, run.runAttempt]))}) as wanted`;
-const WANTED_ID = sql`wanted.value ->> 0`;
-const WANTED_ATTEMPT = sql`wanted.value ->> 1`;
+const WANTED_ID = sql`cast(wanted.value ->> 0 as bigint)`;
+const WANTED_ATTEMPT = sql`cast(wanted.value ->> 1 as bigint)`;
 
 /**
  * The jobs of `runs` finished before `to`, grouped by run: a range of job_timing_run_idx for each. The
@@ -244,13 +244,14 @@ const mergeGroups = (a: JobGroup, b: JobGroup): JobGroup => ({
   spans: joined(a.spans, b.spans),
 });
 
-/** `labels␟group␟machine␞,...` → each environment's raw `labels␟group␟machine`. */
+/** `labels␟group␟machine␞,...` → each environment's raw `labels␟group␟machine`, in order. */
 export function splitEnvs(text: string | null): string[] {
   if (!text) return [];
   return text
     .split("\u001e")
     .map((part) => part.replace(/^,/, ""))
-    .filter(Boolean);
+    .filter(Boolean)
+    .sort();
 }
 
 /**
@@ -592,8 +593,10 @@ async function earlierOnBranch(source: JobSource, shown: RunSummary[], from: num
     source,
     summaryColumns,
     sql`from json_each(${JSON.stringify(cancelled)}) as wanted cross join ${table}
-      where ${table.repositoryId} = wanted.value ->> 0 and ${table.headBranch} = wanted.value ->> 1
-        and ${table.runStartedAt} > wanted.value ->> 2 and ${table.runStartedAt} <= wanted.value ->> 3
+      where ${table.repositoryId} = cast(wanted.value ->> 0 as bigint)
+        and ${table.headBranch} = wanted.value ->> 1
+        and ${table.runStartedAt} > cast(wanted.value ->> 2 as bigint)
+        and ${table.runStartedAt} <= cast(wanted.value ->> 3 as bigint)
         and ${inWorkspace(source.owner, table.installationId)}`,
   );
 }

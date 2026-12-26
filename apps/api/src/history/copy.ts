@@ -19,6 +19,7 @@ import {
 import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import { createDb, createReplicaDb, type Db, schema as d1Schema } from "../db/index.ts";
+import { jsonColumn } from "../db/values.ts";
 import type { Env } from "../env.ts";
 import { UNFINISHED_RETENTION_DAYS } from "../ingest/job-timings.ts";
 import { log } from "../log.ts";
@@ -245,7 +246,8 @@ async function copyTable(
       .where(
         and(
           ...keyNames.map(
-            (name, at) => sql`${fromColumns[name]} = changed.value ->> ${sql.raw(String(at))}`,
+            (name, at) =>
+              sql`${fromColumns[name]} = ${sql.raw(jsonColumn(`changed.value ->> ${at}`, fromColumns[name]!))}`,
           ),
         ),
       );
@@ -333,12 +335,13 @@ async function repeatLostDeletes(env: Env, historyDb: HistoryDb) {
   const { workflowJob, jobTiming, workflowRun, routeDecision, activityEvent } = history;
   const at = Date.now();
   const db = createDb(env.DB);
-  const goneFrom = async (from: SQLiteTable, columns: PgColumn[]) => {
+  const goneFrom = async (from: SQLiteTable & { id: SQLiteColumn }, columns: PgColumn[]) => {
     const ids = new Set<unknown>();
     for (const column of columns) for (const id of await distinct(historyDb, column)) ids.add(id);
+    const id = sql.raw(jsonColumn("value", from.id));
     const rows = await db.all<{ id: unknown }>(
-      sql`select value as id from json_each(${JSON.stringify([...ids])})
-        where value not in (select id from ${from})`,
+      sql`select ${id} as id from json_each(${JSON.stringify([...ids])})
+        where ${id} not in (select ${from.id} from ${from})`,
     );
     return rows.map((row) => row.id);
   };

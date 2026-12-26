@@ -259,26 +259,31 @@ describe("routingHealth", () => {
     expect(week.totals).toMatchObject({ relays: 8, routed: 3, p95WaitMs: 30 * MIN, waitingNow: 1 });
   });
 
-  test("seeks indexes and never reads a whole table, whatever its statistics say", async () => {
-    const db = createDb(env.DB);
-    const plan = async (query: SQL) =>
-      (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
-    const from = at(24 * HOUR).getTime();
-    const check = async () => {
-      const jobs = await plan(machineJobsQuery(db, from, now.getTime()).getSQL());
-      expect(jobs.join("\n")).toContain(
-        "workflow_job USING INDEX workflow_job_kind_created_idx (kind=? AND github_created_at>? AND github_created_at<?)",
-      );
-      expect(jobs).not.toContainEqual(expect.stringMatching(/^SCAN workflow_job\b/));
-    };
-    await check();
-    // Statistics from when the tables were small make a full read look cheap.
-    await env.DB.exec("analyze");
-    try {
+  test.skipIf(testing.onPostgres)(
+    "seeks indexes and never reads a whole table, whatever its statistics say",
+    async () => {
+      const db = createDb(env.DB);
+      const plan = async (query: SQL) =>
+        (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map(
+          (row) => row.detail,
+        );
+      const from = at(24 * HOUR).getTime();
+      const check = async () => {
+        const jobs = await plan(machineJobsQuery(db, from, now.getTime()).getSQL());
+        expect(jobs.join("\n")).toContain(
+          "workflow_job USING INDEX workflow_job_kind_created_idx (kind=? AND github_created_at>? AND github_created_at<?)",
+        );
+        expect(jobs).not.toContainEqual(expect.stringMatching(/^SCAN workflow_job\b/));
+      };
       await check();
-    } finally {
-      await env.DB.exec("delete from sqlite_stat1");
-      await env.DB.exec("analyze sqlite_schema");
-    }
-  });
+      // Statistics from when the tables were small make a full read look cheap.
+      await env.DB.exec("analyze");
+      try {
+        await check();
+      } finally {
+        await env.DB.exec("delete from sqlite_stat1");
+        await env.DB.exec("analyze sqlite_schema");
+      }
+    },
+  );
 });

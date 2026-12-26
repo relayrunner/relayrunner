@@ -42,7 +42,7 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 export async function waitingWorkspaces(db: Db, at: Date, ignoredGithubIds: number[] = []) {
   const { workspace, jobRollupHour: rollup } = schema;
   const jobsFrom = (bucket: number) =>
-    sql`(select coalesce(sum(value), 0) from json_each(${rollup.waitHist})
+    sql`(select coalesce(sum(cast(value as bigint)), 0) from json_each(${rollup.waitHist})
       where cast(key as integer) >= ${bucket})`;
   // A row per workspace and runner order step.
   const rows = await db.all<{
@@ -54,12 +54,12 @@ export async function waitingWorkspaces(db: Db, at: Date, ignoredGithubIds: numb
     over1h: number;
     unstarted: number;
   }>(sql`
-    select ${workspace.id} as workspaceId, ${workspace.installationId} as installationId,
+    select ${workspace.id} as "workspaceId", ${workspace.installationId} as "installationId",
       ${rollup.step} as step,
       sum(${rollup.waitedJobs}) as started,
       sum(${jobsFrom(OVER_15_MIN)}) as over15m,
       sum(${jobsFrom(OVER_1_HOUR)}) as over1h,
-      sum(case when ${rollup.ran} then 0 else ${rollup.jobs} end) as unstarted
+      sum(case when ${rollup.ran} = 1 then 0 else ${rollup.jobs} end) as unstarted
     from ${workspace} cross join ${rollup}
     where ${rollup.installationId} = ${workspace.installationId}
       and ${rollup.hour} >= ${at.getTime() - DAY_MS} and ${rollup.hour} < ${at.getTime()}

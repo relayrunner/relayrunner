@@ -253,7 +253,7 @@ export async function removeUser(env: Env, db: Db, userId: string) {
         and(
           mine,
           eq(schema.activityEvent.type, "member.removed"),
-          sql`json_extract(${schema.activityEvent.data}, '$.left') = 1`,
+          sql`cast(json_extract(${schema.activityEvent.data}, '$.left') as boolean)`,
         ),
       ),
     db.delete(schema.user).where(eq(schema.user.id, userId)),

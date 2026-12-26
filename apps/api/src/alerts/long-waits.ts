@@ -76,8 +76,8 @@ type WaitingJob = {
 export function waitingJobsQuery(now: number) {
   const { jobTiming: t, workflowJob: j, workspace: w, routeDecision: d } = schema;
   return sql`
-    select ${j.id} as id, ${w.id} as workspaceId, ${j.installationId} as installationId,
-      ${j.repositoryFullName} as repo, ${j.labels} ->> 0 as label, ${j.machineId} as machineId,
+    select ${j.id} as id, ${w.id} as "workspaceId", ${j.installationId} as "installationId",
+      ${j.repositoryFullName} as repo, ${j.labels} ->> 0 as label, ${j.machineId} as "machineId",
       ${j.updatedAt} as since,
       (select ${d.step} from ${d} where ${d.id} = ${jobRoutingPick}) as step
     from ${t} indexed by job_timing_unfinished_idx cross join ${j} cross join ${w}
@@ -293,11 +293,11 @@ async function waitedMachines(
     macAppVersion: string | null;
     ranLately: number;
   }>(sql`
-    select ${m.id} as machineId, ${m.name} as machine, ${m.source} as source,
-      ${m.cliVersion} as cliVersion, ${m.macAppVersion} as macAppVersion,
+    select ${m.id} as "machineId", ${m.name} as machine, ${m.source} as source,
+      ${m.cliVersion} as "cliVersion", ${m.macAppVersion} as "macAppVersion",
       exists (select 1 from ${j} where ${j.machineId} = ${m.id} and ${j.status} = 'in_progress')
         or exists (select 1 from ${t} where ${t.machineId} = ${m.id} and ${t.completedAt} >= ${since})
-        as ranLately
+        as "ranLately"
     from ${m}
     where ${m.id} in (select value from json_each(${JSON.stringify(ids)}))
       or ${m.routingLabel} in (select value from json_each(${JSON.stringify(labels)}))

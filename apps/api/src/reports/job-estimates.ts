@@ -389,7 +389,7 @@ async function pickedRuns(db: Db, ids: number[]) {
     })
     .from(sql`json_each(${JSON.stringify([...new Set(ids)])}) as pick`)
     .crossJoin(decision)
-    .where(sql`${decision.id} = pick.value`);
+    .where(sql`${decision.id} = cast(pick.value as bigint)`);
   const keyOf = (pick: { repositoryId: number; runId: number }) =>
     `${pick.repositoryId}:${pick.runId}`;
   const byRun = await readRuns(db, [
@@ -449,7 +449,10 @@ async function readRuns(db: Db, keys: number[][]) {
     .crossJoin(decision)
     .leftJoin(repo, eq(repo.id, decision.repositoryId))
     .leftJoin(installation, eq(installation.id, repo.installationId))
-    .where(sql`${decision.repositoryId} = run.value ->> 0 and ${decision.runId} = run.value ->> 1`)
+    .where(
+      sql`${decision.repositoryId} = cast(run.value ->> 0 as bigint)
+        and ${decision.runId} = cast(run.value ->> 1 as bigint)`,
+    )
     .orderBy(desc(decision.runAttempt), decision.id);
   const names = await relayNames(
     db,
@@ -503,7 +506,7 @@ async function relayNames(db: Db, ids: number[]) {
       .select({ decisionId: relay.decisionId, job: relay.job })
       .from(sql`json_each(${JSON.stringify(ids)}) as pick`)
       .crossJoin(relay)
-      .where(sql`${relay.decisionId} = pick.value`);
+      .where(sql`${relay.decisionId} = cast(pick.value as bigint)`);
     return new Map(rows.map(({ decisionId, job }) => [decisionId, job]));
   } catch (error) {
     // Until the table's migration has run.

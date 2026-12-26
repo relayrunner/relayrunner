@@ -1,0 +1,54 @@
+# D1 and Postgres
+
+The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Production, staging and self-hosted copies all still use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
+
+## How it works
+
+- [`src/db/postgres.ts`](../apps/api/src/db/postgres.ts) puts Postgres behind D1's API, so the app and Drizzle send it the same queries. It changes a query's text only where the two databases write the same thing differently, such as `?` and `$1`.
+- [`src/db/postgres-functions.ts`](../apps/api/src/db/postgres-functions.ts) defines the SQLite functions the queries use, such as `json_each`, in Postgres.
+- [`src/testing-postgres-schema.ts`](../apps/api/src/testing-postgres-schema.ts) makes the Postgres tables from D1's migrations, so there's one schema to keep: `src/db/schema.ts`.
+
+## Writing SQL that runs on both
+
+Queries built with Drizzle need no care. In SQL written by hand:
+
+| Instead of                              | Write                                                 | Because                                                                 |
+| --------------------------------------- | ----------------------------------------------------- | ----------------------------------------------------------------------- |
+| `id = value` from `json_each`           | `id = cast(value as bigint)`                          | Postgres reads everything out of JSON as text                           |
+| `cast(x as integer)` for an id or time  | `cast(x as bigint)`                                   | `integer` is 32 bits in Postgres                                        |
+| `cast(x as real)`                       | `cast(x as double precision)`                         | `real` is 32 bits in Postgres                                           |
+| `a is b`, `a is not b`                  | `a is not distinct from b`, `a is distinct from b`    | Postgres takes `is` only before `null`, `true` and `false`              |
+| `insert or ignore`, `insert or replace` | `on conflict do nothing`, `on conflict (…) do update` | SQLite only                                                             |
+| `set n = n + excluded.n`                | `set n = my_table.n + excluded.n`                     | `n` could be either row's                                               |
+| `cross join t on …`                     | `cross join t where …`                                | Postgres takes no `on` there                                            |
+| `1` and `0` for a boolean column        | `true` and `false`                                    | Postgres doesn't mix them                                               |
+| `as workspaceId`                        | `as "workspaceId"`                                    | Postgres lowercases a name without quotes                               |
+| `user`                                  | `"user"`                                              | It's a keyword in Postgres                                              |
+| `char(31)`, `printf(…)`                 | The character itself, or a bound value                | SQLite only                                                             |
+| A column that isn't in `group by`       | `max(…)`, or `row_number()` to pick a row             | SQLite takes it from any row, and from the `max()` row when there's one |
+| Grouping by an expression with a value  | `group by 3`, its place in the list                   | The value is bound twice, so Postgres sees two expressions              |
+
+Two things don't fail but answer differently:
+
+- Rows without an `order by` come back in another order.
+- `like` ignores case in SQLite only, so lowercase what it matches.
+
+## Running the tests on Postgres
+
+Tests use an in-memory D1, unless `TEST_POSTGRES_URL` points at a server. Then each test gets its own database there. A run needs about 5 GB of disk and drops its databases at the end. Use a server with nothing else on it:
+
+```sh
+docker run --rm -d --name relayrunner-tests -p 5433:5432 \
+  -e POSTGRES_HOST_AUTH_METHOD=trust postgres:18 \
+  -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=600
+TEST_POSTGRES_URL=postgres://postgres@localhost:5433/postgres pnpm vitest run apps/api
+```
+
+CI does this once a day on `main`, and on pull requests that change the layer ([workflow](../.github/workflows/postgres-tests.yml)). A query that only D1 takes shows up there, not in the pull request that added it.
+
+A few tests can't run on Postgres, such as ones that check SQLite's query plans. They're marked `test.skipIf(testing.onPostgres)`.
+
+## Before the switch
+
+- A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused.
+- Postgres picks its own indexes and join order, whatever `indexed by` and `cross join` say, and the tests that check for full table reads only run on SQLite. Check the plans of the queries on the big tables (`job_timing`, `workflow_run`, `route_decision`) against a full copy.
