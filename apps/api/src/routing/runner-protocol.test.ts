@@ -1,10 +1,13 @@
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
+import { overloadedD1 } from "../testing-d1.ts";
 import {
   decodeJitConfig,
   latestRunnerVersion,
+  RUNNER_RELEASES_SYNC,
   RUNNER_VERSION_TTL_MS,
+  SYNC_STALLED_MS,
   resetRunnerVersionCache,
   RunnerClient,
   waitForJob,
@@ -353,44 +356,100 @@ describe("latestRunnerVersion", () => {
     }
   });
 
-  test("falls back to the newest saved release when GitHub fails and none is known", async () => {
+  test("reads the newest saved release without asking github.com", async () => {
     const db = createDb((await createTestEnv()).DB);
     await db.insert(schema.runnerRelease).values([
       { version: "2.338.0", publishedAt: new Date("2026-10-30T00:00:00Z") },
       { version: "2.338.2", publishedAt: new Date("2026-11-19T00:00:00Z") },
     ]);
-    const fetcher = vi.fn(async () => new Response(null, { status: 504 }));
+    const fetcher = vi.fn(redirect("2.339.0"));
     vi.stubGlobal("fetch", fetcher);
     await expect(latestRunnerVersion({ db, now: 0 })).resolves.toBe("2.338.2");
-    // Kept like a looked-up version: the next pick doesn't wait on github.com.
+    // The cron saves a newer release: this isolate keeps its copy for the hour, then reads again.
+    await db
+      .insert(schema.runnerRelease)
+      .values({ version: "2.339.0", publishedAt: new Date("2026-12-10T00:00:00Z") });
+    await expect(latestRunnerVersion({ db, now: RUNNER_VERSION_TTL_MS - 1 })).resolves.toBe(
+      "2.338.2",
+    );
+    await expect(latestRunnerVersion({ db, now: RUNNER_VERSION_TTL_MS })).resolves.toBe("2.339.0");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  test("uses the highest saved release, not the one published last", async () => {
+    const db = createDb((await createTestEnv()).DB);
+    await db.insert(schema.runnerRelease).values([
+      { version: "2.339.0", publishedAt: new Date("2026-12-01T00:00:00Z") },
+      { version: "2.338.3", publishedAt: new Date("2026-12-10T00:00:00Z") },
+      { version: "2.99.0", publishedAt: new Date("2024-01-01T00:00:00Z") },
+    ]);
+    await expect(latestRunnerVersion({ db })).resolves.toBe("2.339.0");
+  });
+
+  test("asks github.com too once the hourly sync has failed for a day", async () => {
+    const db = createDb((await createTestEnv()).DB);
+    const now = Date.parse("2026-12-26T00:00:00Z");
+    await db
+      .insert(schema.runnerRelease)
+      .values({ version: "2.338.2", publishedAt: new Date("2026-11-19T00:00:00Z") });
+    const failingSince = (firstFailedAt: number, clearedAt: Date | null = null) =>
+      db
+        .insert(schema.healthIssue)
+        .values({
+          key: `cron:${RUNNER_RELEASES_SYNC}`,
+          kind: "cron",
+          error: "Could not list actions/runner releases. Status 403.",
+          failures: 30,
+          firstFailedAt: new Date(firstFailedAt),
+          clearedAt,
+        })
+        .onConflictDoUpdate({
+          target: schema.healthIssue.key,
+          set: { firstFailedAt: new Date(firstFailedAt), clearedAt },
+        });
+    const fetcher = vi.fn(redirect("2.339.0"));
+    vi.stubGlobal("fetch", fetcher);
+
+    // Failing for an hour, or failed for days and since fixed: the saved releases are trusted.
+    await failingSince(now - 60 * 60 * 1000);
+    await expect(latestRunnerVersion({ db, now })).resolves.toBe("2.338.2");
+    resetRunnerVersionCache();
+    await failingSince(now - 3 * SYNC_STALLED_MS, new Date(now));
+    await expect(latestRunnerVersion({ db, now })).resolves.toBe("2.338.2");
+    expect(fetcher).not.toHaveBeenCalled();
+
+    resetRunnerVersionCache();
+    await failingSince(now - SYNC_STALLED_MS - 1);
+    await expect(latestRunnerVersion({ db, now })).resolves.toBe("2.339.0");
+    // github.com is down as well: the saved release, kept so the next pick doesn't wait again.
+    resetRunnerVersionCache();
+    const down = vi.fn(async () => new Response(null, { status: 504 }));
+    vi.stubGlobal("fetch", down);
+    await expect(latestRunnerVersion({ db, now })).resolves.toBe("2.338.2");
+    await expect(latestRunnerVersion({ db, now: now + 60_000 })).resolves.toBe("2.338.2");
+    expect(down).toHaveBeenCalledTimes(1);
+  });
+
+  test("asks github.com when D1 has no release yet", async () => {
+    const db = createDb((await createTestEnv()).DB);
+    const fetcher = vi.fn(redirect("2.338.2"));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(latestRunnerVersion({ db, now: 0 })).resolves.toBe("2.338.2");
+    // Kept for the hour: the next pick reads neither D1 nor github.com.
     await expect(latestRunnerVersion({ db, now: 60_000 })).resolves.toBe("2.338.2");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test("asks github.com when D1 can't be read", async () => {
+    const unreadable = createDb(overloadedD1((await createTestEnv()).DB, () => Infinity));
+    vi.stubGlobal("fetch", redirect("2.338.2"));
+    await expect(latestRunnerVersion({ db: unreadable })).resolves.toBe("2.338.2");
   });
 
   test("still fails when GitHub fails and D1 has no release", async () => {
     const db = createDb((await createTestEnv()).DB);
     vi.stubGlobal("fetch", async () => new Response(null, { status: 504 }));
     await expect(latestRunnerVersion({ db })).rejects.toThrow("Status 504");
-  });
-
-  test("shares the version through the location's cache", async () => {
-    const stored = new Map<string, Response>();
-    vi.stubGlobal("caches", {
-      default: {
-        match: async (key: string) => stored.get(key)?.clone(),
-        put: async (key: string, response: Response) => void stored.set(key, response),
-      },
-    });
-    vi.stubGlobal("fetch", redirect("2.338.2"));
-    await latestRunnerVersion({ now: 0 });
-    resetRunnerVersionCache(); // another isolate in the same location
-    const fetcher = vi.fn(redirect("2.339.0"));
-    vi.stubGlobal("fetch", fetcher);
-    await expect(latestRunnerVersion({ now: 60_000 })).resolves.toBe("2.338.2");
-    expect(fetcher).not.toHaveBeenCalled();
-    resetRunnerVersionCache();
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 520 }));
-    await expect(latestRunnerVersion({ now: 5 * RUNNER_VERSION_TTL_MS })).resolves.toBe("2.338.2");
   });
 });
 

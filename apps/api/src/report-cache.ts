@@ -94,7 +94,7 @@ function remember(key: string, value: unknown, until: number, bytes: number) {
 }
 
 /** The Cache API in Workers; none under Node (tests). */
-export function edgeCache(): Cache | undefined {
+function edgeCache(): Cache | undefined {
   return (globalThis as { caches?: CacheStorage & { default?: Cache } }).caches?.default;
 }
 
