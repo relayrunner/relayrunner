@@ -7,98 +7,93 @@ import { causedBy, isOverloaded, isRetryable, markUnsaved } from "./errors.ts";
  * run/raw, batch, exec and withSession. Connect with pg's `pipeline` option, or every statement
  * waits for the answer to the one before.
  *
- * With `idleMs`, the connection closes when nothing has used it for that long, and the next query
+ * With `idleMs`, the connections close when nothing has used them for that long, and the next query
  * opens another. A Durable Object can't hibernate while it has one open.
  *
  * It changes as little SQL as it can. A query that only SQLite understands is better rewritten so
  * that both do, and SQLite functions with no rewrite are defined in Postgres (postgres-functions.ts).
  */
 export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1Database {
-  // Opened for the first query, and again for the next one after it drops.
-  let connection: Promise<Client> | undefined;
-  const connected = () => {
-    if (connection) return connection;
-    const opening = connect();
-    const forget = () => {
-      if (connection === opening) connection = undefined;
-    };
-    // The query that was running gets the error. Unheard, it would also be an uncaught one.
-    opening.then((client) => client.on("error", forget).on("end", forget), forget);
-    return (connection = opening);
-  };
-  // After a failover the old primary may keep its connections, and refuse every write on them.
-  const leaveIfAway = async (client: Client, error: unknown) => {
-    if (!isRetryable(error)) return;
-    // Reads sent together fail together, and by the last one there may be a new connection.
-    if ((await connection?.catch(() => {})) === client) connection = undefined;
-    client.end().catch(() => {});
-  };
-
-  // One connection, so a write's transaction has to keep every other statement out. Reads only
-  // wait for the writes before them, and go out together.
-  let lastWrite: Promise<unknown> = Promise.resolve();
-  let everything: Promise<unknown> = Promise.resolve();
+  type Connection = { client: Promise<Client>; running: number; isWriting: boolean };
+  type Work = { isWrite: boolean; start: (connection: Connection) => Promise<void> };
+  const connections = new Set<Connection>();
+  const waiting: Work[] = [];
   let idle: ReturnType<typeof setTimeout> | undefined;
-  const wait = (forAll: Promise<unknown>) => {
-    everything = forAll;
-    clearTimeout(idle);
-    if (idleMs === undefined) return;
-    void forAll.then(() => {
-      if (everything === forAll) idle = setTimeout(close, idleMs);
+
+  const open = () => {
+    const connection: Connection = { client: connect(), running: 0, isWriting: false };
+    const forget = () => connections.delete(connection);
+    // The query that was running gets the error. Unheard, it would also be an uncaught one.
+    connection.client.then((client) => client.on("error", forget).on("end", forget), forget);
+    connections.add(connection);
+    return connection;
+  };
+  const close = (connection: Connection) => {
+    connections.delete(connection);
+    connection.client.then((client) => client.end()).catch(() => {});
+  };
+  // A write's transaction needs a connection to itself. Reads go out together on one.
+  const free = (isWrite: boolean) => {
+    for (const each of connections) if (!each.isWriting && !(isWrite && each.running)) return each;
+    return connections.size < MAX_CONNECTIONS ? open() : undefined;
+  };
+  // In the order they came, so reads can't keep a write waiting.
+  const startWaiting = () => {
+    for (let next = waiting[0]; next; next = waiting[0]) {
+      const connection = free(next.isWrite);
+      if (!connection) return;
+      waiting.shift();
+      connection.running += 1;
+      connection.isWriting = next.isWrite;
+      void next.start(connection).then(() => {
+        connection.running -= 1;
+        connection.isWriting = false;
+        startWaiting();
+        if (idleMs === undefined || waiting.length > 0) return;
+        if ([...connections].some(({ running }) => running)) return;
+        clearTimeout(idle);
+        idle = setTimeout(() => connections.forEach(close), idleMs);
+      });
+    }
+  };
+  const use = <T>(isWrite: boolean, work: (client: Client) => Promise<T>) =>
+    new Promise<T>((resolve, reject) => {
+      clearTimeout(idle);
+      const start = async (connection: Connection) => {
+        try {
+          const client = await connection.client.catch((error) => {
+            throw markUnsaved(error);
+          });
+          resolve(await work(client));
+        } catch (error) {
+          // After a failover the old primary may keep its connections, and refuse every write on them.
+          if (isRetryable(error)) close(connection);
+          reject(error);
+        }
+      };
+      waiting.push({ isWrite, start });
+      startWaiting();
     });
-  };
-  const close = () => {
-    const closing = connection;
-    connection = undefined;
-    closing?.then((client) => client.end()).catch(() => {});
-  };
-  const afterWrites = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = lastWrite.then(work);
-    // Without their rows, which would pile up here until the next write.
-    wait(Promise.allSettled([everything, next]).then(() => {}));
-    return next;
-  };
-  const alone = <T>(work: () => Promise<T>): Promise<T> => {
-    const next = everything.then(work);
-    lastWrite = next.then(
-      () => {},
-      () => {},
-    );
-    wait(lastWrite);
-    return next;
-  };
 
   /**
    * D1 runs one query at a time. Postgres runs them side by side, so each write is a serializable
    * transaction: when two would end differently than one after the other, Postgres refuses one, and
    * it runs again. A write is a whole statement or batch, so nothing outside it is repeated.
    */
-  const write = (statements: Statement[], rowMode?: "array") =>
-    alone(async () => {
-      // All of them before the first goes out, so one that can't be sent doesn't split the batch.
-      const queries = statements.map((each) => each.query(rowMode));
-      for (let tries = 1; ; tries++) {
-        const client = await connected().catch((error) => {
-          throw markUnsaved(error);
-        });
-        const [error, results] = await transaction(client, queries);
-        if (results) return results;
-        await leaveIfAway(client, error);
+  const write = async (statements: Statement[], rowMode?: "array") => {
+    // All of them before the first goes out, so one that can't be sent doesn't split the batch.
+    const queries = statements.map((each) => each.query(rowMode));
+    for (let tries = 1; ; tries++) {
+      try {
+        return await use(true, (client) => transaction(client, queries));
+      } catch (error) {
         if (tries === MAX_TRIES || !isConflict(error)) throw error;
         await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
       }
-    });
+    }
+  };
 
-  const read = (query: Query) =>
-    afterWrites(async () => {
-      const client = await connected();
-      try {
-        return await client.query<Row>(query);
-      } catch (error) {
-        await leaveIfAway(client, error);
-        throw error;
-      }
-    });
+  const read = (query: Query) => use(false, (client) => client.query<Row>(query));
 
   class Statement {
     readonly sql: string;
@@ -141,7 +136,7 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
     // D1 runs a batch as one transaction.
     batch: async (statements: Statement[]) => (await write(statements)).map(answer),
     exec: async (sql: string) => {
-      await read({ text: sql });
+      await use(true, (client) => client.query(sql));
       return { count: 1, duration: 0 };
     },
     // Reads and writes share one database, so there's no replica to keep up with.
@@ -150,6 +145,8 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
   return d1 as unknown as D1Database;
 }
 
+/** A Worker can open six things at a time, and calls to GitHub and the providers count too. */
+const MAX_CONNECTIONS = 5;
 const MAX_TRIES = 12;
 const retryWithinMs = (tries: number) => Math.min(5 * 2 ** tries, 500);
 
@@ -160,7 +157,7 @@ const hasCode = (error: unknown, codes: string[]) =>
   codes.includes((error as { code?: string } | undefined)?.code ?? "");
 
 /**
- * Sends one write, and gives either its error or its results. The commit goes out behind the
+ * Sends one write, and gives its results. The commit goes out behind the
  * statements, without waiting for them: when one fails, Postgres refuses the rest and rolls back.
  *
  * A lone statement goes out right behind the begin too. Were only the begin to fail, the statement
@@ -169,10 +166,10 @@ const hasCode = (error: unknown, codes: string[]) =>
  */
 async function transaction(client: Client, queries: Query[]) {
   const begun = client.query("begin isolation level serializable");
-  if (queries.length > 1) {
-    const error = await begun.then(() => {}, markUnsaved);
-    if (error) return [error] as const;
-  }
+  if (queries.length > 1)
+    await begun.catch((error) => {
+      throw markUnsaved(error);
+    });
   const sent = Promise.all(queries.map((query) => client.query<Row>(query)));
   const [begin, results, commit] = await Promise.allSettled([begun, sent, client.query("commit")]);
   if (results.status === "rejected") {
@@ -180,10 +177,10 @@ async function transaction(client: Client, queries: Query[]) {
     // commit went through, like a connection that was lost.
     const errors = [begin.status === "rejected" && begin.reason, results.reason];
     const refused = errors.find(isRefused);
-    return [refused ? markUnsaved(refused) : results.reason] as const;
+    throw refused ? markUnsaved(refused) : results.reason;
   }
-  if (begin.status === "fulfilled" && commit.status === "rejected") return [commit.reason] as const;
-  return [undefined, results.value] as const;
+  if (begin.status === "fulfilled" && commit.status === "rejected") throw commit.reason;
+  return results.value;
 }
 
 // What comes back instead of running a statement: Postgres is shutting down, starting up or only

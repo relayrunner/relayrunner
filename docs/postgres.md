@@ -30,7 +30,7 @@ So a batch of six takes two trips, and six writes in a row take six.
 
 ## Connections
 
-Each request, queue batch and cron run gets a connection of its own, because a Worker can't share one between them. A Durable Object keeps one for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens it, and it closes after a second without one, because an object with an open connection can't hibernate. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
+Each request, queue batch and cron run gets connections of its own, because a Worker can't share one between them. A Durable Object keeps them for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens one, and they close after a second without a query, because an object with an open connection can't hibernate. Reads go out together on one, and each write gets one to itself, up to 5 in all, so the writes of a batch of webhooks don't wait for each other. Don't count on two queries running in the order they were sent, unless the first was awaited. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
 
 A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `cloudflare:workers` always has D1.
 

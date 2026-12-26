@@ -185,6 +185,10 @@ describe.skipIf(!onPostgres)("trips to Postgres", () => {
       batch: (statements: D1PreparedStatement[]) => db.batch(statements),
       count: () => db.prepare("select published_at as n from runner_release").first("n"),
       add: () => db.prepare("update runner_release set published_at = published_at + 1"),
+      slow: () =>
+        db
+          .prepare("update runner_release set version = version where pg_sleep(0.2) is not null")
+          .run(),
       addAgain: () => db.prepare("insert into runner_release values ('1', 0)"),
     };
   }
@@ -212,12 +216,17 @@ describe.skipIf(!onPostgres)("trips to Postgres", () => {
     expect(await count()).toBe(1);
   });
 
-  test("reads share one, and see only the writes asked for before them", async () => {
-    const { log, add, count } = await watched();
-    const [one, two, , three] = await Promise.all([count(), count(), add().run(), count()]);
-    expect([one, two, three]).toEqual([0, 0, 1]);
-    expect(log.slice(0, 5).join(", ")).toBe(
-      "select sent, select sent, select answered, select answered, begin sent",
-    );
+  test("reads share one, and don't wait for a slow write", async () => {
+    const { log, slow, count } = await watched();
+    const done: string[] = [];
+    await Promise.all([
+      slow().then(() => done.push("write")),
+      Promise.all([count(), count()]).then(() => done.push("reads")),
+    ]);
+    expect(done).toEqual(["reads", "write"]);
+    expect(log.filter((line) => line.startsWith("select")).slice(0, 2)).toEqual([
+      "select sent",
+      "select sent",
+    ]);
   });
 });
