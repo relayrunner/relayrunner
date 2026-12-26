@@ -367,7 +367,26 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     env.DB = DB;
     expect(await copy()).toBeNull();
     await new Promise((resolve) => setTimeout(resolve, 450));
-    expect(await copy({ slowMs: -1 })).toBeNull();
+    let answers = 0;
+    // Every query is slow, or only the first.
+    const slowD1 = (slow: number) =>
+      new Proxy(DB, {
+        get(target, name) {
+          const value = Reflect.get(target, name);
+          if (name !== "prepare") return typeof value === "function" ? value.bind(target) : value;
+          return (sql: string) => {
+            answers += 1;
+            const until = Date.now() + (answers <= slow ? 25 : 0);
+            while (Date.now() < until);
+            return target.prepare(sql);
+          };
+        },
+      });
+    env.DB = slowD1(1);
+    expect(await copy({ slowMs: 20 })).toMatchObject({ tablesLeft: [] });
+    answers = 0;
+    env.DB = slowD1(Infinity);
+    expect(await copy({ slowMs: 20, rereadMs: 0 })).toBeNull();
     const [state] = await query("select paused_until, holder from d1_copy.state");
     expect(state.paused_until).toBeGreaterThan(Date.now() + 60_000);
     expect(state.holder).toBeNull();
@@ -431,6 +450,24 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(lookups).toHaveLength(TABLES.length);
     expect(pages).toHaveLength(TABLES.length);
     await expectNoScans(DB, [...lookups, ...pages]);
+  });
+
+  test("copies a table again when a migration gave it a column", async () => {
+    await addUsage(1, "a");
+    await copy();
+    const table = TABLES.find(({ name }) => name === "actions_usage")!;
+    const { columns } = table;
+    table.columns = columns.filter((column) => column !== "quantity");
+    try {
+      await copy();
+      // The migration fills it, and the Worker from before the deploy copies the rows without it.
+      await d1("update actions_usage set quantity = 5");
+      expect(await copy()).toMatchObject({ changes: 1, saved: 0 });
+    } finally {
+      table.columns = columns;
+    }
+    expect(await copy()).toMatchObject({ tablesLeft: [], saved: 1, missed: [] });
+    expect(await usage()).toMatchObject([{ quantity: 5 }]);
   });
 
   test("compares every table again once it's closing", async () => {

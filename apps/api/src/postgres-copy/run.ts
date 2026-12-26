@@ -17,7 +17,7 @@ export type Pace = {
   restFactor: number;
   /** The time in SQL a page aims for: a slower one makes the next page smaller. */
   pageMs: number;
-  /** A read that ran, or waited its turn, this long means D1 is busy, and copying stops. */
+  /** Two reads in a row that ran, or waited their turn, this long mean D1 is busy, and copying stops. */
   slowMs: number;
   /** How long it then leaves D1 alone. */
   pauseMs: number;
@@ -64,8 +64,9 @@ const STATE = `
   create table if not exists d1_copy.progress (
     table_name text primary key, position text, passes int not null default 0,
     rows bigint not null default 0, differed bigint not null default 0,
-    last_rows bigint, last_differed bigint, done_at bigint, page_size int
+    last_rows bigint, last_differed bigint, done_at bigint, page_size int, columns text
   );
+  alter table d1_copy.progress add column if not exists columns text;
   -- Rows the other database didn't take, tried again in every run.
   create table if not exists d1_copy.leftover (
     table_name text, row_key text, error text not null, tried_at bigint not null,
@@ -106,6 +107,8 @@ export abstract class Run {
   readonly stopAt: number;
   /** D1 is left alone until then. */
   restUntil = 0;
+  /** One slow answer can be the network, even from an idle D1. */
+  private lastWasSlow = false;
   /** Rows per page, by table. */
   readonly pageSizes = new Map<string, number>();
   readonly total = { changes: 0, pages: 0, saved: 0, deleted: 0 };
@@ -131,6 +134,7 @@ export abstract class Run {
     try {
       await this.turnAround();
       await this.watchChanges();
+      await this.noteColumns();
       await this.retryLeftovers();
       await this.countLeftovers();
       let lookAt = 0;
@@ -215,6 +219,20 @@ export abstract class Run {
     log.info("postgres_copy.turned", "the copy between D1 and Postgres starts", { to: this.to });
   }
 
+  /**
+   * Has a table copied again when its columns changed. A migration runs before the Worker that knows
+   * its new column is deployed, so rows it filled may have been copied without that column.
+   */
+  private async noteColumns() {
+    await this.client.query(
+      `update d1_copy.progress as p set
+          position = null, done_at = null, passes = 0, rows = 0, differed = 0, columns = now.columns
+        from json_to_recordset($1) as now (name text, columns text)
+        where p.table_name = now.name and p.columns is distinct from now.columns`,
+      [JSON.stringify(TABLES.map(({ name, columns }) => ({ name, columns: names(columns) })))],
+    );
+  }
+
   private async takeLease() {
     const now = Date.now();
     const { rowCount } = await this.client.query(
@@ -270,7 +288,7 @@ export abstract class Run {
     }
   }
 
-  /** Asks D1, and has the next query wait. Stops the run when D1 is slow. */
+  /** Asks D1, and has the next query wait. Stops the run when D1 is slow twice in a row. */
   protected async timed<T>(query: () => Promise<T>) {
     let started = 0;
     const result = await this.ask(() => {
@@ -279,8 +297,12 @@ export abstract class Run {
     });
     // The wait for D1's queue is in the time it took, but not in the time SQL ran.
     const tookMs = Date.now() - started;
-    if (tookMs > this.pace.slowMs) throw new Busy(`a query took ${tookMs} ms`);
-    this.restUntil = Date.now() + tookMs * this.pace.restFactor;
+    const { slowMs, restFactor } = this.pace;
+    const isSlow = tookMs > slowMs;
+    if (isSlow && this.lastWasSlow) throw new Busy(`a second query in a row took ${tookMs} ms`);
+    this.lastWasSlow = isSlow;
+    // Not longer, because Postgres ends a transaction that waits 15 seconds.
+    this.restUntil = Date.now() + Math.min(tookMs, slowMs) * restFactor;
     return result;
   }
 
@@ -358,13 +380,20 @@ export abstract class Run {
     differed: number,
   ) {
     const { rows } = await this.client.query(
-      `insert into d1_copy.progress as p (table_name, position, rows, differed, page_size)
-        values ($1, $2, $3, $4, $5)
+      `insert into d1_copy.progress as p (table_name, position, rows, differed, page_size, columns)
+        values ($1, $2, $3, $4, $5, $6)
         on conflict (table_name) do update set position = excluded.position,
           rows = p.rows + excluded.rows, differed = p.differed + excluded.differed,
           page_size = excluded.page_size
         returning rows, differed, passes`,
-      [table.name, last ? JSON.stringify(last) : null, count, differed, this.pageSize(table)],
+      [
+        table.name,
+        last ? JSON.stringify(last) : null,
+        count,
+        differed,
+        this.pageSize(table),
+        names(table.columns),
+      ],
     );
     if (last) return;
     await this.client.query(

@@ -50,13 +50,13 @@ Where `APP_DATABASE_COPY` is `on` or `closing` and `APP_DB` is bound, a one-minu
 
 Both ways work alike:
 
-- **Every table is read whole once**, a page at a time in key order. After that, triggers list each changed row's key, and the copier reads those rows again. The copier makes the triggers itself. When a table's triggers are gone, for example because a migration rebuilt it, it makes them again and reads that table from the start.
+- **Every table is read whole once**, a page at a time in key order. After that, triggers list each changed row's key, and the copier reads those rows again. The copier makes the triggers itself. When a table's triggers are gone, for example because a migration rebuilt it, it makes them again and reads that table from the start. It also does that when a table got a new column.
 - **Only rows that differ are written**, so every pass is also a comparison. After a table's first pass, another should find nothing. When it does, `postgres_copy.missed` is logged and the rows are fixed.
 - **It turns around only when the copy is finished.** After a change of `APP_DATABASE`, it refuses to start while the last direction still has tables, changes or refused rows left, because those rows would be deleted. Setting `APP_DATABASE` too early therefore logs an error every minute and changes nothing in D1.
 
 What differs:
 
-- **To Postgres**, only big tables have triggers, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts). Small ones are read whole every five minutes, which costs D1 less. The copier leaves room for everything else on D1: it waits four times as long as each read took, and makes pages smaller when they're slow. When a read takes over a second or D1 turns one away, it stops for five minutes and logs `postgres_copy.paused`.
+- **To Postgres**, only big tables have triggers, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts). Small ones are read whole every five minutes, which costs D1 less. The copier leaves room for everything else on D1: it waits four times as long as each read took, and makes pages smaller when they're slow. When two reads in a row take over a second, or D1 turns one away, it stops for five minutes and logs `postgres_copy.paused`.
 - **To D1**, every table has triggers, which write to `d1_changes.list` in Postgres. Nothing else uses D1 by then, so the copier goes faster.
 
 The Postgres database needs the tables, their primary keys and the C collation. While D1 is copied to it, it can't have foreign keys, because rows arrive in any order.
