@@ -36,6 +36,8 @@ Or paste this into Claude Code, Codex or Cursor and your agent does the setup:
 ${setupPrompt(site!)}
 \`\`\`
 
+See the dashboard in the [demo](${abs("/demo")}).
+
 ## Personal runners
 
 Connect a laptop, Mac mini or home server and it starts taking jobs. Close the lid and jobs go to the next runner in your order. It's your personal runner, taking only your jobs, until you share it with your team.
@@ -90,6 +92,7 @@ See the [changelog](${abs(`/${CHANGELOG_ID}`)}) for every update and release.
 ## Links
 
 - [Docs](${abs("/docs")})
+- [Pricing](${abs("/docs/reference/pricing")}): free up to 10,000 relays a day. Plans go by relays, not minutes
 - [Docs for agents (llms.txt)](${abs("/llms.txt")})
 - [MCP server](${abs("/docs/reference/mcp")})
 - [API](${abs("/docs/reference/api")}) and its [OpenAPI spec](${abs("/openapi.json")})

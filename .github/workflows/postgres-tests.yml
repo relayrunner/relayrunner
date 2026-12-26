@@ -1,0 +1,50 @@
+name: Test on Postgres
+
+# Runs the API's tests on Postgres instead of D1 (docs/postgres.md). Once a day is enough to catch
+# a query only D1 takes while nothing in production uses Postgres for the app. A pull request runs
+# it only when it changes how the tests get there.
+on:
+  schedule:
+    - cron: "30 9 * * *"
+  pull_request:
+    paths:
+      - apps/api/src/db/postgres*.ts
+      - apps/api/src/testing-postgres*.ts
+      - apps/api/scripts/postgres-schema.ts
+      - .github/workflows/postgres-tests.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: postgres-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Run the API's tests on Postgres
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      # Never waits for the disk, since the data is thrown away. The mirror avoids Docker Hub's rate
+      # limit, as in ci.yml.
+      - name: Start Postgres
+        run: >-
+          docker run --detach --publish 5433:5432
+          --env POSTGRES_HOST_AUTH_METHOD=trust mirror.gcr.io/library/postgres:18
+          -c fsync=off -c synchronous_commit=off -c full_page_writes=off -c max_connections=600
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm vitest run apps/api
+        env:
+          TEST_POSTGRES_URL: postgres://postgres@localhost:5433/postgres

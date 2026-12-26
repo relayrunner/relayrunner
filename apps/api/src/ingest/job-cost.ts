@@ -16,8 +16,9 @@ import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { minuteRate } from "../reports/provider-report.ts";
-import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
+import { minuteRate } from "../reports/minute-rates.ts";
+import { jobBilledMinutes } from "../reports/billed-minutes.ts";
+import { freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
 import { labelPrice } from "../providers/compute/provider-api-store.ts";
 
@@ -138,7 +139,7 @@ export async function estimateJobCost(
   return {
     usageType: github ? USAGE_TYPE.github : USAGE_TYPE.subscription,
     provider,
-    costMicros: Math.round(billedMinutes(runMs) * perMinute * MICROS),
+    costMicros: Math.round(jobBilledMinutes(labels, runnerGroupName, runMs) * perMinute * MICROS),
     costBasis: COST_BASIS.estimated,
   };
 }

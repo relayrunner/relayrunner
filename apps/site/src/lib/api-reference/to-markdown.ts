@@ -3,8 +3,8 @@
  * the same resources, objects and endpoints the page shows, with the example request and response
  * as code blocks.
  */
-import { buildReference, type Field } from "./model";
-import type { ApiReferencePage } from "./pages";
+import type { Field } from "./model";
+import { type ApiReferencePage, referenceOf } from "./pages";
 
 const fieldLines = (fields: Field[], depth = 0): string[] =>
   fields.flatMap((f) => {
@@ -23,10 +23,12 @@ const fieldLines = (fields: Field[], depth = 0): string[] =>
 const block = (lang: string, code: string) => `\`\`\`${lang}\n${code}\n\`\`\``;
 
 export const referenceMarkdown = (page: ApiReferencePage, site: URL): string => {
-  const ref = buildReference(page.doc, page.options);
+  const ref = referenceOf(page);
   const out: string[] = [`# ${page.title}`, `> ${page.description}`];
   if (ref.description) out.push(ref.description.trim());
-  out.push(`Base URL: \`${ref.baseUrl}\`\n\nOpenAPI spec: ${new URL(page.specUrl, site).href}`);
+  out.push(
+    `${page.aside?.label ?? "Base URL"}: \`${page.aside?.value ?? ref.baseUrl}\`\n\n${page.specLabel ?? "OpenAPI spec"}: ${new URL(page.specUrl, site).href}`,
+  );
 
   for (const r of ref.resources) {
     out.push(`## ${r.name}`);
@@ -34,7 +36,9 @@ export const referenceMarkdown = (page: ApiReferencePage, site: URL): string => 
     out.push(
       [
         ...(r.model ? [`- The ${r.model.name} object`] : []),
-        ...r.endpoints.map((e) => `- ${e.summary}: \`${e.method} ${e.path}\``),
+        ...r.endpoints.map(
+          (e) => `- ${e.summary}: \`${[e.method, e.path].filter(Boolean).join(" ")}\``,
+        ),
       ].join("\n"),
     );
 
@@ -46,7 +50,7 @@ export const referenceMarkdown = (page: ApiReferencePage, site: URL): string => 
     }
 
     for (const e of r.endpoints) {
-      out.push(`### ${e.summary}`, `\`${e.method} ${e.path}\``);
+      out.push(`### ${e.summary}`, `\`${[e.method, e.path].filter(Boolean).join(" ")}\``);
       if (e.description) out.push(e.description);
       for (const g of e.params) out.push(`${g.label}:\n\n${fieldLines(g.fields).join("\n")}`);
       if (e.body.length) out.push(`Body:\n\n${fieldLines(e.body).join("\n")}`);
@@ -59,9 +63,16 @@ export const referenceMarkdown = (page: ApiReferencePage, site: URL): string => 
       if (e.errors.length) {
         out.push(`Errors:\n\n${e.errors.map((x) => `- ${x.status}: ${x.description}`).join("\n")}`);
       }
-      out.push(`Request:\n\n${block("sh", e.request)}`);
+      // A call (the adapter's) has no method: its example is TypeScript and its answer a value.
+      out.push(
+        e.method
+          ? `Request:\n\n${block("sh", e.request)}`
+          : `Example:\n\n${block("ts", e.request)}`,
+      );
       if (e.response)
-        out.push(`Response ${e.response.status}:\n\n${block("json", e.response.example)}`);
+        out.push(
+          `${e.response.status ? `Response ${e.response.status}` : "Answer"}:\n\n${block("json", e.response.example)}`,
+        );
     }
   }
   return `${out.join("\n\n")}\n`;

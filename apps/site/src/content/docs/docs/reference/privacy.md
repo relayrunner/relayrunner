@@ -31,8 +31,8 @@ Members of a workspace see its machines, runners, activity and usage. The mainta
 
 ## Where it lives
 
-The service runs on Cloudflare. Data is kept while you use the service.
+The service runs on Cloudflare, and a copy of job history is kept in a PlanetScale database in the United States. Data is kept while you use the service.
 
 ## Delete your data
 
-Delete your account from **Settings → Profile** in the dashboard. Email [privacy@relayrunner.app](mailto:privacy@relayrunner.app) to get a copy of your data or for anything else you want deleted. See [Remove RelayRunner](/docs/dashboard/remove) for switching off each part.
+Delete your account from **Settings → Profile** in the dashboard. Email [privacy@relayrunner.dev](mailto:privacy@relayrunner.dev) to get a copy of your data or for anything else you want deleted. See [Remove RelayRunner](/docs/dashboard/remove) for switching off each part.

@@ -9,6 +9,7 @@
  * pointers, RelayRunner's label on adopted GitHub runners, and, when asked, the GitHub App
  * installation itself.
  */
+import { queueHistoryMessage } from "../history/copy-queue.ts";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { prepare, schema } from "../db/index.ts";
@@ -16,6 +17,7 @@ import { costDayFlush } from "../ingest/cost-days.ts";
 import { jobRollupFlush } from "../ingest/job-rollup.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation } from "../github/github-app.ts";
+import { installationIssueKeys } from "../github/installation-queue.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
 import type { DeletedWorkspace } from "@relayrunner/api-types";
 
@@ -109,10 +111,16 @@ export async function forgetInstallation(env: Env, db: Db, installationId: numbe
 // Deletes installations, which cascades to their jobs, workspaces and everything under them.
 // Each one's un-rolled job costs go to cost_day (src/ingest/cost-days.ts), and everything its job
 // rollup would hold to job_rollup_day (src/ingest/job-rollup.ts), in the same batch first, so its
-// spend history outlives it.
+// spend history outlives it. Its tasks' health issues go too, or they'd stay open and remind operators.
 async function deleteInstallations(db: Db, ids: number[]) {
   if (!ids.length) return;
-  const rollups = await Promise.all(ids.map((id) => jobRollupFlush(db, id)));
+  const [rollups, workspaces] = await Promise.all([
+    Promise.all(ids.map((id) => jobRollupFlush(db, id))),
+    db
+      .select({ id: schema.workspace.id })
+      .from(schema.workspace)
+      .where(inArray(schema.workspace.installationId, ids)),
+  ]);
   await db.$client.batch([
     ...ids.map((id) => costDayFlush(db, id)),
     ...rollups.flat(),
@@ -120,7 +128,19 @@ async function deleteInstallations(db: Db, ids: number[]) {
       db,
       db.delete(schema.githubInstallation).where(inArray(schema.githubInstallation.id, ids)),
     ),
+    prepare(
+      db,
+      db
+        .delete(schema.healthIssue)
+        .where(inArray(schema.healthIssue.key, ids.flatMap(installationIssueKeys))),
+    ),
   ]);
+  await queueHistoryMessage({
+    kind: "installations_deleted",
+    installationIds: ids,
+    workspaceIds: workspaces.map((workspace) => workspace.id),
+    at: Date.now(),
+  });
 }
 
 // Closes machine sockets and wipes the Durable Objects nothing will call again, clears sessions'
@@ -233,11 +253,22 @@ export async function removeUser(env: Env, db: Db, userId: string) {
         and(
           mine,
           eq(schema.activityEvent.type, "member.removed"),
-          sql`json_extract(${schema.activityEvent.data}, '$.left') = 1`,
+          sql`cast(json_extract(${schema.activityEvent.data}, '$.left') as boolean)`,
         ),
+      ),
+    // Feedback they emailed isn't tied to their account, only to the address they wrote from.
+    db
+      .delete(schema.feedback)
+      .where(
+        sql`${schema.feedback.id} in (select fe.feedback_id from feedback_email fe where fe.address = (select lower(u.email) from "user" u where u.id = ${userId}))`,
       ),
     db.delete(schema.user).where(eq(schema.user.id, userId)),
   ]);
+  await queueHistoryMessage({
+    kind: "users_deleted",
+    userIds: [userId],
+    machineIds: machines.map((machine) => machine.id),
+  });
 }
 
 /** The name member events show for someone whose account was deleted. */

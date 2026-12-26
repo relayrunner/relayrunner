@@ -2,6 +2,9 @@
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
 
+/** A date as JSON answers it. */
+export const iso = (date: Date | null) => date?.toISOString() ?? null;
+
 /** The UTC day `ms` falls on, as YYYY-MM-DD. */
 export const utcDayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 /** The UTC month `ms` falls in, as "YYYY-MM". */

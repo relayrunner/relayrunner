@@ -1,3 +1,4 @@
+import { resetDays } from "../minutes/reset-days.ts";
 import { isBillingProvider } from "@relayrunner/providers";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -8,6 +9,7 @@ import { spendMinutes } from "../minutes/spend-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { groundboxMinutesView, readGroundboxAccount } from "../connections/groundbox-account.ts";
 import { jogMinutesView, readJogBalance } from "../connections/jog-account.ts";
+import { avreaMinutesView, readAvreaMinutes } from "../connections/avrea-account.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { isCatalogProvider, loadCatalog } from "../catalog/provider-catalog.ts";
@@ -19,7 +21,8 @@ import {
   testConnection,
 } from "../connections/provider-connections.ts";
 import { providerReport, providersOverview } from "../../reports/provider-report.ts";
-import { workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
+import { loadPriceBook } from "../prices/prices.ts";
+import { freeMinuteUsd, workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
 import { providerTrends } from "../../reports/provider-trends.ts";
 import { chartBuckets, requireWindow } from "../../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../../time.ts";
@@ -102,8 +105,8 @@ export const providerRoutes = new Hono<AppEnv>()
   .get("/catalog", requireUser, async (c) =>
     c.json({ providers: await loadCatalog(createDb(c.env.DB)) }),
   )
-  // Settings → Providers: each provider a workspace can connect, and what it has synced. Any member
-  // can look; only owners and admins change them. Tokens never come back.
+  // Each provider a workspace can connect, and what it has synced. Any member can look; only owners
+  // and admins change them. Tokens never come back.
   .get("/connections", requireUser, requireWorkspace, async (c) =>
     c.json({
       connections: await listConnections(c.var.db, c.var.workspace.id),
@@ -138,6 +141,11 @@ export const providerRoutes = new Hono<AppEnv>()
     ]);
     return c.json(jogMinutesView(reading, estimate));
   })
+  // The Router's Avrea step: its free-tier minutes this period, read live from the workspace's
+  // Avrea connection, or why they can't be.
+  .get("/avrea/minutes", requireUser, requireWorkspace, async (c) =>
+    c.json(avreaMinutesView(await readAvreaMinutes(c.env, c.var.db, c.var.workspace.id))),
+  )
   // The Router's Groundbox step: its free minutes this month and whether it's holding jobs, read
   // live from the workspace's Groundbox connection, or why they can't be.
   .get("/groundbox/minutes", requireUser, requireWorkspace, async (c) =>
@@ -146,14 +154,22 @@ export const providerRoutes = new Hono<AppEnv>()
   // The Router's spend bars: what the workspace's GitHub account has spent on each priced
   // provider this month, at list prices, in dollars, and against each one-time limit (`totals`,
   // since it was last reset). GitHub-hosted's comes from its own billing (GET /api/usage/actions
-  // netAmount), not from here.
+  // netAmount), not from here. `resetDays` has the day each provider's month starts on, where it
+  // isn't the 1st, and `reportedDays` the day a connected provider says its own does. A provider with
+  // free minutes caps only what's spent past them (paidUsd), from what one is worth
+  // (`freeMinuteUsd`) and what the provider itself billed (`billed`).
   .get("/spend", requireUser, requireWorkspace, async (c) => {
     const { db, workspace } = c.var;
-    const [spend, totals] = await Promise.all([
-      workspaceSpend(db, workspace.installationId),
-      workspaceSpendTotals(db, workspace.installationId),
+    const { installationId } = workspace;
+    const [month, totals, book] = await Promise.all([
+      resetDays(db, installationId).then(async (days) => ({
+        ...(await workspaceSpend(db, installationId, days.resetDays)),
+        ...days,
+      })),
+      workspaceSpendTotals(db, installationId),
+      loadPriceBook(db),
     ]);
-    return c.json({ spend, totals });
+    return c.json({ ...month, totals, freeMinuteUsd: freeMinuteUsd(book) });
   })
   // Evaluate's Boat Connect step: whether Boat can run the workspace's jobs yet, read live.
   .get("/boat/readiness", requireUser, requireWorkspace, async (c) =>

@@ -1,9 +1,10 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
 import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, ne, sql } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
 
@@ -40,7 +41,8 @@ async function firstRunOnStep(db: Db, workspaceId: string, step: string, runId: 
 /**
  * Keeps how a pick walked the runner order, so the run's jobs can say why they went where they did,
  * and logs a `job.unroutable` event when the relay failed. Each relay job of a run attempt keeps its
- * own decision; a redelivered pick for the same relay job keeps the first.
+ * own decision; a redelivered pick for the same relay job keeps the first. Answers the decision's id
+ * when it's a new one, for recordRelays.
  */
 export async function recordPick(db: Db, pick: PickRecord) {
   const { context, decision } = pick;
@@ -50,7 +52,7 @@ export async function recordPick(db: Db, pick: PickRecord) {
   const step = decision?.runner != null && pick.repositoryId !== null ? decision.step : null;
   const pingable =
     step === "machine" || (HOSTED_PROVIDER_IDS as readonly string[]).includes(step ?? "");
-  const [, first] = await Promise.all([
+  const [kept, first] = await Promise.all([
     decision && pick.repositoryId !== null
       ? db
           .insert(table)
@@ -79,6 +81,12 @@ export async function recordPick(db: Db, pick: PickRecord) {
             triggeredByLogin: context.triggeredBy?.login ?? null,
           })
           .onConflictDoNothing()
+          .returning({ id: table.id })
+          .then((rows) => {
+            // Before anything below can fail.
+            copyToHistory({ routeDecision: rows.map((row) => row.id) });
+            return rows;
+          })
       : null,
     step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
   ]);
@@ -104,6 +112,45 @@ export async function recordPick(db: Db, pick: PickRecord) {
         triggeredBy: context.triggeredBy,
       },
     });
+  return kept?.[0]?.id ?? null;
+}
+
+/**
+ * The relay's job in the workflow, from the name GitHub shows for it: `relay-test` from
+ * "relay-test / RelayRunner", and `ci / relay-test` in a workflow that job `ci` calls. One of the jobs
+ * of a relay that routes several (named in the pick's id, `<job id>:<job name>`) has the name a relay
+ * of its own would.
+ */
+export function relayNameOf(displayName: string | null, pickJobId: string | null) {
+  const relay = displayName?.replace(/ \/ [^/]*$/, "") || null;
+  const [, entry] = pickJobId?.split(":") ?? [];
+  if (!entry) return relay;
+  const caller = relay?.match(/^.* \/ /)?.[0] ?? "";
+  return `${caller}relay-${entry}`;
+}
+
+/**
+ * Keeps which relay the decisions of one pick runner were for, in one statement however many jobs
+ * the relay routed. The job estimates and missedRelay (retries.ts) read it; the picks themselves are recorded first.
+ */
+export async function recordRelays(
+  db: Db,
+  displayName: string | null,
+  decisions: { id: number; pickJobId: string | null }[],
+) {
+  const rows = decisions.flatMap(({ id, pickJobId }) => {
+    const job = relayNameOf(displayName, pickJobId);
+    return job ? [{ id, job }] : [];
+  });
+  if (rows.length === 0) return;
+  try {
+    await db.run(sql`insert into ${schema.routeDecisionRelay} (decision_id, job)
+      select cast(value ->> 'id' as bigint), value ->> 'job' from json_each(${JSON.stringify(rows)})`);
+    copyToHistory({ routeDecision: rows.map((row) => row.id) });
+  } catch (error) {
+    // Until the table's migration has run.
+    if (!isMissingTable(error)) throw error;
+  }
 }
 
 // The walk as the Activity page reads it.
@@ -282,7 +329,7 @@ export async function pickedLabel(
 
 /**
  * The Router step that sent a job where it ran (`machine`, `github`, a provider key), or null when
- * no pick routed it. As jobRoutingPick (src/reports/routed-jobs.ts), the routed jobs the Router and
+ * no pick routed it. As jobRoutingPick (src/reports/job-sql.ts), the routed jobs the Router and
  * Usage pages count: the first pick of the latest attempt with picks, at or before the job's, that
  * answered one of the job's labels.
  */

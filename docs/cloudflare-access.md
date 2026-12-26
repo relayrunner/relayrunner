@@ -13,7 +13,7 @@ Cloudflare Access keeps dashboard preview URLs and the operator admin views priv
 | `webhooks.relayrunner.app`                                          | No              | GitHub posts webhooks here and can't log in. The signature check protects it.                     |
 | `api.relayrunner.dev`, `api.relayrunner.app`                        | No              | The dashboard reaches it over a service binding. `/api/admin/*` checks the Access JWT itself.     |
 
-The API, webhooks and agents Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
+The API, webhooks, agents and demo Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
 
 ## Admin views
 
@@ -94,13 +94,15 @@ Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOO
 | Signups, installs, firsts, uninstalls               | Yes   | No    |
 | Runs that couldn't be routed                        | Yes   | No    |
 | Usage limits, outsized workspaces                   | Yes   | No    |
+| Workspaces whose routed jobs wait a long time       | Yes   | No    |
+| Top-ups, grants, refunds, plan subscriptions        | Yes   | No    |
 | Daily and weekly digests                            | Yes   | No    |
 
 Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first. Health alerts are split by who has to act (`operatorAudience` in `apps/api/src/operator/health-issues.ts`): only our own failing work is emailed, and when it works again that email gets a reply in the same conversation. The price check does the same when a price page reads again. Related emails share a made-up `References` id (`threadHeaders` in `packages/email/src/card.ts`) and the first email's subject after `Re: `, since Email Sending sets each Message-ID itself. A workspace's broken integration or machine already emailed its owners and admins, so operators see it in Slack and never hear that it cleared. Each line says what broke, for how long, and what it holds up.
 
 Every notice names what it's about in words, never by internal id: the workspace's name, linked in Slack to its admin page (`/admin/workspaces/<id>`) with `workspaceLink` in `notify.ts`, and the runner, its owner or the GitHub account where there is one. Health alerts keep ids in their `health_issue` keys, so `apps/api/src/operator/alert-subjects.ts` reads the names behind each key before the alert goes out. A new key shape needs a line there, or its alert shows the raw key.
 
-Every 15 minutes the API also posts operator pings to the ops Slack: new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
+Every 15 minutes the API also posts operator pings to the ops Slack: new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). App installs and uninstalls wait two minutes, then those made by the same person or in the same GitHub enterprise post as one message. An uninstall also says how many jobs were routed in the last 7 days and how long the slowest 5% waited (`apps/api/src/operator/install-pings.ts`). Once an hour the API also looks for workspaces whose routed jobs keep waiting: at least 20 of the jobs that finished in the last 24 hours, and at least 20% of them, waited over 15 minutes for a runner, whether they then started or were cancelled first. Each is pinged at most once a day (`apps/api/src/operator/waiting-workspaces.ts`). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
 
 ## Account setup
 
@@ -131,7 +133,9 @@ curl -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
      https://app.relayrunner.dev/admin/access
 ```
 
-For a browser, such as Playwright, set the headers as `extraHTTPHeaders` on the context. Access then sets a `CF_Authorization` cookie for the host.
+Access sets no cookie for a service token, so a browser has to send the headers on every request too. In Playwright, add them with `context.route` for that one origin, as `scripts/staging-browser.mjs` does. `extraHTTPHeaders` would send the token to every other site the page loads from.
+
+The token gets you past Access, and the dashboard's own sign-in comes after it. On staging, agents can sign in there as well ([staging.md](staging.md#sign-in-as-an-agent)). In production they can't.
 
 To rotate the token, create a new one, add it to the Service Auth policy, update the agents, and then revoke the old token.
 

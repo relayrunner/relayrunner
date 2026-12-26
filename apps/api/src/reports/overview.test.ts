@@ -1,5 +1,5 @@
 import type { OverviewReport } from "@relayrunner/api-types";
-import { BASE_BOOK } from "@relayrunner/providers";
+import { BASE_BOOK, listRate } from "@relayrunner/providers";
 import { beforeAll, describe, expect, test } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
@@ -205,20 +205,27 @@ describe("overview", () => {
     expect(await db.$count(schema.jobDetailDay, sql`installation_id = ${installationId}`)).toBe(6);
     expect(await read()).toEqual(fromJobs);
 
-    // A job written to a built day counts before the day is built again.
+    // A job written to a built day counts once the day is built again.
+    const markDirty = (dirtyDays: number[]) =>
+      db
+        .update(schema.jobRollupState)
+        .set({ dirtyDays })
+        .where(sql`installation_id = ${installationId}`);
     const late = timing(installationId, { name: "lint", repositoryId: 813 });
     await db.insert(schema.jobTiming).values({ ...late, completedAt: new Date(days[0]!) });
-    await db
-      .update(schema.jobRollupState)
-      .set({ dirtyDays: [utcDay(days[0]!)] })
-      .where(sql`installation_id = ${installationId}`);
-    const dirty = await read();
-    expect(dirty.totals.jobs).toBe(7);
-    await runJobRollup(db, installationId, now);
+    await markDirty([utcDay(days[0]!)]);
+    expect(await read()).toEqual(fromJobs);
 
-    // Once it is, the jobs can go: every row comes from the rollup.
+    // With more days marked than the daily safety net marks, it counts right away.
+    await markDirty([2, 3, 4, 5].map((ago) => utcDay(now) - ago * DAY_MS));
+    const withLate = await read();
+    expect(withLate.totals.jobs).toBe(7);
+    expect(withLate.jobs.find((job) => job.job === "lint")).toMatchObject({ runs: 3 });
+    for (let i = 0; i < 4; i++) await runJobRollup(db, installationId, now);
+
+    // Once every day is built, the jobs can go: every row comes from the rollup.
     await db.run(sql`delete from job_timing where installation_id = ${installationId}`);
-    expect(await read()).toEqual(dirty);
+    expect(await read()).toEqual(withLate);
   });
 
   test("takes GitHub's included minutes off what its jobs cost, on both lines", async () => {
@@ -342,6 +349,34 @@ describe("overview", () => {
       expect.objectContaining({ provider: "tuist", minutes: 100, platforms: ["mac"], cost: 0.1 }),
       expect.objectContaining({ provider: "tuist", minutes: 2500, platforms: ["x64", "arm"] }),
     ]);
+  });
+
+  test("counts jobs to the second where the provider bills so, but not GitHub's side", async () => {
+    const installationId = 8429;
+    const { db, cookie } = await setUp("overview-seconds", installationId, 829);
+    const label = "depot-ubuntu-24.04-4";
+    // 90 seconds each: one with its stored cost, one the report prices.
+    const depot = {
+      repositoryId: 829,
+      labels: [label],
+      startedAt: new Date(COMPLETED - 90_000),
+      usageType: 2,
+      provider: "depot",
+    };
+    const perMinute = listRate(BASE_BOOK, "depot", label, COMPLETED)!;
+    await db
+      .insert(schema.jobTiming)
+      .values(timing(installationId, { ...depot, costMicros: Math.round(1.5e6 * perMinute) }));
+    await db
+      .insert(schema.jobTiming)
+      .values(timing(installationId, { ...depot, costMicros: null, costBasis: null }));
+
+    const res = await testing.call(env, "/overview?days=7", cookie);
+    const { totals } = (await res.json()) as OverviewReport;
+    expect(totals.minutes).toBe(3);
+    expect(totals.cost + totals.includedCost).toBeCloseTo(3 * perMinute, 2);
+    const github = BASE_BOOK.usd("github", "linux-4-core", COMPLETED)!;
+    expect(totals.githubCost).toBeCloseTo(4 * github, 2);
   });
 
   test("is behind the overview flag", async () => {

@@ -19,20 +19,29 @@ import {
 import { CSS } from "@dnd-kit/utilities";
 import {
   DEFAULT_LIMIT_PERCENT,
+  DEFAULT_RESET_DAY,
   FREE_MINUTES,
   type FreeMinutesProvider,
   hasMinutesLimit,
   hasSpendLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_LABELS,
   MACHINE_RUNNERS,
   type MachineRunners,
   machineRunnersOf,
   machineStepLabel,
+  maxRunningOf,
+  maxWaitOf,
+  nextReset,
   RUNNER_LABELS,
+  queuesJobs,
+  runningText,
   stepMachineRunners,
   type RunnerKey,
   type RunnerStep,
+  type RunningMax,
 } from "@relayrunner/runner-order";
 import {
   HOSTED_PROVIDER_IDS,
@@ -42,6 +51,7 @@ import {
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
@@ -53,6 +63,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
+import { limitSuggestion, planLimit } from "@/lib/running-limit";
+import { RunningLimitDialog } from "@/components/running-limit-dialog";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -78,10 +90,27 @@ import {
 import { TipHead, TipNote, TipRow } from "@/components/chart-parts";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { hasQuota, unavailableText, type AccountUsage } from "@/lib/actions-usage";
 import { capacity } from "@/lib/capacity";
-import { handoffText, nowhereToSpill, unreachableText } from "@/lib/spend-caps";
 import {
+  handoffText,
+  minutesLeftOut,
+  nowhereToSpill,
+  stepSpend,
+  uncappedGitHubText,
+  unreachableText,
+  withMaxRunning,
+  withMaxWait,
+} from "@/lib/spend-caps";
+import {
+  allFreeMinutesQuery,
   counted,
   type DirectMinutes,
   type FreeMinutes,
@@ -89,12 +118,14 @@ import {
   noFreeMinutes,
 } from "@/lib/free-minutes";
 import { AppError } from "@relayrunner/errors";
+import type { LongWait } from "@relayrunner/api-types";
 import type { Machine } from "@/lib/machines";
 import { providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
-import { type ProviderSpend, resetProviderSpend, stepSpend } from "@/lib/provider-spend";
+import { type ProviderSpend, resetProviderSpend, setResetDay } from "@/lib/provider-spend";
+import { utcShortDate } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -123,6 +154,7 @@ export function RunnerOrderEditor({
   lowBalance = [],
   installedApps = null,
   spend = null,
+  waits = [],
   methods = false,
   above = null,
   below = null,
@@ -161,6 +193,8 @@ export function RunnerOrderEditor({
    * prices, or null when it couldn't be read (those steps then show no spend).
    */
   spend?: ProviderSpend | null;
+  /** How many jobs waited long on each provider lately, for suggesting a running limit. */
+  waits?: LongWait[];
   /** Under each provider step, the usage method it runs through (behind `provider-api`). */
   methods?: boolean;
   /** Over the order and the aside: which order it is. */
@@ -171,6 +205,7 @@ export function RunnerOrderEditor({
   aside?: ReactNode;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [saved, setSaved] = useState({ steps: order.steps, isDefault });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
@@ -264,7 +299,7 @@ export function RunnerOrderEditor({
     : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
   // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
-  // account, behind `provider-api`. Both prototypes.
+  // account, behind `provider-api`.
   const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
   const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
@@ -294,6 +329,13 @@ export function RunnerOrderEditor({
                       id={id}
                       step={step}
                       unreachable={unreachableText(steps, index)}
+                      uncapped={uncappedGitHubText(steps, index, accounts)}
+                      waiting={limitSuggestion(
+                        steps,
+                        index,
+                        waits,
+                        (key) => !appMissing(key, installedApps),
+                      )}
                       handoff={index > 0 ? handoffText(steps[index - 1]!) : null}
                       index={index}
                       count={steps.length}
@@ -325,6 +367,14 @@ export function RunnerOrderEditor({
                       onResetSpend={() =>
                         resetProviderSpend(workspaceId, step.key as HostedProviderId).then(() =>
                           router.invalidate(),
+                        )
+                      }
+                      onResetDay={(day) =>
+                        setResetDay(workspaceId, step.key as HostedProviderId, day).then(() =>
+                          Promise.all([
+                            router.invalidate(),
+                            queryClient.invalidateQueries(allFreeMinutesQuery),
+                          ]),
                         )
                       }
                       onMove={(by) => change(arrayMove(items, index, index + by))}
@@ -654,7 +704,7 @@ function StepHeader() {
       <span />
       <span>Runner</span>
       <span>Usage</span>
-      <span>Spend cap</span>
+      <span>Cap</span>
       <span />
     </div>
   );
@@ -664,6 +714,8 @@ function StepRow({
   id,
   step,
   unreachable,
+  uncapped,
+  waiting,
   handoff,
   index,
   count,
@@ -682,6 +734,7 @@ function StepRow({
   appMissing,
   onChange,
   onResetSpend,
+  onResetDay,
   onMove,
   onRemove,
 }: {
@@ -689,6 +742,10 @@ function StepRow({
   step: RunnerStep;
   /** Why no job can reach this step, or null. */
   unreachable: string | null;
+  /** What a GitHub-hosted step risks without a cap, or null when it has one. */
+  uncapped: string | null;
+  /** Jobs that kept waiting there lately, when a running limit would help, or null. */
+  waiting: ReturnType<typeof limitSuggestion>;
   /** Above the row: what sends a job here from the step before, or null for the first step. */
   handoff: string | null;
   index: number;
@@ -715,6 +772,8 @@ function StepRow({
   onChange: (step: RunnerStep) => void;
   /** Starts the step's provider's one-time limit over at $0. */
   onResetSpend: () => Promise<unknown>;
+  /** Sets the day of the month the step's provider resets on. */
+  onResetDay: (day: number) => Promise<unknown>;
   onMove: (by: -1 | 1) => void;
   onRemove: () => void;
 }) {
@@ -727,6 +786,8 @@ function StepRow({
     transition,
     isDragging,
   } = useSortable({ id, disabled: !editable });
+  const [limiting, setLimiting] = useState(false);
+  const running = maxRunningOf(step);
   const label = machineStepLabel(step);
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
   const skip = verdict?.skip ?? null;
@@ -735,20 +796,29 @@ function StepRow({
   const byBalance = method === "balance";
   const warning =
     (limited && isFreeMinutesProvider(step.key) && !byBalance
-      ? freeMinutesWarning(step.key, free)
+      ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
+  const plan = planLimit(step.key, account);
   const unapplied =
     limited &&
     step.key === "github" &&
     account &&
     account.status !== "ok" &&
     account.reason !== "not_read_yet"
-      ? `The cap isn't applied right now. ${unavailableText(account)}`
-      : null;
+      ? `${
+          isStrictLimit(step)
+            ? `The strict cap goes by the last count for up to ${STALE_MINUTES_HOURS} hours, then skips this step.`
+            : "The cap isn't applied right now."
+        } ${unavailableText(account)}`
+      : uncapped;
   const notes = [
     step.key === "machine" && step.runners ? MACHINE_NOTES[step.runners] : null,
     unreachable,
+    // The row between two steps says the wait; the last step has no row after it.
+    (running || maxWaitOf(step) !== undefined) && index === count - 1
+      ? "Add a runner below this one to take new jobs while this one is busy."
+      : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
 
@@ -756,7 +826,11 @@ function StepRow({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
-      className={cn("relative grid bg-card", isDragging && "z-10 shadow-lg ring-1 ring-ring/40")}
+      className={cn(
+        // One column that can shrink, so the notes wrap on a phone where the row above is wider.
+        "relative grid grid-cols-[minmax(0,1fr)] bg-card",
+        isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
+      )}
     >
       {handoff && (
         <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pl-[3.25rem] text-[11.5px] text-muted-foreground">
@@ -816,9 +890,10 @@ function StepRow({
             limits={limits}
             free={free}
             byBalance={byBalance}
-            total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
+            spend={spend}
             onChange={onChange}
             onResetSpend={onResetSpend}
+            onResetDay={onResetDay}
           />
         </div>
         {editable ? (
@@ -832,6 +907,18 @@ function StepRow({
               {step.key === "machine" && (
                 <>
                   <MachineRunnersItems step={step} taken={takenRunners} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                </>
+              )}
+              {queuesJobs(step.key) && (
+                <>
+                  <MaxWaitItems step={step} onChange={onChange} />
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem onSelect={() => setLimiting(true)}>
+                    {running
+                      ? `Limited to ${runningText(running.limit, running.unit)}`
+                      : "Limit running jobs"}
+                  </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </>
               )}
@@ -862,12 +949,28 @@ function StepRow({
         ) : (
           <span />
         )}
+        {limiting && (
+          <RunningLimitDialog
+            step={step}
+            plan={plan}
+            onChange={onChange}
+            onClose={() => setLimiting(false)}
+          />
+        )}
       </div>
-      {(notes.length > 0 || warning || unapplied || balanceLow) && (
+      {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
         <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
+          {waiting && (
+            <WaitingNote
+              waiting={waiting}
+              plan={plan}
+              editable={editable}
+              onLimit={() => (plan ? onChange(withMaxRunning(step, plan)) : setLimiting(true))}
+            />
+          )}
           {(warning || unapplied) && (
             <p className="flex items-start gap-1.5">
               <TriangleAlertIcon
@@ -977,6 +1080,49 @@ function MachineRunnersItems({
 }
 
 const BOTH_RUNNERS = "both";
+
+/**
+ * The waits the menu offers, in minutes. One saved another way (CLI, MCP) is listed too. Other
+ * providers get short ones, since the Router moves a job off them after 10 minutes at most.
+ */
+const waitPresets = (key: RunnerKey) => (key === "github" ? [5, 10, 15, 30] : [2, 5, 8]);
+const NO_MAX_WAIT = "never";
+
+/** How long jobs may wait at a hosted step before new ones go to the next, as radio items. */
+function MaxWaitItems({
+  step,
+  onChange,
+}: {
+  step: RunnerStep;
+  onChange: (step: RunnerStep) => void;
+}) {
+  const wait = maxWaitOf(step);
+  const presets = waitPresets(step.key);
+  const waits =
+    wait === undefined || presets.includes(wait)
+      ? presets
+      : [...presets, wait].sort((a, b) => a - b);
+  return (
+    <>
+      <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
+        Skip when jobs wait
+      </DropdownMenuLabel>
+      <DropdownMenuRadioGroup
+        value={wait === undefined ? NO_MAX_WAIT : String(wait)}
+        onValueChange={(next) =>
+          onChange(withMaxWait(step, next === NO_MAX_WAIT ? undefined : Number(next)))
+        }
+      >
+        <DropdownMenuRadioItem value={NO_MAX_WAIT}>Never</DropdownMenuRadioItem>
+        {waits.map((minutes) => (
+          <DropdownMenuRadioItem key={minutes} value={String(minutes)}>
+            Over {minutes} min
+          </DropdownMenuRadioItem>
+        ))}
+      </DropdownMenuRadioGroup>
+    </>
+  );
+}
 
 /** The step turned back on, with no `skipped` key left in the saved order. */
 function withoutSkipped(step: RunnerStep): RunnerStep {
@@ -1106,11 +1252,14 @@ function UsageCell({
     const quota = hasQuota(account) ? account.quotaMinutes! : null;
     const billed = account.netAmount;
     if (cap.kind === "usd") return <DollarBar spent={billed} cap={cap.usd} />;
-    if (quota !== null && (cap.kind === "zero" || cap.kind === "percent" || billed === 0))
-      return <MinutesBar used={account.usedMinutes} quota={quota} />;
+    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0))
+      return <MinutesBar used={account.usedMinutes} quota={barQuota(cap, quota)} />;
     return <Spent spent={billed} included={quota} />;
   }
-  const spent = spend && !isSandboxProvider(step.key) ? (stepSpend(spend, step) ?? 0) : null;
+  const spent =
+    spend && !isSandboxProvider(step.key)
+      ? (stepSpend(spend, step, byBalance ? 0 : minutesLeftOut(step.key, free)) ?? 0)
+      : null;
   if (isFreeMinutesProvider(step.key) && !byBalance) {
     const reason = free?.reason;
     if (cap.kind === "usd")
@@ -1118,7 +1267,11 @@ function UsageCell({
     if (counted(free)) {
       if (cap.kind !== "none" || free.usedMinutes < free.quotaMinutes)
         return (
-          <MinutesBar used={free.usedMinutes} quota={free.quotaMinutes} direct={free.direct} />
+          <MinutesBar
+            used={free.usedMinutes}
+            quota={barQuota(cap, free.quotaMinutes)}
+            direct={free.direct}
+          />
         );
       return <Spent spent={spent} included={free.quotaMinutes} />;
     }
@@ -1197,48 +1350,71 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
 
 /**
  * A step's spend cap in one shape. `zero` stops at the included or free minutes (a minutes limit
- * at 100%); `percent` is a saved minutes limit under 100%, from before caps were in dollars.
+ * at 100%), `minutes` before them; `percent` is a saved minutes limit under 100%, which the CLI and
+ * agents can still set. `usd` is what's spent past the included or free minutes.
  */
 type Cap =
   | { kind: "free" }
-  | { kind: "zero" }
-  | { kind: "percent"; percent: number }
-  | { kind: "usd"; usd: number; once?: true }
+  // `strict`: the step also passes jobs on while its minutes can't be read.
+  | { kind: "zero"; strict?: true }
+  | { kind: "minutes"; minutes: number; strict?: true }
+  | { kind: "percent"; percent: number; strict?: true }
+  // Without `pastFree` a provider's free minutes count too, as in caps saved before it existed.
+  | { kind: "usd"; usd: number; once?: true; pastFree?: true }
   | { kind: "none" };
+
+const isMinutesCap = (cap: Cap) =>
+  cap.kind === "zero" || cap.kind === "minutes" || cap.kind === "percent";
+
+/** Where a minutes bar ends: the cap's own minutes, or the whole quota. */
+const barQuota = (cap: Cap, quota: number) =>
+  cap.kind === "minutes" ? Math.min(cap.minutes, quota) : quota;
 
 function capOf(step: RunnerStep): Cap {
   if (step.key === "machine") return { kind: "free" };
-  if ("limit" in step && step.limit)
-    return step.limit.percent >= 100
-      ? { kind: "zero" }
-      : { kind: "percent", percent: step.limit.percent };
+  if ("limit" in step && step.limit) {
+    const { percent, minutes, strict } = step.limit;
+    if (minutes) return { kind: "minutes", minutes, strict };
+    return percent >= 100 ? { kind: "zero", strict } : { kind: "percent", percent, strict };
+  }
   if ("spendLimit" in step && step.spendLimit) {
-    const { usd, once } = step.spendLimit;
-    return { kind: "usd", usd, once };
+    return { kind: "usd", ...step.spendLimit };
   }
   return { kind: "none" };
 }
 
-/** The step with `cap` in place of its own, keeping whether it's turned off. */
+/** The step with `cap` in place of its own, and everything else as it was. */
 function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap: Cap): RunnerStep {
-  const base = {
-    key: step.key,
-    ...(step.skipped ? { skipped: true as const } : {}),
-  };
-  if (cap.kind === "zero") return { ...base, limit: { percent: 100 } } as RunnerStep;
-  if (cap.kind === "percent") return { ...base, limit: { percent: cap.percent } } as RunnerStep;
+  const { limit: _, spendLimit: __, ...base } = step as Extract<RunnerStep, { key: "github" }>;
+  if (isMinutesCap(cap)) {
+    const limit = {
+      percent: cap.kind === "percent" ? cap.percent : 100,
+      ...(cap.kind === "minutes" && { minutes: cap.minutes }),
+      ...(cap.strict && { strict: true }),
+    };
+    return { ...base, limit } as RunnerStep;
+  }
   if (cap.kind === "usd")
-    return { ...base, spendLimit: { usd: cap.usd, ...(cap.once && { once: true }) } } as RunnerStep;
+    return {
+      ...base,
+      spendLimit: {
+        usd: cap.usd,
+        ...(cap.once && { once: true }),
+        ...(cap.pastFree && { pastFree: true }),
+      },
+    } as RunnerStep;
   return base as RunnerStep;
 }
 
 type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 
-/** A cap as its cell reads: "$0", "$10", "80% of min", or "Free" for Self-hosted. */
+/** A cap as its cell reads: "$0", "$10", "1,500 min", "80% of min", or "Free" for Self-hosted. */
 function capLabel(cap: Cap) {
   if (cap.kind === "free") return "Free";
-  if (cap.kind === "zero") return "$0";
-  if (cap.kind === "percent") return `${cap.percent}% of min`;
+  const strict = "strict" in cap && cap.strict ? " · strict" : "";
+  if (cap.kind === "zero") return `$0${strict}`;
+  if (cap.kind === "minutes") return `${n(cap.minutes)} min${strict}`;
+  if (cap.kind === "percent") return `${cap.percent}% of min${strict}`;
   if (cap.kind === "usd") return `$${cap.usd.toLocaleString("en-US")}${cap.once ? " total" : ""}`;
   return "Unlimited";
 }
@@ -1250,9 +1426,10 @@ function CapCell({
   limits,
   free,
   byBalance,
-  total,
+  spend,
   onChange,
   onResetSpend,
+  onResetDay,
 }: {
   step: RunnerStep;
   editable: boolean;
@@ -1261,10 +1438,10 @@ function CapCell({
   free: FreeMinutes | null;
   /** The step runs through the workspace balance, so it caps dollars, not free minutes. */
   byBalance: boolean;
-  /** What the provider's one-time limit has used since its last reset, or null when unread. */
-  total: number | null;
+  spend: ProviderSpend | null;
   onChange: (step: RunnerStep) => void;
   onResetSpend: () => Promise<unknown>;
+  onResetDay: (day: number) => Promise<unknown>;
 }) {
   const cap = capOf(step);
   const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
@@ -1282,15 +1459,26 @@ function CapCell({
           <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className={options.soon ? "w-auto p-3" : "w-72 p-3"}>
+      <PopoverContent align="start" className="w-72 p-3">
         <CapMenu
           step={step}
           cap={cap}
           options={options}
-          total={total}
+          total={spend ? (spend.totals[step.key as HostedProviderId] ?? 0) : null}
           onPick={(next) => onChange(withCap(step, next))}
           onResetSpend={onResetSpend}
         />
+        {spend && hasSpendLimit(step.key) && !(cap.kind === "usd" && cap.once) && (
+          <ResetDay
+            label={RUNNER_LABELS[step.key]}
+            day={spend.resetDays?.[step.key as HostedProviderId] ?? DEFAULT_RESET_DAY}
+            own={spend.reportedDays?.[step.key as HostedProviderId]}
+            reported={
+              cap.kind !== "usd" && counted(free) && free.resetReported ? free.resetsAt : null
+            }
+            onSet={onResetDay}
+          />
+        )}
       </PopoverContent>
     </Popover>
   );
@@ -1301,10 +1489,10 @@ type CapOptions = {
   zero: { allowed: true } | { allowed: false; blocked: string | null; setUp: SetUp | null };
   /** Whether a dollar amount can be set. */
   usd: boolean;
-  /** A dollar amount past the free minutes, which the Router can't count yet: shown, not offered. */
-  soon: boolean;
   /** The minutes $0 stops at, when known. */
   included: number | null;
+  /** The free minutes can't be read, so a dollar cap counts them like any other minute. */
+  unread: boolean;
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
 };
@@ -1328,8 +1516,8 @@ function capOptions(
             setUp: limits.fixable ? "/settings/github" : null,
           },
       usd: true,
-      soon: false,
       included: account && hasQuota(account) ? account.quotaMinutes! : null,
+      unread: false,
       noun: "included",
     };
   if (isFreeMinutesProvider(step.key) && !byBalance) {
@@ -1339,7 +1527,7 @@ function capOptions(
     return {
       zero: none
         ? { allowed: false, blocked: null, setUp: null }
-        : connected || capOf(step).kind === "zero"
+        : connected || isMinutesCap(capOf(step))
           ? { allowed: true }
           : {
               allowed: false,
@@ -1348,28 +1536,32 @@ function capOptions(
                 : `${label}'s free minutes couldn't be read.`,
               setUp: free ? "connection" : null,
             },
-      // Until spend past the free minutes is counted on its own, a dollar amount here would count
-      // the free minutes too. A plan without free minutes has nothing to mix in.
-      usd: (none && hasSpendLimit(step.key)) || capOf(step).kind === "usd",
-      soon: !none && capOf(step).kind !== "usd",
+      usd: hasSpendLimit(step.key),
       included: none ? null : (free?.quotaMinutes ?? FREE_MINUTES[step.key]),
+      unread: !none && minutesLeftOut(step.key, free) === 0,
       noun: none ? null : "free",
     };
   }
   return {
     zero: { allowed: false, blocked: null, setUp: null },
     usd: hasSpendLimit(step.key),
-    soon: false,
     included: null,
+    unread: false,
     noun: null,
   };
 }
 
 const PRESETS = [10, 50, 100];
+// The API's own limit, for when the included minutes aren't known.
+const MAX_LIMIT_MINUTES = 1_000_000;
+
+type CapUnit = "minutes" | "usd";
+const UNIT_NAMES: Record<CapUnit, string> = { minutes: "Minutes", usd: "Dollars" };
 
 /**
- * The spend cap menu: a dollar amount a month or a one-time limit, presets, and no cap. A one-time limit
- * can be started over at $0 here.
+ * The cap menu: an amount a month, in dollars or in the included or free minutes, with presets and
+ * no cap. A dollar amount counts what's spent past those minutes, and can be a one-time limit
+ * instead, which can be started over at $0 here.
  */
 function CapMenu({
   step,
@@ -1387,79 +1579,166 @@ function CapMenu({
   onResetSpend: () => Promise<unknown>;
 }) {
   const label = RUNNER_LABELS[step.key];
-  // GitHub-hosted spend is its monthly bill, so it has no one-time limit.
-  const canOnce = options.usd && step.key !== "github";
+  const { included } = options;
   const once = cap.kind === "usd" && cap.once === true;
+  // GitHub-hosted spend is its monthly bill, so it has no one-time limit. Nor does a provider with
+  // monthly free minutes: a total that spans months can't leave them out.
+  const canOnce = once || (options.usd && step.key !== "github" && included === null);
+  // A minutes limit can be strict: no count, no jobs.
+  const minutesCap = isMinutesCap(cap);
+  const strict = (minutesCap && cap.strict) || undefined;
+  const zeroCap: Cap = { kind: "zero", strict };
   const usdCap = (amount: number, oneTime = once): Cap => ({
     kind: "usd",
     usd: amount,
     once: oneTime || undefined,
+    pastFree: (!oneTime && options.noun === "free") || undefined,
   });
-  const [text, setText] = useState(
-    cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "",
+  const countsFree = cap.kind === "usd" && options.noun === "free" && !once && !cap.pastFree;
+  const units: CapUnit[] = [
+    ...((options.zero.allowed && included !== null) || cap.kind === "minutes"
+      ? (["minutes"] as const)
+      : []),
+    ...(options.usd ? (["usd"] as const) : []),
+  ];
+  const [unit, setUnit] = useState<CapUnit>(
+    units.length === 1
+      ? units[0]!
+      : cap.kind === "minutes" || cap.kind === "percent"
+        ? "minutes"
+        : "usd",
   );
+  const inMinutes = unit === "minutes";
+  // The cap as an amount in a unit, blank when it's set in the other one.
+  const amountIn = (of: CapUnit) => {
+    if (of === "minutes")
+      return cap.kind === "minutes"
+        ? String(cap.minutes)
+        : cap.kind === "zero"
+          ? String(included ?? "")
+          : "";
+    return cap.kind === "usd" ? String(cap.usd) : cap.kind === "zero" ? "0" : "";
+  };
+  const [text, setText] = useState(() => amountIn(unit));
+  const pastIncluded = inMinutes && included !== null && Number.parseInt(text, 10) > included;
   function typed(raw: string) {
     setText(raw);
     const value = Number.parseInt(raw, 10);
     if (Number.isNaN(value)) return;
-    if (value === 0 && options.zero.allowed) onPick({ kind: "zero" });
+    if (inMinutes) {
+      if (value >= 1)
+        onPick({
+          kind: "minutes",
+          minutes: Math.min(included ?? MAX_LIMIT_MINUTES, value),
+          strict,
+        });
+    } else if (value === 0 && options.zero.allowed) onPick(zeroCap);
     else if (value >= 1 && options.usd) onPick(usdCap(Math.min(100_000, value)));
   }
-  const chip = (
-    on: boolean,
-    children: ReactNode,
-    pick: () => void,
-    key: string,
-    disabled = false,
-  ) => (
-    <button
-      key={key}
-      type="button"
-      role="radio"
-      aria-checked={on}
-      disabled={disabled}
-      onClick={pick}
-      className={cn(
-        "rounded-md border px-2 py-0.5 text-xs disabled:pointer-events-none disabled:opacity-50",
-        on
-          ? "border-go-edge bg-go-soft text-go"
-          : "text-muted-foreground hover:bg-accent hover:text-foreground",
-      )}
-    >
-      {children}
-    </button>
-  );
+  function switchTo(next: CapUnit) {
+    setUnit(next);
+    setText(amountIn(next));
+  }
+  // Each preset with the amount it puts in the field. A saved percentage shows until it's replaced.
+  const presets: { label: string; on: boolean; text: string; cap: Cap }[] = [];
+  if (inMinutes && included !== null) {
+    const half = Math.round(included / 2);
+    const minutes = cap.kind === "minutes" ? cap.minutes : cap.kind === "zero" ? included : null;
+    presets.push(
+      {
+        label: n(half),
+        on: minutes === half,
+        text: String(half),
+        cap: { kind: "minutes", minutes: half, strict },
+      },
+      {
+        label: `All ${n(included)}`,
+        on: minutes === included,
+        text: String(included),
+        cap: zeroCap,
+      },
+    );
+  }
+  if (!inMinutes && options.zero.allowed)
+    presets.push({ label: "$0", on: cap.kind === "zero", text: "0", cap: zeroCap });
+  if (cap.kind === "percent") presets.push({ label: capLabel(cap), on: true, text: "", cap });
+  if (!inMinutes && options.usd)
+    presets.push(
+      ...PRESETS.map((usd) => ({
+        label: `$${usd}`,
+        on: cap.kind === "usd" && cap.usd === usd,
+        text: String(usd),
+        cap: usdCap(usd),
+      })),
+    );
+  presets.push({ label: "No cap", on: cap.kind === "none", text: "", cap: { kind: "none" } });
   return (
     <div className="grid gap-3 text-[13px]">
       <div className="grid gap-0.5">
-        <span className="text-sm font-medium">{label} spend cap</span>
-        {options.included !== null && (
+        <span className="text-sm font-medium">{label} cap</span>
+        {included !== null && (
           <span className="text-xs text-muted-foreground">
-            After {n(options.included)} {options.noun} min
+            {inMinutes
+              ? `Stops within the ${n(included)} ${options.noun} min`
+              : once || options.unread
+                ? `Counts the ${options.noun} min too${once ? "" : ` until ${label}'s account can be read`}`
+                : countsFree
+                  ? `Counts the ${n(included)} free min too. A new amount counts after them.`
+                  : `Counts spend after ${n(included)} ${options.noun} min`}
           </span>
         )}
       </div>
-      {!options.soon && (
-        <label className="flex items-center gap-2">
-          <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
-            <span className="text-muted-foreground">$</span>
-            <input
-              type="number"
-              inputMode="numeric"
-              min={options.zero.allowed ? 0 : 1}
-              max={100_000}
-              value={text}
-              placeholder={options.soon ? "0" : "None"}
-              aria-label={`${label} spend cap, dollars ${once ? "in total" : "a month"}`}
-              disabled={!options.usd}
-              onChange={(event) => typed(event.target.value)}
-              className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none disabled:opacity-60 [&::-webkit-inner-spin-button]:appearance-none"
-            />
-          </span>
-          <span className="text-xs text-muted-foreground">{once ? "in total" : "a month"}</span>
-        </label>
+      {units.length > 1 && (
+        <div
+          role="radiogroup"
+          aria-label={`${label} cap unit`}
+          className="grid grid-cols-2 rounded-md border p-0.5"
+        >
+          {units.map((each) => (
+            <button
+              key={each}
+              type="button"
+              role="radio"
+              aria-checked={unit === each}
+              onClick={() => switchTo(each)}
+              className={cn(
+                "rounded px-2 py-0.5 text-xs",
+                unit === each
+                  ? "bg-foreground/[0.07] text-foreground"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {UNIT_NAMES[each]}
+            </button>
+          ))}
+        </div>
       )}
-      {canOnce && !options.soon && (
+      <label className="flex items-center gap-2">
+        <span className="flex h-6 w-24 items-center gap-1 rounded-md border bg-background px-2 text-xs focus-within:border-ring">
+          {!inMinutes && <span className="text-muted-foreground">$</span>}
+          <input
+            type="number"
+            inputMode="numeric"
+            min={!inMinutes && options.zero.allowed ? 0 : 1}
+            max={inMinutes ? (included ?? MAX_LIMIT_MINUTES) : 100_000}
+            value={text}
+            placeholder="None"
+            aria-label={`${label} cap, ${inMinutes ? "minutes a month" : `dollars ${once ? "in total" : "a month"}`}`}
+            onChange={(event) => typed(event.target.value)}
+            className="w-full bg-transparent tabular-nums [appearance:textfield] focus-visible:outline-none [&::-webkit-inner-spin-button]:appearance-none"
+          />
+        </span>
+        <span className="text-xs text-muted-foreground">
+          {inMinutes ? "min a month" : once ? "in total" : "a month"}
+        </span>
+      </label>
+      {pastIncluded && (
+        <span className="text-xs text-muted-foreground">
+          Capped at {n(included)} min.
+          {options.usd && ` To use ${label} past its ${options.noun} minutes, set dollars.`}
+        </span>
+      )}
+      {canOnce && !inMinutes && (
         <label className="flex items-center gap-2 text-xs">
           <input
             type="checkbox"
@@ -1473,48 +1752,40 @@ function CapMenu({
           One-time limit, never resets by itself
         </label>
       )}
-      <div role="radiogroup" aria-label={`${label} spend cap`} className="flex flex-wrap gap-1.5">
-        {options.zero.allowed &&
-          chip(
-            cap.kind === "zero",
-            "$0",
-            () => {
-              setText("0");
-              onPick({ kind: "zero" });
-            },
-            "zero",
-          )}
-        {cap.kind === "percent" && chip(true, capLabel(cap), () => undefined, "percent")}
-        {options.usd &&
-          PRESETS.map((preset) =>
-            chip(
-              cap.kind === "usd" && cap.usd === preset,
-              `$${preset}`,
-              () => {
-                setText(String(preset));
-                onPick(usdCap(preset));
-              },
-              String(preset),
-              !options.usd,
-            ),
-          )}
-        {chip(
-          cap.kind === "none",
-          "No cap",
-          () => {
-            setText("");
-            onPick({ kind: "none" });
-          },
-          "none",
-        )}
+      <div role="radiogroup" aria-label={`${label} cap`} className="flex flex-wrap gap-1.5">
+        {presets.map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            role="radio"
+            aria-checked={preset.on}
+            onClick={() => {
+              setText(preset.text);
+              onPick(preset.cap);
+            }}
+            className={cn(
+              "rounded-md border px-2 py-0.5 text-xs",
+              preset.on
+                ? "border-go-edge bg-go-soft text-go"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground",
+            )}
+          >
+            {preset.label}
+          </button>
+        ))}
       </div>
-      {once && <SpendReset spent={total} onReset={onResetSpend} />}
-      {options.soon && (
-        <span className="flex items-center gap-2 text-xs text-muted-foreground">
-          Dollar amounts
-          <span className="rounded-md bg-accent px-1.5 text-[11px]">Coming soon</span>
-        </span>
+      {minutesCap && (
+        <label className="flex items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            className="size-3.5 accent-[var(--color-go)]"
+            checked={strict}
+            onChange={(event) => onPick({ ...cap, strict: event.target.checked || undefined })}
+          />
+          Skip {label} while its usage can't be read
+        </label>
       )}
+      {once && <SpendReset spent={total} onReset={onResetSpend} />}
       {!options.zero.allowed && options.zero.blocked ? (
         <span className="text-xs text-muted-foreground">
           {options.zero.blocked}{" "}
@@ -1540,18 +1811,93 @@ function CapMenu({
   );
 }
 
-/** A one-time limit's spend so far, and a button that starts it over at $0. */
-function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
+/** How a change that's saved as soon as it's made is going, and a way to make one. */
+function useSave() {
   const [state, setState] = useState<"idle" | "busy" | "failed">("idle");
-  async function reset() {
+  const save = async (change: () => Promise<unknown>) => {
     setState("busy");
     try {
-      await onReset();
+      await change();
       setState("idle");
     } catch {
       setState("failed");
     }
-  }
+  };
+  return [state, save] as const;
+}
+
+const DAYS = Array.from({ length: 31 }, (_, i) => i + 1);
+const ORDINALS = new Intl.PluralRules("en-US", { type: "ordinal" });
+const SUFFIXES: Partial<Record<Intl.LDMLPluralRule, string>> = { one: "st", two: "nd", few: "rd" };
+const ordinal = (n: number) => `${n}${SUFFIXES[ORDINALS.select(n)] ?? "th"}`;
+
+/**
+ * The day of the month a provider's free minutes and spend start over, saved as soon as it's picked
+ * since every step and order shares it, or the date the provider itself reports for its free minutes.
+ */
+function ResetDay({
+  label,
+  day,
+  own,
+  reported,
+  onSet,
+}: {
+  label: string;
+  day: number;
+  /** The day the provider says its month starts on, followed until someone picks another. */
+  own: number | undefined;
+  /** When the provider says its free minutes reset (ISO), which no day set here changes. */
+  reported: string | null;
+  onSet: (day: number) => Promise<unknown>;
+}) {
+  const [state, save] = useSave();
+  if (reported)
+    return (
+      <p className="mt-3 border-t pt-2 text-xs text-muted-foreground">
+        Resets {utcShortDate(reported)}, as {label} reports it.
+      </p>
+    );
+  return (
+    <div className="mt-3 grid gap-1 border-t pt-2 text-xs text-muted-foreground">
+      <div className="flex items-center gap-1.5">
+        Resets on the
+        <Select
+          value={String(day)}
+          disabled={state === "busy"}
+          onValueChange={(value) => void save(() => onSet(Number(value)))}
+        >
+          <SelectTrigger
+            aria-label={`Day of the month ${label} resets`}
+            className="gap-1 px-2 py-0 text-xs text-foreground data-[size=default]:h-6"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-h-60">
+            {DAYS.map((each) => (
+              <SelectItem key={each} value={String(each)} className="text-xs">
+                {ordinal(each)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        of each month
+      </div>
+      {state === "failed" ? (
+        <span className="text-destructive">Couldn't save the day. Try again.</span>
+      ) : (
+        <span>
+          Next reset {utcShortDate(nextReset(Date.now(), day))} (UTC)
+          {own === day && `, as ${label} reports it`}. Applies to every {label} step.
+          {own && own !== day && ` Pick the ${ordinal(own)} to follow ${label}'s own date.`}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** A one-time limit's spend so far, and a button that starts it over at $0. */
+function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => Promise<unknown> }) {
+  const [state, save] = useSave();
   return (
     <div className="flex items-center justify-between gap-2 border-t pt-2 text-xs text-muted-foreground">
       <span>
@@ -1565,7 +1911,7 @@ function SpendReset({ spent, onReset }: { spent: number | null; onReset: () => P
         size="xs"
         variant="outline"
         disabled={state === "busy" || spent === 0}
-        onClick={reset}
+        onClick={() => save(onReset)}
       >
         Reset to $0
       </Button>
@@ -1612,26 +1958,28 @@ function DirectHover({ direct, children }: { direct: DirectMinutes; children: Re
 function freeMinutesWarning(
   provider: FreeMinutesProvider,
   free: FreeMinutes | null,
+  strict: boolean,
 ): { text: string; setUp: string | null } | null {
   const label = RUNNER_LABELS[provider];
-  const takesAll = `so ${label} takes every job until then.`;
+  // A strict limit passes jobs on while there's no count; any other lets them through.
+  const every = strict ? `the strict cap skips ${label}` : `${label} takes every job`;
   if (!free) return { text: `${label}'s free minutes couldn't be read.`, setUp: null };
   switch (free.reason) {
     case null:
       return null;
     case "not_connected":
       return {
-        text: `${label} isn't connected, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} isn't connected, so its free minutes aren't counted and ${every}.`,
         setUp: `Connect ${label}`,
       };
     case "not_synced":
       return {
-        text: `The first ${label} sync runs within the hour, ${takesAll}`,
+        text: `The first ${label} sync runs within the hour, so ${every} until then.`,
         setUp: null,
       };
     case "token_rejected":
       return {
-        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${label} takes every job.`,
+        text: `${label} stopped accepting the token, so its free minutes aren't counted and ${every}.`,
         setUp: "Paste a new one",
       };
     case "sync_failed":
@@ -1641,7 +1989,7 @@ function freeMinutesWarning(
       };
     case "read_failed":
       return {
-        text: `${label}'s account couldn't be read just now, so ${label} takes jobs until it can be.`,
+        text: `${label}'s account couldn't be read just now, so ${every} until it can be.`,
         setUp: null,
       };
     case "no_free_minutes": {
@@ -1650,7 +1998,7 @@ function freeMinutesWarning(
           ? ` bills from its ${usd(free.balanceUsd)} of credit, so there are no free minutes to track.`
           : " has no free minutes to track.";
       return {
-        text: `${planName(provider, free)}${credit} Set a monthly spend cap to cap ${label}'s usage here.`,
+        text: `${planName(provider, free)}${credit}${strict ? ` The strict cap skips ${label}.` : ""} Set a monthly spend cap to cap ${label}'s usage here.`,
         setUp: null,
       };
     }
@@ -1673,4 +2021,40 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
 function planName(provider: FreeMinutesProvider, free: FreeMinutes | null) {
   const plan = free?.plan?.trim();
   return `${RUNNER_LABELS[provider]}'s ${plan ? `${plan} ` : ""}plan`;
+}
+
+// Says that jobs keep waiting on a step, and offers a running limit once a later step can take them.
+function WaitingNote({
+  waiting,
+  plan,
+  editable,
+  onLimit,
+}: {
+  waiting: { jobs: number; next: boolean };
+  plan: RunningMax | null;
+  editable: boolean;
+  onLimit: () => void;
+}) {
+  const waited = `${waiting.jobs.toLocaleString("en-US")} jobs waited over 10 minutes here in the last 7 days.`;
+  if (!waiting.next)
+    return (
+      <p>
+        {waited} Add a runner below this one, then set a running limit here to send new jobs there
+        when this one is full.
+      </p>
+    );
+  const limit = plan && runningText(plan.limit, plan.unit);
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+      <p className="min-w-0 flex-[1_1_16rem]">
+        {waited} {limit && `Your plan runs ${limit} at once. `}With a running limit, new jobs go to
+        the next step when this one is full.
+      </p>
+      {editable && (
+        <Button size="xs" variant="outline" onClick={onLimit}>
+          {limit ? `Limit to ${limit}` : "Set a limit"}
+        </Button>
+      )}
+    </div>
+  );
 }

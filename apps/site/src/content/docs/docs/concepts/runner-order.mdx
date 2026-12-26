@@ -61,27 +61,46 @@ Self-hosted takes personal and shared runners together, as it always has. To lea
 
 ## Caps
 
-Each hosted step has a cap, set from the button on its card. Once the job's GitHub account reaches the cap, jobs go to the next step until the month resets. The card shows a bar of this month's usage with a tick where the cap falls.
+Each hosted step has a cap, set from the button on its card. Once the job's GitHub account reaches the cap, jobs go to the next step until the month resets, on the 1st or the provider's [reset day](#reset-days). The card shows a bar of this month's usage against the cap.
+
+For GitHub-hosted and the providers with free minutes (Blacksmith, Groundbox, Checklane, Jog and Avrea), choose what the cap counts:
+
+- **Minutes** stops at the number you enter, such as 1,500 of Blacksmith's 3,000 free minutes. It never goes past the included or free minutes. Blacksmith, Groundbox and Avrea need a connection first.
+- **Dollars** uses all of the included or free minutes, then stops once you've spent the amount past them. With $20, a step uses the free minutes and then up to $20 more. $0 stops when the minutes run out.
+
+Every other provider's cap is in dollars. From the CLI or an agent, a minutes cap can also be a share, such as 80%.
 
 ## The minutes limit
 
-A GitHub-hosted step can be capped at a share of included minutes, such as 80%. It then takes a job only while the job's GitHub account has used less than that share of its plan's included minutes this month. Each account is checked on its own.
+A GitHub-hosted step can be capped at a number of included minutes, such as 1,500, or a share of them, such as 80%. It then takes a job only while the job's GitHub account has used less than that of its plan's included minutes this month. Each account is checked on its own.
 
-If GitHub won't share an account's minutes, the cap never blocks its jobs. The Router page shows when that's the case.
+GitHub tells RelayRunner your plan, but not how many minutes come with it, so the limit uses the plan's usual number, such as 3,000 for Team. If yours is different, [set your own](/docs/reference/github-app#included-minutes).
 
-An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises).
+If GitHub won't share an account's minutes, the cap never blocks its jobs, unless it's [strict](#strict-minutes-limits). The Router page shows when that's the case.
+
+An org that shares its enterprise's minutes is judged against the enterprise's, once the App is [installed on the enterprise](/docs/reference/github-app#enterprises). If the enterprise is on a GitHub Enterprise trial, say so in Settings > GitHub, so the limit uses the trial's 3,000 minutes.
 
 With or without a cap, GitHub-hosted steps stop taking an account's jobs once GitHub refuses them for billing ("recent account payments have failed or your spending limit needs to be increased"). That happens when the included minutes run out and a missing payment method, a failed payment or a budget stops more. After 10 minutes, one job goes to GitHub as a test. If GitHub refuses it too, the wait doubles, up to an hour. Fixing billing, or the next month's included minutes, lets jobs through again. Public repos keep using standard GitHub-hosted runners the whole time, since GitHub doesn't bill them for those. Larger runners, including the large macOS sizes, still wait.
+
+That only moves new jobs. Jobs already sent to GitHub-hosted fail when GitHub refuses them. To send jobs on before that happens, set a cap. The **Router** page warns about a GitHub-hosted step with no cap when GitHub shares the account's minutes, unless the account's budget on GitHub lets jobs run past it.
 
 ## Blacksmith's free minutes
 
 A Blacksmith step can be capped at a share of Blacksmith's 3,000 free minutes a month, such as 90%. Connect Blacksmith first, on its Connection tab (**Providers › Blacksmith › Connection**) or with `npx relayrunner blacksmith connect`, so its usage is counted. Usage syncs hourly, in the 2-vCPU minutes Blacksmith counts its free minutes in, so a 4-vCPU minute uses two.
 
-Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
+Until the first sync, or if Blacksmith stops accepting the token, the cap never blocks (unless it's [strict](#strict-minutes-limits)) and the Router page says so. Put a step after it, such as your machines, GitHub-hosted or Blacksmith again with no cap, for the jobs past it.
+
+## Strict minutes limits
+
+A minutes limit normally lets jobs through while RelayRunner can't read the usage it checks: before the first read, after a read fails, or while a provider isn't connected. That keeps CI moving, but jobs can then run past a limit you meant to keep.
+
+To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+
+One failed read of GitHub's billing or Blacksmith's usage doesn't move your jobs: a strict step goes by the last count for up to 6 hours, then passes jobs on until it gets a new one. Groundbox's and Avrea's free minutes are read live, so their strict steps pass a job on whenever that read fails. A public repo's jobs on standard GitHub-hosted runners are free, so they still run while usage is unknown.
 
 ## Checklane's free minutes
 
-A Checklane step can be capped at a share of Checklane's 3,000 free minutes a month, such as 90%. There's nothing to connect: RelayRunner counts them from the Checklane jobs it sees finish on the job's GitHub account, at Checklane's list price, in the 2-vCPU minutes Checklane counts its free minutes in, so a 4-vCPU minute uses two. That includes jobs that didn't go through a relay, in every repo the RelayRunner App is installed on. Jobs in other repos aren't seen, so the count can run a little behind Checklane's.
+A Checklane step can be capped at a share of Checklane's 3,000 free minutes a month, such as 90%. There's nothing to connect: RelayRunner counts them from the Checklane jobs it sees finish on the job's GitHub account, at Checklane's list price, in the 2-vCPU minutes Checklane counts its free minutes in, so a 4-vCPU minute uses two. Checklane bills by the second, so a 20-second job counts as 20 seconds. The count includes jobs that didn't go through a relay, in every repo the RelayRunner App is installed on. Jobs in other repos aren't seen, and Checklane also counts the seconds a machine takes to start and shut down, so the count can run a little behind Checklane's.
 
 Once Checklane's free minutes and credit are both used, Checklane leaves new jobs queued, so put a step after a capped Checklane step for the jobs past it.
 
@@ -89,29 +108,76 @@ Once Checklane's free minutes and credit are both used, Checklane leaves new job
 
 A Jog step can be capped at a share of Jog's 5,000 free minutes a month, counted the same way as Checklane's: from the Jog jobs RelayRunner sees finish, in 2-vCPU minutes, with nothing to connect. Jog's 8 vCPU and larger runners cost a little less per vCPU, so their minutes count a little short. Jog only gives free minutes while the account has credit, and a job that starts with no credit left fails instead of waiting, so keep auto top-up on in Jog.
 
+## Avrea's free minutes
+
+An Avrea step can be capped at a share of Avrea's $12 monthly credit, such as 90%. The Router shows the credit as 3,000 minutes of Avrea's 2-vCPU Linux runner, so a bigger runner, or anything else the credit pays for, uses it faster. Connect Avrea first, on its Connection tab (**Providers › Avrea › Connection**), with an organization service token made with `--billing-usage`. The Router then reads the credit Avrea says is left right before it sends a job there, so the count is Avrea's own. Without a connection, or if Avrea stops accepting the token or can't be reached, an Avrea step takes every job it can, and the cap never blocks.
+
 ## Spend limits
 
-A hosted provider's step, apart from RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this calendar month (UTC). Spend is worked out from each finished job's minutes and the provider's list price, so it can differ a little from your bill, and jobs still running count once they finish.
+A hosted provider's step, apart from RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this month, counted from the 1st (UTC) or the provider's [reset day](#reset-days). Spend is worked out from each finished job's time and the provider's list price, to the second for a provider that bills by the second and in whole minutes for the rest, so it can differ a little from your bill, and jobs still running count once they finish.
+
+On a provider with monthly free minutes, a cap you set on the **Router** page counts only what you spend after they run out. A cap saved before that choice existed counts the free minutes too, until you enter an amount again. The cap menu says which way a cap counts. So does one set from the CLI or by an agent, unless you add `:past-free` or `pastFree`.
+
+To leave the free minutes out, the step takes off what they're worth at the price of the provider's 2-vCPU Linux runner, such as $12 for Blacksmith's 3,000 minutes, so if most of your jobs run on other kinds of runner, the cap can stop a little early or late. Groundbox and Avrea have to be connected for this, since not every account there has free minutes. Without a connection, or while the account can't be read, every minute counts. With Jog or Avrea connected, the cap uses what the provider billed you when that's more.
 
 Namespace prices a minute in unit minutes, so a step counts its pay-as-you-go price for the runner's shape. Labels like `nscloud-ubuntu-24.04-amd64-4x16` say their shape. A runner profile (`namespace-profile-<name>`) doesn't, so its jobs count only once you connect Namespace on its provider page, which reports each profile's shape. Until then, a cap on a Namespace step doesn't count profile jobs.
 
-With Ubicloud connected on its provider page, a monthly cap on a Ubicloud step uses what Ubicloud billed the GitHub account this month when that's more than RelayRunner's own count. Ubicloud's invoice names the GitHub account on each line, so the bill covers that account's jobs, including ones you don't route, less its share of the monthly credit. It's read every hour. A one-time limit keeps RelayRunner's own count, since the invoice covers only this month.
+With Ubicloud connected on its provider page, a monthly cap on a Ubicloud step uses what Ubicloud billed the GitHub account this month when that's more than RelayRunner's own count. Ubicloud's invoice names the GitHub account on each line, so the bill covers that account's jobs, including ones you don't route, less its share of the monthly credit. It's read every hour. If you pick another [reset day](#reset-days) than the invoice's own, an invoice that began before it doesn't count, and the cap goes by RelayRunner's own count. A one-time limit keeps RelayRunner's own count, since the invoice covers only this month.
 
-A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
+A GitHub-hosted step can have a monthly spend cap too. It uses what GitHub has billed the account for Actions this month, as GitHub's billing reports it. That covers every repo on the account, including ones you don't route, and Actions storage past its included amount as well as minutes, and GitHub's billing can lag behind by up to a couple of hours. If GitHub won't share the account's billing, the cap never blocks its jobs.
 
 Put another step after a capped one, such as GitHub-hosted or your machines, so jobs past the cap still have somewhere to go.
 
+### Reset days
+
+Some providers start your billing month on the day you signed up instead of the 1st. To match one, open the cap on any of its steps on the **Router** page and pick the day after **Resets on the**. An owner or admin can change it, and it applies to every step for that provider, in every order. Days are in UTC, and in a month that doesn't have the day you picked, the month resets on its last day.
+
+The reset day moves the provider's monthly spend cap and the free minutes RelayRunner counts for it. When you change it, the jobs that finished since the new month started are counted again, so a step can start or stop taking jobs within a minute.
+
+With Groundbox, Avrea, Depot or Ubicloud connected, you don't need to pick a day. RelayRunner reads the start of your billing month from the provider every hour, and dollar caps on its steps follow it. You can still pick another day for the cap. To go back, pick the provider's own day again, which the menu names. If you disconnect the provider, a cap without a picked day resets on the 1st.
+
+The free minutes Groundbox and Avrea report always reset on the provider's own date. With Jog connected, its free minutes follow Jog's own count, which resets on the 1st. For all three, the day you pick moves a dollar cap, not the free minutes the Router checks. GitHub-hosted steps follow GitHub's own billing.
+
 ### One-time limits
 
-Some providers give a credit once, such as at sign-up, instead of every month. To use only that credit, set a one-time limit: open the step's spend cap on the **Router** page, enter the amount and check **One-time limit**. The step then counts everything the account has spent on the provider and never starts over at the start of a month. Once the limit is reached, the step stays skipped until you reset it or remove the cap.
+Some providers give a credit once, such as at sign-up, instead of every month. To use only that credit, set a one-time limit: open the step's spend cap on the **Router** page, enter the amount and check **One-time limit**. The step then counts everything the account has spent on the provider and never starts over at the start of a month. The **Router** page offers it for providers without monthly free minutes. If you set one on another provider from the CLI or an agent, its free minutes count too. Once the limit is reached, the step stays skipped until you reset it or remove the cap.
 
 When the provider gives you a new credit, choose **Reset to $0** in the same menu. Spend from before the reset stops counting, and the step takes jobs again within a minute. Owners and admins can reset the spend, and each reset shows in **Activity**. GitHub-hosted steps can't be a one-time limit, since their spend is GitHub's monthly bill.
 
 A spend limit you set in Blacksmith itself works too: once Blacksmith refuses a job for it, the Router skips Blacksmith and sends the job on. See [When a provider's own spend limit is reached](/docs/concepts/routing#when-a-providers-own-spend-limit-is-reached).
 
+## Limit running jobs
+
+Every hosted provider limits how much you can run at once, such as 32 vCPU or 20 jobs, and queues the rest. To use a provider up to its limit and send the next job on, open the step's **⋯** menu on the **Router** page, choose **Limit running jobs** and enter your plan's number, in vCPU or in jobs. When a new job wouldn't fit, it goes to the next step right away.
+
+It's off until you set it, because RelayRunner usually can't tell what your plan allows. A number that's too low sends jobs to the next step, which may cost more, while the provider still has room. Set one when jobs keep waiting on a provider and a later step can take them. If you'd rather have jobs wait for that provider, leave it off.
+
+The **Router** page suggests a limit when at least 10 routed jobs waited over 10 minutes on a provider in the last 7 days. macOS jobs aren't counted there, since macOS runners usually have a limit of their own. For GitHub-hosted, it fills in [your GitHub plan's limit](https://docs.github.com/en/actions/reference/limits#job-concurrency-limits-for-github-hosted-runners) when it can read the plan: 20 jobs on Free, 40 on Pro, 60 on Team and 500 on Enterprise. If GitHub raised yours, enter that number instead. For other providers, look up your plan's number and enter it. Like any change to the order, a limit applies once you save.
+
+- **What counts.** Unfinished jobs on that provider from the same GitHub account, queued or running, in every repo RelayRunner is connected to. Jobs that name the provider in `runs-on` themselves count too, within about 5 minutes of setting the limit. macOS jobs count apart from Linux and Windows ones. A larger GitHub-hosted runner counts only jobs on its own label, and only in runs that have a relay. Jobs waiting for an approval or a concurrency group don't count.
+- **How big a job is.** Its label says, such as 4 vCPU for `depot-ubuntu-24.04-4`. A label that doesn't say counts as 2 vCPU. Connect Namespace on its provider page to count runner profiles at their real size. Memory isn't counted, so if your plan's memory runs out first, set a lower number.
+- **Jobs that start together.** Each job holds its place as soon as the Router picks its runner, so relays that ask at the same moment don't all get the last free place. If GitHub doesn't queue the job within 2 minutes, it gives the place up.
+- **Matrix jobs.** Route the matrix with [`count`](/docs/reference/relay-inputs#one-runner-per-leg), and the Router checks each leg by itself: the legs that fit go to this step and the rest go to the next one. When every leg reads one relay's `runner` instead, they all go to the same place, however many there are.
+- **Jobs that never finish.** If GitHub never reports that a job ended, RelayRunner asks GitHub after about an hour. No job counts for more than 6 hours.
+- **Nothing else can take the job.** It goes to the step anyway and waits there.
+
+From the CLI, add `:max=32vcpu` or `:max=20jobs` to a step in [`order set`](/docs/reference/cli#order).
+
+## Skip a step when jobs wait
+
+If you don't know a provider's limit, or jobs wait there for another reason, you can go by how long they wait instead. Open a hosted step's **⋯** menu on the **Router** page and pick a wait under **Skip when jobs wait**. It's off until you pick one. 10 minutes is a good start for GitHub-hosted, and 5 for other providers.
+
+Once 3 of your jobs have waited longer than that for a runner on the provider, new jobs go to the next step. The step takes jobs again when fewer than 3 are waiting that long.
+
+- **What counts.** Queued jobs on that provider from the same GitHub account, in runs that have a relay. macOS jobs count apart from Linux and Windows ones. A larger GitHub-hosted runner counts only jobs on its own label. Jobs waiting for an approval don't count until they're approved. A job stops counting an hour after it passes the wait, so in a longer backlog the step gets a few jobs again until 3 of those have waited too.
+- **Jobs already waiting stay.** Only new jobs go to the next step. Providers other than GitHub also have a limit of their own: the Router [moves a job after 10 minutes](/docs/concepts/routing#when-a-provider-cant-see-the-repo) there when it can, so a wait under 10 minutes works best.
+- **Nothing else can take the job.** It goes to the step anyway and waits there.
+
+Self-hosted steps have neither setting, since busy machines already pass jobs to the next step. See [When every machine is busy](/docs/concepts/routing#when-every-machine-is-busy). From the CLI, add `:wait=10m` to a step in [`order set`](/docs/reference/cli#order).
+
 ## Relay limits
 
-Each workspace can route up to 600 relays a minute and 10,000 a day. Past either, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). If your workflows need more, ask with **Feedback** in the dashboard.
+[Plans](/docs/reference/pricing) are based on relays, not minutes. Each workspace can route up to 600 relays a minute. The Free plan also stops at 10,000 a day. The Paid plan includes 25,000 a day, and your jobs keep routing past that. Past a limit, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). To raise the daily limit, an owner or admin can upgrade under **Billing › Plan**. If you need more relays a minute, ask with **Feedback** in the dashboard.
 
 ## Boat's job-start limits
 
@@ -125,13 +191,29 @@ Connect Groundbox on its Connection tab (**Providers › Groundbox › Connectio
 
 The Router also reads your Groundbox account before it sends a job there. Groundbox holds jobs at the spend caps you set in its dashboard, and on Free once the free minutes and credit are both used. When Groundbox would hold a job, the Router sends it to the next step so it doesn't wait.
 
-You can also set a minutes limit on a Groundbox step, such as 90% of its free minutes. Without a connection, or if Groundbox stops accepting the key or can't be reached, a Groundbox step takes every job it can, and the cap never blocks.
+You can also set a minutes limit on a Groundbox step, such as 90% of its free minutes. Without a connection, or if Groundbox stops accepting the key or can't be reached, a Groundbox step takes every job it can, and the cap never blocks unless it's [strict](#strict-minutes-limits).
 
 ## Job sizes
 
 Each routed job has a size, such as 2 or 4 vCPU, and every hosted step uses its runner of that size. To change one, find the workflow under **Workflows** on the Router page and pick a new size for the job. New jobs get the workspace's **Default size**, which starts at 2 vCPU. See [Auto sizes](/docs/reference/relay-inputs#auto-sizes).
 
 The same panel can send one job to a provider first. The rest of the order stays as its fallback.
+
+## Estimates
+
+Under **Estimates**, the Router page shows how long a run of each job usually takes on every runner in the order, and what it costs there. Point at a number to see what it's based on. The estimates never change where a job goes.
+
+- **A job that ran there at least 5 times.** Its usual time is the median of its successful runs from the past 30 days, 50 at most.
+- **A job that didn't.** Its time comes from another runner, adjusted for how the two compare on at least 3 jobs that ran on both. With too few of those, a runner with as many vCPUs is assumed to be as fast. That's a guess, so it's marked with **~**.
+- **Cost.** The runner's list price for that time, before included or free minutes. Self-hosted runners are free, and so are GitHub's standard runners in public repos.
+
+Each leg of a matrix has a row of its own.
+
+When several relays in a run get the same runner, the Router page tells which one is a job's by its name: `relay-test` for a job shown as `test`, as [`relayrunner init`](/docs/reference/cli) names them. Without a match, it goes by the runners the job got in other runs. A job it still can't match shows no estimate where those relays ask for different runners, unless it ran there itself. It has no row if they ask for different [router configs](#router-configs).
+
+When starting with another runner would have saved money or time, a line above the table says how much. It counts only jobs with solid estimates on both runners. Jobs a step had already passed on, such as when every machine was busy, stay where they went. It assumes the runner had room for the rest.
+
+Time is run time only, without the wait for a runner.
 
 ## One repo's own order
 

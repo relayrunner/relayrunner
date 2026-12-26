@@ -51,6 +51,7 @@ import {
 } from "@/lib/providers";
 import { evaluationSizes } from "@/lib/evaluations";
 import { cn } from "@/lib/utils";
+import { minutes } from "@/lib/usage";
 import {
   optionParam,
   textParam,
@@ -230,9 +231,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           </SectionBoundary>
         )}
 
-        {view === "connection" && search.for && user && search.for !== user.id && (
-          <OtherAccountNotice />
-        )}
+        {view === "connection" && search.for && search.for !== user.id && <OtherAccountNotice />}
         {view === "connection" && (
           <ConnectionTab
             workspaceId={current.workspace.id}
@@ -588,8 +587,8 @@ function Totals({ report }: { report: ProviderReport }) {
       <StatTile label="Jobs" value={<Count value={jobs} />} />
       <StatTile
         label="Billed minutes"
-        value={billedMinutes.toLocaleString()}
-        detail="Rounded up per job"
+        value={minutes(billedMinutes)}
+        detail="As the provider bills them"
       />
       <StatTile label="Estimated cost" value={costText(report)} detail="At list prices" />
       <StatTile

@@ -14,6 +14,11 @@ pub enum Reply {
     Unreachable(String),
 }
 
+/// A value made safe for a URL path or query.
+pub fn encode(value: &str) -> String {
+    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
+}
+
 pub fn agent() -> ureq::Agent {
     agent_with(Duration::from_secs(30), false)
 }

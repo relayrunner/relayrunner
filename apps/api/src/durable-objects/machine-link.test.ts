@@ -1,6 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
+
+// The installation `runner` belongs to.
+const install = (env: Env) =>
+  createDb(env.DB)
+    .insert(schema.githubInstallation)
+    .values({ id: 7, accountId: 7, accountLogin: "leonel", accountType: "User" });
 
 // GitHub as the machine's runner sees it: tests set the answers.
 const github = vi.hoisted(() => ({
@@ -48,7 +55,9 @@ vi.mock("../github/workspace-token.ts", () => ({
 }));
 vi.mock("../reports/run-job.ts", () => ({ runJob: async () => undefined }));
 
-const { MachineLink, CLAIM_CHECK_MS } = await import("./machine-link.ts");
+const { ROUTE_TTL_MS } = await import("../routing/routing.ts");
+const { MachineLink, CLAIM_CHECK_MS, CONNECT_WITHIN_MS, STOP_WAIT_MS } =
+  await import("./machine-link.ts");
 
 function memoryCtx() {
   const data = new Map<string, unknown>();
@@ -91,6 +100,7 @@ const sent = (rest: object = {}) => ({
 describe("MachineLink: jobs that never reach their runner", () => {
   let state: ReturnType<typeof memoryCtx>;
   let link: InstanceType<typeof MachineLink>;
+  let env: Env;
   const requeueSent = vi.fn();
 
   beforeEach(async () => {
@@ -99,10 +109,11 @@ describe("MachineLink: jobs that never reach their runner", () => {
     github.runnerOnline.mockReset().mockResolvedValue(false);
     github.deleteRunner.mockReset().mockResolvedValue(undefined);
     requeueSent.mockReset();
-    const env = {
+    env = {
       ...(await createTestEnv()),
       ROUTER: { getByName: () => ({ requeueSent }) },
     } as unknown as Env;
+    await install(env);
     state = memoryCtx();
     link = new MachineLink(state.ctx as never, env);
   });
@@ -113,7 +124,8 @@ describe("MachineLink: jobs that never reach their runner", () => {
     await link.alarm();
     expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", runner.scope, 99);
     expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
-    expect([...state.data.keys()]).toEqual([]);
+    // Kept to tell the CLI to stop the runner, since it's offline.
+    expect([...state.data.keys()]).toEqual(["gone:r1"]);
   });
 
   test("a runner still connected to GitHub keeps the job", async () => {
@@ -150,6 +162,35 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect(state.alarm()).toBe(kept.checkAt);
   });
 
+  test("a job GitHub can't answer about isn't checked again once its org uninstalled", async () => {
+    github.jobStatus.mockRejectedValue(new Error("access_tokens failed with 404"));
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    // Still installed: GitHub may answer next time.
+    expect(state.data.get("sent:r1")).toHaveProperty("checkAt", expect.any(Number));
+
+    await createDb(env.DB).delete(schema.githubInstallation);
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, checkAt: undefined });
+    expect(requeueSent).not.toHaveBeenCalled();
+  });
+
+  test("a job too old to still be queued isn't checked again when GitHub can't say", async () => {
+    github.jobStatus.mockRejectedValue(new Error("GET failed with 404"));
+    state.data.set("sent:r1", sent({ sentAt: Date.now() - ROUTE_TTL_MS - 1 }));
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ checkAt: undefined });
+  });
+
+  test("a job from an org that reinstalled is checked", async () => {
+    await createDb(env.DB).delete(schema.githubInstallation);
+    await install(env);
+    state.data.set("sent:r1", sent());
+    await link.alarm();
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
+  });
+
   test("a check that isn't due waits for its time", async () => {
     const checkAt = Date.now() + 30_000;
     state.data.set("sent:r1", sent({ checkAt }));
@@ -162,6 +203,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
 describe("MachineLink: runners whose job went elsewhere", () => {
   let state: ReturnType<typeof memoryCtx>;
   let link: InstanceType<typeof MachineLink>;
+  let env: Env;
   const watching = (rest: object = {}) =>
     sent({ checkAt: undefined, claimAt: Date.now() - 1, ...rest });
 
@@ -170,7 +212,8 @@ describe("MachineLink: runners whose job went elsewhere", () => {
     github.jobRunner.mockReset();
     github.runnerBusy.mockReset().mockResolvedValue(false);
     github.deleteRunner.mockReset().mockResolvedValue(undefined);
-    const env = (await createTestEnv()) as unknown as Env;
+    env = (await createTestEnv()) as unknown as Env;
+    await install(env);
     state = memoryCtx();
     link = new MachineLink(state.ctx as never, env);
   });
@@ -233,6 +276,15 @@ describe("MachineLink: runners whose job went elsewhere", () => {
     const kept = state.data.get("sent:r1") as { claimAt: number };
     expect(kept.claimAt).toBeGreaterThan(Date.now());
     expect(state.alarm()).toBe(kept.claimAt);
+  });
+
+  test("a check GitHub can't answer stops once the org uninstalled", async () => {
+    github.jobRunner.mockRejectedValue(new Error("access_tokens failed with 404"));
+    await createDb(env.DB).delete(schema.githubInstallation);
+    state.data.set("sent:r1", watching());
+    await link.alarm();
+    expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, claimAt: undefined });
+    expect(state.alarm()).toBeNull();
   });
 });
 
@@ -308,7 +360,7 @@ describe("MachineLink: workspaces that skip the machine", () => {
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'Acme', 'acme', ?1)",
       "insert into workspace (id, name, slug, created_at) values ('w2', 'Left', 'left', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Pat', 'p@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Pat', 'p@example.com', true, ?1, ?1)`,
       "insert into machine (id, user_id, name, os, arch, source, sharing, created_at, updated_at) values ('m1', 'u1', 'studio', 'macos', 'arm64', 'connect', 'only_me', ?1, ?1)",
       "insert into machine_workspace (machine_id, workspace_id, created_at) values ('m1', 'w1', ?1)",
     ])
@@ -500,5 +552,206 @@ describe("MachineLink: sending a job to the machine", () => {
     expect(await link.run({ route, workspaceId: "w1" })).toBe("offline");
     expect(state.data.has("sent:r1")).toBe(false);
     expect(github.deleteRunner).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("MachineLink: jobs GitHub says are over", () => {
+  // `heard` is false for a CLI that hasn't said hello on this socket yet.
+  const socket = (hearsJobEnded?: boolean, heard = true) => {
+    let session: unknown = {
+      machineId: "m1",
+      connectedAt: Date.now(),
+      lastHeardAt: Date.now(),
+      ...(heard
+        ? { hello: { os: "macos", arch: "arm64", runnerVersion: "2.330.0", hearsJobEnded } }
+        : {}),
+    };
+    return {
+      readyState: WebSocket.OPEN,
+      send: vi.fn(),
+      deserializeAttachment: () => session,
+      serializeAttachment: (next: unknown) => {
+        session = next;
+      },
+    };
+  };
+
+  async function linkWith(ws?: ReturnType<typeof socket>) {
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => (ws ? [ws] : []) };
+    state.data.set("sent:r1", sent({ checkAt: undefined }));
+    return { state, link: new MachineLink(ctx as never, (await createTestEnv()) as never) };
+  }
+
+  const frames = (ws: ReturnType<typeof socket>) =>
+    ws.send.mock.calls.map(([frame]) => JSON.parse(frame as string));
+  const over = { v: 1, type: "job_ended", routeId: "r1" };
+  const hello = {
+    v: 1,
+    type: "hello",
+    machineId: "m1",
+    os: "macos",
+    arch: "arm64",
+    runnerVersion: "2.330.0",
+    hearsJobEnded: true,
+  };
+
+  test("the CLI hears its job is over", async () => {
+    const ws = socket(true);
+    const { link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    expect(frames(ws)).toEqual([over]);
+  });
+
+  test("another attempt on the route, another runner or an unknown route isn't ended", async () => {
+    const ws = socket(true);
+    const { state, link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 41, runnerId: 99 });
+    await link.jobEnded("r1", { jobId: 42, runnerId: 98 });
+    await link.jobEnded("r2", { jobId: 42, runnerId: 99 });
+    expect(ws.send).not.toHaveBeenCalled();
+    expect(state.data.get("sent:r1")).not.toHaveProperty("ended");
+  });
+
+  test("a CLI that doesn't read job_ended isn't told", async () => {
+    const ws = socket();
+    const { link } = await linkWith(ws);
+    await link.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    expect(ws.send).not.toHaveBeenCalled();
+  });
+
+  test("a CLI that was offline hears it after its hello", async () => {
+    const { state } = await linkWith();
+    const offline = new MachineLink(state.ctx as never, (await createTestEnv()) as never);
+    await offline.jobEnded("r1", { jobId: 42, runnerId: 99 });
+    state.data.set("sent:r2", sent({ jobId: 43, checkAt: undefined }));
+
+    const ws = socket(true, false);
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    const link = new MachineLink(ctx as never, (await createTestEnv()) as never);
+    await link.webSocketMessage(ws as never, JSON.stringify(hello));
+    expect(frames(ws)).toEqual([over]);
+  });
+
+  describe("when its job goes to another machine", () => {
+    beforeEach(() => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      github.jobStatus.mockReset().mockResolvedValue("queued");
+      github.runnerOnline.mockReset().mockResolvedValue(false);
+      github.runnerBusy.mockReset().mockResolvedValue(false);
+      github.deleteRunner.mockReset().mockResolvedValue(undefined);
+    });
+
+    // A machine whose r1 runner never connected to GitHub, and what the CLI and Router are told.
+    async function hung(ws?: ReturnType<typeof socket>, over: object = {}) {
+      const state = memoryCtx();
+      const told: string[] = [];
+      ws?.send.mockImplementation((frame: string) => told.push(JSON.parse(frame).type));
+      const router = {
+        requeueSent: async () => void told.push("requeued"),
+        release: async () => undefined,
+      };
+      const env = { ...(await createTestEnv()), ROUTER: { getByName: () => router } };
+      const sockets = ws ? [ws] : [];
+      const ctx = { ...state.ctx, getWebSockets: () => sockets };
+      state.data.set("sent:r1", sent(over));
+      return { state, told, sockets, link: new MachineLink(ctx as never, env as never) };
+    }
+    const failed = { v: 1, type: "job", routeId: "r1", state: "failed" };
+
+    test("the CLI is told to stop the runner before the job goes back in line", async () => {
+      const ws = socket(true);
+      const { link, told } = await hung(ws);
+      await link.alarm();
+      expect(told).toEqual(["job_ended", "requeued"]);
+      expect(frames(ws)).toEqual([over]);
+    });
+
+    test("a CLI that was offline hears it after its hello, until it says the runner is over", async () => {
+      const { link, sockets, state } = await hung();
+      await link.alarm();
+      const ws = socket(true, false);
+      sockets.push(ws);
+      await link.webSocketMessage(ws as never, JSON.stringify(hello));
+      expect(frames(ws)).toEqual([over]);
+
+      await link.webSocketMessage(ws as never, JSON.stringify(failed));
+      expect([...state.data.keys()]).toEqual([]);
+    });
+
+    test("the job can't come back here until the runner is over", async () => {
+      const ws = socket(true);
+      const { link, state } = await hung(ws);
+      const want = { routeId: "r1", workspaceId: "w1" };
+      await link.alarm();
+      expect(await link.reserve(want)).toBe(false);
+      expect(await link.reserve({ ...want, routeId: "r2" })).toBe(true);
+      state.data.delete("hold:r2");
+      await link.webSocketMessage(ws as never, JSON.stringify(failed));
+      expect(await link.reserve(want)).toBe(true);
+    });
+
+    test("a CLI that never answers gets the job again after a while", async () => {
+      const { link, state } = await hung(socket(true));
+      await link.alarm();
+      const toldAt = Date.now() - STOP_WAIT_MS;
+      state.data.set("gone:r1", { at: toldAt, toldAt });
+      expect(await link.reserve({ routeId: "r1", workspaceId: "w1" })).toBe(true);
+    });
+
+    test("a re-run sent on the route during the check keeps its runner", async () => {
+      github.jobRunner.mockReset().mockResolvedValue({ status: "completed", runnerId: null });
+      const ws = socket(true);
+      const { link, state } = await hung(ws, { checkAt: undefined, claimAt: Date.now() - 1 });
+      const rerun = sent({ jobId: 43, runner: { ...runner, id: 100 }, checkAt: undefined });
+      github.deleteRunner.mockImplementation(async () => void state.data.set("sent:r1", rerun));
+      await link.alarm();
+      expect(ws.send).not.toHaveBeenCalled();
+      expect(state.data.get("sent:r1")).toEqual(rerun);
+    });
+
+    test("a CLI that doesn't read job_ended isn't told", async () => {
+      const ws = socket();
+      const { link, told } = await hung(ws);
+      await link.alarm();
+      expect(told).toEqual(["requeued"]);
+      // It never stops the runner, so the job doesn't wait for that.
+      expect(await link.reserve({ routeId: "r1", workspaceId: "w1" })).toBe(true);
+    });
+
+    test("a runner that never connects gives up its job and is stopped, with the machine online", async () => {
+      github.jobRunner.mockReset().mockResolvedValue({ status: "queued", runnerId: null });
+      const ws = socket(true);
+      const due = { checkAt: undefined, claimAt: Date.now() - 1 };
+      const { link, told, state } = await hung(ws, { ...due, sentAt: Date.now() - 60_000 });
+      await link.alarm();
+      expect(told).toEqual([]);
+
+      const overdue = { ...due, sentAt: Date.now() - CONNECT_WITHIN_MS };
+      github.runnerOnline.mockResolvedValue(true);
+      state.data.set("sent:r1", sent(overdue));
+      await link.alarm();
+      expect(told).toEqual([]);
+      expect(state.data.get("sent:r1")).toHaveProperty("claimAt");
+
+      github.runnerOnline.mockResolvedValue(false);
+      state.data.set("sent:r1", sent(overdue));
+      await link.alarm();
+      expect(told).toEqual(["job_ended", "requeued"]);
+      expect(state.data.has("sent:r1")).toBe(false);
+    });
+
+    test("a runner removed because another took its job is stopped too", async () => {
+      github.jobRunner.mockReset().mockResolvedValue({
+        status: "in_progress",
+        runnerId: 7,
+        runnerName: "other",
+      });
+      const ws = socket(true);
+      const { link } = await hung(ws, { checkAt: undefined, claimAt: Date.now() - 1 });
+      await link.alarm();
+      expect(github.deleteRunner).toHaveBeenCalledTimes(1);
+      expect(frames(ws)).toEqual([over]);
+    });
   });
 });

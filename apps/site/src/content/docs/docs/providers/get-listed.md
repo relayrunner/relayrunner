@@ -3,7 +3,7 @@ title: Get listed
 description: Get a runner service recognized, routed to, and priced correctly.
 ---
 
-This page is for the [customer's own account](/docs/providers/overview#on-the-customers-own-account) path: your customers sign up with you, and jobs reach you through your labels and your GitHub App. To take jobs from teams without an account with you, see the [Provider API guide](/docs/providers/provider-api).
+This page is for the [customer's own account](/docs/providers/overview#on-the-customers-own-account) path: your customers sign up with you, and jobs reach you through your labels and your GitHub App. To take jobs from teams without an account with you, see [Write an adapter](/docs/providers/adapters).
 
 Already listed? [Publish your prices](/docs/providers/publish-prices) so price changes reach everyone without a pull request.
 
@@ -16,7 +16,7 @@ A new service starts hidden: its jobs are recognized, but the Providers page doe
 
 ## Email us
 
-Send these to [feedback@relayrunner.app](mailto:feedback@relayrunner.app). A maintainer can recognize the labels the same day, with no deploy, and opens the pull request for routing.
+Send these to [feedback@relayrunner.dev](mailto:feedback@relayrunner.dev). A maintainer can recognize the labels the same day, with no deploy, and opens the pull request for routing.
 
 - The service's name, a one-line summary, and links to its docs and dashboard.
 - How its `runs-on` labels look, with an example, such as `acme-4vcpu-ubuntu-2404`.

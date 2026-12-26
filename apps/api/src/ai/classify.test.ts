@@ -47,7 +47,7 @@ async function enable(
     op.user.id,
   );
   await env.DB.prepare(
-    "insert or replace into workspace_ai_setting (workspace_id, enabled, features, daily_tokens, updated_at) values (?, 1, ?, ?, ?)",
+    "insert into workspace_ai_setting (workspace_id, enabled, features, daily_tokens, updated_at) values (?, true, ?, ?, ?) on conflict (workspace_id) do update set features = excluded.features, daily_tokens = excluded.daily_tokens",
   )
     .bind(
       workspaceId,
@@ -101,7 +101,7 @@ describe("classify", () => {
       reason: "off",
     });
     await setWorkspaceAi(db, workspaceId, true, null);
-    await env.DB.prepare("update workspace_ai_setting set enabled = 0 where workspace_id = ?")
+    await env.DB.prepare("update workspace_ai_setting set enabled = false where workspace_id = ?")
       .bind(workspaceId)
       .run();
     forgetAiSettings();

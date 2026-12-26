@@ -1,5 +1,39 @@
 # relayrunner
 
+## 0.44.0
+
+### Minor Changes
+
+- 9a38a2f: `relayrunner alerts` shows what's wrong in a workspace now, such as a provider that stopped starting jobs, jobs that keep waiting or a runner that's offline, and how to fix it. `--json` prints it for scripts and agents. `relayrunner order` and `relayrunner jobs --workspace` also say when an alert is open.
+
+## 0.43.0
+
+### Minor Changes
+
+- ccb1ff1: `relayrunner order set` takes a cap in minutes, such as `github:1500min`, beside a share (`github:80%`) or dollars (`depot:$20`). Add `:past-free` to a dollar cap, such as `'blacksmith:$5:past-free'`, to count only what you spend past the provider's free minutes.
+
+## 0.42.0
+
+### Minor Changes
+
+- d317fc2: `relayrunner order set` takes `:max=Nvcpu` or `:max=Njobs` on a hosted step, such as `depot:max=32vcpu`: a new job goes to the next step when the account's unfinished jobs there leave no room for it. `order` shows each step's limit.
+
+## 0.41.0
+
+### Minor Changes
+
+- fbf6bd1: `relayrunner order set` takes `:strict` after an `N%` cap, such as `github:80%:strict`, so the step passes jobs on while its usage can't be read.
+
+## 0.40.0
+
+### Minor Changes
+
+- ca062bc: `relayrunner order set` takes `:wait=Nm` on a hosted step, such as `github:wait=10m`: new jobs go to the next step while 3 or more have waited longer than that on the provider. `order` shows each step's wait.
+
+### Patch Changes
+
+- ce642d0: Stop a runner that's still running a minute after GitHub says its job ended, so it no longer keeps a job slot busy for hours.
+
 ## 0.39.0
 
 ### Minor Changes

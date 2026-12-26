@@ -1,7 +1,8 @@
-// `pnpm --filter @relayrunner/api staging:sync -- <steps>`: keeps the staging D1 database usable
+// `pnpm --filter @relayrunner/api staging:sync -- <steps>`: keeps staging's database usable
 // (docs/staging.md). Steps run in the order given:
 //
 //   --reset      Drops every table in staging D1, so the migrations can rebuild it from scratch.
+//                Its Postgres database has a reset of its own (app-postgres.ts).
 //   --tables     Copies the operator tables (TABLE_KINDS in src/db/table-kinds.ts) from production
 //                to staging, replacing staging's rows. Production is only read.
 //   --operators  Makes staging users operators when their GitHub account is an operator's in
@@ -11,25 +12,29 @@
 //                workspace that can't pay, so this is how staging pays for jobs on the mock provider.
 //
 // Talks to D1 over the Cloudflare API with CLOUDFLARE_API_TOKEN (D1 Edit on the RelayRunner
-// account). It reads the database ids from wrangler.jsonc and refuses to write to production's.
+// account). It reads the database ids from wrangler.jsonc and refuses to write to production's. Once
+// staging runs on Postgres (APP_DATABASE there), the other steps write to that instead, with the
+// same APP_POSTGRES_URL as app-postgres.ts.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLEAR_ON_COPY, OPERATOR_TABLES } from "../src/db/table-kinds.ts";
+import { postgresD1 } from "../src/db/postgres.ts";
 import { parseJsonc } from "./container-images.ts";
+import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 type D1Config = { database_id: string };
 type Config = {
   account_id: string;
   d1_databases: D1Config[];
-  env?: { staging?: { d1_databases?: D1Config[] } };
+  env?: { staging?: { d1_databases?: D1Config[]; vars?: { APP_DATABASE?: string } } };
 };
 
 const apiDir = join(dirname(fileURLToPath(import.meta.url)), "..");
 const config = parseJsonc(readFileSync(join(apiDir, "wrangler.jsonc"), "utf8")) as Config;
 const production = config.d1_databases[0]!.database_id;
-const staging = config.env?.staging?.d1_databases?.[0]?.database_id;
-if (!staging || staging === production) {
+const staging = config.env?.staging?.d1_databases?.[0]?.database_id ?? production;
+if (staging === production) {
   throw new Error("wrangler.jsonc needs env.staging.d1_databases, apart from production's.");
 }
 
@@ -58,19 +63,42 @@ async function query(database: string, sql: string, params: unknown[] = []): Pro
   return body.result?.[0]?.results ?? [];
 }
 
-/** Staging only: writes never take a database id from anywhere else. */
-const write = (sql: string, params: unknown[] = []) => query(staging, sql, params);
+const postgres =
+  config.env?.staging?.vars?.APP_DATABASE === "postgres"
+    ? postgresD1(async () => {
+        const url = serverUrl("APP_POSTGRES_URL");
+        url.pathname = "app";
+        const client = serverClient(url);
+        if (!isBranch(client, BRANCHES.staging))
+          throw new Error("APP_POSTGRES_URL isn't staging's branch.");
+        await client.connect();
+        return client;
+        // Closes the connection when the steps are done, so the script can end.
+      }, 100)
+    : undefined;
+
+/** The database staging's app is on: writes never take one from anywhere else. */
+const write = async (sql: string, params: unknown[] = []) =>
+  postgres
+    ? (
+        await postgres
+          .prepare(sql)
+          .bind(...params)
+          .all<Row>()
+      ).results
+    : query(staging, sql, params);
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 async function reset() {
-  const tables = await write(
+  const tables = await query(
+    staging,
     "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%'",
   );
   if (tables.length === 0) return;
   const statements = dropStatements(foreignKeys(tables));
   // One request, so deferring foreign keys covers every drop.
-  await write(["PRAGMA defer_foreign_keys = on", ...statements].join(";\n"));
+  await query(staging, ["PRAGMA defer_foreign_keys = on", ...statements].join(";\n"));
   console.log(`Dropped ${tables.length} tables from staging.`);
 }
 
@@ -166,7 +194,7 @@ async function promoteOperators() {
   const ids = operators.map((row) => String(row.account_id));
   if (ids.length === 0) return;
   await write(
-    `UPDATE user SET role = 'operator' WHERE id IN (SELECT user_id FROM account WHERE provider_id = 'github' AND account_id IN (${ids.map(() => "?").join(", ")}))`,
+    `UPDATE "user" SET role = 'operator' WHERE id IN (SELECT user_id FROM account WHERE provider_id = 'github' AND account_id IN (${ids.map(() => "?").join(", ")}))`,
     ids,
   );
   console.log(`Production has ${ids.length} operators; matching staging users are operators now.`);

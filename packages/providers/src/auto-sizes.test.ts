@@ -60,6 +60,9 @@ describe("labelForSize", () => {
     ["heaven", 32, null],
     ["tuist", 2, "tuist-linux"],
     ["tuist", 4, null],
+    ["beam", 2, "beam-2vcpu-ubuntu-2404"],
+    ["beam", 20, "beam-32vcpu-ubuntu-2404"],
+    ["beam", 64, null],
     ["bead", 2, "bead-small"],
     ["bead", 6, "bead-large"],
     ["bead", 16, "bead-xlarge"],
@@ -201,6 +204,7 @@ describe("labelForShape", () => {
       "jog",
       "heaven",
       "tuist",
+      "beam",
       "bead",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {

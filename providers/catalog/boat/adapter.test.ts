@@ -51,7 +51,10 @@ function fake(...answers: (Response | Error)[]) {
     if (next instanceof Error) throw next;
     return next;
   }) as unknown as typeof fetch;
-  const ctx: AdapterContext = { fetch: fetcher, now: () => Date.parse("2026-12-19T00:05:00Z") };
+  const ctx: AdapterContext = {
+    fetch: fetcher,
+    now: () => Date.parse("2026-12-19T00:05:00Z"),
+  };
   return { calls, ctx };
 }
 
@@ -72,7 +75,7 @@ describe("sandboxBody", () => {
       name: lease.leaseId,
       labels: { customer: "cus-abc", lease: lease.leaseId },
       env: { JIT_CONFIG: "jit-secret" },
-      noEnv: true,
+      environment: "relayrunner-ci",
       monitoring: false,
       failFast: true,
       ttlSeconds: 3600,
@@ -80,6 +83,12 @@ describe("sandboxBody", () => {
     // The JIT config is read from env on the machine, never written into the script.
     expect(body?.setupScript).toContain('--jitconfig "$JIT_CONFIG"');
     expect(body?.setupScript).not.toContain("jit-secret");
+    expect(body).not.toHaveProperty("noEnv");
+  });
+
+  it("stops its own sandbox once the runner exits", () => {
+    const script = sandboxBody(lease)?.setupScript ?? "";
+    expect(script.indexOf('stop "$BOAT_ID"')).toBeGreaterThan(script.indexOf("./run.sh"));
   });
 
   it("caps the lifetime at a CI sandbox's 6 hours", () => {
@@ -95,7 +104,12 @@ describe("sandboxBody", () => {
 
 describe("sizeFor", () => {
   it("picks the smallest size with enough vCPUs", () => {
-    const shape = (cpus: number) => ({ os: "linux", arch: "x64", cpus, memoryGib: 0 });
+    const shape = (cpus: number) => ({
+      os: "linux",
+      arch: "x64",
+      cpus,
+      memoryGib: 0,
+    });
     expect(sizeFor(shape(2))).toBe("small");
     expect(sizeFor(shape(4))).toBe("default");
     expect(sizeFor(shape(5))).toBe("large");
@@ -117,29 +131,61 @@ describe("start", () => {
     expect(headers["idempotency-key"]).toBe(lease.leaseId);
   });
 
+  it("starts with noEnv on an account without the environment", async () => {
+    const { calls, ctx } = fake(
+      json(400, {
+        ok: false,
+        code: "unknown_environment",
+        error: { code: "unknown_environment" },
+      }),
+      json(202, { ok: true, sandbox: sandbox() }),
+    );
+    expect(await boat.start(ctx, account, lease)).toMatchObject({ ok: true });
+    expect(calls).toHaveLength(2);
+    const retry = JSON.parse(String(calls[1].init.body));
+    expect(retry.noEnv).toBe(true);
+    expect(retry).not.toHaveProperty("environment");
+    const headers = calls[1].init.headers as Record<string, string>;
+    expect(headers["idempotency-key"]).toBe(`${lease.leaseId}-noenv`);
+  });
+
   it("refuses a shape without calling Boat", async () => {
     const { calls, ctx } = fake();
     const result = await boat.start(ctx, account, {
       ...lease,
       shape: { ...lease.shape, arch: "arm64" },
     });
-    expect(result).toMatchObject({ ok: false, refusal: { code: "unsupported" } });
+    expect(result).toMatchObject({
+      ok: false,
+      refusal: { code: "unsupported" },
+    });
     expect(calls).toHaveLength(0);
   });
 
   it("passes on a full start window so the Router moves on", async () => {
     const { ctx } = fake(
-      json(429, { error: "rate_limited", window: "minute", retryAfterSeconds: 12 }),
+      json(429, {
+        error: "rate_limited",
+        window: "minute",
+        retryAfterSeconds: 12,
+      }),
     );
     expect(await boat.start(ctx, account, lease)).toMatchObject({
       ok: false,
-      refusal: { code: "rate_limited", detailCode: "rate_limited", retryAfterSeconds: 12 },
+      refusal: {
+        code: "rate_limited",
+        detailCode: "rate_limited",
+        retryAfterSeconds: 12,
+      },
     });
   });
 
   it("answers with no refusal when Boat never answered", async () => {
     const { ctx } = fake(new Error("reset"));
-    expect(await boat.start(ctx, account, lease)).toMatchObject({ ok: false, refusal: null });
+    expect(await boat.start(ctx, account, lease)).toMatchObject({
+      ok: false,
+      refusal: null,
+    });
   });
 });
 
@@ -150,12 +196,27 @@ describe("boatError", () => {
       detailCode: "machine_class_plan_required",
       outcome: "failed",
     });
-    expect(boatError(429, { error: { code: "limit_reached" } }, null).code).toBe("quota_exceeded");
     expect(boatError(402, { error: "billing_required" }, null).code).toBe("quota_exceeded");
     expect(boatError(429, { code: "IP_RATE_LIMIT_EXCEEDED", retryAfter: 4 }, null)).toMatchObject({
       code: "rate_limited",
       retryAfterSeconds: 4,
     });
+  });
+
+  it("reads a full start window or concurrency cap as rate limited, with Boat's wait", () => {
+    expect(
+      boatError(429, { error: "rate_limited", window: "hour", retryAfterSeconds: 412 }, "412"),
+    ).toMatchObject({
+      code: "rate_limited",
+      detailCode: "rate_limited",
+      retryAfterSeconds: 412,
+    });
+    expect(boatError(429, { error: { code: "limit_reached" } }, null)).toMatchObject({
+      code: "rate_limited",
+      detailCode: "limit_reached",
+      retryAfterSeconds: null,
+    });
+    expect(boatError(429, { error: "member_limit_reached" }, null).code).toBe("rate_limited");
   });
 
   it("knows when nothing was created", () => {
@@ -167,7 +228,10 @@ describe("boatError", () => {
     });
     expect(boatError(503, { error: "service_unavailable" }, null).outcome).toBe("unknown");
     expect(boatError(409, { error: "idempotency_in_progress" }, null).outcome).toBe("unknown");
-    expect(boatError(500, {}, null)).toMatchObject({ code: "provider_error", outcome: "unknown" });
+    expect(boatError(500, {}, null)).toMatchObject({
+      code: "provider_error",
+      outcome: "unknown",
+    });
   });
 });
 
@@ -285,7 +349,10 @@ describe("usage", () => {
       meter({ seconds: 151, billingMultiplier: 0.5, running: true }),
       now,
     );
-    expect(up).toMatchObject({ status: "accruing", lines: [{ quantity: "302", end: null }] });
+    expect(up).toMatchObject({
+      status: "accruing",
+      lines: [{ quantity: "302", end: null }],
+    });
     expect(
       sandboxUsage(
         sandbox({ state: "archived" }),
@@ -299,7 +366,11 @@ describe("usage", () => {
     // As Boat answered for a small CI sandbox that ran about 137 s, then was stopped (deleted).
     const { calls, ctx } = fake(
       json(200, {
-        ...meter({ sandboxType: "small", seconds: 398, billingMultiplier: 2.9166666666666665 }),
+        ...meter({
+          sandboxType: "small",
+          seconds: 398,
+          billingMultiplier: 2.9166666666666665,
+        }),
         deletedAt: "2026-12-19T00:04:00.000Z",
       }),
     );
@@ -330,7 +401,9 @@ describe("usage", () => {
 
   it("finds a lease without an id by its label", async () => {
     const { calls, ctx } = fake(list(sandbox({ state: "archived" })), json(200, meter()));
-    expect(await boat.usage(ctx, account, lease.leaseId)).toMatchObject({ status: "final" });
+    expect(await boat.usage(ctx, account, lease.leaseId)).toMatchObject({
+      status: "final",
+    });
     expect(calls[1].url).toBe(`${BOAT_API}/sandboxes/bx_23456789/usage?include=deletedAt`);
   });
 

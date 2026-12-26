@@ -42,7 +42,6 @@ function parseKey(key: string) {
 
 const m = schema.machine;
 
-/** A shared runner in one workspace. */
 type SharedRunner = {
   workspaceId: string;
   machine: typeof m.$inferSelect;
@@ -219,6 +218,6 @@ export async function runnerAlerts(db: Db, alerts: HealthAlert[]): Promise<Works
       case "removed":
         problem = { kind: "runner-removed", ...runner };
     }
-    return [{ workspaceId, reminder, problem }];
+    return [{ workspaceId, reminder, since, problem }];
   });
 }

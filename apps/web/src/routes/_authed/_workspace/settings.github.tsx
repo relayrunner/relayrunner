@@ -3,6 +3,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { CircleCheck, ExternalLink, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 import { ActionsMinutes, OverageBanner, useActionsUsage } from "@/components/actions-minutes";
+import { IncludedMinutesSettings } from "@/components/included-minutes-settings";
 import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { DOCS_URL } from "@/components/site-footer";
@@ -10,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { type AccountUsage, type ActionsUsage } from "@/lib/actions-usage";
 import { authDisabled, signIn } from "@/lib/auth-client";
+import { canManage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { githubOutcomes as outcomes, isGitHubOutcome, type GitHubOutcome } from "@/lib/github";
 import {
@@ -36,7 +38,7 @@ function GitHubSettingsPage() {
   const { current } = Route.useRouteContext();
   const { github } = Route.useSearch();
   const { workspace } = current;
-  const { usage: minutes, refresh, refreshing } = useActionsUsage();
+  const { usage: minutes, setUsage, refresh, refreshing } = useActionsUsage();
   // Previews without an API show the sample accounts as connected accounts.
   const installations =
     authDisabled && current.installations.length === 0
@@ -45,6 +47,7 @@ function GitHubSettingsPage() {
 
   // A workspace is one installation (#316), so there's exactly one to show.
   const installation = installations[0];
+  const account = minutes?.accounts.find((a) => a.installationId === installation?.id);
 
   return (
     <section>
@@ -72,9 +75,19 @@ function GitHubSettingsPage() {
               <ul className="grid gap-5">
                 <ConnectedOrg
                   installation={installation}
-                  minutes={minutes?.accounts.find((a) => a.installationId === installation.id)}
+                  minutes={account}
                   onRefresh={authDisabled ? undefined : refresh}
                   refreshing={refreshing}
+                  minutesSettings={
+                    account && (
+                      <IncludedMinutesSettings
+                        workspaceId={workspace.id}
+                        usage={account}
+                        canEdit={canManage(current.role)}
+                        onChange={setUsage}
+                      />
+                    )
+                  }
                 />
               </ul>
             ) : (
@@ -128,11 +141,14 @@ function ConnectedOrg({
   minutes,
   onRefresh,
   refreshing,
+  minutesSettings,
 }: {
   installation: Installation;
   minutes?: AccountUsage;
   onRefresh?: () => void;
   refreshing: boolean;
+  /** How many minutes the account's plan includes, under what it used. */
+  minutesSettings?: ReactNode;
 }) {
   const { accountLogin, repositorySelection, suspendedAt, settingsUrl } = installation;
   const features = (installation.missingPermissions ?? []).map((m) => m.feature);
@@ -172,7 +188,9 @@ function ConnectedOrg({
           usage={minutes}
           onRefresh={suspendedAt ? undefined : onRefresh}
           refreshing={refreshing}
-        />
+        >
+          {minutesSettings}
+        </ActionsMinutes>
       )}
       <SectionBoundary>
         {!suspendedAt && <ApiUsage installationId={installation.id} />}

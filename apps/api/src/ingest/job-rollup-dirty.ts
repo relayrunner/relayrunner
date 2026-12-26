@@ -1,13 +1,18 @@
 /**
  * Marks UTC days of the job rollup (src/ingest/job-rollup.ts) to build again, when a writer changes
  * jobs the rollup already holds: a late `completed`, a receipt's final cost, imported run history,
- * a runner's past jobs moved under its machine. Each mark is one statement that only writes when a
- * day is new to the installation's list, so callers can add it to their own batch.
+ * a runner's past jobs moved under its machine. Each mark is one statement, so callers can add it to
+ * the batch that changes the jobs.
+ *
+ * A mark also moves the row's updated_at, which nothing else does: whoever builds something from a
+ * day's jobs reads it first (lastMarked), and keeps what it built only if no mark came since.
  *
  * Only days the installation already built (a job before built_through) and that job_timing still
  * holds whole are marked. The rest are built from scratch anyway, or can't be built again.
  */
 import { type SQL, sql } from "drizzle-orm";
+import { numbersIn } from "../db/values.ts";
+import type { BatchItem } from "drizzle-orm/batch";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 
@@ -16,6 +21,9 @@ const t = schema.jobTiming;
 
 /** Whole hours the rollup task builds again on every run, for jobs that finish a little late. */
 export const ROLLUP_REBUILD_HOURS = 3;
+
+/** Whole UTC days the daily safety net marks (markRecentDaysDirty). */
+export const SAFETY_NET_DAYS = 3;
 
 /**
  * The oldest UTC day the rollup builds: the oldest one job_timing still holds whole and won't purge
@@ -29,19 +37,36 @@ export const oldestRollupDay = (now: number) => utcDay(now - RAW_RETENTION_DAYS 
  */
 function markTimes(db: Db, installations: SQL, times: SQL, now: number) {
   const floor = oldestRollupDay(now);
-  // The new days for one state row: day starts of the times it built, not already marked.
-  const fresh = sql`select distinct value - value % ${DAY_MS} as day from json_each(${times})
-    where value - value % ${DAY_MS} >= ${floor} and value < ${state.builtThrough}
-      and value - value % ${DAY_MS} not in (select value from json_each(${state.dirtyDays}))`;
+  // The days for one state row: day starts of the times it built.
+  const days = sql`select value - value % ${DAY_MS} as day from ${numbersIn(times)} as finished
+    where value - value % ${DAY_MS} >= ${floor} and value < ${state.builtThrough}`;
   // An update builder, so callers can put it in a batch.
   return db
     .update(state)
     .set({
       dirtyDays: sql`(select json_group_array(day) from (
-        select value as day from json_each(${state.dirtyDays}) union ${fresh} order by day))`,
+        select value as day from ${numbersIn(state.dirtyDays)} as dirty union ${days}
+        order by day) as marked)`,
+      updatedAt: sql`max(${state.updatedAt} + 1, ${now})`,
     })
-    .where(sql`${state.installationId} in (${installations}) and exists (${fresh})`);
+    .where(sql`${state.installationId} in (${installations}) and exists (${days})`);
 }
+
+/** When a day of the installation's was last marked, in epoch ms, or null before its first run. */
+export async function lastMarked(db: Db, installationId: number) {
+  const [row] = await db
+    .select({ at: sql<number>`${state.updatedAt}` })
+    .from(state)
+    .where(sql`${state.installationId} = ${installationId}`);
+  return row?.at ?? null;
+}
+
+/** Whether no day was marked since lastMarked answered `at`, in the statement that writes. */
+export const unmarkedSince = (installationId: number, at: number | null) =>
+  sql`(select ${state.updatedAt} from ${state} where ${state.installationId} = ${installationId}) is not distinct from ${at}`;
+
+/** For an update of the state row that isn't a mark. */
+export const NOT_A_MARK = { updatedAt: sql`${state.updatedAt}` };
 
 /**
  * Runs a mark (or several), and does nothing while the rollup's tables don't exist: a deploy can
@@ -52,6 +77,25 @@ export async function applyMark(mark: PromiseLike<unknown> | null) {
     await mark;
   } catch (error) {
     if (!isMissingTable(error)) throw error;
+  }
+}
+
+/**
+ * Runs a mark and the write it's for together, so neither lands without the other, and answers the
+ * write. The mark goes first, since it can look for jobs the write changes.
+ */
+export async function writeMarked<W extends BatchItem<"sqlite"> & PromiseLike<unknown>>(
+  db: Db,
+  mark: BatchItem<"sqlite"> | null,
+  write: W,
+): Promise<Awaited<W>> {
+  if (!mark) return await write;
+  try {
+    return (await db.batch([mark, write]))[1] as Awaited<W>;
+  } catch (error) {
+    // As applyMark.
+    if (!isMissingTable(error)) throw error;
+    return await write;
   }
 }
 
@@ -71,7 +115,7 @@ export const markJobDirty = (db: Db, jobId: number, now = Date.now()) =>
   markTimes(
     db,
     sql`select ${t.installationId} from ${t} where ${t.id} = ${jobId}`,
-    sql`(select json_array(${t.completedAt}) from ${t} where ${t.id} = ${jobId})`,
+    sql`(select json_group_array(${t.completedAt}) from ${t} where ${t.id} = ${jobId})`,
     now,
   );
 
@@ -90,7 +134,7 @@ export const markJobsDirty = (db: Db, installationId: number, where: SQL, now = 
  * Marks the last `days` whole UTC days dirty for every installation: the daily safety net for a
  * writer nobody marks.
  */
-export function markRecentDaysDirty(db: Db, now = Date.now(), days = 3) {
+export function markRecentDaysDirty(db: Db, now = Date.now(), days = SAFETY_NET_DAYS) {
   const today = utcDay(now);
   const times = Array.from({ length: days }, (_, i) => today - (i + 1) * DAY_MS);
   return markTimes(

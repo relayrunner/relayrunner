@@ -5,7 +5,7 @@ description: Common questions about RelayRunner.
 
 ## Is RelayRunner free?
 
-Yes. It's open source, and the core routing will stay that way. We plan to add a paid tier later for advanced management, aimed at larger teams. Nothing you set up now will need to change.
+Yes, up to 10,000 relays a day. Past that, the Paid plan is $25 a month and includes 25,000 relays a day. Plans are based on relays, not minutes. RelayRunner is also open source, and the core routing will stay that way. See [Pricing](/docs/reference/pricing).
 
 ## Do I pay RelayRunner for runner minutes?
 
@@ -64,7 +64,7 @@ Not yet. It works with organizations and personal accounts on github.com.
 
 ## Can I route a matrix job?
 
-Yes, on hosted runners. List the job under the relay's [`jobs`](/docs/reference/relay-inputs#several-jobs-from-one-relay) input with a `count`, and each leg gets its own runner. Self-hosted machines don't take matrix legs yet. For a matrix job that only runs on your own runners, put their labels straight in `runs-on`, and GitHub hands each leg to the first free runner.
+Yes, on hosted runners. Self-hosted machines don't take routed matrix legs yet, but a matrix can still run on them with their labels straight in `runs-on`. See [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs) for each setup.
 
 ## Can my teammates' jobs run on my laptop?
 

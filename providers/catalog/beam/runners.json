@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.beam.cloud/v2/vm/github-runners",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "beam-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "beam-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "beam-8vcpu-ubuntu-2404"
+        },
+        {
+          "label": "beam-16vcpu-ubuntu-2404"
+        },
+        {
+          "label": "beam-32vcpu-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "beam-2vcpu-ubuntu-2404",
+      "4": "beam-4vcpu-ubuntu-2404",
+      "8": "beam-8vcpu-ubuntu-2404",
+      "16": "beam-16vcpu-ubuntu-2404",
+      "32": "beam-32vcpu-ubuntu-2404"
+    }
+  },
+  "quote": "beam-2vcpu-ubuntu-2404"
+}

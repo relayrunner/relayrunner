@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/select";
 import { errorText } from "@/lib/api";
 import { canManage } from "@/lib/roles";
+import { type HeaderRow, newRow, savedRows, toInput } from "@/lib/telemetry-headers";
 import {
   getLogBucket,
   getTelemetry,
@@ -49,13 +50,12 @@ function originOf(url: string) {
   }
 }
 
-// A header row: a saved one has a hint and may leave its value blank to keep it.
-type HeaderRow = { name: string; value: string; hint?: string };
+const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 const rowsFrom = (telemetry: Telemetry): HeaderRow[] =>
   telemetry.configured
-    ? telemetry.headers.map(({ name, hint }) => ({ name, value: "", hint }))
-    : PRESETS[0].headers.map((name) => ({ name, value: "" }));
+    ? savedRows(telemetry.headers)
+    : PRESETS[0].headers.map((name) => newRow(name));
 
 const presetFor = (telemetry: Telemetry): PresetId =>
   !telemetry.configured
@@ -86,7 +86,7 @@ function TelemetrySettingsPage() {
           <h2 className="text-base font-medium">OpenTelemetry endpoint</h2>
           <p className="text-sm text-muted-foreground">
             Honeycomb, Grafana, Axiom or your own Collector. Traces and job logs both go to this
-            endpoint, with the same headers.
+            endpoint.
           </p>
           <Status telemetry={telemetry} />
           {manager ? (
@@ -124,6 +124,88 @@ function Status({ telemetry }: { telemetry: Telemetry }) {
   );
 }
 
+/** Name and value inputs for a list of headers, with a button to add one. */
+function HeaderFields({
+  rows,
+  onChange,
+  sameHost,
+  kind = "Header",
+}: {
+  rows: HeaderRow[];
+  onChange: (rows: HeaderRow[]) => void;
+  // Whether saved values still apply to the endpoint in the form.
+  sameHost: boolean;
+  // What screen readers call a row, to tell two lists on one page apart.
+  kind?: string;
+}) {
+  const setRow = (index: number, row: Partial<HeaderRow>) =>
+    onChange(rows.map((h, i) => (i === index ? { ...h, ...row } : h)));
+  return (
+    <>
+      {rows.map((header, index) => (
+        <div key={index} className="flex flex-wrap items-center gap-2">
+          <Input
+            aria-label={`${kind} name`}
+            spellCheck={false}
+            className="w-48"
+            value={header.name}
+            onChange={(e) => setRow(index, { name: e.target.value, saved: undefined })}
+            placeholder="Header name"
+          />
+          <Input
+            aria-label={`${header.name || kind} value`}
+            type={header.secret ? "password" : "text"}
+            autoComplete="off"
+            spellCheck={false}
+            className="min-w-0 flex-1 basis-48"
+            value={header.value}
+            onChange={(e) => setRow(index, { value: e.target.value })}
+            placeholder={
+              !header.saved || !sameHost
+                ? "Value"
+                : !header.secret && header.saved.value === undefined
+                  ? "Enter the value again to show it"
+                  : header.saved.hint
+                    ? `Saved, ending ${header.saved.hint}`
+                    : "Saved"
+            }
+          />
+          <label className="flex items-center gap-2 text-xs">
+            <input
+              type="checkbox"
+              aria-label={`Keep ${header.name || kind.toLowerCase()} secret`}
+              className="size-3.5 accent-[var(--color-go)]"
+              checked={header.secret}
+              onChange={(e) => setRow(index, { secret: e.target.checked })}
+            />
+            Secret
+          </label>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            aria-label={`Remove ${header.name || kind.toLowerCase()}`}
+            onClick={() => onChange(rows.filter((_, i) => i !== index))}
+          >
+            <XIcon aria-hidden className="size-4" />
+          </Button>
+        </div>
+      ))}
+      <div>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => onChange([...rows, newRow()])}
+        >
+          <PlusIcon aria-hidden className="size-4" />
+          Add header
+        </Button>
+      </div>
+    </>
+  );
+}
+
 function ExportForm({
   telemetry,
   onChange,
@@ -136,6 +218,7 @@ function ExportForm({
     telemetry.configured ? telemetry.endpoint : PRESETS[0].endpoint,
   );
   const [headers, setHeaders] = useState(() => rowsFrom(telemetry));
+  const [logHeaders, setLogHeaders] = useState(() => savedRows(telemetry.logHeaders));
   const [serviceName, setServiceName] = useState(telemetry.serviceName);
   const [enabled, setEnabled] = useState(telemetry.configured ? telemetry.enabled : true);
   const [logs, setLogs] = useState<LogChoice>(telemetry.logs);
@@ -149,17 +232,14 @@ function ExportForm({
     const next = PRESETS.find((p) => p.id === id)!;
     setPreset(id);
     setEndpoint(next.endpoint);
-    // Keep what's typed or saved under a header the preset also uses.
-    setHeaders(
-      next.headers.map(
-        (name) =>
-          headers.find((h) => h.name.toLowerCase() === name.toLowerCase()) ?? { name, value: "" },
-      ),
-    );
+    // Keep what's typed or saved under a header the preset also uses, including one that switching
+    // to another preset dropped.
+    const find = (rows: HeaderRow[], name: string) => rows.find((h) => sameName(h.name, name));
+    const shared = [...headers, ...savedRows(telemetry.headers)];
+    const forLogs = [...logHeaders, ...savedRows(telemetry.logHeaders)];
+    setHeaders(next.headers.map((name) => find(shared, name) ?? newRow(name)));
+    setLogHeaders(next.headers.flatMap((name) => find(forLogs, name) ?? []));
   }
-
-  const setHeader = (index: number, row: Partial<HeaderRow>) =>
-    setHeaders(headers.map((h, i) => (i === index ? { ...h, ...row } : h)));
 
   async function run(action: () => Promise<void>) {
     setPending(true);
@@ -178,15 +258,15 @@ function ExportForm({
     void run(async () => {
       const saved = await saveTelemetry({
         endpoint,
-        headers: headers
-          .filter((h) => h.name.trim())
-          .map((h) => ({ name: h.name.trim(), ...(h.value.trim() && { value: h.value.trim() }) })),
+        headers: toInput(headers, sameHost),
+        logHeaders: toInput(logHeaders, sameHost),
         serviceName,
         enabled,
         logs,
       });
       onChange(saved);
       setHeaders(rowsFrom(saved));
+      setLogHeaders(savedRows(saved.logHeaders));
       setNotice({ ok: true, text: "Saved. Send a test trace to check it works." });
     });
   }
@@ -213,7 +293,10 @@ function ExportForm({
     void run(async () => {
       const removed = await removeTelemetry();
       onChange(removed);
-      choosePreset(PRESETS[0].id);
+      setPreset(PRESETS[0].id);
+      setEndpoint(PRESETS[0].endpoint);
+      setHeaders(rowsFrom(removed));
+      setLogHeaders([]);
       setServiceName(removed.serviceName);
       setLogs(removed.logs);
     });
@@ -253,53 +336,14 @@ function ExportForm({
 
           <div className="grid gap-2">
             <span>Headers</span>
-            {headers.map((header, index) => (
-              <div key={index} className="flex flex-wrap items-center gap-2">
-                <Input
-                  aria-label="Header name"
-                  spellCheck={false}
-                  className="w-48"
-                  value={header.name}
-                  onChange={(e) => setHeader(index, { name: e.target.value, hint: undefined })}
-                  placeholder="Header name"
-                />
-                <Input
-                  aria-label={`${header.name || "Header"} value`}
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="min-w-0 flex-1 basis-48"
-                  value={header.value}
-                  onChange={(e) => setHeader(index, { value: e.target.value })}
-                  placeholder={header.hint && sameHost ? `Saved, ending ${header.hint}` : "Value"}
-                />
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  aria-label={`Remove ${header.name || "header"}`}
-                  onClick={() => setHeaders(headers.filter((_, i) => i !== index))}
-                >
-                  <XIcon aria-hidden className="size-4" />
-                </Button>
-              </div>
-            ))}
-            <div>
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                onClick={() => setHeaders([...headers, { name: "", value: "" }])}
-              >
-                <PlusIcon aria-hidden className="size-4" />
-                Add header
-              </Button>
-            </div>
+            <HeaderFields rows={headers} onChange={setHeaders} sameHost={sameHost} />
             <p className="text-xs text-muted-foreground">
-              Values are stored encrypted and never shown again.{" "}
+              Secret values are never shown again.{" "}
               {sameHost || !telemetry.configured
                 ? "Leave a saved one blank to keep it."
-                : "A new host needs each value again."}
+                : "A new host needs each one again."}{" "}
+              Turn Secret off to keep a value like a dataset name readable. Other workspace members
+              can read it too.
             </p>
           </div>
 
@@ -350,6 +394,21 @@ function ExportForm({
                 </SelectContent>
               </Select>
             </SignalRow>
+            {(logs !== "off" || logHeaders.length > 0) && (
+              <div className="grid gap-2">
+                <span>Headers for job logs</span>
+                <p className="text-xs text-muted-foreground">
+                  Job logs go out with the headers above. Add one here to send it only with logs, or
+                  to give logs a different value, such as another dataset.
+                </p>
+                <HeaderFields
+                  rows={logHeaders}
+                  onChange={setLogHeaders}
+                  sameHost={sameHost}
+                  kind="Job log header"
+                />
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap gap-2">

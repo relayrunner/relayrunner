@@ -1,4 +1,6 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { openAlerts } from "../alerts/open-alerts.ts";
+import { clearStall } from "../alerts/provider-stalls.ts";
 import {
   dashboardJobType,
   jobTypeSettingSchema,
@@ -13,7 +15,9 @@ import {
   runnerOrderSchema,
   hasSpendLimit,
   isDisconnectable,
+  isResetDay,
   MAX_ROUTER_NAME_LENGTH,
+  nextReset,
   routerNameOf,
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
@@ -25,6 +29,13 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
+import { accountUsage } from "../providers/minutes/actions-billing.ts";
+import { setEnterpriseTrial } from "../providers/minutes/enterprise-trial.ts";
+import {
+  isIncludedMinutes,
+  setIncludedMinutes,
+} from "../providers/minutes/included-minutes-setting.ts";
+import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
@@ -43,7 +54,11 @@ import {
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
+import {
+  resetProviderSpend,
+  setResetDay,
+  workspaceSpendTotals,
+} from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
@@ -51,12 +66,15 @@ import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
+import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
 import { repoChecks } from "../checks/repo-checks.ts";
+import { resetDay, resetDays } from "../providers/minutes/reset-days.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
 import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
@@ -69,10 +87,15 @@ import {
   plannedSizesSchema,
   setAutoJob,
 } from "../routing/auto-jobs.ts";
+import { lastUnstarted } from "../routing/unstarted-matrix.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
-import type { AutoJobs, ProviderDisconnect } from "@relayrunner/api-types";
+import {
+  type AutoJobs,
+  MAX_INCLUDED_MINUTES,
+  type ProviderDisconnect,
+} from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -99,7 +122,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider] = await Promise.all([
+    const [installations, provider, trial] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
@@ -107,6 +130,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .orderBy(asc(schema.githubInstallation.accountLogin)),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
+      workspaceTrial(db, workspace.id),
     ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
@@ -120,6 +144,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       role,
       ownerPending,
       provider,
+      trial,
       installations: installations.map(present),
     });
   })
@@ -349,17 +374,24 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const id = c.req.param("id");
     const { db, role, user } = c.var;
     const [row, jobs] = await Promise.all([settings(db, id), listAutoJobs(db, id)]);
-    const editable = canManage(role)
-      ? null
-      : await editableRepos(
-          c.env,
-          db,
-          user!.id,
-          jobs.map((job) => job.repositoryId),
-        );
+    const [editable, unstarted] = await Promise.all([
+      canManage(role)
+        ? null
+        : editableRepos(
+            c.env,
+            db,
+            user!.id,
+            jobs.map((job) => job.repositoryId),
+          ),
+      lastUnstarted(db, id, jobs),
+    ]);
     return c.json({
       size: row.autoSize,
-      jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
+      jobs: jobs.map((job) => ({
+        ...job,
+        canEdit: !editable || editable.has(job.repositoryId),
+        ...(unstarted.has(job.id) && { unstarted: unstarted.get(job.id) }),
+      })),
     } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.
@@ -537,17 +569,23 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .get("/:id/public-repos", requireUser, requireMember, async (c) =>
     c.json({ repositories: await publicRepos(c.var.db, c.req.param("id")) }),
   )
-  // Whether the Router skips hosted provider runner types that stopped picking up jobs, and the
-  // ones it skips now (src/routing/provider-health.ts). Agents stay off the Router, so they get
-  // only the setting.
+  // Whether the Router skips hosted provider runner types that stopped picking up jobs, the ones it
+  // skips now (src/routing/provider-health.ts), and how many jobs waited long on each provider
+  // lately (src/routing/long-waits.ts). Agents stay off the Router, so they get only the setting.
   .get("/:id/provider-health", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const [{ skipUnhealthy: enabled }, unhealthy] = await Promise.all([
+    const router = c.var.agent ? null : c.env.ROUTER.getByName(id);
+    const [{ skipUnhealthy: enabled }, unhealthy, waits] = await Promise.all([
       settings(c.var.db, id),
-      c.var.agent ? undefined : c.env.ROUTER.getByName(id).unhealthy(),
+      router?.unhealthy(),
+      router?.longWaits(),
     ]);
-    return c.json({ enabled, unhealthy });
+    return c.json({ enabled, unhealthy, waits });
   })
+  // What's wrong in the workspace now, as its owners and admins are emailed (src/alerts/open-alerts.ts).
+  .get("/:id/alerts", requireUser, requireMember, async (c) =>
+    c.json({ alerts: await openAlerts(c.env, c.var.db, c.req.param("id")) }),
+  )
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
   .get("/:id/route-outcomes", requireUser, requireMember, async (c) => {
@@ -555,6 +593,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // What each routed job should take and cost on every step of the workspace's order, or with
+  // `?repo=` or `?router=` of that one's, and what another order would have saved
+  // (src/reports/job-estimates.ts).
+  .get("/:id/job-estimates", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { repo, name } = await orderTarget(db, id, c.req.query("repo"), c.req.query("router"));
+    const order = name
+      ? await routerConfigOrder(db, id, name)
+      : await resolveRunnerOrder(db, id, repo?.id);
+    // Only a router config can be missing: a repo without its own order uses the workspace's.
+    if (!order) throw noRouterConfig(name ?? "");
+    return c.json(await jobEstimates(db, id, order, repo?.id));
   })
   // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
   .get("/:id/unroutable", requireUser, requireMember, async (c) => {
@@ -575,6 +627,55 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.skip_unhealthy", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Says the org's GitHub enterprise is on a trial, or no longer is
+  // (src/providers/minutes/enterprise-trial.ts). Owners and admins, like the order.
+  .put("/:id/enterprise-trial", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+    if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const usage = await accountUsage(c.var.db, installationId);
+    if (!usage?.enterprise)
+      throw new AppError("INVALID_REQUEST", {
+        message: "RelayRunner doesn't read a GitHub enterprise's minutes for this org.",
+      });
+    const previous = !!usage.enterpriseTrialEndsAt;
+    // Turning it on again would push its end back, so a repeat changes nothing.
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: () => setEnterpriseTrial(c.var.db, installationId, enabled),
+      event: { type: "settings.enterprise_trial", data: { enabled } },
+    });
+    return c.json({ enabled, previous });
+  })
+  // Sets the GitHub account's included minutes a month, or with null goes back to the plan's usual
+  // number (src/providers/minutes/included-minutes-setting.ts). Owners and admins, like the order.
+  .put("/:id/included-minutes", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { minutes?: unknown } | null;
+    const minutes = body?.minutes;
+    if (minutes !== null && !isIncludedMinutes(minutes))
+      throw new AppError("INVALID_REQUEST", {
+        message: `Included minutes are a whole number from 1 to ${MAX_INCLUDED_MINUTES.toLocaleString("en-US")}.`,
+      });
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const setting = (await accountUsage(c.var.db, installationId))?.includedMinutes;
+    if (!setting)
+      throw new AppError("INVALID_REQUEST", {
+        message:
+          "GitHub doesn't share the minutes this account uses yet, so there's nothing to count.",
+      });
+    const previous = setting.own;
+    await changeSetting(c, id, {
+      previous,
+      next: minutes,
+      write: () => setIncludedMinutes(c.var.db, installationId, setting.plan, minutes),
+      event: { type: "settings.included_minutes", data: { minutes } },
+    });
+    return c.json({ minutes, previous });
   })
   // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars
@@ -603,6 +704,43 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ provider, previousUsd });
     },
   )
+  // The day of the month each provider's free minutes and monthly spend limit reset on, where it
+  // isn't the 1st, and the days connected providers report (src/providers/minutes/reset-days.ts).
+  .get("/:id/reset-days", requireUser, requireMember, async (c) => {
+    const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
+    return c.json(await resetDays(c.var.db, installationId));
+  })
+  // Sets one, for a provider whose billing month starts on another day. The day its
+  // connection reports, or 1 without one, goes back to following that. Owners and admins, like the order. The Router's cached counts catch up within a minute.
+  .put("/:id/reset-days/:provider", requireUser, requireMember, requireManager, async (c) => {
+    const provider = c.req.param("provider") as HostedProviderId;
+    if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
+    const body = (await c.req.json().catch(() => null)) as { day?: unknown } | null;
+    const day = body?.day;
+    if (!isResetDay(day))
+      throw new AppError("INVALID_REQUEST", {
+        message: "A reset day is a whole number from 1 to 31.",
+      });
+    const { db } = c.var;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(db, id);
+    const [previous, book] = await Promise.all([
+      resetDay(db, installationId, provider),
+      loadWorkspacePriceBook(db, { workspaceId: id }),
+    ]);
+    await changeSetting(c, id, {
+      previous,
+      next: day,
+      write: () => setResetDay(db, book, installationId, provider, day),
+      event: { type: "settings.provider_reset_day", data: { provider, day } },
+    });
+    return c.json({
+      provider,
+      day,
+      previous,
+      resetsAt: nextReset(Date.now(), day).toISOString(),
+    });
+  })
   // What disconnecting a runner cloud would change (src/providers/connections/disconnect.ts): its
   // steps in each runner order, auto jobs that try it first, jobs whose relay names its labels, and
   // whether a token or sign-in is kept for it. Any member can look.
@@ -706,7 +844,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
       const key = c.req.param("key");
       if (!(HOSTED_PROVIDER_IDS as readonly string[]).includes(key))
         throw new AppError("PROVIDER_UNKNOWN");
-      await c.env.ROUTER.getByName(c.req.param("id")).clearHealth(key, c.req.param("label"));
+      const id = c.req.param("id");
+      const label = c.req.param("label");
+      await c.env.ROUTER.getByName(id).clearHealth(key, label);
+      // Its alert opens again if jobs still don't start.
+      await clearStall(createDb(c.env.DB), id, { key, label });
       return c.json({ cleared: true });
     },
   );

@@ -1,15 +1,15 @@
 // Report reads kept for a while, so a page opened again (or paged through) doesn't read the same
 // rows again. Two layers: this isolate's memory, then the data center's Cache API, which other
-// isolates there share. Keys hold the workspace (or its SQL and values), and only requests that
-// passed the workspace guard reach a report, so a key never hands one workspace's rows to another.
+// isolates there share. Keys hold the workspace, and only requests that passed the workspace guard
+// reach a report, so a key never hands one workspace's rows to another.
 //
 // Only what a past window holds is kept long: those rows no longer change (a job is in a window by
-// when it finished). Reads that reach up to now are kept for minutes at most.
-import { SQLiteSyncDialect } from "drizzle-orm/sqlite-core";
-import type { SQL } from "drizzle-orm";
-import type { Db } from "./db/index.ts";
+// when it finished). Reads that reach up to now are kept for minutes at most, unless the caller adds
+// what came in since, as the webhooks' routed workflows do (ingest/live-rows.ts).
+import type { RunFilters } from "@relayrunner/api-types";
+import type { JobOwner } from "./reports/job-sql.ts";
 import type { Window } from "./reports/report-window.ts";
-import { sha256Hex } from "./machines/machines.ts";
+import { sha256Hex } from "./sha256.ts";
 import { log } from "./log.ts";
 
 /** How long rows of a window that has ended are kept. */
@@ -65,27 +65,27 @@ export async function cached<T>(key: string, ttlMs: number, read: () => Promise<
   return value;
 }
 
-/**
- * The rows `query` reads over `prior`, a window that has ended (a trend's), kept for SETTLED_MS.
- * The window moves to 10-minute marks first, so loads minutes apart ask for the same rows.
- */
-export function cachedPrior<T>(db: Db, prior: Window, query: (window: Window) => SQL) {
-  const built = query(settledWindow(prior));
-  const { sql, params } = dialect.sqlToQuery(built);
-  return cached(JSON.stringify([sql, params]), SETTLED_MS, () => db.all<T>(built));
-}
-
 const SETTLE_MS = 10 * 60_000;
 
-/** `window` moved down to 10-minute marks (see cachedPrior). */
-export function settledWindow({ from, to }: Window): Window {
-  return { from: roundDown(from, SETTLE_MS), to: roundDown(to, SETTLE_MS) };
+/**
+ * What `read` answers for `prior`, a window that has ended (a trend's), kept for SETTLED_MS. The window
+ * moves to 10-minute marks first, so loads minutes apart ask for the same rows. `name` is the read's
+ * own, and `owner` and `filters` are what else decides its rows.
+ */
+export function cachedPrior<T>(
+  name: string,
+  owner: JobOwner,
+  { from, to }: Window,
+  filters: RunFilters,
+  read: (window: Window) => Promise<T>,
+): Promise<T> {
+  const window = { from: roundDown(from, SETTLE_MS), to: roundDown(to, SETTLE_MS) };
+  const key = JSON.stringify([name, owner, window.from, window.to, filters]);
+  return cached(key, SETTLED_MS, () => read(window));
 }
 
 /** `at` moved down to a whole `stepMs`, for cache keys that loads a moment apart share. */
 export const roundDown = (at: number, stepMs: number) => at - (at % stepMs);
-
-const dialect = new SQLiteSyncDialect();
 
 function remember(key: string, value: unknown, until: number, bytes: number) {
   if (bytes > MEMORY_MAX_BYTES) return;
@@ -94,7 +94,7 @@ function remember(key: string, value: unknown, until: number, bytes: number) {
 }
 
 /** The Cache API in Workers; none under Node (tests). */
-export function edgeCache(): Cache | undefined {
+function edgeCache(): Cache | undefined {
   return (globalThis as { caches?: CacheStorage & { default?: Cache } }).caches?.default;
 }
 

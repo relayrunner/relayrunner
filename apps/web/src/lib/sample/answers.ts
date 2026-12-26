@@ -1,18 +1,28 @@
-// The dev preview's API (VITE_AUTH_DISABLED): what each GET answers with sample data instead of the
-// gateway. lib/api.ts imports this only in that mode, so none of it ships in the real dashboard.
+// The API of the dev preview (VITE_AUTH_DISABLED) and the public demo (docs/demo.md): what each GET
+// answers with sample data instead of the gateway. lib/api.ts imports this only in those modes, so
+// none of it ships in the real dashboard. The demo shows it all in public: real people, machines and
+// repos stay out, and so do claims about real providers beyond their list prices.
+import type { HostedProviderId } from "@relayrunner/providers";
 import { BASE_BOOK, HOSTED_PROVIDER_IDS, ratePrices } from "@relayrunner/providers";
 import type { ActivityFilter, ActivityResult } from "@/lib/activity";
 import type { RoutingRange } from "@/lib/admin-routing";
 import { EVALUATION_RUNS } from "@/lib/evaluations";
 import { BASE_CATALOG, type CatalogProvider, NO_COMPLIANCE } from "@relayrunner/providers/catalog";
-import { DEFAULT_RETRY_SETTINGS, type FreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  type FreeMinutesProvider,
+  type RunnerOrder,
+  type RetrySettings,
+} from "@relayrunner/runner-order";
 import { allFlags } from "@/lib/flags";
 import { DAY_MS } from "@/lib/job-times";
+import { DEMO_FLAGS, SIGN_UP_URL } from "@/lib/demo";
 import type { ProviderHealth } from "@/lib/provider-health";
 import type { ChartPer } from "@/lib/providers";
 import type { RunJob } from "@/lib/runs";
 import { FILTER_KEYS, type SignalFilter, type SignalId } from "@/lib/signals";
-import { sampleActionsUsage } from "./actions-usage";
+import type { AutoJob } from "@/lib/auto-jobs";
+import type { MachineSharing } from "@/lib/machines";
+import { sampleActionsUsage, setSampleIncludedMinutes } from "./actions-usage";
 import { sampleRoutingHealth } from "./admin-routing";
 import { sampleAdminWorkspaces, sampleRoutedJobs } from "./admin-workspaces";
 import {
@@ -30,13 +40,23 @@ import {
   sampleFailedEvaluation,
 } from "./evaluations";
 import { sampleJobTimes } from "./job-times";
-import { sampleJobTypeTimes } from "./job-types";
+import { sampleJobTypeTimes, setSampleJobType } from "./job-types";
 import { sampleLiveJobs } from "./live-jobs";
-import { SAMPLE_MACHINES } from "./machines";
+import {
+  addSampleRunners,
+  removeSampleMachine,
+  sampleGithubRunners,
+  sampleMachines,
+  sampleOtherMachines,
+  pauseSampleMachine,
+  shareSampleMachine,
+  failingMachine,
+} from "./machines";
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
+import { sampleJobEstimates } from "./job-estimates";
 import { sampleRouteOutcomes } from "./route-outcomes";
-import { sampleUnroutable } from "./unroutable";
+import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
 import {
@@ -50,6 +70,23 @@ import {
 } from "./runs";
 import { sampleNewOverview, sampleNewSignals, sampleStage } from "./new-account";
 import { sampleOverview } from "./overview";
+import {
+  deleteSampleAiAnswers,
+  disconnectSampleAgent,
+  sampleAgents,
+  sampleAi,
+  sampleAutoJobSettings,
+  sampleNotifications,
+  sampleRetries,
+  sampleSkipping,
+  setSampleAgentChanges,
+  setSampleAi,
+  setSampleAutoJob,
+  setSampleAutoSize,
+  setSampleNotification,
+  setSampleRetries,
+  setSampleSkipping,
+} from "./settings";
 import { sampleSignalRuns, sampleSignals } from "./signals";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
@@ -61,9 +98,11 @@ import {
   sampleProviderSpend,
   sampleRouterConnections,
   sampleRouterFreeMinutes,
+  setSampleResetDay,
   sampleRunnerOrder,
+  saveSampleOrder,
 } from "./router";
-import { sampleAutoJobs, sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
+import { sampleRouterSetup, sampleRunnerGroupCheck } from "./router-setup";
 import { sampleBreakdown } from "./breakdown";
 import { sampleParam } from "./param";
 import { sampleRepoChecks } from "./repo-checks";
@@ -91,18 +130,23 @@ const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">
     compliance: { ...NO_COMPLIANCE, operatingSince: "2026-08", region: "eu" },
   },
 };
-const SAMPLE_CATALOG = BASE_CATALOG.map((p) => ({
-  ...p,
-  ...SAMPLE_TRUST[p.id],
-  // Modal is live in the sample workspace's catalog, as an operator sets it.
-  ...(p.id === "modal" ? { status: "live" as const } : {}),
-  // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
-  ...(p.id === "mock" ? { methods: { balance: false }, methodOverrides: { balance: false } } : {}),
-  // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
-  ...(p.id === "groundbox" || p.id === "boat"
-    ? { methods: { ...p.methods, balance: true }, methodOverrides: { balance: true } }
-    : {}),
-}));
+// The demo keeps the catalog's own values, since these say things about real providers.
+const SAMPLE_CATALOG = import.meta.env.DEMO
+  ? BASE_CATALOG
+  : BASE_CATALOG.map((p) => ({
+      ...p,
+      ...SAMPLE_TRUST[p.id],
+      // Modal is live in the sample workspace's catalog, as an operator sets it.
+      ...(p.id === "modal" ? { status: "live" as const } : {}),
+      // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
+      ...(p.id === "mock"
+        ? { methods: { balance: false }, methodOverrides: { balance: false } }
+        : {}),
+      // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
+      ...(p.id === "groundbox" || p.id === "boat"
+        ? { methods: { ...p.methods, balance: true }, methodOverrides: { balance: true } }
+        : {}),
+    }));
 
 type Answer = (match: RegExpMatchArray, query: URLSearchParams) => unknown;
 
@@ -277,7 +321,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/connections$/, () => sampleRouterConnections()],
   [/^\/providers\/spend$/, () => sampleProviderSpend()],
   [
-    /^\/providers\/(blacksmith|groundbox|checklane|jog)\/minutes$/,
+    /^\/providers\/(blacksmith|groundbox|checklane|jog|avrea)\/minutes$/,
     ([, provider]) => sampleRouterFreeMinutes(provider as FreeMinutesProvider),
   ],
   [
@@ -303,7 +347,7 @@ const ANSWERS: [RegExp, Answer][] = [
         daysOf(q),
         Number(q.get("repositoryId")),
         q.get("workflow"),
-        q.get("router") ?? "",
+        q.get("name") ?? "",
       ),
   ],
   [
@@ -314,9 +358,24 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
-  [/^\/machines\/mine$/, () => ({ machines: SAMPLE_MACHINES })],
-  [/^\/workspaces\/current\/setup$/, () => ({ runners: SAMPLE_MACHINES.length > 0, routed: true })],
+  // ?sample=other-machine: none here yet, but the user runs the Mac app in another workspace.
+  [
+    /^\/machines$/,
+    () => ({
+      machines: ["new", "other-machine"].includes(sampleParam() ?? "") ? [] : siteMachines(),
+      others: sampleParam() === "other-machine" ? sampleOtherMachines() : [],
+      usedMacApp: sampleParam() !== "new",
+    }),
+  ],
+  // Two more on GitHub to add, and build-01, added already.
+  [/^\/machines\/github-runners$/, () => ({ orgs: [sampleGithubRunners()] })],
+  [/^\/machines\/[^/]+\/access$/, () => ({ access: "Default group · all private repos" })],
+  [/^\/github\/installations\/\d+\/rate-limit$/, () => sampleWorkspaceRateLimit(640)],
+  [/^\/machines\/mine$/, () => ({ machines: sampleMachines() })],
+  [
+    /^\/workspaces\/current\/setup$/,
+    () => ({ runners: sampleMachines().length > 0, routed: true }),
+  ],
   [
     /^\/runs$/,
     (_, q) => {
@@ -448,36 +507,145 @@ const ANSWERS: [RegExp, Answer][] = [
         { repository: "acme/api", steps: 1, lastOn: false },
       ],
       firstJobs: 1,
-      pinnedJobs: [{ repository: "acme/web", workflow: "E2E", job: "relay-e2e", only: true }],
+      pinnedJobs: [{ repository: "acme/api", workflow: "Docker", job: "relay-image", only: true }],
       account: true,
     }),
   ],
+  [
+    /^\/workspaces\/[^/]+\/job-estimates$/,
+    (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
+  ],
   [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
-  [/^\/workspaces\/[^/]+\/unroutable$/, () => sampleUnroutable()],
+  [
+    /^\/workspaces\/[^/]+\/unroutable$/,
+    (_, q) => {
+      const { from, to } = windowOf(q);
+      return to - from > DAY_MS ? sampleUnroutable() : sampleRecentUnroutable();
+    },
+  ],
   [/^\/workspaces\/[^/]+\/router-setup$/, () => sampleRouterSetup()],
   [/^\/workspaces\/[^/]+\/public-repos$/, () => ({ repositories: ["acme/docs"] })],
   [/^\/workspaces\/[^/]+\/repo-checks$/, () => sampleRepoChecks()],
   [/^\/workspaces\/[^/]+\/runner-group-check$/, () => ({ check: sampleRunnerGroupCheck() })],
-  [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobs()],
-  [/^\/workspaces\/[^/]+\/retry-settings$/, () => DEFAULT_RETRY_SETTINGS],
-  [/^\/workspaces\/[^/]+\/ai$/, () => ({ offAt: null, saved: true })],
+  [/^\/workspaces\/[^/]+\/auto-jobs$/, () => sampleAutoJobSettings()],
+  [/^\/workspaces\/[^/]+\/retry-settings$/, () => sampleRetries()],
+  [/^\/workspaces\/[^/]+\/ai$/, () => sampleAi()],
   [/^\/workspaces\/[^/]+\/provider-health$/, () => sampleHealth()],
-  // Every flag on, to show what's behind them.
-  [/^\/flags$/, () => allFlags(true)],
+  // Every flag on, to show what's behind them, or only the released ones in the demo.
+  [
+    /^\/flags$/,
+    () =>
+      import.meta.env.DEMO
+        ? { ...allFlags(false), ...Object.fromEntries(DEMO_FLAGS.map((key) => [key, true])) }
+        : allFlags(true),
+  ],
+  [/^\/me\/notifications$/, () => ({ notifications: sampleNotifications() })],
+  [/^\/agents$/, () => sampleAgents()],
   // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner,
   // and "github" previews an upstream GitHub Actions outage.
   [/^\/status$/, () => sampleServiceStatus()],
 ];
 
-// What a change answers, from the body it sent. Changes not listed go nowhere: the page keeps what
+// What a change answers, from the body it sent and the parts of its path in brackets. Changes not listed go nowhere: the page keeps what
 // it shows.
-const CHANGES: [RegExp, (body: Record<string, unknown>) => unknown][] = [
+type Change = (
+  body: Record<string, unknown>,
+  query: URLSearchParams,
+  method: string,
+  parts: string[],
+) => unknown;
+const CHANGES: [RegExp, Change][] = [
+  // Changes that reach something outside the sample: a provider or service's own account, or an
+  // agent platform. The page shows why nothing happened.
+  [
+    /^\/(providers\/[^/]+\/connection|workspaces\/[^/]+\/providers\/[^/]+\/disconnect|telemetry|log-bucket|agents\/platforms|usage\/actions\/refresh)(\/|$)/,
+    () => {
+      throw new Error("This workspace is made up. Set up your own to do this.");
+    },
+  ],
+  [
+    /^\/workspaces\/[^/]+\/runner-order$/,
+    ({ steps }, q, method) =>
+      saveSampleOrder(
+        q.get("repo"),
+        q.get("router"),
+        method === "DELETE" ? null : ({ steps } as RunnerOrder),
+      ),
+  ],
+  [/^\/machines\/github-runners$/, ({ runnerIds }) => addSampleRunners(runnerIds as number[])],
+  [
+    /^\/machines\/([^/]+)(?:\/workspace)?$/,
+    (_body, _query, method, [id]) => (method === "DELETE" ? removeSampleMachine(id!) : {}),
+  ],
+  [
+    /^\/machines\/([^/]+)\/(pause|resume)$/,
+    (_body, _query, _method, [id, action]) => pauseSampleMachine(id!, action === "pause"),
+  ],
+  [
+    /^\/machines\/([^/]+)\/sharing$/,
+    ({ sharing }, _query, _method, [id]) => shareSampleMachine(id!, sharing as MachineSharing),
+  ],
+  [
+    /^\/agents\/([^/]+)$/,
+    (_body, _query, method, [id]) => (method === "DELETE" ? disconnectSampleAgent(id!) : {}),
+  ],
+  [
+    /^\/agents\/([^/]+)\/changes$/,
+    ({ enabled }, _query, _method, [id]) => setSampleAgentChanges(id!, enabled as boolean),
+  ],
+  [
+    /^\/me\/notifications\/([^/]+)$/,
+    ({ enabled, workspaceId }, _query, _method, [type]) =>
+      setSampleNotification(
+        decodeURIComponent(type!),
+        enabled as boolean,
+        workspaceId as string | undefined,
+      ),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/retry-settings$/,
+    (body) => setSampleRetries(body as unknown as RetrySettings),
+  ],
+  [/^\/workspaces\/[^/]+\/ai$/, ({ enabled }) => setSampleAi(enabled as boolean)],
+  [/^\/workspaces\/[^/]+\/ai\/answers$/, () => deleteSampleAiAnswers()],
+  [
+    /^\/workspaces\/[^/]+\/provider-health$/,
+    ({ enabled }) => setSampleSkipping(enabled as boolean),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/included-minutes$/,
+    ({ minutes }) => setSampleIncludedMinutes(minutes as number | null),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/reset-days\/([^/]+)$/,
+    ({ day }, _query, _method, [provider]) =>
+      setSampleResetDay(provider as HostedProviderId, day as number),
+  ],
+  [/^\/workspaces\/[^/]+\/auto-size$/, ({ size }) => setSampleAutoSize(size as number)],
+  [
+    /^\/workspaces\/[^/]+\/auto-jobs\/(\d+)$/,
+    (body, _query, _method, [id]) =>
+      setSampleAutoJob(Number(id), body as Pick<AutoJob, "size" | "first">),
+  ],
+  [
+    /^\/workspaces\/[^/]+\/job-types$/,
+    ({ repositoryId, workflow, job, type }) =>
+      setSampleJobType([repositoryId, workflow, job].join(), type as string | null),
+  ],
+  // Plans open Stripe, for a workspace of your own.
+  [/^\/billing\/(checkout|portal)$/, () => ({ url: SIGN_UP_URL })],
   // A top-up comes back to the Balance page instead of opening Stripe.
-  [/^\/balance\/top-up$/, () => ({ url: "/billing" })],
+  [/^\/balance\/top-up$/, () => ({ url: `${import.meta.env.BASE_URL}billing` })],
   [/^\/balance\/confirm$/, () => ({ credited: false })],
   // Auto top-up comes back as asked; saving a card comes back to the Balance page.
   [/^\/balance\/auto-top-up$/, (body) => ({ ...sampleAutoTopUp(), ...body, failure: null })],
-  [/^\/balance\/card$/, () => ({ url: "/billing" })],
+  [
+    /^\/balance\/card$/,
+    (_body, _query, method) =>
+      method === "DELETE"
+        ? { ...sampleAutoTopUp(), enabled: false, card: null }
+        : { url: `${import.meta.env.BASE_URL}billing` },
+  ],
   // Planned sizes come back as asked.
   [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
@@ -593,14 +761,24 @@ function sampleEvaluationById(id: string) {
   return sampleEvaluation(provider, 2);
 }
 
-// `?sample=unhealthy` on the page shows one runner type the Router skips.
+// `?sample=unhealthy` on the page shows one runner type the Router skips, and `?sample=waiting` jobs
+// that keep waiting on two providers.
 function sampleHealth(): ProviderHealth {
-  if (sampleParam() !== "unhealthy") return { enabled: true, unhealthy: [] };
+  const sample = sampleParam();
+  const retryAt = Date.now() + 8 * 60_000;
   return {
-    enabled: true,
-    unhealthy: [
-      { key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt: Date.now() + 8 * 60_000 },
-    ],
+    enabled: sampleSkipping(),
+    unhealthy:
+      sample === "unhealthy"
+        ? [{ key: "depot", label: "depot-ubuntu-24.04", misses: 3, retryAt }]
+        : [],
+    waits:
+      sample === "waiting"
+        ? [
+            { key: "github", jobs: 1204 },
+            { key: "blacksmith", jobs: 38 },
+          ]
+        : [],
   };
 }
 
@@ -669,14 +847,22 @@ function sampleAdminPrices() {
 export function sampleAnswer(path: string, init?: RequestInit): unknown {
   const url = new URL(path, "http://sample");
   if (init?.method && init.method !== "GET") {
-    const change = CHANGES.find(([pattern]) => pattern.test(url.pathname));
-    return change ? change[1](init.body ? JSON.parse(String(init.body)) : {}) : {};
+    const body = init.body ? JSON.parse(String(init.body)) : {};
+    for (const [pattern, change] of CHANGES) {
+      const match = url.pathname.match(pattern);
+      if (match) return change(body, url.searchParams, init.method, match.slice(1));
+    }
+    return {};
   }
   for (const [pattern, answer] of ANSWERS) {
     const match = url.pathname.match(pattern);
     if (match) return structuredClone(answer(match, url.searchParams));
   }
-  throw new Error(`The dev preview has no sample for GET ${url.pathname}`);
+  // Logged too, since some callers carry on without an answer. The demo's check fails on it
+  // (scripts/demo-check.mjs).
+  const missing = `No sample data for GET ${url.pathname}`;
+  console.error(missing);
+  throw new Error(missing);
 }
 
 const SAMPLE_INCIDENTS: Record<string, string> = {
@@ -723,7 +909,7 @@ function sampleBoatReadiness(sample: string | null) {
           manageUrl: "https://github.com/organizations/acme/settings/installations/1",
           repositories: [
             { fullName: "acme/api", private: true, status: "ok" },
-            { fullName: "acme/web", private: true, status: "ok" },
+            { fullName: "acme/app", private: true, status: "ok" },
           ],
           allowPublicRepos: false,
         }
@@ -733,8 +919,15 @@ function sampleBoatReadiness(sample: string | null) {
   };
 }
 
+// `?sample=full-disk` shows a machine skipped for a full disk that keeps filling up, and
+// `?sample=recovered` the same one while jobs get through again.
 function siteMachines() {
-  return sampleParam() === "site"
-    ? SAMPLE_MACHINES.filter((machine) => machine.name !== "build-01")
-    : SAMPLE_MACHINES;
+  const sample = sampleParam();
+  if (sample === "full-disk" || sample === "recovered")
+    return sampleMachines().map((machine, i) =>
+      i === 0 ? failingMachine(machine, sample === "full-disk") : machine,
+    );
+  return sample === "site"
+    ? sampleMachines().filter((machine) => machine.name !== "build-01")
+    : sampleMachines();
 }

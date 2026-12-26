@@ -66,14 +66,24 @@ export function findNamed<T extends { id: string; name: string }>(
 
 export interface ToolContext {
   request: WorkspaceApi;
-  workspaces: Workspace[];
+  /** The connection's workspaces, asked of the API again so a change just made shows. */
+  listWorkspaces: () => Promise<Workspace[]>;
   /** The workspace a call names (by id or name), or the connection's only one. */
   workspaceId: (workspace: string | undefined) => string;
   /** A /workspaces/:id path, for the workspace a call names. */
   workspacePath: (workspace: string | undefined, path: string) => string;
 }
 
-export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): ToolContext {
+/**
+ * `known` is the connection's workspaces as index.ts last heard them, up to a minute ago (loadMe in
+ * api.ts); `reload` asks the API again.
+ */
+export function toolContext(
+  request: WorkspaceApi,
+  known: Workspace[],
+  reload: () => Promise<Workspace[]> = async () => known,
+): ToolContext {
+  let workspaces = known;
   const named = (workspace: string | undefined) => {
     if (workspace) {
       return findNamed(workspaces, workspace, { noun: "workspace", listTool: "list_workspaces" });
@@ -86,7 +96,7 @@ export function toolContext(request: WorkspaceApi, workspaces: Workspace[]): Too
   const workspaceId = (workspace: string | undefined) => named(workspace).id;
   return {
     request,
-    workspaces,
+    listWorkspaces: async () => (workspaces = await reload()),
     workspaceId,
     workspacePath: (workspace, path) =>
       `/workspaces/${encodeURIComponent(workspaceId(workspace))}/${path}`,

@@ -14,6 +14,7 @@ import {
   BREAKDOWN_SORTS,
   hasRunFilters,
   MAX_UTC_OFFSET_MINUTES,
+  type OpenAlert,
   type PullRequestReport,
   RAW_RETENTION_DAYS,
   RUN_FILTER_HELP,
@@ -62,7 +63,7 @@ const runFilterArgs = {
 const { workflow: _, ...runnerFilterArgs } = runFilterArgs;
 
 export function registerTools(server: McpServer, context: ToolContext) {
-  const { request, workspaces, workspaceId, workspacePath } = context;
+  const { request, listWorkspaces, workspaceId, workspacePath } = context;
 
   // The API, about the workspace a call names.
   const scoped =
@@ -77,6 +78,22 @@ export function registerTools(server: McpServer, context: ToolContext) {
     query?: Record<string, string | number | undefined>,
   ) => request<T>(workspacePath(workspace, route), { query });
 
+  // An answer with the workspace's open alerts, when it has any, so an agent that asked something
+  // else notices them. An answer whose alerts can't be read goes out without them.
+  const answerWithAlerts = (workspace: string | undefined, read: () => Promise<object>) =>
+    answer(async () => {
+      const alerts = workspaceRoute<{ alerts: OpenAlert[] }>(workspace, "alerts").then(
+        (found) => found.alerts,
+        () => [],
+      );
+      const [value, open] = await Promise.all([read(), alerts]);
+      if (!open.length) return value;
+      return {
+        openAlerts: open.map(({ kind, title, since }) => ({ kind, title, since })),
+        ...value,
+      };
+    });
+
   server.registerTool(
     "list_workspaces",
     {
@@ -85,7 +102,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
         "The RelayRunner workspaces this connection can read, by id and name, and whether it may change settings in each (canWrite: the person turned on Allow changes for it in Settings → Agents). Pass one as `workspace` to the other tools; get_workspace has your role and GitHub accounts in each.",
       annotations: READ_ONLY,
     },
-    () => answer(async () => ({ workspaces })),
+    () => answer(async () => ({ workspaces: await listWorkspaces() })),
   );
 
   server.registerTool(
@@ -97,7 +114,19 @@ export function registerTools(server: McpServer, context: ToolContext) {
       inputSchema: z.object({ workspace: workspaceArg }),
       annotations: READ_ONLY,
     },
-    ({ workspace }) => answer(() => scoped(workspace)("/workspaces/current")),
+    ({ workspace }) => answerWithAlerts(workspace, () => scoped(workspace)("/workspaces/current")),
+  );
+
+  server.registerTool(
+    "list_alerts",
+    {
+      title: "Open alerts",
+      description:
+        "What's wrong in the workspace right now, the longest first: a provider that stopped starting jobs, jobs waiting a long time, jobs no runner could take, runners offline, low on disk, removed or failing jobs in setup, a relay limit passed, and integrations that stopped working. Each has what it does and how to fix it (detail), when it started (since) and the dashboard page that helps (url). They're the problems the workspace's owners and admins are emailed about, checked every 15 minutes (integrations every hour). An empty list means none are open. get_workspace, list_runners, get_runner_order, list_runs, list_activity and get_run_failures add openAlerts to their answer when there are any: tell the person about them, and call this for the details.",
+      inputSchema: z.object({ workspace: workspaceArg }),
+      annotations: READ_ONLY,
+    },
+    ({ workspace }) => answer(() => workspaceRoute(workspace, "alerts")),
   );
 
   server.registerTool(
@@ -110,7 +139,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
       annotations: READ_ONLY,
     },
     ({ workspace }) =>
-      answer(async () => {
+      answerWithAlerts(workspace, async () => {
         const { machines } = await scoped(workspace)<{ machines: Record<string, unknown>[] }>(
           "/machines",
         );
@@ -127,9 +156,9 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Runner order",
       description:
-        "The workspace's runner order: the providers RelayRunner tries for a job, top to bottom ('machine' for self-hosted machines, all of them or only runners: 'personal' or 'shared', 'github' for GitHub-hosted runners, optionally with a monthly minutes limit, and hosted providers by id: " +
+        "The workspace's runner order: the providers RelayRunner tries for a job, top to bottom ('machine' for self-hosted machines, all of them or only runners: 'personal' or 'shared', 'github' for GitHub-hosted runners, optionally with a monthly minutes limit (a percent of the included minutes, or minutes), and hosted providers by id: " +
         HOSTED_PROVIDER_IDS.map((id) => `'${id}'`).join(", ") +
-        ", optionally with a monthly spendLimit in dollars, or a one-time limit with once: true that never starts over by itself). A step with skipped: true is turned off for now: it keeps its place and limits but gets no jobs. A job goes to the first provider it allows that can take it. A minutes limit counts the job's GitHub account's minutes, or its enterprise's shared minutes for an org in a GitHub enterprise. isDefault is true when nobody has changed it. A repository can have its own order, which its jobs walk instead: pass `repository` for the order its jobs walk (scope 'repository' for its own, 'workspace' when it uses the workspace's). Without it, ownOrders lists the repositories with their own and routerConfigs the workspace's router configs. A router config, such as 'lite', is one a relay asks for with `router: lite`: that job walks the config's order instead of its repository's or the workspace's, and the relay fails if the workspace has no config by that name. Pass `router` for a config's order. Caps count the GitHub account's minutes and spend whichever order a job walks.",
+        ", optionally with a monthly spendLimit in dollars (with pastFree: true it counts only what's spent past the provider's free minutes, else their list price counts too), or a one-time limit with once: true that never starts over by itself). A step with maxWait passes new jobs to the next step while 3 or more jobs have waited longer than its minutes there. maxRunning on a step is the most the GitHub account's unfinished jobs may use there at once, in vcpus or in jobs: a new job that wouldn't fit goes to the next step. Neither is on unless someone set it, so without them a full provider's jobs wait there; suggest one when jobs keep waiting and a later step could take them. A step with skipped: true is turned off for now: it keeps its place and limits but gets no jobs. A job goes to the first provider it allows that can take it. A minutes limit counts the job's GitHub account's minutes, or its enterprise's shared minutes for an org in a GitHub enterprise. isDefault is true when nobody has changed it. A repository can have its own order, which its jobs walk instead: pass `repository` for the order its jobs walk (scope 'repository' for its own, 'workspace' when it uses the workspace's). Without it, ownOrders lists the repositories with their own and routerConfigs the workspace's router configs. A router config, such as 'lite', is one a relay asks for with `router: lite`: that job walks the config's order instead of its repository's or the workspace's, and the relay fails if the workspace has no config by that name. Pass `router` for a config's order. Caps count the GitHub account's minutes and spend whichever order a job walks.",
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
@@ -138,7 +167,9 @@ export function registerTools(server: McpServer, context: ToolContext) {
       annotations: READ_ONLY,
     },
     ({ workspace, repository, router }) =>
-      answer(() => workspaceRoute(workspace, "runner-order", { repo: repository, router })),
+      answerWithAlerts(workspace, () =>
+        workspaceRoute(workspace, "runner-order", { repo: repository, router }),
+      ),
   );
 
   server.registerTool(
@@ -195,7 +226,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
       annotations: READ_ONLY,
     },
     ({ workspace, days, repository, status, conclusion, routed, limit, ...filters }) =>
-      answer(async () => {
+      answerWithAlerts(workspace, async () => {
         const report = await scoped(workspace)<{
           runs: (Record<string, unknown> & { repository: string })[];
           truncated: boolean;
@@ -244,7 +275,9 @@ export function registerTools(server: McpServer, context: ToolContext) {
       annotations: { ...READ_ONLY, openWorldHint: true },
     },
     ({ workspace, repositoryId, runId, runAttempt }) =>
-      answer(() => scoped(workspace)(`/runs/${repositoryId}/${runId}/${runAttempt}/failures`)),
+      answerWithAlerts(workspace, () =>
+        scoped(workspace)(`/runs/${repositoryId}/${runId}/${runAttempt}/failures`),
+      ),
   );
 
   server.registerTool(
@@ -266,14 +299,17 @@ export function registerTools(server: McpServer, context: ToolContext) {
       }),
       annotations: READ_ONLY,
     },
-    ({ workspace, since, limit, detail, ...query }) =>
-      answer(async () => {
+    ({ workspace, since, limit, detail, ...query }) => {
+      const read = async () => {
         const page = await scoped(workspace)<ActivityPage>("/activity", {
           ...query,
           since: since ? Date.parse(since) : undefined,
         });
         return compactActivityPage(page, limit, detail);
-      }),
+      };
+      // The first page said so already.
+      return query.before ? answer(read) : answerWithAlerts(workspace, read);
+    },
   );
 
   server.registerTool(
@@ -330,7 +366,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Job times",
       description:
-        "How long each job usually takes on each runner environment, for comparing machines against GitHub-hosted runners: median and p90 run time, median wait for a runner, and the trend against the window before (0.18 is 18% slower). When AI is on for the workspace, a job also has `type`: lint, test, e2e, build, deploy or other. Times with no successful runs behind them are left out. Narrow with repository and workflow to keep the answer small; person, branch, trigger and agent count only those runs.",
+        "How long each job usually takes on each runner environment, for comparing machines against GitHub-hosted runners: median and p90 run time, median wait for a runner, and the trend against the window before (0.18 is 18% slower). When AI is on for the workspace, a job also has `type`: lint, test, e2e, build, deploy or other. Times with no successful runs behind them are left out. For cost, use get_breakdown. Narrow with repository and workflow to keep the answer small; person, branch, trigger and agent count only those runs.",
       inputSchema: z.object({
         workspace: workspaceArg,
         days: days(30, 14),
@@ -345,10 +381,10 @@ export function registerTools(server: McpServer, context: ToolContext) {
     },
     ({ workspace, days, repository, workflow, ...filters }) =>
       answer(async () =>
-        compactJobTimes(await scoped(workspace)("/job-times", { days, ...filters }), {
-          repository,
-          workflow,
-        }),
+        compactJobTimes(
+          await scoped(workspace)("/job-times", { days, jobsOnly: "true", ...filters }),
+          { repository, workflow },
+        ),
       ),
   );
 
@@ -403,7 +439,7 @@ export function registerTools(server: McpServer, context: ToolContext) {
     {
       title: "Breakdown",
       description:
-        "The workspace's CI jobs added up one way (`by`): repository, workflow, job, person (who started the run), branch, trigger, agent (the coding agent that made the run, or none), provider (machine for your own machines and self-hosted runners, github, cloudflare, other or a hosted provider's id), runner (each runner type or machine), job_type (lint, test, e2e, build, deploy, other, a custom type set in relayrunner.yml or the dashboard, or unknown), or os (linux, macos or windows, from the runs-on labels). Each row has runs (a re-run counts once; only for repository, workflow, person, branch, trigger and agent), jobs, minutes, billedMinutes (each job rounded up to a minute), cost (estimated USD at GitHub's rates: self-hosted runners and machines cost nothing), failures, runnerFailures and the average waitSeconds for a runner. perDay adds each row's minutes, jobs and runs on each of `days`. Answers questions like how often a workflow runs per day, who or which agent uses the most minutes, or which jobs fail most. Covers up to the last 62 days; the run filters narrow it to those runs, and `repository` to one repo. `total` is every job; `rest` adds up the rows past `limit`.",
+        "The workspace's CI jobs added up one way (`by`): repository, workflow, job, person (who started the run), branch, trigger, agent (the coding agent that made the run, or none), provider (machine for your own machines and self-hosted runners, github, cloudflare, other or a hosted provider's id), runner (each runner type or machine), job_type (lint, test, e2e, build, deploy, other, a custom type set in relayrunner.yml or the dashboard, or unknown), or os (linux, macos or windows, from the runs-on labels). Each row has runs (a re-run counts once; only for repository, workflow, person, branch, trigger and agent), jobs, minutes, billedMinutes (each job rounded up to a minute, or to the second for providers that bill by the second), cost (estimated USD at list prices: self-hosted runners and machines cost nothing), failures, runnerFailures and the average waitSeconds for a runner. perDay adds each row's minutes, jobs and runs on each of `days`. Answers questions like how often a workflow runs per day, who or which agent uses the most minutes, or which jobs fail most. Covers up to the last 62 days; the run filters narrow it to those runs, and `repository` to one repo. `total` is every job; `rest` adds up the rows past `limit`.",
       inputSchema: z.object({
         workspace: workspaceArg,
         by: z.enum(BREAKDOWN_BY),

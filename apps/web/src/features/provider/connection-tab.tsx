@@ -1,5 +1,5 @@
 // A provider page's Connection tab: its GitHub App, the account link that reads its billing and
-// limits (what Settings › Providers used to hold), its included minutes and its Router steps.
+// limits, its included minutes and its Router steps.
 import { providerPlans } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
@@ -158,7 +158,7 @@ function ExternalButton({ href, children }: { href: string; children: ReactNode 
 function limitsText(step: RunnerStep) {
   const parts = [
     "limit" in step && step.limit
-      ? `up to ${step.limit.percent}% of ${step.key === "github" ? "included" : "free"} minutes`
+      ? `up to ${step.limit.minutes?.toLocaleString("en-US") ?? `${step.limit.percent}%`} of ${step.key === "github" ? "included" : "free"} minutes`
       : null,
     "spendLimit" in step && step.spendLimit ? `up to $${step.spendLimit.usd} a month` : null,
   ].filter(Boolean);

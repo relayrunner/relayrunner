@@ -9,6 +9,9 @@
   "dashboardUrl": "https://heaven.dev",
   "docsUrl": "https://heaven.dev/docs/github-actions-runners",
   "hidden": true,
+  "billedBySecond": {
+    "source": "https://heaven.dev/docs/github-actions"
+  },
   "routing": {
     "labelPrefixes": ["heaven-"],
     "appSlug": "heaven"

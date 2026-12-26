@@ -87,7 +87,6 @@ async function mintInstallationToken(jwt: string, installationId: number) {
 
 type AppCredentials = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: { get(): Promise<string> } };
 
-/** A JWT for the main App, from its id and private key. */
 export async function mainAppJwt(env: AppCredentials) {
   const key = await importAppPrivateKey(await env.GITHUB_APP_PRIVATE_KEY.get());
   return appJwt(env.GITHUB_APP_ID, key);
@@ -208,12 +207,15 @@ export async function repoInstallationId(jwt: string, repo: string): Promise<num
  * read permission, which the App asks for (#335).
  */
 export async function orgAppSlugs(token: string, org: string) {
-  const installations = await listAll<{ app_slug: string }>(
+  // GitHub can list an installation as null (seen Dec 2026 for one org); skip those.
+  const installations = await listAll<{ app_slug?: string } | null>(
     token,
     `/orgs/${encodeURIComponent(org)}/installations`,
     "installations",
   );
-  return installations.map((installation) => installation.app_slug);
+  return installations.flatMap((installation) =>
+    installation?.app_slug ? [installation.app_slug] : [],
+  );
 }
 
 /** An installation as GET /app/installations lists it. */
@@ -223,11 +225,11 @@ export interface AppInstallation {
   account: { id: number; login?: string; slug?: string; type?: string } | null;
   // "Organization", "User" or "Enterprise".
   target_type?: string;
+  repository_selection?: "all" | "selected";
   suspended_at: string | null;
   permissions?: Record<string, string>;
 }
 
-/** Every installation of the App, from its JWT. */
 export async function listAppInstallations(jwt: string) {
   return listAll<AppInstallation>(jwt, "/app/installations", undefined, {
     cache: false,

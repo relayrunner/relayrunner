@@ -69,13 +69,16 @@ export function freeInPublicRepos(labels: string[], runnerGroupName?: string | n
  * Splits a report's window where prices changed, so each stretch is priced at what a minute cost
  * then. `period` is SQL for which stretch a row's time (`column`, epoch ms) falls in, to select;
  * `groupBy` is what to add to the query's grouping (nothing when no price changed in the window,
- * so the split adds no rows); `at` turns a period back into a moment inside its stretch.
+ * so the split adds no rows); `at` turns a period back into a moment inside its stretch, and `of` a
+ * moment into its period.
  */
 export function pricePeriods(book: PriceBook, column: SQLiteColumn, since: number, now: number) {
   const changes = book.changes.filter((change) => change > since && change <= now);
   const period = changes.length
     ? sql<number>`(${sql.join(
-        changes.map((change) => sql`(${column} >= ${change})`),
+        changes.map(
+          (change) => sql`(case when ${column} >= ${sql.raw(String(change))} then 1 else 0 end)`,
+        ),
         sql` + `,
       )})`
     : sql<number>`0`;
@@ -83,6 +86,7 @@ export function pricePeriods(book: PriceBook, column: SQLiteColumn, since: numbe
     period,
     groupBy: changes.length ? [period] : [],
     at: (period: number) => (period > 0 ? changes[period - 1]! : since),
+    of: (at: number) => changes.filter((change) => at >= change).length,
   };
 }
 
@@ -126,9 +130,6 @@ export function jobOs(labels: string[]): JobOs {
   if (words.some((word) => word.startsWith("windows"))) return "windows";
   return "linux";
 }
-
-/** The minutes GitHub bills a job that ran `ms`: rounded up, at least one (BILLED_MINUTES in SQL). */
-export const billedMinutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
 
 // Keeps sub-cent precision (a 1-core minute is $0.002) without float noise.
 /** Minutes to a tenth. */

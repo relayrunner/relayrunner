@@ -36,6 +36,7 @@ describe("plans", () => {
     expect(startsAt(PLANS.jog!)).toBe("Pay as you go");
     expect(startsAt(PLANS.heaven!)).toBe("Pay as you go");
     expect(startsAt(PLANS.tuist!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.beam!)).toBe("$20/mo");
     expect(startsAt(PLANS.bead!)).toBe("Pay as you go");
   });
 
@@ -60,6 +61,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("jog")).toBe(0.0012);
     expect(twoVcpuMinute("heaven")).toBeCloseTo(0.000667, 6);
     expect(twoVcpuMinute("tuist")).toBeCloseTo(0.0024, 6);
+    expect(twoVcpuMinute("beam")).toBe(0.003);
     expect(twoVcpuMinute("bead")).toBeCloseTo(0.003);
     expect(twoVcpuMinute("other")).toBeNull();
   });

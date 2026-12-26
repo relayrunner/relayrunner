@@ -55,7 +55,7 @@ const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
     labels: "relayrunner-container",
     example: "relayrunner-container",
     setup:
-      "Container runners are in early access. Email feedback@relayrunner.app to turn them on for your organization.",
+      "Container runners are in early access. Email feedback@relayrunner.dev to turn them on for your organization.",
   },
   // A sandbox provider (sandbox.ts): RelayRunner starts each job's runner in the workspace's own
   // Modal account, with the token it connected. Hidden until it's released (`provider-modal`).
@@ -68,8 +68,8 @@ const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
     docsUrl: "https://modal.com/docs/guide/sandboxes",
     hidden: true,
   },
-  // A Provider API provider (apps/api/src/sandboxes/provider-api.ts) for testing the API end to end.
-  // Hidden until it's released (`provider-api`).
+  // A Provider API provider (apps/api/src/providers/compute/provider-api.ts) for testing the API
+  // end to end. Hidden until it's released (`provider-api`).
   mock: {
     name: "Mock provider",
     summary:
@@ -107,13 +107,10 @@ export const HOSTED_PROVIDER_IDS = CATALOG_IDS;
 
 export type HostedProviderId = (typeof HOSTED_PROVIDER_IDS)[number];
 
-// How each service's labels start, e.g. `depot-ubuntu-24.04-8`. A prefix ending in `-` also
-// matches the bare name (`ubicloud`). RunsOn's carry the run id, `runs-on=<run id>/runner=...`.
-// Boat's take options after a `/`, as in `boat-large/debug`. The list lives in relay.json, which
-// the CLI reads too.
-// Catalog providers' come from their provider.json; relay.json repeats them for the CLI until every
-// provider has moved (catalog.test.ts keeps the two in step).
-// relay.json repeats these for the CLI, which reads that file; relay.test.ts keeps the two equal.
+// How each service's labels start, e.g. `depot-ubuntu-24.04-8`. A prefix ending in `-` also matches
+// the bare name (`ubicloud`). RunsOn's carry the run id, `runs-on=<run id>/runner=...`. Boat's take
+// options after a `/`, as in `boat-large/debug`. They come from each provider.json. relay.json
+// repeats these for the CLI, which reads that file; relay.test.ts keeps the two equal.
 export const LABEL_PREFIXES = Object.fromEntries(
   HOSTED_PROVIDER_IDS.map((id) => [id, CATALOG[id].provider.routing.labelPrefixes]),
 ) as Record<HostedProviderId, string[]>;
@@ -204,6 +201,7 @@ export {
   AUTO_SIZES,
   type AutoSize,
   DEFAULT_AUTO_SIZE,
+  githubPublicVcpus,
   isAutoSize,
   labelForShape,
   labelForSize,
@@ -228,6 +226,8 @@ export {
   type GitHubRunner,
   githubLargerRate,
   githubRate,
+  billedJobSeconds,
+  billsBySecond,
   hasListPrices,
   isNamespaceProfile,
   isRate,

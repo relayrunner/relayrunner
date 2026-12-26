@@ -15,21 +15,24 @@
  * keyed on the job's state, not on arrival order.
  */
 import { sendUninstallEvent } from "../operator/product-events.ts";
-import { usesRelayRunner } from "../routing/labels.ts";
+import { routeIdFromLabels, routeLabel, usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
-import { WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
+import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, isNull } from "drizzle-orm";
 import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
-import { pingUninstall, readUninstall } from "../operator/operator-pings.ts";
+import { installActor } from "../operator/install-ping-queue.ts";
+import { pingUninstall } from "../operator/install-pings.ts";
+import { readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
 import {
   ensureWorkspace,
-  findInstallationAndWorkspace,
+  forgetRecentInstallations,
+  recentInstallationAndWorkspace,
   upsertInstallation,
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
@@ -53,8 +56,9 @@ import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
 import { retryFailedRun } from "../routing/retries.ts";
+import { noteLongWait } from "../routing/long-waits.ts";
+import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
 import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
-import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
@@ -86,7 +90,7 @@ export async function handleWebhookBatch(
   batch: MessageBatch<WebhookMessage>,
   env: Env,
 ): Promise<void> {
-  const handle = batch.queue === WEBHOOK_DLQ ? deadLetter : processMessage;
+  const handle = queueName(batch.queue) === WEBHOOK_DLQ ? deadLetter : processMessage;
   await Promise.all(batch.messages.map((msg) => handle(env, msg)));
 }
 
@@ -211,6 +215,7 @@ function looseBody(msg: Message<WebhookMessage>) {
 function webhookContext(msg: Message<WebhookMessage>) {
   const body = looseBody(msg);
   return {
+    work: `webhook:${body.event}`,
     requestId: body.deliveryId,
     deliveryId: body.deliveryId,
     installationId: body.installationId ?? undefined,
@@ -270,7 +275,7 @@ export async function processWebhook(
       const db = createDb(env.DB);
       // Read once here instead of by each step below.
       const lookup = message.installationId
-        ? await findInstallationAndWorkspace(db, message.installationId)
+        ? await recentInstallationAndWorkspace(db, message.installationId, { fresh: retry })
         : { installation: null, workspaceId: null };
       // A job that hit its timeout-minutes comes as cancelled: stored as timed out, it reads as the
       // failure it is everywhere the job shows.
@@ -284,7 +289,11 @@ export async function processWebhook(
       // separate tables, so they run together.
       // A finished job's spans go out alongside, for workspaces that export traces (Settings →
       // Telemetry). The export never throws.
-      const stored = await storesJob(db, message, inRoutedRun);
+      const [stored] = await Promise.all([
+        storesJob(db, message, inRoutedRun),
+        // Reads the job's stored row, so it comes before the row says the job started.
+        inRoutedRun ? noteLongWait(env, db, message, lookup.workspaceId) : null,
+      ]);
       const [, finished] = await Promise.all([
         recordWorkflowJob(db, message, isPick, inRoutedRun, lookup),
         stored ? recordJobTiming(db, message, lookup) : null,
@@ -326,7 +335,12 @@ export async function processWebhook(
       await Promise.all([stored && recordWorkflowRun(db, message), exportRun(env, db, message)]);
       // A failed run whose runner failed one of its routed jobs gets one more go.
       // And its failing tests go in the pull request's comment, which never throws.
-      await Promise.all([retryFailedRun(env, message), updateFailingTestsComment(env, message)]);
+      // And a matrix GitHub never started shows in Activity and on the Router page.
+      await Promise.all([
+        retryFailedRun(env, message),
+        updateFailingTestsComment(env, message),
+        noteUnstartedMatrices(env, message),
+      ]);
       // An evaluation's attempt finished: start the next one, or finish it. A push that ran a
       // waiting evaluation's workflow may have added workflow_dispatch: try it again.
       await Promise.all([
@@ -479,6 +493,13 @@ async function dispatchRoute(
       message.action === "completed" && router.dropWaiting(routeId, job),
     ]);
     if (machineId) await setJobMachine(db, message.job.id, machineId);
+    // Its runner may hang and keep the machine's slot, so the machine hears the job is over.
+    const { runnerId } = message.job;
+    if (machineId && runnerId && message.action === "completed")
+      await env.MACHINE_LINK.getByName(machineId).jobEnded(routeId, {
+        jobId: message.job.id,
+        runnerId,
+      });
     return { ...handled, machineId: machineId ?? undefined };
   }
   // A retried `queued` whose job has since ended (cancelled while GitHub refused runners, say)
@@ -637,10 +658,13 @@ async function recordInstallation(
         return null;
       });
       if (uninstall) {
-        await pingUninstall(env, uninstall);
-        await sendUninstallEvent(env, uninstall);
+        await Promise.all([
+          pingUninstall(env, db, message.installationId, uninstall, installActor(message)),
+          sendUninstallEvent(env, uninstall),
+        ]);
       }
       await forgetInstallation(env, db, message.installationId);
+      forgetRecentInstallations(message.installationId);
     }
     return;
   }
@@ -658,7 +682,8 @@ async function recordInstallation(
     },
     observedAt,
   );
-  await ensureWorkspace(db, installation.id);
+  const created = message.event === "installation" && message.action === "created";
+  await ensureWorkspace(db, installation.id, created ? installActor(message) : undefined);
   // Whoever installed the App owns its workspace (#317).
   if (message.event === "installation" && message.action === "created" && message.senderId)
     await recordInstaller(db, installation.id, message.senderId);
@@ -776,7 +801,7 @@ export async function releaseRouteHolds(
 ) {
   const namespace = env.PROVIDER_RUNNER;
   if (message.action !== "completed" || !message.installationId || !namespace) return;
-  const { workspaceId } = await findInstallationAndWorkspace(db, message.installationId);
+  const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);
   if (!workspaceId) return;
   const labels = await routeHoldLabels(db, workspaceId);
   const run = {

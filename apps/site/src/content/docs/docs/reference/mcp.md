@@ -41,6 +41,15 @@ Add the server, then start it from the **MCP Servers** list to sign in.
 code --add-mcp '{"name":"relayrunner","type":"http","url":"https://agents.relayrunner.dev/mcp"}'
 ```
 
+### OpenCode
+
+Add the server, then sign in.
+
+```sh
+opencode mcp add relayrunner --url https://agents.relayrunner.dev/mcp
+opencode mcp auth relayrunner
+```
+
 ### Other agents
 
 Add the URL as a remote MCP server (streamable HTTP). The agent signs in with OAuth, so there's no key to paste.
@@ -126,27 +135,30 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 
 ## Tools
 
-| Tool                  | What it reads                                                                             |
-| --------------------- | ----------------------------------------------------------------------------------------- |
-| `list_workspaces`     | The workspaces this connection can read                                                   |
-| `get_workspace`       | One workspace, your role and its GitHub installation                                      |
-| `list_runners`        | Runners, their status, labels, pause state and current job                                |
-| `get_runner_order`    | The providers jobs are tried on, in order                                                 |
-| `list_workflows`      | Recent workflows and which ones are routed                                                |
-| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger or agent                        |
-| `get_run_jobs`        | One run's jobs and where each ran                                                         |
-| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)                      |
-| `list_activity`       | The activity log, including where each job was routed and why                             |
-| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, PR minutes                     |
-| `get_job_times`       | Typical job durations per runner                                                          |
-| `get_signals`         | What's making CI slow, costly or busier than it needs to be                               |
-| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent and more                      |
-| `get_providers`       | How each provider performed, and where the Router sent jobs                               |
-| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI, stalled runners and one-time limits used |
-| `get_notifications`   | Which emails you get, and in which workspaces                                             |
-| `get_provider_setup`  | How far each runner cloud is set up, and what's left                                      |
-| `connect_provider`    | Opens a provider's page in the dashboard, where you install its app or paste its token    |
-| `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team                   |
+| Tool                  | What it reads                                                                                         |
+| --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `list_workspaces`     | The workspaces this connection can read                                                               |
+| `get_workspace`       | One workspace, your role and its GitHub installation                                                  |
+| `list_alerts`         | What's wrong right now, such as a provider that stopped starting jobs, and how to fix it              |
+| `list_runners`        | Runners, their status, labels, pause state and current job                                            |
+| `get_runner_order`    | The providers jobs are tried on, in order                                                             |
+| `list_workflows`      | Recent workflows and which ones are routed                                                            |
+| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger or agent                                    |
+| `get_run_jobs`        | One run's jobs and where each ran                                                                     |
+| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)                                  |
+| `list_activity`       | The activity log, including where each job was routed and why                                         |
+| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, PR minutes                                 |
+| `get_job_times`       | Typical job durations per runner                                                                      |
+| `get_signals`         | What's making CI slow, costly or busier than it needs to be                                           |
+| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent and more                                  |
+| `get_providers`       | How each provider performed, and where the Router sent jobs                                           |
+| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI, stalled runners, one-time limits used and reset days |
+| `get_notifications`   | Which emails you get, and in which workspaces                                                         |
+| `get_provider_setup`  | How far each runner cloud is set up, and what's left                                                  |
+| `connect_provider`    | Opens a provider's page in the dashboard, where you install its app or paste its token                |
+| `send_feedback`       | Reports a bug, confusing result or missing tool to the RelayRunner team                               |
+
+You don't have to ask about [alerts](/docs/dashboard/alerts). While one is open, `get_workspace`, `list_runners`, `get_runner_order`, `list_runs`, `list_activity` and `get_run_failures` include it in their answer, so an agent looking into something else can tell you about it.
 
 When you ask an agent to connect a provider, it never asks for the token. `connect_provider` gives you a link to the provider's page in the dashboard, or asks your agent app to open it. You install the provider's GitHub App or paste its token there yourself, then tell the agent you're done. The agent can add the provider to the runner order once you agree.
 
@@ -156,6 +168,7 @@ These change settings, with Allow changes on:
 | ------------------------------- | ----------------------------------------------------------------------- |
 | `set_runner_order`              | The providers jobs are tried on, their limits, and which are turned off |
 | `reset_provider_spend`          | Starts a provider's one-time limit over at $0                           |
+| `set_provider_reset_day`        | The day of the month a provider's free minutes and spend limit reset on |
 | `disconnect_provider`           | Takes a runner cloud out of every runner order and deletes its token    |
 | `set_default_size`              | The size auto jobs get unless they have their own                       |
 | `set_job_size`                  | One auto job's size and the provider it tries first                     |

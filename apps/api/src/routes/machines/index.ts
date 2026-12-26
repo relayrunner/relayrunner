@@ -1,6 +1,7 @@
 import type { UnhealthyMachine } from "../../durable-objects/router.ts";
+import { recentMachineFailures, shownFailures } from "../../operator/machine-issues.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
-import { and, asc, eq, gt, inArray, isNotNull, isNull, max } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -29,6 +30,7 @@ import { loadRunnerReleases } from "../../machines/runner-releases.ts";
 import {
   addedMachineScope,
   addMachinesToWorkspace,
+  hasUsedMacApp,
   inWorkspace,
   otherMachines,
   pausedByName,
@@ -39,6 +41,7 @@ import {
   revokeMachines,
   setMachineSharing,
 } from "../../machines/machines.ts";
+import type { RecentFailures } from "@relayrunner/activity";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { canControlMachine, requireManager } from "../../auth/roles.ts";
@@ -48,6 +51,8 @@ import { enrollRoutes } from "./enroll.ts";
 import { machineTokenRoutes } from "./machine-token.ts";
 import { pauseResponse, SharingBody } from "./shared.ts";
 import { log } from "../../log.ts";
+import { SETTLED_MS, cached } from "../../report-cache.ts";
+import { DAY_MS, utcDay } from "../../time.ts";
 
 const AddToWorkspaceBody = z.object({
   machineIds: z.array(z.string().min(1)).min(1).max(50),
@@ -221,6 +226,12 @@ export const machineRoutes = new Hono<AppEnv>()
         return {};
       }
     })();
+    // How often they failed lately, which outlasts the skip. The page loads without it too, and
+    // agents have list_alerts.
+    const loadingFailures: Promise<Record<string, RecentFailures>> =
+      !c.var.agent && rows.length > 0
+        ? recentMachineFailures(c.var.db, c.var.workspace.id).catch(() => ({}))
+        : Promise.resolve({});
     const github = new Map(
       await Promise.all(
         [...reads].map(async ([key, { installationId, scope }]) => {
@@ -267,15 +278,24 @@ export const machineRoutes = new Hono<AppEnv>()
       ),
     );
     // The signed-in user's own machines that don't take jobs here (#365). Only they see theirs.
-    // Agents read the workspace, not a user's machines, so they don't get these.
-    const others = c.var.agent
-      ? []
-      : await otherMachines(c.var.db, c.var.user!.id, c.var.workspace.id);
+    // Agents read the workspace, not a user's machines, so they don't get these, nor whether the
+    // user has run the Mac app, which the page stops suggesting once they have.
+    const [others, usedMacApp] = c.var.agent
+      ? [[], undefined]
+      : await Promise.all([
+          otherMachines(c.var.db, c.var.user!.id, c.var.workspace.id),
+          hasUsedMacApp(c.var.db, c.var.user!.id),
+        ]);
     const otherStatuses = await Promise.all(
       others.map(({ machine }) => c.env.MACHINE_LINK.getByName(machine.id).status()),
     );
-    const [releases, health] = await Promise.all([loadingReleases, loadingHealth]);
+    const [releases, health, failures] = await Promise.all([
+      loadingReleases,
+      loadingHealth,
+      loadingFailures,
+    ]);
     return c.json({
+      usedMacApp,
       others: others.map(({ machine, workspaces }, i) => ({
         id: machine.id,
         name: machine.name,
@@ -301,11 +321,13 @@ export const machineRoutes = new Hono<AppEnv>()
               : row.ownerImage,
           // Whether the signed-in user owns it: only the owner changes its sharing (#243).
           mine: row.machine.userId === c.var.user!.id,
-          // Every job it's running, newest first (#179), and the newest alone as before.
+          // Every job it's running, newest first (#179), and the newest alone.
           jobs: jobs.get(row.machine.id) ?? [],
           job: jobs.get(row.machine.id)?.[0] ?? null,
           // Set while the Router skips it because its jobs keep failing in setup.
           unhealthy: health[row.machine.id] ?? null,
+          // How often that happened, kept until it's been fine for 3 days.
+          recentFailures: shownFailures(failures[row.machine.id], row.machine.id in health),
         };
         if (row.machine.source !== "github")
           return {
@@ -418,7 +440,6 @@ export const machineRoutes = new Hono<AppEnv>()
             }),
             repos.then((all) => all.length),
           ]);
-          const lastJobAt = await recentRunnerJobs(c.var.db, installation.id);
           const found = [
             ...org.runners.map((runner) => ({
               runner,
@@ -426,7 +447,24 @@ export const machineRoutes = new Hono<AppEnv>()
               access: org.access.get(runner.id),
             })),
             ...onRepos.map(({ runner, repo }) => ({ runner, repo, access: undefined })),
-          ];
+          ]
+            .filter(({ runner }) => !isHiddenRunner(runner))
+            .map((each) => ({
+              ...each,
+              machineId:
+                added.find(
+                  (m) =>
+                    m.installationId === installation.id && m.githubRunnerId === each.runner.id,
+                )?.id ?? null,
+            }));
+          // Only for runners that can still be added, which is where it's shown.
+          const lastJobAt = await recentRunnerJobs(
+            c.var.db,
+            installation.id,
+            found
+              .filter(({ machineId }) => !machineId)
+              .map(({ runner, repo }) => ({ name: runner.name, repositoryId: repo?.id ?? null })),
+          );
           return {
             installationId: installation.id,
             org: installation.org,
@@ -435,19 +473,14 @@ export const machineRoutes = new Hono<AppEnv>()
             moreRepos: searched > MAX_RUNNER_REPOS,
             // The repo `?repo=` named isn't one of the account's private repos.
             repoNotFound: lookup !== null && searched === 0,
-            runners: found
-              .filter(({ runner }) => !isHiddenRunner(runner))
-              .map(({ runner, repo, access }) =>
-                presentGithubRunner(runner, {
-                  access,
-                  repo,
-                  lastJobAt: lastJobAt(runner.name, repo?.id ?? null),
-                  machineId:
-                    added.find(
-                      (m) => m.installationId === installation.id && m.githubRunnerId === runner.id,
-                    )?.id ?? null,
-                }),
-              ),
+            runners: found.map(({ runner, repo, access, machineId }) =>
+              presentGithubRunner(runner, {
+                access,
+                repo,
+                lastJobAt: lastJobAt(runner.name, repo?.id ?? null),
+                machineId,
+              }),
+            ),
           };
         } catch (error) {
           log.warn("github.runners_unavailable", "github runners unavailable", {
@@ -669,7 +702,7 @@ function presentGithubRunner(
     // An org runner's group access, when it was read.
     access: GroupAccess | undefined;
     repo: { id: number; fullName: string } | null;
-    // When it last finished a job, from job_timing, or null.
+    // When it last finished a job, from job_timing, or null. Not read for one that's already added.
     lastJobAt: Date | null;
     // The machine it's already added as, or null.
     machineId: string | null;
@@ -697,31 +730,49 @@ function presentGithubRunner(
 const RECENT_JOB_DAYS = 14;
 
 /**
- * When each runner in the installation last finished a job, from job_timing (which records every
- * job's runner name, whoever routed it). Runner names are unique per org or per repo, so an org
- * runner matches by name across repos and a repo runner by name on its own repo.
+ * When each named runner last finished a job, from job_timing (which records every job's runner
+ * name, whoever routed it). Runner names are unique per org or per repo, so an org runner matches by
+ * name across repos and a repo runner by name on its own repo.
+ *
+ * Finding a runner's jobs means reading all of the installation's, and one read over weeks of a busy
+ * one's holds up webhooks and picks. So this reads a day at a time, newest first, until it has seen
+ * every runner, and keeps what it found in finished days for an hour. Not longer: a finished day still
+ * gains jobs, from a late webhook or the history imported after an install.
  */
-async function recentRunnerJobs(db: Db, installationId: number) {
+async function recentRunnerJobs(
+  db: Db,
+  installationId: number,
+  runners: { name: string; repositoryId: number | null }[],
+) {
+  const found = new Map<string, number>();
+  const keyOf = (name: string, repositoryId: number | null) => `${repositoryId ?? ""}/${name}`;
   const t = schema.jobTiming;
-  const rows = await db
-    .select({ name: t.runnerName, repositoryId: t.repositoryId, at: max(t.completedAt) })
-    .from(t)
-    .where(
-      and(
-        eq(t.installationId, installationId),
-        gt(t.completedAt, new Date(Date.now() - RECENT_JOB_DAYS * 86_400_000)),
-        isNotNull(t.runnerName),
-      ),
-    )
-    .groupBy(t.runnerName, t.repositoryId);
-  return (name: string, repositoryId: number | null): Date | null => {
-    let latest: Date | null = null;
-    for (const row of rows) {
-      if (row.name !== name || (repositoryId !== null && row.repositoryId !== repositoryId))
-        continue;
-      if (row.at && (!latest || row.at > latest)) latest = row.at;
-    }
-    return latest;
+  const today = utcDay(Date.now());
+  for (let day = 0; day <= RECENT_JOB_DAYS; day++) {
+    const names = runners
+      .filter((runner) => !found.has(keyOf(runner.name, runner.repositoryId)))
+      .map((runner) => runner.name)
+      .sort();
+    if (!names.length) break;
+    const from = today - day * DAY_MS;
+    const read = () =>
+      db.all<{ name: string; repositoryId: number; at: number }>(sql`
+        select ${t.runnerName} as name, ${t.repositoryId} as "repositoryId", max(${t.completedAt}) as at
+        from ${t}
+        where ${t.installationId} = ${installationId} and ${t.completedAt} >= ${from}
+          and ${t.completedAt} < ${from + DAY_MS}
+          and ${t.runnerName} in (select value from json_each(${JSON.stringify(names)}))
+        group by 1, 2`);
+    const rows = await (day === 0
+      ? read()
+      : cached(JSON.stringify(["runner-jobs", installationId, from, names]), SETTLED_MS, read));
+    for (const { name, repositoryId, at } of rows)
+      for (const key of [keyOf(name, null), keyOf(name, repositoryId)])
+        found.set(key, Math.max(found.get(key) ?? 0, at));
+  }
+  return (name: string, repositoryId: number | null) => {
+    const at = found.get(keyOf(name, repositoryId));
+    return at === undefined ? null : new Date(at);
   };
 }
 

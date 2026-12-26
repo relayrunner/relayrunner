@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import {
   type EnvironmentsRequest,
   type EnvironmentsResponse,
@@ -34,7 +34,7 @@ const CALL_TIMEOUT_MS = BOOT_TIMEOUT_MS + RUN_TIMEOUT_MS + 30_000;
 
 // One per workspace, addressed by workspace id. Starts the Modal launcher container
 // (packages/modal-launcher) and passes it requests, each with the workspace's Modal token.
-export class ModalLauncher extends DurableObject<Env> {
+export class ModalLauncher extends AppObject {
   async run(request: LauncherRequest): Promise<LauncherResponse> {
     const startedAt = Date.now();
     const container = this.ctx.container;

@@ -36,6 +36,7 @@ describe("/api/me/notifications", () => {
       { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
       { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
       { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "long-wait", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
     ]);
 
@@ -46,6 +47,7 @@ describe("/api/me/notifications", () => {
       { type: "runner-offline", operator: false, enabled: true, workspaces: [] },
       { type: "runner-problem", operator: false, enabled: true, workspaces: [] },
       { type: "routing-problem", operator: false, enabled: true, workspaces: [] },
+      { type: "long-wait", operator: false, enabled: true, workspaces: [] },
       { type: "weekly-digest", operator: false, enabled: true, workspaces: [] },
       { type: "feedback", operator: true, enabled: false },
       { type: "dead-letter-alert", operator: true, enabled: false },
@@ -113,7 +115,7 @@ describe("/api/me/notifications", () => {
   });
 
   test("operator alerts reach the team inbox, plus operators who opted in", async () => {
-    await env.DB.prepare("update user set role = null").run();
+    await env.DB.prepare('update "user" set role = null').run();
     const [a, b] = [await operator(), await operator()];
     expect(await operatorRecipients(createDb(env.DB), "price-check")).toEqual([]);
     await set(b.cookie, "price-check", true);

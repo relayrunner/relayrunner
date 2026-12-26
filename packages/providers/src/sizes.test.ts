@@ -68,6 +68,8 @@ describe("runnerSize", () => {
     ["heaven", "heaven-16vcpu-ubuntu-2404", "16 vCPU · 64 GB"],
     ["tuist", "tuist-linux", "2 vCPU · 8 GB"],
     ["tuist", "tuist-macos", "8 vCPU · 24 GB"],
+    ["beam", "beam-4vcpu-ubuntu-2404", "4 vCPU · 16 GB"],
+    ["beam", "beam-32vcpu-ubuntu-2404", "32 vCPU · 128 GB"],
     ["bead", "bead", "4 vCPU · 8 GB"],
     ["bead", "bead-xlarge", "16 vCPU · 32 GB"],
     ["bead", "bead-large-snapshot-ci-compiler", "8 vCPU · 16 GB"],

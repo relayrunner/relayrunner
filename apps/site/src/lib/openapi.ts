@@ -387,6 +387,31 @@ const spec = {
         ],
       },
     ),
+    "/workspaces/{workspaceId}/reset-days": read(
+      "getResetDays",
+      "Get providers' reset days",
+      "The day of the month (UTC) each provider's free minutes and monthly spendLimit reset on. A provider left out resets on the 1st. reportedDays has the day a connected Groundbox, Avrea, Depot or Ubicloud reports for its own month, which resetDays follows unless someone picked another.",
+      object("Each provider's reset day, 1 to 31.", { resetDays: record, reportedDays: record }),
+      [workspacePath],
+    ),
+    "/workspaces/{workspaceId}/reset-days/{provider}": change(
+      "setResetDay",
+      "Set a provider's reset day",
+      "For a provider whose billing period starts on another day than the 1st. A month without that day resets on its last. The day a connected provider reports, or 1 without one, goes back to following that. Owners and admins.",
+      { day: { type: "integer", minimum: 1, maximum: 31 } },
+      object("The day now, the one before, and when it resets next.", {
+        provider: { type: "string" },
+        day: { type: "integer" },
+        previous: { type: "integer" },
+        resetsAt: { type: "string", format: "date-time" },
+      }),
+      {
+        parameters: [
+          workspacePath,
+          { name: "provider", in: "path", required: true, schema: { type: "string" } },
+        ],
+      },
+    ),
     "/workspaces/{workspaceId}/providers/{provider}/disconnect": (() => {
       const parameters = [
         workspacePath,
@@ -889,7 +914,7 @@ const TAG_BY_PATH: [RegExp, string][] = [
     /^\/workspaces\/\{workspaceId\}\/(runner-order|auto-jobs|auto-size|router-setup|route-outcomes|unroutable)/,
     "Routing",
   ],
-  [/^\/workspaces\/\{workspaceId\}\/spend-totals/, "Usage"],
+  [/^\/workspaces\/\{workspaceId\}\/(spend-totals|reset-days)/, "Usage"],
   [/^\/workspaces\/\{workspaceId\}\/providers\//, "Providers"],
   [/^\/machines/, "Runners"],
   [/^\/runs/, "Runs"],

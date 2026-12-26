@@ -52,6 +52,14 @@ export const NOTIFICATION_TYPES = {
     description:
       "When 3 or more jobs in an hour find no runner in your order they can use, or your workspace passes its relay limit.",
   },
+  "long-wait": {
+    operator: false,
+    on: true,
+    workspace: true,
+    label: "Long job waits",
+    description:
+      "When 3 or more routed jobs have each waited over 30 minutes for a runner, one has waited over 2 hours, or a provider stops starting your jobs.",
+  },
   // To a workspace's owners and admins on Mondays (apps/api/src/reports/weekly-digest.ts).
   "weekly-digest": {
     operator: false,

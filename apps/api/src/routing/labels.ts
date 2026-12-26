@@ -9,11 +9,30 @@ export function usesRelayRunner(labels: string[]) {
   return labels.some((label) => label.toLowerCase() === RELAYRUNNER_LABEL);
 }
 
+export const ROUTE_LABEL_PREFIX = "rr-";
+// 12 lowercase hex characters.
+const ROUTE_LABEL = /^rr-([0-9a-f]{12})$/;
+
+export const routeLabel = (routeId: string) => `${ROUTE_LABEL_PREFIX}${routeId}`;
+
+/** The route id of the first `rr-<route id>` label, or null. GitHub labels ignore case. */
+export function routeIdFromLabels(labels: string[]): string | null {
+  for (const label of labels) {
+    const match = ROUTE_LABEL.exec(label.toLowerCase());
+    if (match) return match[1];
+  }
+  return null;
+}
+
 // The runners that take a stuck job off a hosted provider (src/routing/provider-takeover.ts).
-const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
+export const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
 
 /** The name of the runner that takes a job over. */
 export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;
 
 /** Whether a runner is one a takeover registered (for this job or another). */
 export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);
+
+/** Whether the runner that took a job is another job's takeover, which ended it by mistake. */
+export const isOtherTakeoverRunner = (name: string, jobId: number) =>
+  isTakeoverRunner(name) && name !== takeoverRunnerName(jobId);

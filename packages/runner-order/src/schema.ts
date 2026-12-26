@@ -17,35 +17,62 @@ import {
   isFreeMinutesProvider,
   RETRY_RUNNERS,
   isRunnerKey,
+  MAX_WAIT_MINUTES,
+  queuesJobs,
   RUNNER_LABELS,
   type RunnerKey,
 } from "./core.ts";
+import { MAX_RUNNING } from "./running.ts";
 
 // The Zod schemas for a runner order and retry settings, and the readers for their stored
 // columns. Kept apart from core.ts so code that only needs the constants doesn't load Zod.
+
+const MAX_LIMIT_MINUTES = 1_000_000;
+const MINUTES_RANGE = "Pick a limit from 1 to 1,000,000 minutes.";
 
 /**
  * "While under a limit": the GitHub step passes a job on once the job's GitHub account has used
  * `percent` of its included minutes this month (#117), and the Blacksmith and Groundbox steps once
  * the workspace has used `percent` of that provider's free minutes (counted only with the provider
- * connected in Settings › Providers). A step without one always takes the job.
+ * connected on its provider page). With `minutes`, it stops at that many minutes instead (limitMinutes in
+ * caps.ts). A step without one always takes the job.
  */
-export const minutesLimitSchema = z.object({
-  percent: z
-    .number()
-    .int()
-    .min(1, "Pick a limit from 1 to 100%.")
-    .max(100, "Pick a limit from 1 to 100%."),
-});
+const minutesLimitSchema = z
+  .object({
+    percent: z
+      .number()
+      .int()
+      .min(1, "Pick a limit from 1 to 100%.")
+      .max(100, "Pick a limit from 1 to 100%.")
+      .optional(),
+    minutes: z
+      .number()
+      .int("Use whole minutes.")
+      .min(1, MINUTES_RANGE)
+      .max(MAX_LIMIT_MINUTES, MINUTES_RANGE)
+      .optional(),
+    // Strict: the step also passes a job on while the usage was never read, or was last read more
+    // than STALE_MINUTES_HOURS ago. Without it, a step whose usage isn't known takes the job.
+    strict: z.literal(true).optional(),
+  })
+  .refine(
+    ({ percent, minutes }) => (minutes ? (percent ?? 100) === 100 : percent !== undefined),
+    "Set the limit's percent or its minutes, one of the two.",
+  )
+  // `percent` is 100 beside `minutes`, so a reader that only knows `percent` stops at the included
+  // or free minutes.
+  .transform(({ percent = 100, ...limit }) => ({ percent, ...limit }));
 export type MinutesLimit = z.infer<typeof minutesLimitSchema>;
 
 /**
  * A spend cap: a hosted provider step passes a job on once the job's GitHub account has spent
  * `usd` on that provider this calendar month (UTC), at list prices. Only providers with list
- * prices (SPEND_LIMIT_PROVIDERS) can count spend. On GitHub-hosted it's what GitHub billed the
+ * prices (SPEND_LIMIT_PROVIDERS) can count spend. With `pastFree`, a provider's monthly free
+ * minutes don't count (paidUsd in caps.ts), so the limit is what the account pays past them. On GitHub-hosted it's what GitHub billed the
  * account for Actions this month, as its billing reports it.
  *
- * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: spend counts from
+ * With `once`, it's a one-time limit, such as for a credit a provider gives at sign-up: all spend,
+ * free minutes included, counts from
  * when the provider's spend was last reset (or from the first job RelayRunner counted) and never
  * starts over by itself, so once it's used the step stays skipped until someone resets the
  * spend or removes the limit. Not for GitHub-hosted, whose spend is its monthly bill.
@@ -57,8 +84,43 @@ export const spendLimitSchema = z.object({
     .min(1, "Pick a limit from $1 to $100,000.")
     .max(100_000, "Pick a limit from $1 to $100,000."),
   once: z.literal(true).optional(),
+  // Counts only what's spent past the provider's monthly free minutes. Without it their list price
+  // counts too, as in every limit saved before this field, so none of those lets more through.
+  pastFree: z.literal(true).optional(),
 });
 export type SpendLimit = z.infer<typeof spendLimitSchema>;
+
+/**
+ * How long a step's jobs may wait for a runner before new ones go to the next step: once
+ * BACKED_UP_JOBS of the account's jobs on that provider have waited longer than `minutes`, the
+ * Router passes the step over. When no later step can take a job, it goes to this one anyway. A step
+ * without one takes jobs however long they wait there.
+ */
+const maxWaitSchema = z.object({
+  minutes: z
+    .number()
+    .int("Use whole minutes.")
+    .min(1, `Pick a wait from 1 to ${MAX_WAIT_MINUTES} minutes.`)
+    .max(MAX_WAIT_MINUTES, `Pick a wait from 1 to ${MAX_WAIT_MINUTES} minutes.`),
+});
+
+const runningAmount = z
+  .number()
+  .int("Use a whole number.")
+  .min(1, `Pick a limit from 1 to ${MAX_RUNNING.toLocaleString("en-US")}.`)
+  .max(MAX_RUNNING, `Pick a limit from 1 to ${MAX_RUNNING.toLocaleString("en-US")}.`)
+  .optional();
+
+/**
+ * How much of a provider an account's unfinished jobs may use at once, in vCPUs or in jobs. The
+ * Router passes the step over when the next job wouldn't fit, so it's best set to the provider's
+ * own limit. When no later step can take a job, it goes to this one anyway and waits there.
+ */
+const maxRunningSchema = z
+  .object({ vcpus: runningAmount, jobs: runningAmount })
+  .refine(({ vcpus, jobs }) => (vcpus === undefined) !== (jobs === undefined), {
+    message: "Set the limit in vCPUs or in jobs, one of the two.",
+  });
 
 type OtherHostedId = Exclude<HostedProviderId, FreeMinutesProvider>;
 const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
@@ -79,6 +141,8 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.literal("github"),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // Blacksmith and Groundbox: hosted providers whose free minutes RelayRunner can count, once
@@ -87,16 +151,20 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
     key: z.enum(FREE_MINUTES_PROVIDERS),
     limit: minutesLimitSchema.optional(),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // A hosted provider: it takes any job whose relay names one of its labels.
   z.object({
     key: z.enum(OTHER_HOSTED_IDS),
     spendLimit: spendLimitSchema.optional(),
+    maxWait: maxWaitSchema.optional(),
+    maxRunning: maxRunningSchema.optional(),
     skipped,
   }),
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
-  // connected in Settings › Providers.
+  // connected on its provider page.
   z.object({ key: z.enum(SANDBOX_PROVIDER_IDS), skipped }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;
@@ -146,6 +214,18 @@ export const runnerOrderSchema = z.object({
             path: [index, "spendLimit"],
             message: `${RUNNER_LABELS[step.key]} has no list prices, so its spend can't be counted.`,
           });
+        if (
+          "spendLimit" in step &&
+          step.spendLimit?.pastFree &&
+          (step.spendLimit.once || !isFreeMinutesProvider(step.key))
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: [index, "spendLimit", "pastFree"],
+            message: step.spendLimit.once
+              ? "A one-time limit counts free minutes too."
+              : `${RUNNER_LABELS[step.key]} has no monthly free minutes to leave out.`,
+          });
         if (step.key === "github" && step.spendLimit?.once)
           ctx.addIssue({
             code: "custom",
@@ -159,8 +239,8 @@ export type RunnerOrder = z.infer<typeof runnerOrderSchema>;
 
 /**
  * Flags a field the step's provider doesn't take, which runnerOrderSchema would otherwise drop
- * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, or
- * `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
+ * without a word: a minutes limit on a provider without one, a spend limit on Self-hosted, a longest
+ * wait or a running limit on Self-hosted or a sandbox provider, or `runners` on anything but Self-hosted. For orders someone sends to be saved; stored orders keep
  * reading through runnerOrderSchema, which drops them.
  */
 export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx) {
@@ -168,7 +248,10 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
   if (!Array.isArray(steps)) return;
   steps.forEach((step: unknown, index) => {
     if (!step || typeof step !== "object") return;
-    const { key, limit, spendLimit, runners } = step as Record<string, unknown>;
+    const { key, limit, spendLimit, maxWait, maxRunning, runners } = step as Record<
+      string,
+      unknown
+    >;
     if (!isRunnerKey(key)) return;
     const label = RUNNER_LABELS[key as RunnerKey];
     const flag = (field: string, message: string) =>
@@ -177,6 +260,10 @@ export function rejectUnsupportedStepFields(value: unknown, ctx: z.RefinementCtx
       flag("limit", `${label} doesn't take a minutes limit.`);
     if (spendLimit !== undefined && key === "machine")
       flag("spendLimit", `${label} doesn't take a spend limit.`);
+    if (maxWait !== undefined && !queuesJobs(key as RunnerKey))
+      flag("maxWait", `${label} doesn't take a longest wait.`);
+    if (maxRunning !== undefined && !queuesJobs(key as RunnerKey))
+      flag("maxRunning", `${label} doesn't take a limit on running jobs.`);
     if (runners !== undefined && key !== "machine")
       flag("runners", `Only ${RUNNER_LABELS.machine} steps take runners.`);
   });

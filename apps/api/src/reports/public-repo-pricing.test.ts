@@ -1,7 +1,7 @@
 import { BASE_BOOK, providerOfEnvironment } from "@relayrunner/providers";
 import { describe, expect, test } from "vitest";
 import { environmentFor } from "./environments.ts";
-import { jobPerMinute, minuteRate } from "./provider-report.ts";
+import { jobPerMinute, minuteRate } from "./minute-rates.ts";
 import { classRate, freeInPublicRepos, rateFor } from "./runner-rates.ts";
 
 // GitHub only gives its standard runners away in public repos:

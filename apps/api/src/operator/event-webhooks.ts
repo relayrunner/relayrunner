@@ -24,7 +24,7 @@ import { base64, fromBase64 } from "../base64url.ts";
 import { canonicalJson } from "../canonical-json.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { sha256Hex } from "../machines/machines.ts";
+import { sha256Hex } from "../sha256.ts";
 import { openToken, sealToken } from "../providers/connections/provider-tokens.ts";
 import { endpointProblem } from "../telemetry/settings.ts";
 import { hmacKey, hmacSign, timingSafeEqual } from "../hmac.ts";

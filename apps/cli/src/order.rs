@@ -1,13 +1,14 @@
 //! Read and replace the runner order through the dashboard's workspace routes.
 
 use crate::agent_auth::{self, Granted, Session};
-use crate::api::{self, Reply};
+use crate::alerts;
+use crate::api::{self, Reply, encode};
 use crate::error::Error;
 use crate::ui;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once][:skip], such as github:80%, runloft:$5, celesto:$10:once or groundbox:80%:skip. Caps use N% or $N in whole numbers; :once makes a $N cap a one-time limit that never resets by itself; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
+const USAGE: &str = "Usage: relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json]\n       relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json]\n       relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json]\n       relayrunner order remove --router NAME [--workspace ID] [--yes]\nSteps: provider[:cap][:once|:past-free|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:80%:strict, github:1500min, runloft:$5, celesto:$10:once, github:wait=10m, depot:max=32vcpu or groundbox:80%:skip. Caps use N% or Nmin of a provider's included or free minutes, or $N, in whole numbers; :past-free makes a $N cap count only what's spent past the free minutes; :once makes a $N cap a one-time limit that never resets by itself; :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $ in your shell.";
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -29,14 +30,37 @@ impl MachineRunners {
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct MinutesLimit {
     percent: u64,
+    // Stops at this many minutes, or at `percent` of the quota when that comes first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    minutes: Option<u64>,
+    // A strict limit: the step also passes jobs on while its usage can't be read.
+    #[serde(default, skip_serializing_if = "is_false")]
+    strict: bool,
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
 struct SpendLimit {
     usd: u64,
+    // Counts only what's spent past the provider's monthly free minutes.
+    #[serde(default, rename = "pastFree", skip_serializing_if = "is_false")]
+    past_free: bool,
     // A one-time limit: spend counts since its last reset, never starting over by itself.
     #[serde(default, skip_serializing_if = "is_false")]
     once: bool,
+}
+
+// How long jobs may wait at a step before new ones go to the next.
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+struct MaxWait {
+    minutes: u64,
+}
+
+// How much of a provider jobs may use at once before new ones go to the next step.
+#[derive(Debug, Deserialize, Serialize, PartialEq)]
+#[serde(rename_all = "lowercase")]
+enum MaxRunning {
+    Vcpus(u64),
+    Jobs(u64),
 }
 
 #[derive(Debug, Deserialize, Serialize, PartialEq)]
@@ -49,6 +73,10 @@ struct Step {
     limit: Option<MinutesLimit>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     spend_limit: Option<SpendLimit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_wait: Option<MaxWait>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    max_running: Option<MaxRunning>,
     #[serde(default, skip_serializing_if = "is_false")]
     skipped: bool,
 }
@@ -79,6 +107,8 @@ fn parse_step(value: &str) -> Result<Step, Error> {
         runners: None,
         limit: None,
         spend_limit: None,
+        max_wait: None,
+        max_running: None,
         skipped: false,
     };
     for part in parts {
@@ -89,6 +119,38 @@ fn parse_step(value: &str) -> Result<Step, Error> {
                 Some(limit) if !limit.once => limit.once = true,
                 _ => return Err(usage("Put :once after a $N spend cap.")),
             }
+        } else if part == "past-free" {
+            match step.spend_limit.as_mut() {
+                Some(limit) if !limit.past_free => limit.past_free = true,
+                _ => return Err(usage("Put :past-free after a $N spend cap.")),
+            }
+        } else if part == "strict" {
+            match step.limit.as_mut() {
+                Some(limit) if !limit.strict => limit.strict = true,
+                _ => return Err(usage("Put :strict after an N% or Nmin minutes cap.")),
+            }
+        } else if let Some(wait) = part.strip_prefix("wait=") {
+            if step.max_wait.is_some() {
+                return Err(usage("Use :wait once per step."));
+            }
+            let minutes = wait.strip_suffix('m').and_then(number).ok_or_else(|| {
+                usage("Use whole minutes followed by m for a wait, such as :wait=10m.")
+            })?;
+            step.max_wait = Some(MaxWait { minutes });
+        } else if let Some(max) = part.strip_prefix("max=") {
+            if step.max_running.is_some() {
+                return Err(usage("Use :max once per step."));
+            }
+            let vcpus = max.strip_suffix("vcpu").and_then(number);
+            let jobs = max.strip_suffix("jobs").and_then(number);
+            step.max_running = Some(
+                vcpus
+                    .map(MaxRunning::Vcpus)
+                    .or(jobs.map(MaxRunning::Jobs))
+                    .ok_or_else(|| {
+                        usage("Use a whole number followed by vcpu or jobs for a limit, such as :max=32vcpu or :max=20jobs.")
+                    })?,
+            );
         } else if key == "machine" {
             if step.runners.is_some() {
                 return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -105,6 +167,19 @@ fn parse_step(value: &str) -> Result<Step, Error> {
             step.limit = Some(MinutesLimit {
                 percent: number(percent)
                     .ok_or_else(|| usage("Use a whole number followed by % for a minutes cap."))?,
+                minutes: None,
+                strict: false,
+            });
+        } else if let Some(minutes) = part.strip_suffix("min") {
+            if step.limit.is_some() || step.spend_limit.is_some() {
+                return Err(usage("Use only one cap per step."));
+            }
+            step.limit = Some(MinutesLimit {
+                percent: 100,
+                minutes: Some(number(minutes).ok_or_else(|| {
+                    usage("Use a whole number followed by min for a minutes cap.")
+                })?),
+                strict: false,
             });
         } else if let Some(usd) = part.strip_prefix('$') {
             if step.limit.is_some() || step.spend_limit.is_some() {
@@ -114,6 +189,7 @@ fn parse_step(value: &str) -> Result<Step, Error> {
                 usd: number(usd)
                     .ok_or_else(|| usage("Use $ followed by a whole number for a spend cap."))?,
                 once: false,
+                past_free: false,
             });
         } else {
             return Err(usage(format!("Invalid step {value:?}.\n{USAGE}")));
@@ -286,17 +362,38 @@ fn describe_steps(steps: &[Step]) -> String {
                 step.key.clone()
             };
             let cap = if let Some(limit) = &step.limit {
-                format!("while under {}%", limit.percent)
+                let strict = if limit.strict {
+                    ", skipped while usage is unknown"
+                } else {
+                    ""
+                };
+                match limit.minutes {
+                    Some(minutes) => format!("while under {minutes} min{strict}"),
+                    None => format!("while under {}%{strict}", limit.percent),
+                }
             } else if let Some(limit) = &step.spend_limit {
-                let per = if limit.once { " total" } else { "/mo" };
+                let per = match (limit.once, limit.past_free) {
+                    (true, _) => " total",
+                    (_, true) => "/mo past the free minutes",
+                    _ => "/mo",
+                };
                 format!("while under ${}{per}", limit.usd)
             } else if step.key == "machine" {
                 "when available".into()
             } else {
                 "no cap".into()
             };
+            let wait = step.max_wait.as_ref().map_or(String::new(), |wait| {
+                format!("; skipped when jobs wait over {} min", wait.minutes)
+            });
+            let max = match &step.max_running {
+                Some(MaxRunning::Vcpus(n)) => format!("; up to {n} vCPU at once"),
+                Some(MaxRunning::Jobs(1)) => "; up to 1 job at once".into(),
+                Some(MaxRunning::Jobs(n)) => format!("; up to {n} jobs at once"),
+                None => String::new(),
+            };
             let state = if step.skipped { "skipped" } else { "on" };
-            format!("  {}. {name}: {cap}; {state}", i + 1)
+            format!("  {}. {name}: {cap}{max}{wait}; {state}", i + 1)
         })
         .collect::<Vec<_>>()
         .join("\n")
@@ -335,10 +432,6 @@ fn target_name(args: &Args, workspace: &str) -> String {
         (_, Some(name)) => format!("Router config {name}"),
         _ => format!("Workspace {workspace}"),
     }
-}
-
-fn encode(value: &str) -> String {
-    url::form_urlencoded::byte_serialize(value.as_bytes()).collect()
 }
 
 fn order_path(workspace: &str, repo: Option<&str>, router: Option<&str>) -> String {
@@ -510,6 +603,7 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
             "{}",
             serde_json::to_string_pretty(&body).expect("serializes")
         );
+        alerts::notice(&mut session, &chosen);
         return Ok(());
     }
     let current = body.as_ref().map(read_current).transpose()?;
@@ -530,6 +624,7 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
         None => return Err(missing()),
     }
     if args.action == Action::Show {
+        alerts::notice(&mut session, &chosen);
         return Ok(());
     }
 
@@ -622,6 +717,16 @@ fn dropped(sent: &[Step], saved: &[Step]) -> Vec<String> {
             let (n, key) = (i + 1, &s.key);
             if s.limit.is_some() && v.limit.is_none() {
                 out.push(format!("Warning: The API saved step {n} ({key}) without its minutes cap, because {key} doesn't take one."));
+            }
+            if s.max_wait.is_some() && v.max_wait.is_none() {
+                out.push(format!(
+                    "Warning: The API saved step {n} ({key}) without its wait."
+                ));
+            }
+            if s.max_running.is_some() && v.max_running.is_none() {
+                out.push(format!(
+                    "Warning: The API saved step {n} ({key}) without its limit on running jobs."
+                ));
             }
             if s.spend_limit.is_some() && v.spend_limit.is_none() {
                 out.push(format!("Warning: The API saved step {n} ({key}) without its spend cap, because {key} doesn't take one."));
@@ -746,7 +851,8 @@ mod tests {
             step.spend_limit,
             Some(SpendLimit {
                 usd: 10,
-                once: true
+                once: true,
+                past_free: false,
             })
         );
         assert!(step.skipped);
@@ -764,6 +870,139 @@ mod tests {
             "celesto:once:$10",
             "celesto:$10:once:once",
             "github:80%:once",
+        ] {
+            assert!(parse_step(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn strict_limits_parse_round_trip_and_display() {
+        let step = parse_step("github:80%:strict:skip").unwrap();
+        assert_eq!(
+            step.limit,
+            Some(MinutesLimit {
+                percent: 80,
+                minutes: None,
+                strict: true
+            })
+        );
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "github", "limit": { "percent": 80, "strict": true }, "skipped": true })
+        );
+        assert_eq!(
+            serde_json::to_value(parse_step("github:80%").unwrap()).unwrap(),
+            json!({ "key": "github", "limit": { "percent": 80 } })
+        );
+        assert!(
+            describe_steps(&[step]).contains("while under 80%, skipped while usage is unknown")
+        );
+        for bad in [
+            "github:strict",
+            "github:strict:80%",
+            "github:80%:strict:strict",
+            "celesto:$10:strict",
+        ] {
+            assert!(parse_step(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn past_free_caps_parse_round_trip_and_display() {
+        let step = parse_step("blacksmith:$5:past-free").unwrap();
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "blacksmith", "spendLimit": { "usd": 5, "pastFree": true } })
+        );
+        assert!(describe_steps(&[step]).contains("while under $5/mo past the free minutes"));
+        assert!(parse_step("blacksmith:80%:past-free").is_err());
+    }
+
+    #[test]
+    fn minutes_caps_parse_round_trip_and_display() {
+        let step = parse_step("blacksmith:1500min:strict").unwrap();
+        assert_eq!(
+            describe_steps(std::slice::from_ref(&step)),
+            "  1. blacksmith: while under 1500 min, skipped while usage is unknown; on"
+        );
+        let body = serde_json::to_value(&step).unwrap();
+        assert_eq!(
+            body,
+            json!({ "key": "blacksmith", "limit": { "percent": 100, "minutes": 1500, "strict": true } })
+        );
+        assert_eq!(serde_json::from_value::<Step>(body).unwrap(), step);
+        for invalid in [
+            "github:min",
+            "github:1.5min",
+            "github:80%:1500min",
+            "github:$5:1500min",
+        ] {
+            assert!(parse_step(invalid).is_err(), "accepted {invalid}");
+        }
+    }
+
+    #[test]
+    fn waits_parse_round_trip_and_display() {
+        let step = parse_step("github:80%:wait=10m:skip").unwrap();
+        assert_eq!(step.max_wait, Some(MaxWait { minutes: 10 }));
+        assert_eq!(
+            serde_json::to_value(&step).unwrap(),
+            json!({ "key": "github", "limit": { "percent": 80 }, "maxWait": { "minutes": 10 }, "skipped": true })
+        );
+        let read: Step =
+            serde_json::from_value(json!({ "key": "depot", "maxWait": { "minutes": 5 } })).unwrap();
+        assert_eq!(read, parse_step("depot:wait=5m").unwrap());
+        assert!(describe_steps(&[read]).contains("no cap; skipped when jobs wait over 5 min; on"));
+        assert_eq!(
+            dropped(
+                &[parse_step("depot:wait=5m").unwrap()],
+                &[parse_step("depot").unwrap()]
+            ),
+            ["Warning: The API saved step 1 (depot) without its wait."]
+        );
+        for bad in [
+            "depot:wait",
+            "depot:wait=5",
+            "depot:wait=m",
+            "depot:wait=1.5m",
+            "depot:wait=5m:wait=6m",
+        ] {
+            assert!(parse_step(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn running_limits_parse_round_trip_and_display() {
+        for (step, saved, text) in [
+            (
+                "depot:$50:max=32vcpu",
+                json!({ "key": "depot", "spendLimit": { "usd": 50 }, "maxRunning": { "vcpus": 32 } }),
+                "while under $50/mo; up to 32 vCPU at once; on",
+            ),
+            (
+                "github:max=20jobs:wait=5m",
+                json!({ "key": "github", "maxWait": { "minutes": 5 }, "maxRunning": { "jobs": 20 } }),
+                "no cap; up to 20 jobs at once; skipped when jobs wait over 5 min; on",
+            ),
+        ] {
+            let parsed = parse_step(step).unwrap();
+            assert_eq!(serde_json::to_value(&parsed).unwrap(), saved);
+            assert_eq!(serde_json::from_value::<Step>(saved).unwrap(), parsed);
+            assert!(describe_steps(&[parsed]).contains(text), "{step}");
+        }
+        assert_eq!(
+            dropped(
+                &[parse_step("depot:max=5jobs").unwrap()],
+                &[parse_step("depot").unwrap()]
+            ),
+            ["Warning: The API saved step 1 (depot) without its limit on running jobs."]
+        );
+        for bad in [
+            "depot:max",
+            "depot:max=32",
+            "depot:max=vcpu",
+            "depot:max=1.5jobs",
+            "depot:max=5jobs:max=32vcpu",
         ] {
             assert!(parse_step(bad).is_err(), "{bad}");
         }

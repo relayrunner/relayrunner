@@ -4,7 +4,9 @@ import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { runnerScope } from "./runners-api.ts";
 import { isExpired, renewingAccount } from "./user-tokens.ts";
+import { type InstallActor, queueInstallPing } from "../operator/install-ping-queue.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import { Recent } from "../recent.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
 // whether it's suspended. `observedAt` orders updates: a retried `suspend` that lands after a newer
@@ -56,7 +58,7 @@ export function recordPermissions(
       and(
         eq(table.id, installationId),
         or(isNull(table.githubStateAt), lte(table.githubStateAt, observedAt)),
-        sql`${table.permissions} is not ${json}`,
+        sql`${table.permissions} is distinct from ${json}`,
       ),
     );
 }
@@ -76,8 +78,13 @@ export function enterpriseAvatarUrl(enterpriseId: number) {
  * URL or the `installation.created` webhook, whichever lands first) and renamed after the account
  * on every later call. One upsert on installation_id, so the two racing can't make two. Returns
  * the workspace id, or null if the installation hasn't been recorded (upsertInstallation first).
+ * `actor` is who installed it, when the `created` webhook says.
  */
-export async function ensureWorkspace(db: Db, installationId: number) {
+export async function ensureWorkspace(
+  db: Db,
+  installationId: number,
+  actor: InstallActor = { sender: null, enterprise: null },
+) {
   const installation = await findInstallation(db, installationId);
   // An enterprise install only reads its enterprise's billing (src/github/enterprise.ts): no workspace.
   if (!installation || installation.accountType === "Enterprise") return null;
@@ -104,8 +111,11 @@ export async function ensureWorkspace(db: Db, installationId: number) {
     if (!String(error).includes("workspace.slug")) throw error;
     [row] = (await upsert(`${fields.slug}-${installationId}`)) as [typeof row];
   }
-  // A workspace made just now: tell operators (the consumer posts it once).
-  if (row.createdAt.getTime() > Date.now() - NEW_WORKSPACE_MS)
+  // A workspace made just now: tell operators, along with related installs (the consumer posts it once).
+  if (
+    row.createdAt.getTime() > Date.now() - NEW_WORKSPACE_MS &&
+    !(await queueInstallPing(db, { kind: "install", workspaceId: row.id, ...actor }))
+  )
     await enqueueOperatorPing({ kind: "install", workspaceId: row.id });
   return row.id;
 }
@@ -145,6 +155,37 @@ export type InstallationLookup = {
   installation: typeof schema.githubInstallation.$inferSelect | null;
   workspaceId: string | null;
 };
+
+// How long an isolate reuses which workspace an installation belongs to.
+const WORKSPACE_CACHE_MS = 60_000;
+const recentLookups = new Recent<number, InstallationLookup>(10_000);
+
+/**
+ * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
+ * thousands at once, all from one installation, and D1 runs one query at a time. An installation
+ * never changes workspace, so only an uninstall makes a reused answer wrong: writing a job then
+ * fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
+ * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
+ * to arrive.
+ */
+export function recentInstallationAndWorkspace(
+  db: Db,
+  installationId: number,
+  { fresh = false } = {},
+): Promise<InstallationLookup> {
+  return recentLookups.get(
+    installationId,
+    fresh ? 0 : WORKSPACE_CACHE_MS,
+    () => findInstallationAndWorkspace(db, installationId),
+    (lookup) => lookup.workspaceId !== null,
+  );
+}
+
+/** Forgets an uninstalled installation in this isolate, or every one, for tests. */
+export function forgetRecentInstallations(installationId?: number) {
+  if (installationId === undefined) recentLookups.clear();
+  else recentLookups.forget(installationId);
+}
 
 export async function findInstallation(db: Db, installationId: number) {
   const [row] = await db

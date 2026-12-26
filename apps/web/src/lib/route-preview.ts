@@ -1,4 +1,5 @@
 import {
+  limitName,
   accessText,
   fullText,
   heldText,
@@ -6,10 +7,16 @@ import {
   turnedOffText,
   usedPercent,
 } from "@relayrunner/activity";
+import { billsPastQuota } from "@relayrunner/api-types";
 import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
+  isStrictLimit,
+  isUsableCount,
+  limitMinutes,
+  type MinutesLimit,
+  STALE_MINUTES_HOURS,
   MACHINE_RUNNER_NOUNS,
   machineRunnersOf,
   machineStepLabel,
@@ -20,9 +27,9 @@ import { hasQuota, type AccountUsage } from "./actions-usage.ts";
 import { counted, type FreeMinutesByProvider } from "./free-minutes.ts";
 import { capacity } from "./capacity.ts";
 import type { Machine } from "./machines.ts";
-import { capReached, spendCapReached } from "./spend-caps.ts";
+import { capReached, resetsAt, spendCapReached } from "./spend-caps.ts";
 import type { ProviderSpend } from "./provider-spend.ts";
-import { monthReset } from "./time-zone.ts";
+import { utcShortDate } from "./time-zone.ts";
 
 /**
  * Where a private-repo job that names every provider would go right now, worked out in the
@@ -49,10 +56,10 @@ export type RoutePreview = {
   next: { title: string; why: string } | null;
 };
 
-/** The account whose minutes are furthest along, as a share of its quota. */
-export function mostUsed(accounts: AccountUsage[]) {
+/** The account whose minutes are furthest along, as a share of its quota, of those `judged`. */
+export function mostUsed(accounts: AccountUsage[], judged = hasQuota) {
   let worst: { account: AccountUsage; percent: number } | null = null;
-  for (const account of accounts.filter(hasQuota)) {
+  for (const account of accounts.filter(judged)) {
     const percent = usedPercent({
       usedMinutes: account.usedMinutes,
       quotaMinutes: account.quotaMinutes!,
@@ -120,18 +127,22 @@ function machineVerdict(
  */
 function minutesVerdict(
   usage: { usedMinutes: number; quotaMinutes: number; burnRatePerHour: number | null },
-  limit: number,
+  limit: MinutesLimit,
   until: string,
 ) {
   const { usedMinutes, quotaMinutes, burnRatePerHour } = usage;
   const percent = usedPercent(usage);
-  const past = usedMinutes >= (quotaMinutes * limit) / 100;
+  const past = usedMinutes >= limitMinutes(limit, quotaMinutes);
   const runwayShort = !!burnRatePerHour && quotaMinutes - usedMinutes < burnRatePerHour * 2;
   const skip = past ? until : runwayShort ? "Skipped · under 2 hours left" : undefined;
   return { percent, past, runwayShort, takes: !skip, skip };
 }
 
 const APP_MISSING = "Skipped · app not installed";
+const USAGE_UNKNOWN = "Skipped · usage unknown";
+
+const unknownText = (label: string) =>
+  `${label}'s usage can't be read or is over ${STALE_MINUTES_HOURS} hours old, so its strict limit skips it`;
 const TURNED_OFF = "Skipped · turned off";
 
 /** The rest of what the Router page knows about the workspace, for the steps that use it. */
@@ -159,10 +170,12 @@ export function previewRoute(
 ): RoutePreview {
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
-  const until = `Skipped until ${monthReset(now)}`;
   // A one-time limit doesn't come back with the month: only a reset or a new limit brings it back.
   const limitUsed = "Skipped · limit used";
-  const capUntil = (step: RunnerStep) => (isOneTimeLimit(step) ? limitUsed : until);
+  const capUntil = (step: RunnerStep) =>
+    isOneTimeLimit(step)
+      ? limitUsed
+      : `Skipped until ${utcShortDate(resetsAt(step, accounts, free, spend, now))}`;
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
@@ -178,7 +191,7 @@ export function previewRoute(
       ? TURNED_OFF
       : appMissing(step)
         ? APP_MISSING
-        : capReached(step, accounts, free, spend)
+        : capReached(step, accounts, free, spend, now)
           ? capUntil(step)
           : undefined;
   const verdicts: StepVerdict[] = [];
@@ -218,38 +231,57 @@ export function previewRoute(
       reason = accessText(label, { cause: "not_installed" });
       skip = APP_MISSING;
     } else if (step.key === "github" && step.limit) {
-      if (!worst) reason = "No minutes quota to check against, so GitHub takes it";
+      const strict = isStrictLimit(step);
+      const judged = strict
+        ? mostUsed(accounts, (account) => isUsableCount(account, true, now.getTime()))
+        : worst;
+      if (strict && !judged) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!judged) reason = "No minutes quota to check against, so GitHub takes it";
       else {
-        const who = many ? `${worst.account.accountLogin} has used` : "Used";
-        const quota = worst.account.quotaMinutes!;
+        const who = many ? `${judged.account.accountLogin} has used` : "Used";
+        const quota = judged.account.quotaMinutes!;
         const check = minutesVerdict(
-          { ...worst.account, quotaMinutes: quota },
-          step.limit.percent,
-          until,
+          { ...judged.account, quotaMinutes: quota },
+          step.limit,
+          capUntil(step),
         );
         takes = check.takes;
         skip = check.skip;
         reason = check.past
-          ? `${who} ${check.percent}% of included minutes, past the ${step.limit.percent}% limit`
+          ? `${who} ${check.percent}% of included minutes, past the ${limitName(step.limit.percent, step.limit.minutes)} limit`
           : check.runwayShort
             ? `${who} ${check.percent}% of included minutes, under 2 hours of use left`
-            : `${who} ${check.percent}% of included minutes, under the ${step.limit.percent}% limit`;
+            : `${who} ${check.percent}% of included minutes, under the ${limitName(step.limit.percent, step.limit.minutes)} limit`;
       }
     } else if (step.key === "github" && worst && worst.percent >= 100) {
-      reason = "Past the included minutes, so GitHub bills overage";
+      reason = billsPastQuota(worst.account)
+        ? "Past the included minutes, so GitHub bills overage"
+        : "Past the trial's included minutes, so GitHub may refuse jobs";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      if (!counted(count))
+      if (
+        isStrictLimit(step) &&
+        // Paid from the balance, the provider's own free minutes don't count.
+        !viaBalance(step.key) &&
+        !isUsableCount(count, true, now.getTime())
+      ) {
+        takes = false;
+        reason = unknownText(label);
+        skip = USAGE_UNKNOWN;
+      } else if (!counted(count))
         reason = `${label}'s free minutes aren't counted yet, so ${label} takes it`;
       else {
-        const check = minutesVerdict(count, step.limit.percent, until);
+        const check = minutesVerdict(count, step.limit, capUntil(step));
         takes = check.takes;
         skip = check.skip;
         reason = check.past
-          ? `Used ${check.percent}% of the free minutes, past the ${step.limit.percent}% limit`
+          ? `Used ${check.percent}% of the free minutes, past the ${limitName(step.limit.percent, step.limit.minutes)} limit`
           : check.runwayShort
             ? `Used ${check.percent}% of the free minutes, under 2 hours of use left`
-            : `Used ${check.percent}% of the free minutes, under the ${step.limit.percent}% limit`;
+            : `Used ${check.percent}% of the free minutes, under the ${limitName(step.limit.percent, step.limit.minutes)} limit`;
       }
     } else if (
       step.key === "blacksmith" &&
@@ -260,7 +292,7 @@ export function previewRoute(
     }
     // A spend limit that's used up passes every job on until the month resets (a one-time limit,
     // until it's reset), like the Router's spend_limit skip.
-    const over = takes ? spendCapReached(step, accounts, spend) : null;
+    const over = takes ? spendCapReached(step, accounts, spend, free) : null;
     if (over) {
       takes = false;
       reason = spendText(label, { account: "This workspace", ...over });

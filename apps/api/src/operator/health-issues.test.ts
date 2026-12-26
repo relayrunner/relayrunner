@@ -45,7 +45,7 @@ test("a cron task alerts on its third failure, reminds twice over a week, and on
   expect(reminder).toMatchObject({ reminder: true, failures: 4 });
   expect(alertLine(reminder!)).toMatch(/^Still broken: cron:sync failed 4 times/);
   expect(await takeHealthAlerts(db, at(50 + 95))).toEqual([]);
-  expect(await takeHealthAlerts(db, at(50 + 96))).toMatchObject([{ reminder: true }]);
+  expect(await takeHealthAlerts(db, at(50 + 96))).toMatchObject([{ reminder: "last" }]);
   await fail(200);
   expect(await takeHealthAlerts(db, at(1000))).toEqual([]);
   await pass(1001);
@@ -85,7 +85,10 @@ test("cron tasks each record their own outcome and the first failure still throw
   const db = createDb((await createTestEnv()).DB);
   for (let run = 0; run < 3; run++)
     await expect(
-      runCronTasks(db, { good: Promise.resolve(), bad: Promise.reject(new Error("nope")) }),
+      runCronTasks(db, {
+        good: () => Promise.resolve(),
+        bad: () => Promise.reject(new Error("nope")),
+      }),
     ).rejects.toThrow("nope");
   expect(await takeHealthAlerts(db)).toMatchObject([{ key: "cron:bad", error: "nope" }]);
 });

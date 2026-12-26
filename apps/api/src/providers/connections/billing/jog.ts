@@ -7,24 +7,27 @@
 // - `GET /billing/days` (Jog-Route-Version 1) gives what each day was charged, after free minutes,
 //   and how many jobs, up to 93 days a read. Jog can hear of a job late, so a day can still change:
 //   each sync reads this month and last month again.
-// - `GET /advice/runs` (Jog-Route-Version 4) lists each run by GitHub's job id with its billed
-//   seconds. Its cost is before free minutes, so it isn't kept as what the job cost.
+// - `GET /advice/runs` (Jog-Route-Version 5) lists each run by GitHub's job id with its billed
+//   seconds. Its cost is before free minutes, so it isn't kept as what the job cost. Jog asks GitHub
+//   who may read the runs, so it can answer 429 `github_limit` while the days still work: the sync
+//   keeps the days and asks for the runs again.
 // Money is in micro-dollars. A token made without billing, or a member's, gets 403.
 import {
   type AdapterContext,
   type BillingAdapter,
   type DailyUsage,
   date,
+  JOG_CHARGED_UNIT,
   type JobUsage,
   MAX_PAGES,
   num,
   ProviderApiError,
+  ProviderAuthError,
   requestJson,
   text,
   type UsageWindow,
   utcDay,
 } from "./types.ts";
-import { ACCOUNT_MONTH_UNIT } from "./types.ts";
 
 const BASE = "https://usejog.com/api/orgs";
 const MICROS = 1_000_000;
@@ -87,6 +90,8 @@ export async function jogBalance(ctx: AdapterContext): Promise<JogBalance> {
 }
 
 const isoDay = (at: Date) => at.toISOString().slice(0, 10);
+/** A time to the second: Jog answers 400 to one with milliseconds. */
+const isoSecond = (at: Date) => `${at.toISOString().slice(0, 19)}Z`;
 
 /** The charged days from `from` through `to`, UTC, as Jog reports them in reads of 93 days. */
 async function chargedDays(ctx: AdapterContext, from: Date, to: Date): Promise<DailyUsage[]> {
@@ -102,7 +107,7 @@ async function chargedDays(ctx: AdapterContext, from: Date, to: Date): Promise<D
       if (!day) continue;
       rows.push({
         day,
-        unit: "jobs",
+        unit: JOG_CHARGED_UNIT,
         quantity: num(row.jobs) ?? 0,
         costUsd: usd(row.charged) ?? 0,
       });
@@ -120,18 +125,26 @@ interface Run {
   seconds?: unknown;
 }
 
-/** Runs charged in the window, newest first from Jog, as jobs keyed by GitHub's job id. */
-async function runs(ctx: AdapterContext, window: UsageWindow): Promise<JobUsage[]> {
+/**
+ * Runs charged in the window, newest first from Jog, as jobs keyed by GitHub's job id. When a page
+ * fails, the jobs on the pages before it and why it failed.
+ */
+async function runs(
+  ctx: AdapterContext,
+  window: UsageWindow,
+): Promise<{ jobs: JobUsage[]; incomplete?: Error }> {
   const jobs: JobUsage[] = [];
   let after: string | null = null;
   for (let page = 0; page < MAX_PAGES; page++) {
     // The first page names the window's end; the cursor carries it after that.
-    const query = new URLSearchParams(after ? { after } : { until: window.end.toISOString() });
-    const body: { runs?: Run[]; next?: string | null } = await requestJson(
-      ctx,
-      `${orgPath(ctx)}/advice/runs?${query}`,
-      version(4),
-    );
+    const query = new URLSearchParams(after ? { after } : { until: isoSecond(window.end) });
+    let body: { runs?: Run[]; next?: string | null };
+    try {
+      body = await requestJson(ctx, `${orgPath(ctx)}/advice/runs?${query}`, version(5));
+    } catch (error) {
+      if (error instanceof ProviderAuthError) throw error;
+      return { jobs, incomplete: error as Error };
+    }
     const data = body.runs ?? [];
     for (const run of data) {
       const at = date(run.at);
@@ -156,19 +169,7 @@ async function runs(ctx: AdapterContext, window: UsageWindow): Promise<JobUsage[
     const last = date(data.at(-1)?.at);
     if (!after || data.length === 0 || (last && last < window.start)) break;
   }
-  return jobs;
-}
-
-/** The month so far, for the spend limit on a Jog step (src/providers/prices/provider-spend.ts). */
-function monthRow(days: DailyUsage[], now: Date): DailyUsage {
-  const month = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-  const inMonth = days.filter((d) => d.day >= month && d.day <= now);
-  return {
-    day: month,
-    unit: ACCOUNT_MONTH_UNIT,
-    quantity: inMonth.reduce((sum, d) => sum + d.quantity, 0),
-    costUsd: inMonth.reduce((sum, d) => sum + (d.costUsd ?? 0), 0),
-  };
+  return { jobs };
 }
 
 export const jog: BillingAdapter = {
@@ -185,10 +186,10 @@ export const jog: BillingAdapter = {
       Date.UTC(window.end.getUTCFullYear(), window.end.getUTCMonth() - 1, 1),
     );
     const from = new Date(Math.min(utcDay(window.start).getTime(), lastMonth.getTime()));
-    const [days, jobs] = await Promise.all([
+    const [days, { jobs, incomplete }] = await Promise.all([
       chargedDays(ctx, from, window.end),
       runs(ctx, { start: utcDay(window.start), end: window.end }),
     ]);
-    return { jobs, days: [...days, monthRow(days, window.end)] };
+    return { jobs, days, incomplete };
   },
 };

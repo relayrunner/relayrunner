@@ -77,9 +77,11 @@ export const ERRORS = {
 
   // Machines and the CLI
   MACHINE_NOT_OWNED: { status: 403, message: "Only a machine with an owner can do this." },
+  // A code that expired reads the same: the client's next poll after it expires deletes it.
   DEVICE_CODE_INVALID: {
     status: 400,
-    message: "That code doesn't match a sign-in request. Check it against your terminal.",
+    message:
+      "That code has expired or doesn't match a sign-in request. Use the newest code in your terminal, or start the sign-in again.",
   },
   DEVICE_CODE_EXPIRED: {
     status: 400,
@@ -135,7 +137,7 @@ export const ERRORS = {
   PROVIDER_NOT_LINKED: {
     status: 404,
     message:
-      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.app to link one.",
+      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.dev to link one.",
   },
   PROVIDER_WORKSPACE_TAKEN: {
     status: 409,
@@ -246,6 +248,10 @@ export const ERRORS = {
   STRIPE_PRICE_MISSING: {
     status: 503,
     message: "This plan has no price yet. Try again later.",
+  },
+  ALREADY_SUBSCRIBED: {
+    status: 409,
+    message: "This workspace already has a subscription. Choose Manage billing to change it.",
   },
   BALANCE_TOP_UP_AMOUNT: {
     status: 400,

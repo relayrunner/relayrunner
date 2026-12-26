@@ -34,3 +34,5 @@ export const tracing = {
 
 // The Worker's bindings at module scope. Tests pass their own env to handlers instead.
 export const env = {};
+
+export const waitUntil = (_promise: Promise<unknown>) => {};

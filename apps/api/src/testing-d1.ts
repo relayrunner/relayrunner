@@ -1,10 +1,19 @@
 import { DatabaseSync, type SQLInputValue, type StatementSync } from "node:sqlite";
 
+// In Node since 24.16, but not in @types/node yet.
+declare module "node:sqlite" {
+  interface DatabaseSync {
+    serialize(): Uint8Array;
+    deserialize(database: Uint8Array): void;
+  }
+}
+
 // An in-memory D1 for tests, on Node's built-in SQLite, so a query costs microseconds instead of a
 // round trip to workerd. It covers the D1 API the app and Drizzle use: prepare/bind/first/all/
-// run/raw, batch, exec and withSession.
-export function createTestD1(): D1Database {
+// run/raw, batch, exec, dump and withSession. `from` is another one's dump(), to start as a copy.
+export function createTestD1(from?: ArrayBuffer): D1Database {
   const db = new DatabaseSync(":memory:");
+  if (from) db.deserialize(new Uint8Array(from));
   const cache = new Map<string, StatementSync>();
   const compile = (sql: string) => {
     let statement = cache.get(sql);
@@ -84,9 +93,7 @@ export function createTestD1(): D1Database {
     },
     // Sessions hand back a bookmark like D1's, which moves on with every write.
     withSession: () => ({ ...d1, getBookmark: () => `bookmark-${totalChanges()}` }),
-    dump: () => {
-      throw new Error("dump isn't supported in tests");
-    },
+    dump: async () => new Uint8Array(db.serialize()).buffer,
   };
   return d1 as unknown as D1Database;
 }
@@ -119,4 +126,31 @@ function meta(changes: number, lastRowId: number) {
     rows_written: changes,
     size_after: 0,
   };
+}
+
+/** `d1`, and the queries sent straight to the primary rather than through a session. */
+export function recordPrimaryQueries(d1: D1Database) {
+  const queries: string[] = [];
+  const prepare = (sql: string) => {
+    queries.push(sql);
+    return d1.prepare(sql);
+  };
+  return { d1: { ...d1, prepare } as D1Database, queries };
+}
+
+/** `d1`, turning every query away until `endsAt()`, as D1 does while it sheds load. */
+export function overloadedD1(d1: D1Database, endsAt: () => number): D1Database {
+  const guard = (statement: D1PreparedStatement) => {
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values) => guard(bind(...values));
+    for (const method of ["all", "raw", "first", "run"] as const) {
+      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+      (statement[method] as unknown) = async (...args: unknown[]) => {
+        if (Date.now() < endsAt()) throw new Error("D1_ERROR: D1 DB is overloaded.");
+        return call(...args);
+      };
+    }
+    return statement;
+  };
+  return { ...d1, prepare: (sql: string) => guard(d1.prepare(sql)) } as D1Database;
 }

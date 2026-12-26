@@ -9,7 +9,11 @@ export function Brand({ className }: { className?: string }) {
         className,
       )}
     >
-      <img src="/runner-head.svg" alt="" className="size-[26px] shrink-0" />
+      <img
+        src={`${import.meta.env.BASE_URL}runner-head.svg`}
+        alt=""
+        className="size-[26px] shrink-0"
+      />
       relayrunner
     </span>
   );

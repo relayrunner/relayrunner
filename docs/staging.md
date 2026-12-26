@@ -5,7 +5,7 @@ Staging is a second copy of the dashboard, API and webhooks Workers at https://s
 ## Deploy a branch
 
 - **From a PR:** add the `deploy:staging` label. The [Staging workflow](../.github/workflows/staging.yml) deploys the PR, and deploys it again on every push while the label stays. Staging runs one branch at a time, so the workflow removes the label from any other PR that had it and comments there.
-- **Start over:** add the `staging:reset` label. The workflow wipes staging D1, rebuilds it from the branch's migrations, copies the operator tables from production, then deploys.
+- **Start over:** add the `staging:reset` label. The workflow wipes staging D1 and staging's [history database](history-database.md), rebuilds both from the branch's migrations, copies the operator tables from production, then deploys.
 - **By hand:** Actions › Staging › Run workflow, with a branch and an optional reset.
 
 Each deploy applies the branch's migrations to staging D1 first. A migration from a branch that never merges stays in staging D1 until the next reset.
@@ -28,8 +28,9 @@ Staging keeps its own data and copies only the settings operators keep on top of
 
 - **Copied on reset:** `provider`, `price_finding` and `ai_setting`. Most provider setup lives in code (`packages/providers`), so staging already has it.
 - **Never copied:** users, workspaces, installations, machines, jobs and everything else. Those rows belong to the production GitHub App, provider tokens are sealed with production's key, and customer data stays out of an environment that runs unreviewed branches.
-- **Built on staging:** the job rollup (`job_rollup_hour`, `job_rollup_day`, `job_detail_day` and `job_rollup_state`) is built by staging's own hourly cron and installation tasks from staging's jobs. After `staging:reset`, each installation's rollup starts again at the next hourly cron and catches up to today in about an hour, one day per task a minute apart. To try it on a branch, run jobs through `relayrunner/relayrunner-staging-ci-tests` and wait for the next hour's task.
+- **Built on staging:** the job rollup (`job_rollup_hour`, `job_rollup_day`, `job_detail_day`, `job_report_day` and `job_rollup_state`) is built by staging's own hourly cron and installation tasks from staging's jobs. After `staging:reset`, each installation's rollup starts again at the next hourly cron and catches up to today in about an hour, one day per task about a minute apart. The Router's job estimates in `job_report_day` catch up more slowly, a day each hour. To try it on a branch, run jobs through `relayrunner/relayrunner-staging-ci-tests` and wait for the next hour's task.
 - **Operators:** after each deploy, staging users whose GitHub account is an operator in production become operators. Sign in to staging once, then deploy again (or run the step below) to see Admin.
+- **Routing summary:** `route_decision_hour`, the hourly counts of routing decisions, is built by staging's 15-minute cron from staging's decisions, a day's hours per run.
 
 To run a step yourself (with `CLOUDFLARE_API_TOKEN` set):
 
@@ -38,6 +39,28 @@ pnpm --filter @relayrunner/api staging:sync --tables      # copy the operator ta
 pnpm --filter @relayrunner/api staging:sync --operators   # after a new operator signs in
 pnpm --filter @relayrunner/api staging:sync --credits     # top up staging balances
 ```
+
+## Sign in as an agent
+
+Coding agents sign in without GitHub, with the same Access token they use for admin views ([cloudflare-access.md](cloudflare-access.md#agent-access)). With `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` set, open any page in a signed-in browser:
+
+```sh
+node scripts/staging-browser.mjs /usage --screenshot usage.png
+```
+
+It prints the API requests the page made and how long each took. To click around or measure more, import `openStaging` from that file in a Playwright script. Without a browser, keep the cookies in a file and send the Access headers on every request:
+
+```sh
+curl -X POST -c cookies.txt -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+  -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+  https://staging.relayrunner.dev/api/staging/sign-in
+```
+
+Delete `cookies.txt` when you're done, and never commit it.
+
+The session belongs to the **Staging agent** user, an admin of the `relayrunner` workspace. It has no GitHub account and isn't an operator, so the Admin pages, and anything that acts on GitHub as the signed-in person, need a person's sign-in. It loses the workspace after an hour, and signing in again brings it back. It works after a `staging:reset` too.
+
+The route (`apps/api/src/routes/staging.ts`) answers only an Access service token, and only where `STAGING_AGENT_ORG` is set, which is `env.staging` in `apps/api/wrangler.jsonc`. Don't set it in production. A branch has to include this route for sign-in to work while staging runs it.
 
 ## What's left out
 
@@ -54,11 +77,12 @@ These are the only secrets staging needs.
 | `STAGING_PROVIDER_TOKEN_KEY`     | Secrets Store                              | Generated by `staging-setup.sh`                                                                    |
 | `STAGING_STRIPE_SECRET_KEY`      | Secrets Store                              | A restricted key from the RelayRunner Stripe **sandbox** ([stripe.md](stripe.md))                  |
 | `STAGING_STRIPE_WEBHOOK_SECRET`  | Secrets Store                              | The signing secret of the sandbox endpoint for `staging.relayrunner.dev/api/stripe/webhook`        |
+| `STAGING_HISTORY_DATABASE_URL`   | GitHub repo secret                         | The direct URL of the staging branch of the [history database](history-database.md)                |
 | `BETTER_AUTH_SECRET`             | Worker secret on `relayrunner-api-staging` | Generated by `staging-setup.sh`                                                                    |
 | `GITHUB_APP_CLIENT_SECRET`       | Worker secret on `relayrunner-api-staging` | The staging App's client secret                                                                    |
 | `CLOUDFLARE_API_TOKEN`           | GitHub repo secret (existing)              | The token D1 migrations already use, with the extra permissions below                              |
 
-The workflow reuses the existing `CLOUDFLARE_API_TOKEN` repo secret. That token needs, on the RelayRunner account: Workers Scripts Edit, Workers KV Storage Edit (static assets), D1 Edit, Queues Edit, Workers R2 Storage Edit, Containers Edit, Workflows Edit, Secrets Store Edit (binding a secret to a Worker needs Edit), and Account Settings Read. On the relayrunner.dev zone it needs Workers Routes Edit for the custom domain. `CLOUDFLARE_ACCOUNT_ID` is already a repo secret. Staging's App IDs and Access AUDs are public, so they sit in `wrangler.jsonc`.
+The workflow reuses the existing `CLOUDFLARE_API_TOKEN` repo secret. That token needs, on the RelayRunner account: Workers Scripts Edit, Workers KV Storage Edit (static assets), D1 Edit, Hyperdrive Edit, Queues Edit, Workers R2 Storage Edit, Containers Edit, Workflows Edit, Secrets Store Edit (binding a secret to a Worker needs Edit), and Account Settings Read. On the relayrunner.dev zone it needs Workers Routes Edit for the custom domain. When a `CLOUDFLARE_STAGING_API_TOKEN` secret is set, the workflow uses that token instead, except for the step that makes the Hyperdrive configuration. `CLOUDFLARE_ACCOUNT_ID` is already a repo secret. Staging's App IDs and Access AUDs are public, so they sit in `wrangler.jsonc`.
 
 ## One-time setup
 

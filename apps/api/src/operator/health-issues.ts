@@ -9,16 +9,24 @@
  * for its integrations (src/operator/integration-issues.ts) and machines (src/operator/machine-issues.ts).
  */
 import type { WorkspaceProblem } from "@relayrunner/email";
-import { and, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
+import { valuesOf } from "../db/values.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { providerName } from "@relayrunner/providers";
 import { dashboardUrl } from "../email.ts";
 import { type AlertSubject, alertSubjects } from "./alert-subjects.ts";
 import { adminWorkspaceUrl, esc, notifyOperators, workspaceLink } from "./notify.ts";
+import { hasUnroutableSurge } from "../alerts/unroutable-surge.ts";
 import { DAY_MS } from "../time.ts";
-import { log } from "../log.ts";
+import { log, withLogContext } from "../log.ts";
+
+/**
+ * How long a skipped machine has to go without failing before its problem counts as fixed. Three
+ * days, so a machine that sits idle over a weekend doesn't look fixed on Monday.
+ */
+export const MACHINE_FIXED_AFTER_MS = 3 * DAY_MS;
 
 /**
  * Failures in a row before anyone hears: three runs of a cron task; both tries of a queued task in
@@ -36,9 +44,15 @@ export const HEALTH_ISSUE_KINDS = {
   // A queued task that runs only once, such as a weekly digest, used up its tries
   // (src/github/installation-tasks.ts): nothing will run it again, so at once.
   lost: { threshold: 1 },
+  // Most of a provider's connections fail to sync the same way (src/operator/provider-sync-issues.ts),
+  // checked hourly.
+  "provider-sync": { threshold: 3 },
   // A self-hosted machine the Router skips for failing jobs in setup (src/operator/machine-issues.ts):
-  // opened when it trips, which already takes a full disk or a few failures in a row.
-  machine: { threshold: 1, ownersEmailed: true },
+  // opened when it trips, which already takes a full disk or a few failures in a row. A nearly full
+  // disk fails some jobs and passes others, so it clears and trips again many times a day. That's
+  // one problem until it stays clear for `fixedAfterMs`: its alerts keep one schedule, and
+  // `failures` counts the times it tripped since `firstFailedAt`.
+  machine: { threshold: 1, ownersEmailed: true, fixedAfterMs: MACHINE_FIXED_AFTER_MS },
   // A workspace's own problems, told only to its owners and admins (src/alerts): a shared runner
   // offline, low on disk, or gone from GitHub in two 15-minute sweeps in a row, and jobs that
   // couldn't route piling up in the last hour. One that comes back within a week of its last
@@ -48,15 +62,40 @@ export const HEALTH_ISSUE_KINDS = {
   "low-disk": { threshold: 2, workspace: true },
   removed: { threshold: 2, workspace: true },
   unroutable: { threshold: 1, workspace: true },
+  // Routed jobs waiting a long time for a runner (src/alerts/long-waits.ts). Nobody hears until
+  // GitHub confirms they're still queued, so at once.
+  "long-waits": { threshold: 1, workspace: true },
+  // A hosted provider's runner type stopped starting the workspace's jobs
+  // (src/alerts/provider-stalls.ts), which already takes 3 jobs in a row, so at once.
+  "provider-stalled": { threshold: 1, workspace: true },
   // The workspace passed its relay limit today (src/routing/usage-limits.ts), at once.
   "usage-limit": { threshold: 1, workspace: true },
-} satisfies Record<string, { threshold: number; workspace?: true; ownersEmailed?: true }>;
+} satisfies Record<
+  string,
+  { threshold: number; workspace?: true; ownersEmailed?: true; fixedAfterMs?: number }
+>;
 
 /** How long after its last alert a workspace problem that comes back continues that schedule. */
 const COMEBACK_MS = 7 * DAY_MS;
 
+const UNROUTABLE_PREFIX = "unroutable:";
+
+/** The key of a workspace's `unroutable` issue. */
+export const unroutableKey = (workspaceId: string) => UNROUTABLE_PREFIX + workspaceId;
+
+/** The workspace an `unroutable` issue's key names. */
+export const unroutableWorkspace = (key: string) => key.slice(UNROUTABLE_PREFIX.length);
+
 const isWorkspaceKind = (kind: HealthIssueKind) =>
   (HEALTH_ISSUE_KINDS[kind] as { workspace?: true }).workspace === true;
+
+/**
+ * How long an issue of this kind stays clear before it counts as fixed, for kinds that wait. Only
+ * for a kind recorded when it starts failing, not on every failure, since `failures` then counts
+ * how often it came back.
+ */
+const fixedAfter = (kind: HealthIssueKind) =>
+  (HEALTH_ISSUE_KINDS[kind] as { fixedAfterMs?: number }).fixedAfterMs;
 
 /**
  * After the first alert, reminders go out 2 days later and 4 days after that (about a week in all),
@@ -66,6 +105,15 @@ const isWorkspaceKind = (kind: HealthIssueKind) =>
 export const REMINDER_GAPS_MS = [2 * DAY_MS, 4 * DAY_MS];
 
 export type HealthIssueKind = keyof typeof HEALTH_ISSUE_KINDS;
+
+type Rules = typeof HEALTH_ISSUE_KINDS;
+
+/** The kinds a workspace's owners and admins hear about. */
+export type OwnerIssueKind = {
+  [K in HealthIssueKind]: Rules[K] extends { workspace: true } | { ownersEmailed: true }
+    ? K
+    : never;
+}[HealthIssueKind];
 
 /** One run of something that can fail: `error` is set when it failed. */
 export type Outcome = { key: string; kind: HealthIssueKind; error?: unknown };
@@ -90,10 +138,7 @@ export async function recordOutcomes(db: Db, outcomes: Outcome[], now = new Date
             .set({ clearedAt: now })
             .where(
               and(
-                inArray(
-                  issue.key,
-                  succeeded.map((outcome) => outcome.key),
-                ),
+                inArray(issue.key, valuesOf(succeeded.map((outcome) => outcome.key))),
                 isNull(issue.clearedAt),
               ),
             ),
@@ -142,14 +187,20 @@ export async function recordSweep(
   await recordOutcomes(db, [...changes, ...unchecked], now);
 }
 
-// A failure after the issue cleared starts a new run of failures. A workspace problem told in the
-// last week keeps its alerts, so its next one is a reminder on that schedule.
+// A failure after the issue cleared starts a new run of failures, or goes on with the last one when
+// its kind waits to count as fixed (fixedAfterMs). A workspace problem told in the last week keeps
+// its alerts, so its next one is a reminder on that schedule.
 function failureUpsert(db: Db, outcome: Outcome, now: Date) {
   const error = errorMessage(outcome.error).slice(0, ERROR_LENGTH);
   const cleared = sql`${issue.clearedAt} is not null`;
+  const wait = fixedAfter(outcome.kind);
+  const newRun =
+    wait === undefined
+      ? cleared
+      : sql`${cleared} and ${issue.clearedAt} <= ${now.getTime() - wait}`;
   const restart = isWorkspaceKind(outcome.kind)
     ? sql`${cleared} and (${issue.alertedAt} is null or ${issue.alertedAt} < ${now.getTime() - COMEBACK_MS})`
-    : cleared;
+    : newRun;
   return db
     .insert(issue)
     .values({ key: outcome.key, kind: outcome.kind, error, failures: 1, firstFailedAt: now })
@@ -157,8 +208,8 @@ function failureUpsert(db: Db, outcome: Outcome, now: Date) {
       target: issue.key,
       set: {
         error,
-        failures: sql`case when ${cleared} then 1 else ${issue.failures} + 1 end`,
-        firstFailedAt: sql`case when ${cleared} then ${now.getTime()} else ${issue.firstFailedAt} end`,
+        failures: sql`case when ${newRun} then 1 else ${issue.failures} + 1 end`,
+        firstFailedAt: sql`case when ${newRun} then ${now.getTime()} else ${issue.firstFailedAt} end`,
         alerts: sql`case when ${restart} then 0 else ${issue.alerts} end`,
         alertedAt: sql`case when ${restart} then null else ${issue.alertedAt} end`,
         clearedAt: null,
@@ -167,12 +218,12 @@ function failureUpsert(db: Db, outcome: Outcome, now: Date) {
 }
 
 /**
- * Waits for the cron's tasks, which run side by side, records each one's outcome under
- * `cron:<name>`, and throws the first failure once all have finished.
+ * Runs the cron's tasks side by side, records each one's outcome under `cron:<name>`, and throws
+ * the first failure once all have finished.
  */
-export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown>>) {
+export async function runCronTasks(db: Db, tasks: Record<string, () => Promise<unknown>>) {
   const names = Object.keys(tasks);
-  const results = await Promise.allSettled(Object.values(tasks));
+  const results = await Promise.allSettled(names.map((name) => cronWork(name, tasks[name]!)));
   await recordOutcomes(
     db,
     results.map((result, index) => ({
@@ -185,25 +236,48 @@ export async function runCronTasks(db: Db, tasks: Record<string, Promise<unknown
   if (failed) throw failed.reason;
 }
 
+/** Runs one cron task with its name on its log lines, so a slow query says which task ran it. */
+export const cronWork = <T>(name: string, run: () => Promise<T>) =>
+  withLogContext({ work: `cron:${name}` }, async () => run());
+
+/** Whether an alert comes after the first for its problem, and whether it's the last one. */
+export type Reminder = boolean | "last";
+
+/** What one message covering all of these is: "last" when every one is, or a reminder. */
+export const sharedReminder = (alerts: { reminder: Reminder }[]): Reminder =>
+  alerts.every(({ reminder }) => reminder === "last")
+    ? "last"
+    : alerts.every(({ reminder }) => Boolean(reminder));
+
 export type HealthAlert = {
   key: string;
   kind: HealthIssueKind;
   state: "failing" | "cleared";
   /** A failing alert after the first one for this run of failures. */
-  reminder: boolean;
+  reminder: Reminder;
   failures: number;
   since: Date;
+  /** When it was last told before this alert, or null for the first. */
+  toldBefore?: Date | null;
+  /** The last alert, when this one is sent before its reminder because many more jobs failed since. */
+  surgeSince?: Date;
   /** When a cleared alert's issue cleared. */
   until?: Date;
   error: string;
 };
 
 /** A problem due to be told to a workspace's owners and admins (src/alerts/workspace-alerts.ts). */
-export type WorkspaceAlert = { workspaceId: string; problem: WorkspaceProblem; reminder: boolean };
+export type WorkspaceAlert = {
+  workspaceId: string;
+  problem: WorkspaceProblem;
+  reminder: Reminder;
+  /** When its issue opened, the earliest when it covers several. */
+  since: Date;
+};
 
 /**
  * The alerts due now, marked as sent: issues past their threshold that are due their first alert or
- * a reminder, and cleared issues that were told (which are then deleted). Cleared issues nobody
+ * a reminder (or whose jobs piled up since the first, src/alerts/unroutable-surge.ts), and cleared issues that were told (which are then deleted). Cleared issues nobody
  * heard about are deleted quietly.
  */
 export async function takeHealthAlerts(db: Db, now = new Date()): Promise<HealthAlert[]> {
@@ -220,12 +294,18 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
     const alert = {
       key: row.key,
       kind,
-      reminder: row.alerts > 0,
+      reminder: row.alerts >= REMINDER_GAPS_MS.length ? ("last" as const) : row.alerts > 0,
       failures: row.failures,
       since: row.firstFailedAt,
       error: row.error,
     };
     if (row.clearedAt) {
+      // One that waits to count as fixed is kept until then, and nobody is told it cleared.
+      const wait = rules && fixedAfter(kind);
+      if (wait !== undefined) {
+        if (now.getTime() - row.clearedAt.getTime() >= wait) cleared.push(row.key);
+        continue;
+      }
       // A workspace problem is kept for a week after its last alert, in case it comes back, and
       // nobody is told it cleared: the dashboard shows it's fine.
       if (isWorkspaceKind(kind)) {
@@ -235,25 +315,72 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
       }
       if (row.alertedAt) alerts.push({ ...alert, state: "cleared", until: row.clearedAt });
       cleared.push(row.key);
-    } else if (rules && row.failures >= rules.threshold && due(row, now)) {
-      alerts.push({ ...alert, state: "failing" });
-      told.push(row.key);
+      continue;
     }
+    if (!rules || row.failures < rules.threshold) continue;
+    const isDue = due(row, now);
+    const surgeSince = isDue ? undefined : await surgedSince(db, row);
+    if (!isDue && !surgeSince) continue;
+    alerts.push({
+      ...alert,
+      state: "failing",
+      toldBefore: row.alertedAt,
+      ...(surgeSince && { surgeSince }),
+    });
+    told.push(row.key);
   }
   await inOneBatch(db, [
     ...(cleared.length
-      ? [db.delete(issue).where(and(inArray(issue.key, cleared), isNotNull(issue.clearedAt)))]
+      ? [
+          db
+            .delete(issue)
+            .where(and(inArray(issue.key, valuesOf(cleared)), isNotNull(issue.clearedAt))),
+        ]
       : []),
     ...(told.length
       ? [
           db
             .update(issue)
             .set({ alerts: sql`${issue.alerts} + 1`, alertedAt: now })
-            .where(inArray(issue.key, told)),
+            .where(inArray(issue.key, valuesOf(told))),
         ]
       : []),
   ]);
   return alerts;
+}
+
+/**
+ * Takes back alerts takeHealthAlerts marked as sent that nobody was sent after all, so the next
+ * failure tells them instead of waiting for a reminder.
+ */
+export async function putBackAlerts(db: Db, alerts: Pick<HealthAlert, "key" | "toldBefore">[]) {
+  await inOneBatch(
+    db,
+    alerts.map(({ key, toldBefore }) =>
+      db
+        .update(issue)
+        .set({ alerts: sql`${issue.alerts} - 1`, alertedAt: toldBefore ?? null })
+        .where(eq(issue.key, key)),
+    ),
+  );
+}
+
+/**
+ * When an `unroutable` issue was first told, if far more jobs have failed since. If that can't be
+ * read, the other alerts still go out and the next run asks again.
+ */
+async function surgedSince(
+  db: Db,
+  row: { key: string; kind: string; alerts: number; alertedAt: Date | null },
+) {
+  if (row.kind !== "unroutable" || row.alerts !== 1 || !row.alertedAt) return undefined;
+  const surged = await hasUnroutableSurge(db, unroutableWorkspace(row.key), row.alertedAt).catch(
+    (error: unknown) => {
+      log.warn("operator.surge_not_read", "unroutable jobs not counted", { error });
+      return false;
+    },
+  );
+  return surged ? row.alertedAt : undefined;
 }
 
 // Whether an open issue is due its first alert or its next reminder.
@@ -291,8 +418,11 @@ export function alertLine(
     return `${reminder}Relay jobs have been stuck for ${lasted}: ${alert.error}. Their workflow runs can't start until a runner claims them.`;
   if (alert.kind === "integration")
     return `${reminder}${subject.workspace ? "" : `${name}: `}${capitalize(alert.error)}. ${emailed}`;
-  if (alert.kind === "machine")
-    return `${reminder}${name} is skipped because ${alert.error}. ${emailed}`;
+  if (alert.kind === "machine") {
+    const again =
+      alert.failures > 1 ? ` Its jobs started failing ${alert.failures} times in ${lasted}.` : "";
+    return `${reminder}${name} is skipped because ${alert.error}.${again} ${emailed}`;
+  }
   if (alert.kind === "lost")
     return `${reminder}${name} ran out of tries and won't run again: ${alert.error}`;
   const failures = alert.failures === 1 ? "once" : `${alert.failures} times in a row`;

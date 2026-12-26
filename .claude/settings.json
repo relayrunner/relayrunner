@@ -1,4 +1,17 @@
 {
+  "permissions": {
+    "ask": ["Bash(gh pr merge *)", "Bash(gh api *merge*)", "Bash(pnpm release:mac)"],
+    "deny": [
+      "Bash(git reset --hard*)",
+      "Bash(git clean *)",
+      "Bash(git stash drop *)",
+      "Bash(pnpm deploy:*)",
+      "Bash(*wrangler deploy*)",
+      "Bash(*d1 migrations apply* --remote*)",
+      "Bash(pnpm db:migrate:remote*)",
+      "Bash(npm publish*)"
+    ]
+  },
   "hooks": {
     "SessionStart": [
       {

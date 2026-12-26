@@ -63,7 +63,10 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     insertPurchase: (...[db, row]: Parameters<typeof actual.insertPurchase>) => {
       if (purchases.fail > 0) {
         purchases.fail--;
-        return actual.insertPurchase(db, { ...row, workspaceId: null as never });
+        return actual.insertPurchase(db, {
+          ...row,
+          workspaceId: null as never,
+        });
       }
       return actual.insertPurchase(db, row);
     },
@@ -235,7 +238,10 @@ describe("ProviderRunner", () => {
     await start();
     await runner.inProgress(42, label);
     at(end);
-    await runner.completed(42, conclusion, label, { startedAt: now + 1_000, completedAt: end });
+    await runner.completed(42, conclusion, label, {
+      startedAt: now + 1_000,
+      completedAt: end,
+    });
     at(end + 30_000);
     await runner.alarm();
   };
@@ -263,7 +269,11 @@ describe("ProviderRunner", () => {
 
   test("hands the provider's ref for the machine back on every later call", async () => {
     releasing.on = true;
-    api.startRunner.mockResolvedValue({ ok: true, providerRef: "bx_23456789", acceptedAt: null });
+    api.startRunner.mockResolvedValue({
+      ok: true,
+      providerRef: "bx_23456789",
+      acceptedAt: null,
+    });
     await runToUsage();
     const { requestId } = (await row())!;
     expect(api.releaseRunner).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
@@ -278,11 +288,18 @@ describe("ProviderRunner", () => {
 
   test("records the request before asking, then waits three minutes for its job", async () => {
     await start();
-    expect(await row()).toMatchObject({ state: "accepted", githubRunnerId: 6, jobId: 42 });
+    expect(await row()).toMatchObject({
+      state: "accepted",
+      githubRunnerId: 6,
+      jobId: 42,
+    });
     // The listed price is kept as read and linked to the lease, for its item.
     const db = createDb(env.DB);
     const [link] = await db.select().from(schema.leasePrice);
-    expect(link).toMatchObject({ requestId: (await row())!.requestId, item: "machine" });
+    expect(link).toMatchObject({
+      requestId: (await row())!.requestId,
+      item: "machine",
+    });
     expect(
       await db
         .select()
@@ -381,7 +398,10 @@ describe("ProviderRunner", () => {
     });
     await runToUsage();
     const [job] = await db.select().from(schema.jobTiming).where(eq(schema.jobTiming.id, 42));
-    expect(job).toMatchObject({ costMicros: 5400, costBasis: COST_BASIS.receipt });
+    expect(job).toMatchObject({
+      costMicros: 5400,
+      costBasis: COST_BASIS.receipt,
+    });
   });
 
   test("a user who cancels a running job still pays for the time it ran", async () => {
@@ -593,7 +613,11 @@ describe("ProviderRunner", () => {
       api.runnerUsage.mockResolvedValue(usage("final", 90, "egress"));
       await runToUsage();
       expect(await receipts_()).toEqual([
-        expect.objectContaining({ listedPriceId, billedSeconds: 0, amountMicros: 0 }),
+        expect.objectContaining({
+          listedPriceId,
+          billedSeconds: 0,
+          amountMicros: 0,
+        }),
       ]);
     });
 
@@ -645,10 +669,15 @@ describe("ProviderRunner", () => {
       await start();
       await runner.inProgress(42, label);
       // A request recorded before lease_price has no price in the runner's own record.
-      const kept = state.data.get("state") as { requests: Record<string, unknown>[] };
+      const kept = state.data.get("state") as {
+        requests: Record<string, unknown>[];
+      };
       delete kept.requests[0]!.price;
       at(now + 60_000);
-      await runner.completed(42, "success", label, { startedAt: now, completedAt: now + 60_000 });
+      await runner.completed(42, "success", label, {
+        startedAt: now,
+        completedAt: now + 60_000,
+      });
       at(now + 90_000);
       await runner.alarm();
       expect(await receipts_()).toEqual([
@@ -679,7 +708,10 @@ describe("ProviderRunner", () => {
           state: "active",
         }),
       ]);
-      expect(await runner.route(job)).toEqual({
+      // A pick that lost the answer asks again: the one hold stands.
+      expect(await runner.route(job)).toEqual({ ok: true });
+      expect(await holds_()).toHaveLength(1);
+      expect(await runner.route({ ...job, runId: job.runId + 1 })).toEqual({
         ok: false,
         refused: { outcome: "failed", code: "duplicate" },
       });
@@ -687,7 +719,10 @@ describe("ProviderRunner", () => {
 
     test("a route the balance can't cover is refused and keeps nothing", async () => {
       await createDb(env.DB).delete(schema.balanceCredit);
-      expect(await runner.route(job)).toEqual({ ok: false, refused: { outcome: "balance_low" } });
+      expect(await runner.route(job)).toEqual({
+        ok: false,
+        refused: { outcome: "balance_low" },
+      });
       expect(await holds_()).toEqual([]);
       expect(state.alarm()).toBeNull();
     });
@@ -700,7 +735,10 @@ describe("ProviderRunner", () => {
       const request = (await row())!;
       expect(request).toMatchObject({ state: "accepted", jobId: 42 });
       expect(await holds_()).toEqual([
-        expect.objectContaining({ requestId: request.requestId, state: "active" }),
+        expect.objectContaining({
+          requestId: request.requestId,
+          state: "active",
+        }),
       ]);
       // A redelivered queued starts nothing more.
       await runner.queued(queued);
@@ -712,7 +750,10 @@ describe("ProviderRunner", () => {
       await runner.queued(queued);
       await runner.inProgress(42, label);
       at(now + 60_000);
-      await runner.completed(42, "success", label, { startedAt: now, completedAt: now + 60_000 });
+      await runner.completed(42, "success", label, {
+        startedAt: now,
+        completedAt: now + 60_000,
+      });
       at(now + 90_000);
       await runner.alarm();
       expect(await receipts_()).toHaveLength(1);
@@ -748,7 +789,13 @@ describe("ProviderRunner", () => {
           state: "released",
         }),
       ]);
-      expect(await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 })).toBe(false);
+      expect(
+        await runner.runCompleted({
+          repositoryId: 9,
+          runId: 100,
+          runAttempt: 1,
+        }),
+      ).toBe(false);
       await runner.queued(queued);
       expect(api.startRunner).not.toHaveBeenCalled();
     });
@@ -780,7 +827,10 @@ describe("ProviderRunner", () => {
             requestId: null,
             state: "released",
           }),
-          expect.objectContaining({ requestId: request.requestId, state: "active" }),
+          expect.objectContaining({
+            requestId: request.requestId,
+            state: "active",
+          }),
         ]),
       );
     });
@@ -788,7 +838,13 @@ describe("ProviderRunner", () => {
     test("a run that ends after its job queued leaves the request's hold alone", async () => {
       await runner.route(job);
       await runner.queued(queued);
-      expect(await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 })).toBe(false);
+      expect(
+        await runner.runCompleted({
+          repositoryId: 9,
+          runId: 100,
+          runAttempt: 1,
+        }),
+      ).toBe(false);
       expect(await holds_()).toEqual([expect.objectContaining({ state: "active" })]);
     });
 
@@ -808,10 +864,31 @@ describe("ProviderRunner", () => {
       expect(providerAnswered).toHaveBeenCalledWith(
         "mock",
         expect.objectContaining({ outcome: "failed" }),
+        null,
       );
       api.startRunner.mockResolvedValue(accepted);
       await runner.queued({ ...queued, jobId: 43 });
-      expect(providerAnswered).toHaveBeenLastCalledWith("mock", null);
+      expect(providerAnswered).toHaveBeenLastCalledWith("mock", null, null);
+    });
+
+    test("passes a full provider's wait to the Router's backoff", async () => {
+      api.startRunner.mockResolvedValue({
+        ok: false,
+        refusal: {
+          code: "rate_limited",
+          detailCode: "rate_limited",
+          outcome: "failed",
+          retryAfterSeconds: 412,
+        },
+        message: "start limit full",
+      });
+      await runner.route(job);
+      await runner.queued(queued);
+      expect(providerAnswered).toHaveBeenCalledWith(
+        "mock",
+        { outcome: "full", code: "rate_limited" },
+        412,
+      );
     });
 
     test("a route whose hold was swept places a fresh one when its job queues", async () => {
@@ -862,7 +939,10 @@ describe("ProviderRunner", () => {
 
     await runner.queued({ ...queued, jobId: 43 });
     expect(api.startRunner).toHaveBeenCalledTimes(2);
-    expect(github.mint.mock.calls[1]![2]).toEqual({ name: `${label}-2`, labels: [label] });
+    expect(github.mint.mock.calls[1]![2]).toEqual({
+      name: `${label}-2`,
+      labels: [label],
+    });
     expect((await rows()).map((r) => r.jobId).sort()).toEqual([42, 43]);
   });
 
@@ -900,7 +980,13 @@ describe("ProviderRunner", () => {
     expect((await row())?.cancelledAt).not.toBeNull();
 
     api.cancelRunner.mockClear();
-    const body = { error: { code: "conflict", outcome: "failed", detail_code: "lease_cancelled" } };
+    const body = {
+      error: {
+        code: "conflict",
+        outcome: "failed",
+        detail_code: "lease_cancelled",
+      },
+    };
     api.startRunner.mockResolvedValue(startAnswer(409, body));
     const other = new ProviderRunner(memoryState().ctx as never, env);
     await other.route(job);
@@ -1012,7 +1098,10 @@ describe("ProviderRunner", () => {
       expect.any(String),
       "job_cancelled",
     );
-    expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
+    expect(await row()).toMatchObject({
+      state: "cancelled",
+      cancelReason: "job_cancelled",
+    });
   });
 
   test("a late webhook after the runner is done changes nothing", async () => {

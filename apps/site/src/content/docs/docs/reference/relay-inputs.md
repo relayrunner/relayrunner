@@ -75,6 +75,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
 | `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4 or 8 vCPU.                                                                                                                                          |
 | `tuist`      | none    | One Tuist profile label, such as `tuist-macos` or `tuist-linux`. Organizations' repos only.                                                                                                                  |
+| `beam`       | none    | One Beam label, such as `beam-4vcpu-ubuntu-2404`: 2, 4, 8, 16 or 32 vCPU.                                                                                                                                    |
 | `bead`       | none    | One bead label, such as `bead` or `bead-large`. Skipped for public repos.                                                                                                                                    |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
@@ -123,6 +124,33 @@ with:
 - **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**
 
+## When the relay fails
+
+| Input               | Default | What it is                                                     |
+| ------------------- | ------- | -------------------------------------------------------------- |
+| `continue-on-error` | `false` | Set to `true` so a failed relay doesn't fail the workflow run. |
+
+By default, a failed relay fails the run, even when the job after it runs on a fallback and passes. To keep the run green, set `continue-on-error` and give the job a fallback runner:
+
+```yaml
+jobs:
+  relay-test:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      os: linux
+      continue-on-error: true
+
+  test:
+    needs: relay-test
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.relay-test.outputs.runner || 'ubuntu-latest' }}
+```
+
+- **Always give the job a fallback.** A failed relay has no `runner`, so without one GitHub has nowhere to run the job.
+- **The fallback skips your runner order.** The job goes to the label you name, whatever the reason the relay failed.
+- **It doesn't help while the relay is still queued.** See [When RelayRunner can't answer](/docs/concepts/routing#when-relayrunner-cant-answer).
+- **Needs relay 1.8.0 or later.**
+
 ## Several jobs from one relay
 
 A workflow with many routed jobs can use one relay for all of them. List each job under `jobs`, with the inputs its own relay would take, or `auto` to use its size from the Router page. Each job reads its runner from the `runners` output by name.
@@ -150,13 +178,92 @@ jobs:
     runs-on: ${{ fromJSON(needs.relay.outputs.runners).shard[strategy.job-index] }}
 ```
 
-- `count` gives a matrix job one runner per leg, as a list. Read a leg's runner with `strategy.job-index`.
+- `count` gives a matrix job one runner per leg, as a list. Read a leg's runner with `strategy.job-index`. See [Matrix jobs](#matrix-jobs).
 - Every job gets its runner when the relay runs, so put the relay where all of its jobs are about to start. A job that starts much later can get a runner your runner order wouldn't pick by then.
-- Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own. For a matrix job that only ever runs on your own runners, put their labels straight in `runs-on`: GitHub hands each leg to the first free runner, and the job still shows in your reports.
+- Self-hosted machines don't take these jobs. Give a job that should run on a machine a relay of its own.
 - If any job has no runner, the relay fails with each job's reason, and none of its jobs start.
 - Each job shows on the Router page as `relay-<job>`, where a relay of its own would be, so a size you set there applies either way.
 - Automatic retries skip jobs routed this way. After **Re-run failed jobs**, a job that went back to a provider the Router now skips runs the relay again, which re-runs all of its jobs.
 - Needs relay 1.3.0 or later.
+
+## Matrix jobs
+
+How you set up a matrix decides where its legs can go:
+
+| Where the legs should run                        | What to use                                          |
+| ------------------------------------------------ | ---------------------------------------------------- |
+| On hosted runners, each leg routed by itself     | One relay with `count`                               |
+| Only on your own runners                         | Your runners' labels in `runs-on`, with no relay     |
+| On one hosted provider, all of the legs together | A relay of its own, and every leg reads its `runner` |
+
+### One runner per leg
+
+Use `count` when some legs should go to the next step once a provider reaches its [running limit](/docs/concepts/runner-order#limit-running-jobs). To keep `count` equal to the number of legs, write the matrix as a list in an earlier job and count that:
+
+```yaml
+jobs:
+  legs:
+    runs-on: ubuntu-latest
+    outputs:
+      parts: ${{ steps.list.outputs.parts }}
+      count: ${{ steps.list.outputs.count }}
+    steps:
+      - id: list
+        run: |
+          parts='["unit", "api", "e2e"]'
+          echo "parts=$parts" >> "$GITHUB_OUTPUT"
+          echo "count=$(jq length <<< "$parts")" >> "$GITHUB_OUTPUT"
+
+  relay:
+    needs: legs
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      jobs: |
+        test: { os: linux, cpus: 4, count: ${{ needs.legs.outputs.count }} }
+
+  test:
+    needs: [legs, relay]
+    strategy:
+      matrix:
+        part: ${{ fromJSON(needs.legs.outputs.parts) }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).test[strategy.job-index] }}
+```
+
+You can also write the number yourself, such as `count: 3`, and change it whenever the matrix changes.
+
+- **If the matrix has more legs than `count`, none of them start.** GitHub fails the run without showing the job. A `count` that's too high does no harm.
+- **Self-hosted machines don't take these legs**, even when they come first in your runner order.
+- **Automatic retries skip these legs.**
+- **`max-parallel` doesn't change where legs go.** Every leg gets its runner at the start. GitHub also queues all the legs at once, so the ones it holds back count toward a running limit and toward how long jobs have waited. With a low `max-parallel`, keep the legs together instead.
+
+### Different systems or sizes
+
+One entry has one system and one size. For a matrix that mixes them, add an entry for each and look it up by name:
+
+```yaml
+jobs:
+  relay:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      jobs: |
+        linux: { os: linux, cpus: 4 }
+        macos: { os: macos }
+
+  test:
+    needs: relay
+    strategy:
+      matrix:
+        os: [linux, macos]
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners)[matrix.os] }}
+```
+
+### Only your own runners
+
+Put the labels straight in `runs-on`, and GitHub hands each leg to the first free runner. The job still shows in your workflow list, but it isn't routed, so your runner order doesn't apply to it.
+
+### All the legs together
+
+When every leg reads the same relay's `runner`, the Router picks once and every leg goes to that provider, however many there are. Automatic retries still work. Do this only when the job can't go to a self-hosted machine, a sandbox or a provider paid from your balance: each of those starts one runner per relay, so one leg would run and the rest never start. To be sure, name the hosted labels in the relay, such as `depot: depot-ubuntu-24.04-4`, and leave out `machine`.
 
 ## Output
 
@@ -176,6 +283,6 @@ jobs:
 
 ## Good to know
 
-- **One relay per job, or one for several with `jobs`.** Jobs that share one relay's `runner` output won't all run. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
+- **One relay per job, or one for several with `jobs`.** When jobs share one relay's `runner` output and the relay picks a self-hosted machine, a sandbox or a provider paid from your balance, only the first one runs. Give each job its own relay, or list them under [`jobs`](#several-jobs-from-one-relay).
 - **It shows as `relay-<job> / RelayRunner`** in the workflow run, and finishes in about a second.
 - **No minutes.** The relay runs on `runs-on: relayrunner`, which needs no runner. Don't give any runner of your own the `relayrunner` label, or it may take relays instead.

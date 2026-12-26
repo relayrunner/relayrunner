@@ -13,6 +13,7 @@ import { queueJobLog } from "./logs.ts";
 import {
   type Exporting,
   exportingFor,
+  exportRow,
   openHeaders,
   otlpUrl,
   postOtlp,
@@ -140,7 +141,10 @@ export async function exportRun(env: Env, db: Db, message: WorkflowRunMessage) {
       route: decision
         ? {
             provider: decision.step,
-            skipped: decision.skipped.map(({ key, reason }) => `${key}: ${reason}`),
+            skipped: decision.skipped.flatMap(({ key, reason, lastResort }) =>
+              lastResort ? [] : [`${key}: ${reason}`],
+            ),
+            lastResort: decision.skipped.find((step) => step.lastResort)?.reason,
           }
         : null,
       retry: !!retried,
@@ -181,11 +185,7 @@ export async function handleTelemetryBatch(
   await Promise.all(
     [...byWorkspace].map(async ([workspaceId, messages]) => {
       try {
-        const [row] = await db
-          .select()
-          .from(schema.telemetryExport)
-          .where(eq(schema.telemetryExport.workspaceId, workspaceId))
-          .limit(1);
+        const row = await exportRow(db, workspaceId);
         // Turned off, paused or removed since these were queued.
         if (!row?.enabled || row.pausedAt) return messages.forEach((msg) => msg.ack());
         const sent = await sendSpans(

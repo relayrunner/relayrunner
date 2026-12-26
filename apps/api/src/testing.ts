@@ -5,9 +5,11 @@ import { parseJsonc } from "../scripts/container-images.ts";
 import { app } from "./app.ts";
 import { createAuth } from "./auth/auth.ts";
 import type { LeasePrice } from "@relayrunner/providers";
-import { type Db, schema } from "./db/index.ts";
+import { type Db, createDb, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
+import { forgetRecentInstallations } from "./github/installations.ts";
 import { createTestD1 } from "./testing-d1.ts";
+import { createTestPostgres, testPostgresUrl } from "./testing-postgres.ts";
 import { createTestR2 } from "./testing-r2.ts";
 
 // Test helpers for running the app against the vars in wrangler.jsonc, an in-memory D1
@@ -20,7 +22,7 @@ export async function createTestEnv({
 }: { before?: string; env?: Partial<Env> } = {}) {
   const env: Env = {
     ...vars,
-    DB: createTestD1(),
+    DB: before ? await migratedD1(before) : await createTestDb(),
     DEAD_LETTERS: createTestR2(),
     BETTER_AUTH_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret",
@@ -34,18 +36,38 @@ export async function createTestEnv({
     } as unknown as Env["INSTALLATION_TASKS"],
     ...overrides,
   };
-  for (const file of readdirSync(migrations)
-    .filter((name) => name.endsWith(".sql") && (!before || name < before))
-    .sort())
-    await applyMigration(env, file);
+  // Test files share modules, so another file's installation could have the same id.
+  forgetRecentInstallations();
   return env;
 }
+
+/** Whether these tests run on Postgres (docs/postgres.md), for ones about SQLite's own query plans. */
+export const onPostgres = Boolean(testPostgresUrl);
 
 const migrations = new URL("../migrations/", import.meta.url);
 const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const { vars } = parseJsonc(wrangler) as { vars: Env };
 
-export async function applyMigration(env: Env, file: string) {
+// Running every migration takes far longer than most tests, so each worker does it once and every
+// test starts from a copy.
+let migrated: Promise<ArrayBuffer> | undefined;
+const dumpMigrated = async () => (await migratedD1()).dump();
+
+const createTestDb = async () =>
+  testPostgresUrl
+    ? createTestPostgres(expect.getState().testPath)
+    : createTestD1(await (migrated ??= dumpMigrated()));
+
+async function migratedD1(before?: string) {
+  const DB = createTestD1();
+  for (const file of readdirSync(migrations)
+    .filter((name) => name.endsWith(".sql") && (!before || name < before))
+    .sort())
+    await applyMigration({ DB }, file);
+  return DB;
+}
+
+export async function applyMigration(env: Pick<Env, "DB">, file: string) {
   for (const statement of readFileSync(new URL(file, migrations), "utf8").split(
     "--> statement-breakpoint",
   )) {
@@ -73,7 +95,7 @@ export async function signIn(env: Env) {
   });
   // As if their memberships were just read from GitHub, so listing workspaces doesn't ask GitHub
   // (memberships.test.ts covers the sync).
-  await env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+  await env.DB.prepare('update "user" set installations_synced_at = ? where id = ?')
     .bind(Date.now(), user.id)
     .run();
   const session = await ctx.internalAdapter.createSession(user.id);
@@ -89,7 +111,7 @@ export async function signIn(env: Env) {
 // signIn, as an operator (user.role 'operator').
 export async function signInOperator(env: Env) {
   const signedIn = await signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
+  await env.DB.prepare(`update "user" set role = 'operator' where id = ?`)
     .bind(signedIn.user.id)
     .run();
   return signedIn;
@@ -232,4 +254,62 @@ export async function linkLeasePrice(
     .onConflictDoNothing();
   await db.insert(schema.leasePrice).values({ requestId, item: "machine", listedPriceId: id });
   return id;
+}
+
+/**
+ * `db`, and the most of its reads of jobs or runs that ran at once, as D1 would have queued them.
+ * Small lookups, such as the price book's, don't count.
+ */
+export function watchOverlap(db: Db) {
+  let running = 0;
+  let most = 0;
+  const count = async <T>(run: () => Promise<T>) => {
+    running += 1;
+    most = Math.max(most, running);
+    try {
+      return await run();
+    } finally {
+      running -= 1;
+    }
+  };
+  // Statements stay D1's own objects, so `batch` still accepts them.
+  const watch = (statement: D1PreparedStatement) => {
+    const bind = statement.bind.bind(statement);
+    statement.bind = (...values) => watch(bind(...values));
+    for (const method of ["all", "raw", "first", "run"] as const) {
+      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+      (statement[method] as unknown) = (...args: unknown[]) => count(() => call(...args));
+    }
+    return statement;
+  };
+  const d1 = db.$client;
+  const watched = createDb({
+    prepare: (query: string) => {
+      const statement = d1.prepare(query);
+      return /\b(job_timing|workflow_run)\b/.test(query) ? watch(statement) : statement;
+    },
+    batch: (statements: D1PreparedStatement[]) => d1.batch(statements),
+  } as D1Database);
+  return { db: watched, most: () => most };
+}
+
+/**
+ * A report's answer with its lists in one order, to compare two ways of reading it: ties come in the
+ * order they were read, and sums of dollars differ in their last digits by the order of adding.
+ */
+export function ordered(value: unknown): unknown {
+  if (typeof value === "number") return Number(value.toPrecision(12));
+  if (Array.isArray(value))
+    return value
+      .map(ordered)
+      .map((item) => [JSON.stringify(item), item] as const)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, item]) => item);
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([key, item]) => [key, ordered(item)]),
+    );
+  return value;
 }

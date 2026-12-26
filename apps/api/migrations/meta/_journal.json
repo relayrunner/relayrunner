@@ -1093,6 +1093,90 @@
       "when": 1798502400000,
       "tag": "20261229000000_drop_provider_price",
       "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "6",
+      "when": 1798675200000,
+      "tag": "20261231000000_balance_adjustment",
+      "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "6",
+      "when": 1798761600000,
+      "tag": "20270101000000_subscription_cancels_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "6",
+      "when": 1798848000000,
+      "tag": "20270102000000_operator_install_ping",
+      "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "6",
+      "when": 1798934400000,
+      "tag": "20270103000000_enterprise_trial",
+      "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "6",
+      "when": 1799020800000,
+      "tag": "20270104000000_included_minutes",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1799107200000,
+      "tag": "20270105000000_route_decision_relay",
+      "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "6",
+      "when": 1799193600000,
+      "tag": "20270106000000_job_report_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 163,
+      "version": "6",
+      "when": 1799280000000,
+      "tag": "20270107000000_provider_reset_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "6",
+      "when": 1799366400000,
+      "tag": "20270108000000_telemetry_log_headers",
+      "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "6",
+      "when": 1799366401000,
+      "tag": "20270108000001_route_decision_hour",
+      "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "6",
+      "when": 1799452800000,
+      "tag": "20270109000000_job_detail_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "6",
+      "when": 1799539200000,
+      "tag": "20270110000000_feedback_email",
+      "breakpoints": true
     }
   ]
 }

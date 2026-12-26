@@ -63,6 +63,7 @@ const INTROS: Record<IntegrationId, string> = {
     "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
   tuist:
     "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
+  beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
@@ -202,6 +203,22 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
     ],
   },
+  beam: {
+    faqs: [
+      {
+        q: "Is there a free tier?",
+        a: "No. Beam's Developer plan is $20 a month and includes $20 of usage, which is about 6,600 minutes on a 2 vCPU runner. The included usage covers everything you run on Beam and expires each month. Credit you buy on top doesn't expire.",
+      },
+      {
+        q: "How many jobs can Beam run at once?",
+        a: "The Developer plan runs up to 30 vCPUs at once, so seven 4 vCPU jobs, and Team runs up to 1,000. Everything running in your Beam workspace counts toward that. A workspace also runs up to 100 runners at once by default. Past a limit, or with no credit left, Beam leaves new jobs queued.",
+      },
+      {
+        q: "Which runners does Beam have?",
+        a: "Linux x64 only, on Ubuntu 24.04 with Docker: 2, 4, 8, 16 or 32 vCPU, with 4 GB of memory a vCPU and 50 GB of disk. Labels look like beam-4vcpu-ubuntu-2404.",
+      },
+    ],
+  },
   checklane: {
     faqs: [
       {
@@ -336,4 +353,4 @@ export const INTEGRATIONS = INTEGRATION_IDS.map(integration);
 /** Where people suggest a provider we don't support yet: a GitHub issue, or email. */
 export const SUGGEST_ISSUE_URL =
   "https://github.com/relayrunner/relayrunner/issues/new?title=Integration%20request%3A%20";
-export const SUGGEST_EMAIL = "mailto:feedback@relayrunner.app?subject=Integration%20request";
+export const SUGGEST_EMAIL = "mailto:feedback@relayrunner.dev?subject=Integration%20request";

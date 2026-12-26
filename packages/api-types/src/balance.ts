@@ -31,10 +31,15 @@ export interface AutoTopUp {
   /** The card refills charge, or null when none is saved. */
   card: { brand: string; last4: string; expMonth: number; expYear: number } | null;
   /**
-   * Why the last refill didn't go through, which turned auto top-up off. `action_required`: the
-   * bank asked the cardholder to confirm the payment.
+   * Why auto top-up turned itself off. `declined` and `action_required` (the bank asked the
+   * cardholder to confirm the payment) are the last refill's; `reversed` is a balance payment that
+   * was refunded or disputed.
    */
-  failure: { kind: "declined" | "action_required"; message: string; at: string } | null;
+  failure: {
+    kind: "declined" | "action_required" | "reversed";
+    message: string;
+    at: string;
+  } | null;
   /** Refills charged this UTC month, and the most a month allows, in whole US dollars. */
   monthUsd: number;
   monthMaxUsd: number;
@@ -54,11 +59,14 @@ export interface BalanceChargeRun {
 }
 
 interface LedgerEntryBase {
-  /** The credit's id for a top-up, the runner request's id for a charge. */
+  /** The credit's id for a top-up, the runner request's id for a charge, its own for an adjustment. */
   id: string;
   /** When the money went on or came off the balance (ISO). */
   createdAt: string;
-  /** Millionths of a US dollar, signed: above zero for a top-up, zero or below for a charge. */
+  /**
+   * Millionths of a US dollar, signed: above zero for a top-up, zero or below for a charge, either
+   * for an adjustment.
+   */
   amountMicros: number;
   /** The balance once this entry and every one before it counted, in millionths of a US dollar. */
   balanceAfterMicros: number;
@@ -92,7 +100,15 @@ export interface LedgerCharge extends LedgerEntryBase {
   run: BalanceChargeRun | null;
 }
 
-export type LedgerEntry = LedgerTopUp | LedgerCharge;
+/**
+ * A payment's refund or dispute taking its money off the balance, or a won dispute putting it back.
+ */
+export interface LedgerAdjustment extends LedgerEntryBase {
+  kind: "adjustment";
+  reason: "refund" | "dispute" | "dispute_won";
+}
+
+export type LedgerEntry = LedgerTopUp | LedgerCharge | LedgerAdjustment;
 
 /**
  * Money set aside for one partner runner that hasn't finished: its charge comes off the balance

@@ -1,8 +1,11 @@
+import { sql } from "drizzle-orm";
 import { beforeAll, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { routerSetup } from "./router-setup.ts";
 import * as testing from "../testing.ts";
+import { DAY_MS, utcDay } from "../time.ts";
+import { DAILY_READ_ROWS } from "./day-reads.ts";
 
 let env: Env;
 
@@ -124,4 +127,73 @@ test("lists each workflow's jobs, with matrix legs as one, and the repos the App
   expect(setup.accessUrl).toBe(
     `https://github.com/organizations/jobs-org/settings/installations/${installationId}`,
   );
+});
+
+test("adds up a busy workspace's days as one read of the window would", async () => {
+  const { cookie } = await testing.signIn(env);
+  const { workspace } = await testing.createWorkspace(env, cookie, "Busy", "setup-busy");
+  const installationId = 9103;
+  const db = createDb(env.DB);
+  await db.insert(schema.githubInstallation).values({
+    id: installationId,
+    accountId: installationId,
+    accountLogin: "busy-org",
+    accountType: "Organization",
+  });
+  await testing.useInstallation(env, workspace.id, installationId);
+  const midnight = utcDay(Date.now()) - DAY_MS;
+  // A job that finished `minutes` from midnight (before it, when negative) after running for `ran`.
+  const at = (runId: number, minutes: number, ran: number, overrides: Partial<Timing>) =>
+    job(installationId, runId, {
+      startedAt: new Date(midnight + (minutes - ran) * 60_000),
+      completedAt: new Date(midnight + minutes * 60_000),
+      ...overrides,
+    });
+  const rows = [
+    // One run on both sides of midnight, with its relay on the first.
+    at(1, -5, 1, { name: "relay / RelayRunner", labels: ["relayrunner"] }),
+    at(1, -1, 2, { name: "e2e (a)" }),
+    at(1, 3, 6, { name: "e2e (b)" }),
+    // e2e (b) averages 6, 1 and 2 minutes: 3 over its runs, not 4 over its days.
+    at(2, 4, 1, { name: "e2e (b)" }),
+    at(3, 5, 2, { name: "e2e (b)" }),
+    at(3, 6, 1, { name: "lint", labels: ["blacksmith-2vcpu-ubuntu-2404"] }),
+    at(4, -9, 1, { name: "lint", labels: ["blacksmith-2vcpu-ubuntu-2404"] }),
+  ];
+  // D1 takes 100 values a statement.
+  for (const row of rows) await db.insert(schema.jobTiming).values(row);
+  // Enough jobs of another workflow that the window is read by day.
+  await db.run(sql`
+    insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+      run_attempt, workflow_name, name, labels, conclusion, completed_at, created_at, updated_at)
+    select 7900000 + cast(value as bigint), ${installationId}, 1, 'acme/app', 9, 1, 'Fill', 'fill', '["x"]',
+      'failure', ${midnight}, 0, 0
+    from json_each(${JSON.stringify(Array.from({ length: DAILY_READ_ROWS }, (_, i) => i))})`);
+
+  const { db: watched, most } = testing.watchOverlap(db);
+  const setup = await routerSetup(watched, workspace.id);
+  expect(most()).toBe(1);
+  expect(setup.workflows).toMatchObject([
+    { workflow: "Fill", runs: 1, routedRuns: 0, jobs: [{ runs: DAILY_READ_ROWS, minutes: null }] },
+    {
+      workflow: "CI",
+      runs: 4,
+      routedRuns: 1,
+      jobs: [
+        { name: "e2e", legs: 2, runs: 3, minutes: 3 },
+        { name: "lint", legs: 1, runs: 2, minutes: 1 },
+      ],
+    },
+  ]);
+  expect(setup.labels).toEqual([
+    { key: "blacksmith", label: "blacksmith-2vcpu-ubuntu-2404", jobs: 2 },
+  ]);
+
+  // Over the API: a member reads the same, and nobody else does.
+  const path = `/workspaces/${workspace.id}/router-setup`;
+  const res = await testing.call(env, path, cookie);
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual(setup);
+  const stranger = await testing.signIn(env);
+  expect((await testing.call(env, path, stranger.cookie)).status).toBe(404);
 });

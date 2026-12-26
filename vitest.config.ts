@@ -29,11 +29,20 @@ export default defineConfig({
     // Only workerd has `cloudflare:workers`; tests get a stand-in with no-op tracing.
     alias: {
       "cloudflare:workers": fileURLToPath(new URL("tests/cloudflare-workers.ts", import.meta.url)),
+      // The dashboard's own imports (apps/web/vite.config.ts).
+      "@/": fileURLToPath(new URL("apps/web/src/", import.meta.url)),
     },
   },
   test: {
     // Generous for slow CI runners: an API test that enrolls a machine makes dozens of requests.
     testTimeout: 15_000,
+    // Starting a test Postgres (apps/api/src/testing-history.ts) can take over ten seconds when every
+    // core is busy.
+    hookTimeout: 30_000,
+    // The app logs a line per request and webhook, so print them only for tests that fail.
+    silent: "passed-only",
+    // With TEST_POSTGRES_URL, the API's tests run on Postgres instead of D1 (docs/postgres.md).
+    globalSetup: process.env.TEST_POSTGRES_URL ? ["apps/api/src/testing-postgres.ts"] : [],
     setupFiles: ["tests/no-network.ts"],
     projects: [
       // Most files share one module graph per worker, so each doesn't load the app again. That

@@ -1,6 +1,7 @@
 export * from "./account.ts";
 export * from "./admin.ts";
 export * from "./agents.ts";
+export * from "./alerts.ts";
 export * from "./auto-jobs.ts";
 export * from "./balance.ts";
 export * from "./breakdown.ts";
@@ -9,6 +10,7 @@ export * from "./device.ts";
 export * from "./evaluations.ts";
 export * from "./failure-cause.ts";
 export * from "./flags.ts";
+export * from "./job-estimates.ts";
 export * from "./job-times.ts";
 export * from "./machine-disk.ts";
 export * from "./overview.ts";

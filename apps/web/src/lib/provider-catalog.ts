@@ -3,24 +3,37 @@
 // page renders; until then, and if it can't be read, it's the code list in @relayrunner/providers.
 import { BASE_CATALOG, type CatalogProvider } from "@relayrunner/providers/catalog";
 import { api } from "@/lib/api";
+import { noteChange, savedPart, savePart } from "@/lib/saved-shell";
 
 let catalog: CatalogProvider[] = BASE_CATALOG;
 let byId = new Map(catalog.map((p) => [p.id, p]));
 let loading: Promise<void> | undefined;
 
-/** Reads the list once per page load. The admin calls setProviderCatalog after a change. */
+/**
+ * Reads the list once per page load, without waiting for it when this browser saved one on the last
+ * visit. The admin calls setProviderCatalog after a change.
+ */
 export function loadProviderCatalog(): Promise<void> {
-  loading ??= api<{ providers: CatalogProvider[] }>("/providers/catalog")
-    .then(({ providers }) => setProviderCatalog(providers))
-    .catch(() => {
-      loading = undefined;
-    });
+  if (!loading) {
+    const saved = savedPart<CatalogProvider[]>("catalog");
+    if (saved) setProviderCatalog(saved);
+    const read = api<{ providers: CatalogProvider[] }>("/providers/catalog")
+      .then(({ providers }) => {
+        setProviderCatalog(providers);
+        if (saved) noteChange(saved, providers);
+      })
+      .catch(() => {
+        loading = undefined;
+      });
+    loading = saved ? Promise.resolve() : read;
+  }
   return loading;
 }
 
 export function setProviderCatalog(providers: CatalogProvider[]) {
   catalog = providers;
   byId = new Map(providers.map((p) => [p.id, p]));
+  savePart("catalog", providers);
 }
 
 /** Puts one provider's saved listing in place, after its own workspace changes it. */

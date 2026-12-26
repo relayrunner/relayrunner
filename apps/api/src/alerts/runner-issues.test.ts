@@ -50,7 +50,7 @@ async function setup() {
   const sweep = async (at: Date) => {
     await sweepRunners(env, db, at);
     await sweepUnroutable(db, at);
-    await alertWorkspaces(env, db, await takeHealthAlerts(db, at));
+    await alertWorkspaces(env, db, await takeHealthAlerts(db, at), at);
   };
   return { env, db, send, status, githubRunners, workspace, connected, sweep };
 }
@@ -124,11 +124,65 @@ test("emails when jobs keep failing to route in the last hour", async () => {
   await unroutable();
   await sweep(at);
   expect(send.mock.calls.map(([message]) => message.subject)).toEqual([
-    "3 jobs couldn't be routed (Acme)",
+    "GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
   ]);
   // Where they came from and why, so the email says where to look.
   expect(send.mock.calls[0]![0].text).toContain(
     "3 jobs found no runner in your order they could use, mostly in acme/api. The most common reason was: GitHub-hosted is past its minutes limit.",
+  );
+});
+
+test("emails again once a lot more jobs fail to route, in place of the first reminder", async () => {
+  const { env, send, workspace, sweep } = await setup();
+  const start = new Date();
+  const at = (minutes: number) => new Date(start.getTime() + minutes * MIN);
+  const unroutable = (count: number, when: Date, reason = "GitHub-hosted is past its limit") =>
+    env.DB.batch(
+      Array.from({ length: count }, () =>
+        env.DB.prepare(
+          "insert into activity_event (workspace_id, type, data, occurred_at) values (?1, 'job.unroutable', ?2, ?3)",
+        ).bind(
+          workspace.id,
+          JSON.stringify({
+            repository: "acme/api",
+            reason: `No runner available: ${reason}.`,
+            walk: { skipped: [{ key: "github", reason: "minutes_limit" }] },
+          }),
+          when.getTime(),
+        ),
+      ),
+    );
+  const subjects = () => send.mock.calls.map(([message]) => message.subject);
+  await unroutable(7, at(-1));
+  await sweep(at(0));
+  expect(subjects()).toEqual([
+    "GitHub-hosted was over its minutes limit, so 7 jobs couldn't run (Acme)",
+  ]);
+
+  // Five times the 7 it said is 35.
+  await unroutable(34, at(10), "Blacksmith is out of minutes");
+  await sweep(at(15));
+  expect(subjects()).toHaveLength(1);
+  await unroutable(1, at(20), "Blacksmith is out of minutes");
+  await sweep(at(30));
+  expect(subjects()[1]).toBe(
+    "GitHub-hosted was over its minutes limit, so 35 more jobs couldn't run (Acme)",
+  );
+  expect(send.mock.calls[1]![0].text).toContain(
+    "Since our last email, 35 more jobs found no runner in your order they could use, mostly in acme/api. The most common reason was: Blacksmith is out of minutes.",
+  );
+
+  // Only one: the next is the second reminder, 4 days on.
+  await unroutable(400, at(40));
+  await sweep(at(45));
+  const day = 24 * 60;
+  await unroutable(3, at(2 * day + 29));
+  await sweep(at(2 * day + 30));
+  expect(subjects()).toHaveLength(2);
+  await unroutable(3, at(4 * day + 29));
+  await sweep(at(4 * day + 30));
+  expect(subjects()[2]).toBe(
+    "Last reminder: GitHub-hosted was over its minutes limit, so 3 jobs couldn't run (Acme)",
   );
 });
 

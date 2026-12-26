@@ -8,14 +8,16 @@
 // GitHub minutes and provider spend are counted per GitHub account, and free minutes per
 // workspace, so a repository with its own order shares them with the rest of the workspace.
 import {
+  maxRunningOf,
   minutesLimitOf,
   routerNameOf,
   readRunnerOrder,
   type RunnerOrder,
+  type RunnerKey,
 } from "@relayrunner/runner-order";
-import { and, asc, count, eq, inArray } from "drizzle-orm";
+import { and, asc, count, eq, inArray, type SQL } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
-import { sha256Hex } from "../machines/machines.ts";
+import { sha256Hex } from "../sha256.ts";
 
 /** Where an order came from: the workspace's, the repository's own, or a router config's. */
 export type RunnerOrderScope = "workspace" | "repository" | "router";
@@ -213,31 +215,51 @@ const limitsGitHubMinutes = (stored: string | null) =>
     (step) => step.key === "github" && !step.skipped && !!minutesLimitOf(step),
   );
 
+/** Every order of the workspaces `where` picks: their own, their repositories' and router configs'. */
+async function storedOrders(db: Db, where: SQL | undefined) {
+  const { workspace } = schema;
+  const [workspaces, repos, names] = await Promise.all([
+    db.select({ id: workspace.id, order: workspace.runnerOrder }).from(workspace).where(where),
+    db
+      .select({ id: workspace.id, order: own.runnerOrder })
+      .from(workspace)
+      .innerJoin(own, eq(own.workspaceId, workspace.id))
+      .where(where),
+    orNone(
+      db
+        .select({ id: workspace.id, order: named.runnerOrder })
+        .from(workspace)
+        .innerJoin(named, eq(named.workspaceId, workspace.id))
+        .where(where),
+    ),
+  ]);
+  return [...workspaces, ...repos, ...names];
+}
+
 /**
  * The workspaces, of those given, whose order, any repository's own or any router config's limits the
  * GitHub step's minutes. Callers pass the few workspaces whose GitHub minutes can't be read.
  */
 export async function workspacesLimitingGitHubMinutes(db: Db, workspaceIds: string[]) {
   if (!workspaceIds.length) return new Set<string>();
-  const [workspaces, repos, names] = await Promise.all([
-    db
-      .select({ id: schema.workspace.id, order: schema.workspace.runnerOrder })
-      .from(schema.workspace)
-      .where(inArray(schema.workspace.id, workspaceIds)),
-    db
-      .select({ id: own.workspaceId, order: own.runnerOrder })
-      .from(own)
-      .where(inArray(own.workspaceId, workspaceIds)),
-    orNone(
-      db
-        .select({ id: named.workspaceId, order: named.runnerOrder })
-        .from(named)
-        .where(inArray(named.workspaceId, workspaceIds)),
-    ),
-  ]);
+  const orders = await storedOrders(db, inArray(schema.workspace.id, workspaceIds));
+  return new Set(orders.filter((row) => limitsGitHubMinutes(row.order)).map((row) => row.id));
+}
+
+/**
+ * The providers some step limits with `maxRunning`, in any order of the installation's workspace:
+ * its own, a repository's or a router config's.
+ */
+export async function runningLimitProviders(
+  db: Db,
+  installationId: number,
+): Promise<Set<RunnerKey>> {
+  const orders = await storedOrders(db, eq(schema.workspace.installationId, installationId));
   return new Set(
-    [...workspaces, ...repos, ...names]
-      .filter((row) => limitsGitHubMinutes(row.order))
-      .map((row) => row.id),
+    orders.flatMap(({ order }) =>
+      readRunnerOrder(order)
+        .steps.filter((step) => !step.skipped && maxRunningOf(step))
+        .map((step) => step.key),
+    ),
   );
 }

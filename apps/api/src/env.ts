@@ -3,6 +3,7 @@ import type { Pipeline } from "cloudflare:pipelines";
 import type { ArchivedJob, ArchivedRun } from "./ingest/archive.ts";
 import type { AccessEnv } from "@relayrunner/access";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
+import type { AgentReports } from "./durable-objects/agent-reports.ts";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
@@ -17,11 +18,25 @@ import type { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 import type { InstallationTask } from "./github/installation-queue.ts";
 import type { TelemetryMessage } from "./telemetry/export.ts";
 import type { JobLogMessage } from "./telemetry/logs.ts";
+import type { HistoryMessage } from "./history/copy-queue.ts";
 import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
+  // The app's database: D1, or Postgres behind D1's API (src/db/connect.ts).
   DB: D1Database;
+  // The Postgres database the app is moving to (docs/postgres.md), used in DB's place once
+  // APP_DATABASE is "postgres".
+  APP_DB?: Hyperdrive;
+  APP_DATABASE?: string;
+  // The Postgres database job history is moving to (docs/history-database.md). Optional, so
+  // removing the binding turns it off.
+  HISTORY?: Hyperdrive;
+  // Changed rows to copy there (src/history/copy-queue.ts), wherever HISTORY is bound.
+  HISTORY_COPY?: Queue<HistoryMessage>;
+  // "on" keeps the one of D1 and APP_DB that the app isn't on a copy of the other (src/postgres-copy).
+  // "closing" also readies the copy for the switch (docs/postgres.md).
+  APP_DATABASE_COPY?: string;
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
@@ -101,6 +116,9 @@ export interface Env extends AccessEnv {
   // Per user and agent grant: caps agent-token requests (middleware/session.ts), from the MCP
   // server or a client calling the API directly. Optional so tests run without it.
   AGENT_LIMITER?: RateLimit;
+  // One per user and agent grant: the turns its reports take and the days they cover (src/durable-objects/agent-reports.ts).
+  // Optional so tests run without it.
+  AGENT_REPORTS?: DurableObjectNamespace<AgentReports>;
   // Per IP and path: caps sign-in, device code and agent OAuth requests (routes/auth.ts). Optional
   // so tests run without it.
   AUTH_LIMITER?: RateLimit;
@@ -154,6 +172,9 @@ export interface Env extends AccessEnv {
   PREVIEW_ORIGINS?: string;
   // Parent domain the session cookie is shared on for hosts under it (see auth.ts).
   SESSION_COOKIE_DOMAIN?: string;
+  // Staging only: lets coding agents sign in as a member of this GitHub org's workspace
+  // (src/routes/staging.ts). Never set in production.
+  STAGING_AGENT_ORG?: string;
   // The RelayRunner GitHub App's OAuth credentials, used as Better Auth's GitHub provider.
   GITHUB_APP_CLIENT_ID: string;
   GITHUB_APP_CLIENT_SECRET: string;
@@ -178,14 +199,14 @@ export interface Env extends AccessEnv {
   // The next key version, bound only while rotating (docs/secret-keys.md). When bound, new
   // values are sealed with it and the operator reseal_secrets action moves old ones onto it.
   PROVIDER_TOKEN_KEY_V2?: SecretsStoreSecret;
-  // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat in one click.
-  // The client id is a var; the secret is in the Secrets Store. Without the id, Boat connects only
-  // with a pasted API key, as before.
+  // The "RelayRunner" OAuth app on Boat (src/providers/connections/boat-oauth.ts): connecting Boat
+  // in one click. The client id is a var; the secret is in the Secrets Store. Without the id, Boat
+  // connects only with a pasted API key.
   BOAT_OAUTH_CLIENT_ID?: string;
   BOAT_OAUTH_CLIENT_SECRET?: SecretsStoreSecret;
-  // The "RelayRunner" partner app on Groundbox (src/providers/connections/groundbox-oauth.ts): connecting
-  // Groundbox in one click. Groundbox's apps are public clients, so there's no secret. Without the
-  // id, Groundbox connects only with a pasted API key, as before.
+  // The "RelayRunner" partner app on Groundbox (src/providers/connections/groundbox-oauth.ts):
+  // connecting Groundbox in one click. Groundbox's apps are public clients, so there's no secret.
+  // Without the id, Groundbox connects only with a pasted API key.
   GROUNDBOX_OAUTH_CLIENT_ID?: string;
   // Stripe (@relayrunner/billing, docs/stripe.md), both from the Secrets Store. The API key (a
   // restricted key, rk_test_... in the sandbox, rk_live_... in live mode) and the signing secret
@@ -201,3 +222,9 @@ export interface Env extends AccessEnv {
   LOG_FORMAT?: string;
   LOG_ENV?: string;
 }
+
+/**
+ * What Cloudflare hands a Worker. Its `DB` is D1 even when the app is on Postgres, so it has no
+ * type to query with: `withAppDatabase` makes it an `Env` (src/db/connect.ts).
+ */
+export type Bindings = Omit<Env, "DB"> & { DB: unknown };

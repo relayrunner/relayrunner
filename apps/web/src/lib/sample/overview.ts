@@ -1,6 +1,5 @@
 // The Overview page's report for the dev preview (lib/sample/answers.ts), like GET /api/overview.
-// A month of CI for a team that runs most Linux jobs on its own machines and hosted providers,
-// with iOS builds still on GitHub-hosted macOS runners.
+// It adds up the sample's jobs (ledger.ts).
 import type {
   OverviewBucket,
   OverviewComparison,
@@ -11,6 +10,19 @@ import type {
 } from "@relayrunner/api-types";
 import { BASE_BOOK, githubMatch, type RunnerPlatform } from "@relayrunner/providers";
 import { DAY_MS } from "@/lib/job-times";
+import {
+  groupLanes,
+  INCLUDED_MINUTES,
+  includedUsed,
+  jobOf,
+  type Lane,
+  lengthAt,
+  PUBLIC_REPO,
+  sampleLanes,
+  spread,
+  sum,
+  tally,
+} from "./ledger";
 import { hasTrend, seededRandom } from "./shared";
 
 const S = 1000;
@@ -24,93 +36,53 @@ export function githubPerMinute(system: RunnerPlatform | "gpu", vcpus: number, a
   return match ? BASE_BOOK.usd("github", match, at) : null;
 }
 
-// Where 30 days of jobs ran: provider, system, vCPUs, jobs, billed minutes, USD per minute.
-type Runner = [string, RunnerPlatform | "gpu", number, number, number, number];
-const RUNNERS: Runner[] = [
-  ["machine", "linux", 8, 3200, 7400, 0],
-  ["machine", "macos", 8, 1210, 2900, 0],
-  ["blacksmith", "linux", 4, 1500, 3600, 0.008],
-  ["blacksmith", "linux", 16, 760, 3900, 0.032],
-  ["blacksmith", "arm", 8, 270, 1200, 0.01],
-  // Bigger than any GitHub Arm runner.
-  ["blacksmith", "arm", 96, 20, 140, 0.12],
-  ["github", "linux", 2, 1100, 3300, 0.006],
-  ["github", "macos", 3, 420, 2200, 0.062],
-  ["github", "windows", 2, 300, 900, 0.01],
-  ["depot", "linux", 8, 500, 1500, 0.016],
-  ["depot", "macos", 8, 140, 500, 0.08],
-  ["namespace", "gpu", 4, 40, 160, 0.09],
-];
-
-// What included minutes cover in 30 days: GitHub Team's 3,000 Linux 2-core minutes ($18), and
-// Blacksmith's 3,000 2-vCPU minutes ($12). They cover the month's first jobs, all of them compared
-// with GitHub-hosted runners, where GitHub's would cover the same $18.
-const INCLUDED = { github: [3000, 18], blacksmith: [3000, 12] } as const;
-const COVERED = INCLUDED.github[1] + INCLUDED.blacksmith[1];
-
-// repo, workflow, job, runs over 30 days, mean time (s), USD per minute where it ran.
-const JOBS: [string, string, string, number, number, number][] = [
-  ["acme/web", "CI", "e2e", 480, 372, 0.032],
-  ["acme/ios", "Release", "build-ios-archive", 62, 1120, 0.062],
-  ["acme/ios", "CI", "test-ios", 110, 545, 0.062],
-  ["acme/ios", "CI", "build-simulator", 140, 214, 0.08],
-  ["acme/web", "CI", "build", 1180, 168, 0.008],
-];
-
 const cents = (usd: number) => Math.round(usd * 100) / 100;
-const sum = <T>(rows: T[], value: (row: T) => number) =>
-  rows.reduce((total, row) => total + value(row), 0);
+const spreadUsd = (usd: number, weights: number[]) =>
+  spread(usd * 100, weights).map((each) => each / 100);
 
-/** `total` split across `weights`, in whole units that add up to it. */
-function spread(total: number, weights: number[], unit = 1) {
-  const all = weights.reduce((a, b) => a + b, 0) || 1;
-  let left = Math.round(total / unit);
-  return weights.map((weight, i) => {
-    const part = i === weights.length - 1 ? left : Math.round(((total / unit) * weight) / all);
-    left -= part;
-    return part * unit;
-  });
-}
-
-/** The comparison with GitHub-hosted runners, for `scale` months priced at `at`. */
-function compare(scale: number, at: number): OverviewComparison {
+/**
+ * The comparison with GitHub-hosted runners, priced at `at`. The included minutes come off Linux,
+ * where the month's first jobs ran: GitHub's own would cover some on either side.
+ */
+function compare(lanes: Lane[], included: number, limit: number, at: number) {
   const systems = new Map<RunnerPlatform, OverviewComparison["systems"][number]>();
   const skipped = new Map<OverviewSkipReason, OverviewComparison["skipped"][number]>();
-  for (const [provider, system, vcpus, jobs, minutes, perMinute] of RUNNERS) {
-    const runs = Math.round(jobs * scale);
-    const cost = cents(minutes * scale * perMinute);
+  for (const { runner, repository, runs, minutes, cost } of lanes) {
+    const { provider, system, vcpus } = runner;
     const github = provider === "machine" ? null : githubPerMinute(system, vcpus, at);
     if (system === "gpu" || github === null) {
       const reason = provider === "machine" ? "machine" : system === "gpu" ? "gpu" : "size";
       const row = skipped.get(reason) ?? { reason, jobs: 0, cost: 0 };
-      skipped.set(reason, { ...row, jobs: row.jobs + runs, cost: cents(row.cost + cost) });
+      skipped.set(reason, { ...row, jobs: row.jobs + runs, cost: row.cost + cost });
       continue;
     }
     const row = systems.get(system) ?? { system, jobs: 0, cost: 0, githubCost: 0 };
     systems.set(system, {
       system,
       jobs: row.jobs + runs,
-      cost: cents(row.cost + cost),
-      githubCost: cents(row.githubCost + minutes * scale * github),
+      cost: row.cost + cost,
+      githubCost: row.githubCost + (repository === PUBLIC_REPO ? 0 : minutes * github),
     });
   }
-  // The included minutes come off Linux, where the month's first jobs ran.
   const linux = systems.get("linux");
-  if (linux)
-    systems.set("linux", {
-      ...linux,
-      cost: cents(linux.cost - COVERED * scale),
-      githubCost: cents(linux.githubCost - INCLUDED.github[1] * scale),
-    });
+  // A short window's jobs wouldn't have used them all.
+  const githubIncluded = Math.min(limit, linux?.githubCost ?? 0);
+  if (linux) {
+    linux.cost -= included;
+    linux.githubCost -= githubIncluded;
+  }
   return {
-    systems: [...systems.values()].toSorted((a, b) => b.githubCost - a.githubCost),
-    skipped: [...skipped.values()],
+    systems: [...systems.values()]
+      .map((row) => ({ ...row, cost: cents(row.cost), githubCost: cents(row.githubCost) }))
+      .toSorted((a, b) => b.githubCost - a.githubCost),
+    skipped: [...skipped.values()].map((row) => ({ ...row, cost: cents(row.cost) })),
+    githubIncluded,
   };
 }
 
 export function sampleOverview({ from, to }: { from: number; to: number }): OverviewReport {
   const days = Math.max(1, Math.round((to - from) / DAY_MS));
-  const scale = days / 30;
+  const lanes = sampleLanes(days);
   const bucketMs = days > 31 ? 7 * DAY_MS : DAY_MS;
   const first = Math.floor(from / DAY_MS) * DAY_MS;
   const count = Math.max(1, Math.ceil((to - first) / bucketMs));
@@ -118,16 +90,25 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
   const random = seededRandom(11);
   const noise = () => random() - 0.5;
 
-  const comparison = compare(scale, to);
+  const included = {
+    github: includedUsed("github", days),
+    blacksmith: includedUsed("blacksmith", days),
+  };
+  const covered = included.github.cost + included.blacksmith.cost;
+  // Had every job run on GitHub-hosted runners, they'd have used its included minutes first.
+  const { githubIncluded, ...comparison } = compare(lanes, covered, included.github.limitCost, to);
+  const all = tally(lanes);
   const total = {
-    jobs: Math.round(sum(RUNNERS, (r) => r[3]) * scale),
-    minutes: Math.round(sum(RUNNERS, (r) => r[4]) * scale),
-    cost: cents((sum(RUNNERS, (r) => r[4] * r[5]) - COVERED) * scale),
-    includedCost: cents(COVERED * scale),
+    jobs: all.runs,
+    minutes: all.minutes,
+    cost: cents(all.cost - covered),
+    includedCost: cents(covered),
     comparedCost: cents(sum(comparison.systems, (s) => s.cost)),
     githubCost: cents(sum(comparison.systems, (s) => s.githubCost)),
-    githubIncludedCost: cents(INCLUDED.github[1] * scale),
+    githubIncludedCost: cents(githubIncluded),
   };
+  const typicalMs = lengthAt(lanes, 0.5) * S;
+  const slowMs = lengthAt(lanes, 0.9) * S;
 
   // Weekdays busy, weekends quiet; weeks all alike.
   const weights = starts.map((start) => {
@@ -140,11 +121,11 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
   const minutes = spread(total.minutes, weights);
   // Spend falls as more jobs move to machines; the same jobs on GitHub would have cost the same.
   const falling = weights.map((w, i) => w * (1.15 - 0.3 * along(i)));
-  const cost = spread(total.cost, falling, 0.01);
-  const includedCost = spread(total.includedCost, weights, 0.01);
-  const comparedCost = spread(total.comparedCost, falling, 0.01);
-  const githubCost = spread(total.githubCost, weights, 0.01);
-  const githubIncludedCost = spread(total.githubIncludedCost, weights, 0.01);
+  const cost = spreadUsd(total.cost, falling);
+  const includedCost = spreadUsd(total.includedCost, weights);
+  const comparedCost = spreadUsd(total.comparedCost, falling);
+  const githubCost = spreadUsd(total.githubCost, weights);
+  const githubIncludedCost = spreadUsd(total.githubIncludedCost, weights);
   // One busy day when every machine was taken and jobs queued.
   const busy = Math.round(count * 0.42);
 
@@ -156,54 +137,48 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
       start,
       jobs: jobs[i]!,
       failed: Math.round(jobs[i]! * failShare),
-      runP50Ms: Math.round((134 - 22 * t + noise() * 10) * S),
-      runP90Ms: Math.round((470 - 95 * t + noise() * 40) * S),
+      runP50Ms: Math.round(typicalMs * (1.09 - 0.18 * t + noise() * 0.08)),
+      runP90Ms: Math.round(slowMs * (1.12 - 0.23 * t + noise() * 0.1)),
       waitP50Ms: Math.round((i === busy ? 19 : Math.max(2, 13 - 8 * t + noise() * 3)) * S),
       waitP90Ms: Math.round(
         (i === busy ? 156 : quiet ? 24 + noise() * 8 : 82 - 38 * t + noise() * 14) * S,
       ),
       minutes: minutes[i]!,
-      cost: cents(cost[i]!),
-      includedCost: cents(includedCost[i]!),
-      comparedCost: cents(comparedCost[i]!),
-      githubCost: cents(githubCost[i]!),
-      githubIncludedCost: cents(githubIncludedCost[i]!),
+      cost: cost[i]!,
+      includedCost: includedCost[i]!,
+      comparedCost: comparedCost[i]!,
+      githubCost: githubCost[i]!,
+      githubIncludedCost: githubIncludedCost[i]!,
     };
   });
 
-  const providers = [...new Set(RUNNERS.map(([provider]) => provider))]
-    .map((provider) => {
-      const rows = RUNNERS.filter((r) => r[0] === provider);
-      const included = Object.hasOwn(INCLUDED, provider)
-        ? INCLUDED[provider as keyof typeof INCLUDED][1] * scale
-        : 0;
-      return {
-        provider,
-        jobs: Math.round(sum(rows, (r) => r[3]) * scale),
-        minutes: Math.round(sum(rows, (r) => r[4]) * scale),
-        cost: cents(sum(rows, (r) => r[4] * r[5]) * scale - included),
-        includedCost: cents(included),
-      };
-    })
-    .toSorted((a, b) => b.jobs - a.jobs);
-
-  const topJobs: OverviewJob[] = JOBS.map(([repository, workflow, job, runs, avg, perMinute]) => {
-    const scaled = Math.max(1, Math.round(runs * scale));
+  const providers = groupLanes(lanes, (lane) => lane.runner.provider).map(([provider, rows]) => {
+    const { runs, minutes, cost } = tally(rows);
+    const free = included[provider as keyof typeof included]?.cost ?? 0;
     return {
-      repository,
-      workflow,
-      job,
-      runs: scaled,
-      avgMs: avg * S,
-      cost: cents(((scaled * avg) / 60) * perMinute),
+      provider,
+      jobs: runs,
+      minutes,
+      cost: cents(cost - free),
+      includedCost: cents(free),
     };
-  }).toSorted((a, b) => b.cost - a.cost);
+  });
+
+  const topJobs: OverviewJob[] = groupLanes(lanes, jobOf)
+    .map(([, rows]) => {
+      const { repository, workflow, job } = rows[0]!;
+      const { runs, runSeconds, cost } = tally(rows);
+      const avgMs = Math.round((runSeconds / runs) * S);
+      return { repository, workflow, job, runs, avgMs, cost: cents(cost) };
+    })
+    .toSorted((a, b) => b.cost - a.cost)
+    .slice(0, 5);
 
   const totals: OverviewTotals = {
     ...total,
     failed: sum(buckets, (b) => b.failed),
-    runP50Ms: 124 * S,
-    runP90Ms: 418 * S,
+    runP50Ms: Math.round(typicalMs),
+    runP90Ms: Math.round(slowMs),
     waitP50Ms: 6 * S,
     waitP90Ms: 48 * S,
   };
@@ -211,8 +186,8 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
   const prior: OverviewTotals = {
     jobs: Math.round(totals.jobs * 0.92),
     failed: Math.round(totals.failed * 1.08),
-    runP50Ms: 141 * S,
-    runP90Ms: 452 * S,
+    runP50Ms: Math.round(typicalMs * 1.14),
+    runP90Ms: Math.round(slowMs * 1.08),
     waitP50Ms: 14 * S,
     waitP90Ms: 83 * S,
     minutes: Math.round(totals.minutes * 0.95),
@@ -231,12 +206,12 @@ export function sampleOverview({ from, to }: { from: number; to: number }): Over
     buckets,
     comparison,
     providers,
-    included: Object.entries(INCLUDED).map(([provider, [minutes, cost]]) => ({
+    included: Object.entries(included).map(([provider, { cost }]) => ({
       provider,
-      minutes,
+      minutes: INCLUDED_MINUTES[provider as keyof typeof included],
       usd: null,
       platforms: null,
-      cost: cents(cost * scale),
+      cost: cents(cost),
     })),
     jobs: topJobs,
   };

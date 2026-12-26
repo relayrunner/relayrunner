@@ -160,6 +160,17 @@ Lists finished jobs newest first, with running and queued ones on top, as the ga
 
 Without `--workspace` it shows this machine's jobs and needs the machine's sign-in. With `--workspace` it shows every job in a workspace, on any runner, and each one names the runner it ran on. It takes the same filters and uses the same agent sign-in as [`order`](#order). `--workspace <id>` picks a workspace when that sign-in covers several.
 
+## `alerts`
+
+```sh
+relayrunner alerts                    # what's wrong in the workspace now
+relayrunner alerts --workspace ws_123 --json
+```
+
+Lists the workspace's open [alerts](/docs/dashboard/alerts), such as a provider that stopped starting jobs, jobs that keep waiting or a runner that's offline. Each one says when it started, how to fix it and which dashboard page helps. With `--json` it prints `{"alerts": [...]}`, which is empty when nothing is wrong.
+
+It uses the same agent sign-in as [`order`](#order). `order` and `jobs --workspace` also say when an alert is open. They print that line to stderr, so it never ends up in their JSON.
+
 ## `order`
 
 ```sh
@@ -167,6 +178,8 @@ relayrunner order                                  # the workspace's runner orde
 relayrunner order --repo acme/web                  # the order acme/web's jobs walk
 relayrunner order --json
 relayrunner order set machine github:80% 'runloft:$5' github
+relayrunner order set machine github:wait=10m depot   # new jobs go to depot while others wait on github
+relayrunner order set depot:max=32vcpu github   # new jobs go to github once depot has 32 vCPU of them
 relayrunner order set machine:personal github --repo acme/web
 relayrunner order reset --repo acme/web            # back on the workspace's order
 relayrunner order set github --router lite         # add or replace the lite router config
@@ -176,7 +189,7 @@ relayrunner order set machine github --yes --json  # save, then print the saved 
 
 Shows or replaces a [runner order](/docs/concepts/runner-order). `--repo` works on [one repo's own order](/docs/concepts/runner-order#one-repos-own-order), and `reset --repo` puts that repo back on the workspace's. `--router` works on a [router config](/docs/concepts/runner-order#router-configs), the order a relay picks with `router: lite`: `set --router` adds it when the workspace doesn't have it yet, and `remove --router` deletes it. The workspace's order lists its router configs at the end.
 
-`order set` replaces every step. Write each step as `provider[:cap][:once][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `'runloft:$5'` stops at $5 of spend this month, `'celesto:$10:once'` stops once a $10 [one-time limit](/docs/concepts/runner-order#one-time-limits) is used, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set`, `reset` and `remove` show the change and ask you to confirm; `--yes` skips the question. With `--yes --json`, `set` and `reset` print only the order the API saved, as JSON in the same shape `order --json` reads, so a script or an agent can check the result without parsing prose. `--json` needs `--yes` there, since a command that prints JSON can't stop to ask. `remove` doesn't take `--json`.
+`order set` replaces every step. Write each step as `provider[:cap][:once|:past-free|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip]`: `github:80%` stops at 80% of GitHub's included minutes, `github:80%:strict` also stops while those minutes can't be read (a [strict limit](/docs/concepts/runner-order#strict-minutes-limits)), `github:1500min` stops at 1,500 minutes, `'runloft:$5'` stops at $5 of spend this month, `'blacksmith:$5:past-free'` counts only what's spent after the provider's free minutes, `'celesto:$10:once'` stops once a $10 [one-time limit](/docs/concepts/runner-order#one-time-limits) is used, `github:wait=10m` [skips the step](/docs/concepts/runner-order#skip-a-step-when-jobs-wait) while jobs wait more than 10 minutes there, `depot:max=32vcpu` and `depot:max=20jobs` [send new jobs on](/docs/concepts/runner-order#limit-running-jobs) once that much is running or queued there, and `:skip` keeps a step in the order without sending it jobs. `machine` takes both kinds of self-hosted runner, and `machine:personal` or `machine:shared` takes one. Quote steps with `$` so your shell keeps it. Before saving, `set`, `reset` and `remove` show the change and ask you to confirm; `--yes` skips the question. With `--yes --json`, `set` and `reset` print only the order the API saved, as JSON in the same shape `order --json` reads, so a script or an agent can check the result without parsing prose. `--json` needs `--yes` there, since a command that prints JSON can't stop to ask. `remove` doesn't take `--json`.
 
 The first `order` command signs the CLI in as an agent: approve the code in your browser and pick the workspaces it may use. It then shows in Settings › Agents, where you turn on **Allow changes** before `set`, `reset` or `remove` can save, and where you can disconnect it. `--workspace <id>` picks a workspace when the sign-in covers several. This sign-in is separate from the machine's, and is kept in `~/.relayrunner/agent.json`. See [Security](/docs/reference/security#the-clis-agent-sign-in).
 

@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { loadPriceBook } from "../providers/prices/prices.ts";
-import { minuteRate } from "../reports/provider-report.ts";
+import { minuteRate } from "../reports/minute-rates.ts";
 import * as testing from "../testing.ts";
 import {
   COST_BASIS,
@@ -79,6 +79,19 @@ describe("estimateJobCost", () => {
       provider: "github",
       costMicros: Math.round(3 * perMinute * 1_000_000),
       costBasis: COST_BASIS.estimated,
+    });
+  });
+
+  test.each([
+    ["to the second", "depot-ubuntu-24.04-4", 2.5],
+    ["in whole minutes", "blacksmith-4vcpu-ubuntu-2404", 3],
+  ])("a provider that bills %s", async (_, label, minutes) => {
+    const book = await loadPriceBook(db);
+    const perMinute = minuteRate(book, [label], null, true, completedAt.getTime());
+    expect(perMinute).toBeGreaterThan(0);
+    expect(await estimate({ labels: [label], runnerGroupName: null })).toMatchObject({
+      usageType: USAGE_TYPE.subscription,
+      costMicros: Math.round(minutes * perMinute * 1_000_000),
     });
   });
 

@@ -1,11 +1,14 @@
 import {
   dollars,
   accessText,
+  backedUpText,
   fullText,
   minutesText,
+  minutesUnknownText,
   notSharedText,
   usedPercent,
   heldText,
+  runningLimitText,
   spendText,
   startLimitText,
   startsPerWindow,
@@ -24,6 +27,7 @@ import {
   providerSpendLimitText,
   methodDisabledText,
   RUNNER_LABELS,
+  runningText,
   type RunnerKey,
 } from "@relayrunner/runner-order";
 
@@ -55,19 +59,18 @@ const runnerOf = (walk: RouteWalk, key: RunnerKey) => walk[key][0] ?? RUNNER_LAB
 
 function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
   const { key, reason, paused, minutes, notShared = [], full = [] } = step;
+  const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
   switch (reason) {
-    case "minutes_limit": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+    case "minutes_limit":
       return minutes
         ? `${minutes.account || "this workspace"} at ${usedPercent(minutes)}% of ${kind}`
         : `past the ${kind} limit`;
-    }
-    case "minutes_runway": {
-      const kind = key === "github" ? "GitHub minutes" : `free ${RUNNER_LABELS[key]} minutes`;
+    case "minutes_runway":
       return minutes
         ? `${minutes.account || "this workspace"} near its ${kind} limit`
         : `near the ${kind} limit`;
-    }
+    case "minutes_unknown":
+      return `${kind} unknown, strict limit`;
     case "machine_paused":
       return pausedText(paused);
     case "machine_not_shared":
@@ -124,6 +127,14 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return `${RUNNER_LABELS[key]} spend limit reached`;
     case "method_disabled":
       return `${RUNNER_LABELS[key]} not available right now`;
+    case "backed_up":
+      return step.backlog
+        ? `${step.backlog.jobs} jobs waiting over ${step.backlog.minutes} min on ${RUNNER_LABELS[key]}`
+        : `jobs waiting on ${RUNNER_LABELS[key]}`;
+    case "running_limit":
+      return step.running
+        ? `${step.running.used} of ${runningText(step.running.limit, step.running.unit)} in use on ${RUNNER_LABELS[key]}`
+        : `${RUNNER_LABELS[key]} running all this step allows`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -140,6 +151,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
     case "minutes_limit":
     case "minutes_runway":
       return minutesText(reason, minutes, key);
+    case "minutes_unknown":
+      return minutesUnknownText(step.unknownMinutes, key);
     case "machine_paused": {
       const labels = machineLabels(walk);
       const fits = labels ? `with ${labels}` : "that fits";
@@ -199,6 +212,10 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${providerSpendLimitText(RUNNER_LABELS[key])}, so the Router skips it until a trial job goes through`;
     case "method_disabled":
       return `${methodDisabledText(RUNNER_LABELS[key])}, so the job went to the next runner`;
+    case "backed_up":
+      return `${backedUpText(RUNNER_LABELS[key], step.backlog)}, so the job went to the next runner`;
+    case "running_limit":
+      return `${runningLimitText(RUNNER_LABELS[key], step.running)}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }
@@ -213,10 +230,13 @@ export type WalkTone = "fallback" | "info";
  */
 export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } | null {
   const parts: string[] = [];
+  // Said last: the other steps are why it got the job.
+  let lastResort: string | null = null;
   let tone: WalkTone = "info";
   for (const step of walk.skipped) {
     const text = shortSkip(walk, step);
-    if (text) parts.push(text);
+    if (step.lastResort) lastResort = `${text}, but nothing else could take the job`;
+    else if (text) parts.push(text);
     if (
       !["not_configured", "public_repo", "batch_relay", "personal_account", "turned_off"].includes(
         step.reason,
@@ -224,6 +244,7 @@ export function walkSummary(walk: RouteWalk): { text: string; tone: WalkTone } |
     )
       tone = "fallback";
   }
+  if (lastResort) parts.push(lastResort);
   for (const key of walk.notInOrder) parts.push(`${key} is set but not in ${orderName(walk)}`);
   return parts.length ? { text: parts.join("; "), tone } : null;
 }
@@ -243,19 +264,22 @@ export interface WalkLine {
  * `runner` names where the answering step sent the job: its line reads "on <runner>".
  */
 export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
+  const on = runner ? `on ${runner}` : "";
   const lines: WalkLine[] = walk.skipped.map((step, index) => ({
     position: index + 1,
     key: step.key,
     runners: step.runners,
-    state: "skipped",
-    text: longSkip(walk, step),
+    state: step.lastResort ? "ran" : "skipped",
+    text: step.lastResort
+      ? [on, `as a last resort: ${shortSkip(walk, step)}`].filter(Boolean).join(" ")
+      : longSkip(walk, step),
   }));
-  if (walk.step)
+  if (walk.step && !walk.skipped.some((step) => step.lastResort))
     lines.push({
       position: lines.length + 1,
       key: walk.step,
       state: "ran",
-      text: runner ? `on ${runner}` : "",
+      text: on,
     });
   // Once a runner took the job, the providers its labels name but the order leaves out are noise:
   // a relay often lists every provider. They only help explain a job nothing could take.

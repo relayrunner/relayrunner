@@ -4,46 +4,108 @@
 // workspace starts with, `no-blacksmith` a workspace that hasn't connected Blacksmith, so its step
 // can't stop at the free minutes yet, `no-groundbox` the same for Groundbox,
 // `sponsored-groundbox` a Groundbox team on a plan without free minutes, `boat` (connected) or
-// `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
-import { DEFAULT_RUNNER_ORDER, type FreeMinutesProvider } from "@relayrunner/runner-order";
+// `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, `caps` steps capped in minutes and in dollars, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
+import {
+  DEFAULT_RUNNER_ORDER,
+  type FreeMinutesProvider,
+  nextReset,
+  type RunnerOrder,
+} from "@relayrunner/runner-order";
+import type { HostedProviderId } from "@relayrunner/providers";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
+import { linuxPrice } from "./shared.ts";
 import type { RouterConfigOrder, RepoRunnerOrder, RunnerOrderResponse } from "../runner-order.ts";
+import {
+  daysThisMonth,
+  groupLanes,
+  includedUsed,
+  REPOSITORIES,
+  sampleLanes,
+  sum,
+  tally,
+} from "./ledger.ts";
 import { sampleParam } from "./param.ts";
 
-/** acme/site has its own order: `?repo=acme/site` shows it, another repo the workspace's. `?router=lite` is the one router config. */
+/**
+ * The workspace's order: machines, then what's included with GitHub, then runner clouds up to a cap,
+ * as the sample's jobs went (ledger.ts).
+ */
+export const SAMPLE_ORDER: RunnerOrder = {
+  steps: [
+    { key: "machine" },
+    { key: "github", limit: { percent: 100 } },
+    { key: "blacksmith", spendLimit: { usd: 250 } },
+    { key: "depot", spendLimit: { usd: 100 } },
+    { key: "ubicloud", spendLimit: { usd: 20 } },
+    { key: "github" },
+  ],
+};
+
+// The orders saved so far, until the page reloads. acme/site starts with its own, and `lite` is the
+// one router config. `null` is the workspace's before anyone saves it, which `?sample=` picks.
+const saved: {
+  workspace: RunnerOrder | null;
+  repos: Map<string, RunnerOrder>;
+  routers: Map<string, RunnerOrder>;
+} = {
+  workspace: null,
+  repos: new Map([
+    ["acme/site", { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] }],
+  ]),
+  routers: new Map([
+    ["lite", { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] }],
+  ]),
+};
+
+const repositoryId = (repo: string) => REPOSITORIES[repo as keyof typeof REPOSITORIES] ?? 1;
+
+/** The workspace's order, a repo's (its own, or the workspace's), or a router config's. */
 export function sampleRunnerOrder(
   repo: string | null,
   name: string | null = null,
 ): RunnerOrderResponse | RepoRunnerOrder | RouterConfigOrder {
-  const workspace = sampleWorkspaceOrder();
-  if (name === "lite")
+  if (name) {
+    const order = saved.routers.get(name);
+    if (!order) throw new Error(`No router config named ${name}`);
+    return { order, isDefault: false, scope: "router", name, canEdit: true };
+  }
+  const workspace = saved.workspace
+    ? { order: saved.workspace, isDefault: false }
+    : sampleWorkspaceOrder();
+  if (repo) {
+    const own = saved.repos.get(repo);
     return {
-      order: { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] },
-      isDefault: false,
-      scope: "router",
-      name,
-      canEdit: true,
-    };
-  if (name) throw new Error(`No router config named ${name}`);
-  if (repo === "acme/site")
-    return {
-      order: { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] },
-      isDefault: false,
-      scope: "repository",
+      ...(own ? { order: own, isDefault: false } : workspace),
+      scope: own ? "repository" : "workspace",
       repository: repo,
-      repositoryId: 2,
+      repositoryId: repositoryId(repo),
       canEdit: true,
     };
-  if (repo)
-    return { ...workspace, scope: "workspace", repository: repo, repositoryId: 1, canEdit: true };
+  }
   return {
     ...workspace,
-    ownOrders: [{ repositoryId: 2, repository: "acme/site" }],
-    routerConfigs: [{ name: "lite" }],
+    ownOrders: [...saved.repos.keys()].map((repository) => ({
+      repositoryId: repositoryId(repository),
+      repository,
+    })),
+    routerConfigs: [...saved.routers.keys()].map((router) => ({ name: router })),
   };
+}
+
+/** Saves an order as the API would, or removes a repo's or router config's with `null`. */
+export function saveSampleOrder(
+  repo: string | null,
+  name: string | null,
+  order: RunnerOrder | null,
+) {
+  const [orders, key] = name ? [saved.routers, name] : [saved.repos, repo];
+  if (!key) saved.workspace = order;
+  else if (order) orders.set(key, order);
+  else orders.delete(key);
+  return order || !name ? sampleRunnerOrder(repo, name) : { router: name };
 }
 
 function sampleWorkspaceOrder(): RunnerOrderResponse {
@@ -69,12 +131,34 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
       isDefault: false,
     };
+  // An Avrea step stopping at 90% of Avrea's free minutes (?sample=avrea, or ?sample=no-avrea
+  // without a connection).
+  if (sample === "avrea" || sample === "no-avrea")
+    return {
+      order: {
+        steps: [{ key: "machine" }, { key: "avrea", limit: { percent: 90 } }, { key: "github" }],
+      },
+      isDefault: false,
+    };
   // A workspace with no runner cloud's GitHub App, using them through the balance only
   // (?sample=balance-only).
   if (sample === "balance-only")
     return {
       order: {
         steps: [{ key: "groundbox" }, { key: "boat" }, { key: "machine" }, { key: "github" }],
+      },
+      isDefault: false,
+    };
+  if (sample === "caps")
+    return {
+      order: {
+        steps: [
+          { key: "github", limit: { percent: 100, minutes: 1500 } },
+          { key: "blacksmith", spendLimit: { usd: 200, pastFree: true } },
+          { key: "checklane", limit: { percent: 100, minutes: 1000 } },
+          { key: "groundbox", spendLimit: { usd: 10 } },
+          { key: "machine" },
+        ],
       },
       isDefault: false,
     };
@@ -102,6 +186,44 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // GitHub-hosted passes new jobs on while others wait too long there (?sample=max-wait).
+  if (sample === "max-wait")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "github", maxWait: { minutes: 10 } },
+          { key: "blacksmith", limit: { percent: 80 }, maxWait: { minutes: 5 } },
+          { key: "depot" },
+        ],
+      },
+      isDefault: false,
+    };
+  // Hosted steps that pass new jobs on once they're full (?sample=max-running).
+  if (sample === "max-running")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "namespace", maxRunning: { vcpus: 32 }, spendLimit: { usd: 50 } },
+          { key: "depot", maxRunning: { jobs: 20 }, maxWait: { minutes: 5 } },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
+  // Strict minutes limits, with GitHub's last read failed (?sample=strict, ?sample=strict-stale).
+  if (sample === "strict" || sample === "strict-stale")
+    return {
+      order: {
+        steps: [
+          { key: "github", limit: { percent: 90, strict: true } },
+          { key: "blacksmith", limit: { percent: 80, strict: true } },
+          { key: "machine" },
+        ],
+      },
+      isDefault: false,
+    };
   // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
   if (sample === "low-balance")
     return {
@@ -110,24 +232,28 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
     };
   if (sample === "enterprise" || sample === "personal")
     return { order: { steps: [{ key: "machine" }, { key: "github" }] }, isDefault: false };
-  return {
-    order: {
-      steps: [
-        { key: "github", limit: { percent: 100 } },
-        { key: "machine" },
-        sample === "no-blacksmith"
-          ? { key: "blacksmith" }
-          : { key: "blacksmith", limit: { percent: 100 } },
-        { key: "boat", spendLimit: { usd: 50 } },
-        sample === "no-groundbox"
-          ? { key: "groundbox" }
-          : { key: "groundbox", limit: { percent: 100 } },
-        { key: "depot" },
-        { key: "github" },
-      ],
-    },
-    isDefault: false,
-  };
+  // Steps that stop at a runner cloud's free minutes (?sample=no-blacksmith, no-groundbox or
+  // sponsored-groundbox).
+  if (sample === "no-blacksmith" || sample?.endsWith("-groundbox"))
+    return {
+      order: {
+        steps: [
+          { key: "github", limit: { percent: 100 } },
+          { key: "machine" },
+          sample === "no-blacksmith"
+            ? { key: "blacksmith" }
+            : { key: "blacksmith", limit: { percent: 100 } },
+          { key: "boat", spendLimit: { usd: 50 } },
+          sample === "no-groundbox"
+            ? { key: "groundbox" }
+            : { key: "groundbox", limit: { percent: 100 } },
+          { key: "depot" },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
+  return { order: SAMPLE_ORDER, isDefault: false };
 }
 
 export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinutes {
@@ -140,7 +266,29 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
       plan: "sponsored",
       balanceUsd: 50,
     };
-  return sampleFreeMinutes(provider, sample !== `no-${provider}` && sample !== "balance-only");
+  const free = sampleFreeMinutes(
+    provider,
+    sample !== `no-${provider}` && sample !== "balance-only",
+    reportedDays[provider] ?? resetDays[provider],
+  );
+  if (provider !== "blacksmith" || free.status !== "ok") return free;
+  // What the sample's jobs have used this month (ledger.ts).
+  const direct = groupLanes(
+    sampleLanes(daysThisMonth()).filter(
+      ({ route, runner }) => route === "direct" && runner.provider === provider,
+    ),
+    (lane) => lane.job,
+  ).map(([job, lanes]) => {
+    const { repository, workflow } = lanes[0]!;
+    return { repository, workflow, job, minutes: tally(lanes).minutes };
+  });
+  const usedMinutes = includedUsed(provider).minutes;
+  return {
+    ...free,
+    usedMinutes,
+    burnRatePerHour: Math.round(usedMinutes / daysThisMonth() / 24),
+    direct: { minutes: sum(direct, (each) => each.minutes), jobs: direct },
+  };
 }
 
 /**
@@ -175,20 +323,39 @@ export function sampleRouterConnections() {
   };
 }
 
-// The API's answer: this month's spend and each one-time limit's.
+// The days Groundbox, Avrea and Depot report, which count until another is picked on the Router page.
+const reportedDays: NonNullable<ProviderSpend["reportedDays"]> = {
+  groundbox: 12,
+  avrea: 1,
+  depot: 1,
+};
+const resetDays: NonNullable<ProviderSpend["resetDays"]> = { ...reportedDays };
+export function setSampleResetDay(provider: HostedProviderId, day: number) {
+  const previous = resetDays[provider] ?? 1;
+  resetDays[provider] = day;
+  return { provider, day, previous, resetsAt: nextReset(Date.now(), day).toISOString() };
+}
+
+// The API's answer: this month's spend (free minutes included, with what one is worth), each one-time limit's, and the days months reset on.
 export function sampleProviderSpend(): {
   spend: ProviderSpend["month"];
   totals: ProviderSpend["totals"];
+  freeMinuteUsd: ProviderSpend["freeMinuteUsd"];
+  resetDays: ProviderSpend["resetDays"];
+  reportedDays: ProviderSpend["reportedDays"];
 } {
+  const lanes = sampleLanes(daysThisMonth());
+  const spent = (provider: string) =>
+    Math.round(tally(lanes.filter((lane) => lane.runner.provider === provider)).cost * 100) / 100;
   return {
     spend: {
       boat: 41.6,
-      depot: 12.4,
-      blacksmith: 0,
+      depot: spent("depot"),
+      blacksmith: spent("blacksmith"),
       namespace: 7.25,
       lizard: 3.1,
       warpbuild: 18.9,
-      ubicloud: 4.4,
+      ubicloud: spent("ubicloud"),
       starsling: 9.75,
       monkci: 22.3,
       runloft: 6.8,
@@ -196,8 +363,17 @@ export function sampleProviderSpend(): {
       latchkey: 27.5,
       celesto: 2.05,
       instabox: 11.6,
-      groundbox: 5.4,
+      groundbox: 14.4,
     },
     totals: { luxor: 6.2 },
+    freeMinuteUsd: {
+      blacksmith: linuxPrice("blacksmith", 2) ?? 0,
+      groundbox: linuxPrice("groundbox", 2) ?? 0,
+      checklane: linuxPrice("checklane", 2) ?? 0,
+      jog: linuxPrice("jog", 2) ?? 0,
+      avrea: linuxPrice("avrea", 2) ?? 0,
+    },
+    resetDays,
+    reportedDays,
   };
 }

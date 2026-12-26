@@ -1,4 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
+import { minutesCheck, type MinutesUsage } from "../../routing/minutes-rule.ts";
 import { blacksmithDirectMinutes, blacksmithMinutes } from "./blacksmith-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
@@ -65,9 +66,11 @@ describe("blacksmithMinutes", () => {
     });
     const rejected = await workspace();
     await connect(rejected, { failure: "token_rejected" });
-    expect(await blacksmithMinutes(createDb(env.DB), rejected, now)).toMatchObject({
-      status: "not_available",
-      reason: "token_rejected",
+    const usage: MinutesUsage = await blacksmithMinutes(createDb(env.DB), rejected, now);
+    expect(usage).toMatchObject({ status: "not_available", reason: "token_rejected" });
+    // Its count isn't read, so a strict limit mustn't take it for no minutes used.
+    expect(minutesCheck(usage, { percent: 80, strict: true }, now)).toMatchObject({
+      reason: "minutes_unknown",
     });
   });
 
@@ -106,7 +109,30 @@ describe("blacksmithMinutes", () => {
       // 720 / 2 vCPUs over 6 hours.
       burnRatePerHour: 60,
       cycleStart: "2026-11-01T00:00:00.000Z",
+      resetsAt: "2026-12-01T00:00:00.000Z",
       syncedAt: new Date(now - hour).toISOString(),
+      readAt: new Date(now - hour).toISOString(),
+    });
+  });
+
+  test("counts from the day set for Blacksmith", async () => {
+    const id = await workspace();
+    await connect(id);
+    const db = createDb(env.DB);
+    const { installationId } = (await db.query.workspace.findFirst({
+      where: (t, { eq }) => eq(t.id, id),
+    }))!;
+    await db
+      .insert(schema.providerResetDay)
+      .values({ installationId: installationId!, provider: "blacksmith", day: 15 });
+    await db.insert(schema.providerDailyUsage).values([
+      { workspaceId: id, ...day("2026-11-14T00:00:00Z", 1000) },
+      { workspaceId: id, ...day("2026-11-15T00:00:00Z", 400) },
+    ]);
+    expect(await blacksmithMinutes(db, id, now)).toMatchObject({
+      usedMinutes: 200,
+      cycleStart: "2026-11-15T00:00:00.000Z",
+      resetsAt: "2026-12-15T00:00:00.000Z",
     });
   });
 
@@ -211,6 +237,19 @@ describe("GET /providers/spend", () => {
     );
     const response = await testing.call(env, "/providers/spend", active);
     expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({ spend: {}, totals: {} });
+    expect(await response.json()).toEqual({
+      spend: {},
+      billed: {},
+      freeMinuteUsd: {
+        blacksmith: expect.any(Number),
+        groundbox: expect.any(Number),
+        checklane: expect.any(Number),
+        jog: expect.any(Number),
+        avrea: expect.any(Number),
+      },
+      totals: {},
+      resetDays: {},
+      reportedDays: {},
+    });
   });
 });

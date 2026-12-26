@@ -1,14 +1,29 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
-import { createTestEnv } from "../testing.ts";
+import { createTestEnv, onPostgres } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
+import { overloadedD1 } from "../testing-d1.ts";
 
 const github = vi.hoisted(() => ({
   mint: vi.fn(),
   token: vi.fn(async () => "ghs_test"),
   scope: vi.fn(async () => ({ kind: "repo", repo: "acme/app" })),
   jobStatus: vi.fn(),
+}));
+// A runner that GitHub hands one relay job.
+const runner = vi.hoisted(() => ({ claim: vi.fn(), complete: vi.fn() }));
+vi.mock("../routing/runner-protocol.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../routing/runner-protocol.ts")>()),
+  latestRunnerVersion: async () => "2.330.0",
+  decodeJitConfig: () => ({}),
+  RunnerClient: class {
+    claim = runner.claim;
+    complete = runner.complete;
+    openSession = async () => {};
+    closeSession = async () => {};
+    poll = async () => ({ runner_request_id: "1" });
+  },
 }));
 vi.mock("../github/actions-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
@@ -18,6 +33,11 @@ vi.mock("../github/actions-api.ts", async (importOriginal) => ({
       ? { status, conclusion: null, runnerName: null, startedAt: null, completedAt: null }
       : null;
   },
+}));
+const createCheckRun = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("../github/repos-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../github/repos-api.ts")>()),
+  createCheckRun,
 }));
 vi.mock("../github/workspace-token.ts", () => ({ workspaceInstallationToken: github.token }));
 vi.mock("../github/installations.ts", async (importOriginal) => ({
@@ -107,6 +127,191 @@ describe("PickRunner", () => {
     expect(github.mint).not.toHaveBeenCalled();
     expect(await pick.rescue(work)).toBe("settled");
     expect(state.data.get("work")).toBeUndefined();
+  });
+});
+
+describe("a claimed relay while D1 is overloaded", () => {
+  const route = vi.fn();
+  let env: Env;
+  let pick: InstanceType<typeof PickRunner>;
+  let endsAt: number;
+
+  // The relay's job as the runner protocol sends it, with `auto` for its runner.
+  const dictionary = (values: Record<string, string>) => ({
+    t: 2,
+    d: Object.entries(values).map(([k, v]) => ({ k, v })),
+  });
+  const contextData = {
+    github: dictionary({
+      repository: "acme/app",
+      run_id: "9001",
+      run_attempt: "1",
+      workflow: "CI",
+      workflow_ref: "acme/app/.github/workflows/ci.yml@refs/heads/main",
+      sha: "a".repeat(40),
+    }),
+    inputs: dictionary({ github: "auto" }),
+  };
+  const lintStep = {
+    type: "action",
+    reference: { type: "repository", name: "relayrunner/actions", path: "checks/lint" },
+    inputs: { type: 2, map: [{ Key: "tools", Value: "oxlint" }] },
+  };
+
+  beforeEach(async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const fn of [...Object.values(github), ...Object.values(runner), route]) fn.mockReset();
+    createCheckRun.mockClear();
+    github.token.mockResolvedValue("ghs_test");
+    github.scope.mockResolvedValue({ kind: "repo", repo: "acme/app" });
+    github.mint.mockResolvedValue({
+      jit: { runnerId: 9, encodedJitConfig: "", labels: ["relayrunner"] },
+      scope: { kind: "repo", repo: "acme/app" },
+    });
+    route.mockResolvedValue({
+      runner: "ubuntu-latest",
+      step: "github",
+      skipped: [],
+      notInOrder: [],
+    });
+
+    env = await createTestEnv();
+    for (const sql of [
+      "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
+      "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (70, 7, 'acme/app', true, ?1, ?1, ?1)",
+    ])
+      await env.DB.prepare(sql).bind(Date.now()).run();
+    endsAt = 0;
+    pick = new PickRunner(
+      memoryState().ctx as never,
+      {
+        ...env,
+        DB: overloadedD1(env.DB, () => endsAt),
+        ROUTER: { getByName: () => ({ route }) },
+      } as never,
+    );
+    await pick.start(work);
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // The overload starts once the runner has the job.
+  async function run(outageMs: number, steps: unknown[] = []) {
+    await start(outageMs, { steps })();
+  }
+
+  // The same, to look at it midway: the runner waits `waitMs` for its job, and the result finishes it.
+  function start(outageMs: number, { steps = [] as unknown[], waitMs = 0 } = {}) {
+    runner.claim.mockImplementation(async () => {
+      if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+      endsAt = Date.now() + outageMs;
+      return {
+        message: {
+          jobId: "job-1",
+          jobDisplayName: "relay-test / RelayRunner",
+          plan: { planId: "plan-1" },
+          steps,
+          contextData,
+        },
+      };
+    });
+    const alarm = pick.alarm();
+    return async () => {
+      await vi.runAllTimersAsync();
+      await alarm;
+    };
+  }
+
+  test("waits out a short one, and routes the job once", async () => {
+    await run(20_000);
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
+      outputs: { runner: "ubuntu-latest" },
+    });
+  });
+
+  test("ends the job with the reason after a long one", async () => {
+    await run(20 * 60_000);
+    expect(route).not.toHaveBeenCalled();
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+      error: expect.stringContaining("Re-run the failed jobs to try again"),
+    });
+    // A re-run couldn't clear it: only a recorded decision says there is one.
+    expect(createCheckRun).not.toHaveBeenCalled();
+  });
+
+  test("answers within the 10 minutes GitHub gives a claimed job", async () => {
+    let answeredAt = Infinity;
+    runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));
+    const claimedAt = Date.now();
+    await run(60 * 60_000);
+    expect(answeredAt - claimedAt).toBeLessThan(9 * 60_000);
+  });
+
+  test("still counts as running while it waits, so the sweep leaves its runner alone", async () => {
+    const finish = start(20 * 60_000, { waitMs: 4 * 60_000 });
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(await pick.active()).toBe(true);
+    await finish();
+  });
+
+  test("ends a check that couldn't run", async () => {
+    // No LintRunner to run it, as when its object is reset.
+    await run(0, [lintStep]);
+    expect(route).not.toHaveBeenCalled();
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+      error: expect.stringContaining("couldn't run this check"),
+    });
+  });
+
+  // The Router's object can't be reached for `ms` once the runner has the job.
+  function unreachableRouter(ms: number) {
+    const decision = { runner: "ubuntu-latest", step: "github", skipped: [], notInOrder: [] };
+    route.mockImplementation(async () => {
+      if (Date.now() < endsAt + ms) throw new Error("internal error; reference = abc123");
+      return decision;
+    });
+  }
+
+  // Fake time runs out before a real connection answers, so these two can't run on Postgres.
+  test.skipIf(onPostgres)(
+    "asks again, as the same question, while the Router can't be reached",
+    async () => {
+      unreachableRouter(5 * 60_000);
+      await run(0);
+      expect(runner.complete).toHaveBeenCalledTimes(1);
+      expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
+        outputs: { runner: "ubuntu-latest" },
+      });
+      expect(route.mock.calls.length).toBeGreaterThan(2);
+      expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
+      // Nothing for Workers Issues to alert on.
+      expect(console.error).not.toHaveBeenCalled();
+    },
+  );
+
+  test.skipIf(onPostgres)("ends the job in time when the Router stays unreachable", async () => {
+    unreachableRouter(Infinity);
+    let answeredAt = Infinity;
+    runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));
+    const claimedAt = Date.now();
+    await run(0);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", expect.anything());
+    expect(answeredAt - claimedAt).toBeLessThan(9 * 60_000);
+  });
+
+  test("ends the job at once when the Router fails for another reason", async () => {
+    route.mockRejectedValue(new Error("x is not a function"));
+    await run(0);
+    expect(route).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", expect.anything());
   });
 });
 

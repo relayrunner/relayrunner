@@ -119,7 +119,7 @@ sequenceDiagram
   end
 ```
 
-No VM or runner binary is involved. The Durable Object does what GitHub's runner program does on a machine (`RunnerClient` in `apps/api/src/routing/runner-protocol.ts`). It signs a JWT with the RSA key to get an access token, opens a session, and long-polls for work. It reports a recent official runner version, because GitHub won't send jobs to an old one.
+No VM or runner binary is involved. The Durable Object does what GitHub's runner program does on a machine (`RunnerClient` in `apps/api/src/routing/runner-protocol.ts`). It signs a JWT with the RSA key to get an access token, opens a session, and long-polls for work. It reports the newest official runner version, because GitHub won't send jobs to an old one. The version comes from the releases the hourly cron saves in the database (`apps/api/src/machines/runner-releases.ts`), so a pick doesn't wait on github.com for it.
 
 ### 5. GitHub decides whether to offer the job
 
@@ -148,7 +148,11 @@ flowchart LR
   D --> X
 ```
 
-The PickRunner claims the job and completes it without running any steps. A job made only of `relayrunner/actions/checks/*` steps is answered as a check (`apps/api/src/checks/native-checks.ts`). Otherwise the workspace's Router picks a runner (see routing), and the relay completes with a `runner` output or fails with a reason. The decision is recorded for the Activity page. A JIT runner gets one job, so GitHub removes it afterwards. The PickRunner logs `relayrunner pick finished` with a `result`: `routed`, `no_runner`, `check_passed`, `check_failed`, `no-job` or `error`.
+The PickRunner claims the job and completes it without running any steps. A job made only of `relayrunner/actions/checks/*` steps is answered as a check (`apps/api/src/checks/native-checks.ts`). Otherwise the workspace's Router picks a runner (see routing), and the relay completes with a `runner` output or fails with a reason. The decision is recorded for the Activity page.
+
+GitHub hands a job over once, and the token that answers it is only in the PickRunner's memory, so a claimed job can't be left to a later try. GitHub ends a claimed job as failed after 10 minutes unless its runner renews it, which the PickRunner doesn't. While it picks, D1 reads are retried for up to 8 minutes instead of about a second (`outlastOverload` in `apps/api/src/db/retry.ts`), and the Router keeps to the same deadline. When the call to the Router itself fails on Cloudflare's side, such as its object being unreachable, the PickRunner asks again until that deadline (`retryObjectCall`). Every try carries the same `routeId`, the id of the route, place in line or label the job gets, and the Router keeps each answer by it for 10 minutes. So a job whose answer got lost is still routed and counted once, and a try that was cut off midway doesn't leave a second machine or balance hold behind. If the pick still fails, the job completes as failed with a message to re-run it, and a `pick.errored` line has the cause. That pick posts no **RelayRunner: couldn't route** check, because no decision was recorded for a re-run to clear it by. A deploy that stops the PickRunner after the claim still leaves the job in progress until GitHub ends it.
+
+A JIT runner gets one job, so GitHub removes it afterwards. The PickRunner logs `relayrunner pick finished` with a `result`: `routed`, `no_runner`, `check_passed`, `check_failed`, `no-job` or `error`.
 
 ## Who gets the job: labels and runner groups
 

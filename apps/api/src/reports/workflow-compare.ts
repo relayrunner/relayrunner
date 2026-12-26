@@ -9,28 +9,28 @@
 // Costs are list prices, priced like an evaluation's results (runUsd): billed minutes times the
 // runner's per-minute price, free in public repos and on machines and self-hosted runners.
 //
-// Database cost: workflowCosts is one range of job_timing_installation_idx over the window, grouped
-// by run and runner, so a row per run and runner rather than per job. workflowReport is a range of
+// Database cost: workflowCosts reads the window's prices and repos, and its jobs come from
+// readRunParts (run-parts.ts), a row per run and runner. workflowReport is a range of
 // job_timing_job_idx (repository, workflow) over the window, capped at JOB_LIMIT rows.
 import { environmentFor, environmentProvider, nameMachines } from "./environments.ts";
-import { billedMinutes } from "./runner-rates.ts";
-import { inWorkspace, matrixName, RAN, BILLED_MINUTES } from "./job-sql.ts";
-import { jobFilterSql } from "./run-filters.ts";
+import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
+import { inWorkspace, matrixName, RAN } from "./job-sql.ts";
+import type { RunPart } from "./run-parts.ts";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import type {
   FastestRunner,
-  RunFilters,
   WorkflowCost,
   WorkflowJobStat,
   WorkflowReport,
   WorkflowRunner,
   WorkflowRunPoint,
 } from "@relayrunner/api-types";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { EVALUABLE_PROVIDERS, jobRate, median } from "./evaluations.ts";
 import { type Environment, FEW_RUNS } from "./job-times.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { repoPrivacy } from "./repo-privacy.ts";
 import { type Window, windowDays } from "./report-window.ts";
 
 const timing = schema.jobTiming;
@@ -41,59 +41,8 @@ export const BASELINE = "github:linux-2-core";
 /** Most job rows one workflow page reads, newest first. */
 export const JOB_LIMIT = 5000;
 
-// D1 allows 100 bound parameters a statement.
-const CHUNK = 90;
-
-/** Whether each repository is private, by id. Unknown repos are left out (priced as private). */
-async function repoPrivacy(db: Db, ids: number[]) {
-  const privacy = new Map<number, boolean>();
-  for (let i = 0; i < ids.length; i += CHUNK) {
-    const rows = await db
-      .select({ id: schema.githubRepository.id, private: schema.githubRepository.private })
-      .from(schema.githubRepository)
-      .where(inArray(schema.githubRepository.id, ids.slice(i, i + CHUNK)));
-    for (const row of rows) privacy.set(row.id, row.private);
-  }
-  return privacy;
-}
-
 const key = (repositoryId: number, workflow: string | null) =>
   `${repositoryId}\u001f${workflow ?? ""}`;
-
-interface RunPart {
-  repository_id: number;
-  run_id: number;
-  run_attempt: number;
-  workflow_name: string | null;
-  labels: string;
-  runner_group_name: string | null;
-  machine_id: string | null;
-  jobs: number;
-  ok: number;
-  billed: number;
-  run_ms: number;
-  first_queued: number;
-  last_completed: number;
-}
-
-/** Each run's jobs in the window, a row per runner they ran on. */
-function runPartsQuery(workspaceId: string, { from, to }: Window, filters: RunFilters) {
-  return sql`
-    select ${timing.repositoryId} as repository_id, ${timing.runId} as run_id,
-      ${timing.runAttempt} as run_attempt, min(${timing.workflowName}) as workflow_name,
-      ${timing.labels} as labels, ${timing.runnerGroupName} as runner_group_name,
-      ${timing.machineId} as machine_id, count(*) as jobs,
-      sum(coalesce(${timing.conclusion} = 'success', 0)) as ok,
-      sum(${BILLED_MINUTES}) as billed,
-      sum(${timing.completedAt} - ${timing.startedAt}) as run_ms,
-      min(coalesce(${timing.queuedAt}, ${timing.startedAt})) as first_queued,
-      max(${timing.completedAt}) as last_completed
-    from ${timing}
-    where ${inWorkspace(workspaceId)} and ${timing.completedAt} >= ${from}
-      and ${timing.completedAt} < ${to} and ${RAN} and ${jobFilterSql(filters)}
-    group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}, ${timing.labels},
-      ${timing.runnerGroupName}, ${timing.machineId}`;
-}
 
 interface WholeRun {
   workflow: string;
@@ -142,34 +91,47 @@ function medianUsd(values: (number | null)[]) {
   return sorted.length % 2 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2;
 }
 
-/** Each workflow's cost per run, runners, fastest runner and totals in the window, by workflowKey. */
+/**
+ * Each workflow's cost per run, runners, fastest runner and totals, by workflowKey, from its runs'
+ * jobs (readRunParts).
+ */
 export async function workflowCosts(
   db: Db,
   workspaceId: string,
-  window: Window,
-  filters: RunFilters = {},
+  finished: RunPart[],
 ): Promise<Map<string, WorkflowCost>> {
-  const [parts, book] = await Promise.all([
-    db.all<RunPart>(runPartsQuery(workspaceId, window, filters)),
-    loadWorkspacePriceBook(db, { workspaceId }),
-  ]);
-  const privacy = await repoPrivacy(db, [...new Set(parts.map((part) => part.repository_id))]);
+  // A run whose jobs finished on both sides of a split has parts from each, added up below.
+  const parts = finished.filter((part) => part.ran && !part.pick);
+  const book = await loadWorkspacePriceBook(db, { workspaceId });
+  const privacy = await repoPrivacy(
+    db,
+    parts.map((part) => part.repository_id),
+  );
 
   const runs = new Map<string, WholeRun & { first: number; last: number; runMs: number }>();
+  const billedOn = billedMinutesReader();
   for (const part of parts) {
     const labels = JSON.parse(part.labels) as string[];
+    const first = part.ran_from ?? part.first_queued!;
+    const last = part.ran_to ?? part.last_completed;
     const env = environmentFor(labels, part.runner_group_name, part.machine_id).key;
     const rate = jobRate(
       book,
       { labels, runnerGroupName: part.runner_group_name },
       privacy.get(part.repository_id),
-      Number(part.last_completed),
+      last,
     );
-    const usd = rate === null ? null : Number(part.billed) * rate;
+    const billed = billedOn(
+      labels,
+      part.runner_group_name,
+      Number(part.run_ms),
+      Number(part.billed),
+    );
+    const usd = rate === null ? null : billed * rate;
 
     const id = `${part.repository_id}:${part.run_id}:${part.run_attempt}`;
     const run = runs.get(id);
-    const ok = Number(part.ok) === Number(part.jobs);
+    const ok = Number(part.ok) === Number(part.ran);
     if (!run) {
       runs.set(id, {
         workflow: key(part.repository_id, part.workflow_name),
@@ -178,8 +140,8 @@ export async function workflowCosts(
         usd,
         environment: env,
         environments: new Set([env]),
-        first: Number(part.first_queued),
-        last: Number(part.last_completed),
+        first,
+        last,
         runMs: Number(part.run_ms),
         spentUsd: usd ?? 0,
       });
@@ -191,8 +153,8 @@ export async function workflowCosts(
     run.usd = run.usd === null || usd === null ? null : run.usd + usd;
     if (run.environment !== env) run.environment = null;
     run.environments.add(env);
-    run.first = Math.min(run.first, Number(part.first_queued));
-    run.last = Math.max(run.last, Number(part.last_completed));
+    run.first = Math.min(run.first, first);
+    run.last = Math.max(run.last, last);
   }
 
   const byWorkflow = Map.groupBy(runs.values(), (run) => run.workflow);
@@ -205,7 +167,9 @@ export async function workflowCosts(
       for (const env of run.environments) counts.set(env, (counts.get(env) ?? 0) + 1);
     workflows.set(workflow, {
       usd: medianUsd(passed.map((run) => run.usd)),
-      environments: [...counts].sort((a, b) => b[1] - a[1]).map(([env]) => env),
+      environments: [...counts]
+        .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+        .map(([env]) => env),
       fastest: fastestRunner(passed),
       runMs: list.reduce((sum, run) => sum + run.runMs, 0),
       spentUsd: list.reduce((sum, run) => sum + run.spentUsd, 0),
@@ -294,7 +258,7 @@ export async function workflowReport(
       environment: env.key,
       ms,
       waitMs: job.queuedAt ? Math.max(0, job.startedAt!.getTime() - job.queuedAt.getTime()) : null,
-      usd: rate === null ? null : billedMinutes(ms) * rate,
+      usd: rate === null ? null : jobBilledMinutes(job.labels, job.runnerGroupName, ms) * rate,
     };
   });
   await nameMachines(db, workspaceId, envs);

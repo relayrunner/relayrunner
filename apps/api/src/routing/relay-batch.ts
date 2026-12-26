@@ -114,5 +114,8 @@ export const batchSize = (entries: BatchEntry[]) =>
 export const legName = (name: string, leg: number | undefined) =>
   leg === undefined ? name : `${name} (${leg + 1})`;
 
+/** The entry a leg's name (legName) belongs to: `shards` for `shards (2)`, null without a leg. */
+export const entryOfLeg = (name: string) => / \(\d+\)$/.exec(name) && name.replace(/ \(\d+\)$/, "");
+
 const isMapping = (value: unknown): value is Record<string, unknown> =>
   isRecord(value) && !Array.isArray(value);

@@ -16,6 +16,7 @@ import { DAY_MS } from "@/lib/job-times";
 import { providerColors } from "@/lib/provider-colors";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
+import { minutes } from "@/lib/usage";
 import { SetupChip } from "@/features/provider/connection-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import {
@@ -262,9 +263,9 @@ function MinutesChart({
         }))}
         bucketMs={overview.bucketMs}
         series={shown}
-        format={(minutes) => `${minutes.toLocaleString()} min`}
+        format={(value) => `${minutes(value)} min`}
         label={`${title} by provider`}
-        totalText={(total) => `${total.toLocaleString()} min`}
+        totalText={(total) => `${minutes(total)} min`}
         select={select}
         areas
       />

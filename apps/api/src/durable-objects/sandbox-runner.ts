@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { type SandboxProviderId, SANDBOX_PROVIDERS } from "@relayrunner/providers/sandbox";
 import { type RunnerState, WATCH_INTERVAL_MS, watchStep } from "../routing/container-runner.ts";
 import { FULL_RETRY_MS, retryWhenFull } from "../routing/modal-runner.ts";
@@ -10,7 +10,6 @@ import {
   sandboxRunnerName,
 } from "../routing/sandbox-runner.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
-import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { getJson } from "../github/github-api.ts";
@@ -71,7 +70,7 @@ const TOKEN_REUSE_MS = 50 * 60_000;
 //
 // The class is exported as ModalRunner too (src/index.ts): that's the name its Durable Object
 // binding has had since Modal was the only provider, and renaming it would need a migration.
-export class SandboxRunner extends DurableObject<Env> {
+export class SandboxRunner extends AppObject {
   private cachedToken?: { value: string; at: number };
 
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
@@ -255,7 +254,7 @@ export class SandboxRunner extends DurableObject<Env> {
       else logStep("status unavailable", launched, { error: status.message });
     }
     let token: string | undefined;
-    let runner: RunnerState = "idle";
+    let runner: RunnerState = "unknown";
     try {
       token = await this.token(launched.installationId);
       if (running) {

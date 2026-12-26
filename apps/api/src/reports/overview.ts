@@ -32,11 +32,12 @@ import type {
   OverviewSkipReason,
   OverviewTotals,
 } from "@relayrunner/api-types";
+import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
 import type { Db } from "../db/index.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
-import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
-import { HOUR_MS } from "../time.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
   includedLedger,
@@ -45,16 +46,18 @@ import {
   platformOf,
   type Pool,
 } from "./included-minutes.ts";
-import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
-import { labelProviders, minuteRate } from "./provider-report.ts";
-import { freeInPublicRepos, jobOs } from "./runner-rates.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import {
-  type Buckets,
-  bucketStarts,
-  type ReportWindow,
-  type Window,
-  windowDays,
-} from "./report-window.ts";
+  overviewMarks,
+  type RanRow,
+  readJobSpend,
+  readRanHours,
+  rollupReachesBack,
+} from "./job-rollup-read.ts";
+import { minuteRate } from "./minute-rates.ts";
+import { labelProviders } from "./provider-report.ts";
+import { freeInPublicRepos, jobOs, tenths } from "./runner-rates.ts";
+import { type Buckets, bucketStarts, type ReportWindow, windowDays } from "./report-window.ts";
 
 /** The jobs that cost the most, at most this many. */
 export const TOP_JOBS = 5;
@@ -69,6 +72,7 @@ interface RunnerRow {
   runnerGroupName: string;
   provider: string;
   public: number;
+  runMs: number;
   roundedMinutes: number;
   costMicros: number;
   unpricedMinutes: number;
@@ -82,6 +86,8 @@ const usd = (value: number) => Math.round(value * 100) / 100;
  */
 interface Priced {
   provider: string;
+  /** Billed minutes, as the provider bills them. */
+  minutes: number;
   cost: number;
   /** Null when the jobs can't be compared, with why in `skipped`. */
   github: number | null;
@@ -95,6 +101,7 @@ interface Priced {
 /** Prices runner rows at `at`, remembering what each runner's labels say. */
 function pricer(book: PriceBook) {
   const providerOf = labelProviders();
+  const billedOn = billedMinutesReader();
   return (row: RunnerRow, at: number): Priced => {
     const labels = JSON.parse(row.labels) as string[];
     const group = row.runnerGroupName || null;
@@ -103,9 +110,13 @@ function pricer(book: PriceBook) {
       : row.provider || providerOf(row.labels, group);
     const isPrivate = row.public ? false : null;
     const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
-    const cost = row.costMicros / MICROS + row.unpricedMinutes * rate;
+    const minutes = billedOn(row.labels, group, row.runMs, row.roundedMinutes);
+    // The rollup keeps unpriced jobs' minutes rounded up only: billed by the second, they're taken
+    // as the same share of the row's time as of its rounded minutes.
+    const billedShare = row.roundedMinutes ? minutes / row.roundedMinutes : 1;
+    const cost = row.costMicros / MICROS + row.unpricedMinutes * billedShare * rate;
     const none = { github: null, system: null, use: null, githubUse: null };
-    if (provider === "machine") return { provider, cost, ...none, skipped: "machine" };
+    if (provider === "machine") return { provider, minutes, cost, ...none, skipped: "machine" };
 
     const env = environmentFor(labels, group, null);
     const label = labelOfEnvironment(env.key);
@@ -114,12 +125,12 @@ function pricer(book: PriceBook) {
     const use: JobUse = {
       provider,
       cost,
-      minutes: row.roundedMinutes,
+      minutes,
       vcpus,
       platform: platformOf(system ?? jobOs(labels)),
       standard: provider === "github" && freeInPublicRepos(labels, group),
     };
-    const base = { provider, cost, ...none, use };
+    const base = { provider, minutes, cost, ...none, use };
     if (provider === "github")
       // The same runner on both sides. A larger runner's label may not name its rate.
       return {
@@ -137,7 +148,13 @@ function pricer(book: PriceBook) {
     const standard = match === "macos" || Object.hasOwn(GITHUB_LABELS, match);
     const githubRate = row.public && standard ? 0 : (book.usd("github", match, at) ?? 0);
     const github = row.roundedMinutes * githubRate;
-    const githubUse = { ...use, provider: "github", cost: github, standard };
+    const githubUse = {
+      ...use,
+      provider: "github",
+      minutes: row.roundedMinutes,
+      cost: github,
+      standard,
+    };
     return { ...base, github, system, skipped: null, githubUse };
   };
 }
@@ -171,15 +188,6 @@ function counter(price: ReturnType<typeof pricer>, pools: Pool[]) {
 
 const byTime = <T extends { at: number }>(rows: T[]) => rows.toSorted((a, b) => a.at - b.at);
 
-/** A rollup row of jobs that ran, as the bars read it. */
-type HourRow = RunnerRow & {
-  at: number;
-  jobs: number;
-  failed: number;
-  okRunHist: Histogram;
-  waitHist: Histogram;
-};
-
 /** A bar's or the range's sums, before percentiles. */
 interface Sums {
   jobs: number;
@@ -207,10 +215,10 @@ const emptySums = (): Sums => ({
   waits: {},
 });
 
-function add(sums: Sums, row: HourRow, counted: Counted) {
+function add(sums: Sums, row: RanRow, counted: Counted) {
   sums.jobs += row.jobs;
   sums.failed += row.failed;
-  sums.minutes += row.roundedMinutes;
+  sums.minutes += counted.minutes;
   sums.cost += counted.cost - counted.covered;
   sums.included += counted.covered;
   if (counted.github !== null) {
@@ -236,7 +244,7 @@ function totalsOf(sums: Sums): OverviewTotals {
     runP90Ms: percentile(sums.runs, 0.9),
     waitP50Ms: percentile(sums.waits, 0.5),
     waitP90Ms: percentile(sums.waits, 0.9),
-    minutes: sums.minutes,
+    minutes: tenths(sums.minutes),
     cost: usd(sums.cost),
     includedCost: usd(sums.included),
     comparedCost: sums.compared === null ? null : usd(sums.compared),
@@ -245,28 +253,22 @@ function totalsOf(sums: Sums): OverviewTotals {
   };
 }
 
-/** The installation's rollup rows of jobs that ran in `window`. */
-async function ranRows(db: Db, installationId: number, { from, to }: Window, now: number) {
-  return (await readJobRollup(db, installationId, from, to, now)).filter((row) => row.ran === 1);
-}
-
 /**
- * The rows from the start of `from`'s month up to `edge`, where the range's own rows start: the
- * range before, and the jobs before both that used the month's included minutes first. Read as
- * one span and cut at `edge`, so no row is read twice where two ranges meet.
+ * Where to read rows from for a range from `from`: the start of the earliest of the pools' months it's
+ * in, since the jobs before the range used the month's included minutes first.
  */
-async function earlierRows(
-  db: Db,
-  installationId: number,
-  from: number,
-  edge: number,
-  now: number,
-) {
-  const start = cycleStart(new Date(from)).getTime();
-  if (start >= edge) return [];
-  const rows = await ranRows(db, installationId, { from: start, to: edge }, now);
-  return rows.filter((row) => row.at < edge);
-}
+const monthStart = (from: number, pools: Pool[]) =>
+  Math.min(
+    ...[DEFAULT_RESET_DAY, ...pools.map((pool) => pool.resetDay)].map((day) =>
+      periodStart(from, day).getTime(),
+    ),
+  );
+
+const hourOf = (at: number) => Math.floor(at / HOUR_MS) * HOUR_MS;
+
+/** Whether a row is in a range from `from`: from its hour on, or a day most of which is after it. */
+const startsIn = (row: RanRow, from: number) =>
+  row.at >= (row.wholeDay ? utcDay(hourOf(from) + DAY_MS / 2) : hourOf(from));
 
 export async function overviewReport(
   db: Db,
@@ -277,6 +279,8 @@ export async function overviewReport(
   now = Date.now(),
   /** The plan a provider says the workspace is on, by provider, for its included minutes. */
   plans: Partial<Record<string, string | null>> = {},
+  /** Where single jobs are read from: D1 when there is none. */
+  jobSource?: JobSource,
 ): Promise<OverviewReport> {
   const starts = bucketStarts(window, buckets);
   const bars = starts.map(emptySums);
@@ -292,29 +296,24 @@ export async function overviewReport(
   const ran = new Set<string>();
 
   if (installationId !== null) {
-    const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
-    const price = pricer(book);
-    const [rows, detail, reach, loaded] = await Promise.all([
-      ranRows(db, installationId, window, now),
-      readJobDetail(db, installationId, window.from, window.to),
+    const source = jobSource ?? d1Source(db, installationId);
+    const [book, marks, reach, loaded] = await Promise.all([
+      loadWorkspacePriceBook(db, { workspaceId }, now),
+      overviewMarks(db, installationId),
       rollupReachesBack(db, installationId, now),
       loadPools(db, installationId, plans),
     ]);
+    const price = pricer(book);
     pools = loaded;
     const withPrior = window.prior.from >= reach;
-    // The range's rows start at the hour (or UTC day, past the hourly rollup) its start is in.
-    const edge = rows.reduce(
-      (min, row) => Math.min(min, row.at),
-      Math.floor(window.from / HOUR_MS) * HOUR_MS,
-    );
-    const earlier = await earlierRows(
-      db,
-      installationId,
-      withPrior ? window.prior.from : window.from,
-      edge,
-      now,
-    );
-    const priorFrom = Math.floor(window.prior.from / HOUR_MS) * HOUR_MS;
+    const from = monthStart(withPrior ? window.prior.from : window.from, pools);
+    const [all, spend] = await Promise.all([
+      readRanHours(db, installationId, marks, { from, to: window.to }, now, source),
+      readJobSpend(db, installationId, marks, window, source),
+    ]);
+    const rows = all.filter((row) => startsIn(row, window.from));
+    const earlier = all.filter((row) => !startsIn(row, window.from));
+    const priorFrom = hourOf(window.prior.from);
     const inPrior = (at: number) => withPrior && at >= priorFrom && at < window.prior.to;
     // One count of included minutes, oldest rows first, from the first range's month on. Only the
     // range before's rows add up to its totals; the rest only use included minutes.
@@ -343,7 +342,7 @@ export async function overviewReport(
         includedCost: 0,
       };
       provider.jobs += row.jobs;
-      provider.minutes += row.roundedMinutes;
+      provider.minutes += counted.minutes;
       provider.cost += net;
       provider.includedCost += counted.covered;
       providers.set(counted.provider, provider);
@@ -370,9 +369,7 @@ export async function overviewReport(
       }
     }
 
-    for (const row of detail) {
-      // A day's least busy jobs, summed past job_detail_day's cap: in no job of their own.
-      if (row.repositoryId === 0 && !row.job) continue;
+    for (const row of spend) {
       const key = JSON.stringify([row.repositoryId, row.workflow, row.job]);
       const entry = byJob.get(key) ?? {
         repository: row.repository,
@@ -385,7 +382,7 @@ export async function overviewReport(
       };
       entry.runs += row.jobs;
       entry.runMs += row.runMs;
-      entry.cost += price(row, row.at).cost;
+      entry.cost += row.unpricedMinutes ? price(row, row.at).cost : row.costMicros / MICROS;
       byJob.set(key, entry);
     }
   }

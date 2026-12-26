@@ -12,25 +12,23 @@
 // labels and hands them to the workspace's Router, which keeps the state (updateHealth).
 
 import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
-import { isTakeoverRunner, takeoverRunnerName } from "./labels.ts";
+import { isOtherTakeoverRunner, isTakeoverRunner, TAKEOVER_RUNNER_PREFIX } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
-import { and, eq, gte, isNull, or, sql } from "drizzle-orm";
-import { createDb, schema } from "../db/index.ts";
+import { and, eq, gte, isNull, max, or, sql } from "drizzle-orm";
+import { createDb, createReplicaDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { Unhealthy } from "./routing.ts";
 import { log } from "../log.ts";
+import { DAY_MS } from "../time.ts";
+import { openStalls, recordStalls } from "../alerts/provider-stalls.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
+
+const table = schema.jobTiming;
 
 // This many jobs in a row that didn't get going trip a runner type.
 export const TRIP_AFTER = 3;
 // Only jobs whose outcome is this recent count toward a trip.
 export const WINDOW_MS = 30 * 60_000;
-// The first wait before a trial job, doubled after each failed trial up to MAX_BACKOFF_MS.
-export const FIRST_BACKOFF_MS = 10 * 60_000;
-export const MAX_BACKOFF_MS = 60 * 60_000;
-// A trial job with no outcome after this long (cancelled before GitHub queued it, say) lets
-// another one through.
-export const TRIAL_TIMEOUT_MS = 30 * 60_000;
-
 /** A runner type's state in one workspace. Healthy entries are kept only to remember `clearedAt`. */
 export interface LabelHealth {
   key: HostedProviderId;
@@ -44,6 +42,8 @@ export interface LabelHealth {
   backoffMs: number;
   // When the trial job went, or null while none is out.
   trialAt: number | null;
+  // When its newest missed job counted as missed. Not on states from before 2026-12-25.
+  missedAt?: number;
   // When it last recovered or someone cleared it: older jobs never trip it again.
   clearedAt: number | null;
 }
@@ -84,6 +84,12 @@ function append<K, V>(map: Map<K, V[]>, key: K, value: V) {
 const outcomeAt = (job: JobSignal) =>
   job.startedAt ?? job.failedAt ?? job.queuedAt + MISSED_AFTER_MS;
 
+// When the newest missed job counted as missed, from outcomes in order.
+function lastMiss(outcomes: JobSignal[]) {
+  const job = outcomes.findLast((outcome) => outcome.missed);
+  return job && outcomeAt(job);
+}
+
 /**
  * The next state of every runner type with recent jobs or a state: trips one whose last TRIP_AFTER
  * outcomes were all misses, clears one a job got going on after it tripped, and backs off
@@ -104,12 +110,13 @@ export function updateHealth(
       .sort((a, b) => outcomeAt(a) - outcomeAt(b));
     if (state?.trippedAt != null) {
       const { trippedAt, trialAt } = state;
+      const missedAt = lastMiss(outcomes) ?? state.missedAt;
       if (outcomes.some((job) => job.startedAt !== null && job.startedAt >= trippedAt))
         changes.set(id, cleared(state, now));
       else if (trialAt !== null && outcomes.some((job) => job.missed && job.queuedAt >= trialAt)) {
         const backoffMs = Math.min(state.backoffMs * 2, MAX_BACKOFF_MS);
-        changes.set(id, { ...state, backoffMs, retryAt: now + backoffMs, trialAt: null });
-      }
+        changes.set(id, { ...state, backoffMs, retryAt: now + backoffMs, trialAt: null, missedAt });
+      } else if (missedAt !== state.missedAt) changes.set(id, { ...state, missedAt });
       continue;
     }
     const since = Math.max(now - WINDOW_MS, state?.clearedAt ?? 0);
@@ -125,6 +132,7 @@ export function updateHealth(
         retryAt: now + FIRST_BACKOFF_MS,
         backoffMs: FIRST_BACKOFF_MS,
         trialAt: null,
+        missedAt: outcomeAt(last.at(-1)!),
         clearedAt: state?.clearedAt ?? null,
       });
     } else if (state && (state.clearedAt ?? 0) < now - WINDOW_MS) changes.set(id, null);
@@ -132,19 +140,30 @@ export function updateHealth(
   return changes;
 }
 
+/** A runner type that isn't starting a workspace's jobs. */
+export type StalledRunner = Pick<LabelHealth, "key" | "label" | "misses">;
+
+/**
+ * The tripped runner types worth telling someone about. One nobody has sent a job for a day, such as
+ * a provider that left the runner order, stays tripped but is no longer anyone's problem.
+ */
+export function stalledRunners(states: Map<string, LabelHealth>, now: number): StalledRunner[] {
+  // Without a time of its last miss, its last trial's is close.
+  return [...states.values()]
+    .filter(
+      ({ trippedAt, retryAt, missedAt = retryAt }) =>
+        trippedAt !== null && missedAt >= now - DAY_MS,
+    )
+    .map(({ key, label, misses }) => ({ key, label, misses }));
+}
+
 /** What a pick does with a runner type: take it, take it as the trial job, or skip it. */
 export type HealthGate = "ok" | "trial" | Unhealthy;
 
-/** Whether a tripped runner may take its trial job: its timer ran out, and no trial is out. */
-export const trialDue = (
-  state: { retryAt: number; trialAt: number | null },
-  now: number,
-): boolean =>
-  now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS);
-
-export function healthGate(state: LabelHealth | undefined, now: number): HealthGate {
+/** What a pick does with a runner type. A `peek` never answers a trial, as with missGate. */
+export function healthGate(state: LabelHealth | undefined, now: number, peek = false): HealthGate {
   if (state?.trippedAt == null) return "ok";
-  if (trialDue(state, now)) return "trial";
+  if (!peek && trialDue(state, now)) return "trial";
   return { misses: state.misses, retryAt: state.retryAt };
 }
 
@@ -174,7 +193,7 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
     const key = hostedProviderOf(label);
     if (!key) continue;
     const takeover = row.runnerName !== null && isTakeoverRunner(row.runnerName);
-    if (takeover && row.runnerName !== takeoverRunnerName(row.id)) continue;
+    if (takeover && isOtherTakeoverRunner(row.runnerName!, row.id)) continue;
     const queuedAt = row.queuedAt.getTime();
     const ran = row.startedAt !== null && row.runnerName !== null && !takeover;
     const failedSetup = ran && !!row.runnerFailed;
@@ -192,25 +211,28 @@ export function jobSignals(rows: SweepRow[], now: number): Map<string, JobSignal
   return byWorkspace;
 }
 
+// A job its own runner started that got past setup, as jobSignals reads it.
+const GOT_GOING = sql`(${table.startedAt} is not null and ${table.runnerName} is not null
+  and ${table.runnerName} not like ${`${TAKEOVER_RUNNER_PREFIX}%`} and not coalesce(${RUNNER_FAILED}, false))`;
+
 /**
- * Every 15 minutes: each workspace's jobs on hosted provider labels from the last WINDOW_MS (plus
- * the wait it takes to count as missed), handed to its Router.
+ * Every workspace's jobs with one label queued since `since`, for jobSignals. Of a label's jobs that
+ * got going only the newest start matters, so those are one row with the latest of each time. Most
+ * jobs get going, and D1 answers nothing else while it sends every one. Read from a replica, so
+ * routing doesn't wait for it.
  */
-export async function sweepProviderHealth(env: Env, now = Date.now()) {
-  const db = createDb(env.DB);
-  const table = schema.jobTiming;
-  const since = new Date(now - WINDOW_MS - MISSED_AFTER_MS);
-  const rows = await db
+const recentJobs = (env: Env, since: Date): Promise<SweepRow[]> =>
+  createReplicaDb(env.DB)
     .select({
-      id: table.id,
+      id: sql<number>`max(${table.id})`,
       workspaceId: schema.workspace.id,
       labels: table.labels,
-      queuedAt: table.queuedAt,
-      startedAt: table.startedAt,
-      completedAt: table.completedAt,
-      runnerName: table.runnerName,
-      conclusion: table.conclusion,
-      runnerFailed: sql<number | null>`${RUNNER_FAILED}`,
+      queuedAt: max(table.queuedAt),
+      startedAt: max(table.startedAt),
+      completedAt: max(table.completedAt),
+      runnerName: max(table.runnerName),
+      conclusion: max(table.conclusion),
+      runnerFailed: sql<number | null>`max(${RUNNER_FAILED})`,
     })
     .from(table)
     .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))
@@ -220,17 +242,42 @@ export async function sweepProviderHealth(env: Env, now = Date.now()) {
         or(gte(table.completedAt, since), isNull(table.completedAt)),
         gte(table.queuedAt, since),
         sql`json_array_length(${table.labels}) = 1`,
+        sql`coalesce(${table.conclusion}, '') <> 'skipped'`,
       ),
+    )
+    .groupBy(
+      schema.workspace.id,
+      table.labels,
+      sql`case when ${GOT_GOING} then null else ${table.id} end`,
     );
+
+/**
+ * Every 15 minutes: each workspace's jobs on hosted provider labels from the last WINDOW_MS (plus
+ * the wait it takes to count as missed), handed to its Router. The runner types it finds stalled are
+ * told to the workspace (src/alerts/provider-stalls.ts).
+ */
+export async function sweepProviderHealth(env: Env, now = Date.now()) {
+  const db = createDb(env.DB);
+  const rows = await recentJobs(env, new Date(now - WINDOW_MS - MISSED_AFTER_MS));
   const byWorkspace = jobSignals(rows, now);
-  const results = await Promise.allSettled(
-    [...byWorkspace].map(([workspaceId, jobs]) =>
-      env.ROUTER.getByName(workspaceId).updateHealth(jobs, now),
-    ),
+  // A workspace that stopped sending jobs is asked too, so its stall can clear.
+  const open = await openStalls(db);
+  const stalled: { workspaceId: string; runner: StalledRunner }[] = [];
+  const unread = new Set<string>();
+  await Promise.all(
+    [...new Set([...byWorkspace.keys(), ...open.keys()])].map(async (workspaceId) => {
+      try {
+        const jobs = byWorkspace.get(workspaceId) ?? [];
+        const runners = await env.ROUTER.getByName(workspaceId).updateHealth(jobs, now);
+        stalled.push(...runners.map((runner) => ({ workspaceId, runner })));
+      } catch (error) {
+        for (const key of open.get(workspaceId) ?? []) unread.add(key);
+        log.warn("provider.health_update_failed", "provider health update failed", {
+          workspaceId,
+          error,
+        });
+      }
+    }),
   );
-  for (const result of results)
-    if (result.status === "rejected")
-      log.warn("provider.health_update_failed", "provider health update failed", {
-        error: result.reason,
-      });
+  await recordStalls(db, stalled, unread, new Date(now));
 }

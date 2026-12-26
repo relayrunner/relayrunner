@@ -162,7 +162,7 @@ function DetailsSection({ account, manager, onChange }: SectionProps) {
         </CardContent>
       </Card>
       <p className="text-sm text-muted-foreground">
-        To change its name, labels or runner sizes, email feedback@relayrunner.app.
+        To change its name, labels or runner sizes, email feedback@relayrunner.dev.
       </p>
     </div>
   );
@@ -465,7 +465,7 @@ function VisibilitySection({ account, manager, onChange }: SectionProps) {
       <p className="text-muted-foreground">
         {live
           ? `${provider.name} is listed on the Providers page, where people can add it to their runner order.`
-          : `${provider.name} isn't listed on the Providers page. Jobs on its labels still count as it. To list it, email feedback@relayrunner.app.`}
+          : `${provider.name} isn't listed on the Providers page. Jobs on its labels still count as it. To list it, email feedback@relayrunner.dev.`}
       </p>
       {live && manager && (
         <div>

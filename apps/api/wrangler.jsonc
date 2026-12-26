@@ -64,8 +64,8 @@
     // Sender for transactional email; must stay in send_email's allowed_sender_addresses below.
     "EMAIL_FROM": "noreply@send.relayrunner.app",
     // Agent feedback from the MCP server's send_feedback tool (src/operator/feedback.ts) is emailed here.
-    // An Email Routing rule on relayrunner.app forwards it to the team.
-    "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+    // A Google Workspace group on relayrunner.dev delivers it to the team.
+    "FEEDBACK_EMAIL": "feedback@relayrunner.dev",
     // #relayrunner-feedback: where the RelayRunner Ops bot posts feedback when SLACK_BOT_TOKEN is set
     // (src/operator/slack-feedback.ts). Staging leaves it out, so its feedback goes through the webhook if any.
     "FEEDBACK_SLACK_CHANNEL": "C0CTBQ6U86M",
@@ -92,7 +92,7 @@
     // URI is <BETTER_AUTH_URL>/api/providers/boat/callback. Empty: Boat connects by pasted key only.
     "BOAT_OAUTH_CLIENT_ID": "boatapp_MYFNPQAP4Ktm3PFehqVWfQXH",
     // The "RelayRunner" partner app on Groundbox (gbc_..., from Groundbox), for "Connect with
-    // Groundbox" in Settings › Providers. Its redirect URI is
+    // Groundbox" on its provider page. Its redirect URI is
     // <BETTER_AUTH_URL>/api/providers/groundbox/callback. Empty: Groundbox connects by pasted key only.
     "GROUNDBOX_OAUTH_CLIENT_ID": "gbc_oF6Kj06yHehfCxVC3fN7aXyM",
     // Zero Trust team domain and the Access app AUD whose JWTs /api/admin/* accepts
@@ -112,10 +112,10 @@
     // Test accounts left out of the Slack operator pings (src/operator/operator-pings.ts), by GitHub user id,
     // comma-separated. Operators are always left out. 8841125 = ajwhitetest (onboarding tests).
     "OPERATOR_PINGS_IGNORE_GITHUB_IDS": "8841125",
-    // PostHog (US) project token for the product events the 15-minute cron sends
-    // (src/operator/product-events.ts). The same public token the site and dashboard use.
     // The AI Gateway that model calls from src/ai go through (env.AI.run's gateway option).
     "AI_GATEWAY_ID": "relayrunner-ai-gateway",
+    // PostHog (US) project token for the product events the 15-minute cron sends
+    // (src/operator/product-events.ts). The same public token the site and dashboard use.
     "POSTHOG_TOKEN": "phc_rKhrH8DbYLh3TKrdXtZjP5agS5a8xmj8tsEn6EJhQpCE",
   },
   // Transactional email through Cloudflare Email Sending (src/email.ts). send.relayrunner.app is
@@ -150,11 +150,9 @@
     { "stream": "70afd7a0aee64563a4bed1be9766d0f6", "binding": "CI_JOBS_ARCHIVE" },
     { "stream": "d58e74a7d6f24aaa9256afb55c475eab", "binding": "CI_RUNS_ARCHIVE" },
   ],
-  // Hourly dead-letter growth check (src/ingest/dead-letter-alert.ts), and the 15-minute Actions usage
-  // poll (src/providers/minutes/actions-billing.ts) plus the relay sweep (src/routing/pick-sweep.ts), the daily price
-  // check, and the operator digests and Monday weekly digests at 13:20 UTC, 8:20 AM US Eastern in winter
-  // and 9:20 AM in summer (src/operator/operator-digest.ts). Minute 20 keeps them clear of the hourly
-  // and 15-minute crons' D1 work. src/index.ts tells them apart by the cron string.
+  // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
+  // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
+  // crons' D1 work. src/index.ts tells them apart by the cron string and lists what each one runs.
   "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what
@@ -221,6 +219,15 @@
       "migrations_dir": "migrations",
     },
   ],
+  // The Postgres history database's main branch (docs/history-database.md). `wrangler dev` won't
+  // start without a local URL, but only copying uses it, so there needn't be a database there.
+  "hyperdrive": [
+    {
+      "binding": "HISTORY",
+      "id": "e78696a4bb2b48d89940c212bc2d5aa1",
+      "localConnectionString": "postgres://postgres:postgres@localhost:5432/relayrunner",
+    },
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "PICK_RUNNER", "class_name": "PickRunner" },
@@ -234,6 +241,7 @@
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
       { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+      { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
     ],
   },
   "migrations": [
@@ -245,6 +253,7 @@
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
     { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
+    { "tag": "v9", "new_sqlite_classes": ["AgentReports"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -315,12 +324,17 @@
       // notifications don't go on it. Create once:
       //   cf queues create --queue-name relayrunner-operator-pings
       { "binding": "OPERATOR_PINGS", "queue": "relayrunner-operator-pings" },
+      // Changed rows to copy to the history database (src/history/copy-queue.ts). Create once:
+      //   cf queues create --queue-name relayrunner-history-copy
+      { "binding": "HISTORY_COPY", "queue": "relayrunner-history-copy" },
     ],
     "consumers": [
+      // A short wait: a job can't be picked until its webhook leaves the queue, so each second here
+      // is a second before the job starts. A burst still fills a batch within the second.
       {
         "queue": "relayrunner-github-webhooks",
         "max_batch_size": 10,
-        "max_batch_timeout": 5,
+        "max_batch_timeout": 1,
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
@@ -357,6 +371,16 @@
         "max_batch_timeout": 2,
         "max_retries": 6,
       },
+      // One batch at a time, since each waits for the last one's lock (src/history/copy.ts). A short
+      // wait, so reports from Postgres have the newest jobs; more messages gather while a batch runs.
+      // The retries last about a day, and MAX_COPY_RETRIES there has the same number.
+      {
+        "queue": "relayrunner-history-copy",
+        "max_batch_size": 100,
+        "max_batch_timeout": 1,
+        "max_concurrency": 1,
+        "max_retries": 100,
+      },
       {
         "queue": "relayrunner-github-webhooks-dlq",
         "max_batch_size": 10,
@@ -380,6 +404,9 @@
       "routes": [],
       "workers_dev": false,
       "preview_urls": false,
+      // Requests run near the databases, because one makes several queries in a row. This is
+      // Postgres's region, and D1 is in the same part of the world. Queues and crons don't use it.
+      "placement": { "region": "aws:us-east-1" },
       // Cloudflare's own logs only: staging stays out of Grafana.
       "observability": {
         "enabled": true,
@@ -392,7 +419,7 @@
         "DASHBOARD_URL": "https://staging.relayrunner.dev",
         // No MCP servers on staging; agent tokens still need a resource URL.
         "AGENTS_MCP_URL": "https://staging.relayrunner.dev/mcp",
-        "FEEDBACK_EMAIL": "feedback@relayrunner.app",
+        "FEEDBACK_EMAIL": "feedback@relayrunner.dev",
         // The "RelayRunner Staging" GitHub App (docs/staging.md). Its client secret is the
         // GITHUB_APP_CLIENT_SECRET Worker secret on relayrunner-api-staging.
         "GITHUB_APP_SLUG": "relayrunner-staging",
@@ -408,6 +435,17 @@
         "CONTAINER_RUNNER_ORGS": "relayrunner",
         "AI_GATEWAY_ID": "relayrunner-ai-gateway",
         "FLAGS_ALL_ON": "on",
+        // Coding agents sign in as an admin of this org's workspace (src/routes/staging.ts).
+        // Staging only: anyone holding the agents' Access token could sign in where it's set.
+        "STAGING_AGENT_ORG": "relayrunner",
+        // The app runs on Postgres here, ahead of production (docs/postgres.md).
+        "APP_DATABASE": "postgres",
+        // Copies what changes there back to D1, so staging can go back.
+        "APP_DATABASE_COPY": "closing",
+      },
+      // The same as production's, and one a minute that copies between D1 and Postgres.
+      "triggers": {
+        "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"],
       },
       "ratelimits": [
         {
@@ -456,6 +494,12 @@
           "migrations_dir": "migrations",
         },
       ],
+      "hyperdrive": [
+        // The Postgres history database's staging branch (docs/history-database.md).
+        { "binding": "HISTORY", "id": "1482ce083d8e445dbd704570f8c98924" },
+        // The database the app is moving to, on the same server (docs/postgres.md).
+        { "binding": "APP_DB", "id": "96311f1fcbf94ad7a7105d9eb64b180a" },
+      ],
       "durable_objects": {
         "bindings": [
           { "name": "PICK_RUNNER", "class_name": "PickRunner" },
@@ -469,6 +513,7 @@
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
           { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+          { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
         ],
       },
       "workflows": [
@@ -512,12 +557,13 @@
           { "binding": "TELEMETRY_QUEUE", "queue": "relayrunner-staging-telemetry" },
           { "binding": "JOB_LOG_QUEUE", "queue": "relayrunner-staging-job-logs" },
           { "binding": "OPERATOR_PINGS", "queue": "relayrunner-staging-operator-pings" },
+          { "binding": "HISTORY_COPY", "queue": "relayrunner-staging-history-copy" },
         ],
         "consumers": [
           {
             "queue": "relayrunner-staging-github-webhooks",
             "max_batch_size": 10,
-            "max_batch_timeout": 5,
+            "max_batch_timeout": 1,
             "max_retries": 6,
             "dead_letter_queue": "relayrunner-staging-github-webhooks-dlq",
           },
@@ -544,6 +590,13 @@
             "max_batch_size": 10,
             "max_batch_timeout": 2,
             "max_retries": 6,
+          },
+          {
+            "queue": "relayrunner-staging-history-copy",
+            "max_batch_size": 100,
+            "max_batch_timeout": 1,
+            "max_concurrency": 1,
+            "max_retries": 100,
           },
           {
             "queue": "relayrunner-staging-github-webhooks-dlq",

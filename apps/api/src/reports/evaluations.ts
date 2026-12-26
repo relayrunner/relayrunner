@@ -27,8 +27,8 @@
 // `requested` event (resumeWaitingEvaluations), its first relay job (evaluationRunner), or GitHub's
 // run list when it started before the evaluation (startEvaluation). Steps 2 to 4 are the same.
 
-import { minuteRate } from "./provider-report.ts";
-import { billedMinutes } from "./runner-rates.ts";
+import { minuteRate } from "./minute-rates.ts";
+import { jobBilledMinutes } from "./billed-minutes.ts";
 import { inWorkspace, PICK } from "./job-sql.ts";
 import {
   HOSTED_PROVIDER_IDS,
@@ -43,6 +43,7 @@ import { AppError } from "@relayrunner/errors";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gte, inArray, isNull, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { retryRepeatable } from "../db/retry.ts";
 import type { Env } from "../env.ts";
 import {
   cancelRun,
@@ -273,19 +274,24 @@ async function adoptPushRun(
   sha: string,
   runId: number,
 ) {
-  const [row] = await db
-    .update(table)
-    .set({ runId, state: "running", attempt: 1, error: null })
-    .where(
-      and(
-        eq(table.repositoryId, repositoryId),
-        eq(table.workflowPath, workflowPath),
-        eq(table.headSha, sha.toLowerCase()),
-        eq(table.state, "waiting"),
-        isNull(table.runId),
-      ),
-    )
-    .returning({ id: table.id, provider: table.provider, label: table.label });
+  // Run twice, the second finds the run already adopted, which evaluationRunner looks up.
+  const [row] = await retryRepeatable(
+    () =>
+      db
+        .update(table)
+        .set({ runId, state: "running", attempt: 1, error: null })
+        .where(
+          and(
+            eq(table.repositoryId, repositoryId),
+            eq(table.workflowPath, workflowPath),
+            eq(table.headSha, sha.toLowerCase()),
+            eq(table.state, "waiting"),
+            isNull(table.runId),
+          ),
+        )
+        .returning({ id: table.id, provider: table.provider, label: table.label }),
+    "evaluation",
+  );
   return row ?? null;
 }
 
@@ -486,7 +492,8 @@ export async function evaluationRunner(
   context: Pick<JobContext, "runId" | "runAttempt" | "workflowPath" | "startedBy" | "sha">,
   { waitMs = RUN_ID_WAIT_MS, pollMs = RUN_ID_POLL_MS, sleep = defaultSleep } = {},
 ): Promise<EvaluationPick | null> {
-  const deadline = Date.now() + waitMs;
+  // Set after the first look, which can take minutes while D1 is overloaded.
+  let deadline: number | undefined;
   // The evaluation that has this run, or undefined when none has it yet.
   const byRun = async () => {
     const row = await db
@@ -519,6 +526,7 @@ export async function evaluationRunner(
       const now = await byRun();
       if (now !== undefined) return now;
     }
+    deadline ??= Date.now() + waitMs;
     if (!startedByApp(context) || !context.workflowPath || Date.now() >= deadline) return null;
     const waiting = await db
       .select({ id: table.id })
@@ -1086,8 +1094,9 @@ function summary(attempts: Attempt[]) {
 // ---- Cost ----------------------------------------------------------------------------------------
 
 /**
- * What a run's jobs cost at list prices, in USD: each job's billed minutes (run time rounded up,
- * as GitHub bills) times its runner's per-minute price on the day it ran. GitHub's runners follow
+ * What a run's jobs cost at list prices, in USD: each job's billed minutes (run time rounded up
+ * to the minute, or to the second where the provider bills so) times its runner's per-minute
+ * price on the day it ran. GitHub's runners follow
  * the job-times rules (free in public repos, self-hosted runners and machines free); a hosted
  * provider's runner takes its list price, or its plan's 2 vCPU minute scaled by size when the price
  * list has none. Null when any job ran somewhere without a price. Free minutes, plan fees and
@@ -1102,10 +1111,10 @@ export function runUsd(
   for (const job of rows) {
     if (!job.startedAt || !job.completedAt) continue;
     const at = job.completedAt.getTime();
-    const minutes = billedMinutes(at - job.startedAt.getTime());
+    const ms = Math.max(0, at - job.startedAt.getTime());
     const rate = jobRate(book, job, isPrivate, at);
     if (rate === null) return null;
-    usd += minutes * rate;
+    usd += jobBilledMinutes(job.labels, job.runnerGroupName, ms) * rate;
   }
   return usd;
 }
@@ -1217,7 +1226,8 @@ async function baselineMedians(db: Db, baseline: BaselineRun[]) {
     select ${jobs.runId} as run_id, ${jobs.runAttempt} as run_attempt,
       max(${jobs.completedAt}) - min(coalesce(${jobs.queuedAt}, ${jobs.startedAt})) as ms
     from ${jobs}
-    where (${jobs.runId}, ${jobs.runAttempt}) in (select value ->> 0, value ->> 1 from json_each(${keys}))
+    where (${jobs.runId}, ${jobs.runAttempt}) in (
+      select cast(value ->> 0 as bigint), cast(value ->> 1 as bigint) from json_each(${keys}))
     group by ${jobs.runId}, ${jobs.runAttempt}`);
   const spanOf = new Map(spans.map((span) => [`${span.run_id}:${span.run_attempt}`, span.ms]));
   const byWorkflow = Map.groupBy(baseline, (run) => workflowKey(run.repositoryId, run.path));

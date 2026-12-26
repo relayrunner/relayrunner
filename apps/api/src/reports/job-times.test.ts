@@ -1,23 +1,30 @@
 import { environmentFor } from "./environments.ts";
+import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   confidence,
   type JobTimesReport,
+  jobTimesReport,
   quantile,
   SAMPLE_CAP,
   type Stat,
   statOf,
+  TYPICAL_RUNS,
   typicalJobTime,
   typicalJobTimes,
   typicalKey,
+  typicalQuery,
   versusBaseline,
   windowQuery,
 } from "./job-times.ts";
 import { claimRunnerJobs, recordJobTiming } from "../ingest/job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { setJobMachine } from "../ingest/jobs.ts";
+import { DAILY_READ_ROWS } from "./day-reads.ts";
+import { withPrior } from "./report-window.ts";
+import { routerFlow } from "./router-flow.ts";
 import * as testing from "../testing.ts";
 
 /** Records a job's timing after reading its installation, like the webhook queue does. */
@@ -440,6 +447,58 @@ describe("job times report", () => {
     ).toBe(true);
   });
 
+  test("adds up a busy workspace's days, each read by itself", async () => {
+    const { cookie, installationId, workspaceId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const perDay = 600;
+    // Ten days of jobs, a minute longer each day further back, and one missed job a day.
+    for (let day = 0; day < 10; day += 1) {
+      const end = now - day * 24 * HOUR - HOUR;
+      await db.run(sql`
+        insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+          run_attempt, workflow_name, name, labels, conclusion, runner_name, runner_group_name,
+          queued_at, started_at, completed_at, created_at, updated_at)
+        with recursive n(i) as (
+          select cast(1 as bigint) union all select i + 1 from n where i < ${perDay})
+        select ${50_000_000 + day * perDay} + i, ${installationId}, 1, 'acme/app', i, 1, 'CI', 'lint',
+          '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions',
+          ${end - (day + 1) * 60_000 - 5000} - i, ${end - (day + 1) * 60_000} - i, ${end} - i, 0, 0
+        from n`);
+      await insert([
+        timing(installationId, 0, {
+          hoursAgo: day * 24 + 1,
+          conclusion: "cancelled",
+          runnerName: null,
+          startedAt: null,
+          queuedAt: new Date(end - HOUR),
+        }),
+      ]);
+    }
+    expect(10 * perDay).toBeGreaterThan(DAILY_READ_ROWS);
+
+    const { environments, workflows } = await report(cookie, "?days=14");
+    expect(environments).toHaveLength(1);
+    expect(environments[0]).toMatchObject({
+      missed: 10,
+      // The newest runs are all today's, a minute each.
+      stat: { runs: 10 * perDay, successes: 10 * perDay, samples: 50, medianMs: 60_000 },
+    });
+    expect(workflows).toHaveLength(1);
+    expect(workflows[0]!.jobs).toHaveLength(1);
+
+    const window = { from: now - 14 * 24 * HOUR, to: now };
+    // A window with a trend reads the one before it too, but never two queries at once.
+    const { db: watched, most } = testing.watchOverlap(db);
+    await jobTimesReport(watched, workspaceId, withPrior({ from: now - 7 * 24 * HOUR, to: now }));
+    expect(most()).toBe(1);
+
+    const flow = await routerFlow(db, workspaceId, window);
+    expect(flow.links).toHaveLength(1);
+    // Day d's jobs bill d + 1 minutes each.
+    expect(flow.links[0]).toMatchObject({ jobs: 10 * perDay, minutes: 55 * perDay });
+  });
+
   test("reads only the workspace's window, once", async () => {
     const mine = await connectedWorkspace();
     const other = await connectedWorkspace();
@@ -728,5 +787,35 @@ describe("typical job times", () => {
     // Another workspace sees none of it.
     const other = await connectedWorkspace();
     expect((await typicalJobTimes(db, other.workspaceId, [linux])).size).toBe(0);
+  });
+
+  test.skipIf(testing.onPostgres)("reads only a busy job's newest runs", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const old = Array.from({ length: 50 }, () => timing(installationId, 90, { hoursAgo: 48 }));
+    const recent = Array.from({ length: TYPICAL_RUNS }, (_, i) =>
+      timing(installationId, 40, { hoursAgo: 1 + i / 100 }),
+    );
+    // Runs only on the older days, so it's past what's read.
+    const moved = old.map((row) => ({ ...row, labels: ["windows-latest"] }));
+    await insert([...moved, ...recent]);
+    const lint = { repositoryId: installationId * 10, workflow: "CI", name: "lint" };
+    const linux = { ...lint, environment: "github:linux-2-core" };
+    const windows = { ...lint, environment: environmentFor(["windows-latest"], null, null).key };
+    const times = await typicalJobTimes(db, workspaceId, [linux, windows]);
+    expect([...times]).toEqual([
+      [typicalKey(linux), { medianMs: 40_000, p90Ms: 40_000, samples: SAMPLE_CAP }],
+    ]);
+
+    const plan = await db.all<{ detail: string }>(
+      sql`explain query plan ${typicalQuery(workspaceId, JSON.stringify([[1, "CI", "lint"]]), 0)}`,
+    );
+    const steps = plan.map((row) => row.detail).join("\n");
+    expect(steps).toContain(
+      "job_timing_job_idx (repository_id=? AND workflow_name=? AND name=? AND completed_at>?)",
+    );
+    // Newest first straight from the index, so it stops at the limit.
+    expect(steps).not.toContain("ORDER BY");
+    expect(steps).not.toContain("SCAN job_timing");
   });
 });
