@@ -42,6 +42,7 @@ import {
   opsSlack,
   type OperatorNotice,
   postToWebhook,
+  slackLink,
   workspaceLink,
 } from "./notify.ts";
 import { groupText, postInstallGroup } from "./install-pings.ts";
@@ -602,9 +603,9 @@ export async function renderOperatorPing(
       return `:test_tube: ${named(evaluation.workspaceId, evaluation.workspace)} started evaluating *${esc(providerName(evaluation.provider))}* (${evaluation.vcpus} vCPU, ${evaluation.runs} runs) on ${workflow}${who}`;
     }
 
-    // Feedback from the dashboard, an agent (send_feedback) or a machine (`relayrunner feedback`,
-    // the Mac app's crash reports). Already cleaned and redacted when it was saved. Quiet for
-    // operators and test accounts.
+    // Feedback from the dashboard, an agent (send_feedback), a machine (`relayrunner feedback`, the
+    // Mac app's crash reports) or an email to the feedback inbox. Already cleaned and redacted when
+    // it was saved. Quiet for operators and test accounts.
     case "feedback": {
       const row = await feedbackRow(db, message.feedbackId, exclusions);
       return row && feedbackText(row, dashboard);
@@ -639,8 +640,12 @@ async function feedbackRow(db: Db, feedbackId: string, exclusions: () => Promise
       workspace: schema.workspace.name,
       agent: schema.oauthClient.name,
       machine: schema.machine.name,
+      senderAddress: schema.feedbackEmail.address,
+      senderName: schema.feedbackEmail.name,
+      messageId: schema.feedbackEmail.messageId,
     })
     .from(schema.feedback)
+    .leftJoin(schema.feedbackEmail, eq(schema.feedbackEmail.feedbackId, schema.feedback.id))
     .leftJoin(schema.user, eq(schema.user.id, schema.feedback.userId))
     .leftJoin(schema.workspace, eq(schema.workspace.id, schema.feedback.workspaceId))
     .leftJoin(schema.oauthClient, eq(schema.oauthClient.clientId, schema.feedback.clientId))
@@ -657,16 +662,27 @@ export type FeedbackRow = NonNullable<Awaited<ReturnType<typeof feedbackRow>>>;
 // Enough of a long message (a crash report's stack) to read in the channel; the email has it all.
 const FEEDBACK_PING_CHARS = 1500;
 
+/** Finds an email in the reader's own Gmail by its Message-ID. */
+function gmailSearch(messageId: string) {
+  return `https://mail.google.com/mail/#search/${encodeURIComponent(`rfc822msgid:${messageId}`)}`;
+}
+
 function feedbackText(row: FeedbackRow, dashboard?: string) {
   const from = row.person
     ? `*${esc(row.person)}*${row.email ? ` (${esc(row.email)})` : ""}`
-    : "someone anonymous";
+    : row.senderAddress
+      ? row.senderName
+        ? `*${esc(row.senderName)}* (${esc(row.senderAddress)})`
+        : `*${esc(row.senderAddress)}*`
+      : "someone anonymous";
   const via =
     row.source === "agent"
       ? ` through ${row.agent ? `*${esc(row.agent)}*` : "an agent"}`
       : row.source === "machine"
         ? ` from ${row.machine ? `the machine ${esc(row.machine)}` : "a machine"}`
-        : "";
+        : row.source === "email"
+          ? ` by ${row.messageId ? slackLink(gmailSearch(row.messageId), "email") : "email"}`
+          : "";
   const about = [
     row.workspaceId &&
       row.workspace &&
@@ -675,9 +691,10 @@ function feedbackText(row: FeedbackRow, dashboard?: string) {
     row.source !== "dashboard" && row.category !== "other" && esc(row.category),
     row.tool && `tool ${esc(row.tool)}`,
   ].filter(Boolean);
-  // A person's message is all in details (its first line is the summary); an agent's summary is its own line.
+  // A person's message is all in details (its first line is the summary); an agent's summary and an
+  // email's subject are their own line.
   const body =
-    row.source === "agent" && row.details
+    (row.source === "agent" || row.source === "email") && row.details
       ? `${row.summary}\n${row.details}`
       : (row.details ?? row.summary);
   const quote = esc(clip(body, FEEDBACK_PING_CHARS))

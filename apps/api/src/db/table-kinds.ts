@@ -89,6 +89,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   telemetry_export: "own",
   log_bucket: "own",
   feedback: "own",
+  feedback_email: "own",
   feedback_review: "own",
   feedback_slack_message: "own",
   ops_audit: "own",

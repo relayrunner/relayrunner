@@ -16,6 +16,7 @@ import { rebuildRunnerWaits, runnerWaitsDay } from "./ingest/runner-waits.ts";
 import { loadCatalog } from "./providers/catalog/provider-catalog.ts";
 import { sendOperatorDigests } from "./operator/operator-digest.ts";
 import { enqueueWeeklyDigests } from "./reports/weekly-digest.ts";
+import { handleFeedbackEmail } from "./operator/email-feedback.ts";
 import { handleOperatorPingBatch, sendOperatorPings } from "./operator/operator-pings.ts";
 import { pingOutsizedWorkspaces } from "./operator/outsized-workspaces.ts";
 import { pingWaitingWorkspaces } from "./operator/waiting-workspaces.ts";
@@ -134,6 +135,10 @@ export default {
   queue(batch, env) {
     // The consumers that name their own work (webhooks, installation tasks) replace this.
     return withLogContext({ work: `queue:${batch.queue}` }, () => consume(batch, env));
+  },
+  // Emails to the feedback inbox, from Cloudflare Email Routing.
+  async email(message, env) {
+    await withLogContext({ work: "email" }, () => handleFeedbackEmail(message, env));
   },
   // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
   async scheduled(controller, env) {

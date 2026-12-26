@@ -2065,10 +2065,11 @@ export const agentIssuer = sqliteTable(
 );
 
 // Feedback from people (the dashboard's feedback popover) and agents (the MCP server's
-// send_feedback tool), both through routes/feedback.ts, already sanitized and with secrets redacted.
-// Also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents only, as plain text so
-// the feedback outlives a disconnected agent; page is the dashboard path it was sent from. It goes
-// with its user.
+// send_feedback tool), both through routes/feedback.ts, and emails to the feedback inbox
+// (src/operator/email-feedback.ts), already sanitized and with secrets redacted.
+// All but the emails are also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents
+// only, as plain text so the feedback outlives a disconnected agent; page is the dashboard path it
+// was sent from. It goes with its user.
 export const feedback = sqliteTable(
   "feedback",
   {
@@ -2086,7 +2087,7 @@ export const feedback = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-    source: text("source", { enum: ["agent", "dashboard", "machine"] })
+    source: text("source", { enum: ["agent", "dashboard", "machine", "email"] })
       .notNull()
       .default("agent"),
     page: text("page"),
@@ -2098,6 +2099,18 @@ export const feedback = sqliteTable(
     index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Who sent each piece of feedback that came in as an email (src/operator/email-feedback.ts). The
+// address is whatever the email said, so it's never matched to a user. message_id is the email's
+// Message-ID without its angle brackets, for finding it in Gmail.
+export const feedbackEmail = sqliteTable("feedback_email", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  name: text("name"),
+  messageId: text("message_id"),
+});
 
 // Operators' own record of where a piece of feedback stands (the operator MCP server's
 // list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
