@@ -21,7 +21,7 @@ import {
   settledJobRollup,
 } from "../reports/job-rollup-read.ts";
 import { repoPrivacy } from "../reports/repo-privacy.ts";
-import { billedMinutesReader } from "../reports/billed-minutes.ts";
+import { billedMinutesReader, roundedMinutes } from "../reports/billed-minutes.ts";
 import {
   BILLED_MINUTES,
   countIf,
@@ -290,7 +290,7 @@ export interface FinishedRun {
 
 function finishedRun(startedAt: Date, completedAt: Date): FinishedRun {
   const runMs = Math.max(0, completedAt.getTime() - startedAt.getTime());
-  return { runMs, billedMinutes: Math.max(1, Math.ceil(runMs / 60_000)) };
+  return { runMs, billedMinutes: roundedMinutes(runMs) };
 }
 
 /** A job's job_timing row from its workflow_job payload. Also how imported jobs are written. */

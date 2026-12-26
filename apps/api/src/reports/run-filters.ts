@@ -3,8 +3,9 @@
 // Jobs match through their run's workflow_run row, so a job whose run was never stored matches
 // only a workflow filter.
 //
-// Database cost: a filtered job report looks up each job's run by workflow_run's primary key, one
-// row per job it reads. The options are one range of workflow_run_installation_idx.
+// Database cost: a report that filters its jobs in SQL (jobFilterSql) looks up each job's run by
+// workflow_run's primary key, one row per job it reads. Those that filter saved days look up each run
+// once (matching-runs.ts). The options are one range of workflow_run_installation_idx.
 import {
   AGENTS,
   type AgentFilter,
@@ -94,15 +95,20 @@ export function jobFilterSql(filters: RunFilters): SQL {
   return allOf(parts);
 }
 
-type RunRow = Pick<
+/** What started a run and who, from its workflow_run row. */
+export type RunRow = Pick<
   typeof runs.$inferSelect,
   "startedByLogin" | "actorLogin" | "headBranch" | "event" | "agent"
 >;
 
+/** PERSON, from the row. */
+export const personOf = (row: Pick<RunRow, "startedByLogin" | "actorLogin">) =>
+  row.startedByLogin ?? row.actorLogin;
+
 /** A workflow_run row as the filters see it. */
 const filterable = (row: RunRow, workflow: string | null): FilterableRun => ({
   workflow,
-  person: row.startedByLogin ?? row.actorLogin,
+  person: personOf(row),
   branch: row.headBranch,
   event: row.event,
   agent: runAgent(row.agent, row.headBranch),

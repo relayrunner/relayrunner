@@ -98,7 +98,7 @@ export type JobOwner = string | number;
  */
 export function inWorkspace(
   owner: JobOwner,
-  installationId: SQLiteColumn = table.installationId,
+  installationId: SQLiteColumn | SQL = table.installationId,
 ): SQL {
   if (typeof owner === "number") return sql`${installationId} = ${owner}`;
   return sql`${installationId} = (

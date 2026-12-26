@@ -7,7 +7,6 @@
 // is always what reading the whole window there would give. What can change without a job changing
 // (prices, a repo's visibility, a machine's name) is never saved, and each report looks it up.
 import { gunzipSync, gzipSync } from "node:zlib";
-import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
 import { sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { DAY_MS } from "../time.ts";
@@ -37,28 +36,28 @@ export const pack = (rows: unknown) => gzipSync(JSON.stringify(rows)).toString("
 const unpack = (text: string): unknown =>
   JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString());
 
+interface DayReads<T> {
+  ofDay?: (rows: T, day: number) => T | null;
+  read: (stretch: Window) => Promise<T[]>;
+}
+
 /**
- * The report's rows over `window`, in parts, oldest first: each saved day whole in the window, and
- * what `read` answers for the stretches between them. Filters read the whole window, since saved days
- * hold every job. `ofDay` can finish a saved day's rows, or answer null to have the day read instead.
+ * Calls `visit` with the report's rows over `window`, in parts, oldest first: each saved day whole in
+ * the window, and what `read` answers for the stretches between them. Saved days hold every job,
+ * whatever the page's filters. `ofDay` can finish a saved day's rows, or answer null to have the day
+ * read instead. A day is only unpacked once the one before it was visited.
  */
-export async function readSavedDays<T>(
+export async function eachSavedDay<T>(
   db: Db,
   workspaceId: string,
   report: SavedReport<T>,
   window: Window,
-  {
-    filters = {},
-    ofDay = (rows) => rows,
-    read,
-  }: {
-    filters?: RunFilters;
-    ofDay?: (rows: T, day: number) => T | null;
-    read: (stretch: Window) => Promise<T[]>;
-  },
-): Promise<T[]> {
-  if (hasRunFilters(filters)) return read(window);
-  const parts: T[] = [];
+  { ofDay = (rows) => rows, read }: DayReads<T>,
+  visit: (part: T) => Promise<void> | void,
+) {
+  const readBetween = async (stretch: Window) => {
+    for (const part of await read(stretch)) await visit(part);
+  };
   let from = window.from;
   // Days are saved oldest first and only days without jobs are passed over, so there's nothing to
   // read between two saved days unless one that can't be used is among them.
@@ -69,12 +68,24 @@ export async function readSavedDays<T>(
       unread = true;
       continue;
     }
-    if (unread && from < day) parts.push(...(await read({ from, to: day })));
-    parts.push(part);
+    if (unread && from < day) await readBetween({ from, to: day });
+    await visit(part);
     from = day + DAY_MS;
     unread = false;
   }
-  if (from < window.to) parts.push(...(await read({ from, to: window.to })));
+  if (from < window.to) await readBetween({ from, to: window.to });
+}
+
+/** eachSavedDay's parts together, for a report whose days are small. */
+export async function readSavedDays<T>(
+  db: Db,
+  workspaceId: string,
+  report: SavedReport<T>,
+  window: Window,
+  reads: DayReads<T>,
+): Promise<T[]> {
+  const parts: T[] = [];
+  await eachSavedDay(db, workspaceId, report, window, reads, (part) => void parts.push(part));
   return parts;
 }
 

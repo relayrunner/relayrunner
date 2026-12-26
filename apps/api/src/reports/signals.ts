@@ -36,7 +36,7 @@ import {
   WAIT_MS,
   countIf,
 } from "./job-sql.ts";
-import { PERSON } from "./run-filters.ts";
+import { PERSON, personOf } from "./run-filters.ts";
 import { d1Source, type JobSource, selectRows } from "./job-source.ts";
 import {
   and,
@@ -1397,7 +1397,7 @@ export async function signalRuns(
       event: seen?.event ?? null,
       branch: seen?.headBranch ?? null,
       sha: seen?.headSha ?? null,
-      actor: seen ? (seen.startedByLogin ?? seen.actorLogin) : null,
+      actor: seen ? personOf(seen) : null,
       conclusion: seen?.conclusion ?? null,
       startedAt: seen?.runStartedAt?.getTime() ?? null,
       runMs: Math.round(hit.runMs),

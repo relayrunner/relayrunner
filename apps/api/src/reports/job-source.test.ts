@@ -465,6 +465,9 @@ describe("Breakdowns", () => {
     return rest;
   };
 
+  // With the days saved in D1, only today's jobs would come from Postgres.
+  beforeAll(() => db.delete(schema.jobReportDay));
+
   // Every cut whole, from the rollups where they hold it, and filtered, from single jobs alone.
   test.each(BREAKDOWN_BY.flatMap((by) => [`?days=7&by=${by}`, `?days=7&by=${by}&agent=none`]))(
     "answers what D1 does for %j",
