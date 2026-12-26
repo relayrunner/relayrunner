@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.44.1
+
+### Patch Changes
+
+- 432ad4a: `relayrunner init` recognises Beam labels, such as `beam-4vcpu-ubuntu-2404`, and keeps them as a job's fallback.
+
 ## 0.44.0
 
 ### Minor Changes
