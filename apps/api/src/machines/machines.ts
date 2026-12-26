@@ -32,6 +32,10 @@ import { sha256Hex } from "../sha256.ts";
 // machine. The prefix makes them easy to spot in logs and secret scanners.
 export const MACHINE_TOKEN_PREFIX = "rrm_";
 
+/** Whether `token` is shaped like a machine's, not whether it's a valid one. */
+export const isMachineToken = (token: string | null | undefined): token is string =>
+  token?.startsWith(MACHINE_TOKEN_PREFIX) ?? false;
+
 export function generateMachineToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return MACHINE_TOKEN_PREFIX + base64Url(bytes);
@@ -44,7 +48,7 @@ export function generateMachineToken() {
  * token stops working. That covers a `token_saved` that never arrived.
  */
 export async function verifyMachineToken(db: Db, token: string | null | undefined) {
-  if (!token?.startsWith(MACHINE_TOKEN_PREFIX)) return null;
+  if (!isMachineToken(token)) return null;
   const hash = await sha256Hex(token);
   const [machine] = await db
     .select()
