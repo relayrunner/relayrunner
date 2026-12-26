@@ -124,6 +124,7 @@ function RunnersPage() {
   const machinesLoaded = machinesRead.data ?? null;
   const allMachines = machinesLoaded?.machines ?? NO_MACHINES;
   const others = machinesLoaded?.others ?? NO_OTHERS;
+  const usedMacApp = machinesLoaded?.usedMacApp ?? false;
   // The jobs running and queued right now, for the top of the page.
   const live = useQuery(liveJobsQuery).data ?? NO_LIVE_JOBS;
   const order = useQuery(runnerOrderQuery(current.workspace.id)).data;
@@ -475,6 +476,7 @@ function RunnersPage() {
                 onAddFound={addFound}
                 onAddExisting={editable ? () => setGithubOpen(true) : undefined}
                 onHide={() => hideSetup(workspaceId, "runners")}
+                usedMacApp={usedMacApp}
               />
             </SectionBoundary>
           ) : empty ? null : (
@@ -490,7 +492,12 @@ function RunnersPage() {
                   {personal.length === 0 && !showConnect ? (
                     <p className="text-sm text-muted-foreground">No personal runners match.</p>
                   ) : (
-                    section(personal, showConnect && <ConnectCard onDismiss={dismissConnect} />)
+                    section(
+                      personal,
+                      showConnect && (
+                        <ConnectCard onDismiss={dismissConnect} usedMacApp={usedMacApp} />
+                      ),
+                    )
                   )}
                 </RunnerGroup>
               )}

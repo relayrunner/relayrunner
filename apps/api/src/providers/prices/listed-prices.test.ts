@@ -31,7 +31,7 @@ const price = (cpus: number, usd: string, over: Record<string, unknown> = {}) =>
 
 async function setPriceUrl(provider: string) {
   await env.DB.prepare(
-    "insert or replace into provider (id, name, summary, labels, prefixes, status, price_url, updated_by, updated_at) values (?, ?, '', '', '[]', 'hidden', ?, 'ops', 0)",
+    "insert into provider (id, name, summary, labels, prefixes, status, price_url, updated_by, updated_at) values (?, ?, '', '', '[]', 'hidden', ?, 'ops', 0) on conflict (id) do update set price_url = excluded.price_url",
   )
     .bind(provider, provider, URL)
     .run();
@@ -261,7 +261,7 @@ describe("unpricedLabels", () => {
       day("2026-12-18"),
     );
     await env.DB.prepare(
-      "insert or ignore into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (1, 1, 'org', 'Organization', 0, 0)",
+      "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (1, 1, 'org', 'Organization', 0, 0) on conflict do nothing",
     ).run();
     await env.DB.prepare("delete from job_timing").run();
     const job = (id: number, labels: string[], completedAt: number) =>

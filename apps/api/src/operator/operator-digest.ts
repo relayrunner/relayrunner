@@ -135,7 +135,7 @@ export async function digestContext(
 export function machineJobsQuery({ since, until }: Period) {
   const job = schema.jobTiming;
   return sql`
-    select ${schema.workspace.id} as workspaceId, ${job.machineId} as machineId,
+    select ${schema.workspace.id} as "workspaceId", ${job.machineId} as "machineId",
       count(*) as jobs, sum(${DURATION_MS}) as ms
     from ${schema.machine}
     cross join ${job}

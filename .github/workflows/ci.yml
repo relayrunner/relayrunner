@@ -36,6 +36,7 @@ jobs:
       - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
+          fetch-depth: 2 # For scripts/ci-changed.sh.
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v6
         with:
@@ -63,7 +64,15 @@ jobs:
         run: pnpm --filter @relayrunner/web build && node scripts/web-entry-size.mjs
       # Builds the public site and checks every page in its sitemap for what search engines flag:
       # long titles, descriptions out of range, missing alt text (apps/site/scripts/seo-check.mjs).
+      # Skipped when nothing the site is built from changed.
+      - name: Check for site changes
+        id: site
+        run: >-
+          bash scripts/ci-changed.sh apps/site apps/cli/CHANGELOG.md apps/mac/CHANGELOG.md
+          docs/agent-install.md skills packages providers
+          package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json
       - name: Check the site's pages for search engines
+        if: steps.site.outputs.changed == 'true'
         run: pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check
       # A changeset naming anything but the CLI or the Mac app would stop the
       # Release workflow after merge, so catch it here.
@@ -81,37 +90,31 @@ jobs:
       - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
-          # A pull request checks out its merge commit; HEAD^1 is the base, for the check below.
-          fetch-depth: 2
-      # Pull requests that leave the dashboard alone skip its steps. Main always runs them.
+          fetch-depth: 2 # For scripts/ci-changed.sh.
+      # Changes that leave the dashboard alone skip its steps.
       - name: Check for dashboard changes
         id: web
-        if: github.event_name == 'pull_request'
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- apps/web packages providers pnpm-lock.yaml \
-            scripts/demo-check.mjs .github/workflows/ci.yml; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: >-
+          bash scripts/ci-changed.sh apps/web packages providers scripts/demo-check.mjs
+          package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json
       - uses: pnpm/action-setup@v6
-        if: steps.web.outputs.changed != 'false'
+        if: steps.web.outputs.changed == 'true'
       - uses: actions/setup-node@v6
-        if: steps.web.outputs.changed != 'false'
+        if: steps.web.outputs.changed == 'true'
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-        if: steps.web.outputs.changed != 'false'
+        if: steps.web.outputs.changed == 'true'
       - name: Build the demo and install a browser
-        if: steps.web.outputs.changed != 'false'
+        if: steps.web.outputs.changed == 'true'
         run: |
           pnpm exec playwright install --with-deps --only-shell chromium &
           browser=$!
           pnpm --filter @relayrunner/web build:demo
           wait "$browser"
       - run: node scripts/demo-check.mjs
-        if: steps.web.outputs.changed != 'false'
+        if: steps.web.outputs.changed == 'true'
 
   # The CLI, which npm ships and the Mac menu bar app bundles. Its own job, beside `check`, so
   # its Rust build doesn't wait behind the TypeScript checks. It needs Node but not pnpm.
@@ -123,30 +126,24 @@ jobs:
       - uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
-          # A pull request checks out its merge commit; HEAD^1 is the base, for the check below.
-          fetch-depth: 2
-      # Pull requests that leave the CLI alone skip its steps. Main always runs them.
+          fetch-depth: 2 # For scripts/ci-changed.sh.
+      # Changes that leave the CLI alone skip its steps.
       - name: Check for CLI changes
         id: cli
-        if: github.event_name == 'pull_request'
-        run: |
-          if git diff --quiet HEAD^1 HEAD -- apps/cli packages/machine-protocol/fixtures.json \
-            packages/providers/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh \
-            scripts/smoke-cli-binary.sh .github/workflows/ci.yml; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+        run: >-
+          bash scripts/ci-changed.sh apps/cli packages/machine-protocol/fixtures.json
+          packages/providers/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh
+          scripts/smoke-cli-binary.sh
       - uses: actions/setup-node@v6
-        if: steps.cli.outputs.changed != 'false'
+        if: steps.cli.outputs.changed == 'true'
         with:
           node-version-file: .nvmrc
       - uses: Swatinem/rust-cache@v2
-        if: steps.cli.outputs.changed != 'false'
+        if: steps.cli.outputs.changed == 'true'
         with:
           workspaces: apps/cli
       - name: Test the Rust CLI
-        if: steps.cli.outputs.changed != 'false'
+        if: steps.cli.outputs.changed == 'true'
         working-directory: apps/cli
         run: |
           cargo fmt --check
@@ -156,7 +153,7 @@ jobs:
       # through the launcher with scripts/smoke-cli-binary.sh. Pull requests pack a debug build,
       # which reuses what the tests compiled; the size-optimized release build runs on main.
       - name: Verify npm packages
-        if: steps.cli.outputs.changed != 'false'
+        if: steps.cli.outputs.changed == 'true'
         env:
           CLI_PROFILE: ${{ github.event_name == 'pull_request' && 'debug' || 'release' }}
         run: bash scripts/smoke-npm-package.sh
@@ -167,25 +164,19 @@ jobs:
   mac-kit:
     name: Test the Mac app's CLI contract
     runs-on: ubuntu-latest
-    # Docker Hub's official image through Google's mirror: anonymous pulls from Docker Hub hit its
-    # rate limit (429) on shared runner IPs and fail the job before it starts.
-    container: mirror.gcr.io/library/swift:6.1-noble
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 2 # For scripts/ci-changed.sh.
       - name: Check for CLI or Mac app changes
-        id: changed
-        if: github.event_name == 'pull_request'
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          if git diff --quiet HEAD^1 HEAD -- apps/cli apps/mac .github/workflows/ci.yml; then
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          fi
+        id: mac
+        run: bash scripts/ci-changed.sh apps/cli apps/mac
+      # A step runs the container, rather than the job, so a run that skips the tests doesn't pull
+      # it. It's Docker Hub's official image through Google's mirror: anonymous pulls from Docker Hub
+      # hit its rate limit (429) on shared runner IPs.
       - name: swift test
-        if: steps.changed.outputs.changed != 'false'
-        working-directory: apps/mac
-        run: swift test
+        if: steps.mac.outputs.changed == 'true'
+        run: >-
+          docker run --rm --volume "$GITHUB_WORKSPACE:/repo" --workdir /repo/apps/mac
+          mirror.gcr.io/library/swift:6.1-noble swift test

@@ -4,7 +4,7 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { forgetRecentFailures } from "../reports/job-failures.ts";
 import { forgetMachineJobs } from "./machine-jobs.ts";
-import { sha256Hex } from "./machines.ts";
+import { sha256Hex } from "../sha256.ts";
 import * as testing from "../testing.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({

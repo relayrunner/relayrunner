@@ -8,12 +8,13 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, isMissingColumn, schema } from "../db/index.ts";
 import {
   BILLED_MINUTES,
+  countIf,
   DURATION_MS,
   FAILED,
   OK,
   RAN_ON_RUNNER,
   RUNNER_FAILED,
-  WAIT_MS,
+  WAITED_MS,
 } from "../reports/job-sql.ts";
 import { SHORT_JOB_SECONDS } from "../reports/runner-rates.ts";
 import { COST_BASIS } from "./job-cost.ts";
@@ -49,25 +50,28 @@ const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
 /** The job's queue time is known. */
 export const QUEUED = sql`${t.queuedAt} is not null`;
 
-/** The select list that sums COUNTERS over a group of job_timing rows, named as COUNTERS are. */
+/**
+ * The select list that sums COUNTERS over a group of job_timing rows, named as COUNTERS are. For
+ * either database (src/reports/job-source.ts): Postgres lowercases a name that isn't quoted.
+ */
 export const COUNTER_COLUMNS: SQL = sql`count(*) as jobs,
-  sum(${OK}) as succeeded,
-  sum(${FAILED}) as failed,
-  sum(not ${OK} and not ${FAILED}) as cancelled,
-  coalesce(sum(${RUNNER_FAILED}), 0) as runnerFailures,
-  sum(${ranFor(isShort)}) as shortJobs,
-  sum(${ranFor(DURATION_MS)}) as runMs,
-  sum(${ranFor(BILLED_MINUTES)}) as roundedMinutes,
+  ${countIf(OK)} as succeeded,
+  ${countIf(FAILED)} as failed,
+  ${countIf(sql`not ${OK} and not ${FAILED}`)} as cancelled,
+  ${countIf(RUNNER_FAILED)} as "runnerFailures",
+  ${countIf(sql`${RAN} and ${isShort}`)} as "shortJobs",
+  sum(${ranFor(DURATION_MS)}) as "runMs",
+  sum(${ranFor(BILLED_MINUTES)}) as "roundedMinutes",
   sum(${ranFor(sql`case when ${isShort} then ${BILLED_MINUTES} else 0 end`)})
-    as shortRoundedMinutes,
-  sum(case when ${RAN} and ${QUEUED} then max(0, ${WAIT_MS}) else 0 end) as waitMs,
-  sum(${RAN} and ${QUEUED}) as waitedJobs,
-  coalesce(sum(${t.costMicros}), 0) as costMicros,
-  coalesce(sum(${t.includedMicros}), 0) as includedMicros,
-  count(${t.costMicros}) as costedJobs,
-  sum(coalesce(${t.costBasis} = ${COST_BASIS.estimated}, 0)) as estimatedJobs,
+    as "shortRoundedMinutes",
+  sum(case when ${RAN} and ${QUEUED} then ${WAITED_MS} else 0 end) as "waitMs",
+  ${countIf(sql`${RAN} and ${QUEUED}`)} as "waitedJobs",
+  coalesce(sum(${t.costMicros}), 0) as "costMicros",
+  coalesce(sum(${t.includedMicros}), 0) as "includedMicros",
+  count(${t.costMicros}) as "costedJobs",
+  ${countIf(sql`${t.costBasis} = ${COST_BASIS.estimated}`)} as "estimatedJobs",
   sum(case when ${RAN} and ${t.costMicros} is null then ${BILLED_MINUTES} else 0 end)
-    as unpricedMinutes`;
+    as "unpricedMinutes"`;
 
 /** A group's COUNTERS as numbers. */
 export const countsOf = (group: Partial<Record<keyof Counts, unknown>>) =>
@@ -108,13 +112,30 @@ export const keyOf = <R extends Row>(level: Level<R>, row: R) =>
 const same = <R extends Row>(level: Level<R>, a: R, b: R) =>
   level.fields.every((field) => JSON.stringify(a[field]) === JSON.stringify(b[field]));
 
-/** The level's rows for the installation in [from, to). */
+/** The level's rows for the installation in [from, to) that match `where`, or just their `fields`. */
 export async function selectRows<R extends Row>(
   db: Db,
   level: Level<R>,
   installationId: number,
   from: number,
   to: number,
+  options?: { where?: SQL },
+): Promise<R[]>;
+export async function selectRows<R extends Row, K extends keyof R & string>(
+  db: Db,
+  level: Level<R>,
+  installationId: number,
+  from: number,
+  to: number,
+  options: { where?: SQL; fields: readonly K[] },
+): Promise<Pick<R, K | "at">[]>;
+export async function selectRows<R extends Row>(
+  db: Db,
+  level: Level<R>,
+  installationId: number,
+  from: number,
+  to: number,
+  { where = sql`true`, fields }: { where?: SQL; fields?: readonly (keyof R & string)[] } = {},
 ): Promise<R[]> {
   const { table, at } = level;
   const read = (columns: Record<string, SQLiteColumn>): Promise<Record<string, unknown>[]> =>
@@ -122,12 +143,16 @@ export async function selectRows<R extends Row>(
       .select(columns)
       .from(table)
       .where(
-        sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}`,
+        sql`${table.installationId} = ${installationId} and ${at} >= ${from} and ${at} < ${to}
+          and ${where}`,
       );
-  const columns: Record<string, SQLiteColumn> = getTableColumns(table);
+  const all: Record<string, SQLiteColumn> = getTableColumns(table);
+  const columns: Record<string, SQLiteColumn> = fields
+    ? { [level.atField]: at, ...Object.fromEntries(fields.map((field) => [field, all[field]!])) }
+    : all;
   const rows = await read(columns).catch(async (error: unknown) => {
     const added = level.addedField;
-    if (!added || !isMissingColumn(error)) throw error;
+    if (!added || !(added in columns) || !isMissingColumn(error)) throw error;
     const { [added]: _, ...rest } = columns;
     return (await read(rest)).map((row) => ({ ...row, [added]: null }));
   });

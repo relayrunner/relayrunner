@@ -24,6 +24,7 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
 import { isOperator } from "./roles.ts";
+import { appDatabaseKey } from "../db/connect.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
@@ -65,6 +66,11 @@ export function agentOAuth(env: Env) {
     clientRegistrationDefaultResources: [primary, ...fallback, ...ops],
     allowDynamicClientRegistration: true,
     allowUnauthenticatedClientRegistration: true,
+    // Agents on the person's computer, such as OpenCode, take the code on http://127.0.0.1:<port>
+    // and often leave application_type out. The default, "web", refuses that address, so treat a
+    // client that registers a loopback address or an app's own scheme as native. Plain http on any
+    // other host is still refused.
+    clientRegistrationDefaultApplicationType: "infer",
     // Access tokens can't be revoked once issued, so keep them short; refresh re-checks membership.
     accessTokenExpiresIn: 15 * 60,
     postLogin: {
@@ -264,16 +270,6 @@ export function agentMayChooseEmail(
   if (!agent.workspaces.some(({ canWrite }) => canWrite)) throw new AppError("AGENT_CHANGES_OFF");
 }
 
-// Keeps verified signing keys per isolate (5 minutes, refetched on an unknown key id) instead of
-// reading the jwks table on every agent request. One cache per database the keys live in, so an
-// isolate that serves more than one (tests do) never checks a token against another's keys.
-const jwksCacheKeys = new WeakMap<object, object>();
-function jwksCacheKey(env: Env) {
-  let key = jwksCacheKeys.get(env.DB);
-  if (!key) jwksCacheKeys.set(env.DB, (key = {}));
-  return key;
-}
-
 // An OAuth access token, as opposed to a Better Auth session token (bearer plugin), which is opaque.
 export function agentBearer(headers: Headers) {
   const token = bearerToken(headers);
@@ -328,7 +324,10 @@ export async function verifyAgentToken(env: Env, auth: Auth, token: string, audi
   try {
     return await verifyJwsAccessToken(token, {
       jwksFetch: () => auth.api.getJwks(),
-      jwksCacheKey: jwksCacheKey(env),
+      // Keeps verified signing keys per isolate (5 minutes, refetched on an unknown key id) instead
+      // of reading the jwks table on every agent request. One cache per database the keys live in,
+      // so an isolate that serves more than one (tests do) never checks a token against another's.
+      jwksCacheKey: appDatabaseKey(env),
       verifyOptions: {
         issuer: agentIssuer(env),
         audience,
@@ -346,33 +345,38 @@ export function agentIssuer(env: Env) {
   return new URL("/api/auth", env.BETTER_AUTH_URL).toString();
 }
 
+// The reads that go through weeks of jobs, runs or decisions. An agent gets a few of these at once,
+// and so many days of them a minute (middleware/agent-reports.ts), so a new one belongs here.
+const AGENT_REPORT_ROUTES: RegExp[] = [
+  /^\/api\/(runs|usage|job-times|providers)$/,
+  /^\/api\/usage\/(checks|breakdown|pull-requests)$/,
+  // One provider's report and its charts. Not the connections, catalog or spend routes that share
+  // the prefix.
+  /^\/api\/providers\/(?!catalog$|connections$|spend$)[a-z0-9-]+(\/trends)?$/,
+  /^\/api\/signals(\/runs)?$/,
+  /^\/api\/workspaces\/[^/]+\/(router-setup|route-outcomes|unroutable)$/,
+];
+
 // What an agent token may read: read-only views of its own workspace, D1 reads apart from a run's
 // failures, which read a few failed jobs' logs from GitHub (bounded by MAX_JOBS in
 // job-failures.ts). Nothing takes the Router's lock or changes anything. Routes with a workspace
 // id in the path only accept the token's workspaces (requireMember in routes/workspaces.ts).
 const AGENT_ROUTES: RegExp[] = [
+  ...AGENT_REPORT_ROUTES,
   /^\/api\/me$/,
   // The person's own email choices, limited to the grant's workspaces (routes/me.ts).
   /^\/api\/me\/notifications$/,
   /^\/api\/workspaces\/current$/,
-  /^\/api\/workspaces\/[^/]+\/(runner-order|router-setup|auto-jobs|retry-settings|ai|provider-health|route-outcomes|unroutable|spend-totals|reset-days|provider-setup)$/,
+  /^\/api\/workspaces\/[^/]+\/(runner-order|auto-jobs|retry-settings|ai|provider-health|spend-totals|reset-days|provider-setup|alerts)$/,
   // What disconnecting a provider would change, read before the agent asks the person.
   /^\/api\/workspaces\/[^/]+\/providers\/[a-z0-9-]+\/disconnect$/,
   /^\/api\/machines$/,
-  /^\/api\/runs$/,
   /^\/api\/runs\/\d+\/\d+\/\d+\/(jobs|failures)$/,
   // The workspace's jobs and one job with its steps and failure, for `relayrunner jobs --workspace`.
   /^\/api\/jobs$/,
   /^\/api\/jobs\/\d+$/,
   /^\/api\/activity$/,
-  /^\/api\/usage$/,
-  /^\/api\/usage\/(checks|actions|breakdown|pull-requests)$/,
-  // The Providers pages: the overview, one provider's report and its charts. Not the connections,
-  // catalog or spend routes that share the prefix.
-  /^\/api\/providers$/,
-  /^\/api\/providers\/(?!catalog$|connections$|spend$)[a-z0-9-]+(\/trends)?$/,
-  /^\/api\/job-times$/,
-  /^\/api\/signals(\/runs)?$/,
+  /^\/api\/usage\/actions$/,
 ];
 
 // The settings an agent may change, by method, in a workspace that allows it changes
@@ -406,6 +410,14 @@ export const AGENT_ROUTES_BY_METHOD: Record<string, RegExp[]> = {
   PUT: AGENT_WRITE_ROUTES.PUT,
   DELETE: AGENT_WRITE_ROUTES.DELETE,
 };
+
+/** Whether an agent's request is a report, by path. */
+export const isAgentReport = (pathname: string) =>
+  AGENT_REPORT_ROUTES.some((route) => route.test(pathname));
+
+/** One connection of an agent: a person's grant to it. What every agent limit counts by. */
+export const agentKey = (userId: string, { grantId }: Pick<AgentPrincipal, "grantId">) =>
+  `${userId}:${grantId}`;
 
 export function agentMayCall(method: string, pathname: string) {
   return (AGENT_ROUTES_BY_METHOD[method] ?? []).some((route) => route.test(pathname));

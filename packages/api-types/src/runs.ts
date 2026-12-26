@@ -44,14 +44,14 @@ export interface Run {
   environments: string[];
   /** A RelayRunner pick chose its runners. */
   routed: boolean;
-  /** The workflow's usual time: the p90 of its successful runs, with 5+ of them. */
+  /** The workflow's usual time: the p90 of its successful runs in the last 14 days, with 5+ of them. */
   usualMs: number | null;
   /** For a cancelled run, the newer run on the same branch that it was cancelled for. */
   supersededBy: { runId: number; runAttempt: number } | null;
 }
 
 export interface RunsReport {
-  /** Days the usual times come from: the window, or the 14 days up to its end if longer. */
+  /** Days the usual times come from: the last 14, whatever the window. */
   days: number;
   /** Environments the runs used, most used first. */
   environments: Environment[];

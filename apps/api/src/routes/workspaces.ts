@@ -1,4 +1,6 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { openAlerts } from "../alerts/open-alerts.ts";
+import { clearStall } from "../alerts/provider-stalls.ts";
 import {
   dashboardJobType,
   jobTypeSettingSchema,
@@ -580,6 +582,10 @@ export const workspaceRoutes = new Hono<AppEnv>()
     ]);
     return c.json({ enabled, unhealthy, waits });
   })
+  // What's wrong in the workspace now, as its owners and admins are emailed (src/alerts/open-alerts.ts).
+  .get("/:id/alerts", requireUser, requireMember, async (c) =>
+    c.json({ alerts: await openAlerts(c.env, c.var.db, c.req.param("id")) }),
+  )
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
   .get("/:id/route-outcomes", requireUser, requireMember, async (c) => {
@@ -838,7 +844,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
       const key = c.req.param("key");
       if (!(HOSTED_PROVIDER_IDS as readonly string[]).includes(key))
         throw new AppError("PROVIDER_UNKNOWN");
-      await c.env.ROUTER.getByName(c.req.param("id")).clearHealth(key, c.req.param("label"));
+      const id = c.req.param("id");
+      const label = c.req.param("label");
+      await c.env.ROUTER.getByName(id).clearHealth(key, label);
+      // Its alert opens again if jobs still don't start.
+      await clearStall(createDb(c.env.DB), id, { key, label });
       return c.json({ cleared: true });
     },
   );

@@ -3,6 +3,7 @@ import { forgetRecentFailures, logExcerpt, MAX_EXCERPT_CHARS, MAX_LINES } from "
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { sql } from "drizzle-orm";
+import { numbersIn } from "../db/values.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { DAILY_READ_ROWS } from "./day-reads.ts";
@@ -16,7 +17,15 @@ import {
   recordWorkflowRun,
   type PerformanceReport,
 } from "./runs.ts";
-import type { HistoryJob, Run, RunHeader, RunJob, RunsReport } from "@relayrunner/api-types";
+import type {
+  HistoryJob,
+  JobTimesReport,
+  Run,
+  RunHeader,
+  RunJob,
+  RunFilters,
+  RunsReport,
+} from "@relayrunner/api-types";
 import * as testing from "../testing.ts";
 import type { ArchivedRun } from "../ingest/archive.ts";
 import type { LiveJobs } from "@relayrunner/api-types";
@@ -413,6 +422,159 @@ describe("runs list", () => {
   });
 });
 
+describe("a busy workspace's run list", () => {
+  test("reads back to its oldest run only, and all of that run's jobs", async () => {
+    const { installationId, workspaceId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const window = { from: now - 14 * 24 * HOUR, to: now };
+    const at = (hoursAgo: number) => new Date(now - hoursAgo * HOUR).toISOString();
+    // 300 finished runs, an hour apart, each with one job, in two repos.
+    const many = JSON.stringify(Array.from({ length: 300 }, (_, i) => i + 1));
+    const first = 80_000_000 + installationId * 1000;
+    const ended = sql`${now} - value * ${HOUR}`;
+    await db.run(sql`
+      insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+        run_attempt, workflow_name, name, labels, conclusion, runner_name, runner_group_name,
+        queued_at, started_at, completed_at, created_at, updated_at)
+      select ${first} + value, ${installationId}, 1 + value % 2, 'acme/' || (value % 2), ${first} + value,
+        1, 'CI', 'lint', '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions',
+        ${ended} - 65000, ${ended} - 60000, ${ended}, 0, 0
+      from ${numbersIn(many)} as n`);
+    await db.run(sql`
+      insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name,
+        workflow_name, event, actor_login, head_sha, status, conclusion, html_url, run_started_at,
+        github_updated_at, created_at, updated_at)
+      select ${first} + value, 1, ${installationId}, 1 + value % 2, 'acme/' || (value % 2), 'CI', 'push',
+        case when value % 10 = 0 then 'sam' else 'zach' end, 'abc', 'completed', 'success',
+        'https://github.com/acme/app', ${ended} - 65000, ${ended}, 0, 0
+      from ${numbersIn(many)} as n`);
+    // One that began before the oldest run listed (200 hours ago) and is still going: a job finished
+    // back then, another just now.
+    await insert([
+      timing(installationId, 60, { runId: first, name: "build", hoursAgo: 250 }),
+      timing(installationId, 60, { runId: first, name: "test", hoursAgo: 0.5 }),
+    ]);
+    await recordWorkflowRun(
+      db,
+      runMessage(installationId, {
+        id: first,
+        status: "queued",
+        conclusion: null,
+        displayTitle: "slow",
+        runStartedAt: at(251),
+        updatedAt: at(251),
+      }),
+    );
+    const list = (
+      ...args: [only?: { repository: string; workflow: string }, filters?: RunFilters]
+    ) => listRuns(db, workspaceId, window, ...args);
+    const ids = (report: RunsReport) => report.runs.map((run) => run.runId - first);
+
+    const all = await list();
+    expect(all.truncated).toBe(true);
+    expect(ids(all)).toEqual(Array.from({ length: 200 }, (_, i) => i));
+    expect(all.runs[0]).toMatchObject({
+      title: "slow",
+      status: "in_progress",
+      jobMs: 120_000,
+    });
+    // Usual times come from the whole window.
+    expect(all.runs[1]).toMatchObject({ jobMs: 60_000, usualMs: 65_000 });
+    // One workflow's runs, when another repo has a workflow of the same name.
+    const one = await list({ repository: "acme/1", workflow: "CI" });
+    expect(ids(one)).toEqual(Array.from({ length: 150 }, (_, i) => 2 * i + 1));
+    expect(one.truncated).toBe(false);
+    // A filter that few runs match reaches as far back as the window.
+    expect(ids(await list(undefined, { person: "sam" }))).toEqual(
+      Array.from({ length: 30 }, (_, i) => 10 * (i + 1)),
+    );
+    // A window that ended before the slow run's last job shows it as it was then.
+    const past = await listRuns(db, workspaceId, { from: window.from, to: now - 240 * HOUR });
+    expect(past.runs.find((run) => run.runId === first)).toMatchObject({ jobMs: 60_000 });
+
+    // A run that was never stored, whose job from before the oldest run listed failed.
+    const unstored = first - 1;
+    await insert([
+      timing(installationId, 60, { runId: unstored, conclusion: "failure", hoursAgo: 260 }),
+      timing(installationId, 60, { runId: unstored, name: "deploy", hoursAgo: 0.4 }),
+    ]);
+    // A run cancelled for a newer one, which is still queued and was last updated before then.
+    for (const [id, run] of [
+      [first - 2, { conclusion: "cancelled", runStartedAt: at(253), updatedAt: at(0.2) }],
+      [
+        first - 3,
+        { status: "queued", conclusion: null, runStartedAt: at(252), updatedAt: at(252) },
+      ],
+    ] as const)
+      await recordWorkflowRun(
+        db,
+        runMessage(installationId, { id, headBranch: "superseded", ...run }),
+      );
+    const byId = new Map((await list()).runs.map((run) => [run.runId, run]));
+    expect(byId.get(unstored)).toMatchObject({ conclusion: "failure", jobMs: 120_000 });
+    expect(byId.get(first - 2)?.supersededBy).toEqual({ runId: first - 3, runAttempt: 1 });
+    expect(byId.has(first - 3)).toBe(false);
+  });
+
+  test.skipIf(testing.onPostgres)(
+    "looks runs up by key and by branch, whatever the statistics say",
+    async () => {
+      const { installationId, workspaceId } = await connectedWorkspace();
+      const db = createDb(env.DB);
+      const now = Date.now();
+      // Over 200 runs, all cancelled and longer than the stretch listed, so every lookup runs.
+      const first = 90_000_000 + installationId * 1000;
+      const many = JSON.stringify(Array.from({ length: 210 }, (_, i) => i + 1));
+      await db.run(sql`
+      insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name,
+        workflow_name, event, head_branch, head_sha, status, conclusion, html_url, run_started_at,
+        github_updated_at, created_at, updated_at)
+      select ${first} + value, 1, ${installationId}, 1, 'acme/app', 'CI', 'push', 'main', 'abc', 'completed',
+        'cancelled', 'https://github.com/acme/app', ${now} - value * 60000 - ${24 * HOUR},
+        ${now} - value * 60000, 0, 0
+      from ${numbersIn(many)} as n`);
+      // An installation with few jobs makes a range of all of them look cheap.
+      await env.DB.exec("analyze");
+      await env.DB.exec(
+        "update sqlite_stat1 set stat = '100000 2 1' where idx = 'job_timing_installation_idx'",
+      );
+      await env.DB.exec("analyze sqlite_schema");
+      const prepare = vi.spyOn(env.DB, "prepare");
+      try {
+        await listRuns(db, workspaceId, { from: now - 14 * 24 * HOUR, to: now });
+        const queries = new Set(prepare.mock.calls.map(([query]) => query));
+        const used: string[] = [];
+        for (const query of queries) {
+          if (!query.includes("as wanted")) continue;
+          const plan = await env.DB.prepare(`explain query plan ${query}`)
+            .bind(...(query.match(/\?/g) ?? []).map(() => null))
+            .all<{ detail: string }>();
+          for (const { detail } of plan.results) {
+            const [, index] =
+              /^SEARCH (?:job_timing|workflow_run) USING INDEX (\S+)/.exec(detail) ?? [];
+            if (index) used.push(index);
+            expect(detail).not.toMatch(/^SCAN (job_timing|workflow_run)/);
+          }
+        }
+        expect(new Set(used)).toEqual(
+          new Set([
+            "job_timing_run_idx",
+            "sqlite_autoindex_workflow_run_1",
+            "workflow_run_branch_idx",
+          ]),
+        );
+      } finally {
+        prepare.mockRestore();
+        await env.DB.exec("drop table sqlite_stat1").catch(() =>
+          env.DB.exec("delete from sqlite_stat1"),
+        );
+        await env.DB.exec("analyze sqlite_schema");
+      }
+    },
+  );
+});
+
 describe("runs that ended early", () => {
   test("names the newer run a cancelled run was superseded by", async () => {
     const { cookie, installationId } = await connectedWorkspace();
@@ -492,6 +654,13 @@ describe("workflow times and the job list", () => {
       medianMs: 65_000,
       waitMs: 5_000,
     });
+
+    // An agent's answer has the same job times without the whole-run ones.
+    const jobsOnly = await testing.call(env, "/job-times?jobsOnly=true", cookie);
+    const { workflows } = (await jobsOnly.json()) as JobTimesReport;
+    const { repositoryId, repository, workflow, jobs } = ci!;
+    expect(workflows).toContainEqual({ repositoryId, repository, workflow, jobs });
+    expect((await testing.call(env, "/job-times?jobsOnly=yes", cookie)).status).toBe(400);
   });
 
   test("reads a busy workspace's runs a day at a time, with the same answer", async () => {
@@ -546,14 +715,14 @@ describe("workflow times and the job list", () => {
         queued_at, started_at, completed_at, created_at, updated_at)
       select 60000000 + value, ${installationId}, 1, 'acme/other', 70000000 + value, 1, 'Fill', 'fill',
         '["ubuntu-latest"]', 'success', 'runner', 'GitHub Actions', ${at} - 65000, ${at} - 60000, ${at}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     await db.run(sql`
       insert into workflow_run (id, run_attempt, installation_id, repository_id,
         repository_full_name, workflow_name, event, head_sha, status, conclusion, html_url, github_updated_at,
         created_at, updated_at)
       select 70000000 + value, 1, ${installationId}, 1, 'acme/other', 'Fill', 'push', 'abc', 'completed', 'success',
         'https://github.com/acme/other', ${at}, 0, 0
-      from json_each(${many})`);
+      from ${numbersIn(many)} as n`);
     const { db: watched, most } = testing.watchOverlap(db);
     expect(await read(watched)).toEqual(quiet);
     expect(most()).toBe(1);
@@ -615,8 +784,8 @@ describe("workflow times and the job list", () => {
 test("splitEnvs reads each environment", () => {
   const text = `["ubuntu-latest"]\u001fGitHub Actions\u001f\u001e,["rr-1"]\u001fDefault\u001fm1\u001e`;
   expect(splitEnvs(text)).toEqual([
-    `["ubuntu-latest"]\u001fGitHub Actions\u001f`,
     `["rr-1"]\u001fDefault\u001fm1`,
+    `["ubuntu-latest"]\u001fGitHub Actions\u001f`,
   ]);
   expect(splitEnvs(null)).toEqual([]);
 });

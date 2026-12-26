@@ -70,12 +70,12 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
   const d1 = createDb(env.DB).$client;
   const [github, ...columns] = await d1.batch<Record<string, string | number | null>>([
     d1.prepare(
-      `select id, access_token as accessToken, refresh_token as refreshToken from account where ${PLAIN_GITHUB} limit ${BATCH}`,
+      `select id, access_token as "accessToken", refresh_token as "refreshToken" from account where ${PLAIN_GITHUB} limit ${BATCH}`,
     ),
     ...SEALED_COLUMNS.map(({ table, column, purpose }) =>
       d1
         .prepare(
-          `select rowid as id, workspace_id as workspaceId, ${purpose} as purpose, ${column} as value from ${table} where ${staleWhere(column)} limit ${BATCH}`,
+          `select workspace_id as "workspaceId", ${purpose} as purpose, ${column} as value from ${table} where ${staleWhere(column)} limit ${BATCH}`,
         )
         .bind(current),
     ),
@@ -84,9 +84,8 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
   const sealed: Record<string, number> = {};
   const updates: D1PreparedStatement[] = [];
   await Promise.all(
-    SEALED_COLUMNS.map(async ({ table, column }, index) => {
+    SEALED_COLUMNS.map(async ({ table, column, purpose }, index) => {
       const rows = columns[index]!.results as {
-        id: number;
         workspaceId: string;
         purpose: string;
         value: string;
@@ -96,8 +95,10 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
         const next = await sealToken(env, row.workspaceId, row.purpose, plain);
         updates.push(
           d1
-            .prepare(`update ${table} set ${column} = ? where rowid = ? and ${column} = ?`)
-            .bind(next, row.id, row.value),
+            .prepare(
+              `update ${table} set ${column} = ? where workspace_id = ? and ${purpose} = ? and ${column} = ?`,
+            )
+            .bind(next, row.workspaceId, row.purpose, row.value),
         );
       }
       sealed[`${table}.${column}`] = rows.length;
@@ -116,7 +117,7 @@ export async function resealSecrets(env: Env): Promise<ResealCounts> {
     updates.push(
       d1
         .prepare(
-          "update account set access_token = ?, refresh_token = ? where id = ? and access_token is ? and refresh_token is ?",
+          "update account set access_token = ?, refresh_token = ? where id = ? and access_token is not distinct from ? and refresh_token is not distinct from ?",
         )
         .bind(
           await seal(row.accessToken),

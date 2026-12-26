@@ -6,9 +6,10 @@
  */
 import { waitUntil } from "cloudflare:workers";
 import { log } from "../log.ts";
+import { errorMessage } from "../errors.ts";
 import { clip } from "../operator/feedback.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
-import { isOverloaded } from "./retry.ts";
+import { isOverloaded } from "./errors.ts";
 
 /** From here a query is logged, counting its wait for the queries ahead of it. */
 const SLOW_QUERY_MS = 1000;
@@ -27,11 +28,13 @@ export async function watchQuery<T>(
   { session, statements }: { session: boolean; statements?: number },
 ): Promise<T> {
   const startedAt = Date.now();
-  const report = (result: "ok" | "overloaded" | "failed", value?: unknown) => {
+  const report = (result: "ok" | "overloaded" | "failed", value?: unknown, reason?: string) => {
     const durationMs = Date.now() - startedAt;
     if (result !== "overloaded" && durationMs < SLOW_QUERY_MS) return;
     log.warn("d1.slow_query", "D1 query slow or turned away", {
       result,
+      // D1's own words: whether the queue was too long, or the database used too much in 10 seconds.
+      reason,
       startedAt: new Date(startedAt).toISOString(),
       durationMs,
       // A read replica may have run a session's query, or the primary: D1 says which on some answers.
@@ -48,7 +51,7 @@ export async function watchQuery<T>(
     return value;
   } catch (error) {
     const overloaded = isOverloaded(error);
-    report(overloaded ? "overloaded" : "failed");
+    report(overloaded ? "overloaded" : "failed", undefined, errorMessage(error));
     if (overloaded) pingOverload();
     throw error;
   }

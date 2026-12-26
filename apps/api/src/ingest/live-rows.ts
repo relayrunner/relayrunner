@@ -10,6 +10,7 @@
  * those wait for `completed`. Past the workspace's monthly job cap (job-cap.ts), everything does but
  * the jobs on a limited provider.
  */
+import { routeIdFromLabels } from "../routing/labels.ts";
 import { sandboxOfLabels } from "@relayrunner/providers/sandbox";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, gte, isNull } from "drizzle-orm";
@@ -20,7 +21,6 @@ import { Recent } from "../recent.ts";
 import { cached } from "../report-cache.ts";
 import { GITHUB_HOSTED_GROUP } from "../reports/runner-rates.ts";
 import { usesContainerRunner } from "../routing/container-runner.ts";
-import { routeIdFromLabels } from "../routing/routing.ts";
 import { runningLimitProviders } from "../routing/runner-orders.ts";
 import { OCCUPYING_STATUSES } from "../routing/running-limits.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";

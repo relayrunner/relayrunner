@@ -45,9 +45,12 @@ export function billedMinutesReader() {
   };
 }
 
+/** The minutes a job is billed for by the minute: rounded up, at least one (BILLED_MINUTES in SQL). */
+export const roundedMinutes = (ms: number) => Math.max(1, Math.ceil(ms / 60_000));
+
 /** The minutes one job that ran `ms` on these labels is billed for. */
 export function jobBilledMinutes(labels: string[], runnerGroupName: string | null, ms: number) {
   const runner = billedRunner(labels, runnerGroupName);
-  if (!runner) return Math.max(1, Math.ceil(ms / 60_000));
+  if (!runner) return roundedMinutes(ms);
   return billedJobSeconds(runner.provider, runner.label, ms) / 60;
 }

@@ -9,6 +9,7 @@
  */
 import { eq, inArray, lt, sql } from "drizzle-orm";
 import { createReplicaDb, type Db, schema } from "../db/index.ts";
+import { valuesOf } from "../db/values.ts";
 import type { Env } from "../env.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
 import { HOURLY, jobRollupRows } from "../ingest/job-rollup.ts";
@@ -44,9 +45,6 @@ const USAGE_DAYS = 7;
 const MIN_WAITED_JOBS = 20;
 /** The most of a workspace's jobs to read past what its rollup has built. */
 const MAX_UNBUILT_MS = 2 * DAY_MS;
-
-// A list for `in`, as one JSON parameter: D1 allows 100 per statement.
-const valuesOf = (list: string[]) => sql`(select value from json_each(${JSON.stringify(list)}))`;
 
 type InstallHeld = Extract<InstallPing, { kind: "install" }>;
 type UninstallHeld = Extract<InstallPing, { kind: "uninstall" }>;
@@ -156,7 +154,9 @@ export async function postInstallGroup(
   if (group.at(-1)!.key !== key && now - group[0]!.at.getTime() < MAX_HOLD_MS) return;
 
   const claims = await db.all<{ key: string }>(
-    sql`insert or ignore into ${sent} (key, sent_at) select value, ${now} from json_each(${JSON.stringify(group.map((row) => row.key))}) returning key`,
+    sql`insert into ${sent} (key, sent_at)
+      select value, ${now} from json_each(${JSON.stringify(group.map((row) => row.key))}) where true
+      on conflict do nothing returning key`,
   );
   const claimed = claims.map((row) => row.key);
   if (!claimed.length) return;

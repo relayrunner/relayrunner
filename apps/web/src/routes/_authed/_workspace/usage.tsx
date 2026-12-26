@@ -57,7 +57,12 @@ import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
 import { ShareUsage } from "@/components/share-usage";
 import { RunnerLink } from "@/components/runner-link";
-import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
+import {
+  FLOW_MEASURES,
+  FLOW_RAN_ON,
+  type FlowMeasure,
+  type FlowRanOn,
+} from "@/lib/router-flow-options";
 import type { ExportColumn } from "@/lib/table-export";
 
 // As far back as the API keeps jobs, starting on this month since GitHub's included minutes reset

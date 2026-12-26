@@ -1,3 +1,4 @@
+import { clearSavedShell } from "@/lib/saved-shell";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
@@ -58,6 +59,7 @@ export async function readSession(): Promise<Session | null | undefined> {
     return undefined;
   }
   rememberSignedIn(Boolean(session));
+  if (!session) clearSavedShell();
   return session;
 }
 

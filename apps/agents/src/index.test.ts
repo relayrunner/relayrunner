@@ -1,6 +1,7 @@
 import { AppError } from "@relayrunner/errors";
 import { SKILLS_EXTENSION_ID } from "@modelcontextprotocol/server/ext/skills";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ME_TTL_MS, resetRememberedMe } from "./api.ts";
 import worker from "./index.ts";
 import registryEntry from "../server.json" with { type: "json" };
 import { serverCard } from "./server-card.ts";
@@ -101,6 +102,10 @@ async function modernRpc(
 
 const CI_INSIGHTS = "skill://relayrunner-ci-insights/SKILL.md";
 
+// Each test's API answers /api/me differently for the same token.
+beforeEach(resetRememberedMe);
+afterEach(() => void vi.useRealTimers());
+
 describe("mcp server", () => {
   test("publishes where to sign in", async () => {
     const { env } = fakeEnv();
@@ -171,6 +176,69 @@ describe("mcp server", () => {
     const bad = await rpc(env, { method: "tools/list" }, "bad");
     expect(bad.status).toBe(401);
     expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"');
+  });
+
+  test("asks the API whose token it is once a minute, not on every request", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 0 });
+    const { env, asked } = fakeEnv({ "/api/machines": { machines: [] } });
+    const meCalls = () => asked.filter((path) => path === "/api/me").length;
+    await rpc(env, { method: "tools/list" });
+    await rpc(env, { method: "tools/call", params: { name: "list_runners", arguments: {} } });
+    // The tool's own request still goes to the API, which checks the token and the grant there.
+    expect(asked).toEqual(["/api/me", "/api/workspaces/w1/alerts", "/api/machines @w1"]);
+    vi.setSystemTime(ME_TTL_MS - 1);
+    await rpc(env, { method: "tools/list" });
+    expect(meCalls()).toBe(1);
+    vi.setSystemTime(ME_TTL_MS);
+    await rpc(env, { method: "tools/list" });
+    expect(meCalls()).toBe(2);
+  });
+
+  test("never remembers a refused token, and forgets one the API starts refusing", async () => {
+    const { env, asked } = fakeEnv();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      expect((await rpc(env, { method: "tools/list" }, "bad")).status).toBe(401);
+    }
+    expect(asked).toEqual(["/api/me", "/api/me"]);
+
+    expect((await rpc(env, { method: "tools/list" })).status).toBe(200);
+    // The token expires or its grant ends: the API refuses the tool's request.
+    const api = env.API.fetch;
+    env.API.fetch = (async () =>
+      Response.json({ error: "invalid_token" }, { status: 401 })) as typeof api;
+    const call = { method: "tools/call", params: { name: "list_runners", arguments: {} } };
+    const refused = (await (await rpc(env, call)).json()) as { result: { isError: boolean } };
+    expect(refused.result.isError).toBe(true);
+    // So the next request asks again, and the client is sent to sign in.
+    const next = await rpc(env, { method: "tools/list" });
+    expect(next.status).toBe(401);
+    expect(next.headers.get("www-authenticate")).toContain('error="invalid_token"');
+  });
+
+  test("list_workspaces asks the API again, so a change the person just made shows", async () => {
+    const workspaceIds = ["w1"];
+    const { env, asked } = fakeEnv({ "/api/machines": { machines: [] } }, { workspaceIds });
+    const call = async (name: string, args: object = {}) => {
+      const response = await rpc(env, { method: "tools/call", params: { name, arguments: args } });
+      const { result } = (await response.json()) as {
+        result: { content: { text: string }[]; isError?: boolean };
+      };
+      return result;
+    };
+    await rpc(env, { method: "tools/list" });
+    // The person adds a workspace to the agent in Settings: the remembered list doesn't have it.
+    workspaceIds.push("w2");
+    expect((await call("list_runners", { workspace: "w2" })).isError).toBe(true);
+    expect(JSON.parse((await call("list_workspaces")).content[0].text)).toEqual({
+      workspaces: [
+        { id: "w1", name: "w1" },
+        { id: "w2", name: "w2" },
+      ],
+    });
+    // The requests after it know the new one too.
+    expect((await call("list_runners", { workspace: "w2" })).isError).toBeUndefined();
+    expect(asked.filter((path) => path === "/api/me")).toHaveLength(2);
+    expect(asked).toContain("/api/machines @w2");
   });
 
   test("lists read-only tools and answers them from the API", async () => {
@@ -327,7 +395,7 @@ describe("mcp server", () => {
 
   test("get_job_times filters workflows and leaves out times without samples", async () => {
     const stat = (samples: number) => ({ runs: samples + 1, successes: samples, samples });
-    const { env } = fakeEnv({
+    const { env, asked } = fakeEnv({
       "/api/job-times": {
         days: 14,
         sampleCap: 30,
@@ -372,6 +440,7 @@ describe("mcp server", () => {
     expect(report.workflows).toHaveLength(1);
     expect(report.workflows[0].jobs[0].byEnvironment).toEqual({ "github:linux-2-core": stat(5) });
     expect(report.workflows[0].jobs.map((job: { name: string }) => job.name)).toEqual(["test"]);
+    expect(asked.at(-1)).toContain("jobsOnly=true");
   });
 
   test("list_workflows filters by repository and get_signals asks for the breakdown only when wanted", async () => {
@@ -591,6 +660,45 @@ describe("mcp server", () => {
     const unknown = await call("list_runners", { workspace: "Gamma" });
     expect(unknown.isError).toBe(true);
     expect(unknown.content[0].text).toContain("Gamma");
+  });
+
+  test("answers mention open alerts, and list_alerts has the details", async () => {
+    const alert = {
+      kind: "provider-stalled",
+      title: "Depot isn't starting your jobs",
+      detail: "Check Depot's status page.",
+      since: "2026-12-25T10:00:00.000Z",
+      url: "https://app.example/router",
+    };
+    let alerts: unknown = { alerts: [alert] };
+    const { env, asked } = fakeEnv({
+      "/api/machines": { machines: [] },
+      "/api/activity": { items: [], nextBefore: null },
+      "/api/workspaces/w1/alerts": () => alerts,
+    });
+    const call = async (name: string, args: object = {}) => {
+      const response = await rpc(env, { method: "tools/call", params: { name, arguments: args } });
+      const { result } = (await response.json()) as { result: { content: { text: string }[] } };
+      return JSON.parse(result.content[0]!.text);
+    };
+    const { kind, title, since } = alert;
+    expect(await call("list_runners")).toEqual({
+      openAlerts: [{ kind, title, since }],
+      runners: [],
+    });
+    expect(await call("list_activity")).toHaveProperty("openAlerts");
+    expect(await call("list_alerts")).toEqual({ alerts: [alert] });
+
+    // A later page doesn't ask again.
+    asked.length = 0;
+    expect(await call("list_activity", { before: "x" })).not.toHaveProperty("openAlerts");
+    expect(asked).not.toContain("/api/workspaces/w1/alerts");
+
+    // None open, or none that can be read: just the answer.
+    alerts = { alerts: [] };
+    expect(await call("list_runners")).toEqual({ runners: [] });
+    alerts = undefined;
+    expect(await call("list_runners")).toEqual({ runners: [] });
   });
 
   test("send_feedback posts the report and doesn't repeat it back", async () => {

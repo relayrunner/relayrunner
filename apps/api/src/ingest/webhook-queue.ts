@@ -15,7 +15,7 @@
  * keyed on the job's state, not on arrival order.
  */
 import { sendUninstallEvent } from "../operator/product-events.ts";
-import { usesRelayRunner } from "../routing/labels.ts";
+import { routeIdFromLabels, routeLabel, usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
@@ -31,7 +31,8 @@ import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
 import {
   ensureWorkspace,
-  findInstallationAndWorkspace,
+  forgetRecentInstallations,
+  recentInstallationAndWorkspace,
   upsertInstallation,
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
@@ -58,7 +59,6 @@ import { retryFailedRun } from "../routing/retries.ts";
 import { noteLongWait } from "../routing/long-waits.ts";
 import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
 import { poolLabelFromLabels, routingLabelFromLabels } from "../github/github-runners.ts";
-import { routeIdFromLabels, routeLabel } from "../routing/routing.ts";
 import { pickedLabel, routedStep } from "../routing/route-decisions.ts";
 import { strandedJobName } from "../routing/stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
@@ -275,7 +275,7 @@ export async function processWebhook(
       const db = createDb(env.DB);
       // Read once here instead of by each step below.
       const lookup = message.installationId
-        ? await findInstallationAndWorkspace(db, message.installationId)
+        ? await recentInstallationAndWorkspace(db, message.installationId, { fresh: retry })
         : { installation: null, workspaceId: null };
       // A job that hit its timeout-minutes comes as cancelled: stored as timed out, it reads as the
       // failure it is everywhere the job shows.
@@ -664,6 +664,7 @@ async function recordInstallation(
         ]);
       }
       await forgetInstallation(env, db, message.installationId);
+      forgetRecentInstallations(message.installationId);
     }
     return;
   }
@@ -800,7 +801,7 @@ export async function releaseRouteHolds(
 ) {
   const namespace = env.PROVIDER_RUNNER;
   if (message.action !== "completed" || !message.installationId || !namespace) return;
-  const { workspaceId } = await findInstallationAndWorkspace(db, message.installationId);
+  const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);
   if (!workspaceId) return;
   const labels = await routeHoldLabels(db, workspaceId);
   const run = {

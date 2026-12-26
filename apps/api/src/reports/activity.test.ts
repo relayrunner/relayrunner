@@ -214,7 +214,7 @@ describe("Activity log", () => {
   });
 });
 
-describe("D1 session bookmark", () => {
+describe.skipIf(testing.onPostgres)("D1 session bookmark", () => {
   test("hands back a bookmark that the next request reads from", async () => {
     const { cookie } = await workspaceWithMachine();
     const first = await testing.call(env, "/activity", cookie);

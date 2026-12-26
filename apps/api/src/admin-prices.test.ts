@@ -21,13 +21,7 @@ async function call(path: string, cookie: string, init: RequestInit = {}) {
   return app.request(`/api/admin/prices${path}`, { ...init, headers }, env);
 }
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 const add = (cookie: string, body: object) =>
   call("", cookie, { method: "POST", body: JSON.stringify(body) });

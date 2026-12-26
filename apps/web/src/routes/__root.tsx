@@ -10,6 +10,8 @@ export const Route = createRootRoute({
     )
       throw redirect({ to: "/overview" });
   },
+  // A skeleton shown here would cover the whole app, sidebar and all, until the page has loaded.
+  pendingMs: Infinity,
   component: () => <Outlet />,
   // Outside the app's layout, such as a path no page has, it fills the window.
   notFoundComponent: () => <PageNotFound className="min-h-screen" />,

@@ -27,9 +27,9 @@ const costDaySql = (where: string) => `
   group by t.installation_id, i.account_id, t.completed_at - (t.completed_at % ${DAY_MS}),
     t.usage_type, coalesce(t.provider, ''), t.repository_id
   on conflict (installation_id, day, usage_type, provider, repository_id) do update set
-    jobs = jobs + excluded.jobs,
-    cost_micros = cost_micros + excluded.cost_micros,
-    included_micros = included_micros + excluded.included_micros`;
+    jobs = cost_day.jobs + excluded.jobs,
+    cost_micros = cost_day.cost_micros + excluded.cost_micros,
+    included_micros = cost_day.included_micros + excluded.included_micros`;
 
 const ROLLUP_SQL = costDaySql("t.completed_at >= ?1 and t.completed_at < ?2");
 const FLUSH_SQL = costDaySql("t.installation_id = ?1");

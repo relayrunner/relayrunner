@@ -2,6 +2,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { agentIssuer } from "./agent-auth.ts";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
+import type { AgentReports } from "../durable-objects/agent-reports.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
 import { wellKnown } from "./well-known.ts";
@@ -69,6 +70,7 @@ describe("agent sign-in", () => {
     for (const path of [
       "/workspaces/current",
       `/workspaces/${workspace.id}/runner-order`,
+      `/workspaces/${workspace.id}/alerts`,
       "/machines",
       "/runs",
       "/activity",
@@ -98,6 +100,7 @@ describe("agent sign-in", () => {
     );
     expect(otherJar).toBeTruthy();
     expect((await asAgent(`/workspaces/${other.id}/runner-order`, access_token)).status).toBe(404);
+    expect((await asAgent(`/workspaces/${other.id}/alerts`, access_token)).status).toBe(404);
     expect((await asAgent("/github/installations/unclaimed", access_token)).status).toBe(403);
     expect((await asAgent("/auth/get-session", access_token)).status).toBe(403);
 
@@ -130,6 +133,63 @@ describe("agent sign-in", () => {
       expect(keys[0]).toMatch(new RegExp(`^${user.id}:`));
     } finally {
       delete env.AGENT_LIMITER;
+    }
+  });
+
+  test("an agent's reports take turns by the days they cover, and its other calls don't", async () => {
+    const { user, cookie } = await testing.signIn(env);
+    const { cookie: jar } = await testing.createWorkspace(env, cookie, "Turns", "agents-turns");
+    const { access_token } = await signInAgent(jar);
+    const asked: { name: string; days: number }[] = [];
+    let take: AgentReports["take"] = async (_days, report) => {
+      await report();
+      return "ran";
+    };
+    env.AGENT_REPORTS = {
+      getByName: (name: string) => ({
+        take: (days: number, report: () => Promise<void>) => {
+          asked.push({ name, days });
+          return take(days, report);
+        },
+      }),
+    } as unknown as Env["AGENT_REPORTS"];
+    try {
+      const now = Date.now();
+      const week = `from=${now - 7 * 86_400_000}&to=${now}`;
+      expect((await asAgent("/runs?days=62", access_token)).status).toBe(200);
+      expect((await asAgent(`/usage?${week}`, access_token)).status).toBe(200);
+      expect((await asAgent("/runs", access_token)).status).toBe(200);
+      // A range the report turns down.
+      expect((await asAgent("/runs?days=9999", access_token)).status).toBe(400);
+      expect(asked.map(({ days }) => days)).toEqual([62, 7, 30, 1]);
+      expect(new Set(asked.map(({ name }) => name)).size).toBe(1);
+      expect(asked[0]!.name).toMatch(new RegExp(`^${user.id}:`));
+
+      for (const [outcome, retryAfter] of [
+        ["busy", "10"],
+        ["days-used", "60"],
+      ] as const) {
+        take = async () => outcome;
+        const refused = await asAgent("/runs", access_token);
+        expect(refused.status).toBe(429);
+        expect(refused.headers.get("retry-after")).toBe(retryAfter);
+        expect(await refused.json()).toMatchObject({ error: { code: "RATE_LIMITED" } });
+      }
+      // Neither an agent's quick reads nor the dashboard take turns.
+      expect((await asAgent("/machines", access_token)).status).toBe(200);
+      expect((await asAgent("/jobs", access_token)).status).toBe(200);
+      expect((await testing.call(env, "/runs", jar)).status).toBe(200);
+      expect(asked).toHaveLength(6);
+      // A reset object is asked again, and one that keeps failing doesn't hold a report back.
+      take = async () => {
+        take = async () => "busy";
+        throw new Error("object reset");
+      };
+      expect((await asAgent("/runs", access_token)).status).toBe(429);
+      take = () => Promise.reject(new Error("object reset"));
+      expect((await asAgent("/runs", access_token)).status).toBe(200);
+    } finally {
+      delete env.AGENT_REPORTS;
     }
   });
 
@@ -283,6 +343,38 @@ describe("agent sign-in", () => {
     expect((await refresh(client_id, next.refresh_token)).status).not.toBe(200);
     const after = (await (await testing.call(env, "/agents", jar)).json()) as { agents: [] };
     expect(after.agents).toEqual([]);
+  });
+
+  // What OpenCode sends: a loopback address and no application_type.
+  test.each(["http://127.0.0.1:19876/mcp/oauth/callback", "http://[::1]:19876/callback"])(
+    "an agent on the person's computer signs in at %s",
+    async (redirectUri) => {
+      const { cookie } = await testing.signIn(env);
+      const { cookie: jar } = await testing.createWorkspace(
+        env,
+        cookie,
+        "Loopback",
+        `agents-loopback-${crypto.randomUUID().slice(0, 8)}`,
+      );
+      const { access_token } = await signInAgent(jar, { redirectUri });
+      expect((await asAgent("/me", access_token)).status).toBe(200);
+    },
+  );
+
+  test.each([
+    ["http on another host", ["http://agent.example.com/callback"]],
+    ["a host that only looks like loopback", ["http://127.0.0.1.example.com/callback"]],
+    ["http on another host beside loopback", ["http://127.0.0.1:1/cb", "http://example.com/cb"]],
+  ])("registration refuses %s", async (_, redirect_uris) => {
+    const refused = await post("/auth/oauth2/register", {
+      client_name: "Test agent",
+      redirect_uris,
+      token_endpoint_auth_method: "none",
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+    });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: "invalid_redirect_uri" });
   });
 
   test("discovery metadata names the dashboard's auth server", async () => {

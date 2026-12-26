@@ -144,7 +144,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "User feedback",
       description:
-        "Feedback people sent from the dashboard, agents sent with send_feedback, and Mac crash reports (source dashboard, agent or machine), newest first, with the sender (and their GitHub account id and login), workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails, GitHub logins and their words: keep them out of public issues, PRs and commits.",
+        "Feedback people sent from the dashboard, agents sent with send_feedback, Mac crash reports, and emails to the feedback inbox (source dashboard, agent, machine or email), newest first, with the sender (and their GitHub account id and login), workspace, agent or machine, and our review status (open, addressed or wont_fix) and note. Long details are cut to 600 characters. Operators' and test accounts' feedback is left out unless include_operators is true. Holds people's emails, GitHub logins and their words: keep them out of public issues, PRs and commits.",
       inputSchema: z.object({
         since: z.string().optional().describe("ISO 8601: only feedback sent at or after this."),
         until: z.string().optional().describe("ISO 8601: only feedback sent before this."),

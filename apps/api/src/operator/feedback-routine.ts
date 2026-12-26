@@ -31,7 +31,7 @@ export function triageText(feedbackId: string, row: FeedbackRow) {
       ? `agent${row.agent ? ` (${row.agent})` : ""}`
       : row.source === "machine"
         ? `machine${row.machine ? ` (${row.machine})` : ""}`
-        : "dashboard";
+        : row.source;
   const cut = clip(row.details ?? "", TRIAGE_DETAIL_CHARS);
   return [
     `New RelayRunner feedback ${feedbackId}`,

@@ -9,6 +9,7 @@ import type { Env } from "./env.ts";
 import type { Flags } from "@relayrunner/api-types";
 import { respondError } from "./errors.ts";
 import { requireAccess } from "./middleware/admin.ts";
+import { agentReportLimits } from "./middleware/agent-reports.ts";
 import { d1Session } from "./middleware/d1-session.ts";
 import { withCatalog } from "./providers/catalog/provider-catalog.ts";
 import { attachSession } from "./middleware/session.ts";
@@ -107,7 +108,7 @@ app.route("/slack", slackRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).
-app.use("*", attachSession, d1Session, withCatalog);
+app.use("*", attachSession, agentReportLimits, d1Session, withCatalog);
 app.route("/auth", authRoutes);
 app.route("/me", meRoutes);
 app.route("/flags", flagRoutes);

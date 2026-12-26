@@ -717,6 +717,38 @@ describe("Jog", () => {
     expect(calls[0]!.headers.get("jog-route-version")).toBe("1");
   });
 
+  test("keeps the days and the pages of runs it read when Jog stops partway", async () => {
+    const window = {
+      start: new Date("2026-12-24T00:00:00Z"),
+      end: new Date("2026-12-24T21:00:00Z"),
+    };
+    const answer = (last: () => Response) =>
+      (async (input: RequestInfo | URL) => {
+        const url = new URL(String(input));
+        if (url.pathname.endsWith("/billing/days"))
+          return json({ days: [{ day: "2026-12-24", charged: 1_000_000, jobs: 2 }] });
+        if (url.searchParams.has("after")) return last();
+        return json({
+          runs: [{ jobId: 7, at: "2026-12-24T20:00:00Z", seconds: 60 }],
+          next: "page-2",
+        });
+      }) as typeof fetch;
+
+    // Without a Retry-After, Jog asks for a minute.
+    const usage = await jog.usage(
+      jogCtx(answer(() => json({ error: "github_limit" }, 429))),
+      window,
+    );
+    expect(usage.days).toHaveLength(1);
+    expect(usage.jobs.map((job) => job.jobId)).toEqual(["7"]);
+    expect(usage.incomplete).toMatchObject({ retryAfterSeconds: 60 });
+
+    // A refused token is still the connection's problem.
+    await expect(
+      jog.usage(jogCtx(answer(() => json({ error: "not_owner" }, 403))), window),
+    ).rejects.toBeInstanceOf(ProviderAuthError);
+  });
+
   test("a field Jog leaves out never blocks", () => {
     expect(parseBalance({})).toEqual({ availableUsd: null, creditLineUsd: 0, freeMinutes: null });
     expect(parseBalance({ available: -1_000_000, creditLine: 5_000_000 }).creditLineUsd).toBe(5);
@@ -751,7 +783,7 @@ describe("Jog", () => {
       tz: "UTC",
     });
     const runs = new URL(urls.find((u) => u.includes("/advice/runs"))!);
-    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00.000Z");
+    expect(runs.searchParams.get("until")).toBe("2026-11-13T00:00:00Z");
     expect(headers).toEqual({
       "/api/orgs/acme/billing/days": "1",
       "/api/orgs/acme/advice/runs": "5",

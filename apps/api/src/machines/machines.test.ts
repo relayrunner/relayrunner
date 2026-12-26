@@ -2,6 +2,7 @@ import cliPackage from "../../../cli/package.json" with { type: "json" };
 import type { ActivityPage } from "@relayrunner/activity";
 import { eq } from "drizzle-orm";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { recordPrimaryQueries } from "../testing-d1.ts";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -608,6 +609,29 @@ describe("machines in the dashboard", () => {
     });
   });
 
+  test("a machine's own requests don't look for a session", async () => {
+    const { token } = await enroll("no-session-read");
+    const { d1, queries } = recordPrimaryQueries(env.DB);
+    const asMachine = (bearer: string) =>
+      app.request(
+        "/api/machines/me",
+        { headers: { authorization: `Bearer ${bearer}` } },
+        { ...env, DB: d1 },
+      );
+    expect((await asMachine(token)).status).toBe(200);
+    // An unknown machine token is refused by the machine check alone.
+    expect((await asMachine("rrm_nope")).status).toBe(401);
+    expect(queries).toContainEqual(expect.stringContaining('from "machine"'));
+    expect(queries.filter((query) => query.includes('from "session"'))).toEqual([]);
+    // The token opens only the machine's routes: anywhere else it is nobody.
+    const elsewhere = await app.request(
+      "/api/machines/mine",
+      { headers: { authorization: `Bearer ${token}` } },
+      env,
+    );
+    expect(elsewhere.status).toBe(401);
+  });
+
   test("revoking a machine kills its token and hides it", async () => {
     const { cookie, machine, token } = await enroll("revoke-ok");
     const response = await app.request(
@@ -933,6 +957,25 @@ describe("choosing a machine's workspaces (#363)", () => {
       });
       expect(response.status).toBe(status);
     }
+  });
+
+  test("says whether you've run the Mac app anywhere, only to you", async () => {
+    const { team, own, teamCookie } = await ownAndJoined("used-mac-app");
+    const usedMacApp = async (cookie: string) =>
+      ((await (await call("/machines", cookie)).json()) as { usedMacApp: boolean }).usedMacApp;
+    const { machine } = await enrollAs(own.cookie, own.workspace.id, "studio");
+    expect(await usedMacApp(teamCookie)).toBe(false);
+
+    const db = createDb(env.DB);
+    const [row] = await db.select().from(schema.machine).where(eq(schema.machine.id, machine.id));
+    await recordMacAppFirstUse(db, row!, "0.7.0", new Date());
+    // In a workspace that machine isn't in, and still after it's removed.
+    expect(await usedMacApp(teamCookie)).toBe(true);
+    expect((await send("DELETE", `/machines/${machine.id}`, { cookie: own.cookie })).status).toBe(
+      200,
+    );
+    expect(await usedMacApp(teamCookie)).toBe(true);
+    expect(await usedMacApp(team.cookie)).toBe(false);
   });
 
   test("your other machines show only to you, and you add them here", async () => {

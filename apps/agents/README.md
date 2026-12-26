@@ -17,11 +17,11 @@ The server speaks MCP's OAuth flow, so clients sign in on their own when you add
 2. The client registers itself (dynamic client registration) and opens the dashboard. The person signs in with GitHub if needed, picks the workspaces it may read (`/agents/workspace`, all of them checked to start) and approves the client (`/agents/consent`).
 3. The client gets a 15-minute access token for this server's URL, naming that grant of workspaces, with the `workspace:read` scope, plus a refresh token.
 
-Each tool call forwards that token to the API, with the workspace it's about in `x-relayrunner-workspace`. The API verifies the token and only lets it read that one workspace, if the grant covers it, through a fixed list of routes (`apps/api/src/auth/agent-auth.ts`). Every tool takes an optional `workspace` (an id or name from `list_workspaces`), needed only when the connection reads more than one; no answer mixes workspaces. The grant and membership are checked on every call and every refresh, so removing someone from a workspace, or disconnecting the agent from it under Settings → Agents, cuts it off from that workspace at once. Workspaces joined later need a new connection.
+Each tool call forwards that token to the API, with the workspace it's about in `x-relayrunner-workspace`. The API verifies the token and only lets it read that one workspace, if the grant covers it, through a fixed list of routes (`apps/api/src/auth/agent-auth.ts`). Every tool takes an optional `workspace` (an id or name from `list_workspaces`), needed only when the connection reads more than one; no answer mixes workspaces. The grant and membership are checked on every call and every refresh, so removing someone from a workspace, or disconnecting the agent from it under Settings → Agents, cuts it off from that workspace at once. Workspaces joined later need a new connection. The Worker asks the API whose token it is once a minute per token, not before every MCP request (`loadMe` in `src/api.ts`), so its own list of the connection's workspaces can be up to a minute old; `list_workspaces` always asks again.
 
 Clients that look before they connect can read the server's [MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards) at `/mcp/server-card` (`src/server-card.ts`), with no sign-in. https://relayrunner.dev/.well-known/ai-catalog.json points there. The same details are listed in the official MCP Registry as `dev.relayrunner/mcp` (`server.json`, [docs/mcp-registry.md](../../docs/mcp-registry.md)).
 
-This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly.
+This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly. Its reports (runs, usage, job times, signals, providers) have two more limits per connection (`apps/api/src/durable-objects/agent-reports.ts`), so an agent that asks for dozens at once can't overload D1: they load 2 at a time, each followed by a pause twice as long as it took (10 seconds at most), with the rest waiting up to 30 seconds for their turn. Between them they can cover 600 days in a minute.
 
 ## Tools
 
@@ -29,6 +29,7 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 | --------------------- | ---------------------------------------------------------------------------- |
 | `list_workspaces`     | The workspaces this connection reads, by id and name                         |
 | `get_workspace`       | One workspace, your role and its connected GitHub accounts                   |
+| `list_alerts`         | What's wrong now, as emailed to owners and admins, and how to fix it         |
 | `list_runners`        | Runners, their status, labels, pause state and current job                   |
 | `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)   |
 | `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result   |
@@ -45,6 +46,8 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 | `get_provider_setup`  | How far each runner cloud is set up: app, account, Router steps, what's left |
 | `connect_provider`    | Sends the person to the dashboard to install a provider's app or link it     |
 | `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team          |
+
+`get_workspace`, `list_runners`, `get_runner_order`, `list_runs`, `list_activity` and `get_run_failures` also read the open alerts (`GET /api/workspaces/:id/alerts`, `apps/api/src/alerts/open-alerts.ts`) and add their titles as `openAlerts` when there are any, so an agent notices a problem nobody asked it about.
 
 ## Connecting a provider
 

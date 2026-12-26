@@ -341,6 +341,7 @@ describe("retryFailedRun", () => {
     // The retry's pick sees where the job failed and who started the attempt it retried.
     const db = createDb(env.DB);
     expect(await retryOf(db, ws.repositoryId, runId, 2)).toEqual({
+      kind: "runner_start",
       runner: "other",
       failedStep: "github",
       failedMachineId: null,
@@ -759,11 +760,7 @@ describe("retryFailedRun", () => {
       const ws = await setup(null);
       const runId = await batchRerunOnProvider(ws);
       const db = createDb(env.DB);
-      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toEqual({
-        id: runId + 1,
-        runAttempt: 1,
-        conclusion: "success",
-      });
+      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toEqual({ id: runId + 1 });
       expect(await missedRelay(db, ws.repositoryId, runId, 2, "depot-ubuntu-24.04")).toBeNull();
       expect(await missedRelay(db, ws.repositoryId, runId, 1, label)).toBeNull();
     });

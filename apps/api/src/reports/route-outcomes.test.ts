@@ -120,7 +120,7 @@ describe("route outcomes", () => {
     await db.run(sql`
       insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner,
         skipped, not_in_order, machine, github, hosted, created_at)
-      select ${workspace.id}, 2, value, 1, 'github', 'ubuntu-latest',
+      select ${workspace.id}, 2, cast(value as bigint), 1, 'github', 'ubuntu-latest',
         '[{"key":"machine","reason":"machine_full"}]', '[]', '[]', '[]', '{}', ${origin + 2 * DAY}
       from json_each(${JSON.stringify(Array.from({ length: DAILY_READ_ROWS }, (_, i) => i))})`);
 

@@ -1,9 +1,16 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
-import { DEFAULT_DAYS, jobRuns, MAX_DAYS, machineJobTimes } from "../reports/job-times.ts";
+import {
+  DEFAULT_DAYS,
+  jobRuns,
+  jobTimesReport,
+  MAX_DAYS,
+  machineJobTimes,
+} from "../reports/job-times.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
+import { withJobSource } from "../reports/job-source.ts";
 import { jobTypeTimes } from "../reports/job-type-times.ts";
 import { performanceReport } from "../reports/runs.ts";
 import { parseRunFilters } from "@relayrunner/api-types";
@@ -21,6 +28,9 @@ const JOB_WINDOW = { maxDays: RAW_RETENTION_DAYS, defaultDays: DEFAULT_DAYS };
 export const jobWindow = (query: Record<string, string>) => requireWindow(query, JOB_WINDOW);
 
 const DaysQuery = z.object({ days: Days });
+
+// `jobsOnly` leaves out each workflow's whole-run times and costs, which read every run in the window.
+const ReportQuery = z.object({ jobsOnly: z.enum(["true", "false"]).default("false") });
 
 const RunsQuery = z.object({
   repositoryId: z.coerce.number().int().positive(),
@@ -52,14 +62,21 @@ const RunnerQuery = z
 
 // The Performance page: how long each workflow and job usually takes on each runner environment in
 // a window: ?from=&to= (with ?priorFrom= for the trend), or the last ?days=N (default 14), narrowed
-// by the run filters (src/reports/run-filters.ts). /runs is one job's runs, for its detail chart. /workflow is one workflow on every runner it ran on. /machines is
+// by the run filters (src/reports/run-filters.ts). Agents ask with ?jobsOnly=true. /runs is one job's runs, for its detail chart. /workflow is one workflow on every runner it ran on. /machines is
 // each machine's typical job, for the Runners page. /runner is one runner's detail panel. /types
 // is each job's run time by day with its type, for the Job types tab.
 export const jobTimesRoutes = new Hono<AppEnv>()
   .get("/", requireUser, requireWorkspace, async (c) => {
     const query = c.req.query();
+    const parsed = ReportQuery.safeParse(query);
+    if (!parsed.success) throw new AppError("INVALID_REQUEST");
+    const read = parsed.data.jobsOnly === "true" ? jobTimesReport : performanceReport;
     const filters = parseRunFilters(query);
-    return c.json(await performanceReport(c.var.db, c.var.workspace.id, jobWindow(query), filters));
+    const window = jobWindow(query);
+    const { db, workspace } = c.var;
+    return c.json(
+      await withJobSource(c, (source) => read(db, workspace.id, window, filters, { source })),
+    );
   })
   .get("/runs", requireUser, requireWorkspace, async (c) => {
     const parsed = RunsQuery.safeParse(c.req.query());

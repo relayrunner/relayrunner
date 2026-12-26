@@ -3,6 +3,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { recordOutcomes } from "./health-issues.ts";
 import * as testing from "../testing.ts";
 import { accessEnv, accessJwt } from "../testing-access.ts";
 
@@ -43,13 +44,7 @@ async function del(path: string, cookie: string, body?: unknown) {
   );
 }
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 let seq = 0;
 
@@ -113,6 +108,10 @@ async function onboardedUser() {
     githubCreatedAt: new Date(),
   });
   await recordEvent(db, { workspaceId: workspace.id, jobId, type: "job.routed", data: {} });
+  await recordOutcomes(db, [
+    { key: `task:job-rollup:${installationId}`, kind: "task", error: new Error("failed") },
+    { key: `lost:run-history:${installationId}`, kind: "lost", error: new Error("failed") },
+  ]);
   return { ...signedIn, workspace, installationId, machineId, runnerId };
 }
 
@@ -147,9 +146,13 @@ async function leftovers(ids: { userId?: string; workspaceId: string; installati
       "select count(*) n from workflow_job where installation_id = ?",
       ids.installationId,
     ),
+    healthIssues: await one(
+      "select count(*) n from health_issue where key like '%:' || ?",
+      ids.installationId,
+    ),
   };
   if (ids.userId) {
-    counts.user = await one("select count(*) n from user where id = ?", ids.userId);
+    counts.user = await one('select count(*) n from "user" where id = ?', ids.userId);
     counts.sessions = await one("select count(*) n from session where user_id = ?", ids.userId);
     counts.accounts = await one("select count(*) n from account where user_id = ?", ids.userId);
     counts.ownMachines = await one("select count(*) n from machine where user_id = ?", ids.userId);
@@ -239,7 +242,7 @@ describe("operator deletes", () => {
         details: { workspaces: [{ id: tester.workspace.id, name: `Test ${seq}` }] },
       },
     });
-    const row = await env.DB.prepare("select count(*) n from user where id = ?")
+    const row = await env.DB.prepare('select count(*) n from "user" where id = ?')
       .bind(teammate.user.id)
       .first<{ n: number }>();
     expect(row?.n).toBe(1);

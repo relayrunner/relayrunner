@@ -1,3 +1,5 @@
+import { routeIdFromLabels } from "../routing/labels.ts";
+import { copyToHistory } from "../history/copy-queue.ts";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import { hostedProviderOf } from "@relayrunner/providers";
 import type {
@@ -11,7 +13,6 @@ import { and, desc, eq, inArray, isNull, type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { WorkflowJobState } from "../github/actions-api.ts";
 import type { InstallationLookup } from "../github/installations.ts";
-import { routeIdFromLabels } from "../routing/routing.ts";
 
 type WorkflowJobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
 
@@ -84,6 +85,7 @@ export async function recordWorkflowJob(
       },
       setWhere: sql`${rank(sql`${table.status}`)} <= ${rank(sql`excluded.status`)}`,
     });
+  copyToHistory({ workflowJob: [job.id] });
   return true;
 }
 
@@ -108,6 +110,7 @@ export async function recordJobStateFromGitHub(db: Db, jobId: number, state: Wor
     .where(
       and(eq(table.id, jobId), sql`${rank(sql`${table.status}`)} < ${rank(sql`${state.status}`)}`),
     );
+  copyToHistory({ workflowJob: [jobId] });
 }
 
 /**
@@ -142,6 +145,7 @@ export async function setJobMachine(db: Db, jobId: number, machineId: string) {
       .set({ machineId })
       .where(and(eq(schema.jobTiming.id, jobId), isNull(schema.jobTiming.machineId))),
   ]);
+  copyToHistory({ workflowJob: [jobId], jobTiming: [jobId] });
 }
 
 /**
@@ -159,11 +163,13 @@ export async function clearJobMachine(db: Db, jobId: number, machineId: string) 
       .set({ machineId: null })
       .where(and(eq(schema.jobTiming.id, jobId), eq(schema.jobTiming.machineId, machineId))),
   ]);
+  copyToHistory({ workflowJob: [jobId], jobTiming: [jobId] });
 }
 
 /** Saves the CPU and memory a job used, as the machine that ran it reported. */
 export async function setJobUsage(db: Db, jobId: number, usage: JobUsage) {
   await db.update(schema.jobTiming).set({ usage }).where(eq(schema.jobTiming.id, jobId));
+  copyToHistory({ jobTiming: [jobId] });
 }
 
 /** The job a machine is running, for its card on the Runners page. */

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 import { tableOf, watchQuery } from "./watch.ts";
+import { isOverloaded, isRetryable, isRetryableWrite } from "./errors.ts";
 
 // How long to wait before each retry of a read that D1 turned away. D1 sheds load in short bursts
 // (a few seconds), so the later tries usually land after it clears. A read gets the first two;
@@ -40,7 +41,7 @@ export const retryRepeatable = <T>(work: () => PromiseLike<T>, table: string) =>
   retry(
     work,
     isRetryable,
-    readRetried(() => table),
+    queryRetried(() => table),
   );
 
 /**
@@ -65,8 +66,8 @@ export const retryObjectCall = <T>(call: () => Promise<T>, object: string) => {
 
 /**
  * `d1` with its reads retried when D1 says it's overloaded or answers one of its transient errors
- * (isRetryable). Only SELECTs retry: D1 may have run a
- * write it reports as failed, and running it twice isn't safe. Statements stay D1's own objects,
+ * (isRetryable). A write retries only when the database certainly didn't keep it: Postgres says so
+ * (postgres.ts), D1 never does. Statements stay D1's own objects,
  * with `bind` and the methods that run them replaced on each one, so `batch` still accepts them.
  * Every query, write or batch that's slow or turned away is logged (watch.ts).
  */
@@ -82,12 +83,10 @@ export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
     for (const method of ["all", "raw", "first", "run"] as const) {
       const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
       (statement[method] as unknown) = (...args: unknown[]) => {
-        const run = () => watch(sql, () => call(...args));
-        if (!isRead) return run();
         return retry(
-          run,
-          isRetryable,
-          readRetried(() => tableOf(sql)),
+          () => watch(sql, () => call(...args)),
+          isRead ? isRetryable : isRetryableWrite,
+          queryRetried(() => tableOf(sql)),
         );
       };
     }
@@ -98,19 +97,21 @@ export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
   return {
     prepare: (sql: string) => wrap(d1.prepare(sql), sql, /^\s*select\b/i.test(sql)),
     // Named by its first statement.
-    batch: (statements: D1PreparedStatement[]) =>
-      watch(
-        (statements[0] && sqlOf.get(statements[0])) ?? "",
-        () => d1.batch(statements),
-        statements.length,
-      ),
+    batch: (statements: D1PreparedStatement[]) => {
+      const sql = (statements[0] && sqlOf.get(statements[0])) ?? "";
+      return retry(
+        () => watch(sql, () => d1.batch(statements), statements.length),
+        isRetryableWrite,
+        queryRetried(() => tableOf(sql)),
+      );
+    },
   } as D1Database;
 }
 
 // No error object in either log line: one with a stack would raise a Workers Issue for work that may
 // still succeed.
-const readRetried = (table: () => string | undefined) => (attempt: number, error: unknown) =>
-  log.warn("d1.read_retried", "D1 read failed; retrying", {
+const queryRetried = (table: () => string | undefined) => (attempt: number, error: unknown) =>
+  log.warn("d1.read_retried", "database query failed; retrying", {
     attempt,
     reason: isOverloaded(error) ? "overloaded" : "transient",
     table: table(),
@@ -134,37 +135,10 @@ async function retry<T>(
   }
 }
 
-/**
- * D1's "D1 DB is overloaded" ("Requests queued for too long", "Too many requests queued"), also
- * when Drizzle wraps it as the cause of its "Failed query" error.
- */
-export const isOverloaded = (error: unknown) => causedBy(error, /D1 DB is overloaded/i);
-
-/**
- * An overload, or one of the errors Cloudflare's D1 docs list as safe to retry: "internal error"
- * (seen with a reference id while D1 stalls for a few seconds), a lost connection, or the database
- * object resetting under it.
- */
-export const isRetryable = (error: unknown) =>
-  causedBy(
-    error,
-    /D1 DB is overloaded|internal error; reference|network connection lost|transient issue|object to be reset|reset because its code was updated/i,
-  );
-
 // A Durable Object call that failed on Cloudflare's side: marked `retryable`, or one of the messages
 // D1 shares, since the mark is lost when the error comes through another object. Not an overloaded
 // object, which Cloudflare says not to call again.
 function isObjectRetryable(error: unknown) {
   const { retryable, overloaded } = (error ?? {}) as { retryable?: boolean; overloaded?: boolean };
   return !overloaded && (retryable === true || isRetryable(error));
-}
-
-/**
- * Whether the error, or one of its causes, matches: Drizzle wraps the database's own error as the
- * cause of its "Failed query" one. A thrown non-Error matches on its text.
- */
-export function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
-  if (!(error instanceof Error)) return depth === 0 && pattern.test(String(error));
-  if (depth > 3) return false;
-  return pattern.test(error.message) || causedBy(error.cause, pattern, depth + 1);
 }

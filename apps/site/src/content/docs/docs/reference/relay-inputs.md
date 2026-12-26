@@ -122,6 +122,33 @@ with:
 - **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**
 
+## When the relay fails
+
+| Input               | Default | What it is                                                     |
+| ------------------- | ------- | -------------------------------------------------------------- |
+| `continue-on-error` | `false` | Set to `true` so a failed relay doesn't fail the workflow run. |
+
+By default, a failed relay fails the run, even when the job after it runs on a fallback and passes. To keep the run green, set `continue-on-error` and give the job a fallback runner:
+
+```yaml
+jobs:
+  relay-test:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      os: linux
+      continue-on-error: true
+
+  test:
+    needs: relay-test
+    if: ${{ !cancelled() }}
+    runs-on: ${{ needs.relay-test.outputs.runner || 'ubuntu-latest' }}
+```
+
+- **Always give the job a fallback.** A failed relay has no `runner`, so without one GitHub has nowhere to run the job.
+- **The fallback skips your runner order.** The job goes to the label you name, whatever the reason the relay failed.
+- **It doesn't help while the relay is still queued.** See [When RelayRunner can't answer](/docs/concepts/routing#when-relayrunner-cant-answer).
+- **Needs relay 1.8.0 or later.**
+
 ## Several jobs from one relay
 
 A workflow with many routed jobs can use one relay for all of them. List each job under `jobs`, with the inputs its own relay would take, or `auto` to use its size from the Router page. Each job reads its runner from the `runners` output by name.

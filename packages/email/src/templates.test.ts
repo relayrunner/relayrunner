@@ -280,6 +280,24 @@ describe("templates", () => {
     expect(off.subject).toBe("Jobs keep failing in setup on build-box (Acme)");
     expect(off.text).toContain("build-box's last 3 jobs failed");
     expect(off.text).toContain("jobs keep going to it");
+    const again = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "machine-unhealthy",
+          machine: "build-box",
+          machineId: "m1",
+          cause: "disk_full",
+          failures: 1,
+          skipping: true,
+          repeated: { times: 4, since: new Date(Date.now() - 50 * 3_600_000) },
+        },
+      ],
+      reminder: true,
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(again.subject).toBe("Reminder: build-box's disk is full (Acme)");
+    expect(again.text).toContain("Jobs there started failing 4 times in the last 2 days");
   });
 
   it("runner problems batch into one email per workspace, with a one-click unsubscribe", () => {
@@ -338,6 +356,26 @@ describe("templates", () => {
     );
     expect(offer).toContain("https://app.example/settings/plan");
     expect(offer).not.toContain("Feedback");
+  });
+
+  it("a provider that isn't starting jobs says what the Router does about it", () => {
+    const render = (labels: string[], skipping = true) =>
+      renderWorkspaceProblemEmail({
+        problems: [
+          { kind: "provider-stalled", providerName: "Depot", labels, misses: 4, skipping },
+        ],
+        workspace: "Acme",
+        slug: "acme",
+        dashboardUrl: "https://app.example",
+      });
+    const one = render(["depot-ubuntu-24.04"]);
+    expect(one.subject).toBe("Depot isn't starting your jobs (Acme)");
+    expect(one.text).toContain("The last 4 jobs sent to depot-ubuntu-24.04 waited over 10 minutes");
+    expect(one.text).toContain("sends new jobs to the next runner in your order");
+    expect(one.text).toContain("https://app.example/router?workspace=acme");
+    const three = render(["a", "b", "c"], false).text;
+    expect(three).toContain("The last few jobs sent to each of a, b and c waited");
+    expect(three).toContain("turned off, so jobs keep going to Depot");
   });
 
   describe("jobs waiting a long time", () => {

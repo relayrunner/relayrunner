@@ -52,7 +52,7 @@ test("emails a workspace's owners when its App is paused, reminds on schedule, a
   expect(send.mock.calls.map(([message]) => message.subject)).toEqual([
     "RelayRunner is paused on GitHub (Acme)",
     "Reminder: RelayRunner is paused on GitHub (Acme)",
-    "Reminder: RelayRunner is paused on GitHub (Acme)",
+    "Last reminder: RelayRunner is paused on GitHub (Acme)",
   ]);
 
   await suspend(null);

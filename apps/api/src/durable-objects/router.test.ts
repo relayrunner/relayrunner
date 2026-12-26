@@ -74,7 +74,7 @@ describe("Router: jobs wait for a full machine", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
     ])
@@ -443,7 +443,7 @@ describe("Router: jobs wait for a full machine", () => {
       const { installationId } = checklane(1);
       const spend = (usd: number) =>
         env.DB.prepare(
-          "insert into provider_spend_month (installation_id, month, provider, usd_micros, jobs) values (?1, ?2, 'checklane', ?3, 1) on conflict do update set usd_micros = excluded.usd_micros",
+          "insert into provider_spend_month (installation_id, month, provider, usd_micros, jobs) values (?1, ?2, 'checklane', ?3, 1) on conflict (installation_id, month, provider) do update set usd_micros = excluded.usd_micros",
         )
           .bind(installationId, monthOf(Date.now()).getTime(), usd * 1_000_000)
           .run();
@@ -767,7 +767,7 @@ describe("Router: jobs wait for a full machine", () => {
   test("a re-run of failed jobs on its old label waits for a full machine too", async () => {
     const now = Date.now();
     for (const sql of [
-      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', 1, ?1, ?1, ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', true, ?1, ?1, ?1)",
       "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, hosted, started_by_id, started_by_login, triggered_by_id, triggered_by_login, created_at) values ('w1', 1, 5, 1, 'machine', 'rr-0123456789ab', '[]', '[]', '[\"self-hosted\"]', '[]', '{}', 500, 'leonel', 500, 'leonel', ?1)",
       "insert into workflow_run (id, run_attempt, installation_id, repository_id, repository_full_name, event, started_by_id, started_by_login, triggered_by_id, triggered_by_login, head_sha, status, github_updated_at, created_at, updated_at) values (5, 2, 7, 1, 'leonel/cabal', 'push', 500, 'leonel', 500, 'leonel', 'abc', 'in_progress', ?1, ?1, ?1)",
     ])
@@ -870,7 +870,7 @@ describe("Router: GitHub's API limit", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'anyone', ?1, ?1)",
     ])
@@ -1181,7 +1181,7 @@ describe("Router: runners added from a repo", () => {
     let names: string[] = [];
     let watching: InstanceType<typeof Router>;
 
-    const open = (flag: boolean) =>
+    const open = () =>
       new Router(
         { ...state.ctx, id: { name: "w1" } } as never,
         {
@@ -1189,7 +1189,6 @@ describe("Router: runners added from a repo", () => {
           MACHINE_LINK: { getByName: () => ({ setSkipped }) },
           STRANDED_JOB: { getByName: (name: string) => (names.push(name), { start: endJob }) },
           PROVIDER_TAKEOVER: { getByName: () => ({ start: moveJob }) },
-          FLAGS: { getBooleanValue: async () => flag },
         } as never,
       );
 
@@ -1225,7 +1224,7 @@ describe("Router: runners added from a repo", () => {
       endJob.mockClear();
       moveJob.mockClear();
       names = [];
-      watching = open(true);
+      watching = open();
     });
     afterEach(() => {
       vi.useRealTimers();
@@ -1361,20 +1360,13 @@ describe("Router: runners added from a repo", () => {
       );
     });
 
-    test("isn't ended when GitHub can't be asked, once it started, or with the flag off", async () => {
+    test("isn't ended when GitHub can't be asked, or once it started", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await send(35, job(35));
       github.listRunners.mockRejectedValue(new Error("down"));
       await pass(10);
       await watching.releaseRunnerJob("gh1", queued(35, 350));
       github.listRunners.mockResolvedValue(runner("offline", false));
-      await pass(10);
-      expect(endJob).not.toHaveBeenCalled();
-
-      github.listRunners.mockResolvedValue(runner("online", false));
-      watching = open(false);
-      await recordRelay(36);
-      await send(36, withFallback(36));
       await pass(10);
       expect(endJob).not.toHaveBeenCalled();
     });
@@ -1447,6 +1439,19 @@ describe("Router: runners added from a repo", () => {
       expect(await router.unhealthyMachines()).toMatchObject({ gh1: { cause: "disk_full" } });
     });
 
+    test("its health issue says so when the disk fills up after failed setups", async () => {
+      for (let i = 0; i < 3; i++)
+        await router.machineJobEnded("gh1", { passed: false, diskFull: false });
+      const issue = () =>
+        db
+          .prepare("select error, failures from health_issue where key = ?1")
+          .bind("machine:w1:gh1")
+          .first();
+      expect(await issue()).toEqual({ error: "its last 3 jobs failed in setup", failures: 1 });
+      await router.machineJobEnded("gh1", { passed: false, diskFull: true });
+      expect(await issue()).toEqual({ error: "its disk is full", failures: 1 });
+    });
+
     test("opens a health issue when it trips and clears it once a job gets past setup", async () => {
       const issue = () =>
         db
@@ -1488,7 +1493,7 @@ describe("Router: a machine that goes offline after the pick", () => {
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'leonel', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Leonel', 'l@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci-runner', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
     ])
@@ -1618,7 +1623,7 @@ describe("Router: a machine that goes offline after the pick", () => {
     const decision = (pickJobId: string, runner: string, machine: string) =>
       `insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, started_by_id, started_by_login, triggered_by_id, triggered_by_login, created_at) values ('w1', 1, 5, 1, '${pickJobId}', 'machine', '${runner}', '[]', '[]', '["${machine}"]', '[]', '{}', ?2, ?3, ?2, ?3, ?1)`;
     await env.DB.prepare(
-      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', 1, ?1, ?1, ?1)",
+      "insert into github_repository (id, installation_id, full_name, private, github_state_at, created_at, updated_at) values (1, 7, 'leonel/cabal', true, ?1, ?1, ?1)",
     )
       .bind(now)
       .run();
@@ -1940,6 +1945,43 @@ describe("Router: hosted providers that can't see the repo", () => {
     // One that queued since does.
     await router.providerPicked("groundbox", 1, Date.now());
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+  });
+
+  describe("a re-run whose job got stuck on the only provider that can take it", () => {
+    const retry = {
+      kind: "provider_missed" as const,
+      runner: "other" as const,
+      failedStep: "groundbox",
+      failedMachineId: null,
+      triggeredBy: null,
+    };
+    const rerun = { ...groundboxJob, github: [], runAttempt: 2, retry };
+    const missedRouter = async () => {
+      const router = new Router(memoryState().ctx as never, env);
+      await router.providerMissed("groundbox", 1, true, Date.now());
+      return router;
+    };
+
+    test("fails with the reason instead of going back there", async () => {
+      const router = await missedRouter();
+      expect(await router.route(rerun)).toMatchObject({
+        runner: null,
+        reason: expect.stringContaining("Groundbox didn't start this repo's last job"),
+      });
+    });
+
+    test("goes back when a person re-ran it, or it got stuck somewhere else", async () => {
+      const router = await missedRouter();
+      expect((await router.route({ ...rerun, retry: null })).runner).toBe("groundbox-2vcpu");
+      const elsewhere = { ...retry, failedStep: "blacksmith" };
+      expect((await router.route({ ...rerun, retry: elsewhere })).runner).toBe("groundbox-2vcpu");
+    });
+
+    test("goes back while the provider runs the account's other jobs", async () => {
+      const router = await missedRouter();
+      vi.spyOn(router, "staysInLine").mockResolvedValue(true);
+      expect((await router.route(rerun)).runner).toBe("groundbox-2vcpu");
+    });
   });
 
   test("skipsProvider says whether a pick skips a provider's runner type for the repo", async () => {

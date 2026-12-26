@@ -1,9 +1,12 @@
+import { sinceText } from "./since-text.ts";
 import { escapeHtml, renderEmailCard, type RenderedEmail, withUnsubscribe } from "./card.ts";
+import { joinNames } from "./machine-connected.ts";
 
 /**
  * Something in a workspace that needs one of its owners or admins (apps/api/src/alerts): an
  * integration that stopped working (including a provider's own price file that can't be read), a runner that's offline, low on disk, removed on GitHub or
- * failing jobs in setup, jobs that couldn't be routed, or jobs waiting a long time for a runner.
+ * failing jobs in setup, jobs that couldn't be routed, jobs waiting a long time for a runner, or a
+ * hosted provider that stopped starting jobs.
  */
 export type WorkspaceProblem =
   | { kind: "app-suspended"; account: string; settingsUrl: string }
@@ -34,6 +37,16 @@ export type WorkspaceProblem =
       limit: number;
       /** The paid plan the workspace can buy to raise this limit, when there is one. */
       upgrade?: { name: string; relaysPerDay: number };
+    }
+  | {
+      kind: "provider-stalled";
+      providerName: string;
+      /** The runner types that aren't starting jobs, by label. */
+      labels: string[];
+      /** How many jobs in a row didn't start, on the one with the most. */
+      misses: number;
+      /** False when the workspace turned off skipping runners that aren't working. */
+      skipping: boolean;
     }
   | ({ kind: "jobs-waiting" } & WaitingJobsProblem);
 
@@ -88,6 +101,8 @@ export type UnhealthyMachineProblem = {
   cause: "disk_full" | "setup_failed";
   failures: number;
   skipping: boolean;
+  /** How often it started failing again, when it got a job through in between. */
+  repeated?: { times: number; since: Date };
 };
 
 /**
@@ -135,8 +150,8 @@ export type WorkspaceProblemEmailInput = {
   slug?: string;
   /** One email holds every problem of one kind of email that's due for the workspace at once. */
   problems: WorkspaceProblem[];
-  /** Every problem in it was told before. */
-  reminder?: boolean;
+  /** Every problem in it was told before, and "last" when none of them will be told again. */
+  reminder?: boolean | "last";
   dashboardUrl: string;
   settingsUrl?: string;
   /** Turns this kind of email off for this workspace. */
@@ -145,7 +160,7 @@ export type WorkspaceProblemEmailInput = {
 
 /** To a workspace's owners and admins when something in it needs one of them. */
 export function renderWorkspaceProblemEmail(input: WorkspaceProblemEmailInput): RenderedEmail {
-  const items = input.problems.map((problem) => copy({ ...input, ...problem }));
+  const items = input.problems.map((problem) => describeProblem(problem, input));
   const [first] = items;
   if (!first) throw new Error("no problems to tell");
   const linkStyle = 'style="color:inherit;text-decoration:underline;"';
@@ -168,19 +183,24 @@ export function renderWorkspaceProblemEmail(input: WorkspaceProblemEmailInput): 
             )
             .join(""),
           text: items.flatMap((item) => [item.title, item.body, `${item.label}: ${item.url}`, ""]),
-          cta: { url: page(input, "/runners"), label: "Open RelayRunner →" },
+          cta: { url: dashboardPage(input, "/runners"), label: "Open RelayRunner →" },
         };
+  const last = input.reminder === "last";
+  const them = items.length === 1 ? "this" : "these";
+  const lastNote = `This is the last email about ${them}. If it's fixed and comes back later, we'll email you again.`;
   const settings = input.settingsUrl ?? `${input.dashboardUrl}/settings/notifications`;
   const unsubscribe = input.unsubscribeUrl;
   const email = renderEmailCard({
     ...listed,
-    subject: `${input.reminder ? "Reminder: " : ""}${listed.title} (${input.workspace})`,
+    bodyHtml: last ? `${listed.bodyHtml}<br><br>${lastNote}` : listed.bodyHtml,
+    subject: `${last ? "Last reminder: " : input.reminder ? "Reminder: " : ""}${listed.title} (${input.workspace})`,
     eyebrow: input.workspace,
     text: [
       ...listed.text,
+      ...(last ? ["", lastNote] : []),
       ...(unsubscribe ? ["", `Unsubscribe from these for this workspace: ${unsubscribe}`] : []),
     ].join("\n"),
-    footNoteHtml: `You're an owner or admin of ${escapeHtml(input.workspace)} on RelayRunner. While a problem lasts we remind you at most twice. ${
+    footNoteHtml: `You're an owner or admin of ${escapeHtml(input.workspace)} on RelayRunner. ${last ? "" : "While a problem lasts we remind you at most twice. "}${
       unsubscribe
         ? `<a href="${escapeHtml(unsubscribe)}" ${linkStyle}>Unsubscribe from these for this workspace</a> · `
         : ""
@@ -189,8 +209,12 @@ export function renderWorkspaceProblemEmail(input: WorkspaceProblemEmailInput): 
   return withUnsubscribe(email, unsubscribe);
 }
 
-// A dashboard page, opened in the email's workspace.
-function page(input: { dashboardUrl: string; slug?: string }, path: string, query = "") {
+/** A dashboard page, opened in the email's workspace. */
+export function dashboardPage(
+  input: { dashboardUrl: string; slug?: string },
+  path: string,
+  query = "",
+) {
   const params = [query, input.slug ? `workspace=${encodeURIComponent(input.slug)}` : ""]
     .filter(Boolean)
     .join("&");
@@ -199,25 +223,27 @@ function page(input: { dashboardUrl: string; slug?: string }, path: string, quer
 
 // The link to a runner's panel on the Runners page.
 const runnerLink = (input: { dashboardUrl: string; slug?: string; machineId: string }) => ({
-  url: page(input, "/runners", `runner=${encodeURIComponent(`machine:${input.machineId}`)}`),
+  url: dashboardPage(
+    input,
+    "/runners",
+    `runner=${encodeURIComponent(`machine:${input.machineId}`)}`,
+  ),
   label: "Open the runner",
 });
 
-/** "20 minutes", "3 hours", "2 days": how long something has been going on, roughly. */
-function sinceText(since: Date, now = new Date()) {
-  const minutes = Math.max(1, Math.round((now.getTime() - since.getTime()) / 60_000));
-  const unit = (count: number, name: string) => `${count} ${name}${count === 1 ? "" : "s"}`;
-  if (minutes < 120) return unit(minutes, "minute");
-  const hours = Math.round(minutes / 60);
-  return hours < 48 ? unit(hours, "hour") : unit(Math.round(hours / 24), "day");
-}
+/** A problem in words: what's wrong, what it does and how to fix it, and the page that helps. */
+export type ProblemCopy = { title: string; body: string; url: string; label: string };
 
-function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string; slug?: string }): {
-  title: string;
-  body: string;
-  url: string;
-  label: string;
-} {
+/**
+ * What a problem reads as in its email, and in the open alerts agents read
+ * (apps/api/src/alerts/open-alerts.ts). `slug` opens its link in that workspace.
+ */
+export const describeProblem = (
+  problem: WorkspaceProblem,
+  { dashboardUrl, slug }: { dashboardUrl: string; slug?: string },
+): ProblemCopy => copy({ ...problem, dashboardUrl, slug });
+
+function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): ProblemCopy {
   switch (ctx.kind) {
     case "app-suspended":
       return {
@@ -230,28 +256,28 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       return {
         title: `${ctx.providerName} rejected its API token`,
         body: `${ctx.providerName} refused the API token saved for this workspace, so its usage stopped syncing. Add a new token to pick up where it left off.`,
-        url: page(ctx, "/settings/providers"),
+        url: dashboardPage(ctx, "/settings/providers"),
         label: "Update the token",
       };
     case "price-file":
       return {
         title: `${ctx.providerName}'s price file can't be read`,
         body: `The daily price check couldn't read ${ctx.providerName}'s price file: ${ctx.error}. Prices stay as they were until it reads again. Fix the file, then press Check now on the Provider page.`,
-        url: page(ctx, "/provider"),
+        url: dashboardPage(ctx, "/provider"),
         label: "Open the Provider page",
       };
     case "telemetry-paused":
       return {
         title: "Your telemetry export paused",
         body: "Your OpenTelemetry endpoint refused every send for days, so RelayRunner paused the export. Fix the endpoint or its headers, then turn the export back on.",
-        url: page(ctx, "/settings/telemetry"),
+        url: dashboardPage(ctx, "/settings/telemetry"),
         label: "Open Telemetry settings",
       };
     case "github-minutes-unread":
       return {
         title: "Your GitHub minutes limit can't be checked",
         body: `${ctx.account}'s GitHub minutes can't be read, so the GitHub step's minutes limit can't be checked. Its jobs keep going to GitHub-hosted runners however many included minutes are left, unless the limit is strict: then they skip the step. ${githubMinutesFix(ctx)}`,
-        url: page(ctx, "/settings/github"),
+        url: dashboardPage(ctx, "/settings/github"),
         label: "Open GitHub settings",
       };
     case "machine-unhealthy": {
@@ -270,9 +296,12 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       const next = ctx.skipping
         ? "RelayRunner is sending its jobs to the next runner in your order until one gets past setup there."
         : "Skipping runners that aren't working is turned off, so jobs keep going to it.";
+      const again = ctx.repeated
+        ? ` Jobs there started failing ${ctx.repeated.times} times in the last ${sinceText(ctx.repeated.since)}, with some getting through in between.`
+        : "";
       return {
         title,
-        body: `${failing} ${next} ${fix}, then press Try again now on the Runners page.`,
+        body: `${failing}${again} ${next} ${fix}, then press Try again now on the Runners page.`,
         ...runnerLink(ctx),
       };
     }
@@ -308,11 +337,30 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
         ]
           .filter(Boolean)
           .join(" "),
-        url: page(ctx, "/router"),
+        url: dashboardPage(ctx, "/router"),
         label: "Open the Router",
       };
     case "jobs-waiting":
       return waitingCopy(ctx);
+    case "provider-stalled": {
+      const { providerName: name, labels } = ctx;
+      const jobs =
+        labels.length === 1
+          ? `The last ${ctx.misses} jobs sent to ${labels[0]}`
+          : `The last few jobs sent to each of ${joinNames(labels)}`;
+      return {
+        title: `${name} isn't starting your jobs`,
+        body: [
+          `${jobs} waited over 10 minutes without a runner or failed before their first step.`,
+          ctx.skipping
+            ? `RelayRunner sends new jobs to the next runner in your order and tries ${name} again with one job at a time. A job that nothing else can take still goes to ${name}.`
+            : `Skipping runners that aren't working is turned off, so jobs keep going to ${name}.`,
+          `Check ${name}'s status page, and your plan limits and billing there. If it goes on, turn its step off on the Router page or add another provider after it.`,
+        ].join(" "),
+        url: dashboardPage(ctx, "/router"),
+        label: "Open the Router",
+      };
+    }
     case "usage-limited": {
       const limit = ctx.limit.toLocaleString("en-US");
       const per = ctx.window === "day" ? "a day" : "a minute";
@@ -324,7 +372,7 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       return {
         title: `Your workspace passed its limit of ${limit} relays ${per}`,
         body: `Until ${until}, only a GitHub-hosted step in your runner order takes your relay jobs. Without one, they can't be routed until then. Run details show which jobs it affected. ${more}`,
-        url: page(ctx, upgrade ? "/settings/plan" : "/router"),
+        url: dashboardPage(ctx, upgrade ? "/settings/plan" : "/router"),
         label: upgrade ? "See your plan" : "Open the Router",
       };
     }
@@ -332,7 +380,7 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
       return {
         title: "Your log archive paused",
         body: "Your log bucket refused every upload for days, so RelayRunner paused the archive. Check the bucket and its keys, then turn it back on.",
-        url: page(ctx, "/settings/telemetry"),
+        url: dashboardPage(ctx, "/settings/telemetry"),
         label: "Open Telemetry settings",
       };
   }
@@ -340,7 +388,7 @@ function copy(ctx: WorkspaceProblem & { workspace: string; dashboardUrl: string;
 
 function waitingCopy(
   ctx: WaitingJobsProblem & { dashboardUrl: string; slug?: string },
-): ReturnType<typeof copy> {
+): ProblemCopy {
   const { count, waitingFor, others } = ctx;
   const time = sinceText(new Date(0), new Date(ctx.waitedMs));
   const waited =
@@ -352,7 +400,7 @@ function waitingCopy(
     ? `Another ${others === 1 ? "job is" : `${others} jobs are`} waiting for other runners.`
     : "";
   const body = (...sentences: string[]) => [...sentences, where, more].filter(Boolean).join(" ");
-  const router = { url: page(ctx, "/router"), label: "Open the Router" };
+  const router = { url: dashboardPage(ctx, "/router"), label: "Open the Router" };
 
   return waitingFor.kind === "provider"
     ? { ...providerWaitCopy(waitingFor, count, waited, body), ...router }
@@ -412,7 +460,7 @@ function machineWaitCopy(
       ),
       ...(one
         ? runnerLink({ ...ctx, machineId: stuck[0]!.machineId })
-        : { url: page(ctx, "/runners"), label: "Open Runners" }),
+        : { url: dashboardPage(ctx, "/runners"), label: "Open Runners" }),
     };
   }
 

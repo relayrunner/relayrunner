@@ -1,3 +1,4 @@
+import { copyToHistory } from "../history/copy-queue.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { type GithubActor, RouteWalk } from "@relayrunner/activity";
 import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
@@ -81,6 +82,11 @@ export async function recordPick(db: Db, pick: PickRecord) {
           })
           .onConflictDoNothing()
           .returning({ id: table.id })
+          .then((rows) => {
+            // Before anything below can fail.
+            copyToHistory({ routeDecision: rows.map((row) => row.id) });
+            return rows;
+          })
       : null,
     step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
   ]);
@@ -125,7 +131,7 @@ export function relayNameOf(displayName: string | null, pickJobId: string | null
 
 /**
  * Keeps which relay the decisions of one pick runner were for, in one statement however many jobs
- * the relay routed. Only the job estimates read it, so the picks themselves are recorded first.
+ * the relay routed. The job estimates and missedRelay (retries.ts) read it; the picks themselves are recorded first.
  */
 export async function recordRelays(
   db: Db,
@@ -139,7 +145,8 @@ export async function recordRelays(
   if (rows.length === 0) return;
   try {
     await db.run(sql`insert into ${schema.routeDecisionRelay} (decision_id, job)
-      select value ->> 'id', value ->> 'job' from json_each(${JSON.stringify(rows)})`);
+      select cast(value ->> 'id' as bigint), value ->> 'job' from json_each(${JSON.stringify(rows)})`);
+    copyToHistory({ routeDecision: rows.map((row) => row.id) });
   } catch (error) {
     // Until the table's migration has run.
     if (!isMissingTable(error)) throw error;

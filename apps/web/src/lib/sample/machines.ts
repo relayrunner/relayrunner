@@ -1,5 +1,11 @@
 // Connected machines for the dev preview (lib/sample/answers.ts), like GET /api/machines.
-import type { GitHubRunner, GitHubRunners, Machine, MachineSharing } from "../machines.ts";
+import type {
+  GitHubRunner,
+  GitHubRunners,
+  Machine,
+  MachineSharing,
+  OtherMachine,
+} from "../machines.ts";
 import { RUNNERS } from "./ledger.ts";
 import { sampleMachineJobs } from "./live-jobs.ts";
 import { ADA } from "./people.ts";
@@ -55,6 +61,19 @@ const busy = (key: string, slots: number): Pick<Machine, "status" | "job" | "job
     jobs,
   };
 };
+
+/** The machine as it looks when its disk keeps filling up: skipped now, or working again. */
+export const failingMachine = (machine: Machine, skipped: boolean): Machine => ({
+  ...machine,
+  canRevoke: true,
+  unhealthy: skipped ? { cause: "disk_full", failures: 1, retryAt: Date.now() + 600_000 } : null,
+  recentFailures: {
+    cause: "disk_full",
+    times: 4,
+    since: Date.now() - 50 * 3_600_000,
+    recoveredAt: skipped ? null : Date.now() - 20 * 60_000,
+  },
+});
 
 export const SAMPLE_MACHINES: Machine[] = [
   { ...SAMPLE_MACHINE, ...busy(RUNNERS.adaMbp.key, 4) },
@@ -152,6 +171,14 @@ export const SAMPLE_MACHINES: Machine[] = [
 // The machines as this page load has left them: a change to them lasts until a reload.
 let machines = SAMPLE_MACHINES;
 export const sampleMachines = () => machines;
+
+/** The user's Mac that runs jobs in another of their workspaces. */
+export const sampleOtherMachines = (): OtherMachine[] => {
+  const { id, name, os, arch, device } = SAMPLE_MACHINE;
+  return [
+    { id, name, os, arch, device, online: true, sharing: "only_me", workspaces: ["ada-labs"] },
+  ];
+};
 
 /** What was done to the machines since the page loaded, for the Activity log. */
 export const machineChanges: {

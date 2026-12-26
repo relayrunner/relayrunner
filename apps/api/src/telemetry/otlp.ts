@@ -5,7 +5,7 @@ import { and, eq, getTableColumns, isNotNull, isNull, lt, ne, or, sql } from "dr
 import { cachedRead } from "../d1-cache.ts";
 import { type Db, isMissingColumn, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, iso } from "../time.ts";
 import { openToken } from "../providers/connections/provider-tokens.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
@@ -85,8 +85,6 @@ export const RESET_STATUS = {
   logsSkipped: null,
   logsSkippedAt: null,
 };
-
-const iso = (date: Date | null) => date?.toISOString() ?? null;
 
 export function statusView(row: StatusRow): ExportStatusView {
   return {

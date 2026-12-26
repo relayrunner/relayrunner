@@ -30,6 +30,8 @@ type Parsed =
 function parse(key: string, providerName: (id: string) => string): Parsed {
   const [prefix, first, second, third] = key.split(":");
   if (prefix === "cron" && first) return { kind: "plain", name: `The ${first} cron task` };
+  if (prefix === "provider-sync" && first)
+    return { kind: "plain", name: `Syncing usage from ${providerName(first)}` };
   if (prefix === "relays") return { kind: "plain", name: "Claiming relay jobs" };
   if (prefix === "machine" && first && second)
     return { kind: "machine", workspaceId: first, machineId: second };

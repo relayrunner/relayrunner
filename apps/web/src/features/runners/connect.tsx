@@ -15,6 +15,9 @@ import { type AddableRunner } from "@/lib/machines";
 import { catalogProviders } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
 
+// Leads into the quiet link to the Mac app. On a Mac, only someone who has used the app sees it.
+const MAC_APP_QUESTION = ON_MAC ? "Adding another Mac?" : "On a Mac?";
+
 // Where a job goes when no self-hosted runner can take it: the first step after self-hosted.
 export function fallbackAfterMachine(steps: RunnerStep[]): RunnerKey | null {
   const at = steps.findIndex((step) => step.key === "machine");
@@ -29,6 +32,7 @@ export function ConnectLanding({
   onAddFound,
   onAddExisting,
   onHide,
+  usedMacApp,
 }: {
   fallback: RunnerKey | null;
   /** Runners already on GitHub that could be added. */
@@ -38,7 +42,10 @@ export function ConnectLanding({
   onAddExisting?: () => void;
   /** Hides these cards for a user who doesn't want a runner of their own. */
   onHide: () => void;
+  /** The user has run the Mac app on some computer, so its download is a link, not the button. */
+  usedMacApp: boolean;
 }) {
+  const offerMacApp = ON_MAC && !usedMacApp;
   const clouds = catalogProviders().filter(
     (provider) => provider.status === "live" && !FIXED_STATUS.has(provider.id),
   );
@@ -75,14 +82,14 @@ export function ConnectLanding({
           }
           title="Your computer"
           footer={
-            !ON_MAC && (
+            !offerMacApp && (
               <>
-                On a Mac? <MacAppLink />
+                {MAC_APP_QUESTION} <MacAppLink />
               </>
             )
           }
         >
-          {ON_MAC && <MacAppButton />}
+          {offerMacApp && <MacAppButton />}
           <CopyCommand command={CONNECT_COMMAND} />
         </LandingCard>
         <LandingCard
@@ -174,7 +181,14 @@ function Tile({ on = false, children }: { on?: boolean; children: ReactNode }) {
 }
 
 // Beside other runners, for a user who hasn't connected a computer yet: the landing's command, small.
-export function ConnectCard({ onDismiss }: { onDismiss: () => void }) {
+export function ConnectCard({
+  onDismiss,
+  usedMacApp,
+}: {
+  onDismiss: () => void;
+  usedMacApp: boolean;
+}) {
+  const offerMacApp = ON_MAC && !usedMacApp;
   return (
     <article
       aria-label="Connect your computer"
@@ -196,15 +210,15 @@ export function ConnectCard({ onDismiss }: { onDismiss: () => void }) {
             <XIcon aria-hidden />
           </Button>
         </div>
-        {ON_MAC && <MacAppButton />}
+        {offerMacApp && <MacAppButton />}
         <CopyCommand command={CONNECT_COMMAND} />
         <p className="text-xs text-muted-foreground">
-          {ON_MAC ? "Or run the command in a terminal. " : "Run it in a terminal. "}
+          {offerMacApp ? "Or run the command in a terminal. " : "Run it in a terminal. "}
           Your computer takes jobs while it's connected.
-          {!ON_MAC && (
+          {!offerMacApp && (
             <>
               {" "}
-              On a Mac? <MacAppLink />
+              {MAC_APP_QUESTION} <MacAppLink />
             </>
           )}
         </p>

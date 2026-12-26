@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated December 5, 2026</p>
+      <p class="updated">Last updated December 25, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -158,8 +158,9 @@ const site = Astro.site!.origin;
       <h3>Feedback</h3>
       <p>
         If you send feedback from the dashboard or an agent, we store it with your account and the
-        page it came from, and email it to the maintainers. We remove anything that looks like a
-        secret first.
+        page it came from, and email it to the maintainers. If you email our feedback address, we
+        store the message with your name and email address. We remove anything that looks like a
+        secret before we store it.
       </p>
 
       <h3>Repository contents, for lint checks only</h3>
@@ -236,6 +237,11 @@ const site = Astro.site!.origin;
         <li>
           <strong>Cloudflare</strong> hosts the service, its database, storage, containers and logs,
           runs the AI model for workspaces that use AI, and sends our email.
+        </li>
+        <li>
+          <strong>PlanetScale</strong> (United States) hosts a second database with a copy of your
+          job history: jobs, workflow runs, routing decisions and activity, including who started
+          each run.
         </li>
         <li>
           <strong>PostHog</strong> (United States) receives the page views and product events
@@ -318,7 +324,8 @@ const site = Astro.site!.origin;
       <h2>Where your data is processed</h2>
       <p>
         Cloudflare runs the service on its global network, so your data may be processed in the
-        United States and other countries.
+        United States and other countries. PlanetScale keeps its copy of job history in the United
+        States.
       </p>
 
       <h2>Children</h2>

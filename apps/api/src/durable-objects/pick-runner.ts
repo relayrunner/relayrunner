@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
@@ -26,7 +26,8 @@ import {
   legName,
   relayBatch,
 } from "../routing/relay-batch.ts";
-import { isOverloaded, outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
+import { isOverloaded } from "../db/errors.ts";
+import { outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
 import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";
@@ -146,7 +147,7 @@ export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
 // runner group leaves the repo out (src/routing/pick-access.ts), gets no runner at all: the reason goes to
 // Activity and to a failed check run on the commit, and the object stops trying. The 15-minute sweep (src/routing/pick-sweep.ts) catches runs a
 // deploy cut off, and removes pick runners left registered on GitHub.
-export class PickRunner extends DurableObject<Env> {
+export class PickRunner extends AppObject {
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
   async start(work: PickWork): Promise<void> {
     if (await this.ctx.storage.get("started")) return;
@@ -248,6 +249,10 @@ export class PickRunner extends DurableObject<Env> {
       // minutes for nothing, so before that fallback the first runner checks the group allows the
       // repo, and says why when it doesn't.
       stage = "register";
+      // Read while the runner registers, which it doesn't depend on. A failure is the pick's only
+      // once it's awaited below, so until then it mustn't count as unhandled.
+      const versionRead = latestRunnerVersion({ db: createDb(this.env.DB) });
+      versionRead.catch(() => {});
       const minted = await mintRepoFirst(
         token,
         work.repo,
@@ -291,7 +296,7 @@ export class PickRunner extends DurableObject<Env> {
       runnerId = jit.runnerId;
 
       stage = "runner_version";
-      const version = await latestRunnerVersion({ db: createDb(this.env.DB) });
+      const version = await versionRead;
       stage = "session";
       client = new RunnerClient(decodeJitConfig(jit.encodedJitConfig), version);
       await client.openSession();

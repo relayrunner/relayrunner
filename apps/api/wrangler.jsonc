@@ -219,6 +219,15 @@
       "migrations_dir": "migrations",
     },
   ],
+  // The Postgres history database's main branch (docs/history-database.md). `wrangler dev` won't
+  // start without a local URL, but only copying uses it, so there needn't be a database there.
+  "hyperdrive": [
+    {
+      "binding": "HISTORY",
+      "id": "e78696a4bb2b48d89940c212bc2d5aa1",
+      "localConnectionString": "postgres://postgres:postgres@localhost:5432/relayrunner",
+    },
+  ],
   "durable_objects": {
     "bindings": [
       { "name": "PICK_RUNNER", "class_name": "PickRunner" },
@@ -232,6 +241,7 @@
       { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
       { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
       { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+      { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
     ],
   },
   "migrations": [
@@ -243,6 +253,7 @@
     { "tag": "v6", "new_sqlite_classes": ["ProviderTakeover"] },
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
     { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
+    { "tag": "v9", "new_sqlite_classes": ["AgentReports"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -313,12 +324,17 @@
       // notifications don't go on it. Create once:
       //   cf queues create --queue-name relayrunner-operator-pings
       { "binding": "OPERATOR_PINGS", "queue": "relayrunner-operator-pings" },
+      // Changed rows to copy to the history database (src/history/copy-queue.ts). Create once:
+      //   cf queues create --queue-name relayrunner-history-copy
+      { "binding": "HISTORY_COPY", "queue": "relayrunner-history-copy" },
     ],
     "consumers": [
+      // A short wait: a job can't be picked until its webhook leaves the queue, so each second here
+      // is a second before the job starts. A burst still fills a batch within the second.
       {
         "queue": "relayrunner-github-webhooks",
         "max_batch_size": 10,
-        "max_batch_timeout": 5,
+        "max_batch_timeout": 1,
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
@@ -354,6 +370,16 @@
         "max_batch_size": 10,
         "max_batch_timeout": 2,
         "max_retries": 6,
+      },
+      // One batch at a time, since each waits for the last one's lock (src/history/copy.ts). A short
+      // wait, so reports from Postgres have the newest jobs; more messages gather while a batch runs.
+      // The retries last about a day, and MAX_COPY_RETRIES there has the same number.
+      {
+        "queue": "relayrunner-history-copy",
+        "max_batch_size": 100,
+        "max_batch_timeout": 1,
+        "max_concurrency": 1,
+        "max_retries": 100,
       },
       {
         "queue": "relayrunner-github-webhooks-dlq",
@@ -406,6 +432,12 @@
         "CONTAINER_RUNNER_ORGS": "relayrunner",
         "AI_GATEWAY_ID": "relayrunner-ai-gateway",
         "FLAGS_ALL_ON": "on",
+        // Keeps a copy of staging's D1 in Postgres, ready for the switch (docs/postgres.md).
+        "APP_DATABASE_COPY": "closing",
+      },
+      // The same as production's, and one a minute that copies between D1 and Postgres.
+      "triggers": {
+        "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"],
       },
       "ratelimits": [
         {
@@ -454,6 +486,12 @@
           "migrations_dir": "migrations",
         },
       ],
+      "hyperdrive": [
+        // The Postgres history database's staging branch (docs/history-database.md).
+        { "binding": "HISTORY", "id": "1482ce083d8e445dbd704570f8c98924" },
+        // The database the app is moving to, on the same server (docs/postgres.md).
+        { "binding": "APP_DB", "id": "96311f1fcbf94ad7a7105d9eb64b180a" },
+      ],
       "durable_objects": {
         "bindings": [
           { "name": "PICK_RUNNER", "class_name": "PickRunner" },
@@ -467,6 +505,7 @@
           { "name": "MODAL_LAUNCHER", "class_name": "ModalLauncher" },
           { "name": "MODAL_RUNNER", "class_name": "ModalRunner" },
           { "name": "PROVIDER_RUNNER", "class_name": "ProviderRunner" },
+          { "name": "AGENT_REPORTS", "class_name": "AgentReports" },
         ],
       },
       "workflows": [
@@ -510,12 +549,13 @@
           { "binding": "TELEMETRY_QUEUE", "queue": "relayrunner-staging-telemetry" },
           { "binding": "JOB_LOG_QUEUE", "queue": "relayrunner-staging-job-logs" },
           { "binding": "OPERATOR_PINGS", "queue": "relayrunner-staging-operator-pings" },
+          { "binding": "HISTORY_COPY", "queue": "relayrunner-staging-history-copy" },
         ],
         "consumers": [
           {
             "queue": "relayrunner-staging-github-webhooks",
             "max_batch_size": 10,
-            "max_batch_timeout": 5,
+            "max_batch_timeout": 1,
             "max_retries": 6,
             "dead_letter_queue": "relayrunner-staging-github-webhooks-dlq",
           },
@@ -542,6 +582,13 @@
             "max_batch_size": 10,
             "max_batch_timeout": 2,
             "max_retries": 6,
+          },
+          {
+            "queue": "relayrunner-staging-history-copy",
+            "max_batch_size": 100,
+            "max_batch_timeout": 1,
+            "max_concurrency": 1,
+            "max_retries": 100,
           },
           {
             "queue": "relayrunner-staging-github-webhooks-dlq",

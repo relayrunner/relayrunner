@@ -100,6 +100,11 @@ export function strandedJobName(routeId: string, jobId: number, tries = 1) {
   return tries > 1 ? `${routeId}:${jobId}:${tries}` : `${routeId}:${jobId}`;
 }
 
+const STRANDED_RUNNER_PREFIX = "relayrunner-end-";
+
 export function strandedRunnerName(routeId: string) {
-  return `relayrunner-end-${routeId}`;
+  return `${STRANDED_RUNNER_PREFIX}${routeId}`;
 }
+
+/** Whether a runner is one a StrandedJob registered to end a job. */
+export const isStrandedRunner = (name: string) => name.startsWith(STRANDED_RUNNER_PREFIX);

@@ -4,9 +4,9 @@
 // SAMPLE_CAP runs do, so a finished day is kept as those (saved-days.ts).
 //
 // Database cost: the summary reads a job_report_day row per finished day, and the rest of the window
-// (all of it when filtered) as a range of job_timing_installation_idx (the workspace's
-// installations, completed in the window), a day at a time for a busy workspace (day-reads.ts), and
-// never a scan of the table. The detail is a range of job_timing_job_idx. job-times.test.ts checks
+// as a range of job_timing_installation_idx (the workspace's installations, completed in the window),
+// a day at a time for a busy workspace (day-reads.ts), and never a scan of the table. Filtered, it
+// also looks up each run (saved-jobs.ts). The detail is a range of job_timing_job_idx. job-times.test.ts checks
 // the rows D1 reads.
 import { DAY_MS, RAW_RETENTION_DAYS } from "../time.ts";
 import { and, eq, gte, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
@@ -24,14 +24,16 @@ import type {
   TypicalTime,
   WorkflowRow,
 } from "@relayrunner/api-types";
-import { interpolate, runAgent } from "@relayrunner/api-types";
+import { hasRunFilters, interpolate, runAgent } from "@relayrunner/api-types";
 import { type Db, schema } from "../db/index.ts";
 import { cachedPrior } from "../report-cache.ts";
 import {
   before,
+  countIf,
   finishedIn,
   inWorkspace,
   type JobOwner,
+  LABELS_TEXT,
   matrixName,
   NOT_PICKED_UP,
   OK,
@@ -40,7 +42,9 @@ import {
   windowWhere,
 } from "./job-sql.ts";
 import { readJobsByDay } from "./day-reads.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
+import { eachJob, type JobKind } from "./saved-jobs.ts";
 import { environmentFor, MACHINE, nameMachines } from "./environments.ts";
 import { jobFilterSql } from "./run-filters.ts";
 import { type SetupItem, sortSteps } from "./step-phases.ts";
@@ -183,18 +187,13 @@ export interface WindowRow {
  * is. A single statement over a MATERIALIZED window with row_number() caps reads more, since D1
  * also counts the temp table and the window sorts, so the SAMPLE_CAP cut happens in TypeScript.
  */
-export function windowQuery(
-  owner: JobOwner,
-  since: Date,
-  until?: number,
-  filters: RunFilters = {},
-) {
+export function windowQuery(owner: JobOwner, since: Date, until?: number) {
   return sql`
     select ${table.repositoryId} as repository_id, min(${table.repositoryFullName}) as repository,
-      ${table.workflowName} as workflow_name, ${table.name} as name, ${table.labels} as labels,
+      ${table.workflowName} as workflow_name, ${table.name} as name, ${LABELS_TEXT} as labels,
       ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
-      count(*) as runs, sum(${OK}) as successes, ${SAMPLES} as samples
-    from ${table} where ${windowWhere(owner, since, until)} and ${jobFilterSql(filters)}
+      count(*) as runs, ${countIf(OK)} as successes, ${SAMPLES} as samples
+    from ${table} where ${windowWhere(owner, since, until)}
     group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
       ${table.runnerGroupName}, ${table.machineId}`;
 }
@@ -208,17 +207,12 @@ export interface MissedRow {
 }
 
 /** The window's missed jobs (NOT_PICKED_UP) by where they were sent, from the same index range. */
-export function missedQuery(
-  owner: JobOwner,
-  since: Date,
-  until?: number,
-  filters: RunFilters = {},
-) {
+export function missedQuery(owner: JobOwner, since: Date, until?: number) {
   return sql`
-    select ${table.labels} as labels, ${table.runnerGroupName} as runner_group_name,
+    select ${LABELS_TEXT} as labels, ${table.runnerGroupName} as runner_group_name,
       ${table.machineId} as machine_id, count(*) as missed
     from ${table}
-    where ${finishedIn(owner, { from: since.getTime(), to: until })} and ${NOT_PICKED_UP} and ${jobFilterSql(filters)}
+    where ${finishedIn(owner, { from: since.getTime(), to: until })} and ${NOT_PICKED_UP}
     group by ${table.labels}, ${table.runnerGroupName}, ${table.machineId}`;
 }
 
@@ -241,14 +235,31 @@ interface JobTimesRows {
 }
 
 const readJobTimes = async (
-  db: Db,
-  owner: JobOwner,
+  { owner, all }: JobSource,
   { from, to }: Window,
-  filters: RunFilters = {},
 ): Promise<JobTimesRows> => ({
-  rows: await db.all<WindowRow>(windowQuery(owner, new Date(from), to, filters)),
-  missed: await db.all<MissedRow>(missedQuery(owner, new Date(from), to, filters)),
+  rows: await all<WindowRow>(windowQuery(owner, new Date(from), to)),
+  missed: await all<MissedRow>(missedQuery(owner, new Date(from), to)),
 });
+
+/**
+ * readJobTimes for the window: finished days as saved (saved-days.ts), and the rest of a busy
+ * workspace's days one by one (day-reads.ts). Saved days are summed over every run, so filters add up
+ * single jobs instead. collect() adds the parts up.
+ */
+const readJobTimesDays = async (
+  db: Db,
+  workspaceId: string,
+  window: Window,
+  filters: RunFilters,
+  source: JobSource,
+) => {
+  if (hasRunFilters(filters))
+    return [await filteredJobTimes(db, workspaceId, window, filters, source)];
+  return readSavedDays(db, workspaceId, savedJobTimes, window, {
+    read: (stretch) => readJobsByDay(source, stretch, (part) => readJobTimes(source, part)),
+  });
+};
 
 /** A finished day, with only the samples the report can use. */
 export const savedJobTimes: SavedReport<JobTimesRows> = {
@@ -256,20 +267,54 @@ export const savedJobTimes: SavedReport<JobTimesRows> = {
   version: 1,
   days: RAW_RETENTION_DAYS,
   read: async (db, installationId, day) => {
-    const { rows, missed } = await readJobTimes(db, installationId, day);
+    const { rows, missed } = await readJobTimes(d1Source(db, installationId), day);
     return { rows: rows.map((row) => ({ ...row, samples: newestSamples(row.samples) })), missed };
   },
 };
 
-/** SAMPLES' text cut to the newest SAMPLE_CAP. Each part starts with when its run completed. */
-export function newestSamples(text: string | null) {
-  const parts = text?.split(",") ?? [];
-  if (parts.length <= SAMPLE_CAP) return text;
-  return parts
-    .sort((a, b) => parseInt(b, 10) - parseInt(a, 10))
-    .slice(0, SAMPLE_CAP)
-    .join(",");
+/** readJobTimes for the workspace's jobs that match the filters. */
+async function filteredJobTimes(
+  db: Db,
+  workspaceId: string,
+  window: Window,
+  filters: RunFilters,
+  source: JobSource,
+): Promise<JobTimesRows> {
+  type Found = { runs: number; successes: number; missed: number; samples: string[] };
+  const found = new Map<JobKind, Found>();
+  await eachJob(db, workspaceId, window, { filters, source }, (job) => {
+    let sums = found.get(job.kind);
+    if (!sums) found.set(job.kind, (sums = { runs: 0, successes: 0, missed: 0, samples: [] }));
+    if (job.missed) sums.missed += 1;
+    if (!job.ran) return;
+    sums.runs += 1;
+    if (!job.ok) return;
+    sums.successes += 1;
+    sums.samples.push(`${job.completedAt}:${job.runMs}:${job.waitMs ?? ""}`);
+    if (sums.samples.length >= 2 * SAMPLE_CAP) sums.samples = newest(sums.samples);
+  });
+  const rows = [...found].map(([kind, { samples, ...sums }]) => ({
+    repository_id: kind.repositoryId,
+    repository: kind.repository,
+    workflow_name: kind.workflow,
+    name: kind.name,
+    labels: kind.labels,
+    runner_group_name: kind.runnerGroupName,
+    machine_id: kind.machineId,
+    ...sums,
+    samples: newest(samples).join(",") || null,
+  }));
+  return { rows: rows.filter((row) => row.runs), missed: rows.filter((row) => row.missed) };
 }
+
+/** SAMPLES' text cut to the newest SAMPLE_CAP. */
+export const newestSamples = (text: string | null) => text && newest(text.split(",")).join(",");
+
+/** SAMPLES' parts cut to the newest SAMPLE_CAP. Each starts with when its run completed. */
+const newest = (parts: string[]) =>
+  parts.length <= SAMPLE_CAP
+    ? parts
+    : parts.sort((a, b) => parseInt(b, 10) - parseInt(a, 10)).slice(0, SAMPLE_CAP);
 
 export type Buckets = Map<string, Bucket>;
 
@@ -356,33 +401,28 @@ export function versusBaseline(jobs: Record<string, Stat>[], envKey: string, bas
   return { ratio: Math.round(Math.exp(log) * 100) / 100, sharedJobs: logs.length };
 }
 
-/** The workspace's job times in the window, with a trend against its prior window. */
+/**
+ * The workspace's job times in the window, with a trend against its prior window. Jobs that aren't
+ * in a saved day come from `source`, and everything else from D1.
+ */
 export async function jobTimesReport(
   db: Db,
   workspaceId: string,
   window: ReportWindow = withPrior(lastDays(DEFAULT_DAYS)),
   filters: RunFilters = {},
-  now = Date.now(),
+  {
+    source = d1Source(db, workspaceId),
+    now = Date.now(),
+  }: { source?: JobSource; now?: number } = {},
 ): Promise<JobTimesReport> {
   const trend = hasTrend(window, now);
-  // Finished days as saved (saved-days.ts). The rest of a busy workspace's days are read one by one
-  // (day-reads.ts), and collect() adds them up.
-  const read = (window: Window, readPart: (part: Window) => Promise<JobTimesRows>) =>
-    readSavedDays(db, workspaceId, savedJobTimes, window, {
-      filters,
-      read: (stretch) => readJobsByDay(db, workspaceId, stretch, readPart),
-    });
-  const days = await read(window, (part) => readJobTimes(db, workspaceId, part, filters));
+  const days = await readJobTimesDays(db, workspaceId, window, filters, source);
   // The window before, for each time's trend: the same read again, a range just as long, once the
   // first is done. It has ended, so its rows are kept a while (src/report-cache.ts).
-  const times = ({ from, to }: Window) => windowQuery(workspaceId, new Date(from), to, filters);
   const priorRows = trend
-    ? await cachedPrior<WindowRow>(db, window.prior, times, async (query, prior) => {
-        const parts = await read(prior, async (part) => ({
-          rows: await db.all<WindowRow>(query(part)),
-          missed: [],
-        }));
-        return parts.flatMap((part) => part.rows);
+    ? await cachedPrior("prior-times", source.owner, window.prior, filters, async (prior) => {
+        const days = await readJobTimesDays(db, workspaceId, prior, filters, source);
+        return days.flatMap((day) => day.rows);
       })
     : [];
   const rows = days.flatMap((day) => day.rows);
@@ -663,7 +703,8 @@ async function averageSteps(
   const ok = and(where, eq(table.conclusion, "success"), isNotNull(table.steps));
   const [rows, types] = await Promise.all([
     db.all<{ name: string; seconds: number; runs: number; at: number }>(sql`
-    select step.value ->> 0 as name, sum(step.value ->> 1) as seconds, min(step.key) as at,
+    select step.value ->> 0 as name, sum(cast(step.value ->> 1 as double precision)) as seconds,
+      min(cast(step.key as bigint)) as at,
       (select count(*) from ${table} where ${ok}) as runs
     from ${table}, json_each(${table.steps}) as step
     where ${ok}
@@ -749,13 +790,36 @@ export interface TypicalJobKey {
 export const typicalKey = (job: TypicalJobKey) =>
   [job.repositoryId, job.workflow ?? "", job.name, job.environment].join("\u001f");
 
-// Jobs per statement: three bound values each, under D1's 100 per statement.
-const TYPICAL_CHUNK = 25;
+/**
+ * Newest successful runs read per job, across every environment it ran on. A busy job has thousands
+ * in the window, and the Runners page asks for up to 200 jobs at once. The SAMPLE_CAP cut comes
+ * after, so this leaves room for a job that runs in a few places.
+ */
+export const TYPICAL_RUNS = 200;
+
+/** typicalJobTimes' statement. `asked` is JSON: `[repositoryId, workflow, name]` of each job. */
+export function typicalQuery(workspaceId: string, asked: string, since: number) {
+  // `is not distinct from`, since a job's workflow can be unknown.
+  const newest = sql`select ${table.id} from ${table}
+    where ${table.repositoryId} = cast(asked.value ->> 0 as bigint)
+      and ${table.workflowName} is not distinct from asked.value ->> 1
+      and ${table.name} = asked.value ->> 2 and ${table.completedAt} >= ${since}
+      and ${inWorkspace(workspaceId)} and ${RAN} and ${OK}
+    order by ${table.completedAt} desc limit ${TYPICAL_RUNS}`;
+  return sql`
+    select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow_name,
+      ${table.name} as name, ${table.labels} as labels,
+      ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
+      count(*) as runs, count(*) as successes, ${SAMPLES} as samples
+    from json_each(${asked}) as asked cross join ${table} where ${table.id} in (${newest})
+    group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
+      ${table.runnerGroupName}, ${table.machineId}`;
+}
 
 /**
  * Each job's typical time on its environment, keyed by typicalKey. A job with under FEW_RUNS
- * successful runs there in the window has no entry, since a time that thin isn't worth comparing
- * with. Each statement is a range of job_timing_job_idx per distinct job, never a scan.
+ * successful runs there, among its TYPICAL_RUNS newest in the window, has no entry, since a time that
+ * thin isn't worth comparing with. Reads the end of a range of job_timing_job_idx per distinct job.
  */
 export async function typicalJobTimes(
   db: Db,
@@ -771,36 +835,13 @@ export async function typicalJobTimes(
   ];
   if (!distinct.length) return typical;
   const since = now - DEFAULT_DAYS * DAY_MS;
-  const chunks: TypicalJobKey[][] = [];
-  for (let i = 0; i < distinct.length; i += TYPICAL_CHUNK)
-    chunks.push(distinct.slice(i, i + TYPICAL_CHUNK));
-  const results = await Promise.all(
-    chunks.map((chunk) => {
-      const which = sql.join(
-        chunk.map(
-          (job) =>
-            sql`(${table.repositoryId} = ${job.repositoryId} and ${
-              job.workflow === null
-                ? sql`${table.workflowName} is null`
-                : sql`${table.workflowName} = ${job.workflow}`
-            } and ${table.name} = ${job.name})`,
-        ),
-        sql` or `,
-      );
-      return db.all<Omit<WindowRow, "repository">>(sql`
-        select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow_name,
-          ${table.name} as name, ${table.labels} as labels,
-          ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
-          count(*) as runs, sum(${OK}) as successes, ${SAMPLES} as samples
-        from ${table}
-        where (${which}) and ${table.completedAt} >= ${since} and ${inWorkspace(workspaceId)}
-          and ${RAN}
-        group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
-          ${table.runnerGroupName}, ${table.machineId}`);
-    }),
+  // One bound value however many jobs there are, as D1 takes 100 per statement.
+  const asked = JSON.stringify(
+    distinct.map((job) => [job.repositoryId, job.workflow, job.name] as const),
   );
+  const rows = await db.all<Omit<WindowRow, "repository">>(typicalQuery(workspaceId, asked, since));
   const buckets: Buckets = new Map();
-  for (const row of results.flat()) {
+  for (const row of rows) {
     const environment = environmentFor(
       JSON.parse(row.labels) as string[],
       row.runner_group_name,
