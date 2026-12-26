@@ -480,6 +480,7 @@ describe("Breakdowns", () => {
     "?days=7&by=repository&perDay=1&utcOffset=330",
     "?days=7&by=runner&perDay=1&repo=acme/oss",
     "?days=7&by=trigger&repo=acme/app&workflow=CI&sort=cost",
+    "?days=7&by=job&repo=acme/app&workflow=CI",
   ])("answers what D1 does for %j", async (query) => {
     const expected = await breakdown(query);
     expect(expected.total.jobs).toBeGreaterThan(0);

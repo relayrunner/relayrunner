@@ -10,7 +10,7 @@
  * rate. Runs count workflow runs (a re-run counts once) and only for the cuts a whole run falls in.
  *
  * Database cost: the cuts the job rollups hold (rolledUp) read their rows (job-rollup-read.ts). The
- * others, and any with run filters, read job_timing a day at a time: a range of
+ * others, and any filtered by more than a workflow, read job_timing a day at a time: a range of
  * job_timing_installation_idx, each job joined to its run by workflow_run's primary key, grouped by
  * the cut's columns, what prices a job, and the day. The route keeps the window within
  * RAW_RETENTION_DAYS, which is as far back as job_timing goes. Single jobs and runs can come from
@@ -239,8 +239,8 @@ const DETAIL_CUTS = new Set<BreakdownBy>(["repository", "workflow", "job", "job_
 
 /**
  * Which rollup answers a cut: job_rollup_hour for who ran the jobs, job_detail_day for what they
- * were, or null when neither can. The hours don't know a job's repo, and neither knows a run's
- * starter or branch. Days that end at a midnight between two of the rollup's rows can't be told
+ * were, or null when neither can. The hours don't know a job's repo or workflow, and neither knows a
+ * run's starter or branch. Days that end at a midnight between two of the rollup's rows can't be told
  * apart.
  */
 function rollupFor({
@@ -250,23 +250,27 @@ function rollupFor({
   perDay,
   utcOffset = 0,
 }: BreakdownOptions): "hours" | "days" | null {
-  if (hasRunFilters(filters)) return null;
+  const { workflow, ...ofRuns } = filters;
+  if (hasRunFilters(ofRuns)) return null;
   const byRunner = by === "provider" || by === "runner" || by === "os";
   if (!byRunner && !DETAIL_CUTS.has(by)) return null;
-  const table = byRunner && !repoName ? "hours" : "days";
+  const table = byRunner && !repoName && !workflow ? "hours" : "days";
   const rowMinutes = table === "hours" ? 60 : 24 * 60;
   return perDay && utcOffset % rowMinutes !== 0 ? null : table;
 }
 
-/** The cut's parts from the rollup rollupFor names. */
+/**
+ * The cut's parts from the rollup rollupFor names, or null when it can't answer: only one workflow's
+ * jobs are asked for, and a day's least busy jobs are held without their names (capRows).
+ */
 async function rolledUp(
   db: Db,
   workspaceId: string,
   window: Window,
   rollup: "hours" | "days",
-  { by, repo: repoName, source }: BreakdownOptions,
+  { by, filters: { workflow } = {}, repo: repoName, source }: BreakdownOptions,
   dayOf: (at: number) => number,
-): Promise<Part[]> {
+): Promise<Part[] | null> {
   const installationId = await installationOf(db, workspaceId);
   if (installationId === null) return [];
   const runnerOf = rowRunners();
@@ -300,7 +304,13 @@ async function rolledUp(
     if (!row.repositoryId) return null;
     return [by === "job_type" ? row.repositoryId : row.repository, row.workflow || null, row.job];
   };
-  return (await settledJobDetail(db, installationId, window, { runs: RUN_LEVEL.has(by), source }))
+  const rows = await settledJobDetail(db, installationId, window, {
+    runs: RUN_LEVEL.has(by),
+    workflow,
+    source,
+  });
+  if (workflow && rows.some((row) => !row.repositoryId)) return null;
+  return rows
     .filter((row) => !repoName || row.repository === repoName)
     .map((row) => part(row, valuesOf(row)));
 }
@@ -401,14 +411,13 @@ export async function breakdown(
       : [];
 
   const rollup = rollupFor(options);
-  const parts: Part[] = [];
+  const rollupDay = (at: number) => (perDay ? Math.floor((at + offsetMs) / DAY_MS) : 0);
+  const fromRollup =
+    rollup &&
+    (await rolledUp(db, workspaceId, { from, to }, rollup, { ...options, source }, rollupDay));
+  const parts: Part[] = fromRollup ?? [];
   const runRows: RunRow[] = [];
-  if (rollup) {
-    const dayOf = (at: number) => (perDay ? Math.floor((at + offsetMs) / DAY_MS) : 0);
-    parts.push(
-      ...(await rolledUp(db, workspaceId, { from, to }, rollup, { ...options, source }, dayOf)),
-    );
-  } else {
+  if (!fromRollup) {
     const read = await readJobsByDay(source, { from, to }, async (window) => ({
       rows: await readParts(window),
       runs: await readRuns(window),

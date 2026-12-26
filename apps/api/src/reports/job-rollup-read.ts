@@ -16,7 +16,7 @@
  */
 import type { Environment } from "@relayrunner/api-types";
 import { providerOfEnvironment } from "@relayrunner/providers";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { DETAIL, jobDetailRows, type JobDetailRow } from "../ingest/job-detail.ts";
 import {
@@ -164,13 +164,14 @@ async function settledRows<R extends Row>(
   unitMs: number,
   stretches: [number, number][],
   build: (from: number, to: number) => Promise<R[]>,
+  where?: SQL,
 ): Promise<R[]> {
   const start = from - (from % unitMs);
   const unsettled = (at: number) => stretches.some(([a, b]) => at >= a && at < b);
   // The last stretch runs on past the window: the table holds nothing settled from its start on.
   const settledTo = Math.min(to, stretches.at(-1)?.[0] ?? to);
   const rows = (
-    start < settledTo ? await selectRows(db, level, installationId, start, settledTo) : []
+    start < settledTo ? await selectRows(db, level, installationId, start, settledTo, where) : []
   ).filter((row) => !unsettled(row.at));
   // One after another, so webhooks get in between.
   for (const [a, b] of stretches) {
@@ -205,21 +206,39 @@ export async function settledJobRollup(
 /**
  * One installation's job_detail_day rows, a UTC day each, for exactly the jobs that finished in the
  * window. A day's least busy jobs can be in rows with repository 0 and no names (capRows). With
- * `runs`, every row has its runs: a day built without them is read from job_timing. Single jobs are
- * read from `source`, D1 when there is none.
+ * `runs`, every row has its runs: a day built without them is read from job_timing. With `workflow`,
+ * only that workflow's rows and the ones without names. Single jobs are read from `source`, D1 when
+ * there is none.
  */
 export async function settledJobDetail(
   db: Db,
   installationId: number,
   window: Window,
-  { runs = false, source }: { runs?: boolean; source?: JobSource } = {},
+  {
+    runs = false,
+    workflow,
+    source,
+  }: { runs?: boolean; workflow?: string; source?: JobSource } = {},
 ) {
   const { detail, dirty } = await watermarks(db, installationId);
   const { from, to } = window;
   const stretches = stretchesAround(utcDay(from), [from, to], DAY_MS, detail, dirty);
-  const build = (a: number, b: number) =>
-    jobDetailRows(db, installationId, a, b, { runsSince: from, source });
-  const rows = await settledRows(db, DETAIL, installationId, window, DAY_MS, stretches, build);
+  const asked = (row: JobDetailRow) => !workflow || !row.repositoryId || row.workflow === workflow;
+  const build = async (a: number, b: number) =>
+    (await jobDetailRows(db, installationId, a, b, { runsSince: from, source })).filter(asked);
+  const { workflow: named, repositoryId } = schema.jobDetailDay;
+  // As `asked` decides it, so D1 doesn't send every workflow's rows.
+  const where = workflow ? sql`(${named} = ${workflow} or ${repositoryId} = 0)` : undefined;
+  const rows = await settledRows(
+    db,
+    DETAIL,
+    installationId,
+    window,
+    DAY_MS,
+    stretches,
+    build,
+    where,
+  );
   if (!runs) return rows;
   const unfilled = new Set(rows.filter((row) => row.runs === null).map((row) => row.at));
   const filled = rows.filter((row) => !unfilled.has(row.at));
