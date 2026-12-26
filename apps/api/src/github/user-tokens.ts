@@ -57,7 +57,8 @@ export class GitHubRefreshError extends Error {
  */
 export function refreshGitHubToken(
   options: { clientId: string; clientSecret: string; db?: Db; secret?: string },
-  // Looked up on each call: the auth instance, and so this function, outlives the request.
+  // Looked up on each call. `= fetch` would be read once, when the auth instance is built, and miss
+  // a global a test stubs later.
   fetcher: typeof fetch = (input, init) => fetch(input, init),
 ) {
   return async (refreshToken: string): Promise<OAuth2Tokens> => {

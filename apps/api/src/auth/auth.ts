@@ -68,8 +68,8 @@ type WaitUntil = (promise: Promise<unknown>) => void;
 const requestWaitUntil = new AsyncLocalStorage<WaitUntil>();
 
 /**
- * Runs `run` so the sign-in hooks inside it finish their mail and membership syncs after the
- * response. Without a waitUntil (tests, crons) the hooks wait for that work instead.
+ * Runs `run` with the request's waitUntil, so the hooks inside it can leave work for after the
+ * response. Without one (tests, crons) the hooks wait for that work instead.
  */
 export const withBackgroundWork = <T>(waitUntil: WaitUntil | undefined, run: () => T) =>
   waitUntil ? requestWaitUntil.run(waitUntil, run) : run();
@@ -81,6 +81,8 @@ const background = (promise: Promise<unknown>) => {
 
 // The instance that started cleanly, per env (one per isolate; tests make many) and cookie domain.
 const started = new WeakMap<Env, Map<string, Auth>>();
+// Whether this isolate has already said that an instance wasn't kept.
+let saidNotKept = false;
 
 /**
  * The auth instance for `env`. `host` is the request's hostname, which decides whether the session
@@ -90,24 +92,31 @@ const started = new WeakMap<Env, Map<string, Auth>>();
  * So the first one that starts cleanly is kept for the isolate's life, and requests after it share
  * that one. Until then every request builds its own, because a request must never wait on work
  * another request began: when that request is cancelled, the wait never ends. For the same reason
- * an instance that warned or failed while starting isn't kept. The provider would check its
- * resources again on first use, and requests sharing the instance would wait on one another there.
+ * an instance that logged a warning or an error while starting isn't kept: when the provider's
+ * check fails (D1 shedding load), it checks again on first use, and requests sharing the instance
+ * would wait on one another there. Its only quiet failure is a missing oauth_resource table, on a
+ * database no migration has reached yet.
  *
  * Nothing that belongs to one request may live in the instance or in a plugin's closure: see
  * requestWaitUntil above, github-busy.ts and user-tokens.ts.
  */
 export function createAuth(env: Env, host?: string): Auth {
   const cookieDomain = sharedCookieDomain(env, host);
-  const kept = started.get(env)?.get(cookieDomain ?? "");
+  const key = cookieDomain ?? "";
+  const kept = started.get(env)?.get(key);
   if (kept) return kept;
   let clean = true;
   const auth = buildAuth(env, cookieDomain, () => (clean = false));
   auth.$context.then(
     () => {
-      if (!clean) return;
-      let byDomain = started.get(env);
-      if (!byDomain) started.set(env, (byDomain = new Map()));
-      if (!byDomain.has(cookieDomain ?? "")) byDomain.set(cookieDomain ?? "", auth);
+      if (clean) {
+        let byDomain = started.get(env);
+        if (!byDomain) started.set(env, (byDomain = new Map()));
+        byDomain.set(key, auth);
+      } else if (!saidNotKept) {
+        saidNotKept = true;
+        log.warn("auth.instance_not_kept", "an auth instance had trouble starting and isn't kept");
+      }
     },
     // Whoever uses the instance gets the error.
     () => {},

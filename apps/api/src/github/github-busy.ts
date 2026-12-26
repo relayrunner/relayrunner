@@ -9,8 +9,9 @@ import { authorizationCodeRequest, getOAuth2Tokens } from "better-auth/oauth2";
 // turned the request away, so the code is still good), and if GitHub is still busy, sends the
 // browser to /login?error=github_busy so the page can say so and try again on its own.
 //
-// Requests share the auth instance (auth.ts), so `busy` holds the codes GitHub was too busy for,
-// and each callback asks about its own.
+// Requests share the auth instance (auth.ts), so `busy` holds the codes GitHub was too busy for and
+// when, and each callback asks about its own. A code whose callback never asks (the install
+// sign-in makes the same exchange, a request can be cancelled) is dropped a minute later.
 
 const TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";
 export const GITHUB_BUSY = "github_busy";
@@ -22,9 +23,10 @@ type Exchange = {
 };
 
 const RETRY_DELAY_MS = 2000;
+const BUSY_KEPT_MS = 60_000;
 
 export function githubBusy() {
-  const busy = new Set<string>();
+  const busy = new Map<string, number>();
 
   return {
     id: "github-busy",
@@ -46,7 +48,9 @@ export function githubBusy() {
           response = await post();
         }
         if (response.status === 429) {
-          busy.add(code);
+          const now = Date.now();
+          for (const [old, at] of busy) if (now - at > BUSY_KEPT_MS) busy.delete(old);
+          busy.set(code, now);
           ctx.logger.error("GitHub OAuth token exchange rate-limited (429)");
           return null;
         }

@@ -30,17 +30,22 @@ async function pastRetryPause(start: () => Response | Promise<Response>) {
   return response;
 }
 
-// GitHub refuses the code, as it does for one that was already used or has expired.
-function stubRefusedCode() {
+// GitHub answers the code exchange with `respond`.
+function stubTokenEndpoint(respond: () => Response) {
   const realFetch = globalThis.fetch;
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input.toString());
-    if (url.href === "https://github.com/login/oauth/access_token") {
-      return Response.json({ error: "bad_verification_code" });
-    }
+    if (url.href === "https://github.com/login/oauth/access_token") return respond();
     return realFetch(input, init);
   });
 }
+
+// GitHub refuses the code, as it does for one that was already used or has expired.
+const stubRefusedCode = () =>
+  stubTokenEndpoint(() => Response.json({ error: "bad_verification_code" }));
+
+// GitHub turns the exchange away, as it does when Cloudflare's shared address is over its limit.
+const restricted = () => new Response("Access to this site has been restricted.", { status: 429 });
 
 async function startSignIn(body: Record<string, string>) {
   const started = await app.request(
@@ -99,14 +104,9 @@ describe("sign-in errors", () => {
   test("a rate-limited exchange is retried once, then reported as github_busy", async () => {
     const { state, cookie } = await startSignIn({});
     let calls = 0;
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-      if (url.href === "https://github.com/login/oauth/access_token") {
-        calls++;
-        return new Response("Access to this site has been restricted.", { status: 429 });
-      }
-      return realFetch(input, init);
+    stubTokenEndpoint(() => {
+      calls++;
+      return restricted();
     });
     const response = await pastRetryPause(() => callback(state, cookie));
     expect(calls).toBe(2);
@@ -115,14 +115,7 @@ describe("sign-in errors", () => {
 
   test("a code GitHub refuses after a busy sign-in is still an invalid code", async () => {
     const busy = await startSignIn({});
-    const realFetch = globalThis.fetch;
-    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(input instanceof Request ? input.url : input.toString());
-      if (url.href === "https://github.com/login/oauth/access_token") {
-        return new Response("Access to this site has been restricted.", { status: 429 });
-      }
-      return realFetch(input, init);
-    });
+    stubTokenEndpoint(restricted);
     const turnedAway = await pastRetryPause(() => callback(busy.state, busy.cookie));
     expect(turnedAway.headers.get("location")).toBe("/login?error=github_busy");
     vi.useRealTimers();

@@ -53,7 +53,7 @@ async function attach(c: Context<AppEnv>, next: Next) {
 }
 
 // The request's waitUntil, or undefined where Hono has no ExecutionContext (app.request in tests).
-export function waitUntil(c: Pick<Context, "executionCtx">) {
+function waitUntil(c: Pick<Context, "executionCtx">) {
   try {
     const ctx = c.executionCtx;
     return (promise: Promise<unknown>) => ctx.waitUntil(promise);

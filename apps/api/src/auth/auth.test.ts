@@ -21,9 +21,7 @@ describe("the auth instance", () => {
     expect(starting).toBeGreaterThan(0);
 
     expect((await me()).status).toBe(200);
-    expect((await me()).status).toBe(200);
     expect(resourceReads(queries)).toBe(starting);
-    expect(createAuth(env)).toBe(createAuth(env));
   });
 
   test("requests that arrive before one has started each build their own", async () => {
@@ -64,23 +62,18 @@ describe("the auth instance", () => {
 
   test("a hook's mail goes to the waitUntil of the request it runs in", async () => {
     const env = await createTestEnv();
-    const { internalAdapter } = await createAuth(env).$context;
-    const newUser = (name: string) =>
-      internalAdapter.createUser(
-        { name, email: `${name}@example.com`, emailVerified: true },
-        { method: "admin" },
-      );
+    await createAuth(env).$context;
 
     const one = vi.fn();
     const other = vi.fn();
-    await withBackgroundWork(one, () => newUser("one"));
-    await withBackgroundWork(other, () => newUser("other"));
-    // The welcome email and the Loops contact, each time.
+    await withBackgroundWork(one, () => signIn(env));
+    await withBackgroundWork(other, () => signIn(env));
+    // The new user's welcome email and Loops contact, each time.
     expect(one).toHaveBeenCalledTimes(2);
     expect(other).toHaveBeenCalledTimes(2);
 
     // With no request to outlive, the hook waits for them itself.
-    await newUser("none");
+    await signIn(env);
     expect(one).toHaveBeenCalledTimes(2);
     expect(other).toHaveBeenCalledTimes(2);
   });

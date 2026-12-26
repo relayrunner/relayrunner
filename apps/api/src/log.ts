@@ -229,6 +229,7 @@ const API_EVENTS = [
   "history.report_fell_back",
   "history.report_read",
   "object.call_retried",
+  "auth.instance_not_kept",
   "auth.log",
   "flags.evaluation_failed",
   "admin.change",
