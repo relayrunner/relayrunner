@@ -9,9 +9,11 @@ import {
   NOT_UNIQUE,
   type Row,
   Run,
+  IS_USED,
   isHoldable,
   keyScope,
   type Scope,
+  type Side,
   stringKey,
 } from "./run.ts";
 import {
@@ -44,16 +46,17 @@ export class ToPostgres extends Run {
       );
   }
 
-  protected async pending() {
-    const { rows } = await this.client.query(PENDING_IN_POSTGRES);
-    return rows[0].pending as number;
-  }
-
-  protected async isEmpty() {
-    const { rows } = await this.client.query(
-      'select exists (select 1 from "user") or exists (select 1 from github_installation) as used',
-    );
-    return !rows[0].used;
+  protected async checkFinished(before: Side | null) {
+    if (!before || !(await this.client.query(IS_USED)).rows[0].used) return;
+    const { tablesLeft, leftovers } = await this.status();
+    const { rows } = tablesLeft.length
+      ? { rows: [{ pending: 0 }] }
+      : await this.client.query(PENDING_IN_POSTGRES);
+    const { pending } = rows[0];
+    if (tablesLeft.length || leftovers.length || pending)
+      throw new Error(
+        `Copying to postgres would lose rows, because the copy the other way isn't finished: ${JSON.stringify({ tablesLeft: tablesLeft.length, leftovers, pending })}`,
+      );
   }
 
   /**
@@ -67,6 +70,8 @@ export class ToPostgres extends Run {
       "select name, sql from sqlite_master where name = ? or (type = 'trigger' and name glob 'postgres_copy_*')",
       [CHANGES],
     );
+    // The rest isn't in a transaction, and must not undo what `finishCopy` did since.
+    await this.keepLease();
     const existing = new Map(rows.map((row) => [row.name, row.sql]));
     // A new list numbers its rows from 1 again, and one from a restored backup from where it was.
     // What changed meanwhile is unknown, so everything is copied from the start.

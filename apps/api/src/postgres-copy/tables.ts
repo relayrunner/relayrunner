@@ -40,6 +40,12 @@ export const CHANGES = "postgres_copy_change";
 /** D1 never gives out an id twice (`autoincrement`), so a position in the list stays one. */
 export const CREATE_CHANGES = `create table if not exists ${CHANGES} (id integer primary key autoincrement, table_name text not null, row_key text not null)`;
 
+/**
+ * Has D1 refuse every write to the app's tables, once triggers list the changes to all of them. The
+ * message is one that `isRetryable` knows.
+ */
+export const STOP_D1 = `create trigger if not exists postgres_copy_stop before insert on ${CHANGES} begin select raise(abort, 'transient issue: the app is moving to Postgres'); end`;
+
 export interface CopiedTable {
   name: string;
   columns: string[];

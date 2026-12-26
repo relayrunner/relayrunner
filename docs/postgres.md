@@ -52,7 +52,7 @@ Both ways work alike:
 
 - **Every table is read whole once**, a page at a time in key order. After that, triggers list each changed row's key, and the copier reads those rows again. The copier makes the triggers itself. When a table's triggers are gone, for example because a migration rebuilt it, it makes them again and reads that table from the start. It also does that when a table got a new column.
 - **Only rows that differ are written**, so every pass is also a comparison. After a table's first pass, another should find nothing. When it does, `postgres_copy.missed` is logged and the rows are fixed.
-- **It turns around only when the copy is finished.** After a change of `APP_DATABASE`, it refuses to start while the last direction still has tables, changes or refused rows left, because those rows would be deleted. Setting `APP_DATABASE` too early therefore logs an error every minute and changes nothing in D1.
+- **It turns around only when the copy is finished.** After a change of `APP_DATABASE`, it refuses to start while the last direction still has tables, changes or refused rows left, because those rows would be deleted. Setting `APP_DATABASE` too early therefore logs an error and changes nothing in D1.
 
 What differs:
 
@@ -74,9 +74,11 @@ update d1_copy.progress set position = null, done_at = null, rows = 0, differed 
 To switch to Postgres:
 
 1. Some hours before, set `APP_DATABASE_COPY` to `closing` and deploy. D1 then lists the changes to small tables too, and the copier compares every table again. Without this it refuses to turn around, because a small table's last changes could be missing.
-2. Once `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`, stop writes to D1 and wait until `postgres_copy_change` in D1 is empty.
-3. Set `APP_DATABASE` to `postgres` and add the foreign keys.
-4. Within a minute the copier logs `postgres_copy.turned` and makes its triggers. Its first pass over each table also finds rows written before the triggers were there. Until `tablesLeft` is empty, going back can lose writes.
+2. Once `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`, set `APP_DATABASE` to `postgres`. Don't deploy a migration that makes a D1 table again with it, because that drops the table's triggers.
+
+The rest happens by itself, in about a second. [`finishCopy`](../apps/api/src/postgres-copy/finish.ts) runs before the app goes on in Postgres. It has D1 refuse writes, copies the last changes, adds the foreign keys listed in `app_migrations.foreign_key`, and has triggers list Postgres's changes for D1. Then it logs `postgres_copy.finished`. If the copy isn't ready, it changes nothing and logs why as `postgres_copy.unready`. If a step fails, D1 takes writes again.
+
+D1 goes on refusing writes for 15 minutes, because Workers from before the switch can run that long and nobody would see what they write there. Copying back starts after that. Its first pass reads every table, and until `tablesLeft` is empty again, going back loses writes. To go back in those 15 minutes anyway, also run `drop trigger postgres_copy_stop` on D1.
 
 To go back to D1:
 
