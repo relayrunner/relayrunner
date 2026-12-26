@@ -50,6 +50,7 @@ import {
   sampleOtherMachines,
   pauseSampleMachine,
   shareSampleMachine,
+  failingMachine,
 } from "./machines";
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
@@ -918,7 +919,14 @@ function sampleBoatReadiness(sample: string | null) {
   };
 }
 
+// `?sample=full-disk` shows a machine skipped for a full disk that keeps filling up, and
+// `?sample=recovered` the same one while jobs get through again.
 function siteMachines() {
+  const sample = sampleParam();
+  if (sample === "full-disk" || sample === "recovered") {
+    const [first, ...rest] = sampleMachines();
+    return first ? [failingMachine(first, sample === "full-disk"), ...rest] : [];
+  }
   return sampleParam() === "site"
     ? sampleMachines().filter((machine) => machine.name !== "build-01")
     : sampleMachines();

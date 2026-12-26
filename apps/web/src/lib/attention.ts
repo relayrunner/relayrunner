@@ -4,6 +4,7 @@ import type { LiveJob, LiveJobs } from "./live-jobs.ts";
 import { lowDisk } from "./machine-disk.ts";
 import type { Machine } from "./machines.ts";
 import { isPersonal } from "./personal-runner.ts";
+import { keepsFailing, timesFailed } from "./runner-problem.ts";
 import { runnerUpdate } from "./runner-update.ts";
 
 /**
@@ -31,7 +32,7 @@ const jobs = (count: number) => (count === 1 ? "1 job" : `${count} jobs`);
  * The Runners page's "Needs attention" list, empty when all is well: machines that jobs are stuck
  * waiting on (offline or paused), queued jobs no runner has the labels for, and runners added from
  * GitHub that GitHub no longer has, machines the Router skips because their jobs keep failing in
- * setup or that are running out of disk, and machines whose runner GitHub will soon stop sending jobs to. A machine that's offline with nothing waiting on it isn't
+ * setup, that keep doing so though jobs get through now and then, or that are running out of disk, and machines whose runner GitHub will soon stop sending jobs to. A machine that's offline with nothing waiting on it isn't
  * listed, since laptops come and go, and neither is a teammate's personal runner, which only
  * ever waits on their own jobs.
  */
@@ -60,16 +61,29 @@ export function attentionItems(machines: Machine[], live: LiveJobs): AttentionIt
       continue;
     }
     const low = lowDisk(machine);
-    if (low !== null && !machine.unhealthy)
+    const repeats = keepsFailing(machine);
+    const refills = repeats && machine.recentFailures?.cause === "disk_full";
+    if (low !== null && !machine.unhealthy && !refills)
       unhealthy.push({
         key: `low-disk:${machine.id}`,
         text: `${machine.name} has ${low} GB of disk left`,
         fix: { kind: "runner", machine },
       });
+    // Working again for now. One failure that cleared up is only a note in its panel.
+    if (repeats && !machine.unhealthy)
+      unhealthy.push({
+        key: `keeps-failing:${machine.id}`,
+        text: `${machine.name} ${
+          refills ? "keeps running out of disk" : "keeps failing jobs in setup"
+        }: jobs started failing ${timesFailed(machine)}`,
+        fix: { kind: "runner", machine },
+      });
     if (machine.unhealthy)
       unhealthy.push({
         key: `unhealthy:${machine.id}`,
-        text: unhealthyMachinesText([{ ...machine.unhealthy, machine: machine.name }]),
+        text: `${unhealthyMachinesText([{ ...machine.unhealthy, machine: machine.name }])}${
+          repeats ? `. Jobs started failing ${timesFailed(machine)}` : ""
+        }`,
         fix: machine.canRevoke ? { kind: "unhealthy", machine } : { kind: "runner", machine },
       });
     // A week from GitHub's cutoff for a runner update, or past it. Restarting `connect` updates

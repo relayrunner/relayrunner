@@ -32,6 +32,16 @@ export type Machine = {
    * full, or its last few jobs failed in "Set up job". Missing from an API that predates it.
    */
   unhealthy?: Omit<MachineUnhealthy, "machine"> | null;
+  /**
+   * How many times its jobs started failing like that, and since when, kept until it's been fine
+   * for 3 days. `recoveredAt` is null while it's skipped. Missing from an API that predates it.
+   */
+  recentFailures?: {
+    cause: MachineUnhealthy["cause"];
+    times: number;
+    since: number;
+    recoveredAt: number | null;
+  } | null;
   /** Whether the signed-in user may revoke it. Missing from an API that predates roles. */
   canRevoke?: boolean;
   /** "github" for a runner added from GitHub. Missing from an API that predates them. */

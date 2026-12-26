@@ -8,11 +8,12 @@
  * operators in Slack.
  */
 import { type MachineUnhealthy, parseUnhealthyCause } from "@relayrunner/activity";
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNull, lt, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   type HealthAlert,
+  MACHINE_FIXED_AFTER_MS,
   type Outcome,
   putBackAlerts,
   type WorkspaceAlert,
@@ -31,6 +32,56 @@ export const machineIssue = (workspaceId: string, machineId: string, cause?: str
 function parseKey(key: string) {
   const [workspaceId, machineId] = key.slice(PREFIX.length).split(":");
   return workspaceId && machineId ? { workspaceId, machineId } : null;
+}
+
+/** How often a machine started failing its jobs since it was last fine for a few days. */
+export type RecentFailures = {
+  cause: MachineUnhealthy["cause"];
+  times: number;
+  /** When the first of them was (epoch ms). */
+  since: number;
+  /** When a job last got past setup there, or null while it's skipped. */
+  recoveredAt: number | null;
+};
+
+/**
+ * The workspace's machines that are skipped, or were less than 3 days ago, by machine id. One short
+ * range of the primary key, so it stays off the Router and never scans.
+ */
+export async function recentMachineFailures(
+  db: Db,
+  workspaceId: string,
+  now = new Date(),
+): Promise<Record<string, RecentFailures>> {
+  const issue = schema.healthIssue;
+  const start = `${PREFIX}${workspaceId}`;
+  const rows = await db
+    .select()
+    .from(issue)
+    .where(
+      and(
+        // ";" is the next character after ":".
+        gte(issue.key, `${start}:`),
+        lt(issue.key, `${start};`),
+        or(
+          isNull(issue.clearedAt),
+          gt(issue.clearedAt, new Date(now.getTime() - MACHINE_FIXED_AFTER_MS)),
+        ),
+      ),
+    );
+  return Object.fromEntries(
+    rows.flatMap((row) => {
+      const named = parseKey(row.key);
+      if (!named) return [];
+      const failures: RecentFailures = {
+        cause: parseUnhealthyCause(row.error).cause,
+        times: row.failures,
+        since: row.firstFailedAt.getTime(),
+        recoveredAt: row.clearedAt?.getTime() ?? null,
+      };
+      return [[named.machineId, failures]];
+    }),
+  );
 }
 
 type Health = Pick<MachineUnhealthy, "cause" | "failures">;

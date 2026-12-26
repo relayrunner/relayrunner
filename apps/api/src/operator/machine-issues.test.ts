@@ -3,7 +3,7 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { alertLine, recordOutcomes, takeHealthAlerts } from "./health-issues.ts";
 import { alertWorkspaces } from "../alerts/workspace-alerts.ts";
-import { machineIssue, openMachineAlerts } from "./machine-issues.ts";
+import { machineIssue, openMachineAlerts, recentMachineFailures } from "./machine-issues.ts";
 import { HOUR_MS } from "../time.ts";
 import * as testing from "../testing.ts";
 
@@ -126,4 +126,23 @@ test("the reminder for a machine that keeps failing says how often it happened",
     expect.not.objectContaining({ repeated: expect.anything() }),
     expect.objectContaining({ repeated: { times: 4, since: now } }),
   ]);
+});
+
+test("how often a machine failed is kept until it's been fine for 3 days, per workspace", async () => {
+  const db = createDb((await testing.createTestEnv()).DB);
+  const at = (hours: number) => new Date(Date.UTC(2026, 11, 3) + hours * HOUR_MS);
+  const full = (hours: number) =>
+    recordOutcomes(db, [machineIssue("ws", "m1", "its disk is full")], at(hours));
+  await full(0);
+  await recordOutcomes(db, [machineIssue("ws", "m1")], at(1));
+  await full(2);
+  await recordOutcomes(db, [machineIssue("ws-other", "m2", "its last 3 jobs failed in setup")]);
+  const m1 = { cause: "disk_full", times: 2, since: at(0).getTime(), recoveredAt: null };
+  expect(await recentMachineFailures(db, "ws", at(3))).toEqual({ m1 });
+
+  await recordOutcomes(db, [machineIssue("ws", "m1")], at(4));
+  expect(await recentMachineFailures(db, "ws", at(70))).toEqual({
+    m1: { ...m1, recoveredAt: at(4).getTime() },
+  });
+  expect(await recentMachineFailures(db, "ws", at(76))).toEqual({});
 });

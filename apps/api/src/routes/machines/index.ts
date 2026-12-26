@@ -1,4 +1,5 @@
 import type { UnhealthyMachine } from "../../durable-objects/router.ts";
+import { type RecentFailures, recentMachineFailures } from "../../operator/machine-issues.ts";
 import { recordEvent } from "../../ingest/activity-log.ts";
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
@@ -224,6 +225,11 @@ export const machineRoutes = new Hono<AppEnv>()
         return {};
       }
     })();
+    // How often they failed lately, which outlasts the skip. The page loads without it too.
+    const loadingFailures: Promise<Record<string, RecentFailures>> =
+      rows.length > 0
+        ? recentMachineFailures(c.var.db, c.var.workspace.id).catch(() => ({}))
+        : Promise.resolve({});
     const github = new Map(
       await Promise.all(
         [...reads].map(async ([key, { installationId, scope }]) => {
@@ -281,7 +287,11 @@ export const machineRoutes = new Hono<AppEnv>()
     const otherStatuses = await Promise.all(
       others.map(({ machine }) => c.env.MACHINE_LINK.getByName(machine.id).status()),
     );
-    const [releases, health] = await Promise.all([loadingReleases, loadingHealth]);
+    const [releases, health, failures] = await Promise.all([
+      loadingReleases,
+      loadingHealth,
+      loadingFailures,
+    ]);
     return c.json({
       usedMacApp,
       others: others.map(({ machine, workspaces }, i) => ({
@@ -314,6 +324,8 @@ export const machineRoutes = new Hono<AppEnv>()
           job: jobs.get(row.machine.id)?.[0] ?? null,
           // Set while the Router skips it because its jobs keep failing in setup.
           unhealthy: health[row.machine.id] ?? null,
+          // How often that happened, kept until it's been fine for 3 days.
+          recentFailures: failures[row.machine.id] ?? null,
         };
         if (row.machine.source !== "github")
           return {
