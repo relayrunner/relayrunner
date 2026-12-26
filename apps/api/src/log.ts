@@ -208,6 +208,7 @@ const API_EVENTS = [
   "postgres_copy.missed",
   "postgres_copy.paused",
   "postgres_copy.ran",
+  "postgres_copy.turned",
   "postgres_copy.watching",
   "retry.requested",
   "github.membership_sync_failed",

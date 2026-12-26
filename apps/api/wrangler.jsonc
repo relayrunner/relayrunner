@@ -433,9 +433,9 @@
         "AI_GATEWAY_ID": "relayrunner-ai-gateway",
         "FLAGS_ALL_ON": "on",
         // Keeps a copy of staging's D1 in Postgres (docs/postgres.md), wherever APP_DB is bound.
-        "COPY_TO_POSTGRES": "on",
+        "APP_DATABASE_COPY": "on",
       },
-      // The same as production's, and one a minute that copies D1 to Postgres.
+      // The same as production's, and one a minute that copies between D1 and Postgres.
       "triggers": {
         "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"],
       },

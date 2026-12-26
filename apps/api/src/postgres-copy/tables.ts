@@ -1,5 +1,5 @@
 // What copying the app's tables from D1 to Postgres knows about each one (docs/postgres.md).
-import { is } from "drizzle-orm";
+import { getTableName, is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.ts";
 
@@ -45,24 +45,33 @@ export interface CopiedTable {
   columns: string[];
   key: string[];
   tracked: boolean;
+  /** Whether other tables' rows point at its rows, and may go with them. */
+  parent: boolean;
   /** The most rows to read at once. */
   mostRows: number;
 }
 
-export const TABLES: CopiedTable[] = Object.values(schema)
+const configs = Object.values(schema)
   .filter((value) => is(value, SQLiteTable))
-  .map((table) => {
-    const { name, columns, primaryKeys } = getTableConfig(table);
-    const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
-    return {
-      name,
-      columns: columns.map((column) => column.name),
-      key: key.map((column) => column.name),
-      tracked: TRACKED.has(name),
-      // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.
-      mostRows: name === "job_report_day" ? 50 : 2_000,
-    };
-  });
+  .map((table) => getTableConfig(table));
+const parents = new Set(
+  configs.flatMap(({ foreignKeys }) =>
+    foreignKeys.map((key) => getTableName(key.reference().foreignTable)),
+  ),
+);
+
+export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }) => {
+  const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
+  return {
+    name,
+    columns: columns.map((column) => column.name),
+    key: key.map((column) => column.name),
+    tracked: TRACKED.has(name),
+    parent: parents.has(name),
+    // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.
+    mostRows: name === "job_report_day" ? 50 : 2_000,
+  };
+});
 
 /** A table's triggers, by name. A key that changes is noted before and after. */
 export function triggersOf({ name, key }: CopiedTable): Map<string, string> {
@@ -80,4 +89,40 @@ export function triggersOf({ name, key }: CopiedTable): Map<string, string> {
     trigger("move", "update", note("old"), ` when ${moved}`),
     trigger("delete", "delete", note("old")),
   ]);
+}
+
+/**
+ * Postgres's list of changed rows, once the app is on Postgres. It has a schema of its own, which the
+ * triggers go with when it's dropped.
+ */
+export const WATCH_POSTGRES = `
+  create schema if not exists d1_changes;
+  create table if not exists d1_changes.list (
+    id bigint generated always as identity primary key, table_name text not null, row_key text not null
+  );`;
+export const UNWATCH_POSTGRES = "drop schema if exists d1_changes cascade";
+export const PENDING_IN_POSTGRES = "select count(*)::int as pending from d1_changes.list";
+
+/**
+ * Makes a table's triggers in Postgres. They run once for each statement, not each row, and nothing
+ * reads the list in a serializable transaction, so it never makes two of the app's writes conflict.
+ */
+export function watchInPostgres({ name, key }: CopiedTable) {
+  const keys = `json_build_array(${key.map((column) => `"${column}"`).join(", ")})::text`;
+  const list = (event: string, rows: string) =>
+    `create or replace function d1_changes."${name}_${event}"() returns trigger language plpgsql as $$ begin
+      insert into d1_changes.list (table_name, row_key) select '${name}', row_key from (${rows}) as changed;
+      return null;
+    end $$;`;
+  const trigger = (on: string, tables: string, event: string) =>
+    `create or replace trigger d1_changes_${on} after ${on} on "${name}" referencing ${tables}
+      for each statement execute function d1_changes."${name}_${event}"();`;
+  return [
+    list("one", `select ${keys} as row_key from changed`),
+    // A key that changes is listed as it was and as it is.
+    list("both", `select ${keys} as row_key from changed union select ${keys} from before`),
+    trigger("insert", "new table as changed", "one"),
+    trigger("delete", "old table as changed", "one"),
+    trigger("update", "new table as changed old table as before", "both"),
+  ].join("\n");
 }
