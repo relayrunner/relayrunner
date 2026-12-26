@@ -13,8 +13,10 @@ import { isFlagOn } from "../flags.ts";
 import type { HistoryDb } from "../history/index.ts";
 import { log } from "../log.ts";
 import { finishedIn, type JobOwner } from "./job-sql.ts";
+import { updatedIn } from "./run-filters.ts";
 
 const timing = schema.jobTiming;
+const run = schema.workflowRun;
 const decision = schema.routeDecision;
 
 export interface JobSource {
@@ -54,13 +56,13 @@ export async function selectRows<C extends Record<string, SQLiteColumn>>(
 // How long after a report starts it stops asking Postgres. A person is waiting, and D1 has the
 // answer too.
 const TIME_LIMIT_MS = 10_000;
-// A job that finished, or a pick made, longer ago than this should have been copied.
+// A job that finished, a run that changed, or a pick made, longer ago than this should have been copied.
 const COPIED_WITHIN_MS = 2 * 60_000;
 
 /**
  * Runs a report on Postgres when the `postgres-reports` flag is on for whoever asks, and on D1
  * otherwise. The report still answers when Postgres can't be reached, fails a query, takes too long
- * or is missing the newest jobs: whatever is left is read from D1. A report that reads route_decision
+ * or is missing the newest jobs or runs: whatever is left is read from D1. A report that reads route_decision
  * passes `picks`, so its newest picks have to be there too.
  */
 export async function withJobSource<T>(
@@ -121,6 +123,9 @@ export async function withJobSource<T>(
     const newest = newestRows(installationId, picks ? workspace.id : null, until);
     const [[copied], [written]] = await Promise.all([all<Newest>(newest), d1.all<Newest>(newest)]);
     if (copied!.job !== written!.job) fallBack(new Error("the newest job hasn't been copied"));
+    // A run changed since `until` leaves D1's side of this first, so only being behind counts.
+    else if (Number(copied!.run) < Number(written!.run))
+      fallBack(new Error("the newest run hasn't been copied"));
     else if (copied!.pick !== written!.pick)
       fallBack(new Error("the newest pick hasn't been copied"));
 
@@ -142,16 +147,19 @@ export async function withJobSource<T>(
   }
 }
 
-type Newest = { job: number | null; pick: number | null };
+type Newest = { job: number | null; run: number | null; pick: number | null };
 
 /**
- * When the installation's last job before `until` finished, and the workspace's last pick was made:
+ * When the installation's last job before `until` finished, its last run changed and the workspace's
+ * last pick was made:
  * one row of an index each.
  */
 const newestRows = (installationId: number, workspaceId: string | null, until: number) => sql`
   select
     (select max(${timing.completedAt}) from ${timing}
       where ${finishedIn(installationId, { from: 0, to: until })}) as job,
+    (select max(${run.githubUpdatedAt}) from ${run}
+      where ${updatedIn(installationId, { from: 0, to: until })}) as run,
     ${
       workspaceId === null
         ? sql`null`

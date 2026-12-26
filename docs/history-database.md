@@ -66,7 +66,7 @@ SQL that works in D1 can fail in Postgres, or give a different answer without fa
 
 ## Reports
 
-A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job from over two minutes ago hasn't been copied. A report that reads `route_decision` passes `{ picks: true }` to `withJobSource`, so its newest pick is checked too. A job that finished in the last few seconds may be missing.
+A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job or run from over two minutes ago hasn't been copied. A report that reads `route_decision` passes `{ picks: true }` to `withJobSource`, so its newest pick is checked too. A job that finished in the last few seconds may be missing.
 
 Reports that can read from Postgres:
 

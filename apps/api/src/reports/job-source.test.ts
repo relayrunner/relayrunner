@@ -1,6 +1,6 @@
 import { BREAKDOWN_BY } from "@relayrunner/api-types";
 import type { PriceBook } from "@relayrunner/providers";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppEnv } from "../app.ts";
@@ -233,6 +233,33 @@ describe("Job times from Postgres", () => {
     }
   });
 
+  test("reads from D1 while the newest runs haven't been copied, but not when one just changed", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some);
+      const query = "?days=7&jobsOnly=true&person=ada";
+      const expected = await load(query);
+      const newest = sql`(select max(github_updated_at) from workflow_run)`;
+      const set = (to: SQL) =>
+        withHistoryDb(some, (pg) =>
+          pg.execute(sql`update workflow_run set github_updated_at = ${to}
+            where github_updated_at = ${newest}`),
+        );
+      // As when D1 has already moved the run on.
+      await set(sql`github_updated_at + 1`);
+      expect(await load(query, some)).toEqual(expected);
+      expect(logged(warn, "history.report_fell_back")).toEqual([]);
+
+      await withHistoryDb(some, (pg) =>
+        pg.execute(sql`delete from workflow_run where github_updated_at = ${newest}`),
+      );
+      expect(await load(query, some)).toEqual(expected);
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+    } finally {
+      await some.close();
+    }
+  });
+
   test("reads from D1 when Postgres can't be reached, or stops answering partway", async () => {
     const expected = await load("?days=7");
     expect(await load("?days=7", DOWN)).toEqual(expected);
@@ -242,13 +269,15 @@ describe("Job times from Postgres", () => {
     try {
       await copy(broken);
       // Runs are read after jobs.
-      await withHistoryDb(broken, (pg) => pg.execute(sql`drop table workflow_run`));
+      await withHistoryDb(broken, (pg) =>
+        pg.execute(sql`alter table workflow_run drop column run_started_at`),
+      );
       warn.mockClear();
       expect(await load("?days=7", broken)).toEqual(expected);
       expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
       // Only the database's own words: the query around them names people.
       expect(String(logged(warn, "history.report_fell_back")[0]!.error)).toBe(
-        'error: relation "workflow_run" does not exist',
+        "error: column workflow_run.run_started_at does not exist",
       );
       expect(logged(info, "history.report_read")).toEqual([]);
     } finally {
