@@ -32,9 +32,6 @@ import {
 export class ToPostgres extends Run {
   readonly to = "postgres";
 
-  /** Shortly before the switch every table's changes are listed, so none can be missed. */
-  private closing = false;
-
   protected isListed = (table: CopiedTable) => this.closing || table.tracked;
 
   protected async check() {
@@ -52,10 +49,6 @@ export class ToPostgres extends Run {
     return rows[0].pending as number;
   }
 
-  /**
-   * Makes sure every big table's triggers are there. Migrations that rebuild a table drop them, and
-   * changes since are unknown, so its rows are then copied from the start.
-   */
   protected async isEmpty() {
     const { rows } = await this.client.query(
       'select exists (select 1 from "user") or exists (select 1 from github_installation) as used',
@@ -63,10 +56,13 @@ export class ToPostgres extends Run {
     return !rows[0].used;
   }
 
+  /**
+   * Makes sure every big table's triggers are there. Migrations that rebuild a table drop them, and
+   * changes since are unknown, so its rows are then copied from the start.
+   */
   protected async watchChanges() {
     await this.client.query(UNWATCH_POSTGRES);
-    const { rows: state } = await this.client.query("select closing from d1_copy.state");
-    this.closing = state[0].closing;
+    await this.startClosing();
     const { rows } = await this.read(
       "select name, sql from sqlite_master where name = ? or (type = 'trigger' and name glob 'postgres_copy_*')",
       [CHANGES],
@@ -111,6 +107,18 @@ export class ToPostgres extends Run {
         table: table.name,
       });
     }
+  }
+
+  /** When closing starts, every table is due again, so the switch comes after a whole comparison. */
+  private async startClosing() {
+    const { rowCount } = await this.client.query(
+      "update d1_copy.state set closing = $1 where closing <> $1",
+      [this.closing],
+    );
+    if (rowCount && this.closing)
+      await this.client.query(
+        "update d1_copy.progress set position = null, done_at = null, rows = 0, differed = 0",
+      );
   }
 
   protected async copyChanges() {

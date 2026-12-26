@@ -19,10 +19,11 @@ export async function copyAppDatabase(bindings: Bindings, pace: Partial<Pace> = 
     bindings.APP_DB!,
     () => {},
     (client) =>
-      new Run(bindings.DB as D1Database, client, {
-        ...PACE,
-        ...(back && PACE_BACK),
-        ...pace,
-      }).run(),
+      new Run(
+        bindings.DB as D1Database,
+        client,
+        { ...PACE, ...(back && PACE_BACK), ...pace },
+        bindings.APP_DATABASE_COPY === "closing",
+      ).run(),
   );
 }

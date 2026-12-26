@@ -433,17 +433,27 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     await expectNoScans(DB, [...lookups, ...pages]);
   });
 
+  test("compares every table again once it's closing", async () => {
+    await addUsage(1, "a");
+    await copy();
+    await query("update actions_usage set quantity = 9");
+    expect(await copy()).toMatchObject({ saved: 0, missed: [] });
+    env.APP_DATABASE_COPY = "closing";
+    expect(await copy({ runMs: 0 })).toMatchObject({ tablesLeft: { length: TABLES.length } });
+    expect(await copy()).toMatchObject({ tablesLeft: [], saved: 1, missed: ["actions_usage"] });
+    expect(await copy()).toMatchObject({ pages: 0 });
+  });
+
   describe("copying back to D1", () => {
     const back = (pace = {}) =>
       copyAppDatabase({ ...env, APP_DATABASE: "postgres" }, { ...FAST, ...pace });
     const again = () => query("update d1_copy.progress set done_at = null");
-    const close = () => query("update d1_copy.state set closing = true");
     const inD1 = async (table = "actions_usage", columns = "id, sku, quantity") =>
       (await env.DB.prepare(`select ${columns} from ${table} order by 1`).all()).results;
     /** Copies everything, then does what switching does: adds the foreign keys. */
     const switchOver = async () => {
       await copy();
-      await close();
+      env.APP_DATABASE_COPY = "closing";
       await copy();
       await query(postgresSchema().foreignKeys.join(";\n"));
       expect(await back()).toMatchObject({ tablesLeft: [], leftovers: [], saved: 0, deleted: 0 });
@@ -559,7 +569,7 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       await expect(copy()).rejects.toThrow("The app moved to the other database and back");
       const resume = () => query("update d1_copy.state set refused_to = null");
       await resume();
-      await close();
+      env.APP_DATABASE_COPY = "closing";
       await copy();
       await addRepository(1);
       await expect(back()).rejects.toThrow('"pending":1');

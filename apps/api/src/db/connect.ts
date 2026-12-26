@@ -33,7 +33,7 @@ function isOnPostgres(env: Env) {
 
 /** Whether this Worker keeps the database the app isn't on a copy of the one it's on. */
 export const copiesAppDatabase = ({ APP_DATABASE_COPY, APP_DB }: Bindings) =>
-  APP_DATABASE_COPY === "on" && Boolean(APP_DB);
+  (APP_DATABASE_COPY === "on" || APP_DATABASE_COPY === "closing") && Boolean(APP_DB);
 
 async function connect({ connectionString }: Hyperdrive) {
   // Imported here so that a Worker on D1 doesn't load it.

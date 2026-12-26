@@ -46,7 +46,7 @@ A write is retried too when Postgres certainly didn't keep it: it never got a co
 
 ## Copying the rows
 
-Where `APP_DATABASE_COPY` is `on` and `APP_DB` is bound, a one-minute cron keeps the database the app isn't on a copy of the one it is on ([`src/postgres-copy`](../apps/api/src/postgres-copy/index.ts)). Until the switch it copies D1 to Postgres. Once `APP_DATABASE` is `postgres` it copies Postgres back to D1, so the switch can be undone without losing anything. Only staging has the cron.
+Where `APP_DATABASE_COPY` is `on` or `closing` and `APP_DB` is bound, a one-minute cron keeps the database the app isn't on a copy of the one it is on ([`src/postgres-copy`](../apps/api/src/postgres-copy/index.ts)). Until the switch it copies D1 to Postgres. Once `APP_DATABASE` is `postgres` it copies Postgres back to D1, so the switch can be undone without losing anything. Only staging has the cron.
 
 Both ways work alike:
 
@@ -61,7 +61,7 @@ What differs:
 
 The Postgres database needs the tables, their primary keys and the C collation. While D1 is copied to it, it can't have foreign keys, because rows arrive in any order.
 
-Each run logs `postgres_copy.ran`. These should all be empty: `tablesLeft` (not copied yet), `leftovers` (rows the other database refused, with why, tried again each run) and `missed`. Progress is in Postgres, in the `d1_copy` schema:
+Each run logs `postgres_copy.ran`. These should all be empty: `tablesLeft` (not copied yet, or not compared again yet), `leftovers` (rows the other database refused, with why, tried again each run) and `missed`. Progress is in Postgres, in the `d1_copy` schema:
 
 ```sql
 select * from d1_copy.progress;                    -- how far each table is, and what its last pass found
@@ -73,8 +73,8 @@ update d1_copy.progress set position = null, done_at = null, rows = 0, differed 
 
 To switch to Postgres:
 
-1. Some hours before, run `update d1_copy.state set closing = true`. D1 then lists the changes to small tables too, and the copier reads those tables once more. Without this it refuses to turn around, because a small table's last changes could be missing.
-2. Once `tablesLeft` is empty, stop writes to D1. Wait until `postgres_copy_change` in D1 and `d1_copy.leftover` are empty. To compare every table one last time, do it now.
+1. Some hours before, set `APP_DATABASE_COPY` to `closing` and deploy. D1 then lists the changes to small tables too, and the copier compares every table again. Without this it refuses to turn around, because a small table's last changes could be missing.
+2. Once `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`, stop writes to D1 and wait until `postgres_copy_change` in D1 is empty.
 3. Set `APP_DATABASE` to `postgres` and add the foreign keys.
 4. Within a minute the copier logs `postgres_copy.turned` and makes its triggers. Its first pass over each table also finds rows written before the triggers were there. Until `tablesLeft` is empty, going back can lose writes.
 

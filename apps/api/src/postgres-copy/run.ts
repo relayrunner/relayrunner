@@ -114,6 +114,8 @@ export abstract class Run {
     readonly d1: D1Database,
     readonly client: Client,
     readonly pace: Pace,
+    /** Shortly before the switch every table's changes are listed, so none can be missed. */
+    readonly closing = false,
   ) {
     this.stopAt = Date.now() + pace.runMs;
   }
@@ -395,7 +397,7 @@ export abstract class Run {
 
   private async status() {
     const { rows: progress } = await this.client.query(
-      "select table_name, passes, last_rows, last_differed from d1_copy.progress",
+      "select table_name, passes, done_at, last_rows, last_differed from d1_copy.progress",
     );
     const { rows: leftovers } = await this.client.query(
       "select table_name, count(*)::int as rows, min(error) as error from d1_copy.leftover group by 1",
@@ -403,7 +405,7 @@ export abstract class Run {
     const copied = new Map(progress.map((row) => [row.table_name, row]));
     return {
       to: this.to,
-      tablesLeft: TABLES.filter(({ name }) => !copied.get(name)?.passes).map(({ name }) => name),
+      tablesLeft: TABLES.filter(({ name }) => !copied.get(name)?.done_at).map(({ name }) => name),
       leftovers,
       // Tables whose last pass found changes that weren't listed.
       missed: TABLES.filter((table) => {
