@@ -7,7 +7,7 @@ import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { withAppDatabase } from "./db/connect.ts";
 import { copiesToPostgres } from "./postgres-copy/tables.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
-import type { Env } from "./env.ts";
+import type { Bindings, Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
@@ -139,10 +139,10 @@ export default {
   // GitHub webhooks arrive on a queue from the ingress Worker (apps/webhooks), not over HTTP. The
   // cron's per-installation work, the spans for workspaces' trace exports and the jobs whose logs
   // they export have queues of their own.
-  queue(batch, env) {
+  queue(batch, bindings) {
     // The consumers that name their own work (webhooks, installation tasks) replace this.
     return withLogContext({ work: `queue:${batch.queue}` }, () =>
-      consume(batch, withAppDatabase(env)),
+      consume(batch, withAppDatabase(bindings)),
     );
   },
   // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
@@ -222,4 +222,4 @@ export default {
     // failing reaches operators (src/operator/health-issues.ts).
     await runCronTasks(db, tasks);
   },
-} satisfies ExportedHandler<Env, QueueMessage>;
+} satisfies ExportedHandler<Bindings, QueueMessage>;

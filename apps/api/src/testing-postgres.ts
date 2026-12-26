@@ -1,5 +1,5 @@
 import { Client } from "pg";
-import { postgresSchema } from "../scripts/postgres-schema.ts";
+import { createDatabase, postgresSchema } from "../scripts/postgres-schema.ts";
 import { postgresD1 } from "./db/postgres.ts";
 
 /**
@@ -29,8 +29,7 @@ export async function connect(connectionString: string) {
 export async function setup() {
   await dropTestDatabases();
   const admin = await connect(testPostgresUrl!);
-  // Text sorts and compares byte by byte, as in D1, whatever the server's own language.
-  await admin.query(`create database ${TEMPLATE} template template0 encoding 'UTF8' locale 'C'`);
+  await admin.query(createDatabase(TEMPLATE));
   await admin.end();
   const template = await connect(urlOf(TEMPLATE));
   for (const statement of Object.values(postgresSchema()).flat()) await template.query(statement);

@@ -34,41 +34,38 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
     client.end().catch(() => {});
   };
 
-  let working = 0;
-  let idle: ReturnType<typeof setTimeout> | undefined;
-  const closeWhenIdle = () => {
-    const closing = connection;
-    connection = undefined;
-    closing?.then((client) => client.end()).catch(() => {});
-  };
-  const using = async <T>(work: Promise<T>) => {
-    working += 1;
-    clearTimeout(idle);
-    try {
-      return await work;
-    } finally {
-      working -= 1;
-      if (!working && idleMs !== undefined) idle = setTimeout(closeWhenIdle, idleMs);
-    }
-  };
-
   // One connection, so a write's transaction has to keep every other statement out. Reads only
   // wait for the writes before them, and go out together.
   let lastWrite: Promise<unknown> = Promise.resolve();
   let everything: Promise<unknown> = Promise.resolve();
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const wait = (forAll: Promise<unknown>) => {
+    everything = forAll;
+    clearTimeout(idle);
+    if (idleMs === undefined) return;
+    void forAll.then(() => {
+      if (everything === forAll) idle = setTimeout(close, idleMs);
+    });
+  };
+  const close = () => {
+    const closing = connection;
+    connection = undefined;
+    closing?.then((client) => client.end()).catch(() => {});
+  };
   const afterWrites = <T>(work: () => Promise<T>): Promise<T> => {
     const next = lastWrite.then(work);
     // Without their rows, which would pile up here until the next write.
-    everything = Promise.allSettled([everything, next]).then(() => {});
-    return using(next);
+    wait(Promise.allSettled([everything, next]).then(() => {}));
+    return next;
   };
   const alone = <T>(work: () => Promise<T>): Promise<T> => {
     const next = everything.then(work);
-    everything = lastWrite = next.then(
+    lastWrite = next.then(
       () => {},
       () => {},
     );
-    return using(next);
+    wait(lastWrite);
+    return next;
   };
 
   /**
@@ -154,14 +151,8 @@ export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1D
     // The begin and the commit don't join them: after a begin that failed, each statement would
     // commit by itself, and a commit already sent leaves no way to tell what a lost connection kept.
     batch: (statements: Statement[]) =>
-      write(async (client) => {
-        const sent = await Promise.allSettled(statements.map((each) => run(client, each)));
-        // Postgres refuses every statement after the one that failed, so the first says why.
-        return sent.map((result) => {
-          if (result.status === "rejected") throw result.reason;
-          return result.value;
-        });
-      }),
+      // Postgres refuses every statement after one that fails, so the first error says why.
+      write((client) => Promise.all(statements.map((each) => run(client, each)))),
     exec: (sql: string) =>
       read(async (client) => {
         await client.query(sql);

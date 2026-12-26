@@ -1,4 +1,4 @@
-import type { Env } from "../env.ts";
+import type { Bindings, Env } from "../env.ts";
 import { postgresD1 } from "./postgres.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
@@ -15,7 +15,8 @@ const IDLE_MS = 1_000;
  * batch and cron run, since a Worker can't share a connection between them, and once for each Durable
  * Object, which can. Nothing connects until the first query.
  */
-export function withAppDatabase(env: Env): Env {
+export function withAppDatabase(bindings: Bindings): Env {
+  const env = bindings as Env;
   if (!isOnPostgres(env)) return env;
   return { ...env, DB: postgresD1(() => connect(env.APP_DB!), IDLE_MS) };
 }

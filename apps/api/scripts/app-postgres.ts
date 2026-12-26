@@ -3,6 +3,7 @@
 //
 // 1. Makes the `app` database with D1's tables and indexes. When D1's migrations have changed since,
 //    it drops the database and starts again, because staging's rows can be copied from D1 again.
+//    Once staging runs on it they can't, so then it stops instead.
 // 2. Adds the foreign keys once staging runs on it (APP_DATABASE in wrangler.jsonc). Before that,
 //    the rows are still being copied and can arrive in any order.
 // 3. Makes the Hyperdrive configuration the Worker connects through, and prints its id.
@@ -12,41 +13,37 @@
 // CLOUDFLARE_API_TOKEN it skips the last step.
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import pg from "pg";
+import type { Client } from "pg";
 import { parseJsonc } from "./container-images.ts";
-import { postgresSchema } from "./postgres-schema.ts";
+import { createDatabase, postgresSchema } from "./postgres-schema.ts";
+import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
 const HYPERDRIVE = "relayrunner-staging-app";
 
-// Checked first because the error for a malformed URL would print it, password included.
-if (!URL.canParse(process.env.STAGING_POSTGRES_URL ?? ""))
-  throw new Error("Set STAGING_POSTGRES_URL to the server's direct URL.");
-const url = new URL(process.env.STAGING_POSTGRES_URL!);
-// It means the system's certificates, which Node already uses, but pg would look for a file.
-if (url.searchParams.get("sslrootcert") === "system") url.searchParams.delete("sslrootcert");
-
+const url = serverUrl("STAGING_POSTGRES_URL");
 const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")) as {
   account_id: string;
   env: { staging: { vars: { APP_DATABASE?: string } } };
 };
 
 const server = await connect();
-// PlanetScale's usernames are `<role>.<branch id>`. Read from the client, since a URL's query can
-// override the name in it.
-const branch = server.user?.split(".")[1];
-const allowed = branch
-  ? branch === process.env.STAGING_BRANCH
-  : ["localhost", "127.0.0.1"].includes(server.host);
-if (!allowed) throw new Error("This isn't the branch in STAGING_BRANCH.");
+if (!isBranch(server, process.env.STAGING_BRANCH))
+  throw new Error("This isn't the branch in STAGING_BRANCH.");
 
 // Without the rows the migrations add, which come from D1 with the others.
 const { rows: _, ...schema } = postgresSchema();
 const version = createHash("sha256").update(JSON.stringify(schema)).digest("hex").slice(0, 16);
 try {
-  if ((await builtVersion()) === version) console.log(`The ${DATABASE} database is up to date.`);
-  else await build();
-  if (config.env.staging.vars.APP_DATABASE === "postgres") await addForeignKeys();
+  const inUse = config.env.staging.vars.APP_DATABASE === "postgres";
+  if ((await builtVersion()) === version) {
+    console.log(`The ${DATABASE} database is up to date.`);
+    if (inUse) await addForeignKeys();
+  } else if (inUse) {
+    throw new Error(
+      "D1's migrations changed, and building again would lose rows only Postgres has.",
+    );
+  } else await build();
 } finally {
   await server.end();
 }
@@ -55,12 +52,12 @@ if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriv
 async function connect(database?: string) {
   const to = new URL(url);
   if (database) to.pathname = database;
-  const client = new pg.Client({ connectionString: to.href, connectionTimeoutMillis: 15_000 });
+  const client = serverClient(to);
   await client.connect();
   return client;
 }
 
-async function inApp<T>(work: (client: pg.Client) => Promise<T>) {
+async function inApp<T>(work: (client: Client) => Promise<T>) {
   const client = await connect(DATABASE);
   try {
     return await work(client);
@@ -85,14 +82,12 @@ async function builtVersion() {
 
 async function build() {
   await server.query(`drop database if exists ${DATABASE} with (force)`);
-  // Text sorts and compares byte by byte, as in D1, whatever the server's own language.
-  await server.query(`create database ${DATABASE} template template0 encoding 'UTF8' locale 'C'`);
+  await server.query(createDatabase(DATABASE));
   // As long as D1 gives a query. And a Worker that stops halfway can't keep its locks.
   await server.query(`alter database ${DATABASE} set statement_timeout = '30s'`);
   await server.query(`alter database ${DATABASE} set idle_in_transaction_session_timeout = '15s'`);
   await inApp(async (client) => {
-    for (const statement of [...schema.functions, ...schema.tables, ...schema.indexes])
-      await client.query(statement);
+    await client.query([...schema.functions, ...schema.tables, ...schema.indexes].join(";\n"));
     await client.query(`comment on schema public is '${version}'`);
   });
   console.log(`Built the ${DATABASE} database: ${schema.tables.length} tables.`);
@@ -102,37 +97,43 @@ async function addForeignKeys() {
   await inApp(async (client) => {
     const { rowCount } = await client.query("select 1 from pg_constraint where contype = 'f'");
     if (rowCount) return;
-    await client.query("begin");
-    for (const statement of schema.foreignKeys) await client.query(statement);
-    await client.query("commit");
+    // Sent together they're one transaction, so it's all of them or none.
+    await client.query(schema.foreignKeys.join(";\n"));
     console.log(`Added ${schema.foreignKeys.length} foreign keys.`);
   });
 }
 
 async function hyperdriveId() {
-  const found = (await cloudflare<{ id: string; name: string }[]>("GET")).find(
-    ({ name }) => name === HYPERDRIVE,
-  );
-  if (found) return found.id;
+  type Config = { id: string; name: string; origin: { host: string; user: string } };
+  const configs = await cloudflare<Config[]>("GET");
+  const found = configs.find(({ name }) => name === HYPERDRIVE);
+  const { host, port, user } = server;
+  // PlanetScale gives each password a role of its own, so a new password is a new user too.
+  if (found?.origin.host === host && found.origin.user === user) return found.id;
+  const origin = {
+    scheme: "postgres",
+    host,
+    port,
+    database: DATABASE,
+    user,
+    password: decodeURIComponent(url.password),
+  };
+  if (found) {
+    await cloudflare("PATCH", { origin }, `/${found.id}`);
+    return found.id;
+  }
   const made = await cloudflare<{ id: string }>("POST", {
     name: HYPERDRIVE,
-    origin: {
-      scheme: "postgres",
-      host: server.host,
-      port: server.port,
-      database: DATABASE,
-      user: server.user,
-      password: decodeURIComponent(url.password),
-    },
+    origin,
     // An answer from a minute ago would be wrong everywhere the app reads what it just wrote.
     caching: { disabled: true },
   });
   return made.id;
 }
 
-async function cloudflare<T>(method: string, body?: object) {
+async function cloudflare<T>(method: string, body?: object, path = "") {
   const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${config.account_id}/hyperdrive/configs`,
+    `https://api.cloudflare.com/client/v4/accounts/${config.account_id}/hyperdrive/configs${path}`,
     {
       method,
       headers: {

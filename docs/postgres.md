@@ -29,11 +29,11 @@ So a batch of six takes as long as one write, and six writes in a row take six t
 
 Each request, queue batch and cron run gets a connection of its own, because a Worker can't share one between them. A Durable Object keeps one for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens it, and it closes after a second without one, because an object with an open connection can't hibernate. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
 
-Take the database from the `env` you're given. The one from `cloudflare:workers` is always D1.
+A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `cloudflare:workers` always has D1.
 
 ## Staging's database
 
-Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. When D1's migrations change, the script drops the database and builds it again, so its rows have to be copied again too.
+Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. When D1's migrations change, the script drops the database and builds it again, so its rows have to be copied again too. Once staging runs on it, the script stops instead, because those rows are nowhere else.
 
 ## When Postgres goes away
 
@@ -110,7 +110,8 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 
 ## Before the switch
 
-- Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing.
+- Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing. Set its `statement_timeout` and `idle_in_transaction_session_timeout` too, as staging's script does.
+- Point staging's sync script (`scripts/staging-sync.ts`) at Postgres, and make the deploy stop when its database is behind D1's migrations. Today the script always writes to D1.
 - Run the code that writes near the database. A write can lose to any other that lands during its trips, so long trips mean more reruns. In a local test at D1's busiest rate, with many writes to the same rows, the slowest 1% took 43 ms with 5 ms trips and 3.6 s with 65 ms ones. Queue, cron and Durable Object handlers run wherever Cloudflare puts them today.
 - Check on staging that Hyperdrive takes several queries at once on one connection. Its docs don't say.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
