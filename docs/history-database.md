@@ -62,7 +62,7 @@ If it stops, because of a deploy or because Postgres is down, the cron starts it
 
 Run queries inside `withHistoryDb(env.HISTORY, async (db) => …)` from [`src/history/index.ts`](../apps/api/src/history/index.ts). It opens a connection and closes it after. `HISTORY` is optional, so check it's there first.
 
-SQL that works in D1 can fail in Postgres, or give a different answer without failing. [Reports](#reports) lists what to write instead.
+SQL that works in D1 can fail in Postgres, or give a different answer without failing. [D1 and Postgres](postgres.md#writing-sql-that-runs-on-both) lists what to write instead.
 
 ## Reports
 
@@ -77,20 +77,15 @@ Reports that can read from Postgres:
 - Agents' breakdowns (`GET /api/usage/breakdown`), which read a cut the job rollup doesn't hold, such as by person or trigger, and one filtered by more than a workflow, the same way as Performance
 - A filtered Signals page (`GET /api/signals`) and the runs behind a signal (`GET /api/signals/runs`), except when filtered by folder. Without a filter, the page reads the days the hourly task saved in D1. The task itself reads today's jobs from D1, with the same SQL.
 
-Both databases run the same SQL, so write it for both:
+Both databases run the same SQL, so write it [for both](postgres.md#writing-sql-that-runs-on-both). This database has none of the SQLite functions the tests define there, so also:
 
 - Use `case when` where D1 would take `max(0, x)`, since `greatest(0, null)` is `0` in Postgres and not `null`. Use `string_agg(x, ',')` for `group_concat(x)`.
-- A condition is true or false in Postgres, so count with `countIf(condition)` instead of `sum(condition)`, and use `true` instead of `1`.
+- Count with `countIf(condition)` instead of `sum(condition)`.
 - Cast JSON to text before matching or selecting it (`LABELS_TEXT`), and compare it parsed, since the spacing differs.
-- Put a name with capitals in quotes (`as "runMs"`), since Postgres lowercases it otherwise.
-- Group by the column's position (`group by 1, 2`) when it holds a value from the code. Postgres sees the same value passed twice as two different ones.
-- `cross join` with the condition in `where`, not `on`.
-- Lowercase what `like` matches, since it ignores case only in D1, and give `coalesce` values of one type.
+- Give `coalesce` values of one type.
 - Pass `source.owner` to `inWorkspace`. Workspaces aren't in Postgres, so there it's the installation's number.
 - Look up whether a repository is public afterwards, with `repoPrivacy`. Repositories aren't in Postgres either, and neither are the folders a pull request changed (`readPullRequests` in `signals.ts`).
 - Join `workflow_run` on its `installation_id` too, or Postgres can read every workspace's runs for the join.
-- Compare two values that can be null with `is not distinct from`, since `a is b` only works in D1.
-- Don't count on the order of rows without an `order by`. The two databases answer in different orders.
 
 Saved days, prices and machine names stay in D1. To move another report, give it a `source`, and test that both databases give the same answer, as `job-source.test.ts` and `signals-source.test.ts` do.
 

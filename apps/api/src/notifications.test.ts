@@ -115,7 +115,7 @@ describe("/api/me/notifications", () => {
   });
 
   test("operator alerts reach the team inbox, plus operators who opted in", async () => {
-    await env.DB.prepare("update user set role = null").run();
+    await env.DB.prepare('update "user" set role = null').run();
     const [a, b] = [await operator(), await operator()];
     expect(await operatorRecipients(createDb(env.DB), "price-check")).toEqual([]);
     await set(b.cookie, "price-check", true);

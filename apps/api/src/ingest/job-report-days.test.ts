@@ -524,7 +524,7 @@ describe("saved report days", () => {
     await db
       .insert(schema.jobTiming)
       .values(timing(ws.installationId, TODAY - 2 * DAY_MS + 2 * HOUR_MS));
-    await markJobsDirty(db, ws.installationId, sql`1`, NOW);
+    await markJobsDirty(db, ws.installationId, sql`true`, NOW);
     await runJobRollup(db, ws.installationId, NOW);
     const again = await savedRows(ws.installationId);
     // Its newest marked day is the one with the new job.

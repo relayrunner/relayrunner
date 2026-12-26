@@ -52,6 +52,7 @@ import {
   type SQL,
   sql,
 } from "drizzle-orm";
+import { jsonColumn } from "../db/values.ts";
 import {
   SIGNAL_BREAKDOWNS,
   SIGNALS,
@@ -244,14 +245,16 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   return changed.length;
 }
 
+// A field of the row in `value`, as its column holds it.
+const field = (name: keyof InsertRow) => jsonColumn(`value ->> '${name}'`, day[name]);
+
 // `where true` lets SQLite tell the upsert's `on conflict` from a join on json_each.
 const UPSERT_SQL = `
   insert into signal_day (installation_id, day, signal, repository_id, repository_full_name,
     subject, workflow_path, runner_key, count, run_ms, cost)
-  select ?1, value ->> 'day', value ->> 'signal', value ->> 'repositoryId',
-    value ->> 'repositoryFullName', value ->> 'subject', value ->> 'workflowPath',
-    value ->> 'runnerKey',
-    value ->> 'count', value ->> 'runMs', value ->> 'cost'
+  select ?1, ${field("day")}, ${field("signal")}, ${field("repositoryId")},
+    ${field("repositoryFullName")}, ${field("subject")}, ${field("workflowPath")},
+    ${field("runnerKey")}, ${field("count")}, ${field("runMs")}, ${field("cost")}
   from json_each(?2) where true
   on conflict (installation_id, day, signal, repository_id, subject) do update set
     repository_full_name = excluded.repository_full_name, workflow_path = excluded.workflow_path,
@@ -260,8 +263,9 @@ const UPSERT_SQL = `
 
 const DELETE_SQL = `
   delete from signal_day where installation_id = ?1
-    and (day, signal, repository_id, subject) in (select value ->> 'day', value ->> 'signal',
-      value ->> 'repositoryId', value ->> 'subject' from json_each(?2))`;
+    and (day, signal, repository_id, subject) in (
+      select ${field("day")}, ${field("signal")}, ${field("repositoryId")}, ${field("subject")}
+      from json_each(?2))`;
 
 type Scope = {
   db: Db;
@@ -302,7 +306,8 @@ async function readPullRequests(
     d1Source(db, installationId),
     { repositoryId, pullRequestNumber, areas, docsOnly },
     sql`from json_each(${JSON.stringify([...wanted.values()])}) as x cross join ${paths}
-      where ${repositoryId} = x.value ->> 0 and ${pullRequestNumber} = x.value ->> 1`,
+      where ${repositoryId} = cast(x.value ->> 0 as bigint)
+        and ${pullRequestNumber} = cast(x.value ->> 1 as bigint)`,
   );
   return new Map(found.map((row) => [pullRequestKey(row), row]));
 }

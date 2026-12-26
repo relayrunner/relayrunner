@@ -461,11 +461,11 @@ const ROLLUP_SQL = `
   group by installation_id, repository_id, labels, runner_group
   on conflict (installation_id, day, repository_id, labels, runner_group_name) do update set
     repository_full_name = excluded.repository_full_name,
-    jobs = jobs + excluded.jobs,
-    short_jobs = short_jobs + excluded.short_jobs,
-    run_ms = run_ms + excluded.run_ms,
-    billed_minutes = billed_minutes + excluded.billed_minutes,
-    short_billed_minutes = short_billed_minutes + excluded.short_billed_minutes`;
+    jobs = job_timing_daily.jobs + excluded.jobs,
+    short_jobs = job_timing_daily.short_jobs + excluded.short_jobs,
+    run_ms = job_timing_daily.run_ms + excluded.run_ms,
+    billed_minutes = job_timing_daily.billed_minutes + excluded.billed_minutes,
+    short_billed_minutes = job_timing_daily.short_billed_minutes + excluded.short_billed_minutes`;
 
 // The usage report's job length buckets, in seconds.
 const LENGTH_BUCKETS = [10, 30, 60, 120, 300, 600, 1800];

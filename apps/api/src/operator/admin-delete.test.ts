@@ -44,13 +44,7 @@ async function del(path: string, cookie: string, body?: unknown) {
   );
 }
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 let seq = 0;
 
@@ -158,7 +152,7 @@ async function leftovers(ids: { userId?: string; workspaceId: string; installati
     ),
   };
   if (ids.userId) {
-    counts.user = await one("select count(*) n from user where id = ?", ids.userId);
+    counts.user = await one('select count(*) n from "user" where id = ?', ids.userId);
     counts.sessions = await one("select count(*) n from session where user_id = ?", ids.userId);
     counts.accounts = await one("select count(*) n from account where user_id = ?", ids.userId);
     counts.ownMachines = await one("select count(*) n from machine where user_id = ?", ids.userId);
@@ -248,7 +242,7 @@ describe("operator deletes", () => {
         details: { workspaces: [{ id: tester.workspace.id, name: `Test ${seq}` }] },
       },
     });
-    const row = await env.DB.prepare("select count(*) n from user where id = ?")
+    const row = await env.DB.prepare('select count(*) n from "user" where id = ?')
       .bind(teammate.user.id)
       .first<{ n: number }>();
     expect(row?.n).toBe(1);

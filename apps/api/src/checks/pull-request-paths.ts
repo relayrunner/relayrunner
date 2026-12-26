@@ -10,6 +10,7 @@
  */
 import { DAY_MS, HOUR_MS, LIVE_DAYS } from "../time.ts";
 import { and, desc, eq, gt, gte, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { GitHubAccessError, GitHubRateLimitError } from "../github/github-api.ts";
@@ -89,13 +90,16 @@ function duePullRequests(
   to: number,
   sinceRead = false,
 ) {
-  // Each pull request's newest run: SQLite takes the bare columns from the max() row.
+  // Each pull request's newest run, with the greatest of its values that have their times in front:
+  // every time has 13 digits.
+  const newestOf = (column: SQLiteColumn) =>
+    sql<string>`substr(max(${run.githubUpdatedAt} || ${column}), 14)`;
   const newest = db
     .select({
       repositoryId: run.repositoryId,
-      repository: run.repositoryFullName,
+      repository: newestOf(run.repositoryFullName).as("newest_name"),
       pullRequestNumber: run.pullRequestNumber,
-      headSha: run.headSha,
+      headSha: newestOf(run.headSha).as("newest_sha"),
       at: sql<number>`max(${run.githubUpdatedAt})`.as("at"),
     })
     .from(run)

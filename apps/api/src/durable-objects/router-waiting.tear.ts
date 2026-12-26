@@ -148,7 +148,7 @@ const router = host<App, Act, Reply, Snap>({
     for (const sql of [
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'dev', 'User', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Dev', 'dev@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Dev', 'dev@example.com', true, ?1, ?1)`,
       "insert into account (id, account_id, provider_id, user_id, created_at, updated_at) values ('a1', '500', 'github', 'u1', ?1, ?1)",
       "insert into machine (id, workspace_id, user_id, name, os, arch, token_hash, source, sharing, created_at, updated_at) values ('m1', 'w1', 'u1', 'ci', 'linux', 'x64', 'hash', 'connect', 'only_me', ?1, ?1)",
     ])

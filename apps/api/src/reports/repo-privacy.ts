@@ -13,6 +13,6 @@ export async function repoPrivacy(db: Db, ids: number[]) {
   // `cross join` starts from the list, so each repo is a lookup by key.
   const rows = await db.all<{ id: number; private: number }>(sql`
     select ${repo.id} as id, ${repo.private} as private from json_each(${wanted}) as wanted
-      cross join ${repo} on ${repo.id} = wanted.value`);
+      cross join ${repo} where ${repo.id} = cast(wanted.value as bigint)`);
   return new Map(rows.map((row) => [row.id, Boolean(row.private)]));
 }

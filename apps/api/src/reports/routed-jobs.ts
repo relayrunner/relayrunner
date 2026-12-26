@@ -165,8 +165,8 @@ async function recentSums(
   const { prior } = window;
   const edges = [window.from, window.to, prior.from, prior.to];
   const stretches = await unsettledStretches(db, installationId, from, edges);
-  const starts = sql`json_extract(stretch.value, '$[0]')`;
-  const ends = sql`json_extract(stretch.value, '$[1]')`;
+  const starts = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
+  const ends = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
   const [hours] = await db.all<SumsRow>(sql`
     ${sumsSelect(hour.hour, hour.jobs, hour.roundedMinutes, window)} from ${hour}
     where ${hour.installationId} = ${installationId} and ${hour.hour} >= ${from}

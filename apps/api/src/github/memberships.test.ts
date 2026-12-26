@@ -214,7 +214,7 @@ describe("membership from GitHub (#317)", () => {
       const read = () =>
         testing.call(env, `/workspaces/${workspaceId}/runner-order`, signedIn.cookie);
       const age = (ms: number) =>
-        env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+        env.DB.prepare('update "user" set installations_synced_at = ? where id = ?')
           .bind(Date.now() - ms, signedIn.user.id)
           .run();
       return { ...signedIn, github, read, age };
@@ -277,7 +277,7 @@ describe("membership from GitHub (#317)", () => {
     expect(await list()).toEqual([]);
     expect(reads).toBe(0);
 
-    await env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+    await env.DB.prepare('update "user" set installations_synced_at = ? where id = ?')
       .bind(Date.now() - 10 * 60 * 1000, user.id)
       .run();
     expect(await list()).toEqual([await workspaceOf(github.id)]);
@@ -291,7 +291,7 @@ describe("membership from GitHub (#317)", () => {
     const github = installation();
     await installed(github);
     visibleTo.set(githubToken, [github]);
-    await env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+    await env.DB.prepare('update "user" set installations_synced_at = ? where id = ?')
       .bind(Date.now() - 10 * 60 * 1000, user.id)
       .run();
     const pending: Promise<unknown>[] = [];

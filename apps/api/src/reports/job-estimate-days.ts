@@ -2,6 +2,7 @@
 // what's saved of each finished day. In a module of its own because the job rollup saves the days, and
 // the estimates import what the rollup does.
 import { sql } from "drizzle-orm";
+import { numbersIn } from "../db/values.ts";
 import { schema } from "../db/index.ts";
 import { type JobOwner, jobRoutingPick, OK, windowWhere } from "./job-sql.ts";
 import { newestSamples } from "./job-times.ts";
@@ -51,14 +52,14 @@ export const historyQuery = (
     from ${timing}
     where ${windowWhere(owner, new Date(from), to)}${
       repositoryIds &&
-      sql` and ${timing.repositoryId} in (select value from json_each(${JSON.stringify(repositoryIds)}))`
+      sql` and ${timing.repositoryId} in ${numbersIn(JSON.stringify(repositoryIds))}`
     }
   ), placed as (
     select jobs.*, ${decision.id} as pick_id, ${decision.step} as step,
       (select group_concat(json_extract(skip.value, '$.key'))
         from json_each(${decision.skipped}) as skip) as passed,
       -- One group for all machines: each job there has a label of its own.
-      jobs.machine_id is not null or coalesce(${decision.step} = 'machine', 0) as on_machine
+      jobs.machine_id is not null or coalesce(${decision.step} = 'machine', false) as on_machine
     from jobs left join ${decision} on ${decision.id} = jobs.pick
   )
   select repository_id, min(repository) as repository, workflow_name, name,

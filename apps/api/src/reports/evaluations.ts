@@ -1226,7 +1226,8 @@ async function baselineMedians(db: Db, baseline: BaselineRun[]) {
     select ${jobs.runId} as run_id, ${jobs.runAttempt} as run_attempt,
       max(${jobs.completedAt}) - min(coalesce(${jobs.queuedAt}, ${jobs.startedAt})) as ms
     from ${jobs}
-    where (${jobs.runId}, ${jobs.runAttempt}) in (select value ->> 0, value ->> 1 from json_each(${keys}))
+    where (${jobs.runId}, ${jobs.runAttempt}) in (
+      select cast(value ->> 0 as bigint), cast(value ->> 1 as bigint) from json_each(${keys}))
     group by ${jobs.runId}, ${jobs.runAttempt}`);
   const spanOf = new Map(spans.map((span) => [`${span.run_id}:${span.run_attempt}`, span.ms]));
   const byWorkflow = Map.groupBy(baseline, (run) => workflowKey(run.repositoryId, run.path));

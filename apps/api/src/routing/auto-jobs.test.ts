@@ -455,7 +455,7 @@ describe("providers with a price file", () => {
       );
     await env.DB.batch([
       env.DB.prepare(
-        "insert or replace into price_check (provider, checked_at, error, prices_read_at) values ('blacksmith', 1, null, 1)",
+        "insert into price_check (provider, checked_at, error, prices_read_at) values ('blacksmith', 1, null, 1) on conflict (provider) do update set checked_at = 1, error = null, prices_read_at = 1",
       ),
       listed("lpr_4", 4, "0.016", { labels: ["blacksmith-4vcpu-ubuntu-2204"] }),
       listed("lpr_8", 8, "0.032", { labels: ["blacksmith-8vcpu-ubuntu-2204"] }),

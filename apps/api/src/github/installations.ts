@@ -58,7 +58,7 @@ export function recordPermissions(
       and(
         eq(table.id, installationId),
         or(isNull(table.githubStateAt), lte(table.githubStateAt, observedAt)),
-        sql`${table.permissions} is not ${json}`,
+        sql`${table.permissions} is distinct from ${json}`,
       ),
     );
 }

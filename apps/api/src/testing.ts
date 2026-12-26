@@ -9,6 +9,7 @@ import { type Db, createDb, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { forgetRecentInstallations } from "./github/installations.ts";
 import { createTestD1 } from "./testing-d1.ts";
+import { createTestPostgres, testPostgresUrl } from "./testing-postgres.ts";
 import { createTestR2 } from "./testing-r2.ts";
 
 // Test helpers for running the app against the vars in wrangler.jsonc, an in-memory D1
@@ -21,7 +22,7 @@ export async function createTestEnv({
 }: { before?: string; env?: Partial<Env> } = {}) {
   const env: Env = {
     ...vars,
-    DB: before ? await migratedD1(before) : createTestD1(await (migrated ??= dumpMigrated())),
+    DB: before ? await migratedD1(before) : await createTestDb(),
     DEAD_LETTERS: createTestR2(),
     BETTER_AUTH_URL: "http://localhost:8787",
     BETTER_AUTH_SECRET: "test-secret-test-secret-test-secret",
@@ -40,6 +41,9 @@ export async function createTestEnv({
   return env;
 }
 
+/** Whether these tests run on Postgres (docs/postgres.md), for ones about SQLite's own query plans. */
+export const onPostgres = Boolean(testPostgresUrl);
+
 const migrations = new URL("../migrations/", import.meta.url);
 const wrangler = readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8");
 const { vars } = parseJsonc(wrangler) as { vars: Env };
@@ -48,6 +52,11 @@ const { vars } = parseJsonc(wrangler) as { vars: Env };
 // test starts from a copy.
 let migrated: Promise<ArrayBuffer> | undefined;
 const dumpMigrated = async () => (await migratedD1()).dump();
+
+const createTestDb = async () =>
+  testPostgresUrl
+    ? createTestPostgres(expect.getState().testPath)
+    : createTestD1(await (migrated ??= dumpMigrated()));
 
 async function migratedD1(before?: string) {
   const DB = createTestD1();
@@ -86,7 +95,7 @@ export async function signIn(env: Env) {
   });
   // As if their memberships were just read from GitHub, so listing workspaces doesn't ask GitHub
   // (memberships.test.ts covers the sync).
-  await env.DB.prepare("update user set installations_synced_at = ? where id = ?")
+  await env.DB.prepare('update "user" set installations_synced_at = ? where id = ?')
     .bind(Date.now(), user.id)
     .run();
   const session = await ctx.internalAdapter.createSession(user.id);
@@ -102,7 +111,7 @@ export async function signIn(env: Env) {
 // signIn, as an operator (user.role 'operator').
 export async function signInOperator(env: Env) {
   const signedIn = await signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
+  await env.DB.prepare(`update "user" set role = 'operator' where id = ?`)
     .bind(signedIn.user.id)
     .run();
   return signedIn;

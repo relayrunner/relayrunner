@@ -360,7 +360,7 @@ describe("MachineLink: workspaces that skip the machine", () => {
       "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
       "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'Acme', 'acme', ?1)",
       "insert into workspace (id, name, slug, created_at) values ('w2', 'Left', 'left', ?1)",
-      "insert into user (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Pat', 'p@example.com', 1, ?1, ?1)",
+      `insert into "user" (id, name, email, email_verified, created_at, updated_at) values ('u1', 'Pat', 'p@example.com', true, ?1, ?1)`,
       "insert into machine (id, user_id, name, os, arch, source, sharing, created_at, updated_at) values ('m1', 'u1', 'studio', 'macos', 'arm64', 'connect', 'only_me', ?1, ?1)",
       "insert into machine_workspace (machine_id, workspace_id, created_at) values ('m1', 'w1', ?1)",
     ])

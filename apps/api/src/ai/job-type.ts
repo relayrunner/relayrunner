@@ -5,7 +5,7 @@
 import { matrixName, PICK } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 import type { JobType, JobTypeSource } from "@relayrunner/api-types";
-import { and, eq, gte, lt, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, lt, max, sql } from "drizzle-orm";
 import { createReplicaDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { Window } from "../reports/report-window.ts";
@@ -187,29 +187,35 @@ export async function classifyJobTypes(env: Env, installationId: number, now = D
   if (!workspace || !(await aiAccess(db, workspace.id, "job_type", now))) return 0;
 
   const timing = schema.jobTiming;
-  // Each job's latest run in the window, for its labels and steps (SQLite takes the bare columns
-  // from the row max() picks).
+  // Each job's latest run in the window, for its labels and steps. GitHub's ids grow with time.
   const jobsIn = ({ from, to }: Window) =>
     db
       .select({
         repositoryId: timing.repositoryId,
         workflow: timing.workflowName,
         name: timing.name,
-        last: sql<number>`max(${timing.completedAt})`,
         labels: timing.labels,
         steps: timing.steps,
       })
       .from(timing)
       .where(
-        and(
-          eq(timing.installationId, installationId),
-          gte(timing.completedAt, new Date(from)),
-          lt(timing.completedAt, new Date(to)),
-          // A pick only routes its run, and takes its workflow's name, so it reads as that work.
-          sql`not ${PICK}`,
+        inArray(
+          timing.id,
+          db
+            .select({ id: max(timing.id) })
+            .from(timing)
+            .where(
+              and(
+                eq(timing.installationId, installationId),
+                gte(timing.completedAt, new Date(from)),
+                lt(timing.completedAt, new Date(to)),
+                // A pick only routes its run, and takes its workflow's name, so it reads as that work.
+                sql`not ${PICK}`,
+              ),
+            )
+            .groupBy(timing.repositoryId, timing.workflowName, timing.name),
         ),
-      )
-      .groupBy(timing.repositoryId, timing.workflowName, timing.name);
+      );
   const pieceEnd = now - (Math.floor(now / HOUR_MS) % PIECES) * PIECE_MS;
   // One after another, the latest first: a job in both keeps its latest run.
   const seen = [

@@ -703,7 +703,8 @@ async function averageSteps(
   const ok = and(where, eq(table.conclusion, "success"), isNotNull(table.steps));
   const [rows, types] = await Promise.all([
     db.all<{ name: string; seconds: number; runs: number; at: number }>(sql`
-    select step.value ->> 0 as name, sum(step.value ->> 1) as seconds, min(step.key) as at,
+    select step.value ->> 0 as name, sum(cast(step.value ->> 1 as double precision)) as seconds,
+      min(cast(step.key as bigint)) as at,
       (select count(*) from ${table} where ${ok}) as runs
     from ${table}, json_each(${table.steps}) as step
     where ${ok}
@@ -798,9 +799,10 @@ export const TYPICAL_RUNS = 200;
 
 /** typicalJobTimes' statement. `asked` is JSON: `[repositoryId, workflow, name]` of each job. */
 export function typicalQuery(workspaceId: string, asked: string, since: number) {
-  // `is`, since a job's workflow can be unknown.
+  // `is not distinct from`, since a job's workflow can be unknown.
   const newest = sql`select ${table.id} from ${table}
-    where ${table.repositoryId} = asked.value ->> 0 and ${table.workflowName} is asked.value ->> 1
+    where ${table.repositoryId} = cast(asked.value ->> 0 as bigint)
+      and ${table.workflowName} is not distinct from asked.value ->> 1
       and ${table.name} = asked.value ->> 2 and ${table.completedAt} >= ${since}
       and ${inWorkspace(workspaceId)} and ${RAN} and ${OK}
     order by ${table.completedAt} desc limit ${TYPICAL_RUNS}`;
@@ -809,7 +811,7 @@ export function typicalQuery(workspaceId: string, asked: string, since: number) 
       ${table.name} as name, ${table.labels} as labels,
       ${table.runnerGroupName} as runner_group_name, ${table.machineId} as machine_id,
       count(*) as runs, count(*) as successes, ${SAMPLES} as samples
-    from json_each(${asked}) as asked cross join ${table} on ${table.id} in (${newest})
+    from json_each(${asked}) as asked cross join ${table} where ${table.id} in (${newest})
     group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${table.labels},
       ${table.runnerGroupName}, ${table.machineId}`;
 }

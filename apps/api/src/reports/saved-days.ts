@@ -104,7 +104,7 @@ async function savedDays<T>(
   return db
     .all<{ day: number; rows: string | null }>(
       sql`
-    with dirty as (select marked.value as day from ${state}, json_each(${state.dirtyDays}) as marked
+    with dirty as (select cast(marked.value as bigint) as day from ${state}, json_each(${state.dirtyDays}) as marked
       where ${inWorkspace(workspaceId, state.installationId)})
     select ${saved.day} as day,
       case when ${saved.version} = ${version} then ${saved.rows} end as rows

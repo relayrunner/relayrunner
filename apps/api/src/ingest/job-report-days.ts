@@ -63,7 +63,7 @@ async function saveDay(
     on conflict (installation_id, report, day)
       do update set version = excluded.version, rows = excluded.rows
       -- Most marked days turn out the same.
-      where version <> excluded.version or rows is not excluded.rows`);
+      where ${saved.version} <> excluded.version or ${saved.rows} is distinct from excluded.rows`);
 }
 
 /** Where saving a report has got to: the end of its newest saved day, or null before the first. */

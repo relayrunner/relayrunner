@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { createDb } from "../db/index.ts";
-import { createTestEnv } from "../testing.ts";
+import { createTestEnv, onPostgres } from "../testing.ts";
 import {
   HOLD_MS,
   labelVcpus,
@@ -134,7 +134,7 @@ describe("seenJobs", () => {
     ]);
   });
 
-  test("never reads the whole table, whatever its statistics say", async () => {
+  test.skipIf(onPostgres)("never reads the whole table, whatever its statistics say", async () => {
     await add(1, 60_000);
     // Statistics from when the table was small make a full read look cheap.
     await env.DB.exec("analyze");

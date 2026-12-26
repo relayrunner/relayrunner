@@ -1,7 +1,7 @@
 // The CI history archive (archive/README.md): rows the hourly cleanup is about to delete from D1
 // go to Basin streams first, so history past D1's raw window lives in R2.
 import type { Pipeline } from "cloudflare:pipelines";
-import { and, asc, getTableColumns, lt, sql } from "drizzle-orm";
+import { and, asc, lt, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { log } from "../log.ts";
 
@@ -129,16 +129,17 @@ export async function archiveOldRuns(db: Db, stream: Pipeline<ArchivedRun>, cuto
   for (let i = 0; i < RUN_PAGES; i += 1) {
     // workflow_run_updated_idx.
     const rows = await db
-      .select({ rowid: sql<number>`rowid`, ...getTableColumns(runs) })
+      .select()
       .from(runs)
       .where(lt(runs.githubUpdatedAt, cutoff))
       .orderBy(asc(runs.githubUpdatedAt))
       .limit(PAGE);
     if (rows.length === 0 || !(await send(stream, rows.map(archivedRun)))) break;
     // One bound parameter, under D1's limit, however many rows.
-    const result = await db.run(
-      sql`delete from ${runs} where rowid in (select value from json_each(${JSON.stringify(rows.map((row) => row.rowid))}))`,
-    );
+    const keys = JSON.stringify(rows.map((row) => [row.id, row.runAttempt]));
+    const result = await db.run(sql`
+      delete from ${runs} where (id, run_attempt) in (
+        select cast(value ->> 0 as bigint), cast(value ->> 1 as bigint) from json_each(${keys}))`);
     deleted += result.meta.changes ?? 0;
     if (rows.length < PAGE) break;
   }

@@ -174,7 +174,7 @@ describe("buildRouteDecisionHours", () => {
     expect(await rowsOf(id)).toEqual(rows);
   });
 
-  test("reads an hour from route_decision_created_idx", async () => {
+  test.skipIf(testing.onPostgres)("reads an hour from route_decision_created_idx", async () => {
     const plan = await db.all<{ detail: string }>(
       sql`explain query plan ${decisionGroupsQuery(HOUR, HOUR + HOUR_MS)}`,
     );

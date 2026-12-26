@@ -27,6 +27,7 @@
  * there and delete good rows.
  */
 import { type SQL, sql } from "drizzle-orm";
+import { jsonColumn, numbersIn } from "../db/values.ts";
 import { type Db, createDb, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
@@ -291,7 +292,8 @@ const DAY_FIELDS = [
 ] as const;
 const DAY_COLUMNS = DAY_FIELDS.map((field) => daily[field]);
 const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).join(", ")})
-  select ${DAY_COLUMNS.map((_, i) => `json_extract(value, '$[${i}]')`).join(", ")} from json_each(?1) where true
+  select ${DAY_COLUMNS.map((c, i) => jsonColumn(`json_extract(value, '$[${i}]')`, c)).join(", ")}
+  from json_each(?1) where true
   on conflict (${[daily.installationId, daily.day, ...KEYS.map((key) => daily[key])]
     .map((c) => c.name)
     .join(", ")})
@@ -442,8 +444,10 @@ export async function runJobRollup(
       .update(state)
       .set({
         ...NOT_A_MARK,
-        dirtyDays: sql`(select json_group_array(value) from json_each(${state.dirtyDays})
-          where value >= ${floor} and not (value = ${day ?? -1} and ${state.updatedAt} is ${marked}))`,
+        dirtyDays: sql`(select json_group_array(value)
+          from ${numbersIn(state.dirtyDays)} as dirty
+          where value >= ${floor}
+            and not (value = ${day ?? -1} and ${state.updatedAt} is not distinct from ${marked}))`,
       })
       .where(sql`${state.installationId} = ${installationId}`);
   }
@@ -519,7 +523,7 @@ export async function enqueueJobRollups(env: Env, now = Date.now()) {
   const rows = await db
     .all<{ id: number; unfilled: number }>(
       sql`
-    select ${installation.id} as id, coalesce(${unfilled}, 0) as unfilled from ${installation}
+    select ${installation.id} as id, coalesce(${unfilled}, false) as unfilled from ${installation}
       left join ${state} on ${state.installationId} = ${installation.id}
     where ${installation.suspendedAt} is null
       and exists (select 1 from ${schema.workspace}

@@ -737,7 +737,7 @@ async function recentRunnerJobs(
     const from = today - day * DAY_MS;
     const read = () =>
       db.all<{ name: string; repositoryId: number; at: number }>(sql`
-        select ${t.runnerName} as name, ${t.repositoryId} as repositoryId, max(${t.completedAt}) as at
+        select ${t.runnerName} as name, ${t.repositoryId} as "repositoryId", max(${t.completedAt}) as at
         from ${t}
         where ${t.installationId} = ${installationId} and ${t.completedAt} >= ${from}
           and ${t.completedAt} < ${from + DAY_MS}

@@ -351,25 +351,29 @@ test("a row Postgres won't take is retried alone, and reported when it runs out 
   expect(JSON.stringify(error.mock.calls)).toContain("history.copy_dropped");
 });
 
-test("a message that names a bad row is split until only that row is left", async () => {
-  const on = await connected();
-  const good = [await routedRun(on), await routedRun(on), await routedRun(on)];
-  // Longer than a Postgres index entry can be, and random so it doesn't compress.
-  const name = Array.from({ length: 200 }, () => crypto.randomUUID()).join("");
-  const bad = (ids += 10);
-  await deliverJob(on, jobMessage(on, bad, "completed", { name }));
-  queued.length = 0;
-  let messages: HistoryMessage[] = [
-    { kind: "rows", rows: { jobTiming: [good[0]!, bad, good[1]!, good[2]!] } },
-  ];
-  // Each round's halves come back from the queue.
-  for (let round = 0; round < 4 && messages.length; round++) {
-    await deliver(messages);
-    messages = queued.splice(0);
-  }
-  const copied = await withHistoryDb(history, (pg) => pg.select().from(historySchema.jobTiming));
-  expect(copied.map((row) => row.id).toSorted()).toEqual(good.toSorted());
-});
+// The app's own table would refuse this row too (docs/postgres.md).
+test.skipIf(testing.onPostgres)(
+  "a message that names a bad row is split until only that row is left",
+  async () => {
+    const on = await connected();
+    const good = [await routedRun(on), await routedRun(on), await routedRun(on)];
+    // Longer than a Postgres index entry can be, and random so it doesn't compress.
+    const name = Array.from({ length: 200 }, () => crypto.randomUUID()).join("");
+    const bad = (ids += 10);
+    await deliverJob(on, jobMessage(on, bad, "completed", { name }));
+    queued.length = 0;
+    let messages: HistoryMessage[] = [
+      { kind: "rows", rows: { jobTiming: [good[0]!, bad, good[1]!, good[2]!] } },
+    ];
+    // Each round's halves come back from the queue.
+    for (let round = 0; round < 4 && messages.length; round++) {
+      await deliver(messages);
+      messages = queued.splice(0);
+    }
+    const copied = await withHistoryDb(history, (pg) => pg.select().from(historySchema.jobTiming));
+    expect(copied.map((row) => row.id).toSorted()).toEqual(good.toSorted());
+  },
+);
 
 test("a failed copy keeps people's names out of the logs", async () => {
   const on = await connected();
@@ -580,7 +584,7 @@ test("rows from before copying began are copied page by page, then compared", as
   await env.DB.prepare(
     `with recursive n(i) as (select 1 union all select i + 1 from n where i < 2100)
      insert into activity_event (workspace_id, type, data, occurred_at)
-     select ?, 'machine.connected', '{}', ? + i from n`,
+     select ?, 'machine.connected', '{}', cast(? as bigint) + i from n`,
   )
     .bind(on.workspaceId, NOW - 5 * DAY_MS)
     .run();

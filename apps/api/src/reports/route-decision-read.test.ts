@@ -141,8 +141,8 @@ describe("readDecisions", () => {
     await db.run(sql`
       insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner,
         skipped, not_in_order, machine, github, hosted, created_at)
-      select ${workspaceId}, 2, value, 1, 'github', 'ubuntu-latest', '[]', '[]', '[]', '[]', '{}',
-        ${NOON - DAY_MS} + value * 30000
+      select ${workspaceId}, 2, cast(value as bigint), 1, 'github', 'ubuntu-latest', '[]', '[]', '[]', '[]', '{}',
+        ${NOON - DAY_MS} + cast(value as bigint) * 30000
       from json_each(${JSON.stringify(Array.from({ length: 2500 }, (_, i) => i))})`);
     const now = new Date(NOON);
     const context = await digestContext(db);
@@ -160,14 +160,20 @@ describe("readDecisions", () => {
     // An hour whose write fails part way leaves nothing behind, and stays unbuilt.
     const stuck = NOON - 5 * HOUR_MS;
     await env.DB.exec(
-      `create trigger stuck before insert on route_decision_hour_state when new.built_from = ${stuck} begin select raise(abort, 'stuck'); end`,
+      testing.onPostgres
+        ? `alter table route_decision_hour_state add constraint stuck check (built_from <> ${stuck})`
+        : `create trigger stuck before insert on route_decision_hour_state when new.built_from = ${stuck} begin select raise(abort, 'stuck'); end`,
     );
     await expect(buildRouteDecisionHours(db, NOON)).rejects.toThrow();
     const hours = schema.routeDecisionHour;
     expect(await db.$count(hours, sql`${hours.hour} > ${stuck}`)).toBeGreaterThan(0);
     expect(await db.$count(hours, sql`${hours.hour} <= ${stuck}`)).toBe(0);
     expect(await reports(db)).toEqual(raw);
-    await env.DB.exec("drop trigger stuck");
+    await env.DB.exec(
+      testing.onPostgres
+        ? "alter table route_decision_hour_state drop constraint stuck"
+        : "drop trigger stuck",
+    );
 
     // More hours are built between a report's reads.
     let built = 0;
@@ -191,30 +197,33 @@ describe("readDecisions", () => {
     expect(rows.length).toBeGreaterThan(0);
   });
 
-  test("seeks an index for each part, whatever the tables' statistics say", async () => {
-    const plan = async (query: SQL) =>
-      (await db.all<{ detail: string }>(sql`explain query plan ${query}`))
-        .map((row) => row.detail)
-        .join("\n");
-    const window = { from: NOON - DAY_MS, to: NOON };
-    const bars = { origin: window.from, bucketMs: DAY_MS };
-    const stretches: [number, number][] = [[window.from, window.to]];
-    const check = async () => {
-      expect(await plan(stretchesQuery(stretches, bars))).toContain(
-        "route_decision USING INDEX route_decision_created_idx (created_at>? AND created_at<?)",
-      );
-      expect(await plan(stretchesQuery(stretches, bars, workspaceId))).toContain(
-        "route_decision USING INDEX route_decision_workspace_idx (workspace_id=? AND created_at>? AND created_at<?)",
-      );
-      expect(await plan(hoursQuery(window, bars))).toContain(
-        "route_decision_hour USING INDEX route_decision_hour_hour_idx (hour>? AND hour<?)",
-      );
-      expect(await plan(hoursQuery(window, bars, workspaceId))).toContain(
-        "route_decision_hour USING INDEX sqlite_autoindex_route_decision_hour_1 (workspace_id=? AND hour>? AND hour<?)",
-      );
-    };
-    await check();
-    await env.DB.exec("analyze");
-    await check();
-  });
+  test.skipIf(testing.onPostgres)(
+    "seeks an index for each part, whatever the tables' statistics say",
+    async () => {
+      const plan = async (query: SQL) =>
+        (await db.all<{ detail: string }>(sql`explain query plan ${query}`))
+          .map((row) => row.detail)
+          .join("\n");
+      const window = { from: NOON - DAY_MS, to: NOON };
+      const bars = { origin: window.from, bucketMs: DAY_MS };
+      const stretches: [number, number][] = [[window.from, window.to]];
+      const check = async () => {
+        expect(await plan(stretchesQuery(stretches, bars))).toContain(
+          "route_decision USING INDEX route_decision_created_idx (created_at>? AND created_at<?)",
+        );
+        expect(await plan(stretchesQuery(stretches, bars, workspaceId))).toContain(
+          "route_decision USING INDEX route_decision_workspace_idx (workspace_id=? AND created_at>? AND created_at<?)",
+        );
+        expect(await plan(hoursQuery(window, bars))).toContain(
+          "route_decision_hour USING INDEX route_decision_hour_hour_idx (hour>? AND hour<?)",
+        );
+        expect(await plan(hoursQuery(window, bars, workspaceId))).toContain(
+          "route_decision_hour USING INDEX sqlite_autoindex_route_decision_hour_1 (workspace_id=? AND hour>? AND hour<?)",
+        );
+      };
+      await check();
+      await env.DB.exec("analyze");
+      await check();
+    },
+  );
 });

@@ -212,7 +212,8 @@ export async function pollActionsUsage(env: Env, now = new Date()) {
         isNull(schema.githubInstallation.suspendedAt),
         or(fixable, and(retryDue, due)),
       ),
-    );
+    )
+    .orderBy(schema.githubInstallation.id);
   await enqueueInstallationTasks(
     env,
     accounts.map((account) => ({
@@ -432,7 +433,9 @@ export async function pollInstallation(
       `INSERT INTO actions_usage (installation_id, cycle_start, repository_name, sku,
         unit_type, quantity, gross_amount, net_amount, created_at, updated_at)
       SELECT ?1, ?2, value ->> 'repositoryName', value ->> 'sku', value ->> 'unitType',
-        value ->> 'quantity', value ->> 'grossAmount', value ->> 'netAmount', ?3, ?3
+        cast(value ->> 'quantity' as double precision),
+        cast(value ->> 'grossAmount' as double precision),
+        cast(value ->> 'netAmount' as double precision), ?3, ?3
       FROM json_each(?4) WHERE true
       ON CONFLICT (installation_id, cycle_start, repository_name, sku) DO UPDATE SET
         unit_type = excluded.unit_type, quantity = excluded.quantity,
@@ -506,7 +509,7 @@ async function saveDays(db: Db, installationId: number, days: DayUsage[]) {
       ...jsonStatements(
         d1,
         `INSERT INTO actions_usage_day (installation_id, day, used_minutes)
-        SELECT ?1, value ->> 'day', value ->> 'usedMinutes' FROM json_each(?2) WHERE true
+        SELECT ?1, value ->> 'day', cast(value ->> 'usedMinutes' as double precision) FROM json_each(?2) WHERE true
         ON CONFLICT (installation_id, day) DO UPDATE SET used_minutes = excluded.used_minutes`,
         changed,
         [installationId],

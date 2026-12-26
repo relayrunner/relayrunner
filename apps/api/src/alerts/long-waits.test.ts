@@ -353,14 +353,17 @@ test("a person can turn it off for one workspace", async () => {
   expect(await sweep()).toEqual([]);
 });
 
-test("reads only unfinished jobs, even when statistics say every table is small", async () => {
-  await db.run("analyze");
-  await env.DB.prepare("update sqlite_stat1 set stat = '1 1 1 1 1'").run();
-  const plan = await db.all<{ detail: string }>(
-    sql`explain query plan ${waitingJobsQuery(now.getTime())}`,
-  );
-  const details = plan.map((row) => row.detail);
-  // The workspaces are few, and the only table it may read whole. `label` is a job's own labels.
-  expect(details.filter((detail) => /^SCAN (?!workspace$|label )/.test(detail))).toEqual([]);
-  expect(details[0]).toContain("job_timing_unfinished_idx");
-});
+test.skipIf(testing.onPostgres)(
+  "reads only unfinished jobs, even when statistics say every table is small",
+  async () => {
+    await db.run("analyze");
+    await env.DB.prepare("update sqlite_stat1 set stat = '1 1 1 1 1'").run();
+    const plan = await db.all<{ detail: string }>(
+      sql`explain query plan ${waitingJobsQuery(now.getTime())}`,
+    );
+    const details = plan.map((row) => row.detail);
+    // The workspaces are few, and the only table it may read whole. `label` is a job's own labels.
+    expect(details.filter((detail) => /^SCAN (?!workspace$|label )/.test(detail))).toEqual([]);
+    expect(details[0]).toContain("job_timing_unfinished_idx");
+  },
+);
