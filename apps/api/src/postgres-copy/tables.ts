@@ -41,10 +41,13 @@ export const CHANGES = "postgres_copy_change";
 export const CREATE_CHANGES = `create table if not exists ${CHANGES} (id integer primary key autoincrement, table_name text not null, row_key text not null)`;
 
 /**
- * Has D1 refuse every write to the app's tables, once triggers list the changes to all of them. The
- * message is one that `isRetryable` knows.
+ * A trigger that has D1 refuse every write to the app's tables, once triggers list the changes to
+ * all of them. The message is one that `isRetryable` knows. Each has a name of its own, so a copier
+ * that read the names earlier can't drop a newer one.
  */
-export const STOP_D1 = `create trigger if not exists postgres_copy_stop before insert on ${CHANGES} begin select raise(abort, 'transient issue: the app is moving to Postgres'); end`;
+export const stopD1 = (id: string) =>
+  `create trigger "${STOP}${id}" before insert on ${CHANGES} begin select raise(abort, 'transient issue: the app is moving to Postgres'); end`;
+export const STOP = "postgres_copy_stop_";
 
 export interface CopiedTable {
   name: string;

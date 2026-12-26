@@ -64,7 +64,8 @@ export class ToPostgres extends Run {
    * changes since are unknown, so its rows are then copied from the start.
    */
   protected async watchChanges() {
-    await this.client.query(UNWATCH_POSTGRES);
+    // Never after `finishCopy` took the lease, since the app then needs these triggers.
+    await this.transaction(() => this.client.query(UNWATCH_POSTGRES));
     await this.startClosing();
     const { rows } = await this.read(
       "select name, sql from sqlite_master where name = ? or (type = 'trigger' and name glob 'postgres_copy_*')",
@@ -91,7 +92,7 @@ export class ToPostgres extends Run {
     );
     if (unwanted.length)
       await this.ask(() =>
-        this.d1.batch(unwanted.map((name) => this.d1.prepare(`drop trigger if exists ${name}`))),
+        this.d1.batch(unwanted.map((name) => this.d1.prepare(`drop trigger if exists "${name}"`))),
       );
     for (const table of tracked) {
       const missing = [...triggersOf(table)].filter(
@@ -320,12 +321,15 @@ export class ToPostgres extends Run {
       `select table_name as table, column_name as column from information_schema.columns
         where table_schema = current_schema() and is_identity = 'YES'`,
     );
-    for (const { table, column } of rows)
-      await this.client.query(
-        `select setval(pg_get_serial_sequence($1, $2),
-          greatest((select max("${column}") from "${table}"), $3, 0) + 1, false)`,
-        [`"${table}"`, column, given.get(table) ?? 0],
-      );
+    // An id the app got since `finishCopy` took over would be given out twice.
+    await this.transaction(async () => {
+      for (const { table, column } of rows)
+        await this.client.query(
+          `select setval(pg_get_serial_sequence($1, $2),
+            greatest((select max("${column}") from "${table}"), $3, 0) + 1, false)`,
+          [`"${table}"`, column, given.get(table) ?? 0],
+        );
+    });
   }
 }
 
