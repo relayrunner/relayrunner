@@ -13,7 +13,8 @@
  * others, and any with run filters, read job_timing a day at a time: a range of
  * job_timing_installation_idx, each job joined to its run by workflow_run's primary key, grouped by
  * the cut's columns, what prices a job, and the day. The route keeps the window within
- * RAW_RETENTION_DAYS, which is as far back as job_timing goes.
+ * RAW_RETENTION_DAYS, which is as far back as job_timing goes. Single jobs and runs can come from
+ * Postgres instead (job-source.ts).
  */
 import {
   BREAKDOWN_DEFAULT_ROWS,
@@ -35,7 +36,7 @@ import { providerOfEnvironment } from "@relayrunner/providers";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { billedMinutesReader } from "./billed-minutes.ts";
 import { readJobsByDay } from "./day-reads.ts";
-import { d1Source } from "./job-source.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import { environmentFor, nameMachines } from "./environments.ts";
 import {
   installationOf,
@@ -46,13 +47,17 @@ import {
 import type { Environment } from "./job-times.ts";
 import {
   BILLED_MINUTES,
+  countIf,
   DURATION_MS,
   FAILED,
+  LABELS_TEXT,
   matrixName,
   RUNNER_FAILED,
   WAIT_MS,
+  WAITED_MS,
   windowWhere,
 } from "./job-sql.ts";
+import { repoPrivacy } from "./repo-privacy.ts";
 import type { Window } from "./report-window.ts";
 import { cents, type JobOs, jobOs, pricePeriods, tenths } from "./runner-rates.ts";
 import { minuteRate } from "./minute-rates.ts";
@@ -60,7 +65,6 @@ import { jobFilterSql, PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
 const run = schema.workflowRun;
-const repo = schema.githubRepository;
 
 /** The columns each cut groups by, besides what prices a job. */
 const COLUMNS: Record<BreakdownBy, SQL[]> = {
@@ -146,6 +150,8 @@ export interface BreakdownOptions {
   sort?: BreakdownSort;
   limit?: number;
   now?: number;
+  /** Where single jobs and runs are read from: D1 when there is none. */
+  source?: JobSource;
 }
 
 type Sums = Omit<BreakdownCounts, "waitSeconds" | "runs"> & {
@@ -213,7 +219,7 @@ type Row = Record<`d${number}`, string | number | null> & {
   labels: string;
   runner_group_name: string | null;
   machine_id: string | null;
-  private: number | null;
+  repository_id: number;
   jobs: number;
   run_ms: number;
   billed: number;
@@ -257,8 +263,8 @@ async function rolledUp(
   db: Db,
   workspaceId: string,
   window: Window,
-  source: "hours" | "days",
-  { by, repo: repoName }: BreakdownOptions,
+  rollup: "hours" | "days",
+  { by, repo: repoName, source }: BreakdownOptions,
   dayOf: (at: number) => number,
 ): Promise<Part[]> {
   const installationId = await installationOf(db, workspaceId);
@@ -284,8 +290,8 @@ async function rolledUp(
       waits: row.waitedJobs,
     };
   };
-  if (source === "hours")
-    return (await settledJobRollup(db, installationId, window))
+  if (rollup === "hours")
+    return (await settledJobRollup(db, installationId, window, source))
       .filter((row) => row.ran === 1)
       .map((row) => part(row, []));
   const valuesOf = (row: JobDetailRow): Dims | null => {
@@ -294,7 +300,7 @@ async function rolledUp(
     if (!row.repositoryId) return null;
     return [by === "job_type" ? row.repositoryId : row.repository, row.workflow || null, row.job];
   };
-  return (await settledJobDetail(db, installationId, window, { runs: RUN_LEVEL.has(by) }))
+  return (await settledJobDetail(db, installationId, window, { runs: RUN_LEVEL.has(by), source }))
     .filter((row) => !repoName || row.repository === repoName)
     .map((row) => part(row, valuesOf(row)));
 }
@@ -314,6 +320,7 @@ export async function breakdown(
     sort = "minutes",
     limit = BREAKDOWN_DEFAULT_ROWS,
     now = Date.now(),
+    source = d1Source(db, workspaceId),
   } = options;
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   // A rollup row is priced by its hour or day, which starts where it's timed.
@@ -330,32 +337,41 @@ export async function breakdown(
   const selected = columns.map((column, i) => sql`${column} as ${sql.raw(`d${i}`)}`);
   const inRepo = repoName ? sql` and ${job.repositoryFullName} = ${repoName}` : sql``;
   const where = (part: Window) =>
-    sql`${windowWhere(workspaceId, new Date(part.from), part.to)} and ${jobFilterSql(filters)}${inRepo}`;
-  const from_ = sql`${job}
-    left join ${run} on ${run.id} = ${job.runId} and ${run.runAttempt} = ${job.runAttempt}`;
-  const groupBy = (extra: SQL[]) => sql.join([...columns, sql`day`, ...extra], sql`, `);
-  const lead = (parts: SQL[]) => (parts.length ? sql`${sql.join(parts, sql`, `)}, ` : sql``);
+    sql`${windowWhere(source.owner, new Date(part.from), part.to)} and ${jobFilterSql(filters)}${inRepo}`;
+  // The installation is there for Postgres, which could read every workspace's runs for the join.
+  const from_ = sql`${job} left join ${run} on ${run.id} = ${job.runId}
+    and ${run.runAttempt} = ${job.runAttempt} and ${run.installationId} = ${job.installationId}`;
   const runLevel = RUN_LEVEL.has(by);
-  // What prices a job, and for the provider and runner cuts the machine it ran on too.
-  const priced = [
-    ...prices.groupBy,
-    sql`${job.labels}`,
-    sql`${job.runnerGroupName}`,
-    sql`${repo.private}`,
-    ...(byRunner ? [sql`${job.machineId}`] : []),
-  ];
 
-  const readParts = async (window: Window): Promise<Part[]> => {
-    const rows = await db.all<Row>(sql`
-      select ${lead(selected)}${day} as day, ${prices.period} as period,
-        ${job.labels} as labels, ${job.runnerGroupName} as runner_group_name,
-        ${byRunner ? sql`${job.machineId}` : sql`null`} as machine_id, ${repo.private} as private,
+  const readParts = (window: Window) => {
+    // The cut's columns and the day, what prices a job, and for the provider and runner cuts the
+    // machine it ran on too.
+    const grouped = [
+      ...selected,
+      sql`${day} as day`,
+      sql`${prices.period} as period`,
+      sql`${LABELS_TEXT} as labels`,
+      sql`${job.runnerGroupName} as runner_group_name`,
+      sql`${job.repositoryId} as repository_id`,
+      sql`${byRunner ? job.machineId : sql`null`} as machine_id`,
+    ];
+    // Grouped by position: Postgres takes an expression with a value from the code in it as a new one
+    // each time.
+    const positions = sql.raw(grouped.map((_, i) => i + 1).join(", "));
+    return source.all<Row>(sql`
+      select ${sql.join(grouped, sql`, `)},
         count(*) as jobs, sum(${DURATION_MS}) as run_ms, sum(${BILLED_MINUTES}) as billed,
-        sum(${FAILED}) as failures, sum(${RUNNER_FAILED}) as runner_failures,
-        sum(max(0, ${WAIT_MS})) as wait_ms, count(${WAIT_MS}) as waits
-      from ${from_} left join ${repo} on ${repo.id} = ${job.repositoryId}
+        ${countIf(FAILED)} as failures, ${countIf(RUNNER_FAILED)} as runner_failures,
+        sum(${WAITED_MS}) as wait_ms, count(${WAIT_MS}) as waits
+      from ${from_}
       where ${where(window)}
-      group by ${groupBy(priced)}`);
+      group by ${positions}`);
+  };
+  const partsOf = async (rows: Row[]): Promise<Part[]> => {
+    const privacy = await repoPrivacy(
+      db,
+      rows.map((row) => Number(row.repository_id)),
+    );
     return rows.map((row) => ({
       dims: dims(row, columns.length),
       day: Number(row.day),
@@ -363,7 +379,7 @@ export async function breakdown(
       labels: row.labels,
       runnerGroupName: row.runner_group_name,
       machineId: row.machine_id,
-      isPrivate: row.private === null ? null : Boolean(row.private),
+      isPrivate: privacy.get(Number(row.repository_id)) ?? null,
       runs: null,
       jobs: Number(row.jobs),
       runMs: Number(row.run_ms),
@@ -378,26 +394,27 @@ export async function breakdown(
   // across days, so they're listed on their own, and only for the cuts a whole run falls in.
   const readRuns = async (window: Window) =>
     runLevel
-      ? await db.all<RunRow>(sql`
-          select ${lead(selected)}${day} as day, ${job.runId} as run
-          from ${from_} where ${where(window)} group by ${groupBy([sql`run`])} order by day`)
+      ? await source.all<RunRow>(sql`
+          select distinct ${sql.join([...selected, sql`${day} as day`, sql`${job.runId} as run`], sql`, `)}
+          from ${from_} where ${where(window)}
+          order by day`)
       : [];
 
-  const source = rollupFor(options);
+  const rollup = rollupFor(options);
   const parts: Part[] = [];
   const runRows: RunRow[] = [];
-  if (source) {
+  if (rollup) {
     const dayOf = (at: number) => (perDay ? Math.floor((at + offsetMs) / DAY_MS) : 0);
-    parts.push(...(await rolledUp(db, workspaceId, { from, to }, source, options, dayOf)));
+    parts.push(
+      ...(await rolledUp(db, workspaceId, { from, to }, rollup, { ...options, source }, dayOf)),
+    );
   } else {
-    const read = await readJobsByDay(d1Source(db, workspaceId), { from, to }, async (window) => ({
-      parts: await readParts(window),
+    const read = await readJobsByDay(source, { from, to }, async (window) => ({
+      rows: await readParts(window),
       runs: await readRuns(window),
     }));
-    for (const each of read) {
-      parts.push(...each.parts);
-      runRows.push(...each.runs);
-    }
+    parts.push(...(await partsOf(read.flatMap((each) => each.rows))));
+    for (const each of read) runRows.push(...each.runs);
   }
   const types = by === "job_type" ? await readJobTypeSources(db, workspaceId) : null;
   const access = by === "job_type" ? await aiAccess(db, workspaceId, "job_type", now) : null;

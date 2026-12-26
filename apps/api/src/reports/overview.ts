@@ -46,6 +46,7 @@ import {
   platformOf,
   type Pool,
 } from "./included-minutes.ts";
+import { d1Source, type JobSource } from "./job-source.ts";
 import { readJobDetail, readJobRollup, rollupReachesBack } from "./job-rollup-read.ts";
 import { minuteRate } from "./minute-rates.ts";
 import { labelProviders } from "./provider-report.ts";
@@ -262,8 +263,15 @@ function totalsOf(sums: Sums): OverviewTotals {
 }
 
 /** The installation's rollup rows of jobs that ran in `window`. */
-async function ranRows(db: Db, installationId: number, { from, to }: Window, now: number) {
-  return (await readJobRollup(db, installationId, from, to, now)).filter((row) => row.ran === 1);
+async function ranRows(
+  db: Db,
+  installationId: number,
+  { from, to }: Window,
+  now: number,
+  source: JobSource,
+) {
+  const rows = await readJobRollup(db, installationId, from, to, now, source);
+  return rows.filter((row) => row.ran === 1);
 }
 
 /**
@@ -279,6 +287,7 @@ async function earlierRows(
   edge: number,
   pools: Pool[],
   now: number,
+  source: JobSource,
 ) {
   const start = Math.min(
     ...[DEFAULT_RESET_DAY, ...pools.map((pool) => pool.resetDay)].map((day) =>
@@ -286,7 +295,7 @@ async function earlierRows(
     ),
   );
   if (start >= edge) return [];
-  const rows = await ranRows(db, installationId, { from: start, to: edge }, now);
+  const rows = await ranRows(db, installationId, { from: start, to: edge }, now, source);
   return rows.filter((row) => row.at < edge);
 }
 
@@ -299,6 +308,8 @@ export async function overviewReport(
   now = Date.now(),
   /** The plan a provider says the workspace is on, by provider, for its included minutes. */
   plans: Partial<Record<string, string | null>> = {},
+  /** Where single jobs are read from: D1 when there is none. */
+  jobSource?: JobSource,
 ): Promise<OverviewReport> {
   const starts = bucketStarts(window, buckets);
   const bars = starts.map(emptySums);
@@ -314,11 +325,12 @@ export async function overviewReport(
   const ran = new Set<string>();
 
   if (installationId !== null) {
+    const source = jobSource ?? d1Source(db, installationId);
     const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
     const price = pricer(book);
     const [rows, detail, reach, loaded] = await Promise.all([
-      ranRows(db, installationId, window, now),
-      readJobDetail(db, installationId, window.from, window.to),
+      ranRows(db, installationId, window, now, source),
+      readJobDetail(db, installationId, window.from, window.to, source),
       rollupReachesBack(db, installationId, now),
       loadPools(db, installationId, plans),
     ]);
@@ -336,6 +348,7 @@ export async function overviewReport(
       edge,
       pools,
       now,
+      source,
     );
     const priorFrom = Math.floor(window.prior.from / HOUR_MS) * HOUR_MS;
     const inPrior = (at: number) => withPrior && at >= priorFrom && at < window.prior.to;

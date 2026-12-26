@@ -1,5 +1,6 @@
+import { BREAKDOWN_BY } from "@relayrunner/api-types";
 import type { PriceBook } from "@relayrunner/providers";
-import { sql } from "drizzle-orm";
+import { type SQL, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { AppEnv } from "../app.ts";
@@ -169,7 +170,8 @@ const copy = (to: History, jobs = 480) =>
 
 /** The report as someone with the flag on gets it, from this history database. */
 async function load(query: string, from?: { connectionString: string }, path = "/job-times") {
-  const bindings = from && { FLAGS_ALL_ON: "on", HISTORY: from };
+  // Without a history database, every flag on still reads D1.
+  const bindings = { FLAGS_ALL_ON: "on", ...(from && { HISTORY: from }) };
   const res = await testing.call({ ...env, ...bindings } as Env, `${path}${query}`, cookie);
   expect(res.status).toBe(200);
   return testing.ordered(await res.json());
@@ -232,6 +234,33 @@ describe("Job times from Postgres", () => {
     }
   });
 
+  test("reads from D1 while the newest runs haven't been copied, but not when one just changed", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some);
+      const query = "?days=7&jobsOnly=true&person=ada";
+      const expected = await load(query);
+      const newest = sql`(select max(github_updated_at) from workflow_run)`;
+      const set = (to: SQL) =>
+        withHistoryDb(some, (pg) =>
+          pg.execute(sql`update workflow_run set github_updated_at = ${to}
+            where github_updated_at = ${newest}`),
+        );
+      // As when D1 has already moved the run on.
+      await set(sql`github_updated_at + 1`);
+      expect(await load(query, some)).toEqual(expected);
+      expect(logged(warn, "history.report_fell_back")).toEqual([]);
+
+      await withHistoryDb(some, (pg) =>
+        pg.execute(sql`delete from workflow_run where github_updated_at = ${newest}`),
+      );
+      expect(await load(query, some)).toEqual(expected);
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+    } finally {
+      await some.close();
+    }
+  });
+
   test("reads from D1 when Postgres can't be reached, or stops answering partway", async () => {
     const expected = await load("?days=7");
     expect(await load("?days=7", DOWN)).toEqual(expected);
@@ -241,13 +270,15 @@ describe("Job times from Postgres", () => {
     try {
       await copy(broken);
       // Runs are read after jobs.
-      await withHistoryDb(broken, (pg) => pg.execute(sql`drop table workflow_run`));
+      await withHistoryDb(broken, (pg) =>
+        pg.execute(sql`alter table workflow_run drop column run_started_at`),
+      );
       warn.mockClear();
       expect(await load("?days=7", broken)).toEqual(expected);
       expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
       // Only the database's own words: the query around them names people.
       expect(String(logged(warn, "history.report_fell_back")[0]!.error)).toBe(
-        'error: relation "workflow_run" does not exist',
+        "error: column workflow_run.run_started_at does not exist",
       );
       expect(logged(info, "history.report_read")).toEqual([]);
     } finally {
@@ -386,5 +417,93 @@ describe("The Usage page", () => {
   test("still answers when Postgres can't be reached", async () => {
     expect(await usage("?days=7", DOWN)).toEqual(await usage("?days=7"));
     expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+  });
+});
+
+describe("The Overview page", () => {
+  type Overview = { totals: { jobs: number }; providers: unknown[]; jobs: unknown[] };
+  const overview = async (query: string, from?: { connectionString: string }) =>
+    (await load(query, from, "/overview")) as Overview;
+
+  test.each([1, 7, 30])("answers what D1 does for %d days", async (days) => {
+    // A bar a day from a midnight, or bars would start as the request is made.
+    const query = `?days=${days}&origin=${TODAY - days * DAY_MS}`;
+    const expected = await overview(query);
+    expect(expected.totals.jobs).toBeGreaterThan(0);
+    expect(expected.providers.length).toBeGreaterThan(1);
+    expect(expected.jobs.length).toBeGreaterThan(1);
+    expect(await overview(query, history)).toEqual(expected);
+    expect(logged(info, "history.report_read")).toHaveLength(1);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("reads single jobs from Postgres", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      expect((await overview("?days=7", some)).totals.jobs).toBeLessThan(4);
+    } finally {
+      await some.close();
+    }
+  });
+});
+
+describe("Breakdowns", () => {
+  type Breakdown = {
+    from: number;
+    to: number;
+    total: { jobs: number; runs: number | null };
+    rows: unknown[];
+  };
+  const breakdown = async (query: string, database?: { connectionString: string }) => {
+    // The window ends as the request is made.
+    const { from, to, ...rest } = (await load(query, database, "/usage/breakdown")) as Breakdown;
+    expect(to - from).toBe(7 * DAY_MS);
+    return rest;
+  };
+
+  // Every cut whole, from the rollups where they hold it, and filtered, from single jobs alone.
+  test.each(BREAKDOWN_BY.flatMap((by) => [`?days=7&by=${by}`, `?days=7&by=${by}&agent=none`]))(
+    "answers what D1 does for %j",
+    async (query) => {
+      const expected = await breakdown(query);
+      expect(expected.total.jobs).toBeGreaterThan(0);
+      expect(expected.rows.length).toBeGreaterThan(0);
+      expect(await breakdown(query, history)).toEqual(expected);
+      expect(logged(info, "history.report_read")).toHaveLength(1);
+      expect(logged(warn, "history.report_fell_back")).toEqual([]);
+    },
+  );
+
+  test.each([
+    "?days=7&by=person&perDay=1&utcOffset=-300",
+    "?days=7&by=repository&perDay=1&utcOffset=330",
+    "?days=7&by=runner&perDay=1&repo=acme/oss",
+    "?days=7&by=trigger&repo=acme/app&workflow=CI&sort=cost",
+  ])("answers what D1 does for %j", async (query) => {
+    const expected = await breakdown(query);
+    expect(expected.total.jobs).toBeGreaterThan(0);
+    expect(await breakdown(query, history)).toEqual(expected);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("refuses a cut it doesn't have, and anyone signed out", async () => {
+    const bindings = { ...env, FLAGS_ALL_ON: "on", HISTORY: history } as unknown as Env;
+    const status = async (path: string, as = "") => (await testing.call(bindings, path, as)).status;
+    expect(await status("/usage/breakdown?by=color", cookie)).toBe(400);
+    expect(await status("/usage/breakdown?by=person")).toBe(401);
+    expect(await status("/overview?days=7")).toBe(401);
+    expect(logged(info, "history.report_read")).toEqual([]);
+  });
+
+  test("reads single jobs from Postgres", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      for (const by of ["person", "provider", "job"])
+        expect((await breakdown(`?days=7&by=${by}`, some)).total.jobs).toBeLessThan(4);
+    } finally {
+      await some.close();
+    }
   });
 });

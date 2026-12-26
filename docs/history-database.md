@@ -66,13 +66,15 @@ SQL that works in D1 can fail in Postgres, or give a different answer without fa
 
 ## Reports
 
-A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job from over two minutes ago hasn't been copied. A report that reads `route_decision` passes `{ picks: true }` to `withJobSource`, so its newest pick is checked too. A job that finished in the last few seconds may be missing.
+A report that can read either database asks a `JobSource` ([`src/reports/job-source.ts`](../apps/api/src/reports/job-source.ts)) to run its SQL. The route gets one from `withJobSource`, which picks Postgres when the `postgres-reports` [flag](feature-flags.md) is on. The rest of the report is read from D1 when Postgres can't be reached, a query fails, the report has taken 10 seconds, or the workspace's newest job or run from over two minutes ago hasn't been copied. A report that reads `route_decision` passes `{ picks: true }` to `withJobSource`, so its newest pick is checked too. A job that finished in the last few seconds may be missing.
 
 Reports that can read from Postgres:
 
 - Performance, and job times for agents (`GET /api/job-times`)
 - The Runs page's usual time per workflow (`GET /api/runs`). The list itself stays in D1, since it's refetched as jobs finish and Postgres gets each change a few seconds later.
 - The Usage page's totals, runners, repositories and routed jobs (`GET /api/usage`). Hours and days the job rollup has built still come from D1, so only the newest jobs, or all of a filtered report's, are read from Postgres.
+- The Overview page (`GET /api/overview`), which reads only the hours and days the job rollup hasn't built yet
+- Agents' breakdowns (`GET /api/usage/breakdown`), which read all of a cut the job rollup doesn't hold, such as by person or trigger, and all of a filtered one
 
 Both databases run the same SQL, so write it for both:
 

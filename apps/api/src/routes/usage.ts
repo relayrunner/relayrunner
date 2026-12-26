@@ -110,10 +110,13 @@ export const usageRoutes = new Hono<AppEnv>()
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
     const window = requireWindow(query, { ...USAGE_RANGE, maxDays: RAW_RETENTION_DAYS });
     return c.json(
-      await breakdown(c.var.db, c.var.workspace.id, window, {
-        ...parsed.data,
-        filters: parseRunFilters(query),
-      }),
+      await withJobSource(c, (source) =>
+        breakdown(c.var.db, c.var.workspace.id, window, {
+          ...parsed.data,
+          filters: parseRunFilters(query),
+          source,
+        }),
+      ),
     );
   })
   // The workspace's plan, the limits its relays and jobs count against, and what it used this
