@@ -7,8 +7,9 @@ import { overloadedD1, recordPrimaryQueries } from "../testing-d1.ts";
 import { createTestHistory } from "../testing-history.ts";
 import { postgresSchema } from "../../scripts/postgres-schema.ts";
 import { createTestEnv, onPostgres } from "../testing.ts";
+import { finishCopy } from "./finish.ts";
 import { copyAppDatabase } from "./index.ts";
-import { CHANGES, TABLES, TRACKED, triggersOf } from "./tables.ts";
+import { CHANGES, stopD1, TABLES, TRACKED, triggersOf } from "./tables.ts";
 
 const NOW = 1_790_000_000_000;
 const FAST = { runMs: 20_000, restFactor: 0, idleMs: 60_000 };
@@ -126,7 +127,9 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
 
   beforeEach(async () => {
     const { functions, tables, indexes } = postgresSchema();
-    await query("drop schema if exists d1_copy cascade; drop schema public cascade");
+    await query(
+      "drop schema if exists d1_copy cascade; drop schema if exists app_migrations cascade; drop schema public cascade",
+    );
     await query(["create schema public", ...functions, ...tables, ...indexes].join(";\n"));
     env = await createTestEnv({
       env: {
@@ -487,12 +490,39 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     const again = () => query("update d1_copy.progress set done_at = null");
     const inD1 = async (table = "actions_usage", columns = "id, sku, quantity") =>
       (await env.DB.prepare(`select ${columns} from ${table} order by 1`).all()).results;
-    /** Copies everything, then does what switching does: adds the foreign keys. */
-    const switchOver = async () => {
+    const finish = () => finishCopy(env);
+    const listForeignKeys = async () => {
+      await query(
+        "create schema app_migrations; create table app_migrations.foreign_key (sql text)",
+      );
+      await query("insert into app_migrations.foreign_key select unnest($1::text[])", [
+        postgresSchema().foreignKeys.map((sql) => `${sql} not valid`),
+      ]);
+    };
+    /** Copies everything, up to the deploy that switches. */
+    const close = async () => {
       await copy();
       env.APP_DATABASE_COPY = "closing";
       await copy();
-      await query(postgresSchema().foreignKeys.join(";\n"));
+      await listForeignKeys();
+    };
+    const dropForeignKeys = async () => {
+      await query(
+        (
+          await query(
+            "select format('alter table %s drop constraint %I', conrelid::regclass, conname) as sql from pg_constraint where contype = 'f'",
+          )
+        )
+          .map(({ sql }) => sql)
+          .join(";"),
+      );
+    };
+    /** Workers from before the switch have stopped. */
+    const oldWorkersStop = () => query("update d1_copy.state set paused_until = 0");
+    const switchOver = async () => {
+      await close();
+      expect(await finish()).toBe(true);
+      await oldWorkersStop();
       expect(await back()).toMatchObject({ tablesLeft: [], leftovers: [], saved: 0, deleted: 0 });
     };
 
@@ -596,31 +626,125 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       expect(meta.last_row_id).toBe(51);
     });
 
-    test("copying turns around only once the other way is finished", async () => {
+    test("the switch copies the last changes, and lists the app's first write", async () => {
       await addUsage(1, "a");
-      // An empty Postgres would empty D1.
-      await expect(back()).rejects.toThrow("would lose rows");
+      await close();
+      await addUsage(2, "b");
+      await d1("update actions_usage set quantity = 5 where id = 1");
+      const hold = (holder: string, ms: number) =>
+        query("update d1_copy.state set holder = $1, held_until = $2", [holder, Date.now() + ms]);
+      // Another request is finishing the copy, but stops halfway.
+      await hold("finish other", 1_000);
+      const started = Date.now();
+      expect(await finish()).toBe(true);
+      expect(Date.now() - started).toBeGreaterThan(900);
+      expect(await usage()).toMatchObject([
+        { id: 1, quantity: 5 },
+        { id: 2, sku: "b" },
+      ]);
+      const [{ keys }] = await query(
+        "select count(*)::int as keys from pg_constraint where contype = 'f'",
+      );
+      expect(keys).toBe(postgresSchema().foreignKeys.length);
+      await query("update actions_usage set quantity = 6 where id = 2");
+      expect(await query("select row_key from d1_changes.list")).toEqual([{ row_key: "[2]" }]);
+      // Old Workers can't write to D1 anymore, and their copier changes nothing.
+      for (const sql of [
+        "update actions_usage set quantity = 7",
+        "insert or replace into actions_usage select * from actions_usage where id = 1",
+        "delete from github_installation",
+      ])
+        await expect(d1(sql), sql).rejects.toThrow("transient issue");
+      await expect(
+        d1(
+          "insert or ignore into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (9, 9, 'o', 'Organization', 0, 0)",
+        ),
+      ).rejects.toThrow("transient issue");
+      expect(await inD1()).toHaveLength(2);
+      expect(await copy()).toBeNull();
+      expect(await back()).toBeNull();
+      await oldWorkersStop();
+      expect(await back()).toMatchObject({ tablesLeft: [], saved: 1, leftovers: [] });
+      expect(await inD1()).toEqual(await usage());
+    });
+
+    test("the switch waits until everything is copied and compared", async () => {
+      await addUsage(1, "a");
+      expect(await finish()).toBe(false);
+      await listForeignKeys();
+      // It leaves the copier alone until it's ready, and then doesn't wait for it.
+      const hold = () =>
+        query("update d1_copy.state set holder = 'old', held_until = $1", [Date.now() + 9e4]);
+      const refuses = async () => {
+        await hold();
+        expect(await finish()).toBe(false);
+        expect(await query("select holder from d1_copy.state")).toEqual([{ holder: "old" }]);
+        await query("update d1_copy.state set held_until = 0");
+      };
       await copy();
-      await expect(back()).rejects.toThrow("not every change to D1 was listed");
-      // Both databases may have rows of their own now, so it waits for someone to look.
-      await expect(copy()).rejects.toThrow("The app moved to the other database and back");
-      const resume = () => query("update d1_copy.state set refused_to = null");
-      await resume();
+      await refuses();
       env.APP_DATABASE_COPY = "closing";
       await copy();
-      await addRepository(1);
-      await expect(back()).rejects.toThrow('"pending":1');
-      await resume();
+      await query("update d1_copy.progress set done_at = null where table_name = 'job_type'");
+      await refuses();
       await copy();
-      expect(await names()).toHaveLength(1);
-      await back();
-      const triggers = env.DB.prepare(
-        "select count(*) as n from sqlite_master where type = 'trigger'",
-      );
-      expect(await triggers.first("n")).toBe(0);
+      await query("update d1_copy.progress set columns = 'id' where table_name = 'job_type'");
+      await refuses();
+      await copy();
+      await d1("drop trigger postgres_copy_job_type_insert");
+      await refuses();
+      await copy();
+      await hold();
+      expect(await finish()).toBe(true);
+    });
+
+    test("a request leaves D1 alone while another one finishes the copy", async () => {
+      await close();
+      const until = Date.now() + 500;
+      await query("update d1_copy.state set holder = 'finish other', held_until = $1", [until]);
+      const asked: number[] = [];
+      const DB = {
+        prepare: (sql: string) => {
+          asked.push(Date.now());
+          return env.DB.prepare(sql);
+        },
+      } as D1Database;
+      expect(await finishCopy({ ...env, DB } as Env)).toBe(true);
+      expect(asked[0]).toBeGreaterThan(until);
+    });
+
+    test("an early switch goes on copying to Postgres first", async () => {
+      await addUsage(1, "a");
+      await listForeignKeys();
+      expect(await back()).toMatchObject({ to: "postgres", tablesLeft: [] });
+      expect(await usage()).toHaveLength(1);
+      expect(await finish()).toBe(true);
+      await oldWorkersStop();
+      expect(await back()).toMatchObject({ to: "d1", tablesLeft: [], saved: 0, deleted: 0 });
+    });
+
+    test("D1 takes writes again when the switch fails", async () => {
+      await addUsage(1, "a");
+      await close();
+      await query("insert into app_migrations.foreign_key values ('alter table nothing')");
+      await expect(finish()).rejects.toThrow();
+      await d1("update actions_usage set quantity = 2");
+      await query("delete from app_migrations.foreign_key where sql = 'alter table nothing'");
+      // As if that try had stopped halfway.
+      await d1(stopD1("before"));
+      expect(await finish()).toBe(true);
+      expect(await usage()).toMatchObject([{ quantity: 2 }]);
+    });
+
+    test("goes back to copying to Postgres only once D1 has everything", async () => {
+      await addUsage(1, "a");
+      await switchOver();
       await query("update actions_usage set quantity = 3");
+      await dropForeignKeys();
       await expect(copy()).rejects.toThrow('"pending":1');
-      await resume();
+      // The app may have written to D1 by now, so going on needs someone to look.
+      await expect(back()).rejects.toThrow("The app moved to the other database and back");
+      await query("update d1_copy.state set refused_to = null");
       await back();
       await copy();
       await d1("update actions_usage set quantity = 4");
@@ -647,6 +771,7 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       const resetPostgres = async () => {
         await query("drop schema d1_copy cascade; drop schema if exists d1_changes cascade");
         await query(`truncate ${TABLES.map(({ name }) => `"${name}"`).join()} cascade`);
+        await dropForeignKeys();
       };
       const addToPostgres = () =>
         query(
@@ -670,15 +795,13 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
         expect(await installations()).toEqual([{ id: 1 }]);
       });
 
-      test("of Postgres only, D1's rows stay until someone says they can go", async () => {
+      test("of Postgres only, D1's rows are copied to it before the app goes on", async () => {
         await switchOver();
         await resetPostgres();
-        await addToPostgres();
-        await expect(back()).rejects.toThrow("would lose rows");
+        expect(await back()).toMatchObject({ to: "postgres", tablesLeft: [] });
+        expect(await finish()).toBe(true);
+        expect(await query("select id from github_installation")).toEqual([{ id: 1 }]);
         expect(await installations()).toEqual([{ id: 1 }]);
-        await query("update d1_copy.state set copying_to = 'd1'");
-        await back();
-        expect(await installations()).toEqual([{ id: 7 }]);
       });
 
       test("while the app is on D1, everything is copied to Postgres again", async () => {

@@ -11,14 +11,7 @@ import {
   Run,
   stringKey,
 } from "./run.ts";
-import {
-  CHANGES,
-  type CopiedTable,
-  TABLES,
-  triggersOf,
-  WATCH_POSTGRES,
-  watchInPostgres,
-} from "./tables.ts";
+import { CHANGES, type CopiedTable, TABLES, WATCH_POSTGRES, watchInPostgres } from "./tables.ts";
 
 /** A row to copy: its key, and all its values as Postgres writes them in JSON. No row is one that's gone. */
 type Entry = { table: CopiedTable; key: string; row: string | null };
@@ -38,26 +31,8 @@ export class ToD1 extends Run {
 
   protected async check() {}
 
-  protected async pending() {
-    const { rows: triggers } = await this.read(
-      "select name from sqlite_master where type = 'trigger' and name glob 'postgres_copy_*'",
-    );
-    const made = new Set(triggers.map(({ name }) => name));
-    if (!TABLES.every((table) => [...triggersOf(table).keys()].every((name) => made.has(name))))
-      throw new Error("Copying to d1 would lose rows: not every change to D1 was listed");
-    const { rows } = await this.read(`select count(*) as pending from ${CHANGES} where id > ?`, [
-      await this.changePosition(),
-    ]);
-    return Number(rows[0]!.pending);
-  }
-
-  // The migrations add a few rows of their own to other tables.
-  protected async isEmpty() {
-    const { rows } = await this.read(
-      'select exists (select 1 from "user") or exists (select 1 from github_installation) as used',
-    );
-    return !rows[0]!.used;
-  }
+  // `finishCopy` came first.
+  protected async checkFinished() {}
 
   protected async watchChanges() {
     await this.client.query(WATCH_POSTGRES);
@@ -85,7 +60,7 @@ export class ToD1 extends Run {
     );
     await this.ask(() =>
       this.d1.batch([
-        ...old.map(({ name }) => this.d1.prepare(`drop trigger if exists ${name}`)),
+        ...old.map(({ name }) => this.d1.prepare(`drop trigger if exists "${name}"`)),
         this.d1.prepare(`drop table if exists ${CHANGES}`),
       ]),
     );
