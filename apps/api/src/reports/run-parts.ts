@@ -12,7 +12,6 @@
 import type { RunFilters } from "@relayrunner/api-types";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { routeLabel } from "../routing/routing.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import {
@@ -20,8 +19,8 @@ import {
   countIf,
   DURATION_MS,
   finishedIn,
+  groupLabels,
   type JobOwner,
-  LABELS_TEXT,
   OK,
   PICK,
   RAN_ON_RUNNER,
@@ -62,18 +61,12 @@ export interface RunPart {
   ran_to: number | null;
 }
 
-// Every job on a connected machine has a label of its own (`rr-<route id>`), which says nothing its
-// machine doesn't. As one label, a run's jobs on a machine are one part.
-const LABELS = sql`case when ${timing.machineId} is not null
-    and ${LABELS_TEXT} like ${JSON.stringify([routeLabel("_".repeat(12))])}
-  then ${JSON.stringify([routeLabel("0".repeat(12))])} else ${LABELS_TEXT} end`;
-
 const QUEUED_AT = sql`coalesce(${timing.queuedAt}, ${timing.startedAt})`;
 
 const partsQuery = (owner: JobOwner, window: Window, filters: RunFilters = {}) => sql`
   select ${timing.repositoryId} as repository_id, ${timing.runId} as run_id,
     ${timing.runAttempt} as run_attempt, min(${timing.workflowName}) as workflow_name,
-    ${LABELS} as part_labels, ${timing.runnerGroupName} as runner_group_name,
+    ${groupLabels()} as part_labels, ${timing.runnerGroupName} as runner_group_name,
     ${timing.machineId} as machine_id, max(case when ${PICK} then 1 else 0 end) as pick,
     ${countIf(sql`${timing.conclusion} = 'failure'`)} as failed,
     ${countIf(sql`${timing.conclusion} = 'timed_out'`)} as timed_out,

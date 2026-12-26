@@ -33,6 +33,7 @@ let installationId: number;
 let workspaceId: string;
 const info = vi.spyOn(log, "info");
 const warn = vi.spyOn(log, "warn");
+const clock = vi.spyOn(Date, "now");
 
 beforeAll(async () => {
   history = await createTestHistory();
@@ -47,10 +48,16 @@ beforeAll(async () => {
   await fill();
   await copy(history);
 });
-afterAll(() => history.close());
+afterAll(async () => {
+  clock.mockRestore();
+  await history.close();
+});
 beforeEach(() => {
   info.mockReset();
   warn.mockReset();
+  // Two loads to compare read the same window, also when a 10-minute mark (settledWindow) passes
+  // between them.
+  clock.mockReturnValue(NOW);
 });
 
 const RUNNERS: { labels: string[]; runnerGroupName?: string; machineId?: string }[] = [
@@ -293,9 +300,6 @@ describe("Job times from Postgres", () => {
       var: { db, workspace: { id: "none", installationId } },
       set: () => {},
     } as unknown as Context<AppEnv>;
-    const real = Date.now.bind(Date);
-    let waited = 0;
-    const clock = vi.spyOn(Date, "now").mockImplementation(() => real() + waited);
     try {
       await copy(some, 3);
       const jobs = await withJobSource(c, async (source) => {
@@ -304,13 +308,12 @@ describe("Job times from Postgres", () => {
           return (await source.all<{ jobs: number }>(query))[0]!.jobs;
         };
         const before = await count();
-        waited = 11_000;
+        clock.mockReturnValue(NOW + 11_000);
         return [before, await count()];
       });
       expect(jobs).toEqual([3, 480]);
       expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
     } finally {
-      clock.mockRestore();
       await some.close();
     }
   });
