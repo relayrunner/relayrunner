@@ -216,3 +216,9 @@ export interface Env extends AccessEnv {
   LOG_FORMAT?: string;
   LOG_ENV?: string;
 }
+
+/**
+ * What Cloudflare hands a Worker. Its `DB` is D1 even when the app is on Postgres, so it has no
+ * type to query with: `withAppDatabase` makes it an `Env` (src/db/connect.ts).
+ */
+export type Bindings = Omit<Env, "DB"> & { DB: unknown };

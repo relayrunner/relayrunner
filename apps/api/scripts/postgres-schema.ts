@@ -36,6 +36,10 @@ const booleans = new Set(
     ),
 );
 
+/** Text sorts and compares byte by byte, as in D1, whatever the server's own language. */
+export const createDatabase = (name: string) =>
+  `create database ${name} template template0 encoding 'UTF8' locale 'C'`;
+
 /**
  * Statements that give an empty Postgres everything D1's migrations make, to run in this order. They
  * are read back from a SQLite database that ran the migrations, so there's no second schema to keep.
