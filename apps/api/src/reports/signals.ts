@@ -18,6 +18,9 @@
  * a signal's rows don't say who or what started their runs. It works the same queries out on the
  * spot instead, narrowed to the filter's runs, over at most LIVE_DAYS.
  * The runs behind one signal row come from the same queries too (signalRuns).
+ *
+ * Those queries run on D1 or on its copy in Postgres (job-source.ts), so they're written for both.
+ * Pull requests' folders, prices and signal_day are only in D1.
  */
 import { billedMinutesReader, jobBilledMinutes } from "./billed-minutes.ts";
 import { environmentFor } from "./environments.ts";
@@ -28,9 +31,13 @@ import {
   RAN_ON_RUNNER,
   BILLED_MINUTES,
   DURATION_MS,
+  LABELS_TEXT,
   RUNNER_FAILED,
   WAIT_MS,
+  countIf,
 } from "./job-sql.ts";
+import { PERSON } from "./run-filters.ts";
+import { d1Source, type JobSource, selectRows } from "./job-source.ts";
 import {
   and,
   eq,
@@ -41,6 +48,7 @@ import {
   isNull,
   lt,
   notLike,
+  type SQL,
   sql,
 } from "drizzle-orm";
 import {
@@ -210,7 +218,8 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   // The first run goes back LIVE_DAYS, in whole days.
   const since = seen ? utcDay(now - LATE_MS) : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
   const rows = new Rows();
-  await addAll({ db, ...prices, rows, installationId, since, filter: {} });
+  const source = d1Source(db, installationId);
+  await addAll({ db, source, ...prices, rows, installationId, since, filter: {} });
   const stored = seen
     ? await db
         .select({ ...getTableColumns(day), day: sql<number>`${day.day}` })
@@ -256,6 +265,7 @@ const DELETE_SQL = `
 
 type Scope = {
   db: Db;
+  source: JobSource;
   book: PriceBook;
   rows: Sink;
   privacy: Privacy;
@@ -266,17 +276,48 @@ type Scope = {
   perJob?: string;
 };
 
+type PullRequestRef = { repositoryId: number | null; pullRequestNumber: number | null };
+type PullRequests = Map<
+  string,
+  { repositoryId: number; pullRequestNumber: number; areas: string[]; docsOnly: boolean }
+>;
+
+const pullRequestKey = ({ repositoryId, pullRequestNumber }: PullRequestRef) =>
+  `${repositoryId}:${pullRequestNumber}`;
+
+// The folders each of these pull requests changed, where they've been read. Only D1 has them.
+async function readPullRequests(
+  { db, installationId }: Scope,
+  refs: PullRequestRef[],
+): Promise<PullRequests> {
+  const wanted = new Map(
+    refs
+      .filter((ref) => ref.pullRequestNumber !== null)
+      .map((ref) => [pullRequestKey(ref), [ref.repositoryId, ref.pullRequestNumber]]),
+  );
+  if (!wanted.size) return new Map();
+  // `cross join` keeps SQLite on the list first, one key lookup each.
+  const { repositoryId, pullRequestNumber, areas, docsOnly } = paths;
+  const found = await selectRows(
+    d1Source(db, installationId),
+    { repositoryId, pullRequestNumber, areas, docsOnly },
+    sql`from json_each(${JSON.stringify([...wanted.values()])}) as x cross join ${paths}
+      where ${repositoryId} = x.value ->> 0 and ${pullRequestNumber} = x.value ->> 1`,
+  );
+  return new Map(found.map((row) => [pullRequestKey(row), row]));
+}
+
 // Every signal, the totals and the Breakdown. Each query reads all the scope's jobs or runs, and D1
 // runs one at a time, so they're sent one after another: sent together, they'd hold up every other
 // query until the last is done.
 async function addAll(scope: Scope) {
-  await addJobs(scope);
+  const pullRequests = await addJobs(scope);
   await addSupersededRuns(scope);
   await addSameCommitRuns(scope);
   await addSlowestJobs(scope);
   await addStepJobs(scope);
   await addFlakyJobs(scope);
-  await addDocsRuns(scope);
+  await addDocsRuns(scope, pullRequests);
   await addWideRuns(scope);
 }
 
@@ -293,7 +334,8 @@ async function pricing(db: Db, installationId: number, now: number) {
 }
 
 // The filter's conditions on a workflow_run row (always true for no filter). Jobs whose run we
-// never saw match no filter.
+// never saw match no filter. A folder is looked up in D1's own table, so a page filtered by one can
+// only read D1 (routes/signals.ts).
 function matching(filter: SignalFilter, alias: string) {
   const run = sql.raw(alias);
   const parts = [];
@@ -310,7 +352,7 @@ function matching(filter: SignalFilter, alias: string) {
     parts.push(sql`exists (select 1 from pull_request_paths f, json_each(f.areas) a
       where f.repository_id = ${run}.repository_id
         and f.pull_request_number = ${run}.pull_request_number and a.value = ${filter.path})`);
-  return parts.length ? sql`(${sql.join(parts, sql` and `)})` : sql`1`;
+  return parts.length ? sql`(${sql.join(parts, sql` and `)})` : sql`true`;
 }
 
 // The price of a minute on these labels in this repo, on the given day.
@@ -324,103 +366,105 @@ function rate(
   return minuteRate(book, labels, group, privacy.get(repositoryId) ?? null, at);
 }
 
+// Jobs that share a day, a runner, a name and who and what started them, summed.
+type JobGroup = {
+  day: number;
+  repositoryId: number;
+  repository: string;
+  workflow: string | null;
+  workflowPath: string | null;
+  job: string;
+  labels: string;
+  runnerGroupName: string | null;
+  person: string | null;
+  branch: string | null;
+  trigger: string | null;
+  pullRequestNumber: number | null;
+  machineId: string | null;
+} & Record<
+  | "jobs"
+  | "runs"
+  | "runMs"
+  | "billed"
+  | "shortJobs"
+  | "shortRunMs"
+  | "shortBilled"
+  | "waitedJobs"
+  | "waitedMs"
+  | "runnerFailedJobs"
+  | "runnerFailedMs"
+  | "runnerFailedBilled"
+  | "jobId"
+  | "runId"
+  | "runAttempt",
+  number
+>;
+
 // Every counted job (the usage report's filter) into the totals and the Breakdown; the short ones
 // on a billed runner into short-jobs, with the unused part of their last minute as its time and
 // cost; and the ones that waited for a runner into queue-waits, with the wait as its time. Picks
 // (runs-on: relayrunner) only wait for RelayRunner, so they don't count as waiting. With
-// `perJob`, only that repo's jobs for those three signals, one at a time with their runs.
+// `perJob`, only that repo's jobs for those three signals, one at a time with their runs. Answers what
+// it read about the jobs' pull requests.
 async function addJobs(scope: Scope) {
-  const { db, rows, installationId, since, perJob } = scope;
+  const { source, rows, installationId, since, perJob } = scope;
   const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
   const waited = sql`(${WAIT_MS} >= ${QUEUE_WAIT_MS} and not ${PICK})`;
   // A run counts once, on its first counted job (job_timing_run_idx), even across midnight.
-  const first = sql`(${timing.id} = (select min(k.id) from job_timing k
+  const first = sql`${timing.id} = (select min(k.id) from job_timing k
     where k.run_id = ${timing.runId} and k.run_attempt = ${timing.runAttempt}
       and k.started_at is not null and k.runner_name is not null
-      and coalesce(k.conclusion, '') != 'skipped'))`;
-  // Who started the run, and what: re-runs count as their own trigger.
-  const person = sql<string | null>`coalesce(${run.startedByLogin}, ${run.actorLogin})`;
-  const trigger = sql<
-    string | null
-  >`case when ${run.runAttempt} > 1 then 'rerun' else ${run.event} end`;
-  const found = await db
-    .select({
-      // Whole UTC days: a bound number divides as a real, so cast it back.
-      day: sql<number>`cast(${timing.completedAt} / ${DAY_MS} as integer) * ${DAY_MS}`,
-      repositoryId: timing.repositoryId,
-      repository: sql<string>`max(${timing.repositoryFullName})`,
-      workflow: timing.workflowName,
-      // job_timing doesn't know the workflow's file; its run does.
-      workflowPath: sql<string | null>`max(${run.workflowPath})`,
-      job: timing.name,
-      labels: timing.labels,
-      runnerGroupName: timing.runnerGroupName,
-      person,
-      branch: run.headBranch,
-      trigger,
-      // The folders the run's pull request changed, when we read them.
-      areas: paths.areas,
-      jobs: sql<number>`count(*)`,
-      runs: sql<number>`sum(${first})`,
-      runMs: sql<number>`sum(${DURATION_MS})`,
-      billed: sql<number>`sum(${BILLED_MINUTES})`,
-      shortJobs: sql<number>`sum(${isShort})`,
-      shortRunMs: sql<number>`sum(case when ${isShort} then ${DURATION_MS} else 0 end)`,
-      shortBilled: sql<number>`sum(case when ${isShort} then ${BILLED_MINUTES} else 0 end)`,
-      waitedJobs: sql<number>`sum(${waited})`,
-      waitedMs: sql<number>`sum(case when ${waited} then ${WAIT_MS} else 0 end)`,
-      runnerFailedJobs: sql<number>`sum(${RUNNER_FAILED})`,
-      runnerFailedMs: sql<number>`sum(case when ${RUNNER_FAILED} then ${DURATION_MS} else 0 end)`,
-      runnerFailedBilled: sql<number>`sum(case when ${RUNNER_FAILED} then ${BILLED_MINUTES} else 0 end)`,
-      // The one machine every job ran on, if there was one.
-      machineId: sql<string | null>`case when count(${timing.machineId}) = count(*)
-        and min(${timing.machineId}) = max(${timing.machineId}) then min(${timing.machineId}) end`,
-      // The job and its run, when grouped by job.
-      jobId: sql<number>`min(${timing.id})`,
-      runId: sql<number>`min(${timing.runId})`,
-      runAttempt: sql<number>`min(${timing.runAttempt})`,
-    })
-    .from(timing)
-    .leftJoin(run, and(eq(run.id, timing.runId), eq(run.runAttempt, timing.runAttempt)))
-    .leftJoin(
-      paths,
-      and(
-        eq(paths.repositoryId, run.repositoryId),
-        eq(paths.pullRequestNumber, run.pullRequestNumber),
-      ),
-    )
-    .where(
-      and(
-        eq(timing.installationId, installationId),
-        gte(timing.completedAt, new Date(since)),
-        RAN_ON_RUNNER,
-        matching(scope.filter, '"workflow_run"'),
+      and coalesce(k.conclusion, '') <> 'skipped')`;
+  const sumIf = (condition: SQL, value: SQL) =>
+    sql`sum(case when ${condition} then ${value} else 0 end)`;
+  // Re-runs count as their own trigger. The workflow's file comes from the run, since job_timing
+  // doesn't know it, and the machine is the one every job ran on, if there was one. The job and run
+  // ids are for `perJob`.
+  // The run's installation keeps Postgres from reading every workspace's runs for the join.
+  const found = await source.all<JobGroup>(sql`
+    select ${timing.completedAt} - ${timing.completedAt} % ${sql.raw(String(DAY_MS))} as day,
+      ${timing.repositoryId} as "repositoryId", ${timing.workflowName} as workflow,
+      ${timing.name} as job, ${LABELS_TEXT} as labels,
+      ${timing.runnerGroupName} as "runnerGroupName",
+      ${PERSON} as person, ${run.headBranch} as branch,
+      case when ${run.runAttempt} > 1 then 'rerun' else ${run.event} end as trigger,
+      ${run.pullRequestNumber} as "pullRequestNumber",
+      max(${timing.repositoryFullName}) as repository,
+      max(${run.workflowPath}) as "workflowPath",
+      count(*) as jobs, ${countIf(first)} as runs, sum(${DURATION_MS}) as "runMs",
+      sum(${BILLED_MINUTES}) as billed,
+      ${countIf(isShort)} as "shortJobs", ${sumIf(isShort, DURATION_MS)} as "shortRunMs",
+      ${sumIf(isShort, BILLED_MINUTES)} as "shortBilled",
+      ${countIf(waited)} as "waitedJobs", ${sumIf(waited, WAIT_MS)} as "waitedMs",
+      ${countIf(RUNNER_FAILED)} as "runnerFailedJobs",
+      ${sumIf(RUNNER_FAILED, DURATION_MS)} as "runnerFailedMs",
+      ${sumIf(RUNNER_FAILED, BILLED_MINUTES)} as "runnerFailedBilled",
+      case when count(${timing.machineId}) = count(*)
+        and min(${timing.machineId}) = max(${timing.machineId})
+        then min(${timing.machineId}) end as "machineId",
+      min(${timing.id}) as "jobId", min(${timing.runId}) as "runId",
+      min(${timing.runAttempt}) as "runAttempt"
+    from ${timing}
+    left join ${run} on ${run.id} = ${timing.runId} and ${run.runAttempt} = ${timing.runAttempt}
+      and ${run.installationId} = ${timing.installationId}
+    where ${timing.installationId} = ${installationId} and ${timing.completedAt} >= ${since}
+      and ${RAN_ON_RUNNER} and ${matching(scope.filter, '"workflow_run"')}
+      ${
         perJob
-          ? and(
-              eq(timing.repositoryFullName, perJob),
-              sql`(${isShort} or ${waited} or ${RUNNER_FAILED})`,
-            )
-          : undefined,
-      ),
-    )
-    .groupBy(
-      sql`1`,
-      timing.repositoryId,
-      timing.workflowName,
-      timing.name,
-      timing.labels,
-      timing.runnerGroupName,
-      person,
-      run.headBranch,
-      trigger,
-      paths.areas,
-      ...(perJob ? [timing.id] : []),
-    );
+          ? sql`and ${timing.repositoryFullName} = ${perJob}
+              and (${isShort} or ${waited} or ${RUNNER_FAILED})`
+          : sql``
+      }
+    group by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10${perJob ? sql`, ${timing.id}` : sql``}`);
+  // The folders each run's pull request changed, when we read them. Only the Breakdown shows them.
+  const pullRequests: PullRequests = perJob ? new Map() : await readPullRequests(scope, found);
   const breakdown = new DayBreakdown();
   const waits = new DayWaits();
   const billedOn = billedMinutesReader();
-  for (const row of found) {
-    const at = Number(row.day);
+  for (const { labels, ...group } of found) {
+    const areas = pullRequests.get(pullRequestKey(group))?.areas ?? null;
+    const row = { ...group, labels: JSON.parse(labels) as string[], areas };
+    const at = row.day;
     const perMinute = rate(scope, row.labels, row.runnerGroupName, row.repositoryId, at);
     const where = { day: at, repositoryId: row.repositoryId, repository: row.repository };
     const cost = billedOn(row.labels, row.runnerGroupName, row.runMs, row.billed) * perMinute;
@@ -429,7 +473,7 @@ async function addJobs(scope: Scope) {
       : undefined;
     if (!ref) {
       rows.add({ ...where, signal: TOTAL, subject: "" }, row.jobs, row.runMs, cost);
-      breakdown.add(where, row, { runs: Number(row.runs), runMs: Number(row.runMs), cost });
+      breakdown.add(where, row, { runs: row.runs, runMs: row.runMs, cost });
       if (row.waitedJobs) waits.add(where, row);
     } else if (row.waitedJobs) {
       // One job's wait: its own row, with no runner to name across jobs.
@@ -467,6 +511,7 @@ async function addJobs(scope: Scope) {
   }
   breakdown.addTo(rows);
   waits.addTo(rows);
+  return pullRequests;
 }
 
 // queue-waits rows per day, repo and runs-on labels, with the runner they went to: the machine
@@ -590,18 +635,30 @@ function subjectsOf(
 
 // The same workflow, matched by id once runs carry one and by name before that.
 const SAME_WORKFLOW = (a: string, b: string) =>
-  sql.raw(`${b}.workflow_id is ${a}.workflow_id and ${b}.workflow_name is ${a}.workflow_name`);
+  sql.raw(`${b}.workflow_id is not distinct from ${a}.workflow_id
+    and ${b}.workflow_name is not distinct from ${a}.workflow_name`);
 
 // A counted job's filter (RAN_ON_RUNNER), for the raw queries below.
 const COUNTED_JOB = sql.raw(
-  "j.started_at is not null and j.runner_name is not null and coalesce(j.conclusion, '') != 'skipped'",
+  "j.started_at is not null and j.runner_name is not null and coalesce(j.conclusion, '') <> 'skipped'",
 );
 
 // The columns addRunJobs reads, from a run `o` and its job `j`.
-const RUN_JOB_COLUMNS = sql.raw(`o.repository_id as repositoryId,
+const RUN_JOB_COLUMNS = sql.raw(`o.repository_id as "repositoryId",
   o.repository_full_name as repository, o.workflow_name as workflow, o.workflow_path as path,
-  o.id as runId, o.run_attempt as runAttempt, j.id as jobId, j.labels as labels,
-  j.runner_group_name as runnerGroupName, j.completed_at as completedAt`);
+  o.id as "runId", o.run_attempt as "runAttempt", j.id as "jobId", cast(j.labels as text) as labels,
+  j.runner_group_name as "runnerGroupName", j.completed_at as "completedAt"`);
+
+// How long a job `j` ran.
+const RAN_MS = sql.raw(
+  "case when j.completed_at < j.started_at then 0 else j.completed_at - j.started_at end",
+);
+
+// The columns of a job `j` that the signals about one job read.
+const JOB_COLUMNS = sql`j.repository_id as "repositoryId", j.repository_full_name as repository,
+  j.workflow_name as workflow, j.name as job, j.run_id as "runId", j.run_attempt as "runAttempt",
+  j.id as "jobId", cast(j.labels as text) as labels, j.runner_group_name as "runnerGroupName",
+  ${RAN_MS} as "runMs"`;
 
 type RunJobRow = {
   repositoryId: number;
@@ -621,9 +678,9 @@ type RunJobRow = {
 // workflow started on that branch before they finished. The time is each job's part after the
 // newer run started: what a concurrency group with cancel-in-progress would have saved.
 async function addSupersededRuns(scope: Scope) {
-  const { db, installationId, since, filter } = scope;
-  const found = await db.all<RunJobRow>(sql`
-    with older as (
+  const { source, installationId, since, filter } = scope;
+  const found = await source.all<RunJobRow>(sql`
+    with older as materialized (
       select o.*, (
         select min(n.run_started_at) from workflow_run n
         where n.repository_id = o.repository_id and n.head_branch = o.head_branch
@@ -635,7 +692,8 @@ async function addSupersededRuns(scope: Scope) {
         and o.event in ('push', 'pull_request') and o.run_started_at is not null
         and o.head_branch != coalesce(o.default_branch, 'main') and ${matching(filter, "o")}
     )
-    select ${RUN_JOB_COLUMNS}, j.completed_at - max(j.started_at, o.newer_at) as runMs
+    select ${RUN_JOB_COLUMNS}, j.completed_at
+        - case when o.newer_at > j.started_at then o.newer_at else j.started_at end as "runMs"
     from older o
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
     where o.newer_at is not null and j.completed_at > o.newer_at and j.completed_at >= ${since}
@@ -646,9 +704,9 @@ async function addSupersededRuns(scope: Scope) {
 // Push runs whose commit also ran the same workflow from a pull request. The push run is the
 // extra one, so its jobs are the time and cost; the count is commits.
 async function addSameCommitRuns(scope: Scope) {
-  const { db, installationId, since, filter } = scope;
-  const found = await db.all<RunJobRow>(sql`
-    select ${RUN_JOB_COLUMNS}, max(0, j.completed_at - j.started_at) as runMs
+  const { source, installationId, since, filter } = scope;
+  const found = await source.all<RunJobRow>(sql`
+    select ${RUN_JOB_COLUMNS}, ${RAN_MS} as "runMs"
     from workflow_run o
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
     where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
@@ -672,30 +730,56 @@ const FIRST_RUNS = ({
   and o.github_updated_at >= ${since} and o.event in ('push', 'pull_request')
   and o.run_attempt = 1 and ${matching(filter, "o")}`;
 
+// Pull requests one query lists: D1 takes at most 100 KB of SQL.
+const LISTED_PULL_REQUESTS = 2_000;
+
 // Runs for pull requests that only changed docs (src/checks/pull-request-paths.ts). A run whose files we
 // haven't read counts when its commit or pull request title starts with docs: or docs(scope):, the
 // Conventional Commits type for documentation. Workflows with "doc" in their name are left out,
 // since building docs is their job.
-async function addDocsRuns(scope: Scope) {
-  const { db, since } = scope;
-  const found = await db.all<RunJobRow>(sql`
-    select ${RUN_JOB_COLUMNS}, max(0, j.completed_at - j.started_at) as runMs
-    from workflow_run o
-    join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
-    left join pull_request_paths p on p.repository_id = o.repository_id
-      and p.pull_request_number = o.pull_request_number
-    where ${FIRST_RUNS(scope)} and j.completed_at >= ${since} and ${COUNTED_JOB}
-      and coalesce(p.docs_only,
-        lower(o.display_title) like 'docs:%' or lower(o.display_title) like 'docs(%')
-      and lower(coalesce(o.workflow_name, '')) not like '%doc%'`);
+async function addDocsRuns(scope: Scope, pullRequests?: PullRequests) {
+  const { source, since } = scope;
+  pullRequests ??= await firstRunPullRequests(scope);
+  const jobsWhere = (matches: SQL) =>
+    source.all<RunJobRow & { pullRequestNumber: number | null }>(sql`
+      select ${RUN_JOB_COLUMNS}, ${RAN_MS} as "runMs",
+        o.pull_request_number as "pullRequestNumber"
+      from workflow_run o
+      join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
+      where ${FIRST_RUNS(scope)} and j.completed_at >= ${since} and ${COUNTED_JOB}
+        and lower(coalesce(o.workflow_name, '')) not like '%doc%' and (${matches})`);
+  const titled = await jobsWhere(
+    sql`lower(o.display_title) like 'docs:%' or lower(o.display_title) like 'docs(%'`,
+  );
+  const found = titled.filter((job) => !pullRequests.has(pullRequestKey(job)));
+  const docs = [...pullRequests.values()].filter(({ docsOnly }) => docsOnly);
+  for (let at = 0; at < docs.length; at += LISTED_PULL_REQUESTS) {
+    // Numbers from the database, written out since D1 takes at most 100 values.
+    const listed = docs
+      .slice(at, at + LISTED_PULL_REQUESTS)
+      .map((each) => `(${Number(each.repositoryId)}, ${Number(each.pullRequestNumber)})`)
+      .join(", ");
+    const jobs = await jobsWhere(
+      sql`(o.repository_id, o.pull_request_number) in (values ${sql.raw(listed)})`,
+    );
+    for (const job of jobs) found.push(job);
+  }
   addRunJobs(scope, "docs-changes", found, true);
+}
+
+// The pull requests of the scope's first runs, for a list of docs runs alone.
+async function firstRunPullRequests(scope: Scope) {
+  const refs = await scope.source.all<PullRequestRef>(sql`
+    select distinct o.repository_id as "repositoryId", o.pull_request_number as "pullRequestNumber"
+    from workflow_run o where ${FIRST_RUNS(scope)} and o.pull_request_number is not null`);
+  return readPullRequests(scope, refs);
 }
 
 // Runs on a branch other than the default that started FANOUT_JOBS jobs or more, usually a full
 // matrix. All their jobs count, since a smaller matrix before merge is what would save time.
 async function addWideRuns(scope: Scope) {
-  const { db, since } = scope;
-  const found = await db.all<RunJobRow>(sql`
+  const { source, since } = scope;
+  const found = await source.all<RunJobRow>(sql`
     with wide as materialized (
       select o.id, o.run_attempt from workflow_run o
       join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
@@ -703,7 +787,7 @@ async function addWideRuns(scope: Scope) {
         and o.head_branch != coalesce(o.default_branch, 'main')
       group by o.id, o.run_attempt having count(*) >= ${FANOUT_JOBS}
     )
-    select ${RUN_JOB_COLUMNS}, max(0, j.completed_at - j.started_at) as runMs
+    select ${RUN_JOB_COLUMNS}, ${RAN_MS} as "runMs"
     from wide w
     join workflow_run o on o.id = w.id and o.run_attempt = w.run_attempt
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
@@ -841,15 +925,15 @@ type SlowestJobRow = JobRow & { completedAt: number; aloneMs: number };
 // going on that job alone. Jobs that wait for others (needs:) start after them, so they're left
 // out; so are picks, which finish first.
 async function addSlowestJobs(scope: Scope) {
-  const { db, installationId, since, filter } = scope;
-  const found = await db.all<SlowestJobRow>(sql`
+  const { source, installationId, since, filter } = scope;
+  const found = await source.all<SlowestJobRow>(sql`
     with ranked as (
-      select ${timing.repositoryId} as repositoryId, ${timing.repositoryFullName} as repository,
-        ${timing.workflowName} as workflow, ${timing.name} as job, ${timing.id} as jobId,
-        ${timing.runId} as runId,
-        ${timing.runAttempt} as runAttempt, ${timing.startedAt} as startedAt,
-        ${timing.completedAt} as completedAt,
-        row_number() over latest as rank, lead(${timing.completedAt}) over latest as nextAt
+      select ${timing.repositoryId} as "repositoryId", ${timing.repositoryFullName} as repository,
+        ${timing.workflowName} as workflow, ${timing.name} as job, ${timing.id} as "jobId",
+        ${timing.runId} as "runId",
+        ${timing.runAttempt} as "runAttempt", ${timing.startedAt} as "startedAt",
+        ${timing.completedAt} as "completedAt",
+        row_number() over latest as "rank", lead(${timing.completedAt}) over latest as "nextAt"
       from ${timing}
       where ${timing.installationId} = ${installationId} and ${timing.completedAt} >= ${since}
         and ${RAN_ON_RUNNER} and not ${PICK}
@@ -857,11 +941,13 @@ async function addSlowestJobs(scope: Scope) {
         partition by ${timing.runId}, ${timing.runAttempt} order by ${timing.completedAt} desc
       )
     )
-    select k.repositoryId, k.repository, k.workflow, k.job, r.workflow_path as path, k.runId,
-      k.runAttempt, k.jobId, k.completedAt, k.completedAt - k.nextAt as aloneMs
+    select k."repositoryId", k.repository, k.workflow, k.job, r.workflow_path as path, k."runId",
+      k."runAttempt", k."jobId", k."completedAt", k."completedAt" - k."nextAt" as "aloneMs"
     from ranked k
-    left join workflow_run r on r.id = k.runId and r.run_attempt = k.runAttempt
-    where k.rank = 1 and k.startedAt < k.nextAt and k.completedAt - k.nextAt >= ${SLOWEST_JOB_MS}
+    left join workflow_run r on r.id = k."runId" and r.run_attempt = k."runAttempt"
+      and r.installation_id = ${installationId}
+    where k."rank" = 1 and k."startedAt" < k."nextAt"
+      and k."completedAt" - k."nextAt" >= ${SLOWEST_JOB_MS}
       and ${matching(filter, "r")}`);
   for (const job of found)
     addJob(scope, "slowest-job", utcDay(job.completedAt), job, job.aloneMs, 0);
@@ -870,8 +956,8 @@ async function addSlowestJobs(scope: Scope) {
 // Finished jobs and their stored steps (job_timing.steps), for the step signals: serial-setup
 // and service-waits. Jobs that already ran steps at the same time are left out of both.
 async function addStepJobs(scope: Scope) {
-  const { db, installationId, since, filter } = scope;
-  const found = await db.all<
+  const { source, installationId, since, filter } = scope;
+  const found = await source.all<
     JobRow & {
       labels: string;
       runnerGroupName: string | null;
@@ -880,13 +966,11 @@ async function addStepJobs(scope: Scope) {
       steps: string;
     }
   >(sql`
-    select j.repository_id as repositoryId, j.repository_full_name as repository,
-      j.workflow_name as workflow, j.name as job, r.workflow_path as path, j.run_id as runId,
-      j.run_attempt as runAttempt, j.id as jobId, j.labels as labels,
-      j.runner_group_name as runnerGroupName, j.completed_at as completedAt,
-      max(0, j.completed_at - j.started_at) as runMs, j.steps as steps
+    select ${JOB_COLUMNS}, r.workflow_path as path, j.completed_at as "completedAt",
+      cast(j.steps as text) as steps
     from job_timing j
     left join workflow_run r on r.id = j.run_id and r.run_attempt = j.run_attempt
+      and r.installation_id = j.installation_id
     where j.installation_id = ${installationId} and j.completed_at >= ${since}
       and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}`);
   for (const job of found) {
@@ -938,20 +1022,16 @@ export function stepSignals(steps: StepTime[], jobMs: number): [SignalId, number
 // keeps a rollup inside the days it replaces. Starts from the window's re-run attempts, so only
 // those runs' jobs are read (job_timing_run_idx).
 async function addFlakyJobs(scope: Scope) {
-  const { db, installationId, since, filter } = scope;
-  const found = await db.all<
+  const { source, installationId, since, filter } = scope;
+  const found = await source.all<
     JobRow & { labels: string; runnerGroupName: string | null; passedAt: number; runMs: number }
   >(sql`
-    select j.repository_id as repositoryId, j.repository_full_name as repository,
-      j.workflow_name as workflow, j.name as job, o.workflow_path as path, j.run_id as runId,
-      j.run_attempt as runAttempt, j.id as jobId, j.labels as labels,
-      j.runner_group_name as runnerGroupName, p.completed_at as passedAt,
-      max(0, j.completed_at - j.started_at) as runMs
+    select ${JOB_COLUMNS}, o.workflow_path as path, p.completed_at as "passedAt"
     from workflow_run o
     join job_timing p on p.run_id = o.id and p.run_attempt = o.run_attempt
       and p.conclusion = 'success' and p.completed_at >= ${since}
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt - 1 and j.name = p.name
-      and j.conclusion in ('failure', 'timed_out') and coalesce(j.ran_steps, 1) = 1
+      and j.conclusion in ('failure', 'timed_out') and coalesce(j.ran_steps, true)
     where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
       and o.run_attempt > 1 and ${COUNTED_JOB} and ${matching(filter, "o")}`);
   for (const job of found) {
@@ -1033,7 +1113,7 @@ export async function signalsReport(
   db: Db,
   workspace: { id: string; installationId: number | null },
   range?: DayRange,
-  { breakdown = true, filter = {}, now = Date.now() }: ReportOptions = {},
+  { breakdown = true, filter = {}, now = Date.now(), source }: ReportOptions = {},
 ): Promise<SignalsReport> {
   const filtered = isFiltered(filter);
   range ??= lastUtcDays(30, now);
@@ -1048,9 +1128,12 @@ export async function signalsReport(
   }
   const rows = new Rows({ wholeRange: true, until: range.end });
   const since = range.start;
-  const prices = await pricing(db, installationId, now);
-  await addAll({ db, ...prices, rows, installationId, since, filter });
-  const trend = await filterTrend(db, installationId, filter, range);
+  const [prices, trend] = await Promise.all([
+    pricing(db, installationId, now),
+    filterTrend(db, installationId, filter, range),
+  ]);
+  source ??= d1Source(db, installationId);
+  await addAll({ db, source, ...prices, rows, installationId, since, filter });
   const found = rows.values().map((row) => ({
     ...row,
     repository: row.repositoryFullName,
@@ -1063,9 +1146,15 @@ export async function signalsReport(
   };
 }
 
-type ReportOptions = { breakdown?: boolean; filter?: SignalFilter; now?: number };
+type ReportOptions = {
+  breakdown?: boolean;
+  filter?: SignalFilter;
+  now?: number;
+  /** Where a filtered page reads single jobs and runs from: D1 when there is none. */
+  source?: JobSource;
+};
 
-const isFiltered = (filter: SignalFilter) => Object.values(filter).some(Boolean);
+export const isFiltered = (filter: SignalFilter) => Object.values(filter).some(Boolean);
 
 // One signal, total or Breakdown value summed over the range: a repo and subject's day rows.
 type FoundRow = {
@@ -1242,7 +1331,7 @@ async function filterTrend(
 const MAX_RUNS = 50;
 
 // Which queries find each signal, for signalRuns.
-const FINDERS: Record<SignalId, (scope: Scope) => Promise<void>> = {
+const FINDERS: Record<SignalId, (scope: Scope) => Promise<unknown>> = {
   "no-concurrency": addSupersededRuns,
   "same-commit": addSameCommitRuns,
   "short-jobs": addJobs,
@@ -1265,14 +1354,16 @@ export async function signalRuns(
   installationId: number | null,
   row: SignalRowRef,
   range: DayRange,
-  { filter = {}, now = Date.now() }: { filter?: SignalFilter; now?: number } = {},
+  { filter = {}, now = Date.now(), source }: Omit<ReportOptions, "breakdown"> = {},
 ): Promise<SignalRunsReport> {
   range = atMost(range, LIVE_DAYS, now);
   const days = dayCount(range);
   if (installationId === null) return { days, runs: [], total: 0 };
+  source ??= d1Source(db, installationId);
   const hits = new RunHits(row, range.end);
   await FINDERS[row.signal]({
     db,
+    source,
     ...(await pricing(db, installationId, now)),
     rows: hits,
     installationId,
@@ -1283,19 +1374,14 @@ export async function signalRuns(
   });
   const all = hits.runs();
   const listed = all.slice(0, MAX_RUNS);
+  const ids = listed.map((hit) => sql`${hit.runId}`);
   const found = listed.length
-    ? await db
-        .select()
-        .from(run)
-        .where(
-          and(
-            eq(run.installationId, installationId),
-            inArray(
-              run.id,
-              listed.map((hit) => hit.runId),
-            ),
-          ),
-        )
+    ? await selectRows(
+        source,
+        getTableColumns(run),
+        sql`from ${run} where ${run.installationId} = ${installationId}
+          and ${run.id} in (${sql.join(ids, sql`, `)})`,
+      )
     : [];
   const byAttempt = new Map(found.map((each) => [`${each.id}:${each.runAttempt}`, each]));
   const runs = listed.map((hit): SignalRun => {
@@ -1351,7 +1437,8 @@ class RunHits implements Sink {
       runMs: 0,
       cost: 0,
     };
-    hit.jobId ??= ref.jobId;
+    // The run's first job, whichever order the database answers in.
+    if (ref.jobId !== null) hit.jobId = Math.min(hit.jobId ?? ref.jobId, ref.jobId);
     hit.runMs += Number(runMs);
     hit.cost += cost;
     this.#runs.set(id, hit);

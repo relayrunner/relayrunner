@@ -891,6 +891,37 @@ describe("GET /api/signals", () => {
     expect(docs).toMatchObject({ count: 2, minutes: 80 });
   });
 
+  test("counts each docs run once, however many pull requests there are", async () => {
+    const ctx = await connectedWorkspace();
+    const COUNT = 2_100;
+    const numbers = `with recursive n(i) as (select 1 union all select i + 1 from n where i < ${COUNT})`;
+    const repo = `${ctx.installationId}, ${ctx.repositoryId}, 'acme/app'`;
+    const first = 50_000_000;
+    const at = NOW - 60 * MINUTE;
+    // Every other one is titled as docs too.
+    await env.DB.batch(
+      [
+        `insert into workflow_run (id, run_attempt, installation_id, repository_id,
+          repository_full_name, workflow_name, display_title, event, head_branch, head_sha,
+          pull_request_number, status, github_updated_at, created_at, updated_at)
+        ${numbers} select ${first} + i, 1, ${repo}, 'CI', case i % 2 when 0 then 'docs: x' end,
+          'pull_request', 'b' || i, 'sha' || i, i, 'completed', ${at}, ${at}, ${at} from n`,
+        `insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id,
+          run_attempt, workflow_name, name, labels, conclusion, runner_name, started_at,
+          completed_at, created_at, updated_at)
+        ${numbers} select ${first} + i, ${repo}, ${first} + i, 1, 'CI', 'test',
+          '["ubuntu-latest"]', 'success', 'runner', ${at - MINUTE}, ${at}, ${at}, ${at} from n`,
+        `insert into pull_request_paths (installation_id, repository_id, pull_request_number,
+          head_sha, areas, docs_only, read_at)
+        ${numbers} select ${ctx.installationId}, ${ctx.repositoryId}, i, 'sha', '["docs"]', 1, ${at}
+          from n`,
+      ].map((query) => env.DB.prepare(query)),
+    );
+    const { signals } = await report(ctx.cookie, "&repo=acme/app");
+    const docs = signals.find((signal) => signal.id === "docs-changes");
+    expect(docs).toMatchObject({ count: COUNT, minutes: COUNT });
+  });
+
   test("keeps a filtered page to the days single jobs cover", async () => {
     const ctx = await connectedWorkspace();
     const res = await testing.call(env, "/signals?days=90&repo=acme/app", ctx.cookie);

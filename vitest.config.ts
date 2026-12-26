@@ -36,6 +36,9 @@ export default defineConfig({
   test: {
     // Generous for slow CI runners: an API test that enrolls a machine makes dozens of requests.
     testTimeout: 15_000,
+    // Starting a test Postgres (apps/api/src/testing-history.ts) can take over ten seconds when every
+    // core is busy.
+    hookTimeout: 30_000,
     setupFiles: ["tests/no-network.ts"],
     projects: [
       // Most files share one module graph per worker, so each doesn't load the app again. That

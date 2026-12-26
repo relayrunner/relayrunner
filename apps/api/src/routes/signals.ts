@@ -4,7 +4,9 @@ import type { AppEnv } from "../app.ts";
 import type { schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
+import { type JobSource, withJobSource } from "../reports/job-source.ts";
 import {
+  isFiltered,
   lastUtcDays,
   type SignalFilter,
   signalRuns,
@@ -52,8 +54,20 @@ export async function signalsResponse(
   const query = c.req.query();
   const breakdown = query.breakdown !== "0";
   const filter = parseFilter(query);
-  return c.json(await signalsReport(c.var.db, workspace, days(query), { breakdown, filter }));
+  const range = days(query);
+  const report = (source?: JobSource) =>
+    signalsReport(c.var.db, workspace, range, { breakdown, filter, source });
+  // Unfiltered, the page reads only the days the hourly task saved, which are in D1.
+  return c.json(await (isFiltered(filter) ? fromJobs(c, filter, report) : report()));
 }
+
+// D1 for the admin routes, which have no workspace of their own to check the flag for, and for a
+// page filtered by folder: the folders pull requests changed aren't in Postgres.
+const fromJobs = <T>(
+  c: Context<AppEnv>,
+  filter: SignalFilter,
+  report: (source?: JobSource) => Promise<T>,
+) => (c.var.workspace && !filter.path ? withJobSource(c, report) : report());
 
 // One signal row: ?signal=, with the row's ?in= repo and ?subject=.
 const RowQuery = z.object({
@@ -74,13 +88,13 @@ export const signalRoutes = new Hono<AppEnv>()
     const row = RowQuery.safeParse(query);
     if (!row.success) throw new AppError("INVALID_REQUEST");
     const { signal, in: repository, subject } = row.data;
-    return c.json(
-      await signalRuns(
-        c.var.db,
-        c.var.workspace.installationId,
-        { signal, repository, subject },
-        days(query),
-        { filter: parseFilter(query) },
-      ),
-    );
+    const range = days(query);
+    const filter = parseFilter(query);
+    const { installationId } = c.var.workspace;
+    const report = (source?: JobSource) =>
+      signalRuns(c.var.db, installationId, { signal, repository, subject }, range, {
+        filter,
+        source,
+      });
+    return c.json(await fromJobs(c, filter, report));
   });
