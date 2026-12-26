@@ -17,7 +17,7 @@ import {
 } from "@relayrunner/runner-order";
 import { and, asc, count, eq, inArray, type SQL } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
-import { sha256Hex } from "../machines/machines.ts";
+import { sha256Hex } from "../sha256.ts";
 
 /** Where an order came from: the workspace's, the repository's own, or a router config's. */
 export type RunnerOrderScope = "workspace" | "repository" | "router";

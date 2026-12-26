@@ -9,7 +9,7 @@ import { log } from "../log.ts";
 import { errorMessage } from "../errors.ts";
 import { clip } from "../operator/feedback.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
-import { isOverloaded } from "./retry.ts";
+import { isOverloaded } from "./errors.ts";
 
 /** From here a query is logged, counting its wait for the queries ahead of it. */
 const SLOW_QUERY_MS = 1000;

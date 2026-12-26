@@ -9,7 +9,7 @@
 import type { RunFilters } from "@relayrunner/api-types";
 import type { JobOwner } from "./reports/job-sql.ts";
 import type { Window } from "./reports/report-window.ts";
-import { sha256Hex } from "./machines/machines.ts";
+import { sha256Hex } from "./sha256.ts";
 import { log } from "./log.ts";
 
 /** How long rows of a window that has ended are kept. */

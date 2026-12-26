@@ -8,7 +8,7 @@
 // (provider-health.ts), and a new billing month starts clean. Standard runners cost public repos
 // nothing, so a public repo's job on one never waits out, or uses up the trial of, a refusal.
 
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
 import { isStandardGitHubLabel } from "../providers/catalog/cloud-providers.ts";
 import type { RouteRequest, WalkOrder } from "./routing.ts";
 

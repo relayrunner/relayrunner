@@ -21,6 +21,7 @@ import type { Unhealthy } from "./routing.ts";
 import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 import { openStalls, recordStalls } from "../alerts/provider-stalls.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
 
 const table = schema.jobTiming;
 
@@ -28,13 +29,6 @@ const table = schema.jobTiming;
 export const TRIP_AFTER = 3;
 // Only jobs whose outcome is this recent count toward a trip.
 export const WINDOW_MS = 30 * 60_000;
-// The first wait before a trial job, doubled after each failed trial up to MAX_BACKOFF_MS.
-export const FIRST_BACKOFF_MS = 10 * 60_000;
-export const MAX_BACKOFF_MS = 60 * 60_000;
-// A trial job with no outcome after this long (cancelled before GitHub queued it, say) lets
-// another one through.
-export const TRIAL_TIMEOUT_MS = 30 * 60_000;
-
 /** A runner type's state in one workspace. Healthy entries are kept only to remember `clearedAt`. */
 export interface LabelHealth {
   key: HostedProviderId;
@@ -165,13 +159,6 @@ export function stalledRunners(states: Map<string, LabelHealth>, now: number): S
 
 /** What a pick does with a runner type: take it, take it as the trial job, or skip it. */
 export type HealthGate = "ok" | "trial" | Unhealthy;
-
-/** Whether a tripped runner may take its trial job: its timer ran out, and no trial is out. */
-export const trialDue = (
-  state: { retryAt: number; trialAt: number | null },
-  now: number,
-): boolean =>
-  now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS);
 
 /** What a pick does with a runner type. A `peek` never answers a trial, as with missGate. */
 export function healthGate(state: LabelHealth | undefined, now: number, peek = false): HealthGate {

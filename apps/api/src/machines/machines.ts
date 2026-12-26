@@ -25,6 +25,7 @@ import type { MachineSharing } from "@relayrunner/activity";
 import { isolatedLabels, machineLabels } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import { sha256Hex } from "../sha256.ts";
 
 // Machine tokens: what `relayrunner connect` holds after enrolling, and sends on the MachineLink
 // WebSocket upgrade. Only their SHA-256 is stored, so a leaked database can't impersonate a
@@ -34,11 +35,6 @@ export const MACHINE_TOKEN_PREFIX = "rrm_";
 export function generateMachineToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return MACHINE_TOKEN_PREFIX + base64Url(bytes);
-}
-
-export async function sha256Hex(value: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**

@@ -15,7 +15,7 @@ import { and, eq } from "drizzle-orm";
 import { symmetricDecrypt, symmetricEncrypt } from "better-auth/crypto";
 import { getOAuth2Tokens, refreshAccessTokenRequest, type OAuth2Tokens } from "better-auth/oauth2";
 import { type Db, schema } from "../db/index.ts";
-import { isRetryable } from "../db/retry.ts";
+import { isRetryable } from "../db/errors.ts";
 import { log } from "../log.ts";
 
 const TOKEN_ENDPOINT = "https://github.com/login/oauth/access_token";

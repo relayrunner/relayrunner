@@ -1,8 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1, overloadedD1 } from "../testing-d1.ts";
+import { isOverloaded, isRetryable } from "./errors.ts";
 import {
-  isOverloaded,
-  isRetryable,
   outlastOverload,
   retryOverloadedReads,
   retryRepeatable,
