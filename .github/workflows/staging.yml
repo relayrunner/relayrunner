@@ -101,8 +101,6 @@ jobs:
         continue-on-error: true
         env:
           HISTORY_DATABASE_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          # The PlanetScale id of the staging branch, the only one a reset may wipe.
-          HISTORY_RESET_BRANCH: 91b1gj8vr0he
         run: |
           if [ -z "$HISTORY_DATABASE_URL" ]; then
             echo "::error::No STAGING_HISTORY_DATABASE_URL secret (docs/history-database.md)."

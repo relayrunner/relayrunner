@@ -21,16 +21,14 @@
 import { readFileSync } from "node:fs";
 import { setTimeout } from "node:timers/promises";
 import { type Client, escapeLiteral } from "pg";
+import { copyingTo } from "../src/postgres-copy/state.ts";
 import { parseJsonc } from "./container-images.ts";
 import { postgresMigrations } from "./postgres-migrations.ts";
 import { createDatabase, migrationNames, postgresSchema } from "./postgres-schema.ts";
 import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
-const TARGETS = {
-  staging: { branch: BRANCHES.staging, hyperdrive: "relayrunner-staging-app" },
-  production: { branch: BRANCHES.production, hyperdrive: "relayrunner-app" },
-};
+const HYPERDRIVE = { staging: "relayrunner-staging-app", production: "relayrunner-app" };
 // As many as the history database's configuration has. Cloudflare's own default is 60, more than a
 // small Postgres server has room for.
 const CONNECTIONS = 15;
@@ -42,7 +40,7 @@ if (target !== "staging" && target !== "production")
   throw new Error("Say which: staging or production.");
 const reset = flags.includes("--reset");
 if (reset && target === "production") throw new Error("Only staging can be reset.");
-const { branch, hyperdrive } = TARGETS[target];
+const hyperdrive = HYPERDRIVE[target];
 
 const url = serverUrl("APP_POSTGRES_URL");
 type Vars = { APP_DATABASE?: string; APP_DATABASE_COPY?: string };
@@ -53,11 +51,12 @@ const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.
 };
 const { vars } = target === "staging" ? config.env.staging : config;
 const onPostgres = vars.APP_DATABASE === "postgres";
-// Without the copier (src/postgres-copy), the database starts with nothing but the migrations' rows.
-const startsEmpty = onPostgres && !vars.APP_DATABASE_COPY;
+/** Whether the Worker runs the copier (src/postgres-copy). */
+const copies = Boolean(vars.APP_DATABASE_COPY);
 
 const server = await connect();
-if (!isBranch(server, branch)) throw new Error(`APP_POSTGRES_URL isn't ${target}'s branch.`);
+if (!isBranch(server, BRANCHES[target]))
+  throw new Error(`APP_POSTGRES_URL isn't ${target}'s branch.`);
 
 const { rows, ...schema } = postgresSchema();
 try {
@@ -148,7 +147,7 @@ async function build() {
   await server.query(`alter database ${DATABASE} set idle_in_transaction_session_timeout = '15s'`);
   const statements = [...schema.functions, ...schema.tables, ...schema.indexes];
   // The rows the migrations add. Otherwise they come from D1 with the others.
-  if (startsEmpty) statements.push(...rows);
+  if (onPostgres && !copies) statements.push(...rows);
   statements.push(
     // Not one of the app's tables, so it has a schema of its own.
     "create schema app_migrations",
@@ -190,10 +189,8 @@ async function addForeignKeys() {
 /** Whether rows still come from D1: until the app runs on this database and the copy has finished. */
 async function isCopying(client: Client) {
   if (!onPostgres) return true;
-  const { rows } = await client.query("select to_regclass('d1_copy.state') as made");
-  if (!rows[0]!.made) return !startsEmpty;
-  const { rowCount } = await client.query("select 1 from d1_copy.state where copying_to = 'd1'");
-  return !rowCount;
+  const to = await copyingTo(client);
+  return to ? to !== "d1" : copies;
 }
 
 async function copyFinished() {

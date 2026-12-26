@@ -3,6 +3,7 @@ import { withPgClient } from "../db/pg-client.ts";
 import type { Bindings } from "../env.ts";
 import { log } from "../log.ts";
 import { IS_USED, PACE, sleep, STATE, Superseded, TURN } from "./run.ts";
+import { copyingTo } from "./state.ts";
 import { ToPostgres } from "./to-postgres.ts";
 import {
   CHANGES,
@@ -45,7 +46,7 @@ class Finish extends ToPostgres {
   async finishOrWait() {
     const until = Date.now() + WAIT_MS;
     for (;;) {
-      const to = await this.copyingTo();
+      const to = await copyingTo(this.client);
       if (to === "d1") return true;
       if (!to) await this.startState();
       // After a reset there's nothing to copy.
@@ -57,13 +58,6 @@ class Finish extends ToPostgres {
       if (Date.now() > until) return false;
       await sleep(250);
     }
-  }
-
-  private async copyingTo() {
-    const { rows: made } = await this.client.query("select to_regclass('d1_copy.state') as state");
-    if (!made[0].state) return null;
-    const { rows } = await this.client.query("select copying_to from d1_copy.state");
-    return rows[0]?.copying_to as "d1" | "postgres" | null;
   }
 
   /** Nothing was ever copied. One request at a time, because two can't make the same schema at once. */

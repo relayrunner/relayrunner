@@ -21,7 +21,7 @@ export const serverClient = (url: URL) =>
  * Whether a client goes to this PlanetScale branch, or to a Postgres on this machine. Check it
  * before dropping anything, so a wrong URL can't wipe another branch.
  */
-export function isBranch(client: pg.Client, id: string | undefined) {
+export function isBranch(client: pg.Client, id: string) {
   // PlanetScale's usernames are `<role>.<branch id>`, and the branch id is what picks the branch,
   // even through a tunnel on this machine. Read from the client, since a URL's query can override
   // both.

@@ -1,4 +1,6 @@
+import type { Client } from "pg";
 import type { Bindings, Env } from "../env.ts";
+import { copyingTo } from "../postgres-copy/state.ts";
 import { postgresD1 } from "./postgres.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
@@ -21,8 +23,14 @@ export function withAppDatabase(bindings: Bindings): Env {
   return {
     ...env,
     DB: postgresD1(async () => {
-      await copyFinished(bindings);
-      return connect(env.APP_DB!);
+      const client = await connect(env.APP_DB!);
+      try {
+        await copyFinished(bindings, client);
+      } catch (error) {
+        client.end().catch(() => {});
+        throw error;
+      }
+      return client;
     }, IDLE_MS),
   };
 }
@@ -48,13 +56,15 @@ const complete = new WeakSet<Hyperdrive>();
  * Right after the switch from D1, the first queries wait until the last rows are copied, which
  * whichever comes first does (src/postgres-copy/finish.ts).
  */
-async function copyFinished(bindings: Bindings) {
+async function copyFinished(bindings: Bindings, client: Client) {
   if (!copiesAppDatabase(bindings) || complete.has(bindings.APP_DB!)) return;
-  // Imported here so that a Worker on D1 doesn't load it.
-  const { finishCopy } = await import("../postgres-copy/finish.ts");
-  // Worded so that isRetryable takes it.
-  if (!(await finishCopy(bindings)))
-    throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
+  if ((await copyingTo(client)) !== "d1") {
+    // Imported here because only the first minutes after the switch need it.
+    const { finishCopy } = await import("../postgres-copy/finish.ts");
+    // Worded so that isRetryable takes it.
+    if (!(await finishCopy(bindings)))
+      throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
+  }
   complete.add(bindings.APP_DB!);
 }
 
