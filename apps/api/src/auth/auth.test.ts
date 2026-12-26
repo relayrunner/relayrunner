@@ -17,8 +17,8 @@ const kept = (env: Env) =>
     return auth;
   });
 
-// Long enough for an instance that isn't going to be kept to have been turned down.
-const turnedDown = async (auth: ReturnType<typeof createAuth>) => {
+// Long enough for an instance to have been kept or turned down.
+const settled = async (auth: ReturnType<typeof createAuth>) => {
   await auth.$context;
   await new Promise((resolve) => setTimeout(resolve, 10));
 };
@@ -45,6 +45,8 @@ describe("the auth instance", () => {
     const first = createAuth(env);
     const second = createAuth(env);
     expect(second).not.toBe(first);
+    // `kept` builds more while it waits, and on Postgres those can start sooner.
+    await Promise.all([settled(first), settled(second)]);
     expect([first, second]).toContain(await kept(env));
   });
 
@@ -53,7 +55,7 @@ describe("the auth instance", () => {
     let overloadEndsAt = Infinity;
     const env = { ...base, DB: overloadedD1(base.DB, () => overloadEndsAt) };
     const troubled = createAuth(env);
-    await turnedDown(troubled);
+    await settled(troubled);
 
     overloadEndsAt = 0;
     expect(await kept(env)).not.toBe(troubled);
@@ -62,14 +64,14 @@ describe("the auth instance", () => {
   test("one that started before the resources' table existed isn't kept", async () => {
     const env = await createTestEnv({ before: "20261111023149_agent_oauth.sql" });
     const early = createAuth(env);
-    await turnedDown(early);
+    await settled(early);
     expect(createAuth(env)).not.toBe(createAuth(env));
   });
 
   test("on Postgres, where a request has its own connection, none is kept", async () => {
     const base = await createTestEnv();
     const env = { ...base, APP_DATABASE: "postgres", APP_DB: {} as Hyperdrive };
-    await turnedDown(createAuth(env));
+    await settled(createAuth(env));
     expect(createAuth(env)).not.toBe(createAuth(env));
   });
 
