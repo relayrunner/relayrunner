@@ -1,7 +1,8 @@
 // A minimal client for GitHub's self-hosted runner protocol, which has no public spec. It uses only
 // fetch and WebCrypto so it runs in a Durable Object.
-import { desc } from "drizzle-orm";
-import { edgeCache } from "../report-cache.ts";
+import { isNewerVersion } from "@relayrunner/machine-protocol";
+import { and, eq, isNull } from "drizzle-orm";
+import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 import { type Db, schema } from "../db/index.ts";
 import { GitHubError } from "../github/github-api.ts";
@@ -375,12 +376,14 @@ export async function waitForJob(
 }
 
 const RELEASES_LATEST_URL = "https://github.com/actions/runner/releases/latest";
-/** How long a looked-up version is used before asking GitHub again. */
+/** How long an isolate uses a version before reading it again. */
 export const RUNNER_VERSION_TTL_MS = 60 * 60 * 1000;
-/** How long the location's cache keeps a version to fall back on when GitHub fails. */
-const RUNNER_VERSION_KEEP_S = 7 * 24 * 60 * 60;
 /** A slower lookup gives up and falls back, so a stalled github.com can't hold up a pick. */
 const RUNNER_VERSION_TIMEOUT_MS = 5_000;
+/** The hourly cron task that saves the releases (src/index.ts, src/machines/runner-releases.ts). */
+export const RUNNER_RELEASES_SYNC = "syncRunnerReleases";
+/** Once that task has failed for this long, the saved releases may be behind. */
+export const SYNC_STALLED_MS = 24 * 60 * 60 * 1000;
 
 type KnownVersion = { version: string; fetchedAt: number };
 // This isolate's copy, kept past its TTL as the last known version.
@@ -389,19 +392,6 @@ let known: KnownVersion | undefined;
 /** For tests: forget the version this isolate looked up. */
 export function resetRunnerVersionCache() {
   known = undefined;
-}
-
-// The location's cache (Cache API), shared by the isolates there. It is missing outside workerd.
-async function readLocationCache(cache: Cache | undefined) {
-  try {
-    const response = await cache?.match(RELEASES_LATEST_URL);
-    if (!response) return undefined;
-    const version = (await response.text()).trim();
-    const fetchedAt = Number(response.headers.get("x-fetched-at") ?? Number.NaN);
-    return version && Number.isFinite(fetchedAt) ? { version, fetchedAt } : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 async function fetchLatestRunnerVersion() {
@@ -420,71 +410,71 @@ async function fetchLatestRunnerVersion() {
 }
 
 /**
- * The newest actions/runner release, which RunnerClient reports to GitHub. Looked up at most once
- * an hour per isolate and location. A version up to an hour old costs nothing: GitHub keeps sending
- * jobs to an older runner for weeks after a newer release (see RunnerClient). When GitHub fails or
- * takes longer than RUNNER_VERSION_TIMEOUT_MS, the last known version is used, so a GitHub outage
- * doesn't hold up a pick. With none known (a
- * fresh deploy during the outage), the newest release in D1 is used: the hourly cron saves those
- * from api.github.com (src/machines/runner-releases.ts), which can answer when github.com doesn't.
+ * The newest actions/runner release, which RunnerClient reports to GitHub. Read at most once an
+ * hour per isolate, from the releases the hourly cron saves in D1 (src/machines/runner-releases.ts),
+ * so a pick doesn't wait on github.com. A version up to a few hours old costs nothing: GitHub keeps
+ * sending jobs to an older runner for weeks after a newer release (see RunnerClient).
+ *
+ * github.com is asked only when D1 has no release (a new deployment before its first cron run),
+ * can't be read, or may be behind because the cron has failed for over SYNC_STALLED_MS. The higher
+ * of the two versions is used. When github.com fails or takes longer than
+ * RUNNER_VERSION_TIMEOUT_MS, the saved version is used, or else the last one this isolate knew.
  */
 export async function latestRunnerVersion({
   db,
   now = Date.now(),
 }: { db?: Db; now?: number } = {}) {
   if (known && now - known.fetchedAt < RUNNER_VERSION_TTL_MS) return known.version;
-  const cache = edgeCache();
-  const cached = await readLocationCache(cache);
-  if (cached && (!known || cached.fetchedAt > known.fetchedAt)) known = cached;
-  if (known && now - known.fetchedAt < RUNNER_VERSION_TTL_MS) return known.version;
-  try {
-    const version = await fetchLatestRunnerVersion();
-    known = { version, fetchedAt: now };
-    await cache
-      ?.put(
-        RELEASES_LATEST_URL,
-        new Response(version, {
-          headers: {
-            "cache-control": `max-age=${RUNNER_VERSION_KEEP_S}`,
-            "x-fetched-at": String(now),
-          },
-        }),
-      )
-      .catch(() => {});
-    return version;
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (known) {
+  const saved = db ? await savedReleases(db) : undefined;
+  const stalled =
+    saved?.syncFailingSince !== undefined && now - saved.syncFailingSince > SYNC_STALLED_MS;
+  let version = saved?.newest;
+  if (!version || stalled) {
+    try {
+      const latest = await fetchLatestRunnerVersion();
+      if (!version || isNewerVersion(latest, version)) version = latest;
+    } catch (error) {
+      if (!version && !known) throw error;
       log.warn("runner.version_lookup_failed", "using the last known runner version", {
-        version: known.version,
-        ageMinutes: Math.round((now - known.fetchedAt) / 60_000),
-        error: message,
+        version: version ?? known!.version,
+        ...(!version && { ageMinutes: Math.round((now - known!.fetchedAt) / 60_000) }),
+        error: errorMessage(error),
       });
-      return known.version;
+      // With nothing saved, the next pick asks github.com again.
+      if (!version) return known!.version;
     }
-    const saved = db ? await newestSavedRelease(db) : undefined;
-    if (!saved) throw error;
-    // Kept like a looked-up version, so the picks after this one don't wait on github.com either.
-    known = { version: saved, fetchedAt: now };
-    log.warn("runner.version_lookup_failed", "using the newest saved runner release", {
-      version: saved,
-      source: "d1",
-      error: message,
-    });
-    return saved;
   }
+  known = { version, fetchedAt: now };
+  return version;
 }
 
-// The newest release the cron saved, or none when D1 has none or can't be read.
-async function newestSavedRelease(db: Db) {
+// What the cron saved: the highest release, and since when its task has been failing, if it is.
+// Nothing when D1 can't be read.
+async function savedReleases(db: Db) {
   try {
-    const [row] = await db
-      .select({ version: schema.runnerRelease.version })
+    const rows = await db
+      .select({
+        version: schema.runnerRelease.version,
+        syncFailingSince: schema.healthIssue.firstFailedAt,
+      })
       .from(schema.runnerRelease)
-      .orderBy(desc(schema.runnerRelease.publishedAt))
-      .limit(1);
-    return row?.version;
-  } catch {
+      .leftJoin(
+        schema.healthIssue,
+        and(
+          eq(schema.healthIssue.key, `cron:${RUNNER_RELEASES_SYNC}`),
+          isNull(schema.healthIssue.clearedAt),
+        ),
+      );
+    // The highest, not the latest published: a patch to an older line can come out later.
+    let newest: string | undefined;
+    for (const { version } of rows) {
+      if (!newest || isNewerVersion(version, newest)) newest = version;
+    }
+    return { newest, syncFailingSince: rows[0]?.syncFailingSince?.getTime() };
+  } catch (error) {
+    log.warn("runner.saved_release_unreadable", "couldn't read the saved runner releases", {
+      error: errorMessage(error),
+    });
     return undefined;
   }
 }

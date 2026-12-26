@@ -172,6 +172,7 @@ const API_EVENTS = [
   "retry.cap_reached",
   "retry.decision",
   "runner.poll_message_dropped",
+  "runner.saved_release_unreadable",
   "runner.version_lookup_failed",
   "status.read_failed",
   "stranded.cleanup_failed",

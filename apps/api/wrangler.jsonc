@@ -329,10 +329,12 @@
       { "binding": "HISTORY_COPY", "queue": "relayrunner-history-copy" },
     ],
     "consumers": [
+      // A short wait: a job can't be picked until its webhook leaves the queue, so each second here
+      // is a second before the job starts. A burst still fills a batch within the second.
       {
         "queue": "relayrunner-github-webhooks",
         "max_batch_size": 10,
-        "max_batch_timeout": 5,
+        "max_batch_timeout": 1,
         "max_retries": 6,
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
@@ -543,7 +545,7 @@
           {
             "queue": "relayrunner-staging-github-webhooks",
             "max_batch_size": 10,
-            "max_batch_timeout": 5,
+            "max_batch_timeout": 1,
             "max_retries": 6,
             "dead_letter_queue": "relayrunner-staging-github-webhooks-dlq",
           },

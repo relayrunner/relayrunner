@@ -34,6 +34,7 @@ import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
 import { sweepPicks } from "./routing/pick-sweep.ts";
+import { RUNNER_RELEASES_SYNC } from "./routing/runner-protocol.ts";
 import { settleUnfinishedJobs } from "./ingest/unfinished-jobs.ts";
 import { enqueueSignalRollups } from "./reports/signals.ts";
 import { sweepProviderHealth } from "./routing/provider-health.ts";
@@ -198,7 +199,7 @@ export default {
                   ).then(() => enqueueJobRollups(env, at.getTime())),
                 checkIntegrations: () => checkIntegrations(env, db, at),
                 checkProviderSyncs: () => checkProviderSyncs(db, at),
-                syncRunnerReleases: () =>
+                [RUNNER_RELEASES_SYNC]: () =>
                   releasesToken(env, db).then((token) => syncRunnerReleases(db, token)),
               };
     // Each runs even if another throws; a failure still fails the invocation, and one that keeps
