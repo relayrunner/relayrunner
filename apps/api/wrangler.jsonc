@@ -404,6 +404,9 @@
       "routes": [],
       "workers_dev": false,
       "preview_urls": false,
+      // Requests run near the databases, because one makes several queries in a row. This is
+      // Postgres's region, and D1 is in the same part of the world. Queues and crons don't use it.
+      "placement": { "region": "aws:us-east-1" },
       // Cloudflare's own logs only: staging stays out of Grafana.
       "observability": {
         "enabled": true,

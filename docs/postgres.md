@@ -148,7 +148,7 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Make production's database: run the workflow "Apply D1 migrations" by hand with `create`. From then on each merge's migrations go to both databases.
-- Run the code that makes many queries near the database. Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
+- Run the code that makes many queries near the database. API requests do on staging (`placement` in `wrangler.jsonc`). Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
 - A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.
 - Postgres picks its own indexes and join order, whatever `indexed by` and `cross join` say, and the tests that check for full table reads only run on SQLite. Check the plans of the queries on the big tables (`job_timing`, `workflow_run`, `route_decision`) against a full copy.
