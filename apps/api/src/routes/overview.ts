@@ -5,6 +5,7 @@ import { schema } from "../db/index.ts";
 import { requireFlag } from "../flags.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
+import { type JobSource, withJobSource } from "../reports/job-source.ts";
 import { overviewReport } from "../reports/overview.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { JOB_ROLLUP_HOURLY_DAYS } from "../ingest/job-rollup.ts";
@@ -20,13 +21,17 @@ export const overviewRoutes = new Hono<AppEnv>().get(
   requireUser,
   requireWorkspace,
   requireFlag("overview"),
-  (c) => overviewResponse(c, c.var.workspace),
+  (c) => withJobSource(c, (source) => overviewResponse(c, c.var.workspace, source)),
 );
 
-/** `workspace`'s report for the request's query, also served to the admin routes (admin.ts). */
+/**
+ * `workspace`'s report for the request's query, also served to the admin routes (admin.ts), which
+ * read single jobs from D1.
+ */
 export async function overviewResponse(
   c: Context<AppEnv>,
   { id, installationId }: Pick<typeof schema.workspace.$inferSelect, "id" | "installationId">,
+  source?: JobSource,
 ) {
   const query = c.req.query();
   const window = requireWindow(query, RANGE);
@@ -38,6 +43,6 @@ export async function overviewResponse(
     .where(eq(schema.providerConnection.workspaceId, id));
   const plans = Object.fromEntries(connections.map((row) => [row.provider, row.plan]));
   return c.json(
-    await overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans),
+    await overviewReport(c.var.db, id, installationId, window, buckets, Date.now(), plans, source),
   );
 }

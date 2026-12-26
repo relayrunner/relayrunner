@@ -73,6 +73,8 @@ Reports that can read from Postgres:
 - Performance, and job times for agents (`GET /api/job-times`)
 - The Runs page's usual time per workflow (`GET /api/runs`). The list itself stays in D1, since it's refetched as jobs finish and Postgres gets each change a few seconds later.
 - The Usage page's totals, runners, repositories and routed jobs (`GET /api/usage`). Hours and days the job rollup has built still come from D1, so only the newest jobs, or all of a filtered report's, are read from Postgres.
+- The Overview page (`GET /api/overview`), which reads only the hours and days the job rollup hasn't built yet
+- Agents' breakdowns (`GET /api/usage/breakdown`), which read all of a cut the job rollup doesn't hold, such as by person or trigger, and all of a filtered one
 
 Both databases run the same SQL, so write it for both:
 

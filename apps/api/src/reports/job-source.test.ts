@@ -1,3 +1,4 @@
+import { BREAKDOWN_BY } from "@relayrunner/api-types";
 import type { PriceBook } from "@relayrunner/providers";
 import { sql } from "drizzle-orm";
 import type { Context } from "hono";
@@ -386,5 +387,89 @@ describe("The Usage page", () => {
   test("still answers when Postgres can't be reached", async () => {
     expect(await usage("?days=7", DOWN)).toEqual(await usage("?days=7"));
     expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+  });
+});
+
+describe("The Overview page", () => {
+  type Overview = { totals: { jobs: number }; providers: unknown[]; jobs: unknown[] };
+  const overview = async (query: string, from?: { connectionString: string }) => {
+    const bindings = from && { HISTORY: from };
+    const flagged = { ...env, FLAGS_ALL_ON: "on", ...bindings } as Env;
+    const res = await testing.call(flagged, `/overview${query}`, cookie);
+    expect(res.status).toBe(200);
+    return testing.ordered(await res.json()) as Overview;
+  };
+
+  test.each([1, 7, 30])("answers what D1 does for %d days", async (days) => {
+    // A bar a day from a midnight, or bars would start as the request is made.
+    const query = `?days=${days}&origin=${TODAY - days * DAY_MS}`;
+    const expected = await overview(query);
+    expect(expected.totals.jobs).toBeGreaterThan(0);
+    expect(expected.providers.length).toBeGreaterThan(1);
+    expect(expected.jobs.length).toBeGreaterThan(1);
+    expect(await overview(query, history)).toEqual(expected);
+    expect(logged(info, "history.report_read")).toHaveLength(1);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("reads single jobs from Postgres", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      expect((await overview("?days=7", some)).totals.jobs).toBeLessThan(4);
+    } finally {
+      await some.close();
+    }
+  });
+});
+
+describe("Breakdowns", () => {
+  type Breakdown = {
+    from: number;
+    to: number;
+    total: { jobs: number; runs: number | null };
+    rows: unknown[];
+  };
+  const breakdown = async (query: string, database?: { connectionString: string }) => {
+    // The window ends as the request is made.
+    const { from, to, ...rest } = (await load(query, database, "/usage/breakdown")) as Breakdown;
+    expect(to - from).toBe(7 * DAY_MS);
+    return rest;
+  };
+
+  // Every cut whole, from the rollups where they hold it, and filtered, from single jobs alone.
+  test.each(BREAKDOWN_BY.flatMap((by) => [`?days=7&by=${by}`, `?days=7&by=${by}&agent=none`]))(
+    "answers what D1 does for %j",
+    async (query) => {
+      const expected = await breakdown(query);
+      expect(expected.total.jobs).toBeGreaterThan(0);
+      expect(expected.rows.length).toBeGreaterThan(0);
+      expect(await breakdown(query, history)).toEqual(expected);
+      expect(logged(info, "history.report_read")).toHaveLength(1);
+      expect(logged(warn, "history.report_fell_back")).toEqual([]);
+    },
+  );
+
+  test.each([
+    "?days=7&by=person&perDay=1&utcOffset=-300",
+    "?days=7&by=repository&perDay=1&utcOffset=330",
+    "?days=7&by=runner&perDay=1&repo=acme/oss",
+    "?days=7&by=trigger&repo=acme/app&workflow=CI&sort=cost",
+  ])("answers what D1 does for %j", async (query) => {
+    const expected = await breakdown(query);
+    expect(expected.total.jobs).toBeGreaterThan(0);
+    expect(await breakdown(query, history)).toEqual(expected);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("reads single jobs from Postgres", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      for (const by of ["person", "provider", "job"])
+        expect((await breakdown(`?days=7&by=${by}`, some)).total.jobs).toBeLessThan(4);
+    } finally {
+      await some.close();
+    }
   });
 });
