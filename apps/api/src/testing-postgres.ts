@@ -29,7 +29,8 @@ async function connect(connectionString: string) {
 export async function setup() {
   await dropTestDatabases();
   const admin = await connect(testPostgresUrl!);
-  await admin.query(`create database ${TEMPLATE}`);
+  // Text sorts and compares byte by byte, as in D1, whatever the server's own language.
+  await admin.query(`create database ${TEMPLATE} template template0 encoding 'UTF8' locale 'C'`);
   await admin.end();
   const template = await connect(urlOf(TEMPLATE));
   for (const statement of postgresSchema()) await template.query(statement);
