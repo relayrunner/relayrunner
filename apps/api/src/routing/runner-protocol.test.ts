@@ -353,44 +353,50 @@ describe("latestRunnerVersion", () => {
     }
   });
 
-  test("falls back to the newest saved release when GitHub fails and none is known", async () => {
+  test("reads the newest saved release without asking github.com", async () => {
     const db = createDb((await createTestEnv()).DB);
     await db.insert(schema.runnerRelease).values([
       { version: "2.338.0", publishedAt: new Date("2026-10-30T00:00:00Z") },
       { version: "2.338.2", publishedAt: new Date("2026-11-19T00:00:00Z") },
     ]);
-    const fetcher = vi.fn(async () => new Response(null, { status: 504 }));
+    const fetcher = vi.fn(redirect("2.339.0"));
     vi.stubGlobal("fetch", fetcher);
     await expect(latestRunnerVersion({ db, now: 0 })).resolves.toBe("2.338.2");
-    // Kept like a looked-up version: the next pick doesn't wait on github.com.
+    // The cron saves a newer release: this isolate keeps its copy for the hour, then reads again.
+    await db
+      .insert(schema.runnerRelease)
+      .values({ version: "2.339.0", publishedAt: new Date("2026-12-10T00:00:00Z") });
+    await expect(latestRunnerVersion({ db, now: RUNNER_VERSION_TTL_MS - 1 })).resolves.toBe(
+      "2.338.2",
+    );
+    await expect(latestRunnerVersion({ db, now: RUNNER_VERSION_TTL_MS })).resolves.toBe("2.339.0");
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  test("asks github.com when D1 has no release yet", async () => {
+    const db = createDb((await createTestEnv()).DB);
+    const fetcher = vi.fn(redirect("2.338.2"));
+    vi.stubGlobal("fetch", fetcher);
+    await expect(latestRunnerVersion({ db, now: 0 })).resolves.toBe("2.338.2");
+    // Kept for the hour: the next pick reads neither D1 nor github.com.
     await expect(latestRunnerVersion({ db, now: 60_000 })).resolves.toBe("2.338.2");
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+
+  test("asks github.com when D1 can't be read", async () => {
+    const unreadable = createDb({
+      prepare: () => {
+        throw new Error("D1_ERROR: overloaded");
+      },
+    } as unknown as D1Database);
+    vi.stubGlobal("fetch", redirect("2.338.2"));
+    await expect(latestRunnerVersion({ db: unreadable })).resolves.toBe("2.338.2");
   });
 
   test("still fails when GitHub fails and D1 has no release", async () => {
     const db = createDb((await createTestEnv()).DB);
     vi.stubGlobal("fetch", async () => new Response(null, { status: 504 }));
     await expect(latestRunnerVersion({ db })).rejects.toThrow("Status 504");
-  });
-
-  test("shares the version through the location's cache", async () => {
-    const stored = new Map<string, Response>();
-    vi.stubGlobal("caches", {
-      default: {
-        match: async (key: string) => stored.get(key)?.clone(),
-        put: async (key: string, response: Response) => void stored.set(key, response),
-      },
-    });
-    vi.stubGlobal("fetch", redirect("2.338.2"));
-    await latestRunnerVersion({ now: 0 });
-    resetRunnerVersionCache(); // another isolate in the same location
-    const fetcher = vi.fn(redirect("2.339.0"));
-    vi.stubGlobal("fetch", fetcher);
-    await expect(latestRunnerVersion({ now: 60_000 })).resolves.toBe("2.338.2");
-    expect(fetcher).not.toHaveBeenCalled();
-    resetRunnerVersionCache();
-    vi.stubGlobal("fetch", async () => new Response(null, { status: 520 }));
-    await expect(latestRunnerVersion({ now: 5 * RUNNER_VERSION_TTL_MS })).resolves.toBe("2.338.2");
   });
 });
 
