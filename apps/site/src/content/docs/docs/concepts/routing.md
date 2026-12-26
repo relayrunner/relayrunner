@@ -125,6 +125,20 @@ Blacksmith lets an admin set a spend limit that blocks new jobs once it's reache
 
 After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. Since Blacksmith fails these jobs in setup, a few in a row also count against its health, as above.
 
+### When a runner you added doesn't start a job
+
+A runner you added from GitHub can start another job queued on its own labels before the one the Router sent it. If it hasn't started the Router's job within 5 minutes, the Router ends the job. Once the run finishes, the Router re-runs the relay, so the job goes to a later step in your runner order.
+
+The job keeps waiting for the runner instead when:
+
+- No later step can take it. A step with a minutes or spend limit doesn't count.
+- The Router can't tell which relay to re-run, or the run has already been re-run twice.
+- Other jobs are queued for the same runner through the Router.
+
+A job that keeps waiting ends once the runner has been offline for 5 minutes. None of this applies to a job queued on a shared `rr-pool-` label, since any runner in the group can take it.
+
+### Turn skipping off
+
 Skipping is on by default. To keep sending jobs to providers and machines however they've been doing, turn off **Skip runners that stop picking up jobs** under **Settings** on the Router page.
 
 ## When every machine is busy
