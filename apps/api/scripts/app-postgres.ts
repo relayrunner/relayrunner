@@ -3,7 +3,8 @@
 //
 // 1. Makes the `app` database with D1's tables and indexes. When D1's migrations have changed since,
 //    it drops the database and starts again, because staging's rows can be copied from D1 again.
-//    Once staging runs on it they can't, so then it stops instead.
+//    Once staging runs on it they can't, so then it stops instead. It also stops after staging went
+//    back to D1, until the copier has turned around: some rows may not be copied back yet.
 // 2. Adds the foreign keys once staging runs on it (APP_DATABASE in wrangler.jsonc). Before that,
 //    the rows are still being copied and can arrive in any order.
 // 3. Makes the Hyperdrive configuration the Worker connects through, and prints its id.
@@ -43,6 +44,10 @@ try {
     throw new Error(
       "D1's migrations changed, and building again would lose rows only Postgres has.",
     );
+  } else if (await isCopiedToD1()) {
+    throw new Error(
+      "The copy back to D1 may not be finished, and building again would lose the rest (docs/postgres.md).",
+    );
   } else await build();
 } finally {
   await server.end();
@@ -77,6 +82,24 @@ async function builtVersion() {
       "select obj_description('public'::regnamespace, 'pg_namespace') as version",
     );
     return rows[0]!.version;
+  });
+}
+
+/** Whether the copier (src/postgres-copy) last ran while staging was on this database. */
+async function isCopiedToD1() {
+  const { rowCount } = await server.query("select 1 from pg_database where datname = $1", [
+    DATABASE,
+  ]);
+  if (!rowCount) return false;
+  return inApp(async (client) => {
+    const { rows } = await client.query<{ state: string | null }>(
+      "select to_regclass('d1_copy.state') as state",
+    );
+    if (!rows[0]!.state) return false;
+    const { rowCount: toD1 } = await client.query(
+      "select 1 from d1_copy.state where copying_to = 'd1'",
+    );
+    return toD1 === 1;
   });
 }
 

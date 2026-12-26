@@ -89,6 +89,8 @@ export abstract class Run {
   protected abstract check(): Promise<void>;
   /** How many changes made while copying went the other way haven't been copied. Throws if it can't tell. */
   protected abstract pending(): Promise<number>;
+  /** Whether the database to copy to holds nobody's rows, so there are none to lose. */
+  protected abstract isEmpty(): Promise<boolean>;
   /** Makes sure the triggers that list changes are there, and the other direction's aren't. */
   protected abstract watchChanges(): Promise<void>;
   /** Copies the next rows on the list of changes. Answers how many changes it held. */
@@ -186,7 +188,7 @@ export abstract class Run {
   /**
    * When the app has changed databases, copying changes direction: what was the copy is now right.
    * Refuses unless the last direction was finished, because rows that never got across would be
-   * deleted from the only database that has them.
+   * deleted from the only database that has them. An empty database has none, such as after a reset.
    */
   private async turnAround() {
     const { rows } = await this.client.query<{ copying_to: Side | null }>(
@@ -194,7 +196,7 @@ export abstract class Run {
     );
     const before = rows[0]!.copying_to;
     if (before === this.to) return;
-    if (before || this.to === "d1") {
+    if ((before || this.to === "d1") && !(await this.isEmpty())) {
       const { tablesLeft, leftovers } = await this.status();
       const pending = tablesLeft.length ? 0 : await this.pending();
       if (tablesLeft.length || leftovers.length || pending)

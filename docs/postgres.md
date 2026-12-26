@@ -83,6 +83,8 @@ To go back to D1:
 
 If the app moves to the other database and back before the copier turned around, the copier stops with an error, because rows written in between are only in the database the app left. Copy over by hand what's worth keeping, then run `update d1_copy.state set refused_to = null`. The next pass deletes the rest.
 
+After a reset that empties both databases, the copier starts again by itself, whichever one the app is on. It also starts when only D1 was emptied. If Postgres was emptied while the app is on it and D1 still has rows, it refuses, because D1 then has the only ones. If they can go, run `update d1_copy.state set copying_to = 'd1'`.
+
 A row stays in `leftover` when two rows of a table that others point at, such as `workspace`, swapped a unique value. Give one of them another value for a minute.
 
 While the way back is open, a migration has to reach both databases. The copier stops at a column that only one of them has.

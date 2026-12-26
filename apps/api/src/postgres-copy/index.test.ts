@@ -594,6 +594,58 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       expect(await inD1()).toEqual(await usage());
     });
 
+    describe("after a reset", () => {
+      // What staging's reset does: D1 is dropped and migrated again, then Postgres.
+      const resetD1 = async () => void (env.DB = (await createTestEnv()).DB);
+      const resetPostgres = async () => {
+        await query("drop schema d1_copy cascade; drop schema if exists d1_changes cascade");
+        await query(`truncate ${TABLES.map(({ name }) => `"${name}"`).join()} cascade`);
+      };
+      const addToPostgres = () =>
+        query(
+          "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 7, 'org', 'Organization', 0, 0)",
+        );
+      const installations = () => inD1("github_installation", "id");
+
+      test("of both, copying back starts from nothing", async () => {
+        await switchOver();
+        await resetD1();
+        await resetPostgres();
+        await addToPostgres();
+        expect(await back()).toMatchObject({ tablesLeft: [], leftovers: [] });
+        expect(await installations()).toEqual([{ id: 7 }]);
+      });
+
+      test("of D1 only, everything is copied back again", async () => {
+        await switchOver();
+        await resetD1();
+        expect(await back()).toMatchObject({ tablesLeft: [], leftovers: [] });
+        expect(await installations()).toEqual([{ id: 1 }]);
+      });
+
+      test("of Postgres only, D1's rows stay until someone says they can go", async () => {
+        await switchOver();
+        await resetPostgres();
+        await addToPostgres();
+        await expect(back()).rejects.toThrow("would lose rows");
+        expect(await installations()).toEqual([{ id: 1 }]);
+        await query("update d1_copy.state set copying_to = 'd1'");
+        await back();
+        expect(await installations()).toEqual([{ id: 7 }]);
+      });
+
+      test("while the app is on D1, everything is copied to Postgres again", async () => {
+        await copy();
+        await resetD1();
+        await addInstallation(3);
+        await copy();
+        expect(await query("select id from github_installation")).toEqual([{ id: 3 }]);
+        await resetPostgres();
+        await copy();
+        expect(await query("select id from github_installation")).toEqual([{ id: 3 }]);
+      });
+    });
+
     test("finds D1's rows by key, with statistics as old as production's", async () => {
       await switchOver();
       const { DB } = env;

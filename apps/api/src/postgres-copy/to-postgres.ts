@@ -56,6 +56,13 @@ export class ToPostgres extends Run {
    * Makes sure every big table's triggers are there. Migrations that rebuild a table drop them, and
    * changes since are unknown, so its rows are then copied from the start.
    */
+  protected async isEmpty() {
+    const { rows } = await this.client.query(
+      'select exists (select 1 from "user") or exists (select 1 from github_installation) as used',
+    );
+    return !rows[0].used;
+  }
+
   protected async watchChanges() {
     await this.client.query(UNWATCH_POSTGRES);
     const { rows: state } = await this.client.query("select closing from d1_copy.state");

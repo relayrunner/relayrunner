@@ -51,6 +51,14 @@ export class ToD1 extends Run {
     return Number(rows[0]!.pending);
   }
 
+  // The migrations add a few rows of their own to other tables.
+  protected async isEmpty() {
+    const { rows } = await this.read(
+      'select exists (select 1 from "user") or exists (select 1 from github_installation) as used',
+    );
+    return !rows[0]!.used;
+  }
+
   protected async watchChanges() {
     await this.client.query(WATCH_POSTGRES);
     const { rows } = await this.client.query<{ name: string; triggers: number }>(
