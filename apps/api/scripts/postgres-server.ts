@@ -1,5 +1,8 @@
 import pg from "pg";
 
+/** The PlanetScale branches, by id. */
+export const BRANCHES = { staging: "91b1gj8vr0he", production: "lt3vr64b4rav" };
+
 /** The direct Postgres URL in this environment variable, as pg can use it. */
 export function serverUrl(name: string) {
   // Checked first because the error for a malformed URL would print it, password included.

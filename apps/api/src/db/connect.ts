@@ -18,7 +18,13 @@ const IDLE_MS = 1_000;
 export function withAppDatabase(bindings: Bindings): Env {
   const env = bindings as Env;
   if (!isOnPostgres(env)) return env;
-  return { ...env, DB: postgresD1(() => connect(env.APP_DB!), IDLE_MS) };
+  return {
+    ...env,
+    DB: postgresD1(async () => {
+      await copyFinished(bindings);
+      return connect(env.APP_DB!);
+    }, IDLE_MS),
+  };
 }
 
 /** Something of the app's database that stays the same between requests, to keep a cache by. */
@@ -34,6 +40,21 @@ function isOnPostgres(env: Env) {
 /** Whether this Worker keeps the database the app isn't on a copy of the one it's on. */
 export const copiesAppDatabase = ({ APP_DATABASE_COPY, APP_DB }: Bindings) =>
   (APP_DATABASE_COPY === "on" || APP_DATABASE_COPY === "closing") && Boolean(APP_DB);
+
+/** Databases with every row from D1, as far as this isolate has seen. */
+const complete = new WeakSet<Hyperdrive>();
+
+/**
+ * Right after the switch from D1, the first queries wait until the last rows are copied, which
+ * whichever comes first does (src/postgres-copy/finish.ts).
+ */
+async function copyFinished(bindings: Bindings) {
+  if (!copiesAppDatabase(bindings) || complete.has(bindings.APP_DB!)) return;
+  // Imported here so that a Worker on D1 doesn't load it.
+  const { finishCopy } = await import("../postgres-copy/finish.ts");
+  if (!(await finishCopy(bindings))) throw new Error("The copy from D1 to Postgres isn't finished");
+  complete.add(bindings.APP_DB!);
+}
 
 async function connect({ connectionString }: Hyperdrive) {
   // Imported here so that a Worker on D1 doesn't load it.

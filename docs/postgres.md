@@ -1,6 +1,6 @@
 # D1 and Postgres
 
-The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Production, staging and self-hosted copies all still use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
+The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Staging runs on Postgres. Production and self-hosted copies still use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
 
 ## How it works
 
@@ -34,9 +34,11 @@ Each request, queue batch and cron run gets a connection of its own, because a W
 
 A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `cloudflare:workers` always has D1.
 
-## Staging's database
+## The database
 
-Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. It keeps the names of the migrations it has, and each deploy gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). A deploy with a reset builds it again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1.
+[`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts) gets the `app` database ready, on the server that holds the job history. Each staging deploy runs it for staging, which runs on Postgres. It makes D1's tables and indexes, keeps the names of the migrations the database has, and gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). Foreign keys come once the copy from D1 has finished, because until then rows arrive in any order.
+
+A staging deploy with a reset builds the database again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1. Production's is made once, with `--create`, and can't be reset.
 
 ## When Postgres goes away
 
@@ -75,7 +77,7 @@ To switch to Postgres:
 
 1. Some hours before, set `APP_DATABASE_COPY` to `closing` and deploy. D1 then lists the changes to small tables too, and the copier compares every table again. Without this it refuses to turn around, because a small table's last changes could be missing.
 2. Once `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`, stop writes to D1 and wait until `postgres_copy_change` in D1 is empty.
-3. Set `APP_DATABASE` to `postgres` and add the foreign keys.
+3. Set `APP_DATABASE` to `postgres` and deploy. Then run `app-postgres` with `--finished`, which adds the foreign keys once the copy has turned around.
 4. Within a minute the copier logs `postgres_copy.turned` and makes its triggers. Its first pass over each table also finds rows written before the triggers were there. Until `tablesLeft` is empty, going back can lose writes.
 
 To go back to D1:
@@ -147,7 +149,7 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Create the database with `locale 'C'`, as the tests do, so text sorts and compares byte by byte like in D1. A server's own default is often English, where `test (a)` isn't between `test (` and `test )`. Queries that read a range of names or keys then find nothing. Set its `statement_timeout` and `idle_in_transaction_session_timeout` too, as staging's script does.
-- Make staging's deploy stop when its database is behind D1's migrations, by taking `continue-on-error` off that step. Give production's database each merge's migrations too, next to D1's.
+- Give production's database each merge's migrations, next to D1's.
 - Run the code that makes many queries near the database. Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
 - Check on staging that Hyperdrive takes several queries at once on one connection. Its docs don't say.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.

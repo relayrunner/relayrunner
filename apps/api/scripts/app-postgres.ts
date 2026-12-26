@@ -1,52 +1,81 @@
-// `pnpm --filter @relayrunner/api app-postgres:staging`: gets staging's Postgres database for the
-// app ready (docs/postgres.md), on the same server as its history database.
+// Gets the app's Postgres database ready for a deploy (docs/postgres.md). It's on the same server as the
+// history database.
+//
+//   pnpm --filter @relayrunner/api app-postgres staging [--reset]
+//   pnpm --filter @relayrunner/api app-postgres production [--create]
 //
 // 1. Makes the `app` database with D1's tables and indexes, or gives it the migrations it doesn't have
-//    yet (postgres-migrations.ts). With --reset it drops the database and starts again.
-// 2. Adds the foreign keys it doesn't have once staging runs on it (APP_DATABASE in wrangler.jsonc).
-//    Before that, the rows are still being copied and can arrive in any order.
+//    yet (postgres-migrations.ts). Production's is only made with --create. --reset drops staging's
+//    and starts again.
+// 2. Adds the foreign keys it doesn't have. While its rows are still copied from D1 they arrive in any
+//    order, so then it leaves the statements in app_migrations.foreign_key, for the copy to run when
+//    it finishes (src/postgres-copy).
 // 3. Makes the Hyperdrive configuration the Worker connects through, and prints its id.
 //
-// STAGING_POSTGRES_URL is the server's direct URL (port 5432), and has to be the PlanetScale branch
-// whose id is in STAGING_BRANCH, so a wrong URL can't drop another branch's database. Without a
-// CLOUDFLARE_API_TOKEN it skips the last step.
+// With --finished, for after a deploy, it first waits until the copy has finished, if the app runs on
+// Postgres now.
+//
+// APP_POSTGRES_URL is the server's direct URL (port 5432). It has to be the target's PlanetScale
+// branch, so a wrong URL can't reach another branch's database. Without a CLOUDFLARE_API_TOKEN it
+// skips the last step.
 import { readFileSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
 import { type Client, escapeLiteral } from "pg";
 import { parseJsonc } from "./container-images.ts";
 import { postgresMigrations } from "./postgres-migrations.ts";
 import { createDatabase, migrationNames, postgresSchema } from "./postgres-schema.ts";
-import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
+import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
-const reset = process.argv.includes("--reset");
-const HYPERDRIVE = "relayrunner-staging-app";
+const TARGETS = {
+  staging: { branch: BRANCHES.staging, hyperdrive: "relayrunner-staging-app" },
+  production: { branch: BRANCHES.production, hyperdrive: "relayrunner-app" },
+};
 // As many as the history database's configuration has. Cloudflare's own default is 60, more than a
 // small Postgres server has room for.
 const CONNECTIONS = 15;
+/** On production the new Worker is still being built when this starts. */
+const FINISH_MS = 10 * 60_000;
 
-const url = serverUrl("STAGING_POSTGRES_URL");
+const [target, ...flags] = process.argv.slice(2);
+if (target !== "staging" && target !== "production")
+  throw new Error("Say which: staging or production.");
+const reset = flags.includes("--reset");
+if (reset && target === "production") throw new Error("Only staging can be reset.");
+const { branch, hyperdrive } = TARGETS[target];
+
+const url = serverUrl("APP_POSTGRES_URL");
+type Vars = { APP_DATABASE?: string };
 const config = parseJsonc(readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8")) as {
   account_id: string;
-  env: { staging: { vars: { APP_DATABASE?: string } } };
+  vars: Vars;
+  env: { staging: { vars: Vars } };
 };
+const { vars } = target === "staging" ? config.env.staging : config;
+const onPostgres = vars.APP_DATABASE === "postgres";
 
 const server = await connect();
-if (!isBranch(server, process.env.STAGING_BRANCH))
-  throw new Error("This isn't the branch in STAGING_BRANCH.");
+if (!isBranch(server, branch)) throw new Error(`APP_POSTGRES_URL isn't ${target}'s branch.`);
 
 const { rows, ...schema } = postgresSchema();
-const inUse = config.env.staging.vars.APP_DATABASE === "postgres";
 try {
-  const applied = reset ? undefined : await appliedMigrations();
-  if (applied) await migrate(applied);
-  else if (reset || !inUse) await build();
-  else
-    throw new Error("No record of its migrations, and building again would lose staging's rows.");
-  if (inUse) await addForeignKeys();
+  await prepare();
 } finally {
   await server.end();
 }
-if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
+
+async function prepare() {
+  const applied = reset ? undefined : await appliedMigrations();
+  if (!applied && target === "production" && !flags.includes("--create"))
+    return console.log(`There's no ${DATABASE} database yet. Make it with --create.`);
+  if (applied) {
+    if (onPostgres && flags.includes("--finished")) await copyFinished();
+    await migrate(applied);
+  } else if (reset || !onPostgres) await build();
+  else throw new Error("No record of its migrations, and building again would lose its rows.");
+  await addForeignKeys();
+  if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
+}
 
 async function connect(database?: string) {
   const to = new URL(url);
@@ -86,9 +115,10 @@ async function migrate(applied: string[]) {
   const pending = postgresMigrations(applied);
   if (pending.length === 0) return console.log(`The ${DATABASE} database is up to date.`);
   await inApp(async (client) => {
+    const copying = await isCopying(client);
     for (const { name, statements } of pending) {
-      // Until staging runs on it, the copier brings the rows as the migration left them in D1.
-      const wanted = statements.filter(({ kind }) => inUse || kind === "schema");
+      // While rows are copied from D1, they come as the migration left them there.
+      const wanted = statements.filter(({ kind }) => !copying || kind === "schema");
       await inOneTransaction(client, [...wanted.map(({ sql }) => sql), recordOf([name])]);
       console.log(`Applied ${name}.`);
     }
@@ -108,14 +138,14 @@ function recordOf(names: string[]) {
 }
 
 async function build() {
-  await server.query(`drop database if exists ${DATABASE} with (force)`);
+  if (target === "staging") await server.query(`drop database if exists ${DATABASE} with (force)`);
   await server.query(createDatabase(DATABASE));
   // As long as D1 gives a query. And a Worker that stops halfway can't keep its locks.
   await server.query(`alter database ${DATABASE} set statement_timeout = '30s'`);
   await server.query(`alter database ${DATABASE} set idle_in_transaction_session_timeout = '15s'`);
   const statements = [...schema.functions, ...schema.tables, ...schema.indexes];
-  // The rows the migrations add. Before staging runs on it, they come from D1 with the others.
-  if (inUse) statements.push(...rows);
+  // The rows the migrations add. Before the app runs on it, they come from D1 with the others.
+  if (onPostgres) statements.push(...rows);
   statements.push(
     // Not one of the app's tables, so it has a schema of its own.
     "create schema app_migrations",
@@ -131,12 +161,45 @@ async function addForeignKeys() {
     const { rows } = await client.query<{ conname: string }>(
       "select conname from pg_constraint where contype = 'f'",
     );
-    const missing = schema.foreignKeys.filter(
-      (key) => !rows.some(({ conname }) => key.includes(` constraint "${conname}" `)),
+    // Not checking the rows that are there takes no time, and new ones are checked from then on.
+    const missing = schema.foreignKeys
+      .filter((key) => !rows.some(({ conname }) => key.includes(` constraint "${conname}" `)))
+      .map((key) => `${key} not valid`);
+    if (await isCopying(client))
+      return inOneTransaction(client, [
+        "create table if not exists app_migrations.foreign_key (sql text primary key)",
+        "delete from app_migrations.foreign_key",
+        ...missing.map(
+          (key) => `insert into app_migrations.foreign_key (sql) values (${escapeLiteral(key)})`,
+        ),
+      ]);
+    if (missing.length) await inOneTransaction(client, missing);
+    // Now the rows that were there. One at a time, because it reads the whole table and the app goes on.
+    const { rows: unchecked } = await client.query<{ sql: string }>(
+      `select format('alter table %s validate constraint %I', conrelid::regclass, conname) as sql
+        from pg_constraint where contype = 'f' and not convalidated`,
     );
-    if (missing.length === 0) return;
-    await inOneTransaction(client, missing);
-    console.log(`Added ${missing.length} foreign keys.`);
+    for (const { sql } of unchecked) await client.query(sql);
+    if (unchecked.length) console.log(`Checked ${unchecked.length} foreign keys.`);
+  });
+}
+
+/** Whether rows still come from D1: until the app runs on this database and the copy has finished. */
+async function isCopying(client: Client) {
+  if (!onPostgres) return true;
+  const { rows } = await client.query("select to_regclass('d1_copy.state') as made");
+  if (!rows[0]!.made) return false;
+  const { rowCount } = await client.query("select 1 from d1_copy.state where copying_to = 'd1'");
+  return !rowCount;
+}
+
+async function copyFinished() {
+  await inApp(async (client) => {
+    const until = Date.now() + FINISH_MS;
+    while (await isCopying(client)) {
+      if (Date.now() > until) throw new Error("The copy from D1 hasn't finished.");
+      await setTimeout(2_000);
+    }
   });
 }
 
@@ -148,7 +211,7 @@ async function hyperdriveId() {
     origin_connection_limit: number;
   };
   const configs = await cloudflare<Config[]>("GET");
-  const found = configs.find(({ name }) => name === HYPERDRIVE);
+  const found = configs.find(({ name }) => name === hyperdrive);
   const { host, port, user } = server;
   // PlanetScale gives each password a role of its own, so a new password is a new user too.
   if (
@@ -170,7 +233,7 @@ async function hyperdriveId() {
     return found.id;
   }
   const made = await cloudflare<{ id: string }>("POST", {
-    name: HYPERDRIVE,
+    name: hyperdrive,
     origin,
     origin_connection_limit: CONNECTIONS,
     // An answer from a minute ago would be wrong everywhere the app reads what it just wrote.

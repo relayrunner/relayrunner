@@ -14,14 +14,14 @@
 // Talks to D1 over the Cloudflare API with CLOUDFLARE_API_TOKEN (D1 Edit on the RelayRunner
 // account). It reads the database ids from wrangler.jsonc and refuses to write to production's. Once
 // staging runs on Postgres (APP_DATABASE there), the other steps write to that instead, with the
-// same STAGING_POSTGRES_URL and STAGING_BRANCH as app-postgres.ts.
+// same APP_POSTGRES_URL as app-postgres.ts.
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { CLEAR_ON_COPY, OPERATOR_TABLES } from "../src/db/table-kinds.ts";
 import { postgresD1 } from "../src/db/postgres.ts";
 import { parseJsonc } from "./container-images.ts";
-import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
+import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 type D1Config = { database_id: string };
 type Config = {
@@ -66,11 +66,11 @@ async function query(database: string, sql: string, params: unknown[] = []): Pro
 const postgres =
   config.env?.staging?.vars?.APP_DATABASE === "postgres"
     ? postgresD1(async () => {
-        const url = serverUrl("STAGING_POSTGRES_URL");
+        const url = serverUrl("APP_POSTGRES_URL");
         url.pathname = "app";
         const client = serverClient(url);
-        if (!isBranch(client, process.env.STAGING_BRANCH))
-          throw new Error("This isn't the branch in STAGING_BRANCH.");
+        if (!isBranch(client, BRANCHES.staging))
+          throw new Error("APP_POSTGRES_URL isn't staging's branch.");
         await client.connect();
         return client;
         // Closes the connection when the steps are done, so the script can end.
