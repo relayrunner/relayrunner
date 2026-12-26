@@ -131,9 +131,9 @@ const copy = (to: History, jobs = 480) =>
   });
 
 /** The report as someone with the flag on gets it, from this history database. */
-async function load(query: string, from?: { connectionString: string }) {
+async function load(query: string, from?: { connectionString: string }, path = "/job-times") {
   const bindings = from && { FLAGS_ALL_ON: "on", HISTORY: from };
-  const res = await testing.call({ ...env, ...bindings } as Env, `/job-times${query}`, cookie);
+  const res = await testing.call({ ...env, ...bindings } as Env, `${path}${query}`, cookie);
   expect(res.status).toBe(200);
   return testing.ordered(await res.json());
 }
@@ -252,5 +252,37 @@ describe("Job times from Postgres", () => {
     for (let more = true; more;)
       more = await saveNextReportDays(db, installationId, oldestRollupDay(NOW), TODAY);
     expect(await load("?days=7", history)).toEqual(expected);
+  });
+});
+
+describe("The Runs page", () => {
+  type Runs = { runs: { usualMs: number | null }[] };
+
+  test("reads usual times from Postgres, and the answer is D1's", async () => {
+    const expected = (await load("?days=7", undefined, "/runs")) as Runs;
+    expect(expected.runs.some((run) => run.usualMs !== null)).toBe(true);
+    expect(await load("?days=7", history, "/runs")).toEqual(expected);
+    expect(logged(info, "history.report_read")).toHaveLength(1);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("lists runs from D1 even when Postgres doesn't have them", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      const list = async (from?: History) => {
+        const { runs } = (await load("?days=7", from, "/runs")) as Runs;
+        return runs.map((run) => ({ ...run, usualMs: null }));
+      };
+      expect(await list(some)).toEqual(await list());
+      expect(logged(info, "history.report_read")).toHaveLength(1);
+    } finally {
+      await some.close();
+    }
+  });
+
+  test("still answers when Postgres can't be reached", async () => {
+    expect(await load("?days=7", DOWN, "/runs")).toEqual(await load("?days=7", undefined, "/runs"));
+    expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
   });
 });

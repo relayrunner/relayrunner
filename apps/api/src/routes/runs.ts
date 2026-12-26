@@ -6,6 +6,7 @@ import { requireWorkspace } from "../middleware/workspace.ts";
 import { recentJobs } from "../reports/job-times.ts";
 import { workflowJobSteps } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
+import { withJobSource } from "../reports/job-source.ts";
 import { jobSource, listRuns, liveJobs, runJobs } from "../reports/runs.ts";
 import { runFilterOptions } from "../reports/run-filters.ts";
 import { parseRunFilters } from "@relayrunner/api-types";
@@ -36,7 +37,14 @@ export const runRoutes = new Hono<AppEnv>()
     const { repo, workflow } = query;
     const only = repo && workflow ? { repository: repo, workflow } : undefined;
     return c.json(
-      await listRuns(c.var.db, c.var.workspace.id, jobWindow(query), only, parseRunFilters(query)),
+      await listRuns(
+        c.var.db,
+        c.var.workspace.id,
+        jobWindow(query),
+        only,
+        parseRunFilters(query),
+        (work) => withJobSource(c, work),
+      ),
     );
   })
   // As far back as Usage reaches, though runs themselves go back only RAW_RETENTION_DAYS.
