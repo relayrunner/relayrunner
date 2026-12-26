@@ -6,7 +6,8 @@
     "src/**/*.test.ts",
     "src/testing*.ts",
     "scripts/postgres-schema.ts",
-    "scripts/app-postgres.ts"
+    "scripts/app-postgres.ts",
+    "scripts/staging-sync.ts"
   ],
   "exclude": []
 }
