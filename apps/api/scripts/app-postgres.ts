@@ -75,7 +75,26 @@ async function prepare() {
   // After the migrations, because the copy waits for the tables and columns that D1 has.
   if (onPostgres && flags.includes("--finished")) await copyFinished();
   await addForeignKeys();
+  await logConnections();
   if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
+}
+
+/**
+ * How many connections the server has room for. Every Hyperdrive config that uses it takes up to its
+ * own limit, and the server's own services take some, so check it when a limit changes.
+ */
+async function logConnections() {
+  const { rows } = await server.query<Record<"allowed" | "reserved" | "open" | "ours", number>>(
+    `select current_setting('max_connections')::int as allowed,
+        current_setting('superuser_reserved_connections')::int
+          + current_setting('reserved_connections')::int as reserved,
+        count(*)::int as open, count(*) filter (where usename = current_user)::int as ours
+      from pg_stat_activity where backend_type = 'client backend'`,
+  );
+  const { allowed, reserved, open, ours } = rows[0]!;
+  console.log(
+    `Connections: ${allowed}, ${reserved} reserved. Open: ${open}, ${ours} by this role.`,
+  );
 }
 
 async function connect(database?: string) {
