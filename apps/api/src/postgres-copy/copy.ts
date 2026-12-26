@@ -52,13 +52,15 @@ const PACE: Pace = {
 
 const CHANGES_AT_ONCE = 500;
 const FIRST_PAGE = 20;
-const MAX_PAGE = 2_000;
 /** A page aims to stay under this many characters, since some rows hold a day's report. */
 const PAGE_CHARS = 2_000_000;
 /** From here a table that's read whole should have triggers instead. */
 const BIG_TABLE = 20_000;
 /** With more rows than this left over, copying stops until someone has looked. */
 const MAX_LEFTOVERS = 1_000;
+/** Under the 15 seconds the database lets a transaction sit idle, so a pause can still be saved. */
+const READ_TIMEOUT_MS = 8_000;
+const NOT_UNIQUE = "another row has one of its unique values";
 /** A run that stopped without saying so holds the lease this long. */
 const LEASE_MS = 2 * 60_000;
 
@@ -77,7 +79,8 @@ const STATE = `
   );
   -- Rows Postgres didn't take, tried again in every run.
   create table if not exists d1_copy.leftover (
-    table_name text, row_key text, error text not null, primary key (table_name, row_key)
+    table_name text, row_key text, error text not null, tried_at bigint not null,
+    primary key (table_name, row_key)
   );`;
 
 /** D1 is busy, so copying stops for a while. */
@@ -189,10 +192,16 @@ class Copy {
 
   /** Runs a query on D1 once. One it turns away stops the run instead of trying again. */
   private async ask<T>(query: () => Promise<T>) {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tooLong = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Busy("no answer")), READ_TIMEOUT_MS);
+    });
     try {
-      return await query();
+      return await Promise.race([query(), tooLong]);
     } catch (error) {
       throw isRetryable(error) ? new Busy(String(error)) : error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -222,11 +231,16 @@ class Copy {
       [CHANGES],
     );
     const existing = new Map(rows.map((row) => [row.name, row.sql]));
-    if (!existing.has(CHANGES)) {
-      // A new list numbers its rows from 1 again.
-      await this.client.query("update d1_copy.state set change_position = 0");
-      await this.ask(() => this.d1.prepare(CREATE_CHANGES).run());
-    }
+    // A new list numbers its rows from 1 again, and one from a restored backup from where it was.
+    // What changed meanwhile is unknown, so everything is copied from the start.
+    if (
+      !existing.has(CHANGES) ||
+      ((await this.sequences()).get(CHANGES) ?? 0) < (await this.changePosition())
+    )
+      await this.client.query(
+        "with again as (delete from d1_copy.progress) update d1_copy.state set change_position = 0",
+      );
+    if (!existing.has(CHANGES)) await this.ask(() => this.d1.prepare(CREATE_CHANGES).run());
     for (const table of TABLES.filter((each) => each.tracked)) {
       const missing = [...triggersOf(table)].filter(
         ([name, sql]) => normal(existing.get(name)) !== normal(sql),
@@ -257,10 +271,7 @@ class Copy {
         [after],
       );
       if (!rows.length) return rows;
-      for (const [name, each] of Map.groupBy(rows, (row) => row.table_name)) {
-        const table = TABLES.find((known) => known.name === name);
-        if (table) await this.copyKeys(table, [...new Set(each.map((row) => String(row.row_key)))]);
-      }
+      await this.copyListed(rows);
       await this.client.query("update d1_copy.state set change_position = $1", [rows.at(-1)!.id]);
       return rows;
     });
@@ -274,6 +285,12 @@ class Copy {
     return changes.length;
   }
 
+  /** The last id D1 gave out in each table that never gives one out twice. */
+  private async sequences() {
+    const { rows } = await this.read("select name, seq from sqlite_sequence");
+    return new Map(rows.map((row) => [String(row.name), Number(row.seq)]));
+  }
+
   private async changePosition() {
     const { rows } = await this.client.query("select change_position from d1_copy.state");
     return Number(rows[0].change_position);
@@ -281,38 +298,54 @@ class Copy {
 
   /** Makes the rows with these keys (JSON lists) the same as in D1. */
   private async copyKeys(table: CopiedTable, keys: string[]) {
-    // The cross join keeps SQLite looking each key up instead of reading the table.
-    const { rows } = await this.read(
-      `select ${names(table.columns, "t.")} from json_each(?) as wanted cross join "${table.name}" as t
-        where ${table.key.map((column, i) => `t."${column}" = wanted.value ->> ${i}`).join(" and ")}`,
-      [`[${keys.join()}]`],
-    );
-    await this.save(table, rows, keyScope(table, keys));
+    for (let from = 0; from < keys.length;) {
+      const size = this.pageSize(table);
+      const some = keys.slice(from, from + size);
+      // The cross join keeps SQLite looking each key up instead of reading the table.
+      const { rows, sqlMs } = await this.read(
+        `select ${names(table.columns, "t.")} from json_each(?) as wanted cross join "${table.name}" as t
+          where ${table.key.map((column, i) => `t."${column}" = wanted.value ->> ${i}`).join(" and ")}`,
+        [`[${some.join()}]`],
+      );
+      const { chars } = await this.save(table, rows, keyScope(table, some));
+      this.resize(table, size, sqlMs, chars);
+      from += size;
+    }
+  }
+
+  private pageSize = (table: CopiedTable) => this.pageSizes.get(table.name) ?? FIRST_PAGE;
+
+  /** The next page has up to twice as many rows, or as few as this one's time and size ask for. */
+  private resize(table: CopiedTable, size: number, sqlMs: number, chars: number) {
+    const factor = Math.min(2, this.pace.pageMs / (sqlMs || 1), PAGE_CHARS / (chars || 1));
+    const next = Math.floor(Math.min(table.mostRows, Math.max(10, size * factor)));
+    this.pageSizes.set(table.name, next);
   }
 
   /** Tries again the rows Postgres didn't take before. */
   private async retryLeftovers() {
-    const { rows: all } = await this.client.query(
-      "select count(*)::int as rows, min(error) as error from d1_copy.leftover",
-    );
-    // That's no odd row: the tables themselves must differ. Going on row by row would take days.
-    if (all[0].rows > MAX_LEFTOVERS)
-      throw new Error(`Postgres refused ${all[0].rows} rows, such as: ${all[0].error}`);
     await this.transaction(async () => {
       const { rows } = await this.client.query<{ table_name: string; row_key: string }>(
         `delete from d1_copy.leftover where (table_name, row_key) in (
-          select table_name, row_key from d1_copy.leftover limit ${CHANGES_AT_ONCE})
+            select table_name, row_key from d1_copy.leftover order by tried_at limit ${CHANGES_AT_ONCE})
           returning table_name, row_key`,
       );
-      for (const [name, each] of Map.groupBy(rows, (row) => row.table_name)) {
-        const table = TABLES.find((known) => known.name === name);
-        if (table)
-          await this.copyKeys(
-            table,
-            each.map((row) => row.row_key),
-          );
-      }
+      await this.copyListed(rows);
     });
+    const { rows } = await this.client.query(
+      "select count(*)::int as rows, min(error) as error from d1_copy.leftover where error <> $1",
+      [NOT_UNIQUE],
+    );
+    // That's no odd row: the tables themselves must differ. Going on row by row would take days.
+    if (rows[0].rows > MAX_LEFTOVERS)
+      throw new Error(`Postgres refused ${rows[0].rows} rows, such as: ${rows[0].error}`);
+  }
+
+  private async copyListed(rows: Row[]) {
+    for (const [name, each] of Map.groupBy(rows, (row) => row.table_name)) {
+      const table = TABLES.find((known) => known.name === name);
+      if (table) await this.copyKeys(table, [...new Set(each.map((row) => String(row.row_key)))]);
+    }
   }
 
   /** The table to read next: ones never read before small ones that were read a while ago. */
@@ -338,18 +371,23 @@ class Copy {
   }
 
   private async copyPage(table: CopiedTable, position: string | null) {
-    const size = this.pageSizes.get(table.name) ?? FIRST_PAGE;
+    const size = this.pageSize(table);
     const after = position === null ? [] : (JSON.parse(position) as Key);
     const key = names(table.key);
     const marks = (from: number) => table.key.map((_, i) => `$${from + i}`).join(", ");
     await this.transaction(async () => {
-      const { rows, sqlMs } = await this.read(
+      const { rows: read, sqlMs } = await this.read(
         `select ${names(table.columns)} from "${table.name}"
           ${after.length ? `where (${key}) > (${after.map(() => "?").join(", ")})` : ""}
           order by ${key} limit ${size}`,
         after,
       );
-      const last = rows.length === size ? keyOf(table, rows.at(-1)!) : undefined;
+      const more = read.length === size;
+      // A key Postgres can't hold can't mark where the page ends, so its row waits for the next one.
+      const end = more ? read.findLastIndex((row) => isHoldable(stringKey(table, row))) : size;
+      const rows = read.slice(0, end + 1);
+      if (more && !rows.length) throw new Error(`Postgres can't hold any of a page's keys`);
+      const last = more ? keyOf(table, rows.at(-1)!) : undefined;
       // Up to the last key read, or to the end of the table.
       const range = [
         ...(after.length ? [`(${names(table.key, "t.")}) > (${marks(2)})`] : []),
@@ -359,7 +397,7 @@ class Copy {
         sql: range.join(" and ") || "true",
         params: [...after, ...(last ?? [])],
       });
-      this.pageSizes.set(table.name, nextSize(size, sqlMs, chars, this.pace.pageMs));
+      this.resize(table, size, sqlMs, chars);
       await this.savePass(table, last, rows.length, await this.unlisted(table, changed));
     });
     this.total.pages += 1;
@@ -442,8 +480,7 @@ class Copy {
       const [saved, refused] = [true, false].map((each) =>
         added.filter((row) => row.added === each).map((row) => stringKey(table, row)),
       ) as [string[], string[]];
-      for (const row of refused)
-        await this.leaveOver(table, row, "another row has one of its unique values");
+      for (const row of refused) await this.leaveOver(table, row, NOT_UNIQUE);
       const changed = new Set([...removed.rows.map((row) => stringKey(table, row)), ...saved]);
       this.total.saved += saved.length;
       this.total.deleted += changed.size - saved.length;
@@ -488,9 +525,10 @@ class Copy {
 
   private async leaveOver(table: CopiedTable, key: string, error: string) {
     await this.client.query(
-      `insert into d1_copy.leftover values ($1, $2, $3)
-        on conflict (table_name, row_key) do update set error = excluded.error`,
-      [table.name, key, error],
+      `insert into d1_copy.leftover values ($1, $2, $3, $4)
+        on conflict (table_name, row_key) do update
+          set error = excluded.error, tried_at = excluded.tried_at`,
+      [table.name, key, error, Date.now()],
     );
   }
 
@@ -520,14 +558,16 @@ class Copy {
   }
 
   private async moveSequences() {
+    const given = await this.sequences();
     const { rows } = await this.client.query<{ table: string; column: string }>(
       `select table_name as table, column_name as column from information_schema.columns
         where table_schema = current_schema() and is_identity = 'YES'`,
     );
     for (const { table, column } of rows)
       await this.client.query(
-        `select setval(pg_get_serial_sequence($1, $2), max("${column}")) from "${table}" having max("${column}") > 0`,
-        [`"${table}"`, column],
+        `select setval(pg_get_serial_sequence($1, $2),
+          greatest((select max("${column}") from "${table}"), $3, 0) + 1, false)`,
+        [`"${table}"`, column, given.get(table) ?? 0],
       );
   }
 }
@@ -542,7 +582,8 @@ const keyScope = (table: CopiedTable, keys: string[], at = 2): Scope => ({
   sql: `(${names(table.key, "t.")}) in (select ${names(table.key)} from json_populate_recordset(null::"${table.name}", $${at}))`,
   params: [
     JSON.stringify(
-      keys.map((key) => {
+      // Postgres has no row with a key it can't hold.
+      keys.filter(isHoldable).map((key) => {
         const values = JSON.parse(key) as Key;
         return Object.fromEntries(table.key.map((column, i) => [column, values[i]]));
       }),
@@ -561,14 +602,8 @@ const keyOf = (table: CopiedTable, row: Row) =>
   }) as Key;
 const stringKey = (table: CopiedTable, row: Row) => JSON.stringify(keyOf(table, row));
 
-/** Up to twice as many rows as this page, or as few as its time and size ask for. */
-const nextSize = (size: number, sqlMs: number, chars: number, pageMs: number) =>
-  Math.floor(
-    Math.min(
-      MAX_PAGE,
-      Math.max(10, size * Math.min(2, pageMs / (sqlMs || 1), PAGE_CHARS / (chars || 1))),
-    ),
-  );
+/** Whether Postgres can hold this JSON as text: no NUL, and no half of a surrogate pair. */
+const isHoldable = (json: string) => !/\\u(0000|d[89a-f])/i.test(json);
 
 /** Refuses a database where the copy would come out wrong. */
 async function checkTarget(client: Client) {

@@ -188,6 +188,39 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(await usage()).toHaveLength(9);
   });
 
+  test("leaves over a row whose key Postgres can't hold, wherever it is on the page", async () => {
+    const addDay = (day: string) =>
+      d1("insert into actions_usage_day (installation_id, day, used_minutes) values (1, ?, 1)", day);
+    for (let n = 10; n < 65; n += 1) await addDay(n % 5 === 4 ? `${n}\0` : `${n}`);
+    const status = await copy();
+    expect(status).toMatchObject({
+      tablesLeft: [],
+      leftovers: [{ table_name: "actions_usage_day", rows: 11 }],
+    });
+    expect(await query("select day from actions_usage_day")).toHaveLength(44);
+  });
+
+  test("many rows waiting for a unique value don't stop the copy", async () => {
+    await copy();
+    await query(
+      `insert into d1_copy.leftover select 'actions_usage', '[' || n || ']', $1, 0 from generate_series(1, 1200) n`,
+      ["another row has one of its unique values"],
+    );
+    expect(await copy()).toMatchObject({ leftovers: [{ rows: 700 }] });
+    await query("update d1_copy.leftover set error = 'bad'");
+    await query(
+      "insert into d1_copy.leftover select 'actions_usage', '[' || n || ']', 'bad', 1 from generate_series(5000, 6000) n",
+    );
+    await expect(copy()).rejects.toThrow("refused 1201 rows, such as: bad");
+  });
+
+  test("a long list of changes is read in pages", async () => {
+    await copy();
+    for (let id = 1; id <= 130; id += 1) await addUsage(id, `sku ${id}`);
+    await copy();
+    expect(await usage()).toHaveLength(130);
+  });
+
   test("a pass over a big table finds and mends a change its list missed", async () => {
     await addUsage(1, "a");
     await copy();
@@ -271,6 +304,20 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(state.holder).toBeNull();
   });
 
+  test("copies everything again when D1 went back in time", async () => {
+    await addUsage(1, "a");
+    await copy();
+    await addUsage(2, "b");
+    await copy();
+    // A restore puts the list's own counter back too.
+    await d1(`update sqlite_sequence set seq = 0 where name = '${CHANGES}'`);
+    await d1("delete from actions_usage where id = 2");
+    await d1(`delete from ${CHANGES}`);
+    await d1(`update sqlite_sequence set seq = 0 where name = '${CHANGES}'`);
+    await copy();
+    expect(await usage()).toMatchObject([{ id: 1 }]);
+  });
+
   test("only one run copies at a time", async () => {
     await copy();
     await query("update d1_copy.state set holder = 'other', held_until = $1", [Date.now() + 9_000]);
@@ -279,7 +326,9 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
   });
 
   test("ids carry on from D1's once everything is copied", async () => {
-    await addUsage(41, "a");
+    await addUsage(40, "a");
+    await addUsage(41, "b");
+    await d1("delete from actions_usage where id = 41");
     await copy();
     const [row] = await query(
       "insert into actions_usage (installation_id, cycle_start, repository_name, sku, unit_type, quantity, gross_amount, net_amount, created_at, updated_at) values (1, 1, 'r', 's', 'u', 0, 0, 0, 0, 0) returning id",
@@ -308,7 +357,7 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     await d1("analyze sqlite_schema");
     for (const table of TABLES) {
       const key = JSON.stringify(table.key.map(() => 1));
-      await query("insert into d1_copy.leftover values ($1, $2, '')", [table.name, key]);
+      await query("insert into d1_copy.leftover values ($1, $2, '', 0)", [table.name, key]);
       await query("update d1_copy.progress set position = $2 where table_name = $1", [
         table.name,
         key,

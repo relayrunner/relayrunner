@@ -50,6 +50,8 @@ export interface CopiedTable {
   columns: string[];
   key: string[];
   tracked: boolean;
+  /** The most rows to read at once. */
+  mostRows: number;
 }
 
 export const TABLES: CopiedTable[] = Object.values(schema)
@@ -62,6 +64,8 @@ export const TABLES: CopiedTable[] = Object.values(schema)
       columns: columns.map((column) => column.name),
       key: key.map((column) => column.name),
       tracked: TRACKED.has(name),
+      // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.
+      mostRows: name === "job_report_day" ? 50 : 2_000,
     };
   });
 

@@ -43,7 +43,7 @@ Writes are retried too, which D1 never allows. Postgres keeps nothing until the 
 
 ## Copying the rows
 
-Until the switch, a one-minute cron keeps a copy of every D1 table in Postgres ([`src/postgres-copy`](../apps/api/src/postgres-copy/copy.ts)). It runs only where `COPY_TO_POSTGRES` is `on`, `APP_DB` is bound and `APP_DATABASE` isn't `postgres`, which is only staging today.
+Until the switch, a one-minute cron keeps a copy of every D1 table in Postgres ([`src/postgres-copy`](../apps/api/src/postgres-copy/copy.ts)). It runs only where `COPY_TO_POSTGRES` is `on`, `APP_DB` is bound and `APP_DATABASE` isn't `postgres`, which will be staging first.
 
 - **Small tables** are read whole every five minutes, a page at a time.
 - **Big tables**, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts), are read whole once. After that, triggers in D1 write each changed row's key to `postgres_copy_change`, and the copier reads those rows again. It makes the triggers itself. When a migration rebuilds a table and drops them, it makes them again and copies that table from the start.
@@ -60,7 +60,9 @@ select * from d1_copy.leftover;                    -- the rows Postgres refused
 update d1_copy.progress set done_at = null;        -- compare every table with D1 again
 ```
 
-Before the switch: stop writes to D1, compare every table again, and wait until every `done_at` is later than that and `postgres_copy_change` is empty. Then set `APP_DATABASE`, which also stops the copier, and add the foreign keys. Nothing copies from Postgres back to D1 yet.
+Before the switch: stop writes to D1, compare every table again, and wait until every `done_at` is later than that, and both `postgres_copy_change` and `d1_copy.leftover` are empty. Then set `APP_DATABASE`, which also stops the copier, and add the foreign keys. Nothing copies from Postgres back to D1 yet.
+
+After restoring D1 to an earlier point, `drop schema d1_copy cascade` in Postgres, so everything is copied again.
 
 To turn copying off for good, remove `COPY_TO_POSTGRES`, then drop the triggers (their names start with `postgres_copy_`) and `postgres_copy_change` in D1. Left alone, the list keeps growing.
 
