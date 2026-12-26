@@ -32,6 +32,7 @@ import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { overviewRoutes } from "./routes/overview.ts";
 import { signalRoutes } from "./routes/signals.ts";
+import { stagingRoutes } from "./routes/staging.ts";
 import { statusRoutes } from "./routes/status.ts";
 import { providerTrustRoutes } from "./providers/routes/provider-trust.ts";
 import { balanceRoutes } from "./routes/balance.ts";
@@ -110,6 +111,7 @@ app.route("/slack", slackRoutes);
 // (withCatalog).
 app.use("*", attachSession, agentReportLimits, d1Session, withCatalog);
 app.route("/auth", authRoutes);
+app.route("/staging", stagingRoutes);
 app.route("/me", meRoutes);
 app.route("/flags", flagRoutes);
 app.route("/workspaces", workspaceRoutes);

@@ -435,6 +435,9 @@
         "CONTAINER_RUNNER_ORGS": "relayrunner",
         "AI_GATEWAY_ID": "relayrunner-ai-gateway",
         "FLAGS_ALL_ON": "on",
+        // Coding agents sign in as an admin of this org's workspace (src/routes/staging.ts).
+        // Staging only: anyone holding the agents' Access token could sign in where it's set.
+        "STAGING_AGENT_ORG": "relayrunner",
         // The app runs on Postgres here, ahead of production (docs/postgres.md).
         "APP_DATABASE": "postgres",
         // Copies what changes there back to D1, so staging can go back.

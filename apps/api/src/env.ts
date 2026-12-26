@@ -172,6 +172,9 @@ export interface Env extends AccessEnv {
   PREVIEW_ORIGINS?: string;
   // Parent domain the session cookie is shared on for hosts under it (see auth.ts).
   SESSION_COOKIE_DOMAIN?: string;
+  // Staging only: lets coding agents sign in as a member of this GitHub org's workspace
+  // (src/routes/staging.ts). Never set in production.
+  STAGING_AGENT_ORG?: string;
   // The RelayRunner GitHub App's OAuth credentials, used as Better Auth's GitHub provider.
   GITHUB_APP_CLIENT_ID: string;
   GITHUB_APP_CLIENT_SECRET: string;
