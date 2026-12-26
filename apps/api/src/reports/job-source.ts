@@ -2,7 +2,7 @@
 // (docs/history-database.md). Both have the same tables and columns, so a report writes its SQL once,
 // in what both databases understand (job-sql.ts), and asks its source to run it.
 //
-// Only job_timing and workflow_run are read through a source. Saved days, workspaces, machines and
+// Only job_timing, workflow_run and route_decision are read through a source. Saved days, workspaces, machines and
 // prices are only in D1.
 import { type GetColumnData, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
@@ -15,6 +15,7 @@ import { log } from "../log.ts";
 import { finishedIn, type JobOwner } from "./job-sql.ts";
 
 const timing = schema.jobTiming;
+const decision = schema.routeDecision;
 
 export interface JobSource {
   /** Whose jobs and runs: what a query passes to inWorkspace. */
@@ -53,17 +54,19 @@ export async function selectRows<C extends Record<string, SQLiteColumn>>(
 // How long after a report starts it stops asking Postgres. A person is waiting, and D1 has the
 // answer too.
 const TIME_LIMIT_MS = 10_000;
-// A job that finished longer ago than this should have been copied.
+// A job that finished, or a pick made, longer ago than this should have been copied.
 const COPIED_WITHIN_MS = 2 * 60_000;
 
 /**
  * Runs a report on Postgres when the `postgres-reports` flag is on for whoever asks, and on D1
  * otherwise. The report still answers when Postgres can't be reached, fails a query, takes too long
- * or is missing the newest jobs: whatever is left is read from D1.
+ * or is missing the newest jobs: whatever is left is read from D1. A report that reads route_decision
+ * passes `picks`, so its newest picks have to be there too.
  */
 export async function withJobSource<T>(
   c: Context<AppEnv>,
   work: (source: JobSource) => Promise<T>,
+  { picks = false } = {},
 ): Promise<T> {
   const { db, workspace } = c.var;
   // Workspaces are only in D1, so Postgres is asked for the installation's rows.
@@ -77,6 +80,7 @@ export async function withJobSource<T>(
   const d1 = d1Source(db, installationId);
   let usable = true;
   const fallBack = (error: unknown) => {
+    if (!usable) return;
     usable = false;
     log.warn("history.report_fell_back", "report read from D1, not the history database", {
       error: rootCause(error),
@@ -88,7 +92,15 @@ export async function withJobSource<T>(
     connected = true;
     let queries = 0;
     let queryMs = 0;
-    const ask = async <R>(query: SQL) => {
+    // A connection runs one query at a time, and each one's time starts at its turn.
+    let last: Promise<unknown> = Promise.resolve();
+    const ask = <R>(query: SQL) => {
+      const turn = last.then(() => askNow<R>(query));
+      last = turn.catch(() => {});
+      return turn;
+    };
+    const askNow = async <R>(query: SQL) => {
+      if (!usable) throw new Error("already reading from D1");
       const asked = Date.now();
       const { rows } = await within(started + TIME_LIMIT_MS - asked, () => pg.execute(query));
       queries += 1;
@@ -105,9 +117,12 @@ export async function withJobSource<T>(
       return d1.all<R>(query);
     };
 
-    const newest = newestJob(installationId, started - COPIED_WITHIN_MS);
-    const [[copied], [written]] = [await all<Newest>(newest), await d1.all<Newest>(newest)];
-    if (copied!.at !== written!.at) fallBack(new Error("the newest job hasn't been copied"));
+    const until = started - COPIED_WITHIN_MS;
+    const newest = newestRows(installationId, picks ? workspace.id : null, until);
+    const [[copied], [written]] = await Promise.all([all<Newest>(newest), d1.all<Newest>(newest)]);
+    if (copied!.job !== written!.job) fallBack(new Error("the newest job hasn't been copied"));
+    else if (copied!.pick !== written!.pick)
+      fallBack(new Error("the newest pick hasn't been copied"));
 
     const answer = await work({ owner: installationId, all });
     if (usable)
@@ -127,12 +142,22 @@ export async function withJobSource<T>(
   }
 }
 
-type Newest = { at: number | null };
+type Newest = { job: number | null; pick: number | null };
 
-/** When the installation's last job before `until` finished: one row of the installation index. */
-const newestJob = (installationId: number, until: number) => sql`
-  select max(${timing.completedAt}) as at from ${timing}
-  where ${finishedIn(installationId, { from: 0, to: until })}`;
+/**
+ * When the installation's last job before `until` finished, and the workspace's last pick was made:
+ * one row of an index each.
+ */
+const newestRows = (installationId: number, workspaceId: string | null, until: number) => sql`
+  select
+    (select max(${timing.completedAt}) from ${timing}
+      where ${finishedIn(installationId, { from: 0, to: until })}) as job,
+    ${
+      workspaceId === null
+        ? sql`null`
+        : sql`(select max(${decision.createdAt}) from ${decision}
+            where ${decision.workspaceId} = ${workspaceId} and ${decision.createdAt} < ${until})`
+    } as pick`;
 
 async function within<T>(ms: number, work: () => Promise<T>): Promise<T> {
   if (ms <= 0) throw new Error("the report ran out of time");

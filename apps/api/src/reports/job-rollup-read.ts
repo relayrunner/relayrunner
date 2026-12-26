@@ -31,6 +31,7 @@ import { labelsOf, type Level, type Row, selectRows } from "../ingest/job-rollup
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
+import type { JobSource } from "./job-source.ts";
 import type { Window } from "./report-window.ts";
 
 const state = schema.jobRollupState;
@@ -181,33 +182,41 @@ async function settledRows<R extends Row>(
 
 /**
  * One installation's rollup rows, an hour each, for exactly the jobs that finished in the window,
- * every `ran` and step. The window starts within JOB_ROLLUP_HOURLY_DAYS.
+ * every `ran` and step. The window starts within JOB_ROLLUP_HOURLY_DAYS. Single jobs are read from
+ * `source`, D1 when there is none.
  */
-export async function settledJobRollup(db: Db, installationId: number, window: Window) {
+export async function settledJobRollup(
+  db: Db,
+  installationId: number,
+  window: Window,
+  source?: JobSource,
+) {
   const { hours, dirty } = await watermarks(db, installationId);
   const { from, to } = window;
   const start = from - (from % HOUR_MS);
   const stretches = stretchesAround(start, [from, to], HOUR_MS, settledHours(hours), dirty);
   return settledRows(db, HOURLY, installationId, window, HOUR_MS, stretches, (a, b) =>
-    jobRollupRows(db, installationId, a, b),
+    jobRollupRows(db, installationId, a, b, source),
   );
 }
 
 /**
  * One installation's job_detail_day rows, a UTC day each, for exactly the jobs that finished in the
  * window. A day's least busy jobs can be in rows with repository 0 and no names (capRows). With
- * `runs`, every row has its runs: a day built without them is read from job_timing.
+ * `runs`, every row has its runs: a day built without them is read from job_timing. Single jobs are
+ * read from `source`, D1 when there is none.
  */
 export async function settledJobDetail(
   db: Db,
   installationId: number,
   window: Window,
-  { runs = false } = {},
+  { runs = false, source }: { runs?: boolean; source?: JobSource } = {},
 ) {
   const { detail, dirty } = await watermarks(db, installationId);
   const { from, to } = window;
   const stretches = stretchesAround(utcDay(from), [from, to], DAY_MS, detail, dirty);
-  const build = (a: number, b: number) => jobDetailRows(db, installationId, a, b, from);
+  const build = (a: number, b: number) =>
+    jobDetailRows(db, installationId, a, b, { runsSince: from, source });
   const rows = await settledRows(db, DETAIL, installationId, window, DAY_MS, stretches, build);
   if (!runs) return rows;
   const unfilled = new Set(rows.filter((row) => row.runs === null).map((row) => row.at));

@@ -19,8 +19,10 @@ export const BILLED_MINUTES = sql`(case when ${table.completedAt} <= ${table.sta
   else (${table.completedAt} - ${table.startedAt} + 59999) / 60000 end)`;
 /** How long a job waited for a runner, queued to started. Null when either is unknown. */
 export const WAIT_MS = sql`(${table.startedAt} - ${table.queuedAt})`;
+/** WAIT_MS, but 0 when some clock says the job started before it queued. */
+export const WAITED_MS = sql`(case when ${WAIT_MS} < 0 then 0 else ${WAIT_MS} end)`;
 /** A failed job whose runner gave up before any of its steps ran. */
-export const RUNNER_FAILED = sql`(${table.conclusion} = 'failure' and ${table.ranSteps} = 0)`;
+export const RUNNER_FAILED = sql`(${table.conclusion} = 'failure' and not ${table.ranSteps})`;
 
 /** A job's `runs-on` labels, as JSON text. */
 export const LABELS_TEXT = sql`cast(${table.labels} as text)`;
@@ -40,19 +42,21 @@ export const RAN = sql`${RAN_ON_RUNNER} and not ${PICK}`;
  * The route_decision id of the pick that routed a job_timing row, or null: the first pick of the
  * job's run attempt that answered one of its labels, or with no pick in that attempt, of the latest
  * earlier attempt that has one. Reads route_decision_pick_idx.
+ *
+ * A label is found by its quotes in the labels' JSON text, since the two databases read a JSON list
+ * differently. A label with a quote or backslash in it never matches, and no pick answers one.
  */
 export const jobRoutingPick = sql`(select d.id from route_decision as d
   where d.repository_id = ${table.repositoryId} and d.run_id = ${table.runId} and d.runner is not null
     and d.run_attempt = (select max(a.run_attempt) from route_decision as a
       where a.repository_id = ${table.repositoryId} and a.run_id = ${table.runId}
         and a.run_attempt <= ${table.runAttempt})
-    and exists (select 1 from json_each(${table.labels}) as label
-      where lower(label.value) = lower(d.runner))
+    and replace(lower(${LABELS_TEXT}), '"' || lower(d.runner) || '"', '') <> lower(${LABELS_TEXT})
   order by d.id limit 1)`;
 
 export const OK = sql`(coalesce(${table.conclusion}, '') = 'success')`;
 /** A job that failed or timed out. Cancelled jobs are neither this nor OK. */
-export const FAILED = sql`coalesce(${table.conclusion} in ('failure', 'timed_out'), 0)`;
+export const FAILED = sql`(coalesce(${table.conclusion}, '') in ('failure', 'timed_out'))`;
 
 // How long a job waits with no runner before it counts as missed. Shorter waits are left out, since
 // a concurrency group or a person cancels those.

@@ -1,3 +1,4 @@
+import type { PriceBook } from "@relayrunner/providers";
 import { sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
@@ -13,6 +14,7 @@ import * as testing from "../testing.ts";
 import { createTestHistory } from "../testing-history.ts";
 import { DAY_MS } from "../time.ts";
 import { withJobSource } from "./job-source.ts";
+import { pricePeriods } from "./runner-rates.ts";
 
 const NOW = Date.now();
 const TODAY = NOW - (NOW % DAY_MS);
@@ -27,6 +29,7 @@ let env: Env;
 let db: Db;
 let cookie: string;
 let installationId: number;
+let workspaceId: string;
 const info = vi.spyOn(log, "info");
 const warn = vi.spyOn(log, "warn");
 
@@ -39,6 +42,7 @@ beforeAll(async () => {
   ({ cookie } = await testing.signIn(env));
   const { workspace } = await testing.createWorkspace(env, cookie, "Source", "source");
   installationId = workspace.installationId;
+  workspaceId = workspace.id;
   await fill();
   await copy(history);
 });
@@ -65,10 +69,11 @@ const STARTERS: Partial<Run>[] = [
   { startedByLogin: "grace", headBranch: "x", agent: "codex,claude" },
 ];
 
-/** Jobs and runs with every kind of value the reports' SQL tells apart, over the last 16 days. */
+/** Jobs, runs and picks with every kind of value the reports' SQL tells apart, over the last 16 days. */
 async function fill() {
   const jobs: Job[] = [];
   const runs: Run[] = [];
+  const picks: (typeof schema.routeDecision.$inferInsert)[] = [];
   for (let i = 0; i < 480; i += 1) {
     const run = Math.floor(i / 4);
     const end = NOW - 60_000 - i * 48 * 60_000 - (i % 7) * 1_013;
@@ -91,11 +96,30 @@ async function fill() {
       // Some finished as they started, and some clocks say before.
       startedAt: new Date(end - (i % 29 === 0 ? 0 : i % 31 === 0 ? -5_000 : (i % 13) * 47_001)),
       completedAt: new Date(end),
+      ranSteps: i % 5 === 0 ? null : i % 3 === 0,
+      ...(i % 6 === 0 && { costMicros: 1_200 * i, includedMicros: 40, costBasis: (i / 6) % 4 }),
+      ...(i % 8 === 0 && { provider: "blacksmith", usageType: 1 }),
       ...RUNNERS[(run + i) % RUNNERS.length]!,
       ...(pick && { labels: ["RelayRunner"], machineId: null }),
       ...(i % 19 === 0 && { conclusion: "cancelled", startedAt: null, runnerName: null }),
       ...(i % 23 === 0 && { conclusion: "skipped" }),
     });
+    // In capitals, as a runner order can name a label.
+    if (pick)
+      picks.push({
+        workspaceId,
+        repositoryId: 10 + (run % 2),
+        runId: 50_000_000_000 + run,
+        runAttempt: 1,
+        pickJobId: `pick-${run}`,
+        step: run % 4 ? "github" : null,
+        runner: RUNNERS[(run + i - 1) % RUNNERS.length]!.labels[0]!.toUpperCase(),
+        skipped: [],
+        notInOrder: [],
+        machine: [],
+        github: [],
+        createdAt: new Date(end - 21 * 60_000),
+      });
     // Some runs were never stored.
     if (i % 4 === 0 && run % 7 !== 0)
       runs.push({
@@ -117,17 +141,30 @@ async function fill() {
   const [first, ...rest] = [
     ...jobs.map((job) => db.insert(schema.jobTiming).values(job)),
     ...runs.map((run) => db.insert(schema.workflowRun).values(run)),
+    ...picks.map((pick) => db.insert(schema.routeDecision).values(pick)),
+    db.insert(schema.githubRepository).values(
+      ["acme/app", "acme/oss"].map((fullName, i) => ({
+        id: 10 + i,
+        installationId,
+        fullName,
+        private: i === 0,
+        githubStateAt: new Date(NOW),
+      })),
+    ),
   ];
   await db.batch([first!, ...rest]);
 }
 
-/** Copies the runs and jobs, or only the newest `jobs`, whose ids start at the newest. */
+/** Copies the runs, picks and jobs, or only the newest `jobs`, whose ids start at the newest. */
 const copy = (to: History, jobs = 480) =>
   withHistoryDb(to, async (pg) => {
     await pg
       .insert(historySchema.jobTiming)
       .values(await db.select().from(schema.jobTiming).orderBy(schema.jobTiming.id).limit(jobs));
     await pg.insert(historySchema.workflowRun).values(await db.select().from(schema.workflowRun));
+    await pg
+      .insert(historySchema.routeDecision)
+      .values(await db.select().from(schema.routeDecision));
   });
 
 /** The report as someone with the flag on gets it, from this history database. */
@@ -283,6 +320,71 @@ describe("The Runs page", () => {
 
   test("still answers when Postgres can't be reached", async () => {
     expect(await load("?days=7", DOWN, "/runs")).toEqual(await load("?days=7", undefined, "/runs"));
+    expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+  });
+});
+
+describe("The Usage page", () => {
+  type Usage = {
+    totals: { jobs: number };
+    byRunner: unknown[];
+    routed: { jobs: number; kept: { jobs: number } | null };
+  };
+  const usage = async (query: string, from?: { connectionString: string }) =>
+    (await load(query, from, "/usage")) as Usage;
+
+  test.each([
+    "?days=7",
+    "?days=30",
+    "?days=7&workflow=CI",
+    "?days=7&person=ada",
+    "?days=7&agent=none&branch=main",
+  ])("answers what D1 does for %j", async (query) => {
+    const expected = await usage(query);
+    expect(expected.totals.jobs).toBeGreaterThan(0);
+    expect(expected.byRunner.length).toBeGreaterThan(1);
+    expect(expected.routed.jobs).toBeGreaterThan(0);
+    expect(await usage(query, history)).toEqual(expected);
+    expect(logged(info, "history.report_read")).toHaveLength(1);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+  });
+
+  test("splits a window where prices changed the same", async () => {
+    const book = { changes: [NOW - 5 * DAY_MS, NOW - 2 * DAY_MS] } as PriceBook;
+    const { period } = pricePeriods(book, schema.jobTiming.completedAt, NOW - 7 * DAY_MS, NOW);
+    const query = sql`select ${period} as period, count(*) as jobs from ${schema.jobTiming}
+      group by 1 order by 1`;
+    const { rows } = await withHistoryDb(history, (pg) => pg.execute(query));
+    expect(rows).toHaveLength(3);
+    expect(rows).toEqual(await db.all(query));
+  });
+
+  test("reads single jobs from Postgres", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some, 3);
+      const { totals, routed } = await usage("?days=7", some);
+      expect(totals.jobs).toBeLessThan(4);
+      expect(routed.kept?.jobs ?? 0).toBeLessThan(4);
+    } finally {
+      await some.close();
+    }
+  });
+
+  test("reads from D1 while the newest picks haven't been copied", async () => {
+    const some = await createTestHistory();
+    try {
+      await copy(some);
+      await withHistoryDb(some, (pg) => pg.delete(historySchema.routeDecision));
+      expect(await usage("?days=7", some)).toEqual(await usage("?days=7"));
+      expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
+    } finally {
+      await some.close();
+    }
+  });
+
+  test("still answers when Postgres can't be reached", async () => {
+    expect(await usage("?days=7", DOWN)).toEqual(await usage("?days=7"));
     expect(logged(warn, "history.report_fell_back")).toHaveLength(1);
   });
 });
