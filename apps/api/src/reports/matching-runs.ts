@@ -74,14 +74,16 @@ export async function matchingRuns(
     byRun || withRows ? [...new Set(idsOf(ofWorkflow))].filter((id) => !asked.has(id)) : [];
   // The + keeps SQLite from reading all of the installation's runs by its index instead.
   const ofOwner = inWorkspace(source.owner, sql`+${runs.installationId}`);
-  // One after another, so other queries get in between.
+  // One after another, so other queries get in between. The cross join makes D1 look up each run by its
+  // key. Given a long `in (…)` list, it reads the whole table when its statistics say that's small.
   for (let i = 0; i < wanted.length; i += LOOKUP_RUNS) {
     const some = wanted.slice(i, i + LOOKUP_RUNS).map(Number);
     const rows = await selectRows(
       source,
       runRowColumns,
-      sql`from ${runs} where ${runs.id} in (${sql.raw(some.join(","))}) and ${ofOwner}
-        and ${runFilterSql(ofRuns)}`,
+      sql`from (values ${sql.raw(some.map((id) => `(${id})`).join())}) as wanted cross join ${runs}
+        where ${runs.id} = wanted.column1 and ${ofOwner}
+          and ${runFilterSql(ofRuns)}`,
     );
     for (const id of some) asked.add(id);
     for (const row of rows) found.set(`${row.id}:${row.runAttempt}`, row);

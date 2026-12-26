@@ -1,4 +1,5 @@
 import { BREAKDOWN_BY, type RunFilters } from "@relayrunner/api-types";
+import { sql } from "drizzle-orm";
 import { beforeAll, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { resaveReportDay, saveNextReportDays } from "../ingest/job-report-days.ts";
@@ -7,6 +8,8 @@ import { forgetReportCache } from "../report-cache.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS } from "../time.ts";
 import { breakdown } from "./breakdown.ts";
+import { d1Source } from "./job-source.ts";
+import { LOOKUP_RUNS, matchingRuns } from "./matching-runs.ts";
 import { lastDays, withPrior } from "./report-window.ts";
 import { performanceReport } from "./runs.ts";
 import { savedJobs } from "./saved-jobs.ts";
@@ -146,6 +149,32 @@ test("a run's row is read as it is now", async () => {
   await db.update(schema.workflowRun).set({ startedByLogin: "lin" });
   expect((await breakdown(db, workspaceId, window, person)).total.jobs).toBeGreaterThan(50);
 });
+
+// Production's statistics say workflow_run is small, and D1 then read all of it for a long list.
+test.skipIf(testing.onPostgres)(
+  "runs are looked up by key, whatever D1's statistics say",
+  async () => {
+    await db.run(sql`analyze`);
+    await db.run(sql`update sqlite_stat1 set stat = '836 1 1' where tbl = 'workflow_run'`);
+    await db.run(sql`analyze sqlite_schema`);
+    const plans: string[] = [];
+    const source = d1Source(db, workspaceId);
+    await matchingRuns(
+      {
+        ...source,
+        all: async (query) => {
+          const steps = await db.all<{ detail: string }>(sql`explain query plan ${query}`);
+          plans.push(...steps.map((step) => step.detail));
+          return source.all(query);
+        },
+      },
+      { branch: "main" },
+      () => Array.from({ length: LOOKUP_RUNS }, (_, i) => i + 1),
+    );
+    expect(plans.join("\n")).toMatch(/SEARCH workflow_run USING .*\(id=\?\)/);
+    expect(plans.join("\n")).not.toContain("SCAN workflow_run");
+  },
+);
 
 test("another installation's run isn't used", async () => {
   const person = { by: "person", filters: { person: "lin" } } as const;
