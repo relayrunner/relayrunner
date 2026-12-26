@@ -3,7 +3,7 @@
 //
 // 1. Makes the `app` database with D1's tables and indexes. When D1's migrations have changed since,
 //    it drops the database and starts again, because staging's rows can be copied from D1 again.
-//    Once staging runs on it they can't, so then it stops instead.
+//    Once staging runs on it they can't, so then it stops instead, unless it's given --reset.
 // 2. Adds the foreign keys once staging runs on it (APP_DATABASE in wrangler.jsonc). Before that,
 //    the rows are still being copied and can arrive in any order.
 // 3. Makes the Hyperdrive configuration the Worker connects through, and prints its id.
@@ -19,6 +19,7 @@ import { createDatabase, postgresSchema } from "./postgres-schema.ts";
 import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
+const reset = process.argv.includes("--reset");
 const HYPERDRIVE = "relayrunner-staging-app";
 
 const url = serverUrl("STAGING_POSTGRES_URL");
@@ -31,19 +32,15 @@ const server = await connect();
 if (!isBranch(server, process.env.STAGING_BRANCH))
   throw new Error("This isn't the branch in STAGING_BRANCH.");
 
-// Without the rows the migrations add, which come from D1 with the others.
-const { rows: _, ...schema } = postgresSchema();
+const { rows, ...schema } = postgresSchema();
 const version = createHash("sha256").update(JSON.stringify(schema)).digest("hex").slice(0, 16);
+const inUse = config.env.staging.vars.APP_DATABASE === "postgres";
 try {
-  const inUse = config.env.staging.vars.APP_DATABASE === "postgres";
-  if ((await builtVersion()) === version) {
-    console.log(`The ${DATABASE} database is up to date.`);
-    if (inUse) await addForeignKeys();
-  } else if (inUse) {
-    throw new Error(
-      "D1's migrations changed, and building again would lose rows only Postgres has.",
-    );
-  } else await build();
+  const upToDate = (await builtVersion()) === version;
+  if (reset || (!upToDate && !inUse)) await build();
+  else if (upToDate) console.log(`The ${DATABASE} database is up to date.`);
+  else throw new Error("D1's migrations changed, and building again would lose staging's rows.");
+  if (inUse) await addForeignKeys();
 } finally {
   await server.end();
 }
@@ -86,8 +83,11 @@ async function build() {
   // As long as D1 gives a query. And a Worker that stops halfway can't keep its locks.
   await server.query(`alter database ${DATABASE} set statement_timeout = '30s'`);
   await server.query(`alter database ${DATABASE} set idle_in_transaction_session_timeout = '15s'`);
+  const statements = [...schema.functions, ...schema.tables, ...schema.indexes];
+  // The rows the migrations add. Before staging runs on it, they come from D1 with the others.
+  if (inUse) statements.push(...rows);
   await inApp(async (client) => {
-    await client.query([...schema.functions, ...schema.tables, ...schema.indexes].join(";\n"));
+    await client.query(statements.join(";\n"));
     await client.query(`comment on schema public is '${version}'`);
   });
   console.log(`Built the ${DATABASE} database: ${schema.tables.length} tables.`);

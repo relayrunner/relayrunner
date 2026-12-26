@@ -12,7 +12,7 @@ export function serverUrl(name: string) {
 }
 
 export const serverClient = (url: URL) =>
-  new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
+  new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000, pipeline: true });
 
 /**
  * Whether a client goes to this PlanetScale branch, or to a Postgres on this machine. Check it
