@@ -54,7 +54,7 @@ import { jobKey, picksForJobs } from "../routing/route-decisions.ts";
 import { workflowCosts } from "./workflow-compare.ts";
 import { covered, parseSpans, readRunParts, type RunPart } from "./run-parts.ts";
 import { rowMatches, runFilterSql, updatedIn } from "./run-filters.ts";
-import { cached, SETTLED_MS, settledWindow } from "../report-cache.ts";
+import { cached, cachedPrior } from "../report-cache.ts";
 import type { LiveJob, LiveJobs } from "@relayrunner/api-types";
 
 type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
@@ -364,10 +364,18 @@ function runFields(
 export const workflowKey = (repositoryId: number, workflow: string | null) =>
   `${repositoryId}\u001f${workflow ?? ""}`;
 
-/** The source's workflow_run rows last updated in the window. */
-async function readRuns(source: JobSource, window: Window): Promise<SummaryRow[]> {
+/** The source's workflow_run rows last updated in the window that match the filters. */
+async function readRuns(
+  source: JobSource,
+  window: Window,
+  filters: RunFilters = {},
+): Promise<SummaryRow[]> {
   const rows = await readRunsByDay(source, window, (part) =>
-    selectRows(source, summaryColumns, sql`from ${table} where ${updatedIn(source.owner, part)}`),
+    selectRows(
+      source,
+      summaryColumns,
+      sql`from ${table} where ${updatedIn(source.owner, part)} and ${runFilterSql(filters)}`,
+    ),
   );
   return rows.flat();
 }
@@ -625,7 +633,8 @@ async function readWholeRuns(
   filters: RunFilters,
   source: JobSource,
 ) {
-  const rows = await readRuns(source, window);
+  // A workflow is left to summarize, which has the jobs of runs that were never stored.
+  const rows = await readRuns(source, window, { ...filters, workflow: undefined });
   const parts = await readRunParts(db, workspaceId, window, filters, source);
   return { parts, runs: summarize(rows, parts.map(groupOf), { filters }) };
 }
@@ -968,9 +977,7 @@ async function priorWalls(
   filters: RunFilters,
   source: JobSource,
 ) {
-  const window = settledWindow(prior);
-  const key = JSON.stringify(["prior-walls", source.owner, window.from, window.to, filters]);
-  const entries = await cached(key, SETTLED_MS, async () => {
+  const entries = await cachedPrior("prior-walls", source.owner, prior, filters, async (window) => {
     const { runs } = await readWholeRuns(db, workspaceId, window, filters, source);
     return [...successfulWalls(runs)].map(
       ([workflow, walls]) =>

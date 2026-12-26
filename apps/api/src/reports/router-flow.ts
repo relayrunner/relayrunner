@@ -18,6 +18,7 @@
 import {
   type FlowLink,
   type FlowRoute,
+  hasRunFilters,
   type RouterFlow,
   type RunFilters,
 } from "@relayrunner/api-types";
@@ -116,25 +117,20 @@ export async function routerFlow(
   const from = Math.max(window.from, to - RAW_RETENTION_DAYS * DAY_MS);
   const book = await loadWorkspacePriceBook(db, { workspaceId }, now);
   const prices = pricePeriods(book, job.completedAt, from, to);
-  const days = await readSavedDays(
-    db,
-    workspaceId,
-    savedFlow,
-    { from, to },
-    {
-      filters,
-      ofDay: (rows, day) => {
-        const period = prices.of(day);
-        // A day whose prices changed partway is read again, split where they did.
-        if (period !== prices.of(day + DAY_MS - 1)) return null;
-        return rows.map((row) => ({ ...row, period }));
-      },
-      read: (stretch) =>
-        readJobsByDay(d1Source(db, workspaceId), stretch, (part) =>
-          db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
-        ),
-    },
-  );
+  const read = (stretch: Window) =>
+    readJobsByDay(d1Source(db, workspaceId), stretch, (part) =>
+      db.all<FlowRow>(flowQuery(workspaceId, part, prices.period, filters)),
+    );
+  const ofDay = (rows: FlowRow[], day: number) => {
+    const period = prices.of(day);
+    // A day whose prices changed partway is read again, split where they did.
+    if (period !== prices.of(day + DAY_MS - 1)) return null;
+    return rows.map((row) => ({ ...row, period }));
+  };
+  // Saved days are summed over every run, so a filter reads the whole window.
+  const days = hasRunFilters(filters)
+    ? await read({ from, to })
+    : await readSavedDays(db, workspaceId, savedFlow, { from, to }, { ofDay, read });
   const rows = days.flat();
   const privacy = await repoPrivacy(
     db,

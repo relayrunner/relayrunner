@@ -141,7 +141,9 @@ describe("reports on the job rollups", () => {
       returning *`);
     expect(gone.length).toBeGreaterThan(20);
     expect(await answers()).toEqual(unbuilt);
-    // A cut the rollups can't make reads the raw jobs.
+    // A cut the rollups can't make goes through every job: those of the saved days, or the raw ones.
+    expect((await cut({ by: "trigger" })).total.jobs).toBe(unbuilt.provider.total.jobs);
+    await db.delete(schema.jobReportDay);
     const raw = await cut({ by: "trigger" });
     expect(raw.total.jobs).toBe(unbuilt.provider.total.jobs - gone.length);
   });

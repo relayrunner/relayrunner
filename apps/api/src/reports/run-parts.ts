@@ -27,8 +27,8 @@ import {
   SPANS,
 } from "./job-sql.ts";
 import { d1Source, type JobSource } from "./job-source.ts";
+import { matchingRuns } from "./matching-runs.ts";
 import type { Window } from "./report-window.ts";
-import { jobFilterSql } from "./run-filters.ts";
 import { readSavedDays, type SavedReport } from "./saved-days.ts";
 
 const timing = schema.jobTiming;
@@ -63,7 +63,7 @@ export interface RunPart {
 
 const QUEUED_AT = sql`coalesce(${timing.queuedAt}, ${timing.startedAt})`;
 
-const partsQuery = (owner: JobOwner, window: Window, filters: RunFilters = {}) => sql`
+const partsQuery = (owner: JobOwner, window: Window) => sql`
   select ${timing.repositoryId} as repository_id, ${timing.runId} as run_id,
     ${timing.runAttempt} as run_attempt, min(${timing.workflowName}) as workflow_name,
     ${groupLabels()} as part_labels, ${timing.runnerGroupName} as runner_group_name,
@@ -81,13 +81,13 @@ const partsQuery = (owner: JobOwner, window: Window, filters: RunFilters = {}) =
     nullif(max(case when ${RAN_ON_RUNNER} then ${timing.completedAt} end),
       max(${timing.completedAt})) as ran_to
   from ${timing}
-  where ${finishedIn(owner, window)} and ${jobFilterSql(filters)}
+  where ${finishedIn(owner, window)}
   group by ${timing.repositoryId}, ${timing.runId}, ${timing.runAttempt}, part_labels,
     ${timing.runnerGroupName}, ${timing.machineId}`;
 
-const readParts = async (source: JobSource, window: Window, filters?: RunFilters) => {
+const readParts = async (source: JobSource, window: Window) => {
   type Row = Omit<RunPart, "labels"> & { part_labels: string };
-  const rows = await source.all<Row>(partsQuery(source.owner, window, filters));
+  const rows = await source.all<Row>(partsQuery(source.owner, window));
   return rows.map(({ part_labels, ...row }): RunPart => ({ ...row, labels: part_labels }));
 };
 
@@ -136,9 +136,10 @@ const COLUMNS = [
 const toColumns = (parts: RunPart[]) =>
   Object.fromEntries(COLUMNS.map((name) => [name, parts.map((part) => part[name])])) as Columns;
 
-const fromColumns = (columns: Columns) =>
-  columns.run_id.map(
-    (_, i) =>
+/** The parts at these places. */
+const fromColumns = (columns: Columns, places: number[]) =>
+  places.map(
+    (i) =>
       Object.fromEntries(COLUMNS.map((name) => [name, columns[name][i]])) as unknown as RunPart,
   );
 
@@ -166,8 +167,8 @@ export const savedRunParts: SavedReport<Columns> = {
 };
 
 /**
- * The workspace's jobs that finished in the window, by run and runner. A run whose jobs finished on
- * both sides of a midnight has parts from each.
+ * The workspace's jobs that finished in the window, by run and runner: those whose run matches the
+ * filters. A run whose jobs finished on both sides of a midnight has parts from each.
  */
 export async function readRunParts(
   db: Db,
@@ -177,13 +178,22 @@ export async function readRunParts(
   source: JobSource,
 ): Promise<RunPart[]> {
   const days = await readSavedDays(db, workspaceId, savedRunParts, window, {
-    filters,
     read: async (stretch) => {
-      const parts = await readJobsByDay(source, stretch, (part) =>
-        readParts(source, part, filters),
-      );
+      const parts = await readJobsByDay(source, stretch, (part) => readParts(source, part));
       return parts.map(toColumns);
     },
   });
-  return days.flatMap(fromColumns);
+  const ofWorkflow = (day: Columns, takes: (workflow: string | null) => boolean) =>
+    [...day.workflow_name.keys()].filter((i) => takes(day.workflow_name[i]!));
+  const matching = await matchingRuns(source, filters, (takes) =>
+    days.flatMap((day) => ofWorkflow(day, takes).map((i) => Number(day.run_id[i]))),
+  );
+  return days.flatMap((day) =>
+    fromColumns(
+      day,
+      ofWorkflow(day, matching.ofWorkflow).filter((i) =>
+        matching.has(Number(day.run_id[i]), Number(day.run_attempt[i])),
+      ),
+    ),
+  );
 }

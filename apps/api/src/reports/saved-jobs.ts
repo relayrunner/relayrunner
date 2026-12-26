@@ -1,15 +1,16 @@
-// Every finished job, saved a day at a time (saved-days.ts), for the reports that can't use sums. The
-// other saved days and the job rollups hold jobs already added up, so they can't tell who or what
-// started one. Here each job still names its run, and the run's workflow_run row says so. No report
-// reads these yet: Performance filtered by person, branch, trigger or agent, and breakdowns by those,
-// are next, once every day is saved (#1388).
+// Every finished job as the reports that can't use sums need it, saved a day at a time (saved-days.ts).
+// The other saved days and the job rollups hold jobs already added up, so they can't tell who or what
+// started one. Here each job still names its run, whose workflow_run row says so: Performance
+// filtered by person, branch, trigger or agent, and breakdowns by those, read a row per finished day
+// and one per run, not every job in the window.
 //
-// Only jobs are saved. A run's own row can still change after its jobs finished.
-//
-// Database cost: a day at a time of job_timing_installation_idx.
+// Database cost: a range of job_timing_installation_idx for the days that aren't saved, an hour or a
+// few at a time when busy (day-reads.ts), and the runs' own rows (matching-runs.ts).
+import type { RunFilters } from "@relayrunner/api-types";
 import { sql } from "drizzle-orm";
-import { schema } from "../db/index.ts";
+import { type Db, schema } from "../db/index.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
+import { readJobsByHour } from "./day-reads.ts";
 import {
   FAILED,
   finishedIn,
@@ -22,13 +23,14 @@ import {
   WAIT_MS,
 } from "./job-sql.ts";
 import { d1Source, type JobSource } from "./job-source.ts";
+import { LOOKUP_RUNS, matchingRuns } from "./matching-runs.ts";
 import type { Window } from "./report-window.ts";
-import type { SavedReport } from "./saved-days.ts";
+import type { RunRow } from "./run-filters.ts";
+import { eachSavedDay, type SavedReport } from "./saved-days.ts";
 
 const timing = schema.jobTiming;
-
 /** What a job was and what it ran on: many jobs share one. */
-interface JobKind {
+export interface JobKind {
   repositoryId: number;
   repository: string;
   workflow: string | null;
@@ -159,3 +161,97 @@ export const savedJobs: SavedReport<Jobs> = {
   gradual: true,
   read: (db, installationId, day) => readJobs(d1Source(db, installationId), day),
 };
+
+/** One finished job. */
+export type FoundJob = Record<keyof typeof IS, boolean> & {
+  /** The same object for every job of the kind. */
+  kind: JobKind;
+  runId: number;
+  /** Its run's row, when it's stored and `withRuns` or a filter asked for it. */
+  run: RunRow | undefined;
+  completedAt: number;
+  runMs: number;
+  waitMs: number | null;
+};
+
+/**
+ * Calls `visit` with each of the workspace's jobs that finished in the window and match the filters:
+ * those a runner ran, picks left out, and those no runner took. A job whose run was never stored
+ * matches only a workflow filter. `withRuns` asks for each job's run without a filter on it too, and
+ * `repo` keeps one repo's jobs, by its full name.
+ */
+export async function eachJob(
+  db: Db,
+  workspaceId: string,
+  window: Window,
+  {
+    filters = {},
+    repo,
+    withRuns = false,
+    source,
+  }: { filters?: RunFilters; repo?: string; withRuns?: boolean; source: JobSource },
+  visit: (job: FoundJob) => void,
+) {
+  const ofRepo = (kind: JobKind) => !repo || kind.repository === repo;
+  const kinds: JobKind[] = [];
+  const kindAt = places(kinds);
+  const visitJobs = async (parts: Jobs[]) => {
+    const matching = await matchingRuns(
+      source,
+      filters,
+      (ofWorkflow) =>
+        parts.flatMap(({ kinds, kind, run, runs }) => {
+          const taken = kinds.map((of) => ofWorkflow(of.workflow) && ofRepo(of));
+          return run.filter((_, i) => taken[kind[i]!]).map((place) => runs[place]![0]);
+        }),
+      withRuns,
+    );
+    for (const part of parts) {
+      const runs = part.runs.map(([id, attempt]) => ({
+        id,
+        has: matching.has(id, attempt),
+        row: matching.row(id, attempt),
+      }));
+      const kindOf = part.kinds.map((kind) =>
+        matching.ofWorkflow(kind.workflow) && ofRepo(kind)
+          ? kinds[kindAt(kindKey(kind), () => kind)]!
+          : null,
+      );
+      for (let i = 0; i < part.run.length; i += 1) {
+        const kind = kindOf[part.kind[i]!];
+        const run = runs[part.run[i]!]!;
+        if (!kind || !run.has) continue;
+        const is = part.is[i]!;
+        visit({
+          kind,
+          runId: run.id,
+          run: run.row,
+          completedAt: part.completedAt[i]!,
+          runMs: part.runMs[i]!,
+          waitMs: part.waitMs[i]!,
+          ran: (is & IS.ran) > 0,
+          ok: (is & IS.ok) > 0,
+          failed: (is & IS.failed) > 0,
+          runnerFailed: (is & IS.runnerFailed) > 0,
+          missed: (is & IS.missed) > 0,
+        });
+      }
+    }
+  };
+
+  // As many days together as one lookup's runs, so a long window is never all in memory.
+  let waiting: Jobs[] = [];
+  let runs = 0;
+  const read = (stretch: Window) =>
+    readJobsByHour(source, stretch, (part) => readJobs(source, part));
+  await eachSavedDay(db, workspaceId, savedJobs, window, { read }, async (day) => {
+    if (waiting.length && runs + day.runs.length > LOOKUP_RUNS) {
+      await visitJobs(waiting);
+      waiting = [];
+      runs = 0;
+    }
+    waiting.push(day);
+    runs += day.runs.length;
+  });
+  await visitJobs(waiting);
+}
