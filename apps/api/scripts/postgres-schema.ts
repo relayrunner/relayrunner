@@ -3,9 +3,9 @@ import { DatabaseSync } from "node:sqlite";
 import { getTableColumns, getTableName, is } from "drizzle-orm";
 import { SQLiteTable } from "drizzle-orm/sqlite-core";
 import { escapeIdentifier, escapeLiteral } from "pg";
-import { SQLITE_FUNCTIONS } from "./db/postgres-functions.ts";
-import { toPostgresSql } from "./db/postgres.ts";
-import * as schema from "./db/schema.ts";
+import { SQLITE_FUNCTIONS } from "../src/db/postgres-functions.ts";
+import { toPostgresSql } from "../src/db/postgres.ts";
+import * as schema from "../src/db/schema.ts";
 
 const migrations = new URL("../migrations/", import.meta.url);
 
@@ -36,8 +36,12 @@ const booleans = new Set(
     ),
 );
 
+/** Text sorts and compares byte by byte, as in D1, whatever the server's own language. */
+export const createDatabase = (name: string) =>
+  `create database ${name} template template0 encoding 'UTF8' locale 'C'`;
+
 /**
- * Statements that give an empty Postgres every table, index and row that D1's migrations make. They
+ * Statements that give an empty Postgres everything D1's migrations make, to run in this order. They
  * are read back from a SQLite database that ran the migrations, so there's no second schema to keep.
  */
 export function postgresSchema() {
@@ -52,13 +56,15 @@ export function postgresSchema() {
     "select type, name, sql from sqlite_master where name not like 'sqlite_%' and sql is not null",
   );
   const tables = items.filter((item) => item.type === "table");
-  return [
-    ...SQLITE_FUNCTIONS,
-    ...tables.flatMap((table) => [createTable(table), ...insertRows(table)]),
-    ...items.filter((item) => item.type === "index").map((item) => toPostgresSql(item.sql)),
+  return {
+    functions: SQLITE_FUNCTIONS,
+    tables: tables.map(createTable),
+    // The ones the migrations add themselves.
+    rows: tables.flatMap(insertRows),
+    indexes: items.filter((item) => item.type === "index").map((item) => toPostgresSql(item.sql)),
     // Last, since tables point at each other.
-    ...tables.flatMap(foreignKeys),
-  ];
+    foreignKeys: tables.flatMap(foreignKeys),
+  };
 
   function createTable({ name, sql }: Item) {
     const columns = all<Column>(`pragma table_info("${name}")`);

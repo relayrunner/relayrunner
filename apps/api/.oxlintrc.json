@@ -5,6 +5,24 @@
   // Log through src/log.ts, so every line has the same shape (docs/observability.md#logs).
   "rules": { "no-console": "error" },
   "overrides": [
+    {
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "cloudflare:workers",
+                "importNames": ["DurableObject"],
+                "message": "Extend AppObject (src/durable-objects/app-object.ts), which picks the app's database."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    { "files": ["src/durable-objects/app-object.ts"], "rules": { "no-restricted-imports": "off" } },
     { "files": ["**/*.test.ts", "scripts/**", "container/**"], "rules": { "no-console": "off" } }
   ]
 }

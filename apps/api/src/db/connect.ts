@@ -1,0 +1,45 @@
+import type { Bindings, Env } from "../env.ts";
+import { postgresD1 } from "./postgres.ts";
+
+/** How long to wait for a connection, and for an answer, before giving up. */
+const CONNECT_TIMEOUT_MS = 5_000;
+// The database stops a query after 30 seconds, as D1 does (scripts/app-postgres.ts). This is for an
+// answer that never comes.
+const ANSWER_TIMEOUT_MS = 40_000;
+/** Long enough to reach from one query to the next, and short for a Durable Object to stay awake. */
+const IDLE_MS = 1_000;
+
+/**
+ * `env` with `DB` on Postgres when `APP_DATABASE` says so, and otherwise as it is
+ * (docs/postgres.md). Call it where Cloudflare hands over the bindings: once for each request, queue
+ * batch and cron run, since a Worker can't share a connection between them, and once for each Durable
+ * Object, which can. Nothing connects until the first query.
+ */
+export function withAppDatabase(bindings: Bindings): Env {
+  const env = bindings as Env;
+  if (!isOnPostgres(env)) return env;
+  return { ...env, DB: postgresD1(() => connect(env.APP_DB!), IDLE_MS) };
+}
+
+/** Something of the app's database that stays the same between requests, to keep a cache by. */
+export const appDatabaseKey = (env: Env): object => (isOnPostgres(env) ? env.APP_DB! : env.DB);
+
+function isOnPostgres(env: Env) {
+  if (env.APP_DATABASE !== "postgres") return false;
+  // D1 would answer with old rows, and keep new ones the app never sees.
+  if (!env.APP_DB) throw new Error("APP_DATABASE is postgres, and there's no APP_DB binding");
+  return true;
+}
+
+async function connect({ connectionString }: Hyperdrive) {
+  // Imported here so that a Worker on D1 doesn't load it.
+  const { Client } = await import("pg");
+  const client = new Client({
+    connectionString,
+    connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
+    query_timeout: ANSWER_TIMEOUT_MS,
+    pipeline: true,
+  });
+  await client.connect();
+  return client;
+}

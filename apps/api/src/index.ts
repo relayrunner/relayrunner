@@ -4,8 +4,9 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
+import { withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
-import type { Env } from "./env.ts";
+import type { Bindings, Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
 import { purgeOldJobTimings } from "./ingest/job-timings.ts";
 import { rebuildJobCounts } from "./ingest/job-counts.ts";
@@ -128,16 +129,22 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
 }
 
 export default {
-  fetch: (request, env, ctx) => wellKnown(request, env) ?? app.fetch(request, env, ctx),
+  fetch(request, bindings, ctx) {
+    const env = withAppDatabase(bindings);
+    return wellKnown(request, env) ?? app.fetch(request, env, ctx);
+  },
   // GitHub webhooks arrive on a queue from the ingress Worker (apps/webhooks), not over HTTP. The
   // cron's per-installation work, the spans for workspaces' trace exports and the jobs whose logs
   // they export have queues of their own.
-  queue(batch, env) {
+  queue(batch, bindings) {
     // The consumers that name their own work (webhooks, installation tasks) replace this.
-    return withLogContext({ work: `queue:${batch.queue}` }, () => consume(batch, env));
+    return withLogContext({ work: `queue:${batch.queue}` }, () =>
+      consume(batch, withAppDatabase(bindings)),
+    );
   },
   // Each cron's tasks, told apart by the cron string; the last branch is the hourly one.
-  async scheduled(controller, env) {
+  async scheduled(controller, bindings) {
+    const env = withAppDatabase(bindings);
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
@@ -206,4 +213,4 @@ export default {
     // failing reaches operators (src/operator/health-issues.ts).
     await runCronTasks(db, tasks);
   },
-} satisfies ExportedHandler<Env, QueueMessage>;
+} satisfies ExportedHandler<Bindings, QueueMessage>;

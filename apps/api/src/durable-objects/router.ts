@@ -44,11 +44,10 @@ import {
   avreaMinutes,
   readAvreaMinutes,
 } from "../providers/connections/avrea-account.ts";
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import { OUTLAST_MS, outlastOverload, retryRepeatable, withoutOutlasting } from "../db/retry.ts";
-import type { Env } from "../env.ts";
 import type { QueueEntry } from "@relayrunner/machine-protocol";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import {
@@ -405,7 +404,7 @@ export type RunnerList = { runners: GitHubRunner[]; checkedAt: number };
 // One per workspace, addressed by workspace id. Decides where each picked job's run goes and
 // keeps the routes it hands out (src/routing/routing.ts), so the job queued on a route's label can find
 // its machine.
-export class Router extends DurableObject<Env> {
+export class Router extends AppObject {
   // Every line says which workspace's Router wrote it: the object is named by the workspace id.
   private get log() {
     return baseLog.with({ workspaceId: this.ctx.id?.name });

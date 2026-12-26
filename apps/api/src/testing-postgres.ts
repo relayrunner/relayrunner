@@ -1,5 +1,5 @@
 import { Client } from "pg";
-import { postgresSchema } from "./testing-postgres-schema.ts";
+import { createDatabase, postgresSchema } from "../scripts/postgres-schema.ts";
 import { postgresD1 } from "./db/postgres.ts";
 
 /**
@@ -18,7 +18,7 @@ const urlOf = (database: string) => {
 };
 
 export async function connect(connectionString: string) {
-  const client = new Client({ connectionString });
+  const client = new Client({ connectionString, pipeline: true });
   // Dropping a database ends its connections, which is no test's business.
   client.on("error", () => {});
   await client.connect();
@@ -29,11 +29,10 @@ export async function connect(connectionString: string) {
 export async function setup() {
   await dropTestDatabases();
   const admin = await connect(testPostgresUrl!);
-  // Text sorts and compares byte by byte, as in D1, whatever the server's own language.
-  await admin.query(`create database ${TEMPLATE} template template0 encoding 'UTF8' locale 'C'`);
+  await admin.query(createDatabase(TEMPLATE));
   await admin.end();
   const template = await connect(urlOf(TEMPLATE));
-  for (const statement of postgresSchema()) await template.query(statement);
+  for (const statement of Object.values(postgresSchema()).flat()) await template.query(statement);
   await template.end();
   return dropTestDatabases;
 }
@@ -66,7 +65,7 @@ export async function createTestPostgres(testFile: string | undefined) {
 }
 
 /** Another connection to the database this worker made last, for a test where two requests race. */
-export function connectAgain(open = connect) {
+export function connectAgain(open = connect, idleMs?: number) {
   const url = urlOf(names.at(-1)!);
-  return postgresD1(() => open(url));
+  return postgresD1(() => open(url), idleMs);
 }

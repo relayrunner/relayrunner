@@ -1,5 +1,5 @@
 import { recordEvent } from "../ingest/activity-log.ts";
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { and, eq } from "drizzle-orm";
 import { type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -97,7 +97,7 @@ const RETRY_MS = 30_000;
 // there (Router.staysInLine), checked again every SLOW_START_MS. Otherwise it acts as a one-job
 // runner on the job's label, claims the job and fails it with the reason, tells the Router the
 // provider missed the repo, and once the run finishes re-runs its relay so the pick goes elsewhere.
-export class ProviderTakeover extends DurableObject<Env> {
+export class ProviderTakeover extends AppObject {
   // Idempotent: a job is only watched once. True when this call started it. A routed job's own
   // takeover replaces one started for it as a mistake, since it re-runs the relay instead. Told of
   // a mistake after it started, it goes straight to the re-run: it may have stopped checking by

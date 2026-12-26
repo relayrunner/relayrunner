@@ -11,5 +11,7 @@
     "verbatimModuleSyntax": true,
     "types": ["node"]
   },
+  // Checked with the tests (../tsconfig.test.json), since they read the Worker's tables.
+  "exclude": ["postgres-schema.ts", "app-postgres.ts"],
   "include": ["*.ts"]
 }

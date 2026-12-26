@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import type { Env } from "../env.ts";
 
 /** Reports one agent connection loads at once. The rest wait their turn. */
@@ -31,7 +31,7 @@ type Minute = { endsAt: number; days: number };
  * stored, since an idle object loses its memory within seconds. Turns aren't: a report holds its own
  * for as long as its request runs, which keeps the object in memory.
  */
-export class AgentReports extends DurableObject<Env> {
+export class AgentReports extends AppObject {
   #running = 0;
   #waiting: (() => void)[] = [];
   #minute: Minute = { endsAt: 0, days: 0 };
