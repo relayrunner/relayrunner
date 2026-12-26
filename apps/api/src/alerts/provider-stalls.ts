@@ -13,6 +13,7 @@ import {
   type HealthAlert,
   recordOutcomes,
   recordSweep,
+  sharedReminder,
   type WorkspaceAlert,
 } from "../operator/health-issues.ts";
 import type { StalledRunner } from "../routing/provider-health.ts";
@@ -89,7 +90,7 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
     return [
       {
         workspaceId,
-        reminder: stalls.every((stall) => stall.reminder),
+        reminder: sharedReminder(stalls),
         since: new Date(Math.min(...stalls.map((stall) => stall.since.getTime()))),
         problem: {
           kind: KIND,

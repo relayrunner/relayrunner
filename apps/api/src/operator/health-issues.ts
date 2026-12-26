@@ -240,12 +240,21 @@ export async function runCronTasks(db: Db, tasks: Record<string, () => Promise<u
 export const cronWork = <T>(name: string, run: () => Promise<T>) =>
   withLogContext({ work: `cron:${name}` }, async () => run());
 
+/** Whether an alert comes after the first for its problem, and whether it's the last one. */
+export type Reminder = boolean | "last";
+
+/** What one message covering all of these is: "last" when every one is, or a reminder. */
+export const sharedReminder = (alerts: { reminder: Reminder }[]): Reminder =>
+  alerts.every(({ reminder }) => reminder === "last")
+    ? "last"
+    : alerts.every(({ reminder }) => Boolean(reminder));
+
 export type HealthAlert = {
   key: string;
   kind: HealthIssueKind;
   state: "failing" | "cleared";
   /** A failing alert after the first one for this run of failures. */
-  reminder: boolean;
+  reminder: Reminder;
   failures: number;
   since: Date;
   /** When it was last told before this alert, or null for the first. */
@@ -261,7 +270,7 @@ export type HealthAlert = {
 export type WorkspaceAlert = {
   workspaceId: string;
   problem: WorkspaceProblem;
-  reminder: boolean;
+  reminder: Reminder;
   /** When its issue opened, the earliest when it covers several. */
   since: Date;
 };
@@ -285,7 +294,7 @@ export async function takeHealthAlerts(db: Db, now = new Date()): Promise<Health
     const alert = {
       key: row.key,
       kind,
-      reminder: row.alerts > 0,
+      reminder: row.alerts >= REMINDER_GAPS_MS.length ? ("last" as const) : row.alerts > 0,
       failures: row.failures,
       since: row.firstFailedAt,
       error: row.error,

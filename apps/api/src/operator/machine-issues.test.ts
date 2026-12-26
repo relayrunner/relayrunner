@@ -55,6 +55,11 @@ test("emails a workspace's owners while the Router skips one of its machines, an
   await alertWorkspaces(env, db, await takeHealthAlerts(db, again));
   expect(send).toHaveBeenCalledTimes(2);
   expect(send.mock.calls[1]![0].subject).toBe("Reminder: build-box's disk is full (Acme)");
+
+  const last = new Date(again.getTime() + 4 * 86_400_000);
+  await alertWorkspaces(env, db, await takeHealthAlerts(db, last));
+  expect(send.mock.calls[2]![0].subject).toBe("Last reminder: build-box's disk is full (Acme)");
+  expect(send.mock.calls[2]![0].text).toContain("This is the last email about this.");
 });
 
 test("a machine that keeps clearing and tripping again is one problem until it's fine for 3 days", async () => {
@@ -87,7 +92,7 @@ test("a machine that keeps clearing and tripping again is one problem until it's
   expect(await recover(49)).toEqual([]);
   expect(await trip(50)).toEqual([]);
   expect(await recover(100)).toEqual([]);
-  expect(await trip(144)).toMatchObject([{ reminder: true, failures: 7 }]);
+  expect(await trip(144)).toMatchObject([{ reminder: "last", failures: 7 }]);
   expect(await recover(200)).toEqual([]);
   expect(await trip(250)).toEqual([]);
   // Fine for 3 days, whether or not a sweep ran since, so the next full disk is a new problem.
