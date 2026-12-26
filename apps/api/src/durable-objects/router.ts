@@ -136,7 +136,6 @@ import {
   othersQueuedOn,
   queuedJobs,
 } from "../routing/queued-jobs.ts";
-import { isWorkspaceFlagOn } from "../flags.ts";
 import {
   backlogOn,
   type QueuedOnProvider,
@@ -1328,19 +1327,18 @@ export class Router extends DurableObject<Env> {
     );
     const workspaceId = this.ctx.id?.name;
     if (watched.length === 0 || !workspaceId) return;
-    // The alarm also fires for the waiting line, so often none is due yet.
-    const due = watched.filter((route) => route.unstarted!.checkAt! <= now);
-    if (due.length > 0 && (await isWorkspaceFlagOn(this.env, "added-runner-timeout", workspaceId)))
-      for (const route of due) {
-        try {
-          await this.checkAddedJob(workspaceId, route, now);
-        } catch (error) {
-          this.log.warn("router.added_job_unchecked", "job on an added runner not checked", {
-            routeId: route.id,
-            error,
-          });
-        }
+    for (const route of watched) {
+      // The alarm also fires for the waiting line, so often none is due yet.
+      if (route.unstarted!.checkAt! > now) continue;
+      try {
+        await this.checkAddedJob(workspaceId, route, now);
+      } catch (error) {
+        this.log.warn("router.added_job_unchecked", "job on an added runner not checked", {
+          routeId: route.id,
+          error,
+        });
       }
+    }
     await this.wakeIn(ADDED_CHECK_MS);
   }
 

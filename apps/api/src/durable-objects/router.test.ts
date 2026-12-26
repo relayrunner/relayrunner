@@ -1181,7 +1181,7 @@ describe("Router: runners added from a repo", () => {
     let names: string[] = [];
     let watching: InstanceType<typeof Router>;
 
-    const open = (flag: boolean) =>
+    const open = () =>
       new Router(
         { ...state.ctx, id: { name: "w1" } } as never,
         {
@@ -1189,7 +1189,6 @@ describe("Router: runners added from a repo", () => {
           MACHINE_LINK: { getByName: () => ({ setSkipped }) },
           STRANDED_JOB: { getByName: (name: string) => (names.push(name), { start: endJob }) },
           PROVIDER_TAKEOVER: { getByName: () => ({ start: moveJob }) },
-          FLAGS: { getBooleanValue: async () => flag },
         } as never,
       );
 
@@ -1225,7 +1224,7 @@ describe("Router: runners added from a repo", () => {
       endJob.mockClear();
       moveJob.mockClear();
       names = [];
-      watching = open(true);
+      watching = open();
     });
     afterEach(() => {
       vi.useRealTimers();
@@ -1361,20 +1360,13 @@ describe("Router: runners added from a repo", () => {
       );
     });
 
-    test("isn't ended when GitHub can't be asked, once it started, or with the flag off", async () => {
+    test("isn't ended when GitHub can't be asked, or once it started", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await send(35, job(35));
       github.listRunners.mockRejectedValue(new Error("down"));
       await pass(10);
       await watching.releaseRunnerJob("gh1", queued(35, 350));
       github.listRunners.mockResolvedValue(runner("offline", false));
-      await pass(10);
-      expect(endJob).not.toHaveBeenCalled();
-
-      github.listRunners.mockResolvedValue(runner("online", false));
-      watching = open(false);
-      await recordRelay(36);
-      await send(36, withFallback(36));
       await pass(10);
       expect(endJob).not.toHaveBeenCalled();
     });
