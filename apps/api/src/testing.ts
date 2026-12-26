@@ -7,6 +7,7 @@ import { createAuth } from "./auth/auth.ts";
 import type { LeasePrice } from "@relayrunner/providers";
 import { type Db, createDb, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
+import { forgetRecentInstallations } from "./github/installations.ts";
 import { createTestD1 } from "./testing-d1.ts";
 import { createTestR2 } from "./testing-r2.ts";
 
@@ -38,6 +39,8 @@ export async function createTestEnv({
     .filter((name) => name.endsWith(".sql") && (!before || name < before))
     .sort())
     await applyMigration(env, file);
+  // Test files share modules, so another file's installation could have the same id.
+  forgetRecentInstallations();
   return env;
 }
 
