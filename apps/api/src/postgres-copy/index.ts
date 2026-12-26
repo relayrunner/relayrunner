@@ -1,5 +1,6 @@
 import { withPgClient } from "../db/pg-client.ts";
 import type { Bindings } from "../env.ts";
+import { finishCopy } from "./finish.ts";
 import { PACE, type Pace } from "./run.ts";
 import { ToD1 } from "./to-d1.ts";
 import { ToPostgres } from "./to-postgres.ts";
@@ -13,6 +14,8 @@ const PACE_BACK: Partial<Pace> = { restFactor: 0.5, pageMs: 100, slowMs: 5_000 }
  */
 export async function copyAppDatabase(bindings: Bindings, pace: Partial<Pace> = {}) {
   const back = bindings.APP_DATABASE === "postgres";
+  // Until then the app waits too.
+  if (back && !(await finishCopy(bindings))) return null;
   const Run = back ? ToD1 : ToPostgres;
   // Nothing to say about a dropped connection: the next query fails, and that ends the run.
   return withPgClient(

@@ -51,7 +51,7 @@ export const NOT_UNIQUE = "another row has one of its unique values";
 /** A run that stopped without saying so holds the lease this long. */
 const LEASE_MS = 2 * 60_000;
 
-const STATE = `
+export const STATE = `
   create schema if not exists d1_copy;
   create table if not exists d1_copy.state (
     id int primary key check (id = 1), holder text, held_until bigint not null default 0,
@@ -72,10 +72,19 @@ const STATE = `
     primary key (table_name, row_key)
   );`;
 
+/** Starts copying to the other database from the beginning. */
+export const TURN = `with again as (delete from d1_copy.progress)
+  update d1_copy.state set
+    change_position = 0, copying_to = $1, refused_to = null, closing = false, d1_runs = 0`;
+
+/** Whether a database holds anybody's rows. The migrations add a few of their own to other tables. */
+export const IS_USED =
+  'select exists (select 1 from "user") or exists (select 1 from github_installation) as used';
+
 /** D1 is busy, so copying stops for a while. */
 export class Busy extends Error {}
 /** Another run holds the lease. */
-class Superseded extends Error {}
+export class Superseded extends Error {}
 
 /**
  * One run of the copier, whichever way it copies: `ToPostgres` or `ToD1` says how a row gets across.
@@ -87,10 +96,8 @@ export abstract class Run {
   abstract readonly to: Side;
   /** Refuses a database where the copy would come out wrong. */
   protected abstract check(): Promise<void>;
-  /** How many changes made while copying went the other way haven't been copied. Throws if it can't tell. */
-  protected abstract pending(): Promise<number>;
-  /** Whether the database to copy to holds nobody's rows, so there are none to lose. */
-  protected abstract isEmpty(): Promise<boolean>;
+  /** Throws if copying went the other way and wasn't finished, because it would now delete those rows. */
+  protected abstract checkFinished(before: Side | null): Promise<void>;
   /** Makes sure the triggers that list changes are there, and the other direction's aren't. */
   protected abstract watchChanges(): Promise<void>;
   /** Copies the next rows on the list of changes. Answers how many changes it held. */
@@ -102,7 +109,8 @@ export abstract class Run {
   /** Whether triggers list this table's changes. */
   protected abstract isListed(table: CopiedTable): boolean;
 
-  readonly holder = crypto.randomUUID();
+  readonly holder: string = crypto.randomUUID();
+  protected readonly leaseMs: number = LEASE_MS;
   readonly stopAt: number;
   /** D1 is left alone until then. */
   restUntil = 0;
@@ -127,10 +135,10 @@ export abstract class Run {
     if (!rows[0].by_byte)
       throw new Error("Create the Postgres database with locale 'C', so keys sort as in D1");
     await this.client.query(STATE);
-    await this.noteMove();
-    await this.check();
     if (!(await this.takeLease())) return null;
     try {
+      await this.noteMove();
+      await this.check();
       await this.turnAround();
       await this.watchChanges();
       await this.noteColumns();
@@ -162,12 +170,16 @@ export abstract class Run {
       });
       return null;
     } finally {
-      await this.client
-        .query("update d1_copy.state set holder = null, held_until = 0 where holder = $1", [
-          this.holder,
-        ])
-        .catch(() => {});
+      await this.release();
     }
+  }
+
+  protected async release() {
+    await this.client
+      .query("update d1_copy.state set holder = null, held_until = 0 where holder = $1", [
+        this.holder,
+      ])
+      .catch(() => {});
   }
 
   /**
@@ -190,31 +202,15 @@ export abstract class Run {
       );
   }
 
-  /**
-   * When the app has changed databases, copying changes direction: what was the copy is now right.
-   * Refuses unless the last direction was finished, because rows that never got across would be
-   * deleted from the only database that has them. An empty database has none, such as after a reset.
-   */
+  /** When the app has changed databases, copying changes direction: what was the copy is now right. */
   private async turnAround() {
     const { rows } = await this.client.query<{ copying_to: Side | null }>(
       "select copying_to from d1_copy.state",
     );
     const before = rows[0]!.copying_to;
     if (before === this.to) return;
-    if ((before || this.to === "d1") && !(await this.isEmpty())) {
-      const { tablesLeft, leftovers } = await this.status();
-      const pending = tablesLeft.length ? 0 : await this.pending();
-      if (tablesLeft.length || leftovers.length || pending)
-        throw new Error(
-          `Copying to ${this.to} would lose rows, because the copy the other way isn't finished: ${JSON.stringify({ tablesLeft: tablesLeft.length, leftovers, pending })}`,
-        );
-    }
-    await this.client.query(
-      `with again as (delete from d1_copy.progress)
-        update d1_copy.state set
-          change_position = 0, copying_to = $1, refused_to = null, closing = false, d1_runs = 0`,
-      [this.to],
-    );
+    await this.checkFinished(before);
+    await this.client.query(TURN, [this.to]);
     log.info("postgres_copy.turned", "the copy between D1 and Postgres starts", { to: this.to });
   }
 
@@ -237,7 +233,7 @@ export abstract class Run {
     const { rowCount } = await this.client.query(
       `update d1_copy.state set holder = $1, held_until = $2
         where held_until < $3 and paused_until < $3`,
-      [this.holder, now + LEASE_MS, now],
+      [this.holder, now + this.leaseMs, now],
     );
     return rowCount === 1;
   }
@@ -263,7 +259,7 @@ export abstract class Run {
   protected async keepLease() {
     const { rowCount } = await this.client.query(
       "update d1_copy.state set held_until = $2 where holder = $1",
-      [this.holder, Date.now() + LEASE_MS],
+      [this.holder, Date.now() + this.leaseMs],
     );
     if (rowCount !== 1) throw new Superseded();
   }
@@ -423,7 +419,7 @@ export abstract class Run {
     );
   }
 
-  private async status() {
+  protected async status() {
     const { rows: progress } = await this.client.query(
       "select table_name, passes, done_at, last_rows, last_differed from d1_copy.progress",
     );
@@ -491,4 +487,4 @@ export const keyScope = (table: CopiedTable, keys: string[], at = 2): Scope => (
 /** Whether Postgres can hold this JSON as text: no NUL, and no half of a surrogate pair. */
 export const isHoldable = (json: string) => !/\\u(0000|d[89a-f])/i.test(json);
 
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
