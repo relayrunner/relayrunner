@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { isAutoRelay, relayInputs } from "@relayrunner/runner-order";
 import { autoPick, relayJobOf, touchPinnedJob } from "../routing/auto-jobs.ts";
 import type { Env } from "../env.ts";
@@ -147,7 +147,7 @@ export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
 // runner group leaves the repo out (src/routing/pick-access.ts), gets no runner at all: the reason goes to
 // Activity and to a failed check run on the commit, and the object stops trying. The 15-minute sweep (src/routing/pick-sweep.ts) catches runs a
 // deploy cut off, and removes pick runners left registered on GitHub.
-export class PickRunner extends DurableObject<Env> {
+export class PickRunner extends AppObject {
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
   async start(work: PickWork): Promise<void> {
     if (await this.ctx.storage.get("started")) return;

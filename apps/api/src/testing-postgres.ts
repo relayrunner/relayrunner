@@ -1,5 +1,5 @@
 import { Client } from "pg";
-import { postgresSchema } from "./testing-postgres-schema.ts";
+import { postgresSchema } from "../scripts/postgres-schema.ts";
 import { postgresD1 } from "./db/postgres.ts";
 
 /**
@@ -33,7 +33,7 @@ export async function setup() {
   await admin.query(`create database ${TEMPLATE} template template0 encoding 'UTF8' locale 'C'`);
   await admin.end();
   const template = await connect(urlOf(TEMPLATE));
-  for (const statement of postgresSchema()) await template.query(statement);
+  for (const statement of Object.values(postgresSchema()).flat()) await template.query(statement);
   await template.end();
   return dropTestDatabases;
 }
@@ -66,7 +66,7 @@ export async function createTestPostgres(testFile: string | undefined) {
 }
 
 /** Another connection to the database this worker made last, for a test where two requests race. */
-export function connectAgain(open = connect) {
+export function connectAgain(open = connect, idleMs?: number) {
   const url = urlOf(names.at(-1)!);
-  return postgresD1(() => open(url));
+  return postgresD1(() => open(url), idleMs);
 }

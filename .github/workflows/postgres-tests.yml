@@ -10,6 +10,7 @@ on:
     paths:
       - apps/api/src/db/postgres*.ts
       - apps/api/src/testing-postgres*.ts
+      - apps/api/scripts/postgres-schema.ts
       - .github/workflows/postgres-tests.yml
   workflow_dispatch:
 

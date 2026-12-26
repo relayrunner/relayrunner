@@ -1,9 +1,8 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { DisconnectReason } from "@relayrunner/activity";
 import { recordMachineEvent } from "../reports/activity.ts";
 import { createDb, schema } from "../db/index.ts";
-import type { Env } from "../env.ts";
 import {
   encodeMessage,
   PROTOCOL_VERSION,
@@ -126,7 +125,7 @@ const QUEUE_SHOWN = 5;
 // One per enrolled machine, addressed by machine id. Holds the machine's `relayrunner connect`
 // WebSocket, so a live socket that has said hello means the machine is online. Uses the
 // hibernation API: each socket's SessionState lives in its attachment, not in memory.
-export class MachineLink extends DurableObject<Env> {
+export class MachineLink extends AppObject {
   // Called by GET /api/machines/connect once the machine token checks out.
   async fetch(request: Request): Promise<Response> {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")

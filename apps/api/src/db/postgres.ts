@@ -1,16 +1,19 @@
-import { types, type Client, type QueryArrayConfig, type QueryConfig } from "pg";
+import type { Client, QueryArrayConfig, QueryConfig } from "pg";
 import { isRetryable, markUnsaved } from "./errors.ts";
 
 /**
  * Postgres behind D1's API, so the same queries run on either database while the app moves from one
- * to the other (docs/postgres.md). Only tests use it so far. It covers what the app and Drizzle
- * call: prepare/bind/first/all/run/raw, batch, exec and withSession. Connect with pg's `pipeline`
- * option, or every statement waits for the answer to the one before.
+ * to the other (docs/postgres.md). It covers what the app and Drizzle call: prepare/bind/first/all/
+ * run/raw, batch, exec and withSession. Connect with pg's `pipeline` option, or every statement
+ * waits for the answer to the one before.
+ *
+ * With `idleMs`, the connection closes when nothing has used it for that long, and the next query
+ * opens another. A Durable Object can't hibernate while it has one open.
  *
  * It changes as little SQL as it can. A query that only SQLite understands is better rewritten so
  * that both do, and SQLite functions with no rewrite are defined in Postgres (postgres-functions.ts).
  */
-export function postgresD1(connect: () => Promise<Client>): D1Database {
+export function postgresD1(connect: () => Promise<Client>, idleMs?: number): D1Database {
   // Opened for the first query, and again for the next one after it drops.
   let connection: Promise<Client> | undefined;
   const connected = () => {
@@ -31,6 +34,24 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
     client.end().catch(() => {});
   };
 
+  let working = 0;
+  let idle: ReturnType<typeof setTimeout> | undefined;
+  const closeWhenIdle = () => {
+    const closing = connection;
+    connection = undefined;
+    closing?.then((client) => client.end()).catch(() => {});
+  };
+  const using = async <T>(work: Promise<T>) => {
+    working += 1;
+    clearTimeout(idle);
+    try {
+      return await work;
+    } finally {
+      working -= 1;
+      if (!working && idleMs !== undefined) idle = setTimeout(closeWhenIdle, idleMs);
+    }
+  };
+
   // One connection, so a write's transaction has to keep every other statement out. Reads only
   // wait for the writes before them, and go out together.
   let lastWrite: Promise<unknown> = Promise.resolve();
@@ -39,7 +60,7 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
     const next = lastWrite.then(work);
     // Without their rows, which would pile up here until the next write.
     everything = Promise.allSettled([everything, next]).then(() => {});
-    return next;
+    return using(next);
   };
   const alone = <T>(work: () => Promise<T>): Promise<T> => {
     const next = everything.then(work);
@@ -47,7 +68,7 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
       () => {},
       () => {},
     );
-    return next;
+    return using(next);
   };
 
   /**
@@ -98,10 +119,12 @@ export function postgresD1(connect: () => Promise<Client>): D1Database {
   };
 
   class Statement {
-    constructor(
-      readonly sql: string,
-      readonly params: unknown[] = [],
-    ) {}
+    readonly sql: string;
+    readonly params: unknown[];
+    constructor(sql: string, params: unknown[] = []) {
+      this.sql = sql;
+      this.params = params;
+    }
     bind(...values: unknown[]) {
       return new Statement(this.sql, values.map(toPostgres));
     }
@@ -206,8 +229,10 @@ function toPostgres(value: unknown) {
   return value;
 }
 
-const { BOOL, INT2, INT4, INT8, FLOAT4, FLOAT8, NUMERIC } = types.builtins;
-const NUMBERS = new Set<number>([INT2, INT4, INT8, FLOAT4, FLOAT8, NUMERIC]);
+// Postgres's numbers for its types, here so that a Worker on D1 doesn't load pg for them.
+const BOOL = 16;
+// int8, int2, int4, float4, float8 and numeric.
+const NUMBERS = new Set([20, 21, 23, 700, 701, 1700]);
 
 // Values as D1 gives them: booleans as 1 and 0, JSON as text.
 const getTypeParser = (type: number) => (value: string) => {

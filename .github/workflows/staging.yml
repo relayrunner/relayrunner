@@ -98,6 +98,15 @@ jobs:
           reset=""
           if [ "$RESET" = "true" ]; then reset="--reset"; fi
           pnpm --filter @relayrunner/api history:migrate $reset
+      # The database the app is moving to (docs/postgres.md), on the same server. The deploy goes on
+      # without it until staging runs on it.
+      - name: Get staging's Postgres database for the app ready
+        id: app-postgres
+        continue-on-error: true
+        env:
+          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          STAGING_BRANCH: 91b1gj8vr0he
+        run: pnpm --filter @relayrunner/api app-postgres:staging
       - name: Deploy the API
         run: pnpm --filter @relayrunner/api deploy:staging
       - name: Deploy webhooks

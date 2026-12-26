@@ -1,5 +1,5 @@
 import { routeLabel } from "../routing/labels.ts";
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
@@ -38,7 +38,7 @@ const WAIT_FOR_JOB_MS = 2 * 60_000;
 // One per route whose job no machine can take (src/routing/stranded-jobs.ts), addressed by route id. Acts
 // as a one-job runner on the route's label: claims the job and fails it with the reason, so the
 // run finishes now instead of sitting queued for 24 hours, and automatic retries can pick again.
-export class StrandedJob extends DurableObject<Env> {
+export class StrandedJob extends AppObject {
   // Idempotent: the job is only ended once. True when this call started it.
   async start(work: StrandedWork): Promise<boolean> {
     if (await this.ctx.storage.get("started")) return false;

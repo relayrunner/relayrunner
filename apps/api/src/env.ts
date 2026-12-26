@@ -23,7 +23,12 @@ import type { OperatorPingMessage } from "./operator/ping-queue.ts";
 
 // Bindings from wrangler.jsonc, plus Worker secrets (`cf workers secrets update`, or .dev.vars locally).
 export interface Env extends AccessEnv {
+  // The app's database: D1, or Postgres behind D1's API (src/db/connect.ts).
   DB: D1Database;
+  // The Postgres database the app is moving to (docs/postgres.md), used in DB's place once
+  // APP_DATABASE is "postgres".
+  APP_DB?: Hyperdrive;
+  APP_DATABASE?: string;
   // The Postgres database job history is moving to (docs/history-database.md). Optional, so
   // removing the binding turns it off.
   HISTORY?: Hyperdrive;

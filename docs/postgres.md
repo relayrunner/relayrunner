@@ -6,7 +6,8 @@ The app is moving from D1 to Postgres. Until it has, the API's code runs on both
 
 - [`src/db/postgres.ts`](../apps/api/src/db/postgres.ts) puts Postgres behind D1's API, so the app and Drizzle send it the same queries. It changes a query's text only where the two databases write the same thing differently, such as `?` and `$1`.
 - [`src/db/postgres-functions.ts`](../apps/api/src/db/postgres-functions.ts) defines the SQLite functions the queries use, such as `json_each`, in Postgres.
-- [`src/testing-postgres-schema.ts`](../apps/api/src/testing-postgres-schema.ts) makes the Postgres tables from D1's migrations, so there's one schema to keep: `src/db/schema.ts`.
+- [`src/db/connect.ts`](../apps/api/src/db/connect.ts) picks the database. With the `APP_DATABASE` variable set to `postgres`, `env.DB` is Postgres, reached through the `APP_DB` Hyperdrive binding. Without it, `env.DB` is D1.
+- [`scripts/postgres-schema.ts`](../apps/api/scripts/postgres-schema.ts) makes the Postgres tables from D1's migrations, so there's one schema to keep: `src/db/schema.ts`.
 
 ## Requests at the same time
 
@@ -23,6 +24,16 @@ The layer keeps D1's promise. Every write, a single statement or a batch, is a `
 Each wait for an answer is a trip, and between distant regions one takes 60 ms or more. A batch's statements share a trip, and so do reads that start together, as in a `Promise.all`. A write takes three: begin, its statements, and commit. The first and last stay separate on purpose. If a begin failed with statements already behind it, each would commit by itself, and with the commit already sent, a lost connection wouldn't say what was kept.
 
 So a batch of six takes as long as one write, and six writes in a row take six times that. The client has to be opened with pg's `pipeline` option.
+
+## Connections
+
+Each request, queue batch and cron run gets a connection of its own, because a Worker can't share one between them. A Durable Object keeps one for everything it does, so extend `AppObject` ([`app-object.ts`](../apps/api/src/durable-objects/app-object.ts)), not `DurableObject`. The first query opens it, and it closes after a second without one, because an object with an open connection can't hibernate. Hyperdrive keeps the real connections to Postgres open, so opening one costs little.
+
+Take the database from the `env` you're given. The one from `cloudflare:workers` is always D1.
+
+## Staging's database
+
+Each staging deploy gets an `app` database ready on the server that holds staging's job history ([`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts)). It has D1's tables and indexes, and gets the foreign keys once staging runs on it. When D1's migrations change, the script drops the database and builds it again, so its rows have to be copied again too.
 
 ## When Postgres goes away
 

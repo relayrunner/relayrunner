@@ -24,6 +24,7 @@ import { verifyJwsAccessToken } from "better-auth/oauth2";
 import { decodeProtectedHeader } from "jose";
 import type { Auth, Session } from "./auth.ts";
 import { isOperator } from "./roles.ts";
+import { appDatabaseKey } from "../db/connect.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
@@ -274,8 +275,8 @@ export function agentMayChooseEmail(
 // isolate that serves more than one (tests do) never checks a token against another's keys.
 const jwksCacheKeys = new WeakMap<object, object>();
 function jwksCacheKey(env: Env) {
-  let key = jwksCacheKeys.get(env.DB);
-  if (!key) jwksCacheKeys.set(env.DB, (key = {}));
+  let key = jwksCacheKeys.get(appDatabaseKey(env));
+  if (!key) jwksCacheKeys.set(appDatabaseKey(env), (key = {}));
   return key;
 }
 

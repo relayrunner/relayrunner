@@ -137,6 +137,26 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
   });
 });
 
+describe.skipIf(!onPostgres)("a connection nothing uses", () => {
+  test("closes, and the next query opens another", async () => {
+    await createTestEnv();
+    const clients: { closed: boolean }[] = [];
+    const db = connectAgain(async (url) => {
+      const client = await connect(url);
+      const seen = { closed: false };
+      clients.push(seen);
+      return client.on("end", () => (seen.closed = true));
+    }, 50);
+    const query = () => db.prepare("select pg_sleep(?) is null as n").bind(0.1).first("n");
+    // Longer than the wait, so a query that's still running keeps it open.
+    await Promise.all([query(), query()]);
+    expect(clients).toEqual([{ closed: false }]);
+    await vi.waitFor(() => expect(clients).toEqual([{ closed: true }]));
+    await query();
+    expect(clients).toEqual([{ closed: true }, { closed: false }]);
+  });
+});
+
 describe.skipIf(!onPostgres)("trips to Postgres", () => {
   // What went out and what came back, in order, for a table with one row to count with.
   async function watched() {
