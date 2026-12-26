@@ -17,6 +17,28 @@ export function postgresD1(client: Client): D1Database {
     return next;
   };
 
+  /**
+   * D1 runs one query at a time. Postgres runs them side by side, so each write is a serializable
+   * transaction: when two would end differently than one after the other, Postgres refuses one, and
+   * it runs again. A write is a whole statement or batch, so nothing outside it is repeated.
+   */
+  const write = <T>(work: () => Promise<T>) =>
+    inTurn(async () => {
+      for (let tries = 1; ; tries++) {
+        try {
+          await client.query("begin isolation level serializable");
+          const result = await work();
+          await client.query("commit");
+          return result;
+        } catch (error) {
+          // A lost connection has nothing to roll back, and its own error says more.
+          await client.query("rollback").catch(() => {});
+          if (tries === MAX_TRIES || !isConflict(error)) throw error;
+          await new Promise((resolve) => setTimeout(resolve, Math.random() * retryWithinMs(tries)));
+        }
+      }
+    });
+
   const run = async (statement: Statement) => {
     const { rows, command, rowCount } = await send(client, statement);
     const changes = command === "SELECT" ? 0 : (rowCount ?? 0);
@@ -31,8 +53,12 @@ export function postgresD1(client: Client): D1Database {
     bind(...values: unknown[]) {
       return new Statement(this.sql, values.map(toPostgres));
     }
+    // Reads need no transaction: each sees one moment's data.
+    private send<T>(work: () => Promise<T>) {
+      return /^\s*select\b/i.test(this.sql) ? inTurn(work) : write(work);
+    }
     all() {
-      return inTurn(() => run(this));
+      return this.send(() => run(this));
     }
     run() {
       return this.all();
@@ -43,7 +69,7 @@ export function postgresD1(client: Client): D1Database {
       return column === undefined ? row : row[column];
     }
     async raw() {
-      return (await inTurn(() => send(client, this, "array"))).rows;
+      return (await this.send(() => send(client, this, "array"))).rows;
     }
   }
 
@@ -51,17 +77,10 @@ export function postgresD1(client: Client): D1Database {
     prepare: (sql: string) => new Statement(sql),
     // D1 runs a batch as one transaction.
     batch: (statements: Statement[]) =>
-      inTurn(async () => {
-        await client.query("begin");
-        try {
-          const results = [];
-          for (const statement of statements) results.push(await run(statement));
-          await client.query("commit");
-          return results;
-        } catch (error) {
-          await client.query("rollback");
-          throw error;
-        }
+      write(async () => {
+        const results = [];
+        for (const statement of statements) results.push(await run(statement));
+        return results;
       }),
     exec: (sql: string) =>
       inTurn(async () => {
@@ -73,6 +92,13 @@ export function postgresD1(client: Client): D1Database {
   };
   return d1 as unknown as D1Database;
 }
+
+const MAX_TRIES = 12;
+const retryWithinMs = (tries: number) => Math.min(5 * 2 ** tries, 500);
+
+// serialization_failure and deadlock_detected, the two Postgres says to try again.
+const isConflict = (error: unknown) =>
+  ["40001", "40P01"].includes((error as { code?: string }).code ?? "");
 
 type Row = Record<string, unknown>;
 type Sent = { sql: string; params: unknown[] };
