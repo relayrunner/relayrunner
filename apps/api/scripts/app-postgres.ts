@@ -29,9 +29,10 @@ import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.t
 
 const DATABASE = "app";
 const HYPERDRIVE = { staging: "relayrunner-staging-app", production: "relayrunner-app" };
-// As many as the history database's configuration has. Cloudflare's own default is 60, more than a
-// small Postgres server has room for.
-const CONNECTIONS = 15;
+// Cloudflare's own default is 60, more than a small Postgres server has room for. Hyperdrive keeps
+// them open, and queries wait for one when all are busy. The history database's configuration,
+// PlanetScale's own services and this script need some too: at 15, a few clicks took them all.
+const CONNECTIONS = 10;
 /** On production the new Worker is still being built when this starts. */
 const FINISH_MS = 10 * 60_000;
 
@@ -66,6 +67,7 @@ try {
 }
 
 async function prepare() {
+  await logConnections();
   const applied = reset ? undefined : await appliedMigrations();
   if (!applied && target === "production" && !flags.includes("--create"))
     return console.log(`The ${DATABASE} database isn't made yet. Make it with --create.`);
@@ -76,6 +78,24 @@ async function prepare() {
   if (onPostgres && flags.includes("--finished")) await copyFinished();
   await addForeignKeys();
   if (process.env.CLOUDFLARE_API_TOKEN) console.log(`Hyperdrive: ${await hyperdriveId()}`);
+}
+
+/**
+ * How many connections the server has room for. Every Hyperdrive config that uses it takes up to its
+ * own limit, and the server's own services take some, so check it when a limit changes.
+ */
+async function logConnections() {
+  const { rows } = await server.query<Record<"allowed" | "reserved" | "open" | "ours", number>>(
+    `select current_setting('max_connections')::int as allowed,
+        current_setting('superuser_reserved_connections')::int
+          + current_setting('reserved_connections')::int as reserved,
+        count(*)::int as open, count(*) filter (where usename = current_user)::int as ours
+      from pg_stat_activity where backend_type = 'client backend'`,
+  );
+  const { allowed, reserved, open, ours } = rows[0]!;
+  console.log(
+    `Connections: ${allowed}, ${reserved} reserved. Open: ${open}, ${ours} by this role.`,
+  );
 }
 
 async function connect(database?: string) {
