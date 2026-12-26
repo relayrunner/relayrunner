@@ -1,23 +1,20 @@
 // `pnpm --filter @relayrunner/api app-postgres:staging`: gets staging's Postgres database for the
 // app ready (docs/postgres.md), on the same server as its history database.
 //
-// 1. Makes the `app` database with D1's tables and indexes. When D1's migrations have changed since,
-//    it drops the database and starts again, because staging's rows can be copied from D1 again.
-//    Once staging runs on it they can't, so then it stops instead. It also stops after staging went
-//    back to D1, until the copier has turned around: some rows may not be copied back yet. With
-//    --reset it always starts again.
-// 2. Adds the foreign keys once staging runs on it (APP_DATABASE in wrangler.jsonc). Before that,
-//    the rows are still being copied and can arrive in any order.
+// 1. Makes the `app` database with D1's tables and indexes, or gives it the migrations it doesn't have
+//    yet (postgres-migrations.ts). With --reset it drops the database and starts again.
+// 2. Adds the foreign keys it doesn't have once staging runs on it (APP_DATABASE in wrangler.jsonc).
+//    Before that, the rows are still being copied and can arrive in any order.
 // 3. Makes the Hyperdrive configuration the Worker connects through, and prints its id.
 //
 // STAGING_POSTGRES_URL is the server's direct URL (port 5432), and has to be the PlanetScale branch
 // whose id is in STAGING_BRANCH, so a wrong URL can't drop another branch's database. Without a
 // CLOUDFLARE_API_TOKEN it skips the last step.
-import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Client } from "pg";
+import { type Client, escapeLiteral } from "pg";
 import { parseJsonc } from "./container-images.ts";
-import { createDatabase, postgresSchema } from "./postgres-schema.ts";
+import { postgresMigrations } from "./postgres-migrations.ts";
+import { createDatabase, migrationNames, postgresSchema } from "./postgres-schema.ts";
 import { isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
@@ -38,19 +35,13 @@ if (!isBranch(server, process.env.STAGING_BRANCH))
   throw new Error("This isn't the branch in STAGING_BRANCH.");
 
 const { rows, ...schema } = postgresSchema();
-const version = createHash("sha256").update(JSON.stringify(schema)).digest("hex").slice(0, 16);
 const inUse = config.env.staging.vars.APP_DATABASE === "postgres";
 try {
-  const upToDate = (await builtVersion()) === version;
-  if (reset) await build();
-  else if (upToDate) console.log(`The ${DATABASE} database is up to date.`);
-  else if (inUse)
-    throw new Error("D1's migrations changed, and building again would lose staging's rows.");
-  else if (await isCopiedToD1())
-    throw new Error(
-      "The copy back to D1 may not be finished, and building again would lose the rest (docs/postgres.md).",
-    );
-  else await build();
+  const applied = reset ? undefined : await appliedMigrations();
+  if (applied) await migrate(applied);
+  else if (reset || !inUse) await build();
+  else
+    throw new Error("No record of its migrations, and building again would lose staging's rows.");
   if (inUse) await addForeignKeys();
 } finally {
   await server.end();
@@ -68,42 +59,52 @@ async function connect(database?: string) {
 async function inApp<T>(work: (client: Client) => Promise<T>) {
   const client = await connect(DATABASE);
   try {
+    // An index on a large table can take longer than the app's queries may. Waiting for a lock holds
+    // up the app's queries too, so that ends soon.
+    await client.query("set statement_timeout = 0; set lock_timeout = '10s'");
     return await work(client);
   } finally {
     await client.end();
   }
 }
 
-/** The version the database was built from, or undefined when it isn't there or wasn't finished. */
-async function builtVersion() {
+/** The names of the migrations it has, or undefined when it isn't there or wasn't finished. */
+async function appliedMigrations() {
   const { rowCount } = await server.query("select 1 from pg_database where datname = $1", [
     DATABASE,
   ]);
   if (!rowCount) return undefined;
   return inApp(async (client) => {
-    const { rows } = await client.query<{ version: string | null }>(
-      "select obj_description('public'::regnamespace, 'pg_namespace') as version",
-    );
-    return rows[0]!.version;
+    const { rows } = await client.query("select to_regclass('app_migrations.applied') as made");
+    if (!rows[0]!.made) return undefined;
+    const applied = await client.query<{ name: string }>("select name from app_migrations.applied");
+    return applied.rows.map(({ name }) => name);
   });
 }
 
-/** Whether the copier (src/postgres-copy) last ran while staging was on this database. */
-async function isCopiedToD1() {
-  const { rowCount } = await server.query("select 1 from pg_database where datname = $1", [
-    DATABASE,
-  ]);
-  if (!rowCount) return false;
-  return inApp(async (client) => {
-    const { rows } = await client.query<{ state: string | null }>(
-      "select to_regclass('d1_copy.state') as state",
-    );
-    if (!rows[0]!.state) return false;
-    const { rowCount: toD1 } = await client.query(
-      "select 1 from d1_copy.state where copying_to = 'd1'",
-    );
-    return toD1 === 1;
+async function migrate(applied: string[]) {
+  const pending = postgresMigrations(applied);
+  if (pending.length === 0) return console.log(`The ${DATABASE} database is up to date.`);
+  await inApp(async (client) => {
+    for (const { name, statements } of pending) {
+      // Until staging runs on it, the copier brings the rows as the migration left them in D1.
+      const wanted = statements.filter(({ kind }) => inUse || kind === "schema");
+      await inOneTransaction(client, [...wanted.map(({ sql }) => sql), recordOf([name])]);
+      console.log(`Applied ${name}.`);
+    }
   });
+}
+
+// Serializable, as the app's own writes are, so neither misses what the other changed.
+function inOneTransaction(client: Client, statements: string[]) {
+  return client.query(
+    ["begin isolation level serializable", ...statements, "commit"].join("\n;\n"),
+  );
+}
+
+function recordOf(names: string[]) {
+  const values = names.map((name) => `(${escapeLiteral(name)})`).join(", ");
+  return `insert into app_migrations.applied (name) values ${values}`;
 }
 
 async function build() {
@@ -115,20 +116,27 @@ async function build() {
   const statements = [...schema.functions, ...schema.tables, ...schema.indexes];
   // The rows the migrations add. Before staging runs on it, they come from D1 with the others.
   if (inUse) statements.push(...rows);
-  await inApp(async (client) => {
-    await client.query(statements.join(";\n"));
-    await client.query(`comment on schema public is '${version}'`);
-  });
+  statements.push(
+    // Not one of the app's tables, so it has a schema of its own.
+    "create schema app_migrations",
+    "create table app_migrations.applied (name text primary key)",
+    recordOf(migrationNames()),
+  );
+  await inApp((client) => inOneTransaction(client, statements));
   console.log(`Built the ${DATABASE} database: ${schema.tables.length} tables.`);
 }
 
 async function addForeignKeys() {
   await inApp(async (client) => {
-    const { rowCount } = await client.query("select 1 from pg_constraint where contype = 'f'");
-    if (rowCount) return;
-    // Sent together they're one transaction, so it's all of them or none.
-    await client.query(schema.foreignKeys.join(";\n"));
-    console.log(`Added ${schema.foreignKeys.length} foreign keys.`);
+    const { rows } = await client.query<{ conname: string }>(
+      "select conname from pg_constraint where contype = 'f'",
+    );
+    const missing = schema.foreignKeys.filter(
+      (key) => !rows.some(({ conname }) => key.includes(` constraint "${conname}" `)),
+    );
+    if (missing.length === 0) return;
+    await inOneTransaction(client, missing);
+    console.log(`Added ${missing.length} foreign keys.`);
   });
 }
 

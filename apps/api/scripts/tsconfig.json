@@ -12,6 +12,11 @@
     "types": ["node"]
   },
   // Checked with the tests (../tsconfig.test.json), since they use the Worker's code.
-  "exclude": ["postgres-schema.ts", "app-postgres.ts", "staging-sync.ts"],
+  "exclude": [
+    "postgres-schema.ts",
+    "postgres-migrations*.ts",
+    "app-postgres.ts",
+    "staging-sync.ts"
+  ],
   "include": ["*.ts"]
 }
