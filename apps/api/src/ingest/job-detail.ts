@@ -6,8 +6,11 @@
  */
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { readJobsByHour } from "../reports/day-reads.ts";
 import { environmentFor } from "../reports/environments.ts";
+import { d1Source } from "../reports/job-source.ts";
 import { jobRoutingPick, matrixName, PICK } from "../reports/job-sql.ts";
+import type { Window } from "../reports/report-window.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { oldestRollupDay } from "./job-rollup-dirty.ts";
 import {
@@ -118,6 +121,27 @@ export async function jobDetailRows(
   to: number,
   runsSince = 0,
 ): Promise<DetailRow[]> {
+  // A few hours at a time when there are many jobs, so webhooks and picks get in between. A run's
+  // first job is looked for back to `runsSince`, so it counts in one part only.
+  const parts = await readJobsByHour(d1Source(db, installationId), { from, to }, (part) =>
+    detailPart(db, installationId, part, runsSince),
+  );
+  const days = new Map<number, DetailRow[]>();
+  for (const row of parts.flat()) {
+    const rows = days.get(row.at) ?? [];
+    rows.push(row);
+    days.set(row.at, rows);
+  }
+  return [...days.values()].flatMap((rows) => capRows(sumRows(rows)));
+}
+
+// The jobs that finished in one part of jobDetailRows' range, in rows not yet summed per key.
+async function detailPart(
+  db: Db,
+  installationId: number,
+  { from, to }: Window,
+  runsSince: number,
+): Promise<DetailRow[]> {
   const t = schema.jobTiming;
   const repo = schema.githubRepository;
   const groups = await db.all<
@@ -164,34 +188,27 @@ export async function jobDetailRows(
       left join ${repo} on ${repo.id} = ${t.repositoryId}
       left join route_decision as rd on rd.id = ${jobRoutingPick}
     group by 1, 4, 5, 6, 7, 8, 9, 10, 11, 12`);
-  const days = new Map<number, DetailRow[]>();
-  for (const group of groups) {
-    const day = Number(group.day);
-    const rows = days.get(day) ?? [];
-    rows.push({
-      installationId,
-      at: day,
-      repositoryId: Number(group.repositoryId),
-      workflow: group.workflow,
-      job: matrixName(group.name) ?? group.name,
-      runner: environmentFor(
-        labelsOf(group.labels),
-        group.runnerGroupName || null,
-        group.machineId || null,
-      ).key,
-      provider: group.provider,
-      usageType: Number(group.usageType),
-      routed: Number(group.routed),
-      repository: group.repository,
-      public: Number(group.public),
-      labels: group.labels,
-      runnerGroupName: group.runnerGroupName,
-      ...countsOf(group),
-      runs: Number(group.runs),
-    });
-    days.set(day, rows);
-  }
-  return [...days.values()].flatMap((rows) => capRows(sumRows(rows)));
+  return groups.map((group) => ({
+    installationId,
+    at: Number(group.day),
+    repositoryId: Number(group.repositoryId),
+    workflow: group.workflow,
+    job: matrixName(group.name) ?? group.name,
+    runner: environmentFor(
+      labelsOf(group.labels),
+      group.runnerGroupName || null,
+      group.machineId || null,
+    ).key,
+    provider: group.provider,
+    usageType: Number(group.usageType),
+    routed: Number(group.routed),
+    repository: group.repository,
+    public: Number(group.public),
+    labels: group.labels,
+    runnerGroupName: group.runnerGroupName,
+    ...countsOf(group),
+    runs: Number(group.runs),
+  }));
 }
 
 /**
