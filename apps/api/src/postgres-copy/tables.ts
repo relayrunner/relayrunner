@@ -2,11 +2,6 @@
 import { is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as schema from "../db/schema.ts";
-import type { Env } from "../env.ts";
-
-/** Whether this Worker copies: never once the app itself writes to Postgres. */
-export const copiesToPostgres = (env: Env) =>
-  env.COPY_TO_POSTGRES === "on" && env.APP_DATABASE !== "postgres" && Boolean(env.APP_DB);
 
 /**
  * Big tables, where D1 triggers note each change in CHANGES. The rest are small enough to read whole

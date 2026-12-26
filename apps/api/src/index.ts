@@ -4,8 +4,7 @@ import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
 import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
-import { withAppDatabase } from "./db/connect.ts";
-import { copiesToPostgres } from "./postgres-copy/tables.ts";
+import { copiesToPostgres, withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
 import type { Bindings, Env } from "./env.ts";
 import { withLogContext } from "./log.ts";
@@ -72,7 +71,7 @@ export { StrandedJob } from "./durable-objects/stranded-job.ts";
 export { ProviderTakeover } from "./durable-objects/provider-takeover.ts";
 export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 
-// Match the second, third and fourth entries of triggers.crons in wrangler.jsonc.
+// Match the strings in triggers.crons in wrangler.jsonc.
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "20 13 * * *";

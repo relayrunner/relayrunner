@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
+import { parseJsonc } from "../../scripts/container-images.ts";
 import { Client } from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import type { Env } from "../env.ts";
-import { overloadedD1 } from "../testing-d1.ts";
+import { overloadedD1, recordPrimaryQueries } from "../testing-d1.ts";
 import { createTestHistory } from "../testing-history.ts";
 import { postgresSchema } from "../../scripts/postgres-schema.ts";
 import { createTestEnv, onPostgres } from "../testing.ts";
@@ -71,6 +73,15 @@ test("every table has a key, and only big tables have triggers", () => {
   expect(TABLES.filter(({ tracked }) => tracked)).toHaveLength(TRACKED.size);
 });
 
+test("staging runs production's crons, and the one that copies", () => {
+  const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
+  const { triggers, env: environments } = parseJsonc(config) as {
+    triggers: { crons: string[] };
+    env: { staging: { triggers: { crons: string[] } } };
+  };
+  expect(environments.staging.triggers.crons).toEqual([...triggers.crons, "* * * * *"]);
+});
+
 describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
   beforeAll(async () => {
     postgres = await createTestHistory({ migrated: false });
@@ -78,14 +89,9 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
   afterAll(() => postgres.close());
 
   beforeEach(async () => {
-    const client = new Client({ connectionString: postgres.connectionString });
-    await client.connect();
-    await client.query("drop schema if exists d1_copy cascade");
-    await client.query("drop schema public cascade");
-    await client.query("create schema public");
     const { functions, tables, indexes } = postgresSchema();
-    for (const statement of [...functions, ...tables, ...indexes]) await client.query(statement);
-    await client.end();
+    await query("drop schema if exists d1_copy cascade; drop schema public cascade");
+    await query(["create schema public", ...functions, ...tables, ...indexes].join(";\n"));
     env = await createTestEnv({
       env: {
         APP_DB: { connectionString: postgres.connectionString } as Hyperdrive,
@@ -190,7 +196,10 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
 
   test("leaves over a row whose key Postgres can't hold, wherever it is on the page", async () => {
     const addDay = (day: string) =>
-      d1("insert into actions_usage_day (installation_id, day, used_minutes) values (1, ?, 1)", day);
+      d1(
+        "insert into actions_usage_day (installation_id, day, used_minutes) values (1, ?, 1)",
+        day,
+      );
     for (let n = 10; n < 65; n += 1) await addDay(n % 5 === 4 ? `${n}\0` : `${n}`);
     const status = await copy();
     expect(status).toMatchObject({
@@ -274,6 +283,30 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(await usage()).toMatchObject([{ quantity: 6 }]);
   });
 
+  test("drops the triggers of a table that's no longer tracked", async () => {
+    const triggers = () =>
+      env.DB.prepare("select count(*) as n from sqlite_master where type = 'trigger'").first("n");
+    await copy();
+    const before = await triggers();
+    await d1(
+      "create trigger postgres_copy_github_repository_insert after insert on github_repository begin select 1; end",
+    );
+    await copy();
+    expect(await triggers()).toBe(before);
+  });
+
+  test("a page's size carries over to the next run", async () => {
+    for (let id = 1; id <= 95; id += 1) await addUsage(id, `sku ${id}`);
+    await copy();
+    const size = () =>
+      query("select page_size from d1_copy.progress where table_name = 'actions_usage'");
+    const [before] = await size();
+    expect(before.page_size).toBeGreaterThan(20);
+    await query("update d1_copy.progress set done_at = null");
+    await copy();
+    expect((await size())[0].page_size).toBeGreaterThanOrEqual(before.page_size);
+  });
+
   test("starts over when either database was made again", async () => {
     await addUsage(1, "a");
     await copy();
@@ -309,10 +342,9 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     await copy();
     await addUsage(2, "b");
     await copy();
-    // A restore puts the list's own counter back too.
-    await d1(`update sqlite_sequence set seq = 0 where name = '${CHANGES}'`);
     await d1("delete from actions_usage where id = 2");
     await d1(`delete from ${CHANGES}`);
+    // A restore puts the list's own counter back too.
     await d1(`update sqlite_sequence set seq = 0 where name = '${CHANGES}'`);
     await copy();
     expect(await usage()).toMatchObject([{ id: 1 }]);
@@ -363,14 +395,8 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
         key,
       ]);
     }
-    const queries: string[] = [];
-    env.DB = {
-      ...DB,
-      prepare: (sql: string) => {
-        queries.push(sql);
-        return DB.prepare(sql);
-      },
-    } as D1Database;
+    const { d1: recorded, queries } = recordPrimaryQueries(DB);
+    env.DB = recorded;
     await copy();
     const lookups = queries.filter((sql) => sql.includes("json_each("));
     const pages = queries.filter((sql) => /where \(.*\) > /.test(sql));

@@ -8,6 +8,7 @@ import { type GetColumnData, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import type { Context } from "hono";
 import type { AppEnv } from "../app.ts";
+import { rootCause } from "../db/errors.ts";
 import { type Db, schema } from "../db/index.ts";
 import { isFlagOn } from "../flags.ts";
 import type { HistoryDb } from "../history/index.ts";
@@ -78,7 +79,7 @@ export async function withJobSource<T>(
 
   const started = Date.now();
   // Loaded only here: the Postgres driver is large, and most requests never need it.
-  const { rootCause, withHistoryDb } = await import("../history/index.ts");
+  const { withHistoryDb } = await import("../history/index.ts");
   const d1 = d1Source(db, installationId);
   let usable = true;
   const fallBack = (error: unknown) => {

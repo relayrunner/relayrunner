@@ -31,7 +31,8 @@ import {
   type HistoryMessage,
   queueHistoryMessage,
 } from "./copy-queue.ts";
-import { type HistoryDb, isRefusedRow, rootCause, withHistoryDb } from "./index.ts";
+import { type HistoryDb, withHistoryDb } from "./index.ts";
+import { isRefusedRow, rootCause } from "../db/errors.ts";
 import * as history from "./schema.ts";
 
 type Transaction = Parameters<Parameters<HistoryDb["transaction"]>[0]>[0];

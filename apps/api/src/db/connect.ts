@@ -31,6 +31,10 @@ function isOnPostgres(env: Env) {
   return true;
 }
 
+/** Whether this Worker copies: never once the app itself writes to Postgres. */
+export const copiesToPostgres = (env: Env) =>
+  env.COPY_TO_POSTGRES === "on" && env.APP_DATABASE !== "postgres" && Boolean(env.APP_DB);
+
 async function connect({ connectionString }: Hyperdrive) {
   // Imported here so that a Worker on D1 doesn't load it.
   const { Client } = await import("pg");

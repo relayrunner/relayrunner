@@ -57,3 +57,20 @@ export function causedBy(error: unknown, pattern: RegExp, depth = 0): boolean {
     pattern.test(message) || pattern.test(String(code)) || causedBy(error.cause, pattern, depth + 1)
   );
 }
+
+// The database's own error. Drizzle's, around it, holds every value in the query, and people's
+// names and emails don't belong in the logs.
+export function rootCause(error: unknown): unknown {
+  return error instanceof Error && error.cause ? rootCause(error.cause) : error;
+}
+
+/**
+ * Whether the error is about a row and not the connection: a value Postgres can't hold (SQLSTATE
+ * class 22), a constraint (23), a limit such as an index entry's size (54), or JSON in D1 that
+ * doesn't parse.
+ */
+export function isRefusedRow(error: unknown) {
+  const cause = rootCause(error);
+  const { code } = (cause ?? {}) as { code?: unknown };
+  return cause instanceof SyntaxError || (typeof code === "string" && /^(22|23|54)/.test(code));
+}

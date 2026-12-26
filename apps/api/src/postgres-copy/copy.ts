@@ -7,19 +7,13 @@
  * Progress is saved in Postgres (`d1_copy`), in the same transaction as the rows it's about, so a
  * run can stop anywhere and the next one carries on.
  */
-import { Client } from "pg";
-import { isRetryable } from "../db/errors.ts";
+import type { Client } from "pg";
+import { copiesToPostgres } from "../db/connect.ts";
+import { isRefusedRow, isRetryable, rootCause } from "../db/errors.ts";
+import { withPgClient } from "../db/pg-client.ts";
 import type { Env } from "../env.ts";
-import { isRefusedRow, rootCause } from "../history/index.ts";
 import { log } from "../log.ts";
-import {
-  CHANGES,
-  type CopiedTable,
-  copiesToPostgres,
-  CREATE_CHANGES,
-  TABLES,
-  triggersOf,
-} from "./tables.ts";
+import { CHANGES, type CopiedTable, CREATE_CHANGES, TABLES, triggersOf } from "./tables.ts";
 
 type Key = (string | number)[];
 type Row = Record<string, unknown>;
@@ -36,7 +30,7 @@ type Pace = {
   pauseMs: number;
   /** How often a small table is read again. */
   rereadMs: number;
-  /** How long to wait for new changes once everything is copied. */
+  /** How often to look for new changes, unless the last look found a full page of them. */
   idleMs: number;
 };
 
@@ -75,7 +69,7 @@ const STATE = `
   create table if not exists d1_copy.progress (
     table_name text primary key, position text, passes int not null default 0,
     rows bigint not null default 0, differed bigint not null default 0,
-    last_rows bigint, last_differed bigint, done_at bigint
+    last_rows bigint, last_differed bigint, done_at bigint, page_size int
   );
   -- Rows Postgres didn't take, tried again in every run.
   create table if not exists d1_copy.leftover (
@@ -91,24 +85,19 @@ class Superseded extends Error {}
 /** Copies for up to a minute. Answers what's left, or null when another run is at it. */
 export async function copyToPostgres(env: Env, pace: Partial<Pace> = {}) {
   if (!copiesToPostgres(env)) throw new Error("Copying to Postgres is off here");
-  const client = new Client({
-    connectionString: env.APP_DB!.connectionString,
-    connectionTimeoutMillis: 5_000,
-    query_timeout: 30_000,
-  });
-  // Unheard, a dropped connection would be an uncaught error. The next query fails anyway.
-  client.on("error", () => {});
-  try {
-    await client.connect();
-    return await new Copy(env.DB, client, { ...PACE, ...pace }).run();
-  } finally {
-    await client.end().catch(() => {});
-  }
+  // Nothing to say about a dropped connection: the next query fails, and that ends the run.
+  return withPgClient(
+    env.APP_DB!,
+    () => {},
+    (client) => new Copy(env.DB, client, { ...PACE, ...pace }).run(),
+  );
 }
 
 class Copy {
   readonly holder = crypto.randomUUID();
   readonly stopAt: number;
+  /** D1 is left alone until then. */
+  restUntil = 0;
   /** Rows per page, by table. */
   readonly pageSizes = new Map<string, number>();
   readonly total = { changes: 0, pages: 0, saved: 0, deleted: 0 };
@@ -127,16 +116,17 @@ class Copy {
     try {
       await this.watchChanges();
       await this.retryLeftovers();
+      let lookAt = 0;
       while (Date.now() < this.stopAt) {
-        const changes = await this.copyChanges();
-        // Changes first: a long list means they arrive faster than one page's worth.
-        if (changes === CHANGES_AT_ONCE) continue;
-        const next = await this.nextTable();
-        if (next) await this.copyPage(next.table, next.position);
-        else if (!changes) {
-          if (Date.now() + this.pace.idleMs >= this.stopAt) break;
-          await sleep(this.pace.idleMs);
+        if (Date.now() >= lookAt) {
+          // Changes first: a long list means they arrive faster than one page's worth.
+          if ((await this.copyChanges()) === CHANGES_AT_ONCE) continue;
+          lookAt = Date.now() + this.pace.idleMs;
         }
+        const next = await this.nextTable();
+        if (next) await this.copyPage(next);
+        else if (lookAt >= this.stopAt) break;
+        else await sleep(lookAt - Date.now());
       }
       return await this.finish();
     } catch (error) {
@@ -190,8 +180,12 @@ class Copy {
     }
   }
 
-  /** Runs a query on D1 once. One it turns away stops the run instead of trying again. */
+  /**
+   * Runs a query on D1 once, after the rest from the last read. One it turns away stops the run
+   * instead of trying again.
+   */
   private async ask<T>(query: () => Promise<T>) {
+    if (Date.now() < this.restUntil) await sleep(this.restUntil - Date.now());
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tooLong = new Promise<never>((_, reject) => {
       timer = setTimeout(() => reject(new Busy("no answer")), READ_TIMEOUT_MS);
@@ -205,19 +199,20 @@ class Copy {
     }
   }
 
-  /** Reads D1, then rests. Stops the run when D1 is slow. */
+  /** Reads D1, and has the next query wait. Stops the run when D1 is slow. */
   private async read(sql: string, params: unknown[] = []) {
-    const started = Date.now();
-    const result = await this.ask(() =>
-      this.d1
+    let started = 0;
+    const result = await this.ask(() => {
+      started = Date.now();
+      return this.d1
         .prepare(sql)
         .bind(...params)
-        .all<Row>(),
-    );
+        .all<Row>();
+    });
     // The wait for D1's queue is in the time it took, but not in the time SQL ran.
     const tookMs = Date.now() - started;
     if (tookMs > this.pace.slowMs) throw new Busy(`a read took ${tookMs} ms`);
-    await sleep(tookMs * this.pace.restFactor);
+    this.restUntil = Date.now() + tookMs * this.pace.restFactor;
     return { rows: result.results, sqlMs: result.meta.duration };
   }
 
@@ -241,7 +236,17 @@ class Copy {
         "with again as (delete from d1_copy.progress) update d1_copy.state set change_position = 0",
       );
     if (!existing.has(CHANGES)) await this.ask(() => this.d1.prepare(CREATE_CHANGES).run());
-    for (const table of TABLES.filter((each) => each.tracked)) {
+    const tracked = TABLES.filter((each) => each.tracked);
+    const wanted = new Set(tracked.flatMap((table) => [...triggersOf(table).keys()]));
+    // A table that's no longer tracked shouldn't keep paying for its triggers.
+    const unwanted = [...existing.keys()].filter(
+      (name) => name !== CHANGES && !wanted.has(String(name)),
+    );
+    if (unwanted.length)
+      await this.ask(() =>
+        this.d1.batch(unwanted.map((name) => this.d1.prepare(`drop trigger if exists ${name}`))),
+      );
+    for (const table of tracked) {
       const missing = [...triggersOf(table)].filter(
         ([name, sql]) => normal(existing.get(name)) !== normal(sql),
       );
@@ -293,7 +298,7 @@ class Copy {
 
   private async changePosition() {
     const { rows } = await this.client.query("select change_position from d1_copy.state");
-    return Number(rows[0].change_position);
+    return rows[0].change_position as number;
   }
 
   /** Makes the rows with these keys (JSON lists) the same as in D1. */
@@ -308,7 +313,7 @@ class Copy {
         [`[${some.join()}]`],
       );
       const { chars } = await this.save(table, rows, keyScope(table, some));
-      this.resize(table, size, sqlMs, chars);
+      this.resize(table, size, rows.length, sqlMs, chars);
       from += size;
     }
   }
@@ -316,8 +321,10 @@ class Copy {
   private pageSize = (table: CopiedTable) => this.pageSizes.get(table.name) ?? FIRST_PAGE;
 
   /** The next page has up to twice as many rows, or as few as this one's time and size ask for. */
-  private resize(table: CopiedTable, size: number, sqlMs: number, chars: number) {
-    const factor = Math.min(2, this.pace.pageMs / (sqlMs || 1), PAGE_CHARS / (chars || 1));
+  private resize(table: CopiedTable, size: number, read: number, sqlMs: number, chars: number) {
+    // A page that wasn't full says nothing about how a bigger one would do.
+    const most = read === size ? 2 : 1;
+    const factor = Math.min(most, this.pace.pageMs / (sqlMs || 1), PAGE_CHARS / (chars || 1));
     const next = Math.floor(Math.min(table.mostRows, Math.max(10, size * factor)));
     this.pageSizes.set(table.name, next);
   }
@@ -353,13 +360,18 @@ class Copy {
     const { rows } = await this.client.query<{
       table_name: string;
       position: string | null;
-      done_at: string | null;
-    }>("select table_name, position, done_at from d1_copy.progress");
+      passes: number;
+      done_at: number | null;
+      page_size: number;
+    }>("select table_name, position, passes, done_at, page_size from d1_copy.progress");
     const progress = new Map(rows.map((row) => [row.table_name, row]));
     const rereadBefore = Date.now() - this.pace.rereadMs;
     const due = TABLES.map((table) => {
-      const { position = null, done_at = null } = progress.get(table.name) ?? {};
-      return { table, position, doneAt: done_at === null ? 0 : Number(done_at) };
+      const row = progress.get(table.name);
+      // Page sizes carry over from the run before.
+      if (row && !this.pageSizes.has(table.name)) this.pageSizes.set(table.name, row.page_size);
+      const { position = null, passes = 0, done_at = null } = row ?? {};
+      return { table, position, passes, doneAt: done_at ?? 0 };
     }).filter(
       ({ table, position, doneAt }) =>
         position !== null || !doneAt || (!table.tracked && doneAt < rereadBefore),
@@ -370,7 +382,7 @@ class Copy {
     )[0];
   }
 
-  private async copyPage(table: CopiedTable, position: string | null) {
+  private async copyPage({ table, position, passes }: Next) {
     const size = this.pageSize(table);
     const after = position === null ? [] : (JSON.parse(position) as Key);
     const key = names(table.key);
@@ -397,8 +409,10 @@ class Copy {
         sql: range.join(" and ") || "true",
         params: [...after, ...(last ?? [])],
       });
-      this.resize(table, size, sqlMs, chars);
-      await this.savePass(table, last, rows.length, await this.unlisted(table, changed));
+      this.resize(table, size, read.length, sqlMs, chars);
+      // In a first pass every row is new, so there's no need to ask D1 which ones it listed.
+      const differed = passes ? await this.unlisted(table, changed) : changed.size;
+      await this.savePass(table, last, rows.length, differed);
     });
     this.total.pages += 1;
   }
@@ -422,11 +436,13 @@ class Copy {
     differed: number,
   ) {
     const { rows } = await this.client.query(
-      `insert into d1_copy.progress as p (table_name, position, rows, differed) values ($1, $2, $3, $4)
+      `insert into d1_copy.progress as p (table_name, position, rows, differed, page_size)
+        values ($1, $2, $3, $4, $5)
         on conflict (table_name) do update set position = excluded.position,
-          rows = p.rows + excluded.rows, differed = p.differed + excluded.differed
+          rows = p.rows + excluded.rows, differed = p.differed + excluded.differed,
+          page_size = excluded.page_size
         returning rows, differed, passes`,
-      [table.name, last ? JSON.stringify(last) : null, count, differed],
+      [table.name, last ? JSON.stringify(last) : null, count, differed, this.pageSize(table)],
     );
     if (last) return;
     await this.client.query(
@@ -466,7 +482,7 @@ class Copy {
           returning ${names(table.key, "t.")}`,
         [json, ...scope.params],
       );
-      const { rows: added } = await this.client.query<Row>(
+      const { rows: results } = await this.client.query<Row>(
         `with wanted as materialized (select * from ${wanted}),
           added as (insert into ${name} (${names(table.columns)})
             select ${names(table.columns)} from wanted on conflict do nothing returning ${key})
@@ -477,10 +493,10 @@ class Copy {
               and not exists (select 1 from ${name} as t where ${same("t", "w")})`,
         [json],
       );
-      const [saved, refused] = [true, false].map((each) =>
-        added.filter((row) => row.added === each).map((row) => stringKey(table, row)),
-      ) as [string[], string[]];
-      for (const row of refused) await this.leaveOver(table, row, NOT_UNIQUE);
+      const keysWhere = (added: boolean) =>
+        results.filter((row) => row.added === added).map((row) => stringKey(table, row));
+      const saved = keysWhere(true);
+      await this.leaveOver(table, keysWhere(false), NOT_UNIQUE);
       const changed = new Set([...removed.rows.map((row) => stringKey(table, row)), ...saved]);
       this.total.saved += saved.length;
       this.total.deleted += changed.size - saved.length;
@@ -496,18 +512,16 @@ class Copy {
   private async saveInHalves(table: CopiedTable, rows: Row[], scope: Scope, error: unknown) {
     const keys = rows.map((row) => stringKey(table, row));
     if (rows.length === 1) {
-      await this.leaveOver(table, keys[0]!, String(rootCause(error)));
+      await this.leaveOver(table, keys, String(rootCause(error)));
       return this.save(table, [], scope);
     }
     const inHalf = keyScope(table, keys, scope.params.length + 2);
     // The rows D1 no longer has, which are in neither half.
-    const { rowCount } = await this.client.query(
-      `delete from "${table.name}" as t where $1::text is not null and ${scope.sql} and not ${inHalf.sql}`,
-      ["", ...scope.params, ...inHalf.params],
-    );
-    this.total.deleted += rowCount ?? 0;
+    const result = await this.save(table, [], {
+      sql: `${scope.sql} and not ${inHalf.sql}`,
+      params: [...scope.params, ...inHalf.params],
+    });
     const middle = Math.ceil(rows.length / 2);
-    const result = { changed: new Set<string>(), chars: 0 };
     for (const [from, to] of [
       [0, middle],
       [middle, rows.length],
@@ -523,12 +537,13 @@ class Copy {
     return result;
   }
 
-  private async leaveOver(table: CopiedTable, key: string, error: string) {
+  private async leaveOver(table: CopiedTable, keys: string[], error: string) {
+    if (!keys.length) return;
     await this.client.query(
-      `insert into d1_copy.leftover values ($1, $2, $3, $4)
+      `insert into d1_copy.leftover select $1, key, $3, $4 from unnest($2::text[]) as key
         on conflict (table_name, row_key) do update
           set error = excluded.error, tried_at = excluded.tried_at`,
-      [table.name, key, error, Date.now()],
+      [table.name, keys, error, Date.now()],
     );
   }
 
@@ -571,6 +586,9 @@ class Copy {
       );
   }
 }
+
+/** A table to read next, and how far its pass got. */
+type Next = { table: CopiedTable; position: string | null; passes: number };
 
 type Scope = {
   /** A condition on `t`, whose values start at $2. */
