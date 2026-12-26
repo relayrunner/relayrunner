@@ -1,5 +1,11 @@
 // Connected machines for the dev preview (lib/sample/answers.ts), like GET /api/machines.
-import type { GitHubRunner, GitHubRunners, Machine, MachineSharing } from "../machines.ts";
+import type {
+  GitHubRunner,
+  GitHubRunners,
+  Machine,
+  MachineSharing,
+  OtherMachine,
+} from "../machines.ts";
 import { RUNNERS } from "./ledger.ts";
 import { sampleMachineJobs } from "./live-jobs.ts";
 import { ADA } from "./people.ts";
@@ -152,6 +158,14 @@ export const SAMPLE_MACHINES: Machine[] = [
 // The machines as this page load has left them: a change to them lasts until a reload.
 let machines = SAMPLE_MACHINES;
 export const sampleMachines = () => machines;
+
+/** The user's Mac that runs jobs in another of their workspaces. */
+export const sampleOtherMachines = (): OtherMachine[] => {
+  const { id, name, os, arch, device } = SAMPLE_MACHINE;
+  return [
+    { id, name, os, arch, device, online: true, sharing: "only_me", workspaces: ["ada-labs"] },
+  ];
+};
 
 /** What was done to the machines since the page loaded, for the Activity log. */
 export const machineChanges: {

@@ -47,6 +47,7 @@ import {
   removeSampleMachine,
   sampleGithubRunners,
   sampleMachines,
+  sampleOtherMachines,
   pauseSampleMachine,
   shareSampleMachine,
 } from "./machines";
@@ -356,7 +357,15 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/job-times\/types$/, (_, q) => sampleJobTypeTimes(daysOf(q))],
   [/^\/job-times\/runner$/, (_, q) => sampleRunnerReport(q.get("key") ?? "", windowOf(q))],
   // The site's screenshots leave out build-01, a one-slot GitHub runner.
-  [/^\/machines$/, () => ({ machines: sampleParam() === "new" ? [] : siteMachines(), others: [] })],
+  // ?sample=other-machine: none here yet, but the user runs the Mac app in another workspace.
+  [
+    /^\/machines$/,
+    () => ({
+      machines: ["new", "other-machine"].includes(sampleParam() ?? "") ? [] : siteMachines(),
+      others: sampleParam() === "other-machine" ? sampleOtherMachines() : [],
+      usedMacApp: sampleParam() !== "new",
+    }),
+  ],
   // Two more on GitHub to add, and build-01, added already.
   [/^\/machines\/github-runners$/, () => ({ orgs: [sampleGithubRunners()] })],
   [/^\/machines\/[^/]+\/access$/, () => ({ access: "Default group · all private repos" })],

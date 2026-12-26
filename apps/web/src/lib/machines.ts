@@ -149,7 +149,15 @@ export type OtherMachine = Pick<Machine, "id" | "name" | "os" | "arch" | "device
 };
 
 export function listMachines() {
-  return api<{ machines: Machine[]; others?: OtherMachine[] }>("/machines");
+  return api<{
+    machines: Machine[];
+    others?: OtherMachine[];
+    /**
+     * Whether the signed-in user has run the Mac app on any computer. Missing from an API that
+     * predates it.
+     */
+    usedMacApp?: boolean;
+  }>("/machines");
 }
 
 // The workspace's machines, shared by the Runners page and every runner hover card and panel, and
