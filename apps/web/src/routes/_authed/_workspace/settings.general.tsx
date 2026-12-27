@@ -1,6 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import type { ReactNode } from "react";
 import { AiSwitchCard } from "@/components/ai-switch";
+import { SettingsDetail } from "@/components/settings-detail";
 import { PageHeader } from "@/components/page-header";
 import { WorkspaceMark } from "@/components/workspace-menu";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,10 +24,10 @@ function GeneralSettingsPage() {
         Your workspace is one GitHub account with the RelayRunner App installed. Its name and logo
         come from GitHub.
       </PageHeader>
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
-            <CardTitle className="flex items-center gap-2.5 text-sm">
+            <CardTitle className="flex items-center gap-2.5 text-sm wrap-anywhere">
               <WorkspaceMark
                 name={workspace.name}
                 logo={workspace.logo}
@@ -36,27 +36,20 @@ function GeneralSettingsPage() {
               {workspace.name}
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-2 px-4 text-sm">
-            <Row label="Slug">
-              <span className="font-mono">{workspace.slug}</span>
-            </Row>
-            <Row label="Your role">
-              <span className="capitalize">{role}</span>
-            </Row>
-            <Row label="Created">{formatDate(workspace.createdAt)}</Row>
+          <CardContent className="px-4">
+            <dl className="grid gap-2 text-sm">
+              <SettingsDetail label="Slug">
+                <span className="font-mono">{workspace.slug}</span>
+              </SettingsDetail>
+              <SettingsDetail label="Your role">
+                <span className="capitalize">{role}</span>
+              </SettingsDetail>
+              <SettingsDetail label="Created">{formatDate(workspace.createdAt)}</SettingsDetail>
+            </dl>
           </CardContent>
         </Card>
         <AiSwitchCard {...ai} workspaceId={workspace.id} manager={canManage(role)} />
       </div>
     </section>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4">
-      <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
-      <span className="flex min-w-0 items-center">{children}</span>
-    </div>
   );
 }
