@@ -5,7 +5,7 @@
 //   --reset  Drops every table first. Only on this machine, or on staging's PlanetScale branch, so a
 //            wrong URL can't wipe another branch.
 import { applyHistoryMigrations } from "./history-migrations.ts";
-import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
+import { BRANCHES, endClient, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const client = serverClient(serverUrl("HISTORY_DATABASE_URL"));
 
@@ -26,5 +26,5 @@ try {
   const names = await applyHistoryMigrations(client);
   console.log(names.length > 0 ? `Applied ${names.join(", ")}.` : "No migrations to apply.");
 } finally {
-  await client.end();
+  await endClient(client);
 }

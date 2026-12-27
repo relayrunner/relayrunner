@@ -48,8 +48,8 @@
   // The deployed version's id, which every log line carries as `version` (src/log.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
-    // Keeps Postgres a copy of D1, ahead of the switch (docs/postgres.md). Remove it to stop copying.
-    "APP_DATABASE_COPY": "on",
+    // Keeps Postgres a copy of D1, ready for the switch (docs/postgres.md). Remove it to stop copying.
+    "APP_DATABASE_COPY": "closing",
     // The dashboard origin (apps/web forwards /api/* here over a service binding): GitHub's OAuth
     // callback and the link `relayrunner connect` opens. Switch to https://app.relayrunner.dev once
     // that domain moves to this account. Local dev overrides this in .dev.vars.
