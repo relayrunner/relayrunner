@@ -1,5 +1,6 @@
 import type { Client } from "pg";
 import type { Bindings, Env } from "../env.ts";
+import { log } from "../log.ts";
 import { copyingTo } from "../postgres-copy/state.ts";
 import { markUnsaved } from "./errors.ts";
 import { postgresD1 } from "./postgres.ts";
@@ -76,9 +77,7 @@ async function copyFinished(bindings: Bindings, client: Client) {
   if ((await copyingTo(client)) !== "d1") {
     // Imported here because only the first minutes after the switch need it.
     const { finishCopy } = await import("../postgres-copy/finish.ts");
-    // Worded so that isRetryable takes it.
-    if (!(await finishCopy(bindings)))
-      throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
+    await orTryLater(finishCopy(bindings));
   }
   complete.add(bindings.APP_DB!);
 }
@@ -86,9 +85,21 @@ async function copyFinished(bindings: Bindings, client: Client) {
 /** The same the other way, right after going back to D1 (src/postgres-copy/finish-back.ts). */
 async function copyBackFinished(bindings: Bindings) {
   const { finishCopyBack } = await import("../postgres-copy/finish-back.ts");
-  if (!(await finishCopyBack(bindings)))
-    throw new Error("Transient issue: the copy from Postgres to D1 isn't finished");
+  await orTryLater(finishCopyBack(bindings));
   complete.add(bindings.APP_DB!);
+}
+
+/** Whatever went wrong, another try can finish the copy, so the error is worded for isRetryable. */
+async function orTryLater(finishing: Promise<boolean>) {
+  const cause = await finishing.then(
+    (isFinished) => (isFinished ? undefined : "it isn't ready, or another request is at it"),
+    (error: unknown) => error,
+  );
+  if (cause === undefined) return;
+  log.warn("postgres_copy.not_finished", "the app waits for the copy's last rows", {
+    error: cause,
+  });
+  throw new Error("Transient issue: the copy to the app's new database isn't finished", { cause });
 }
 
 /** Runs `work` for the first caller, and again only when it failed. */

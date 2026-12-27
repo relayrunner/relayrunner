@@ -95,10 +95,13 @@ export class ToD1 extends Run {
     );
     const { runs } = answer!.results[0]!;
     this.number = runs;
-    await this.client.query(
-      `with again as (delete from d1_copy.progress using d1_copy.state where d1_runs >= $1)
-        update d1_copy.state set d1_runs = $1`,
-      [runs],
+    // An older run that asked D1 first may only get here now, and would delete the newer one's progress.
+    await this.transaction(() =>
+      this.client.query(
+        `with again as (delete from d1_copy.progress using d1_copy.state where d1_runs >= $1)
+          update d1_copy.state set d1_runs = $1`,
+        [runs],
+      ),
     );
   }
 

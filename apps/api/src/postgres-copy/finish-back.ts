@@ -3,6 +3,7 @@ import { withPgClient } from "../db/pg-client.ts";
 import type { Bindings } from "../env.ts";
 import { log } from "../log.ts";
 import {
+  CHANGES_AT_ONCE,
   FINISH_LEASE_MS,
   FINISH_PACE,
   finishHolder,
@@ -51,7 +52,7 @@ class FinishBack extends ToD1 {
     try {
       await this.recogniseD1();
       // Most of them before Postgres stops, so Workers from before wait only for the last few.
-      while (await this.copyChanges());
+      while ((await this.copyChanges()) === CHANGES_AT_ONCE);
       await this.transaction(() =>
         this.client.query(`set local lock_timeout = '5s'; ${STOP_POSTGRES}`),
       );

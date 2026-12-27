@@ -84,7 +84,8 @@ D1 goes on refusing writes for 15 minutes, because Workers from before the switc
 To go back to D1:
 
 1. Check that the last `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`. After the switch that takes 15 minutes and one pass over every table.
-2. Set `APP_DATABASE` to `d1` and deploy, without a migration.
+2. Set `APP_DATABASE` to `d1` and deploy, without a migration. For a few seconds, a request that reaches a Worker from before can fail.
+3. 15 minutes after `postgres_copy.finished`, unset `APP_DATABASE` and deploy. Until then each new isolate asks Postgres before its first query, so D1 is only up when Postgres is. A Worker with `d1` left over at the next switch to Postgres could also take the app back.
 
 [`finishCopyBack`](../apps/api/src/postgres-copy/finish-back.ts) does the rest before the app goes on in D1. It copies most of the last changes, has Postgres refuse writes, copies the ones left, drops the foreign keys, and logs `postgres_copy.finished`. If the copy isn't ready, it logs `postgres_copy.unready`, the app waits, and the copier goes on. Postgres refuses writes from the Workers of before for 15 minutes. Then the copier starts copying D1 to Postgres from the beginning, so the switch can be made again the same way as the first time.
 
