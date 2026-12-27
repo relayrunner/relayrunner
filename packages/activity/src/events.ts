@@ -225,12 +225,14 @@ export const Backlog = z.object({ jobs: z.number(), minutes: z.number() });
 export type Backlog = z.infer<typeof Backlog>;
 
 // running_limit: what the account's unfinished jobs on the provider used, what the job needed, and
-// the step's `maxRunning`, all in `unit`.
+// the step's `maxRunning`, all in `unit`. With `plan`, the limit is the provider's own on the account
+// instead, and `used` is what the provider says is in use.
 export const RunningLimit = z.object({
   used: z.number(),
   needs: z.number(),
   limit: z.number(),
   unit: z.enum(["vcpus", "jobs"]),
+  plan: z.literal(true).optional(),
 });
 export type RunningLimit = z.infer<typeof RunningLimit>;
 
@@ -253,11 +255,15 @@ export type UsageOver = z.infer<typeof UsageOver>;
 // - account_held, account_suspended: the provider says the account is held or suspended.
 // - spend_cap: the account reached the daily or monthly spend cap set in the provider itself.
 // - out_of_credit: on a free plan, with no free minutes or credit left.
+// - no_credit: no credit left, on a provider without free minutes.
+// - paused: someone paused the account's runners in the provider itself.
 export const HeldReason = z.enum([
   "account_held",
   "account_suspended",
   "spend_cap",
   "out_of_credit",
+  "no_credit",
+  "paused",
 ]);
 export type HeldReason = z.infer<typeof HeldReason>;
 export const ProviderHeld = z.object({ reason: HeldReason });
@@ -396,7 +402,7 @@ export const RouteWalk = z.object({
       unhealthy: z.object({ misses: z.number(), retryAt: z.number() }).optional(),
       // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
       backlog: Backlog.optional(),
-      // running_limit: what was in use on the provider, and the step's `maxRunning`.
+      // running_limit: what was in use on the provider, and the limit it reached.
       running: RunningLimit.optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),

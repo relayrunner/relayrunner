@@ -1412,6 +1412,36 @@ describe("decideRoute", () => {
         expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
       });
 
+      describe("set by the provider itself", () => {
+        const planFull = { used: 28, needs: 4, limit: 30, unit: "vcpus" as const, plan: true };
+        const walkPlan = (request: typeof job, plan: object) => {
+          const rest = Array.from({ length: 13 }, () => undefined);
+          return decideRoute(
+            order("depot", "github"),
+            request,
+            free,
+            ...(rest as []),
+            async () => ({ ...planFull, ...plan }) as never,
+          );
+        };
+
+        test("passes the job on, and keeps it when no other step can take it", async () => {
+          expect(await walkPlan(job, {})).toMatchObject({
+            step: "github",
+            skipped: [{ key: "depot", reason: "running_limit", running: planFull }],
+          });
+          expect(await walkPlan({ ...job, github: [] }, {})).toMatchObject({ step: "depot" });
+        });
+
+        test("never keeps a job bigger than the whole limit", async () => {
+          const decision = await walkPlan({ ...job, github: [] }, { needs: 32 });
+          expect(decision.runner).toBeNull();
+          expect(decision).toMatchObject({
+            reason: expect.stringContaining("30 vCPU at once and this job needs 32"),
+          });
+        });
+      });
+
       test("gives its room back before the walk goes on", async () => {
         const calls: string[] = [];
         const none = undefined;

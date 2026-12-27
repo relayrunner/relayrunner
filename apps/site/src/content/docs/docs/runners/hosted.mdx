@@ -164,7 +164,7 @@ Tuist runs macOS on Apple silicon and Linux x64 next to its build cache. Every a
 
 <Provider id="beam" />
 
-Beam runs Linux x64 on Ubuntu 24.04 with Docker in five sizes: `beam-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-`, `-16vcpu-` and `-32vcpu-`, with 4 GB of memory a vCPU and 50 GB of disk. Each job gets a fresh VM, billed per second. The Developer plan is $20 a month with $20 of usage included, and runs up to 30 vCPUs at once. Team is $89 a month plus usage, and runs up to 1,000. While your Beam workspace is at its limit or out of credit, Beam leaves new jobs queued. To set it up, open Virtual Machines, then GitHub Runners in Beam's dashboard and select Connect GitHub. It works for organizations and personal accounts.
+Beam runs Linux x64 on Ubuntu 24.04 with Docker in five sizes: `beam-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-`, `-16vcpu-` and `-32vcpu-`, with 4 GB of memory a vCPU and 50 GB of disk. Each job gets a fresh VM, billed per second. The Developer plan is $20 a month with $20 of usage included, and runs up to 30 vCPUs at once. Team is $89 a month plus usage, and runs up to 1,000. While your Beam workspace is at its limit or out of credit, Beam leaves new jobs queued. [Connect Beam](/docs/concepts/runner-order#when-beam-is-full) and the Router sends them to your next step instead. To set it up, open Virtual Machines, then GitHub Runners in Beam's dashboard and select Connect GitHub. It works for organizations and personal accounts.
 
 ## Good to know
 

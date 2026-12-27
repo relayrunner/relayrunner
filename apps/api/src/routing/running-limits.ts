@@ -31,7 +31,7 @@ export const OCCUPYING_STATUSES = ["queued", "in_progress"];
 // What a job counts as when its label doesn't say its size: the smallest runner most providers sell.
 const UNKNOWN_VCPUS = 2;
 
-/** A job GitHub told us about, by its label. `done` once it finished. */
+/** A job GitHub (or the provider) told us about, by its label. `done` once it finished. */
 export interface SeenJob {
   runId: number;
   label: string;
@@ -176,12 +176,27 @@ export class RunningRoom {
         : null,
       this.load(),
     ]);
-    // Nothing below waits, so no other pick can count the same room before this one holds it.
+    const using = jobs.flatMap((each) => (each.done ? [] : [each.label]));
+    return this.place(pick, runId, label, jobs, (held) =>
+      runningLimitOn([...using, ...held], key, label, max, book?.shapeOf),
+    );
+  }
+
+  /**
+   * Holds a place for a pick's job on `label`, unless `limitOn` says what stops it. It's given the
+   * labels of the jobs other picks sent somewhere that aren't among the `seen` ones yet. Nothing in
+   * here waits, so no other pick can count the same room before this one holds it.
+   */
+  place(
+    pick: string,
+    runId: number,
+    label: string,
+    seen: SeenJob[],
+    limitOn: (held: string[]) => RunningLimit | null,
+  ): RunningLimit | null {
     const now = Date.now();
     const others = [...this.holds].flatMap(([id, hold]) => (id === pick ? [] : [hold]));
-    const using = [...jobs.filter(({ done }) => !done), ...openHolds(others, jobs, now)];
-    const labels = using.map((each) => each.label);
-    const full = runningLimitOn(labels, key, label, max, book?.shapeOf);
+    const full = limitOn(openHolds(others, seen, now).map((hold) => hold.label));
     if (!full) this.holds.set(pick, { runId, label, at: now });
     return full;
   }

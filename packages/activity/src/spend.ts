@@ -39,6 +39,8 @@ const HELD = {
   account_suspended: "has suspended this account",
   spend_cap: "is at the spend cap set in its dashboard",
   out_of_credit: "is out of free minutes and credit",
+  no_credit: "is out of credit",
+  paused: "is paused in its dashboard",
 } as const;
 
 /** "Groundbox is at the spend cap set in its dashboard", for a provider_held skip. */
@@ -68,11 +70,16 @@ export function backedUpText(provider: string, backlog: Backlog | undefined): st
 
 /**
  * "your jobs on Depot were using 30 of the 32 vCPU this step allows and this one needs 4", for a
- * running_limit skip.
+ * running_limit skip. A limit of the provider's own reads "Beam's limit on your account is 30 vCPU at
+ * once and 28 were in use".
  */
 export function runningLimitText(provider: string, running: RunningLimit | undefined): string {
   if (!running) return `your jobs on ${provider} were already using all this step allows`;
-  const { used, needs, limit, unit } = running;
+  const { used, needs, limit, unit, plan } = running;
+  if (plan) {
+    const why = needs > limit ? `this job needs ${needs}` : `${used} were in use`;
+    return `${provider}'s limit on your account is ${runningText(limit, unit)} at once and ${why}`;
+  }
   if (unit === "jobs")
     return `${provider} already had ${used} of the ${runningText(limit, unit)} this step allows`;
   const text = `your jobs on ${provider} were using ${used} of the ${runningText(limit, unit)} this step allows`;

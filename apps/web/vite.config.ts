@@ -12,15 +12,21 @@ const noindex: Plugin = {
 };
 
 // Leaves out of the bundle what provider files say only to the people editing them: the schema their
-// editor checks against, and the page that says a provider bills by the second.
+// editor checks against, the page that says a provider bills by the second, and where its runners and
+// prices come from.
 const trimProviderFiles: Plugin = {
   name: "trim-provider-files",
   enforce: "pre",
   transform: {
     filter: { id: /\/providers\/catalog\/[^/]+\/[^/]+\.json$/ },
-    handler(code) {
+    handler(code, id) {
       const { $schema: _, ...file } = JSON.parse(code);
       if (file.billedBySecond) delete file.billedBySecond.source;
+      if (/\/(runners|prices)\.json/.test(id))
+        for (const each of [file, ...(file.prices ?? [])]) {
+          delete each.source;
+          delete each.note;
+        }
       return { code: JSON.stringify(file), map: null };
     },
   },

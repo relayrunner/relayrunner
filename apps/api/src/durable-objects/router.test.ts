@@ -31,6 +31,12 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   addRunnerLabels: github.addRunnerLabels,
 }));
 
+const beam = vi.hoisted(() => ({ readBeamAccount: vi.fn() }));
+vi.mock("../providers/connections/beam-account.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../providers/connections/beam-account.ts")>()),
+  readBeamAccount: beam.readBeamAccount,
+}));
+
 const { Router } = await import("./router.ts");
 const { GitHubRateLimitError } = await import("../github/github-api.ts");
 
@@ -326,6 +332,59 @@ describe("Router: jobs wait for a full machine", () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await env.DB.prepare("alter table workflow_job rename to workflow_job_gone").run();
       expect(await router.route(hosted(1))).toMatchObject({ step: "github", skipped: [] });
+    });
+  });
+
+  describe("a Beam step", () => {
+    const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
+      ...job(runId),
+      ...relayInputs({ beam: ["beam-8vcpu-ubuntu-2404"], github }),
+    });
+    const account = {
+      runners: { account: "leonel", paused: false, running: 1, limit: 100 },
+      vcpus: { used: 8, limit: 30 },
+      outOfCredit: false,
+      jobs: [],
+    };
+    beforeEach(async () => {
+      beam.readBeamAccount.mockReset().mockResolvedValue(account);
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "beam" }, { key: "github" }] }))
+        .run();
+    });
+
+    test("relays that ask at once share the room Beam has left, from one reading", async () => {
+      const sent = await Promise.all([1, 2, 3, 4].map((id) => router.route(hosted(id))));
+      const passedOn = sent.filter(({ runner }) => runner === "ubuntu-latest");
+      expect(passedOn).toHaveLength(2);
+      expect(passedOn[0]).toMatchObject({
+        skipped: [
+          {
+            key: "beam",
+            reason: "running_limit",
+            running: { used: 24, needs: 8, limit: 30, unit: "vcpus", plan: true },
+          },
+        ],
+      });
+      expect(beam.readBeamAccount).toHaveBeenCalledTimes(1);
+      // With nowhere else to go, the job waits in Beam's queue.
+      expect(await router.route(hosted(5, []))).toMatchObject({ step: "beam" });
+    });
+
+    test("passes jobs on while Beam is paused or out of credit", async () => {
+      beam.readBeamAccount.mockResolvedValue({ ...account, outOfCredit: true });
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "beam", reason: "provider_held", held: { reason: "no_credit" } }],
+      });
+    });
+
+    test("takes every job when Beam can't be read", async () => {
+      beam.readBeamAccount.mockResolvedValue(null);
+      const sent = await Promise.all([1, 2, 3, 4].map((id) => router.route(hosted(id))));
+      expect(new Set(sent.map(({ runner }) => runner))).toEqual(
+        new Set(["beam-8vcpu-ubuntu-2404"]),
+      );
     });
   });
 

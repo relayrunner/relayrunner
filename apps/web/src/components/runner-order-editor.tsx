@@ -2009,8 +2009,8 @@ function freeMinutesWarning(
 function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const label = RUNNER_LABELS[key];
   const lost =
-    key === "boat"
-      ? `so its start limits aren't read and the Router can't tell when ${label} runs out.`
+    key === "boat" || key === "beam"
+      ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
       : isFreeMinutesProvider(key)
         ? "so its free minutes aren't counted."
         : "so its usage isn't read.";

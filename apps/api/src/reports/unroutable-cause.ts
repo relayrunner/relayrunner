@@ -136,7 +136,9 @@ function skipCause(skips: SkippedStep[], repos: string): string | null {
     case "backed_up":
       return `Jobs on ${name} were waiting too long for a runner`;
     case "running_limit":
-      return `${name} was at the limit on running jobs you set`;
+      return skips.every((skip) => skip.running?.plan)
+        ? `${name} had no room for the job under its limit on your account`
+        : `${name} was at the limit on running jobs you set`;
     case "turned_off":
       return `${name} was turned off in the runner order`;
     case "method_disabled":
@@ -163,6 +165,8 @@ const HELD = {
   account_suspended: "suspended this account",
   spend_cap: "was at the spend cap set in its dashboard",
   out_of_credit: "was out of free minutes and credit",
+  no_credit: "was out of credit",
+  paused: "was paused in its dashboard",
 } as const;
 
 function noSizeCause(name: string, skips: SkippedStep[]) {

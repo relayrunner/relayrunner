@@ -2,6 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
 import { blacksmith } from "./blacksmith.ts";
+import {
+  beam,
+  beamContainers,
+  beamJobs,
+  beamOutOfCredit,
+  beamRunners,
+  beamVcpuLimit,
+} from "./beam.ts";
 import { boat, boatLimits } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
@@ -525,6 +533,78 @@ describe("Blacksmith", () => {
     expect(noOrg.requests).toEqual([]);
     const noCli = { ...ctx(fetch, { organization: "relayrunner" }) };
     await expect(blacksmith.verify(noCli)).rejects.toBeInstanceOf(ProviderApiError);
+  });
+});
+
+describe("Beam", () => {
+  const workspace = { external_id: "ws-1", name: "acme" };
+
+  test("verify names the GitHub account the workspace's runners are for", async () => {
+    const { fetcher, calls } = fakeFetch([json(workspace), json(fixture("beam-runners.json"))]);
+    expect(await beam.verify(ctx(fetcher))).toEqual({ accountName: "acme" });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://app.beam.cloud/api/v1/workspace/current",
+      "https://app.beam.cloud/api/v1/vm/github-runners/ws-1",
+    ]);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    // GitHub isn't connected in Beam yet: still a working key.
+    const unlinked = fakeFetch([json(workspace), json({ enabled: true, installation: null })]);
+    expect(await beam.verify(ctx(unlinked.fetcher))).toEqual({ accountName: null });
+  });
+
+  test("a refused key is a ProviderAuthError, and a sync stores nothing", async () => {
+    const { fetcher } = fakeFetch([json({ message: "Unauthorized" }, 401)]);
+    await expect(beam.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await beam.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the runners in use, their limit and whether they're paused", async () => {
+    const { fetcher } = fakeFetch([json(fixture("beam-runners.json"))]);
+    expect(await beamRunners(ctx(fetcher), "ws-1")).toEqual({
+      account: "acme",
+      paused: false,
+      running: 3,
+      limit: 100,
+    });
+  });
+
+  test("reads the latest jobs, and which are finished", async () => {
+    const { fetcher } = fakeFetch([json(fixture("beam-jobs.json"))]);
+    const jobs = await beamJobs(ctx(fetcher), "ws-1");
+    expect(jobs.map(({ label, done }) => [label, done])).toEqual([
+      ["beam-16vcpu-ubuntu-2404", false],
+      ["beam-4vcpu-ubuntu-2404", false],
+      ["beam-16vcpu-ubuntu-2404", false],
+      ["beam-2vcpu-ubuntu-2404", true],
+    ]);
+    expect(jobs[0]).toMatchObject({ runId: 9002, createdAt: new Date("2026-12-27T00:00:45Z") });
+  });
+
+  test("reads the vCPU limit and what the running containers reserve", async () => {
+    const { fetcher } = fakeFetch([
+      json({ cpu_millicore_limit: 30_000, gpu_limit: 2 }),
+      json([
+        { status: "RUNNING", cpu: 16_000, reserved_cpu: 16_000 },
+        { status: "RUNNING", cpu: 500 },
+        { status: "STOPPING", cpu: 8_000, reserved_cpu: 8_000 },
+      ]),
+    ]);
+    expect(await beamVcpuLimit(ctx(fetcher), "ws-1")).toBe(30);
+    expect(await beamContainers(ctx(fetcher), "ws-1")).toEqual([16, 0.5]);
+  });
+
+  test("asks the MCP server's whoami for credit", async () => {
+    const credit = (ok?: boolean) => json({ result: { structuredContent: { credit: { ok } } } });
+    const { fetcher, calls } = fakeFetch([credit(true), credit(false), credit()]);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBe(false);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBe(true);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBeNull();
+    expect(calls[0]).toMatchObject({
+      url: "https://app.beam.cloud/api/v1/mcp?readonly=true",
+      method: "POST",
+      body: { method: "tools/call", params: { name: "whoami" } },
+    });
+    expect(calls[0]!.headers.get("accept")).toBe("application/json, text/event-stream");
   });
 });
 

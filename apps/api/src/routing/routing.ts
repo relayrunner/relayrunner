@@ -796,7 +796,7 @@ export interface SkippedStep {
   unhealthyMachines?: MachineUnhealthy[];
   // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
   backlog?: Backlog;
-  // running_limit: what was in use on the provider, and the step's `maxRunning`.
+  // running_limit: what was in use on the provider, and the limit it reached.
   running?: RunningLimit;
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
@@ -845,6 +845,11 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 // Whether a hosted provider would hold the job rather than run it (src/providers/connections/groundbox-account.ts): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
+
+// What stops a job on this label from fitting under the provider's own limit on the account
+// (src/providers/connections/beam-account.ts): null when it fits or can't be read. Only providers
+// whose connection says how full they are ever say no.
+export type PlanRoomCheck = (key: HostedProviderId, label: string) => Promise<RunningLimit | null>;
 
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
@@ -1104,6 +1109,7 @@ export async function decideRoute(
   running: RunningCheck = async () => null,
   releaseRunning: () => void = () => {},
   stuck: StuckCheck = async () => false,
+  planRoom: PlanRoomCheck = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -1114,7 +1120,7 @@ export async function decideRoute(
     return freeMinutes.get(key)!;
   };
   // Why a step passes new jobs on while the provider is busy: jobs waiting past its `maxWait`, or no
-  // room left under its `maxRunning`. Null when it isn't, or the step has neither.
+  // room left under its `maxRunning` or the provider's own limit. Null when it isn't.
   const busyAt = async (
     step: WalkOrder["steps"][number],
     label: string,
@@ -1124,7 +1130,9 @@ export async function decideRoute(
     const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
     if (waiting) return { key, reason: "backed_up", backlog: waiting };
     const max = maxRunningOf(step);
-    const full = max && (await running(key, label, max));
+    const full =
+      (max && (await running(key, label, max))) ||
+      (key === "github" ? null : await planRoom(key, label));
     return full ? { key, reason: "running_limit", running: full } : null;
   };
   // The first sandbox step that was full, to wait on when no later step takes the job.
@@ -1308,9 +1316,12 @@ export async function decideRoute(
     }
   }
   // Nothing else took a job a backed-up or full step passed on: it waits in that provider's queue,
-  // as it would without the step's `maxWait` or `maxRunning`.
+  // as it would without the step's `maxWait` or `maxRunning`. Not a job bigger than all the provider
+  // allows the account, which would never start there.
   const queued = skipped.findIndex(
-    (step) => step.reason === "backed_up" || step.reason === "running_limit",
+    ({ reason, running: full }) =>
+      reason === "backed_up" ||
+      (reason === "running_limit" && !(full?.plan && full.needs > full.limit)),
   );
   if (queued >= 0) {
     const { key } = skipped[queued];
@@ -1477,7 +1488,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         // Never the reason nothing fit: a backed-up step takes the job when no other step can.
         case "backed_up":
           return backedUpText(RUNNER_LABELS[key], backlog);
-        // Nor a full one.
+        // Nor a full one, unless the job is bigger than the provider allows.
         case "running_limit":
           return runningLimitText(RUNNER_LABELS[key], running);
       }

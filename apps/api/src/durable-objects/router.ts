@@ -20,6 +20,13 @@ import {
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
+import {
+  BEAM_TTL_MS,
+  beamFull,
+  beamHeld,
+  type BeamReading,
+  readBeamAccount,
+} from "../providers/connections/beam-account.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   type BoatPublicRepos,
@@ -431,6 +438,7 @@ export class Router extends AppObject {
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private jog = new Recent<string, JogReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
+  private beam = new Recent<string, BeamReading | null>(1);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -727,6 +735,12 @@ export class Router extends AppObject {
         () => readAvreaMinutes(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // How full Beam is, when the workspace connected it. A failed read is reused too, so jobs
+    // don't each wait on a Beam that isn't answering.
+    const beamAccount = () =>
+      this.beam.get(job.workspaceId, BEAM_TTL_MS, () =>
+        readBeamAccount(this.env, db, job.workspaceId),
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -838,13 +852,15 @@ export class Router extends AppObject {
         key === "boat"
           ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
           : null,
-      // Only Groundbox's and Jog's connections say when the provider wouldn't run a job.
+      // Only these providers' connections say when the provider wouldn't run a job.
       async (key) =>
         key === "groundbox"
           ? groundboxHeld(await groundboxAccount())
           : key === "jog"
             ? jogHeld(await jogBalance())
-            : null,
+            : key === "beam"
+              ? beamHeld(await beamAccount())
+              : null,
       (key, peek) =>
         this.checkAccess(
           key,
@@ -894,6 +910,14 @@ export class Router extends AppObject {
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
+      // Only Beam's connection says how much of the account's limit is in use.
+      async (key, label) => {
+        const reading = key === "beam" ? await beamAccount() : null;
+        if (!reading) return null;
+        return this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
+          beamFull(reading, held, label),
+        );
+      },
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
