@@ -25,7 +25,7 @@ export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
   if (rows.length === 0) return null;
   const next = nextToRunOut(rows);
   return (
-    <Card className="gap-0 divide-y divide-line-soft overflow-hidden py-0 text-sm">
+    <Card className="@container gap-0 divide-y divide-line-soft overflow-hidden py-0 text-sm">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 px-4 py-4">
         <div className="min-w-0">
           <h2 className="text-base leading-5 font-semibold">Free minutes left</h2>
@@ -45,7 +45,7 @@ export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
       {rows.map(({ id, key, label, unit, minutes }) => (
         <div
           key={id}
-          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 sm:grid-cols-[13rem_minmax(0,1fr)_10rem_9rem]"
+          className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 px-4 py-3 @min-[42rem]:grid-cols-[13rem_minmax(0,1fr)_10rem_9rem]"
         >
           <span className="flex min-w-0 items-center gap-2">
             <ProviderMark provider={key} className="size-4" />
@@ -54,7 +54,7 @@ export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
           </span>
           {minutes ? (
             <>
-              <span className="max-sm:order-3 max-sm:col-span-2">
+              <span className="@max-[42rem]:order-3 @max-[42rem]:col-span-2">
                 <QuotaMeter
                   label={`${label} minutes used this month`}
                   used={minutes.used}
@@ -66,14 +66,14 @@ export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
                   ? "None left"
                   : `${count(minutes.quota - minutes.used)} of ${count(minutes.quota)} left`}
               </span>
-              <span className="text-[13px] text-muted-foreground max-sm:order-4 max-sm:col-span-2 sm:text-right">
+              <span className="text-[13px] text-muted-foreground @max-[42rem]:order-4 @max-[42rem]:col-span-2 @min-[42rem]:text-right">
                 {minutes.outAt !== null
                   ? `Out around ${shortDate(minutes.outAt)}`
                   : minutes.resetsAt && `Resets ${utcShortDate(minutes.resetsAt)}`}
               </span>
             </>
           ) : (
-            <span className="text-right text-[13px] text-muted-foreground sm:col-span-3">
+            <span className="text-right text-[13px] text-muted-foreground @min-[42rem]:col-span-3">
               Couldn't read its minutes
             </span>
           )}
