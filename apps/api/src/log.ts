@@ -205,6 +205,7 @@ const API_EVENTS = [
   "telemetry.spans_not_queued",
   "webhook.dead_letters_rising",
   "webhook.last_error_not_recorded",
+  "webhook.queue_stalled",
   "pick.finished",
   "postgres_copy.big_table",
   "postgres_copy.finished",

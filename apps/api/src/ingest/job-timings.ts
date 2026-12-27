@@ -195,6 +195,8 @@ export async function recordJobTiming(
     repository,
     message.job,
   );
+  const createdAt = values.queuedAt;
+  if (message.action === "queued") values.queuedAt = parseDate(message.receivedAt) ?? createdAt;
   // A finished job's cost estimate goes in the same write (src/ingest/job-cost.ts).
   const book = completedAt ? await loadJobPriceBook(db, lookup.workspaceId, job.labels) : null;
   const cost =
@@ -220,7 +222,7 @@ export async function recordJobTiming(
     runnerName: sql`coalesce(excluded.runner_name, ${table.runnerName})`,
     runnerGroupName: sql`coalesce(excluded.runner_group_name, ${table.runnerGroupName})`,
     machineId: sql`coalesce(${table.machineId}, excluded.machine_id)`,
-    queuedAt: sql`coalesce(${table.queuedAt}, excluded.queued_at)`,
+    queuedAt: queuedTime(createdAt),
     startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
     updatedAt: sql`excluded.updated_at`,
   };
@@ -280,6 +282,19 @@ export async function recordJobTiming(
     if (startedAt && job.runnerName) return finishedRun(startedAt, completedAt);
   }
   return null;
+}
+
+/**
+ * When a stored job began waiting for a runner. GitHub sends `queued` once a job's concurrency group
+ * or approval lets it go, and its created_at is from before that, so the first `queued` delivery's
+ * time wins. Every other delivery only knows created_at. A `queued` delivery that came after the job
+ * started was late, and says nothing.
+ */
+function queuedTime(createdAt: Date | null) {
+  const created = createdAt?.getTime() ?? null;
+  const from = sql`(case when ${table.queuedAt} > ${created ?? 0} then ${table.queuedAt} else excluded.queued_at end)`;
+  const startedAt = sql`coalesce(excluded.started_at, ${table.startedAt})`;
+  return sql`case when ${startedAt} < ${from} then ${created} else ${from} end`;
 }
 
 /** A finished job's run time, and the minutes GitHub bills for it (as BILLED_MINUTES). */

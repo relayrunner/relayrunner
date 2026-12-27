@@ -52,6 +52,7 @@ import {
   type TelemetryMessage,
 } from "./telemetry/export.ts";
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
+import { checkWebhookQueue } from "./ingest/webhook-queue-check.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
@@ -76,8 +77,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "20 13 * * *";
-// Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
-const POSTGRES_COPY_CRON = "* * * * *";
+const MINUTE_CRON = "* * * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -156,11 +156,15 @@ export default {
     const env = withAppDatabase(bindings);
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
-    if (controller.cron === POSTGRES_COPY_CRON) {
+    if (controller.cron === MINUTE_CRON) {
       // Imported here so that Workers without it don't load the Postgres driver.
       const copyDatabase = async () =>
         (await import("./postgres-copy/index.ts")).copyAppDatabase(bindings);
-      return runCronTasks(db, copiesAppDatabase(bindings) ? { copyDatabase } : {});
+      return runCronTasks(db, {
+        checkWebhookQueue: () => checkWebhookQueue(env, at.getTime()),
+        // Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
+        ...(copiesAppDatabase(bindings) && { copyDatabase }),
+      });
     }
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);

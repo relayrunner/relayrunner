@@ -45,10 +45,16 @@
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,
+  // Requests run near Postgres, because one makes several queries in a row. Queues and crons don't
+  // use this.
+  "placement": { "region": "aws:us-east-1" },
   // The deployed version's id, which every log line carries as `version` (src/log.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
-    // Keeps Postgres a copy of D1, ready for the switch (docs/postgres.md). Remove it to stop copying.
+    // The app runs on Postgres. To go back to D1, follow docs/postgres.md: only removing this line
+    // loses rows.
+    "APP_DATABASE": "postgres",
+    // Copies what changes there back to D1, so the app can go back. Remove it to stop copying.
     "APP_DATABASE_COPY": "closing",
     // The dashboard origin (apps/web forwards /api/* here over a service binding): GitHub's OAuth
     // callback and the link `relayrunner connect` opens. Switch to https://app.relayrunner.dev once
@@ -154,8 +160,8 @@
   ],
   // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
   // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
-  // crons' D1 work. The one every minute copies D1 to Postgres. src/index.ts tells them apart by the
-  // cron string and lists what each one runs.
+  // crons' D1 work. The one every minute checks the webhook queue and copies the database
+  // (docs/postgres.md). src/index.ts tells them apart by the cron string and lists what each one runs.
   "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what
@@ -447,7 +453,7 @@
         // Coding agents sign in as an admin of this org's workspace (src/routes/staging.ts).
         // Staging only: anyone holding the agents' Access token could sign in where it's set.
         "STAGING_AGENT_ORG": "relayrunner",
-        // The app runs on Postgres here, ahead of production (docs/postgres.md).
+        // The app runs on Postgres (docs/postgres.md).
         "APP_DATABASE": "postgres",
         // Copies what changes there back to D1, so staging can go back.
         "APP_DATABASE_COPY": "closing",

@@ -107,6 +107,22 @@ describe("webhook queue consumer", () => {
     log.mockRestore();
   });
 
+  test("retries a message whose work never ends, so it can't hold its batch", async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    start.mockClear();
+    start.mockImplementationOnce(() => new Promise<void>(() => {}));
+    const hung = message(workflowJob(["relayrunner"]));
+    const done = consumer.handleWebhookBatch(batch(WEBHOOK_QUEUE, [hung]), env);
+    await vi.waitFor(() => expect(start).toHaveBeenCalled());
+    await vi.advanceTimersByTimeAsync(60_000);
+    await done;
+    expect(hung.retry).toHaveBeenCalledWith({ delaySeconds: retryDelaySeconds(1) });
+    expect(hung.ack).not.toHaveBeenCalled();
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+
   test("archives dead letters without processing them", async () => {
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const put = vi.fn(async () => null);

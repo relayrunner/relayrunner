@@ -5,10 +5,14 @@ import { HOSTED_PROVIDER_IDS } from "@relayrunner/providers";
 import { relayInputs } from "@relayrunner/runner-order";
 import { and, asc, desc, eq, inArray, isNotNull, lt, lte, max, ne, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
+import { outlastOverload, retryRepeatable } from "../db/retry.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 import type { JobContext, RouteDecision } from "./routing.ts";
 
 const table = schema.routeDecision;
+
+// How long a decision keeps trying to save while the database is overloaded, which lasts seconds.
+const SAVE_FOR_MS = 30_000;
 
 // What a pick knew when it answered, for the Activity page.
 export interface PickRecord {
@@ -38,6 +42,14 @@ async function firstRunOnStep(db: Db, workspaceId: string, step: string, runId: 
   return !other;
 }
 
+// Runs a decision's insert again when the database turns it away: without its decision a job has no
+// route to show, and a re-run of it on a machine can't be routed again. Only with the relay job's id,
+// which makes the row unique, so an insert that was kept after all isn't doubled.
+const untilSaved = <T>(pickJobId: string | null, insert: () => PromiseLike<T>) =>
+  pickJobId === null
+    ? Promise.resolve(insert())
+    : outlastOverload(() => retryRepeatable(insert, "route_decision"), Date.now() + SAVE_FOR_MS);
+
 /**
  * Keeps how a pick walked the runner order, so the run's jobs can say why they went where they did,
  * and logs a `job.unroutable` event when the relay failed. Each relay job of a run attempt keeps its
@@ -45,7 +57,7 @@ async function firstRunOnStep(db: Db, workspaceId: string, step: string, runId: 
  * when it's a new one, for recordRelays.
  */
 export async function recordPick(db: Db, pick: PickRecord) {
-  const { context, decision } = pick;
+  const { context, decision, repositoryId } = pick;
   // A run on a machine may be the workspace's first, which operators hear about. So may a run on a
   // cloud provider other than GitHub, for that provider. Queued only while no other run of the
   // workspace went to that step, so every later run doesn't queue a ping the consumer drops.
@@ -53,40 +65,41 @@ export async function recordPick(db: Db, pick: PickRecord) {
   const pingable =
     step === "machine" || (HOSTED_PROVIDER_IDS as readonly string[]).includes(step ?? "");
   const [kept, first] = await Promise.all([
-    decision && pick.repositoryId !== null
-      ? db
-          .insert(table)
-          .values({
-            workspaceId: pick.workspaceId,
-            repositoryId: pick.repositoryId,
-            runId: context.runId,
-            runAttempt: context.runAttempt,
-            pickJobId: pick.pickJobId,
-            step: decision.runner === null ? null : decision.step,
-            runner: decision.runner,
-            skipped: decision.skipped,
-            notInOrder: decision.notInOrder,
-            ownOrder: Boolean(decision.ownOrder),
-            // Left out when the relay asked for no router config, so a pick before the column's
-            // migration still saves.
-            ...(decision.router && { router: decision.router }),
-            machine: context.machine,
-            github: context.github,
-            hosted: hostedInputs(context),
-            reason: decision.runner === null ? decision.reason : null,
-            waitedAt: decision.runner !== null && decision.waited ? new Date() : null,
-            startedById: context.startedBy?.id ?? null,
-            startedByLogin: context.startedBy?.login ?? null,
-            triggeredById: context.triggeredBy?.id ?? null,
-            triggeredByLogin: context.triggeredBy?.login ?? null,
-          })
-          .onConflictDoNothing()
-          .returning({ id: table.id })
-          .then((rows) => {
-            // Before anything below can fail.
-            copyToHistory({ routeDecision: rows.map((row) => row.id) });
-            return rows;
-          })
+    decision && repositoryId !== null
+      ? untilSaved(pick.pickJobId, () =>
+          db
+            .insert(table)
+            .values({
+              workspaceId: pick.workspaceId,
+              repositoryId,
+              runId: context.runId,
+              runAttempt: context.runAttempt,
+              pickJobId: pick.pickJobId,
+              step: decision.runner === null ? null : decision.step,
+              runner: decision.runner,
+              skipped: decision.skipped,
+              notInOrder: decision.notInOrder,
+              ownOrder: Boolean(decision.ownOrder),
+              // Left out when the relay asked for no router config, so a pick before the column's
+              // migration still saves.
+              ...(decision.router && { router: decision.router }),
+              machine: context.machine,
+              github: context.github,
+              hosted: hostedInputs(context),
+              reason: decision.runner === null ? decision.reason : null,
+              waitedAt: decision.runner !== null && decision.waited ? new Date() : null,
+              startedById: context.startedBy?.id ?? null,
+              startedByLogin: context.startedBy?.login ?? null,
+              triggeredById: context.triggeredBy?.id ?? null,
+              triggeredByLogin: context.triggeredBy?.login ?? null,
+            })
+            .onConflictDoNothing()
+            .returning({ id: table.id }),
+        ).then((rows) => {
+          // Before anything below can fail.
+          copyToHistory({ routeDecision: rows.map((row) => row.id) });
+          return rows;
+        })
       : null,
     step && pingable ? firstRunOnStep(db, pick.workspaceId, step, context.runId) : false,
   ]);
