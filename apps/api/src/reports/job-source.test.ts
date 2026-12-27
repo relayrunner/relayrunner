@@ -318,6 +318,24 @@ describe("Job times from Postgres", () => {
     }
   });
 
+  test("the app Postgres pool can read alongside history for the Workflows tab", async () => {
+    const query = "?days=14";
+    const expected = await load(query);
+    const app: Env = {
+      ...env,
+      APP_DATABASE: "postgres",
+      APP_DB: {} as Hyperdrive,
+      HISTORY: { connectionString: history.connectionString } as Hyperdrive,
+      FLAGS_ALL_ON: "on",
+    };
+    const res = await testing.call(app, "/job-times" + query, cookie);
+    expect(res.status).toBe(200);
+    expect(testing.ordered(await res.json())).toEqual(expected);
+    expect(logged(info, "history.report_read")).toHaveLength(1);
+    expect(logged(warn, "history.report_fell_back")).toEqual([]);
+    expect((await testing.call(app, "/job-times" + query, "")).status).toBe(401);
+  });
+
   test("adds the days saved in D1 to what it reads", async () => {
     const expected = await load("?days=7");
     for (let more = true; more;)

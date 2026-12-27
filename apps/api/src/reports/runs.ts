@@ -22,6 +22,7 @@ import type { RouteWalk } from "@relayrunner/activity";
 import {
   agentColumn,
   explicitAgents,
+  hasRunFilters,
   type PerformanceReport,
   type RunFilters,
   type Run,
@@ -1018,10 +1019,13 @@ export async function performanceReport(
   const jobs = () => jobTimesReport(db, workspaceId, window, filters, { source });
   const previous = () =>
     hasTrend(window) ? priorWalls(db, workspaceId, window.prior, filters, source) : null;
-  // D1 and the history connection serialize reads. Even on the app's Postgres pool, read
-  // long windows in turn so their jobs aren't all in memory together.
+  // The history connection queues its own SQL, but saved days and prices come from the app
+  // pool and can overlap it. Keep filtered history lookups serial so they can reuse matches.
+  // Read long windows in turn so their jobs aren't all in memory together.
   const [report, { runs, costs }, prior] =
-    parallel && source.owner === workspaceId && window.to - window.from <= DEFAULT_DAYS * DAY_MS
+    parallel &&
+    (source.owner === workspaceId || !hasRunFilters(filters)) &&
+    window.to - window.from <= DEFAULT_DAYS * DAY_MS
       ? await Promise.all([jobs(), readWindow(), previous()])
       : [await jobs(), await readWindow(), await previous()];
   const walls = workflowTimes(runs, prior);
