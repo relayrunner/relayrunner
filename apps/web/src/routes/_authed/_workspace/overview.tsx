@@ -67,9 +67,9 @@ function OverviewPage() {
         title="Overview"
         className="mb-6"
         action={
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 @min-[40rem]:justify-end">
             {(!report || report.prior) && (
-              <span className="text-sm text-muted-foreground max-[520px]:order-last max-[520px]:w-full max-[520px]:text-right">
+              <span className="text-sm text-muted-foreground @max-[40rem]:order-last @max-[40rem]:w-full">
                 Changes compare with {trendPhrase(range)}
               </span>
             )}
