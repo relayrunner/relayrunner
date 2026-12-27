@@ -22,6 +22,8 @@ export async function createTestEnv({
 }: { before?: string; env?: Partial<Env> } = {}) {
   const env: Env = {
     ...vars,
+    // Production's says Postgres. Here `DB` below is the database, whichever one it is.
+    APP_DATABASE: undefined,
     DB: before ? await migratedD1(before) : await createTestDb(),
     DEAD_LETTERS: createTestR2(),
     BETTER_AUTH_URL: "http://localhost:8787",
