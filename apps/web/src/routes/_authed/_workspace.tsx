@@ -94,7 +94,7 @@ import {
   ensureActiveWorkspace,
   watchForOwner,
 } from "@/lib/session";
-import type { CurrentWorkspace } from "@/lib/workspace";
+import { takeDashboard, type CurrentWorkspace } from "@/lib/workspace";
 import { type SetupStep, useAwaitingSetup } from "@/lib/workspace-setup";
 
 // The panels load when one first opens, so they stay out of every page's first load.
@@ -181,10 +181,11 @@ export const Route = createFileRoute("/_authed/_workspace")({
       // Pages name providers synchronously from the catalog, so it's loaded before any renders.
       // Both are read once and kept (lib/session.ts), so later navigations don't wait on them.
       // Feature flags too (lib/flags.tsx), so pages and their guards check them synchronously.
+      const initial = named ? undefined : takeDashboard(context.session.user.id, workspaceId);
       const [current, , flags] = await Promise.all([
-        cachedWorkspace(workspaceId),
+        cachedWorkspace(workspaceId, initial),
         loadProviderCatalog(),
-        loadFlags(workspaceId),
+        loadFlags(workspaceId, initial),
       ]);
       setWorkspace(current.workspace);
       return { current, flags };

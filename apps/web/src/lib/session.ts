@@ -23,7 +23,7 @@ import {
 } from "@/lib/auth-client";
 import { setTimeZone } from "./time-zone.ts";
 import { clearSavedShell, savedPart, savePart } from "@/lib/saved-shell";
-import { getCurrentWorkspace, type CurrentWorkspace } from "@/lib/workspace";
+import { getCurrentWorkspace, type CurrentWorkspace, type DashboardRead } from "@/lib/workspace";
 
 /** How old a copy can get before the guards check it again, in the background. */
 export const REVALIDATE_MS = 30_000;
@@ -81,6 +81,8 @@ function keepWorkspace(id: string, value: CurrentWorkspace) {
 
 /** Drops both copies, so the guards read them fresh on the next navigation. */
 export function forgetSession() {
+  if (typeof document !== "undefined")
+    document.getElementById?.("dashboard-preload")?.removeAttribute("id");
   clearSavedShell();
   session = undefined;
   sessionLoad = undefined;
@@ -161,13 +163,13 @@ export function cachedSession(): Promise<Session | null> {
 }
 
 /** The active workspace for the guards: the copy when it's for `id`, else read from the API. */
-export function cachedWorkspace(id: string): Promise<CurrentWorkspace> {
+export function cachedWorkspace(id: string, initial?: DashboardRead): Promise<CurrentWorkspace> {
   if (workspace?.id === id) {
-    if (stale(workspace)) void revalidateWorkspace();
+    if (stale(workspace)) void revalidateWorkspace(initial);
     return Promise.resolve(workspace.value);
   }
   if (workspaceLoad?.id !== id) {
-    const promise = getCurrentWorkspace().then(
+    const promise = getCurrentWorkspace(initial).then(
       (value) => {
         keepWorkspace(id, value);
         if (workspaceLoad?.promise === promise) workspaceLoad = undefined;
@@ -227,10 +229,10 @@ export function revalidateSession(): Promise<void> {
 let checkingWorkspace: Promise<void> | undefined;
 
 /** Reads the workspace again and re-runs the guards if it changed or is gone. */
-export function revalidateWorkspace(): Promise<void> {
+export function revalidateWorkspace(initial?: DashboardRead): Promise<void> {
   const cached = workspace;
   if (!cached) return Promise.resolve();
-  checkingWorkspace ??= getCurrentWorkspace()
+  checkingWorkspace ??= getCurrentWorkspace(initial)
     .then(
       (value) => {
         if (workspace !== cached) return;

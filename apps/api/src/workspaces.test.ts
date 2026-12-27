@@ -67,6 +67,19 @@ describe("workspaces", () => {
     expect(row).toEqual({ workspace_id: workspace.id, user_id: user.id, role: "owner" });
   });
 
+  test("the dashboard preload carries the user and flags for the active workspace", async () => {
+    const path = "/workspaces/current?dashboard=1";
+    expect((await call(path, "")).status).toBe(401);
+    const { user, cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Early", "early");
+    const res = await call(path, jar);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      workspace: { id: workspace.id },
+      dashboard: { userId: user.id, flags: await (await call("/flags", jar)).json() },
+    });
+  });
+
   test("a workspace lists only its own GitHub installation", async () => {
     const { cookie } = await signIn();
     const { workspace, cookie: jar } = await createWorkspace(cookie, "Globex", "globex");

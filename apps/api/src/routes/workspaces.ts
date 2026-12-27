@@ -35,6 +35,7 @@ import {
   isIncludedMinutes,
   setIncludedMinutes,
 } from "../providers/minutes/included-minutes-setting.ts";
+import { evaluateFlags } from "../flags.ts";
 import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
@@ -122,7 +123,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider, trial] = await Promise.all([
+    const [installations, provider, trial, flags] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
@@ -131,6 +132,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
       workspaceTrial(db, workspace.id),
+      c.req.query("dashboard") === "1" ? evaluateFlags(c) : undefined,
     ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
@@ -141,6 +143,8 @@ export const workspaceRoutes = new Hono<AppEnv>()
       installations.some((row) => row.accountType === "Organization" && !row.installerGithubId);
     return c.json({
       workspace: rest,
+      // The dashboard can start this read before its session check finishes.
+      ...(flags && { dashboard: { userId: c.var.user!.id, flags } }),
       role,
       ownerPending,
       provider,
