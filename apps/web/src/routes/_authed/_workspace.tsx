@@ -46,7 +46,7 @@ import {
   WebhookIcon,
 } from "lucide-react";
 import { Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
-import { COLLAPSED_KEY } from "@/components/app-pending";
+import { COLLAPSED_KEY, workspaceGrid } from "@/components/app-pending";
 import { SectionBoundary } from "@/components/error-boundary";
 import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
@@ -329,14 +329,9 @@ function WorkspaceLayout() {
   };
 
   return (
-    <div
-      className={cn(
-        "grid min-h-screen grid-cols-1 grid-rows-[auto_1fr] sm:grid-rows-1",
-        collapsed ? "sm:grid-cols-[60px_1fr]" : "sm:grid-cols-[240px_1fr]",
-      )}
-    >
-      {/* Phones get a top bar with the workspace menu and a button for the page menu. */}
-      <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-sidebar-border bg-sidebar px-3 py-2 sm:hidden">
+    <div className={workspaceGrid(collapsed)}>
+      {/* Narrow screens get a top bar with the workspace menu and a button for the page menu. */}
+      <header className="sticky top-0 z-20 flex items-center gap-2 border-b border-sidebar-border bg-sidebar px-3 py-2 lg:hidden">
         <div className="min-w-0 flex-1">
           <SectionBoundary>
             <WorkspaceMenu workspace={current.workspace} user={user} onSwitching={setSwitching} />
@@ -358,7 +353,7 @@ function WorkspaceLayout() {
       {/* Collapsed, it scrolls without a scrollbar, which would take the width its icons need. */}
       <aside
         data-collapsed={collapsed || undefined}
-        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 data-[collapsed]:[scrollbar-width:none] sm:flex"
+        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 data-[collapsed]:[scrollbar-width:none] lg:flex"
       >
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
@@ -421,8 +416,9 @@ function WorkspaceLayout() {
 /** The pages, in a panel from the right. Going to a page closes it. */
 function MobileMenu({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
-  const pathname = useLocation({ select: (location) => location.pathname });
-  useEffect(() => setOpen(false), [pathname]);
+  // Tabs navigate within a page by changing only the search string.
+  const href = useLocation({ select: (location) => location.href });
+  useEffect(() => setOpen(false), [href]);
   return (
     <Sheet open={open} onOpenChange={setOpen}>
       <SheetTrigger aria-label="Menu" className={cn(iconButton, "size-9 shrink-0")}>
@@ -430,7 +426,7 @@ function MobileMenu({ children }: { children: ReactNode }) {
       </SheetTrigger>
       <SheetContent
         aria-describedby={undefined}
-        className="max-w-72 border-sidebar-border bg-sidebar"
+        className="max-w-72 border-sidebar-border bg-sidebar sm:max-w-72"
       >
         <div className="flex min-h-full flex-col gap-6 px-3 pt-14 pb-5">
           <SheetTitle className="sr-only">Menu</SheetTitle>
