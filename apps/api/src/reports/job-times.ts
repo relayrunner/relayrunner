@@ -56,7 +56,7 @@ import {
   windowDays,
   withPrior,
 } from "./report-window.ts";
-import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
+import { idsInWorkspace as machineIdsInWorkspace } from "../machines/machines.ts";
 import { readJobTypes } from "../ai/job-type.ts";
 
 // The report's shapes live in @relayrunner/api-types, shared with the dashboard.
@@ -729,9 +729,9 @@ async function averageSteps(
 }
 
 /**
- * The jobs machines ran in the window, `machines` being a list of ids or a subquery for one: a range
- * of the partial job_timing_machine_idx per machine, so only machine jobs are read. A member's
- * machine also runs other workspaces' jobs (#318), so only this workspace's installation counts.
+ * The jobs machines ran in the window, `machines` being a subquery of their ids: a range of the
+ * partial job_timing_machine_idx per machine, so only machine jobs are read. A member's machine
+ * also runs other workspaces' jobs (#318), so only this workspace's installation counts.
  */
 export const machineWindowWhere = (
   workspaceId: string,
@@ -746,13 +746,9 @@ export const machineWindowWhere = (
     and ${table.completedAt} >= ${since.getTime()}${before(until)}
     and ${RAN}`;
 
-/** Machines per statement: D1 allows 100 parameters, and the rest of the query binds a few. */
-const MACHINES_PER_QUERY = 80;
-
 /**
  * Each of the workspace's machines' jobs in the window, for its card on the Runners page: a range
- * of the partial job_timing_machine_idx per machine, so only machine jobs are read. The ids are
- * read first, because with a subquery for them Postgres reads every workspace's machine jobs.
+ * of the partial job_timing_machine_idx per machine, so only machine jobs are read.
  */
 export async function machineJobTimes(
   db: Db,
@@ -761,34 +757,20 @@ export async function machineJobTimes(
   now = Date.now(),
 ): Promise<{ days: number; machines: Record<string, Stat> }> {
   const since = new Date(now - days * DAY_MS);
-  const machines = await db
-    .select({ id: schema.machine.id })
-    .from(schema.machine)
-    .where(machineInWorkspace(db, workspaceId));
-  const ids = machines.map(({ id }) => sql`${id}`);
-  const lists = Array.from({ length: Math.ceil(ids.length / MACHINES_PER_QUERY) }, (_, i) =>
-    sql.join(ids.slice(i * MACHINES_PER_QUERY, (i + 1) * MACHINES_PER_QUERY), sql`, `),
-  );
-  const found = await Promise.all(
-    lists.map((list) =>
-      db.all<{
-        machine_id: string;
-        runs: number;
-        successes: number;
-        samples: string | null;
-      }>(sql`
-        select ${table.machineId} as machine_id, count(*) as runs, sum(${OK}) as successes,
-          ${SAMPLES} as samples
-        from ${table}
-        where ${machineWindowWhere(workspaceId, list, since)}
-        group by ${table.machineId}`),
-    ),
-  );
+  const rows = await db.all<{
+    machine_id: string;
+    runs: number;
+    successes: number;
+    samples: string | null;
+  }>(sql`
+    select ${table.machineId} as machine_id, count(*) as runs, sum(${OK}) as successes,
+      ${SAMPLES} as samples
+    from ${table}
+    where ${machineWindowWhere(workspaceId, machineIdsInWorkspace(db, workspaceId), since)}
+    group by ${table.machineId}`);
   return {
     days,
-    machines: Object.fromEntries(
-      found.flat().map((row) => [row.machine_id, statOf(bucketOf(row))]),
-    ),
+    machines: Object.fromEntries(rows.map((row) => [row.machine_id, statOf(bucketOf(row))])),
   };
 }
 
