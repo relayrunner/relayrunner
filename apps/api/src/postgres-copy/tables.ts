@@ -53,6 +53,11 @@ export interface CopiedTable {
   name: string;
   columns: string[];
   key: string[];
+  /**
+   * What D1 reads a page from. By its own id where that's the key: while D1's statistics say a table
+   * is small, it can otherwise read and sort all of it for each page.
+   */
+  pages: string;
   tracked: boolean;
   /** Whether other tables' rows point at its rows, and may go with them. */
   parent: boolean;
@@ -71,10 +76,12 @@ const parents = new Set(
 
 export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }) => {
   const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
+  const isOwnId = key.length === 1 && key[0]!.getSQLType() === "integer";
   return {
     name,
     columns: columns.map((column) => column.name),
     key: key.map((column) => column.name),
+    pages: isOwnId ? `"${name}" not indexed` : `"${name}"`,
     tracked: TRACKED.has(name),
     parent: parents.has(name),
     // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.

@@ -296,7 +296,8 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       ...DB,
       prepare: (sql: string) => {
         const statement = DB.prepare(sql);
-        if (changed || !/^select[^]*from "actions_usage"\s+order by/.test(sql)) return statement;
+        if (changed || !/^select[^]*from "actions_usage" not indexed\s+order by/.test(sql))
+          return statement;
         changed = true;
         const bind = statement.bind.bind(statement);
         statement.bind = (...values) => {
@@ -455,6 +456,17 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(lookups).toHaveLength(TABLES.length);
     expect(pages).toHaveLength(TABLES.length);
     await expectNoScans(DB, [...lookups, ...pages]);
+
+    // With statistics on only one index, and saying 18 rows, D1 read and sorted a whole big table.
+    await d1("delete from sqlite_stat1");
+    await d1(
+      "insert into sqlite_stat1 values ('route_decision', 'route_decision_created_idx', '18 1')",
+    );
+    await d1("analyze sqlite_schema");
+    await expectNoScans(
+      DB,
+      pages.filter((sql) => sql.includes('"route_decision"')),
+    );
   });
 
   test("copies a table again when a migration gave it a column", async () => {

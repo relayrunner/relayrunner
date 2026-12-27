@@ -197,7 +197,7 @@ export class ToPostgres extends Run {
     const marks = (from: number) => table.key.map((_, i) => `$${from + i}`).join(", ");
     await this.transaction(async () => {
       const { rows: read, sqlMs } = await this.read(
-        `select ${names(table.columns)} from "${table.name}"
+        `select ${names(table.columns)} from ${table.pages}
           ${after.length ? `where (${key}) > (${after.map(() => "?").join(", ")})` : ""}
           order by ${key} limit ${size}`,
         after,

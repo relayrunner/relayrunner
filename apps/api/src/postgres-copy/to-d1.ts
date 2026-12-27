@@ -183,10 +183,11 @@ export class ToD1 extends Run {
       ...(last ? [`(${key}) <= (${marks})`] : []),
       `(${key}) not in (select ${values(table.key.length)} from json_each(?))`,
     ];
-    const gone = await this.read(
-      `select ${key} from "${table.name}" where ${range.join(" and ")}`,
-      [...after, ...(last ?? []), `[${entries.map((entry) => entry.key).join()}]`],
-    );
+    const gone = await this.read(`select ${key} from ${table.pages} where ${range.join(" and ")}`, [
+      ...after,
+      ...(last ?? []),
+      `[${entries.map((entry) => entry.key).join()}]`,
+    ]);
     entries.push(...gone.rows.map((row) => ({ table, key: stringKey(table, row), row: null })));
     const { changed, sqlMs } = await this.save(entries);
     const chars = read.reduce((sum, { row }) => sum + row.length, 0);
