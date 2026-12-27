@@ -176,6 +176,7 @@ type JobKey = { repositoryId: number; runId: number; runAttempt: number };
 
 // A job to find the pick for. With `id` and `labels` (a workflow_job row), the pick is the one
 // that answered one of the job's labels; without them (a run), the attempt's first pick.
+// A labelled job no pick answered gets no walk.
 type PickJob = JobKey & { id?: number; labels?: string[] };
 
 /** What a job's run kept from its pick: the walk, and who started the run and the pick's attempt. */
@@ -191,8 +192,8 @@ export interface JobPick {
  * The pick behind each job: the newest decision for the job's repo and run at or before the job's
  * attempt (a re-run of failed jobs reuses the earlier attempt's pick). A run attempt can have
  * several picks, each answering its own job, so a job given with its labels takes the one whose
- * runner is among them, and otherwise (the relay itself, or a run) the attempt's first. Keyed by
- * `pickKey(job)`.
+ * runner is among them. A run takes the attempt's first. A job no pick answered gets no walk, since
+ * the first pick's may be another job's, but keeps who started the run. Keyed by `pickKey(job)`.
  */
 export async function picksForJobs(db: Db, jobs: PickJob[]): Promise<Map<string, JobPick>> {
   const picks = new Map<string, JobPick>();
@@ -236,6 +237,7 @@ export async function picksForJobs(db: Db, jobs: PickJob[]): Promise<Map<string,
       }
     }
     if (!best) continue;
+    const answered = bestMatches || job.labels === undefined;
     const parsed = RouteWalk.safeParse({
       step: best.step,
       skipped: best.skipped,
@@ -247,7 +249,7 @@ export async function picksForJobs(db: Db, jobs: PickJob[]): Promise<Map<string,
       ...best.hosted,
     });
     picks.set(pickKey(job), {
-      walk: parsed.success ? parsed.data : null,
+      walk: answered && parsed.success ? parsed.data : null,
       runAttempt: best.runAttempt,
       startedBy: actor(best.startedById, best.startedByLogin),
       triggeredBy: actor(best.triggeredById, best.triggeredByLogin),
