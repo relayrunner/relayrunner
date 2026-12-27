@@ -38,6 +38,7 @@ import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../db/index.ts";
 import { findInstallation } from "../github/installations.ts";
 import {
+  DEFAULT_DAYS,
   type Environment,
   FEW_RUNS,
   jobTimesReport,
@@ -649,8 +650,8 @@ type WithSource = <T>(work: (source: JobSource) => Promise<T>) => Promise<T>;
  * The workspace's runs that changed in the window, newest first, at most RUN_LIMIT. With `only`,
  * just that workflow's runs, so a quiet one isn't crowded out of the limit by busier ones.
  *
- * The list itself is always read from D1: it's refetched as jobs finish, and Postgres gets each change
- * a few seconds later. Usual times can come from either, so `usualFrom` gives them their source.
+ * The list always comes from the app database because the history copy can lag behind. Usual
+ * times can come from either, so `usualFrom` gives them their source.
  */
 export async function listRuns(
   db: Db,
@@ -658,22 +659,25 @@ export async function listRuns(
   window: Window = lastDays(USUAL_DAYS),
   only?: { repository: string; workflow: string },
   filters: RunFilters = {},
-  usualFrom: WithSource = (work) => work(d1Source(db, workspaceId)),
+  {
+    usualFrom = (work) => work(d1Source(db, workspaceId)),
+    parallel = false,
+  }: { usualFrom?: WithSource; parallel?: boolean } = {},
 ): Promise<RunsReport> {
   const source = d1Source(db, workspaceId);
-  const { runs: summaries, from } = await newestRuns(db, workspaceId, window, {
-    ...filters,
-    ...only,
-  });
+  const latest = () => newestRuns(db, workspaceId, window, { ...filters, ...only });
   // The same for every window and filter, so whatever's opened in the hour shares one read.
-  const usual = new Map(
-    await cached(JSON.stringify(["usual-times", workspaceId]), HOUR_MS, async () => {
+  const readUsual = () =>
+    cached(JSON.stringify(["usual-times", workspaceId]), HOUR_MS, async () => {
       const { runs } = await usualFrom((from) =>
         readWholeRuns(db, workspaceId, lastDays(USUAL_DAYS), {}, from),
       );
       return [...usualTimes(successfulWalls(runs))];
-    }),
-  );
+    });
+  const [{ runs: summaries, from }, entries] = parallel
+    ? await Promise.all([latest(), readUsual()])
+    : [await latest(), await readUsual()];
+  const usual = new Map(entries);
   // Then the whole run, for the newest RUN_LIMIT only.
   const shown = summaries.slice(0, RUN_LIMIT);
   const earlier = summarize(await earlierOnBranch(source, shown, from), [], { filters });
@@ -1006,14 +1010,20 @@ export async function performanceReport(
   workspaceId: string,
   window: ReportWindow,
   filters: RunFilters = {},
-  { source = d1Source(db, workspaceId) }: { source?: JobSource } = {},
+  {
+    source = d1Source(db, workspaceId),
+    parallel = false,
+  }: { source?: JobSource; parallel?: boolean } = {},
 ): Promise<PerformanceReport> {
-  // One after another: together they would queue up in D1 as one long read does.
-  const report = await jobTimesReport(db, workspaceId, window, filters, { source });
-  const { runs, costs } = await readWindow();
-  const prior = hasTrend(window)
-    ? await priorWalls(db, workspaceId, window.prior, filters, source)
-    : null;
+  const jobs = () => jobTimesReport(db, workspaceId, window, filters, { source });
+  const previous = () =>
+    hasTrend(window) ? priorWalls(db, workspaceId, window.prior, filters, source) : null;
+  // D1 and the history connection serialize reads. Even on the app's Postgres pool, read
+  // long windows in turn so their jobs aren't all in memory together.
+  const [report, { runs, costs }, prior] =
+    parallel && source.owner === workspaceId && window.to - window.from <= DEFAULT_DAYS * DAY_MS
+      ? await Promise.all([jobs(), readWindow(), previous()])
+      : [await jobs(), await readWindow(), await previous()];
   const walls = workflowTimes(runs, prior);
   return {
     ...report,
@@ -1027,7 +1037,6 @@ export async function performanceReport(
     }),
   };
 
-  // On its own, so a long window's jobs are out of memory before the window before's are read.
   async function readWindow() {
     const { parts, runs } = await readWholeRuns(db, workspaceId, window, filters, source);
     return { costs: await workflowCosts(db, workspaceId, parts), runs };

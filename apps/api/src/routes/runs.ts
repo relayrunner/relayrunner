@@ -37,14 +37,10 @@ export const runRoutes = new Hono<AppEnv>()
     const { repo, workflow } = query;
     const only = repo && workflow ? { repository: repo, workflow } : undefined;
     return c.json(
-      await listRuns(
-        c.var.db,
-        c.var.workspace.id,
-        jobWindow(query),
-        only,
-        parseRunFilters(query),
-        (work) => withJobSource(c, work),
-      ),
+      await listRuns(c.var.db, c.var.workspace.id, jobWindow(query), only, parseRunFilters(query), {
+        usualFrom: (work) => withJobSource(c, work),
+        parallel: c.env.APP_DATABASE === "postgres",
+      }),
     );
   })
   // As far back as Usage reaches, though runs themselves go back only RAW_RETENTION_DAYS.
