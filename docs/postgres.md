@@ -1,6 +1,6 @@
 # D1 and Postgres
 
-The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Staging runs on Postgres. Production uses D1 and keeps a copy in Postgres. Self-hosted copies use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
+The app moved from D1 to Postgres. Production and staging run on Postgres and copy every change back to D1, so they can go back. Self-hosted copies use D1. The API's code runs on both. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
 
 ## How it works
 
@@ -35,7 +35,7 @@ A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `c
 
 ## The database
 
-[`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts) gets the `app` database ready, on the server that holds the job history. Each staging deploy runs it for staging, which runs on Postgres. It makes D1's tables and indexes, keeps the names of the migrations the database has, and gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). Foreign keys come once the copy from D1 has finished, because until then rows arrive in any order.
+[`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts) gets the `app` database ready, on the server that holds the job history. Each staging deploy runs it for staging, and a merge that changes the migrations or `wrangler.jsonc` runs it for production. It makes D1's tables and indexes, keeps the names of the migrations the database has, and gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). Foreign keys come once the copy from D1 has finished, because until then rows arrive in any order.
 
 A staging deploy with a reset builds the database again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1. Production's is made once, with `--create`, and can't be reset.
 

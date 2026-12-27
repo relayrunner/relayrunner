@@ -35,7 +35,7 @@ Look at the changed pages, then run `pnpm --filter @relayrunner/site build:site 
 
 The tests run the Workers against an in-memory D1. Add or extend a test that drives the changed route or webhook from the outside, including one request that should be refused, and run it with `pnpm vitest run <path>`.
 
-When a query on D1 is new, or its SQL changes, check its plan on production before the merge: run `explain query plan <the query>` there, which reads no rows. A `SCAN` of a table that grows, such as `workflow_run` or `job_timing`, can overload D1 for everyone, and a local copy can pick another plan because production's statistics differ. Never run the query itself there to test it. No access to production? Say in the PR that the plan is unchecked.
+When a query is new, or its SQL changes, check its plan on production before the merge: run `explain <the query>`, without `analyze`, in the `app` database on PlanetScale's `main` branch, which reads no rows. Write it the way Postgres does, with numbered parameters or values in place of each `?` (`docs/postgres.md`). A `Seq Scan` of a table that grows, such as `workflow_run` or `job_timing`, can slow the app down for everyone, and a local copy can pick another plan because production's statistics differ. Never run the query itself there to test it. No access to production? Say in the PR that the plan is unchecked.
 
 When a change needs real webhooks, Durable Objects, containers or migrations, add the `deploy:staging` label to the PR (see `docs/staging.md`) and run a job through staging. To check the dashboard there, `node scripts/staging-browser.mjs /history --screenshot history.png` opens a page already signed in; it needs the `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` environment variables.
 
