@@ -1,0 +1,605 @@
+/* RelayRunner video components. rr.js builds the markup; every class here starts with rr-.
+   Sizes come from tokens.css. Components are positioned absolutely by rr.js (RR.place).          */
+
+:root {
+  --rr-job-test: #2a78d6;
+  --rr-job-build: #eb6834;
+  --rr-job-lint: #1baf7a;
+  --rr-job-e2e: #eda100;
+  --rr-job-deploy: #e87ba4;
+  --rr-job-other: #6250d6;
+}
+
+.rr-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--rr-backdrop);
+  color: var(--rr-ink);
+  font-family: var(--rr-sans);
+  -webkit-font-smoothing: antialiased;
+}
+.rr-stage *,
+.rr-stage *::before,
+.rr-stage *::after {
+  box-sizing: border-box;
+}
+.rr-abs {
+  position: absolute;
+}
+.rr-wires {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.rr-wire {
+  fill: none;
+  stroke: var(--rr-wire);
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+.rr-wire.is-lit {
+  stroke: var(--rr-go);
+}
+.rr-wire.is-run {
+  stroke: var(--rr-run);
+}
+.rr-wire.is-dashed {
+  stroke-dasharray: 2 10;
+}
+
+/* ── Text ─────────────────────────────────────────────── */
+.rr-kicker {
+  font-size: var(--rr-t-small);
+  font-weight: 600;
+  color: var(--rr-go);
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+.rr-headline {
+  margin: 0;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.04;
+  color: var(--rr-ink);
+}
+.rr-headline em {
+  font-style: normal;
+  color: var(--rr-go);
+}
+.rr-headline .rr-word {
+  display: inline-block;
+}
+.rr-sub {
+  font-size: var(--rr-t-lead);
+  line-height: 1.3;
+  color: var(--rr-ink-2);
+  font-weight: 400;
+}
+.rr-mono {
+  font-family: var(--rr-mono);
+}
+
+/* ── Logo tile ────────────────────────────────────────── */
+.rr-logo {
+  display: block;
+  width: var(--size, 56px);
+  height: var(--size, 56px);
+  flex: none;
+  border-radius: calc(var(--size, 56px) * 0.24);
+}
+.rr-logos {
+  display: flex;
+  gap: 10px;
+  flex: none;
+}
+
+/* ── Chip: a status pill ─────────────────────────────── */
+.rr-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-label);
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--rr-mute);
+  background: var(--rr-gh-soft);
+}
+.rr-chip::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+.rr-chip[data-tone="go"] {
+  color: var(--rr-go);
+  background: var(--rr-go-soft);
+}
+.rr-chip[data-tone="run"] {
+  color: var(--rr-run);
+  background: var(--rr-run-soft);
+}
+.rr-chip[data-tone="fail"] {
+  color: var(--rr-fail);
+  background: var(--rr-fail-soft);
+}
+.rr-chip[data-tone="provider"] {
+  color: var(--p);
+  background: color-mix(in srgb, var(--p) 14%, transparent);
+}
+
+/* ── Status icon, as GitHub Actions draws a job ──────── */
+.rr-status {
+  position: relative;
+  display: inline-block;
+  width: var(--size, 28px);
+  height: var(--size, 28px);
+  flex: none;
+}
+.rr-status > i {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  opacity: 0;
+}
+.rr-status[data-s="queued"] > .q,
+.rr-status[data-s="running"] > .r,
+.rr-status[data-s="success"] > .ok,
+.rr-status[data-s="failure"] > .x,
+.rr-status[data-s="skipped"] > .sk {
+  opacity: 1;
+}
+.rr-status > .q {
+  border: 3px solid var(--rr-idle);
+}
+.rr-status > .r {
+  border: 3px solid var(--rr-run-soft);
+  border-top-color: var(--rr-run);
+  border-right-color: var(--rr-run);
+}
+.rr-status > .ok {
+  background: var(--rr-go);
+}
+.rr-status > .x {
+  background: var(--rr-fail);
+}
+.rr-status > .sk {
+  border: 3px solid var(--rr-idle);
+}
+.rr-status > i > svg {
+  position: absolute;
+  inset: 22%;
+  width: 56%;
+  height: 56%;
+}
+
+/* ── Job card: one workflow job ──────────────────────── */
+.rr-job {
+  border-radius: var(--rr-r);
+  background: var(--rr-raised);
+  border: 1px solid var(--rr-line);
+  box-shadow: var(--rr-shadow);
+  padding: 26px 30px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.rr-job .meta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-micro);
+  color: var(--rr-mute);
+}
+.rr-job .meta .rr-logo {
+  --size: 26px;
+}
+.rr-job .name {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-family: var(--rr-mono);
+  font-size: 32px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.rr-job .ro {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-micro);
+  color: var(--rr-ink-2);
+}
+.rr-job .ro b {
+  font-weight: 500;
+  color: var(--rr-ink);
+  background: var(--rr-raised-2);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+
+/* ── Job row: one line of a run list ─────────────────── */
+.rr-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  height: 64px;
+  padding: 0 22px;
+  border-radius: 14px;
+  background: var(--rr-raised);
+  border: 1px solid var(--rr-line-soft);
+  font-family: var(--rr-mono);
+  font-size: 26px;
+}
+.rr-row .rr-status {
+  --size: 24px;
+}
+.rr-row .label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rr-row .kind {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--k, var(--rr-job-other));
+  flex: none;
+}
+.rr-row .where {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--rr-mute);
+  font-size: var(--rr-t-micro);
+  white-space: nowrap;
+}
+.rr-row .where .rr-logo {
+  --size: 28px;
+}
+.rr-row .cost {
+  width: 120px;
+  text-align: right;
+  font-size: var(--rr-t-label);
+  color: var(--rr-mute);
+  white-space: nowrap;
+}
+.rr-row .cost.is-run {
+  color: var(--rr-run);
+}
+.rr-row .cost.is-go {
+  color: var(--rr-go);
+}
+
+/* ── Lane: a place a job can run, as a wide card ─────── */
+.rr-lane {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 0 32px;
+  border-radius: var(--rr-r-lg);
+  background: var(--rr-raised);
+  border: 1px solid var(--rr-line);
+  box-shadow: var(--rr-shadow);
+}
+.rr-lane .text {
+  flex: 1;
+  min-width: 0;
+}
+.rr-lane .title,
+.rr-lane .subtitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rr-lane .title {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  white-space: nowrap;
+}
+.rr-lane .subtitle {
+  font-size: var(--rr-t-small);
+  color: var(--rr-mute);
+  margin-top: 6px;
+  white-space: nowrap;
+}
+.rr-lane .rr-logo {
+  --size: 76px;
+}
+.rr-lane .rr-meter {
+  width: 260px;
+  flex: none;
+}
+
+/* ── Node: a place a job can run, as a circle with a label ── */
+.rr-node {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.rr-node .disc {
+  position: relative;
+  width: var(--d, 116px);
+  height: var(--d, 116px);
+  flex: none;
+  border-radius: 50%;
+  background: var(--rr-raised);
+  border: 2px solid var(--rr-line);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rr-node .disc .rr-logo {
+  --size: calc(var(--d, 116px) * 0.5);
+}
+.rr-node .ring {
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
+  border: 3px solid var(--rr-go);
+  opacity: 0;
+}
+.rr-node .title {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+}
+.rr-node .subtitle {
+  font-size: var(--rr-t-small);
+  color: var(--rr-mute);
+  margin-top: 6px;
+  white-space: nowrap;
+}
+.rr-node .tally {
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-label);
+  color: var(--rr-mute);
+  margin-top: 8px;
+  white-space: nowrap;
+}
+.rr-node[data-state="online"] .disc,
+.rr-lane[data-state="online"] {
+  border-color: var(--rr-go-edge);
+}
+.rr-node[data-state="online"] .subtitle {
+  color: var(--rr-go);
+}
+.rr-node[data-state="depleted"] .subtitle {
+  color: var(--rr-run);
+}
+
+/* ── Hub: the router ─────────────────────────────────── */
+.rr-hub {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+}
+.rr-hub .disc {
+  width: var(--d, 190px);
+  height: var(--d, 190px);
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, var(--rr-raised-2), var(--rr-raised));
+  border: 3px solid var(--rr-go-edge);
+  box-shadow: 0 0 80px -10px rgba(63, 185, 80, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.rr-hub .disc img {
+  width: 54%;
+}
+.rr-hub .label {
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+/* ── Token: a job travelling along a wire ────────────── */
+.rr-token {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 50px;
+  padding: 0 18px 0 14px;
+  border-radius: 999px;
+  background: var(--rr-raised-2);
+  border: 1px solid var(--rr-line);
+  font-family: var(--rr-mono);
+  font-size: 23px;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--rr-ink);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+}
+.rr-token::before {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 4px;
+  background: var(--k, var(--rr-job-other));
+}
+.rr-dot {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--k, var(--rr-go));
+  box-shadow: 0 0 18px var(--k, var(--rr-go));
+  opacity: 0;
+}
+
+/* ── Meter: a quota filling up ───────────────────────── */
+.rr-meter .top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 16px;
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-label);
+  color: var(--rr-mute);
+  white-space: nowrap;
+}
+.rr-meter .top b {
+  color: var(--rr-ink);
+  font-weight: 600;
+}
+.rr-meter .track {
+  height: 12px;
+  border-radius: 6px;
+  background: var(--rr-meter-track);
+  overflow: hidden;
+  margin-top: 12px;
+}
+.rr-meter .fill {
+  height: 100%;
+  width: 100%;
+  border-radius: 6px;
+  background: var(--rr-run);
+  transform-origin: 0 50%;
+}
+.rr-meter[data-tone="go"] .fill {
+  background: var(--rr-go);
+}
+.rr-meter.is-big .top {
+  font-size: 30px;
+}
+.rr-meter.is-big .track {
+  height: 22px;
+  border-radius: 11px;
+  margin-top: 18px;
+}
+
+/* ── Terminal ────────────────────────────────────────── */
+.rr-term {
+  border-radius: var(--rr-r);
+  background: var(--rr-bg-deep);
+  border: 1px solid var(--rr-line);
+  box-shadow: var(--rr-shadow);
+  overflow: hidden;
+  font-family: var(--rr-mono);
+}
+.rr-term .bar {
+  height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 20px;
+  border-bottom: 1px solid var(--rr-line-soft);
+  color: var(--rr-mute);
+  font-size: var(--rr-t-micro);
+}
+.rr-term .bar i {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--rr-line);
+}
+.rr-term .bar span {
+  margin-left: 14px;
+}
+.rr-term .body {
+  padding: 30px 34px;
+  font-size: 30px;
+  line-height: 1.6;
+}
+.rr-term .line {
+  white-space: pre;
+  min-height: 1.6em;
+}
+.rr-term .line.is-cmd::before {
+  content: "$ ";
+  color: var(--rr-go);
+}
+.rr-term .line.is-out {
+  color: var(--rr-ink-2);
+}
+.rr-term .line .go {
+  color: var(--rr-go);
+}
+.rr-term .line .run {
+  color: var(--rr-run);
+}
+.rr-term .line .mute {
+  color: var(--rr-mute);
+}
+.rr-term .caret {
+  display: inline-block;
+  width: 0.6em;
+  height: 1.1em;
+  vertical-align: -0.15em;
+  background: var(--rr-ink);
+  margin-left: 2px;
+}
+
+/* ── Lockup: mascot, wordmark and tagline ────────────── */
+.rr-lockup {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  white-space: nowrap;
+}
+.rr-lockup img {
+  width: 56px;
+  height: 56px;
+}
+.rr-lockup .word {
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+.rr-lockup .tag {
+  font-size: var(--rr-t-small);
+  color: var(--rr-mute);
+  margin-left: 14px;
+}
+
+/* ── Stat: one big number ────────────────────────────── */
+.rr-stat .value {
+  font-size: var(--rr-t-hero);
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+  color: var(--tone, var(--rr-ink));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rr-stat .label {
+  font-size: var(--rr-t-small);
+  color: var(--rr-mute);
+  margin-top: 14px;
+  white-space: nowrap;
+}
+
+/* ── Panel: a quiet container for groups ─────────────── */
+.rr-panel {
+  border-radius: var(--rr-r-lg);
+  background: color-mix(in srgb, var(--rr-raised) 60%, transparent);
+  border: 1px solid var(--rr-line-soft);
+}
+.rr-panel-title {
+  font-family: var(--rr-mono);
+  font-size: var(--rr-t-micro);
+  color: var(--rr-mute);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}

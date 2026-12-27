@@ -1,0 +1,6 @@
+# HyperFrames' working files and renders. Rendered videos go to the shared drive, not git.
+.hyperframes/
+renders/
+*.mp4
+*.mov
+*.gif

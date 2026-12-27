@@ -1,0 +1,131 @@
+/* RelayRunner video tokens. Colours follow the site (apps/site/src/styles/tokens.css); sizes are
+   for a 1920×1080 canvas. Dark is the default. Put data-theme="light" on a video's root for light.
+
+   Meaning of colour, the same in every video:
+     --go    green: a job routed to your own machine, online, the router's choice
+     --run   amber: GitHub minutes being billed, a quota filling, a warning
+     --gh    grey:  GitHub-hosted runners and anything idle
+     --p     a provider's own brand colour, set by [data-provider] (providers.css)            */
+
+@font-face {
+  font-family: "Hanken Grotesk";
+  src: url("fonts/hanken-grotesk.woff2") format("woff2");
+  font-weight: 100 900;
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  src: url("fonts/jetbrains-mono.woff2") format("woff2");
+  font-weight: 100 800;
+}
+
+:root,
+[data-theme="dark"] {
+  /* Surfaces */
+  --rr-bg: #0a0f1a;
+  --rr-bg-deep: #05080f;
+  --rr-raised: #151c2a;
+  --rr-raised-2: #1d2636;
+  --rr-line: #243047;
+  --rr-line-soft: #1a2232;
+  --rr-wire: #2b3850;
+  /* Text */
+  --rr-ink: #e6edf3;
+  --rr-ink-2: #b4bcc6;
+  --rr-mute: #8b949e;
+  --rr-idle: #4a515c;
+  /* Meaning */
+  --rr-go: #3fb950;
+  --rr-go-soft: rgba(63, 185, 80, 0.14);
+  --rr-go-edge: rgba(63, 185, 80, 0.55);
+  --rr-go-ink: #03140a;
+  --rr-run: #d29922;
+  --rr-run-soft: rgba(210, 153, 34, 0.14);
+  --rr-run-edge: rgba(210, 153, 34, 0.5);
+  --rr-fail: #f85149;
+  --rr-fail-soft: rgba(248, 81, 73, 0.14);
+  --rr-gh: #8b949e;
+  --rr-gh-soft: rgba(139, 148, 158, 0.12);
+  --rr-meter-track: #1e2636;
+  --rr-shadow: 0 30px 60px -30px rgba(0, 0, 0, 0.85);
+  --rr-glow: 0 0 0 1px var(--rr-go-edge), 0 24px 60px -20px rgba(63, 185, 80, 0.45);
+  --rr-backdrop:
+    radial-gradient(1100px 700px at 78% 70%, rgba(63, 185, 80, 0.07), transparent 65%), var(--rr-bg);
+}
+
+[data-theme="light"] {
+  --rr-bg: #f5f8f3;
+  --rr-bg-deep: #eef2ec;
+  --rr-raised: #ffffff;
+  --rr-raised-2: #f0f3ee;
+  --rr-line: #e3e8e0;
+  --rr-line-soft: #edf0ea;
+  --rr-wire: #cfd6cc;
+  --rr-ink: #0e1a11;
+  --rr-ink-2: #39463c;
+  --rr-mute: #677269;
+  --rr-idle: #c3cac2;
+  --rr-go: #2fb344;
+  --rr-go-soft: rgba(47, 179, 68, 0.12);
+  --rr-go-edge: rgba(47, 179, 68, 0.6);
+  --rr-run: #c98a12;
+  --rr-run-soft: rgba(201, 138, 18, 0.12);
+  --rr-run-edge: rgba(201, 138, 18, 0.5);
+  --rr-fail: #cf222e;
+  --rr-fail-soft: rgba(207, 34, 46, 0.1);
+  --rr-gh: #677269;
+  --rr-gh-soft: rgba(103, 114, 105, 0.1);
+  --rr-meter-track: #e8ece5;
+  --rr-shadow: 0 24px 48px -32px rgba(14, 26, 17, 0.28);
+  --rr-glow: 0 0 0 1px var(--rr-go-edge), 0 20px 50px -28px rgba(47, 179, 68, 0.55);
+  --rr-backdrop:
+    radial-gradient(1100px 700px at 78% 70%, rgba(47, 179, 68, 0.06), transparent 65%), var(--rr-bg);
+}
+
+:root {
+  /* Type. Display is Hanken Grotesk, anything a machine prints is JetBrains Mono. */
+  --rr-sans: "Hanken Grotesk", system-ui, sans-serif;
+  --rr-mono: "JetBrains Mono", ui-monospace, monospace;
+  --rr-t-hero: 128px; /* one idea per frame */
+  --rr-t-title: 88px; /* scene headline */
+  --rr-t-head: 56px; /* headline beside a diagram */
+  --rr-t-lead: 36px; /* a sentence under a headline */
+  --rr-t-body: 28px; /* card titles */
+  --rr-t-small: 28px; /* kickers, card subtitles: the smallest size meant to be read on a phone */
+  --rr-t-label: 24px; /* mono labels, chips */
+  --rr-t-micro: 20px; /* mono metadata, glanced at rather than read */
+
+  /* Shape and space (8px grid). Frame margin keeps content inside the 90% action-safe box. */
+  --rr-margin: 128px;
+  --rr-r-sm: 10px;
+  --rr-r: 18px;
+  --rr-r-lg: 26px;
+  --rr-s1: 8px;
+  --rr-s2: 16px;
+  --rr-s3: 24px;
+  --rr-s4: 32px;
+  --rr-s6: 48px;
+  --rr-s8: 64px;
+
+  /* Motion, read by rr.js as well */
+  --rr-beat: 0.5s;
+
+  /* The HyperFrames theme contract, so registry blocks pick up the brand. */
+  --bg: var(--rr-bg);
+  --fg: var(--rr-ink);
+  --muted: var(--rr-mute);
+  --surface: var(--rr-raised);
+  --border: var(--rr-line);
+  --brand: var(--rr-go);
+  --accent: var(--rr-go);
+  --accent-2: var(--rr-run);
+  --font-display: var(--rr-sans);
+  --font-body: var(--rr-sans);
+  --font-mono: var(--rr-mono);
+  --radius: var(--rr-r);
+  --space-1: var(--rr-s1);
+  --space-2: var(--rr-s2);
+  --space-3: var(--rr-s3);
+  --dur-beat: var(--rr-beat);
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-emphasis: cubic-bezier(0.34, 1.56, 0.64, 1);
+}

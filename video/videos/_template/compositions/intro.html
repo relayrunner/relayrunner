@@ -1,0 +1,25 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="intro" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      const st = RR.stage("intro");
+      const tl = gsap.timeline({ paused: true });
+
+      const t = RR.title(st, {
+        kicker: "Open source",
+        text: "One router for\n*every CI runner*",
+        lockup: true,
+      });
+      t.enter(tl, 0.3);
+      t.exit(tl, 5.4);
+
+      window.__timelines["intro"] = tl;
+    })();
+  </script>
+</template>

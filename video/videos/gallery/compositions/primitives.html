@@ -1,0 +1,131 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="primitives" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // Every primitive on one sheet, so a new video can pick parts by eye.
+      const st = RR.stage("primitives");
+      const tl = gsap.timeline({ paused: true });
+      const label = (text, x, y) => RR.put(st, RR.h("div", "rr-panel-title", text), { x, y });
+
+      const head = RR.put(
+        st,
+        RR.headline({
+          kicker: "Design system · primitives",
+          text: "Parts every video *shares*",
+          size: 64,
+        }),
+        { x: 128, y: 80 },
+      );
+
+      // Providers: every logo tile from the site, in catalog order.
+      label("Providers", 128, 250);
+      const ids = Object.keys(RR_PROVIDERS);
+      const logos = ids.map((id, i) =>
+        RR.put(st, RR.logo(id, 46), { x: 128 + (i % 15) * 56, y: 290 + Math.floor(i / 15) * 58 }),
+      );
+
+      // Chips and status icons
+      label("Chips", 128, 450);
+      const chipRow = RR.put(st, RR.h("div", ""), { x: 128, y: 490 });
+      chipRow.style.cssText += ";display:flex;gap:14px";
+      const chips = [
+        ["online", "go"],
+        ["billed", "run"],
+        ["offline", "idle"],
+        ["failed", "fail"],
+        ["blacksmith", "blacksmith"],
+      ].map(([t, tone]) => chipRow.appendChild(RR.chip(t, tone)));
+      label("Job status", 128, 570);
+      const statuses = ["queued", "running", "success", "failure", "skipped"].map((s, i) =>
+        RR.put(st, RR.status(s, 36), { x: 128 + i * 64, y: 610 }),
+      );
+
+      // Meter
+      label("Meter", 128, 690);
+      const meter = RR.put(
+        st,
+        RR.meter({ label: "GitHub minutes", used: 2520, total: 3000, big: true }),
+        { x: 128, y: 730, w: 820 },
+      );
+
+      // Job card and rows
+      label("Job card", 1040, 250);
+      const card = RR.put(
+        st,
+        RR.job({ name: "ci / test", status: "running", runsOn: "relay", runner: "machines" }),
+        { x: 1040, y: 290, w: 750 },
+      );
+      label("Job rows", 1040, 530);
+      const rows = [
+        {
+          name: "ci / test",
+          kind: "test",
+          status: "success",
+          runner: "machines",
+          where: "MacBook Pro",
+          cost: "free",
+          costTone: "go",
+        },
+        {
+          name: "docker / build",
+          kind: "build",
+          status: "running",
+          runner: "blacksmith",
+          cost: "$0.02",
+        },
+        {
+          name: "deploy / production",
+          kind: "deploy",
+          status: "queued",
+          runner: "github",
+          cost: "3 min",
+          costTone: "run",
+        },
+      ].map((d, i) => RR.put(st, RR.row(d), { x: 1040, y: 570 + i * 76, w: 750 }));
+
+      // Nodes and hub
+      label("Node · hub · lockup", 128, 850);
+      const n1 = RR.put(
+        st,
+        RR.node({
+          provider: "machines",
+          title: "MacBook Pro",
+          sub: "online",
+          state: "online",
+          d: 90,
+        }),
+        { x: 128, y: 890 },
+      );
+      const n2 = RR.put(
+        st,
+        RR.node({ provider: "github", title: "GitHub-hosted", sub: "360 min left", d: 90 }),
+        { x: 560, y: 890 },
+      );
+      const lock = RR.put(st, RR.lockup({ tag: false }), { x: 1040, y: 910 });
+      const hb = RR.put(st, RR.hub({ d: 120, label: false }), { x: 1420, y: 880 });
+
+      RR.enter(tl, [head.kicker, ...head.words], 0.2, { stagger: 0.04 });
+      RR.enter(tl, logos, 0.6, { from: "scale", stagger: 0.015, dur: 0.5 });
+      RR.enter(tl, [...chips, ...statuses], 1.0, { stagger: 0.04 });
+      RR.enter(tl, meter, 1.3);
+      RR.fillMeter(tl, meter, 3000, 2.2, 2.5);
+      RR.enter(tl, card, 1.0, { from: "left" });
+      RR.spin(tl, card, 0, 9);
+      RR.spin(tl, statuses[1], 0, 9);
+      RR.spin(tl, rows[1], 0, 9);
+      RR.enter(tl, rows, 1.4, { from: "left", stagger: 0.08 });
+      RR.enter(tl, [n1, n2, lock, hb], 1.8, { stagger: 0.08 });
+      RR.setStatus(tl, card, "success", 5);
+      RR.setStatus(tl, rows[2], "running", 5.4);
+      RR.spin(tl, rows[2], 5.4, 9);
+      RR.exit(tl, st.children, 8.6);
+      window.__timelines["primitives"] = tl;
+    })();
+  </script>
+</template>

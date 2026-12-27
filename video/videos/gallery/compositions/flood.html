@@ -1,0 +1,40 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="flood" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // The CI flood: more jobs than anyone can read, each one billing minutes.
+      const st = RR.stage("flood");
+      const tl = gsap.timeline({ paused: true });
+
+      const t = RR.title(st, {
+        kicker: "Scene · RR.flood",
+        text: "Agents push\nall day, and\n*every push bills*",
+        size: 84,
+        x: 128,
+        y: 330,
+        w: 760,
+      });
+      t.block.querySelectorAll("em").forEach((e) => (e.style.color = "var(--rr-run)"));
+      const f = RR.flood(st, {
+        x: 980,
+        y: 300,
+        w: 812,
+        h: 660,
+        meter: { label: "GitHub Actions minutes", used: 1400, total: 3000 },
+        runner: "github",
+        where: "GitHub",
+      });
+      t.enter(tl, 0.2);
+      RR.enter(tl, [f.meter, f.wrap], 0.4, { from: "up", stagger: 0.1 });
+      f.run(tl, 0.8, 7.2, { perSecond: 5, meterTo: 3000 });
+      RR.exit(tl, st.children, 7.6);
+      window.__timelines["flood"] = tl;
+    })();
+  </script>
+</template>

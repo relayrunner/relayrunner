@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1920, height=1080" />
+    <!-- The design system: GSAP, then the brand, then the components. Keep this block as is. -->
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js"></script>
+    <link rel="stylesheet" href="design/tokens.css" />
+    <link rel="stylesheet" href="design/components.css" />
+    <script src="design/providers.js"></script>
+    <script src="design/rr.js"></script>
+    <style>
+      html,
+      body {
+        margin: 0;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: var(--rr-bg);
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="main"
+      data-start="0"
+      data-duration="47"
+      data-width="1920"
+      data-height="1080"
+    >
+      <div
+        id="primitives"
+        data-composition-id="primitives"
+        data-composition-src="compositions/primitives.html"
+        data-start="0"
+        data-duration="9"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="routing"
+        data-composition-id="routing"
+        data-composition-src="compositions/routing.html"
+        data-start="9"
+        data-duration="12"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="flood"
+        data-composition-id="flood"
+        data-composition-src="compositions/flood.html"
+        data-start="21"
+        data-duration="8"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="fallback"
+        data-composition-id="fallback"
+        data-composition-src="compositions/fallback.html"
+        data-start="29"
+        data-duration="8"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="terminal"
+        data-composition-id="terminal"
+        data-composition-src="compositions/terminal.html"
+        data-start="37"
+        data-duration="6"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+      <div
+        id="closing"
+        data-composition-id="closing"
+        data-composition-src="compositions/closing.html"
+        data-start="43"
+        data-duration="4"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1920"
+        data-height="1080"
+      ></div>
+    </div>
+    <script>
+      window.__timelines["main"] = gsap.timeline({ paused: true });
+    </script>
+  </body>
+</html>

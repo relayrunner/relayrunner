@@ -1,0 +1,54 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="routing" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // The router diagram: CI goes to the laptop while it's online, deploys stay on GitHub, and
+      // GitHub takes everything once the laptop goes offline.
+      const st = RR.stage("routing");
+      const tl = gsap.timeline({ paused: true });
+
+      const head = RR.put(
+        st,
+        RR.headline({
+          kicker: "Scene · RR.routing",
+          text: "Jobs go where they *can run now*",
+          size: 56,
+        }),
+        { x: 128, y: 80 },
+      );
+      const r = RR.routing(st, {
+        source: { x: 300, y: 600 },
+        hub: { x: 840, y: 600 },
+        targetX: 1360,
+        spread: 230,
+        targets: [
+          { id: "mac", provider: "machines", title: "MacBook Pro", sub: "online", state: "online" },
+          { id: "bs", provider: "blacksmith", title: "Blacksmith", sub: "Docker builds" },
+          { id: "gh", provider: "github", title: "GitHub-hosted", sub: "billed per minute" },
+        ],
+      });
+
+      RR.enter(tl, [head.kicker, ...head.words], 0.2, { stagger: 0.04 });
+      r.enter(tl, 0.6);
+      r.send(tl, 2.6, { to: "mac", label: "ci / test", kind: "test" });
+      r.send(tl, 3.4, { to: "bs", label: "docker / build", kind: "build" });
+      r.send(tl, 4.2, { to: "gh", label: "deploy / prod", kind: "deploy" });
+      r.stream(tl, 5.2, 8, { every: 0.3, pick: (i) => (i % 5 === 4 ? "bs" : "mac") });
+      r.setState(tl, 8.2, "mac", "offline", { sub: "offline · lid closed" });
+      r.stream(tl, 8.6, 11, {
+        every: 0.45,
+        seed: 11,
+        pick: (i) => (i % 4 === 3 ? "bs" : "gh"),
+        lit: true,
+      });
+      RR.exit(tl, st.children, 11.6);
+      window.__timelines["routing"] = tl;
+    })();
+  </script>
+</template>

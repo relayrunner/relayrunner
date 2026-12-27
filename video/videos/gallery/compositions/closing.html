@@ -1,0 +1,17 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="closing" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      const st = RR.stage("closing");
+      const tl = gsap.timeline({ paused: true });
+      RR.endCard(st, { text: "One router for *every CI runner*" }).enter(tl, 0.2);
+      window.__timelines["closing"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,74 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="route" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // Beats 3 and 4: CI goes to the laptop while it's online, deploys stay on GitHub, and GitHub
+      // takes everything once the laptop goes offline.
+      const st = RR.stage("route");
+      const tl = gsap.timeline({ paused: true });
+
+      const h1 = RR.put(
+        st,
+        RR.headline({
+          kicker: "While you work",
+          text: "Your laptop takes the *CI jobs*",
+          size: 60,
+        }),
+        { x: 128, y: 90 },
+      );
+      const h2 = RR.put(
+        st,
+        RR.headline({
+          kicker: "When you close the lid",
+          text: "GitHub takes over, *with no change to your workflows*",
+          size: 60,
+        }),
+        { x: 128, y: 90, w: 1700 },
+      );
+      const r = RR.routing(st, {
+        source: { x: 300, y: 620 },
+        hub: { x: 840, y: 620 },
+        targetX: 1380,
+        spread: 300,
+        targets: [
+          {
+            id: "mac",
+            provider: "machines",
+            title: "MacBook Pro",
+            sub: "online",
+            state: "online",
+            tallyText: (k) => `${k} job${k === 1 ? "" : "s"} · free`,
+          },
+          {
+            id: "gh",
+            provider: "github",
+            title: "GitHub-hosted",
+            sub: "deploys and fallback",
+            tallyText: (k) => `${k} job${k === 1 ? "" : "s"} · billed`,
+          },
+        ],
+      });
+
+      RR.enter(tl, [h1.kicker, ...h1.words], 0.2, { stagger: 0.04 });
+      r.enter(tl, 0.4);
+      // While online: CI to the laptop, the deploy to GitHub.
+      r.send(tl, 2.2, { to: "mac", label: "ci / test", kind: "test" });
+      r.send(tl, 2.9, { to: "mac", label: "ci / lint", kind: "lint" });
+      r.send(tl, 3.6, { to: "gh", label: "deploy / prod", kind: "deploy", tone: "run" });
+      r.stream(tl, 4.4, 8.0, { every: 0.22, pick: () => "mac" });
+      // Lid closes: the laptop goes offline and a smaller trickle goes to GitHub.
+      r.setState(tl, 8.3, "mac", "offline", { sub: "offline · lid closed" });
+      RR.exit(tl, h1, 8.3, { to: "up" });
+      RR.enter(tl, [h2.kicker, ...h2.words], 8.6, { stagger: 0.04 });
+      r.stream(tl, 9.0, 13.2, { every: 0.6, seed: 5, pick: () => "gh" });
+      RR.exit(tl, st.children, 13.6);
+      window.__timelines["route"] = tl;
+    })();
+  </script>
+</template>

@@ -1,0 +1,40 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="terminal" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // The terminal: a command typed, then its output, as the CLI prints it.
+      const st = RR.stage("terminal");
+      const tl = gsap.timeline({ paused: true });
+
+      const term = RR.put(
+        st,
+        RR.terminal({
+          title: "~/code/app",
+          lines: [
+            { cmd: "npx relayrunner connect" },
+            { out: '<span class="go">◇</span> Machine MacBook Pro (relayrunner.dev)', html: true },
+            { out: '<span class="mute">│</span> Running up to 2 jobs at once.', html: true },
+            {
+              out: '<span class="mute">│</span> Press p to pause or resume, Ctrl-C to go offline.',
+              html: true,
+            },
+            { out: '<span class="go">●</span> Waiting for jobs', html: true },
+          ],
+        }),
+        { x: 360, y: 300, w: 1200 },
+      );
+      const k = RR.put(st, RR.h("div", "rr-kicker", "Primitive · RR.terminal"), { x: 360, y: 240 });
+      RR.enter(tl, [k, term], 0.2, { stagger: 0.1 });
+      const typed = RR.type(tl, term.lines[0], 0.9);
+      term.lines.slice(1).forEach((l, i) => RR.print(tl, l, typed + 0.4 + i * 0.35));
+      RR.exit(tl, st.children, 5.6);
+      window.__timelines["terminal"] = tl;
+    })();
+  </script>
+</template>

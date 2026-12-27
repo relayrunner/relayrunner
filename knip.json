@@ -1,7 +1,7 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   "ignoreExportsUsedInFile": true,
-  "ignore": [".agents/**", "apps/web/src/components/ui/**"],
+  "ignore": [".agents/**", "apps/web/src/components/ui/**", "video/**"],
   "workspaces": {
     ".": {
       "entry": ["scripts/*.mjs", "tests/*.ts"]

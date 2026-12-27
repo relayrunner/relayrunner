@@ -1,0 +1,44 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="flood" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // Beat 1: agents push all day and the minutes quota runs out.
+      const st = RR.stage("flood");
+      const tl = gsap.timeline({ paused: true });
+
+      const t = RR.title(st, {
+        kicker: "CI in the age of coding agents",
+        text: "Agents push all day,\nand every push\n*spends minutes*",
+        size: 80,
+        x: 128,
+        y: 340,
+        w: 800,
+      });
+      t.block.querySelectorAll("em").forEach((e) => (e.style.color = "var(--rr-run)"));
+      const f = RR.flood(st, {
+        x: 980,
+        y: 330,
+        w: 812,
+        h: 620,
+        meter: { label: "GitHub Actions minutes", used: 900, total: 3000 },
+        runner: "github",
+        where: "GitHub",
+      });
+      const out = RR.put(st, RR.chip("quota used · resets Jan 1", "run"), { x: 980, y: 140 });
+
+      t.enter(tl, 0.2);
+      RR.enter(tl, [f.meter, f.wrap], 0.5, { stagger: 0.1 });
+      f.run(tl, 0.8, 7.6, { perSecond: 6, meterTo: 3000, meterEase: "power2.in" });
+      RR.enter(tl, out, 6.2, { from: "scale" });
+      RR.pop(tl, f.meter, 6.6, 1.03);
+      RR.exit(tl, st.children, 7.6);
+      window.__timelines["flood"] = tl;
+    })();
+  </script>
+</template>

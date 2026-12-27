@@ -1,0 +1,47 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+    }
+  </style>
+  <div id="root" data-composition-id="fallback" data-width="1920" data-height="1080"></div>
+  <script>
+    (() => {
+      // The fallback chain: one job walks the runner order until a runner takes it.
+      const st = RR.stage("fallback");
+      const tl = gsap.timeline({ paused: true });
+
+      const head = RR.put(
+        st,
+        RR.headline({
+          kicker: "Scene · RR.fallback",
+          text: "Your runner order, *in order*",
+          size: 56,
+        }),
+        { x: 128, y: 80 },
+      );
+      const f = RR.fallback(st, {
+        job: { name: "build / ios", runsOn: "macos" },
+        lanes: [
+          { provider: "machines", title: "Your own Mac", sub: "while it's online" },
+          { provider: "github", title: "GitHub macOS", sub: "minutes, until depleted" },
+          {
+            providers: ["groundbox", "instabox"],
+            title: "On-demand Mac",
+            sub: "Groundbox or InstaBox",
+          },
+        ],
+      });
+      RR.enter(tl, [head.kicker, ...head.words], 0.2, { stagger: 0.04 });
+      f.enter(tl, 0.5);
+      f.resolve(tl, 2.0, [
+        ["skip", "offline"],
+        ["skip", "depleted"],
+        ["take", "takes the job"],
+      ]);
+      RR.exit(tl, st.children, 7.6);
+      window.__timelines["fallback"] = tl;
+    })();
+  </script>
+</template>
