@@ -1,6 +1,7 @@
 import type { Client } from "pg";
 import type { Bindings, Env } from "../env.ts";
 import { copyingTo } from "../postgres-copy/state.ts";
+import { markUnsaved } from "./errors.ts";
 import { postgresD1 } from "./postgres.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
@@ -12,14 +13,25 @@ const ANSWER_TIMEOUT_MS = 40_000;
 const IDLE_MS = 1_000;
 
 /**
- * `env` with `DB` on Postgres when `APP_DATABASE` says so, and otherwise as it is
+ * `env` with `DB` on Postgres when `APP_DATABASE` is `postgres`, and otherwise as it is. When it's
+ * `d1`, because the app went back there, D1 first waits for the last rows from Postgres
  * (docs/postgres.md). Call it where Cloudflare hands over the bindings: once for each request, queue
  * batch and cron run, since a Worker can't share a connection between them, and once for each Durable
  * Object, which can. Nothing connects until the first query.
  */
 export function withAppDatabase(bindings: Bindings): Env {
   const env = bindings as Env;
-  if (!isOnPostgres(env)) return env;
+  if (!isOnPostgres(env)) {
+    if (env.APP_DATABASE !== "d1" || !copiesAppDatabase(env) || complete.has(env.APP_DB!))
+      return env;
+    return {
+      ...env,
+      DB: waitingD1(
+        env.DB,
+        once(() => copyBackFinished(bindings)),
+      ),
+    };
+  }
   // Asked once for connections that open together.
   let finished: Promise<void> | undefined;
   return {
@@ -52,7 +64,7 @@ function isOnPostgres(env: Env) {
 export const copiesAppDatabase = ({ APP_DATABASE_COPY, APP_DB }: Bindings) =>
   (APP_DATABASE_COPY === "on" || APP_DATABASE_COPY === "closing") && Boolean(APP_DB);
 
-/** Databases with every row from D1, as far as this isolate has seen. */
+/** Databases whose copy finished when the app came to or left them, as far as this isolate has seen. */
 const complete = new WeakSet<Hyperdrive>();
 
 /**
@@ -69,6 +81,66 @@ async function copyFinished(bindings: Bindings, client: Client) {
       throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
   }
   complete.add(bindings.APP_DB!);
+}
+
+/** The same the other way, right after going back to D1 (src/postgres-copy/finish-back.ts). */
+async function copyBackFinished(bindings: Bindings) {
+  const { finishCopyBack } = await import("../postgres-copy/finish-back.ts");
+  if (!(await finishCopyBack(bindings)))
+    throw new Error("Transient issue: the copy from Postgres to D1 isn't finished");
+  complete.add(bindings.APP_DB!);
+}
+
+/** Runs `work` for the first caller, and again only when it failed. */
+function once(work: () => Promise<void>) {
+  let done: Promise<void> | undefined;
+  return () =>
+    (done ??= work().catch((error) => {
+      done = undefined;
+      throw error;
+    }));
+}
+
+/** `d1`, where every query first waits until `ready` is done. */
+function waitingD1(d1: D1Database, ready: () => Promise<void>): D1Database {
+  const real = new WeakMap<object, D1PreparedStatement>();
+  const after =
+    <A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
+    async (...args: A) => {
+      await ready().catch((error) => {
+        // The query wasn't sent, so a write can run again too.
+        throw markUnsaved(error);
+      });
+      return run(...args);
+    };
+  const wrap = (statement: D1PreparedStatement) => {
+    const method = (name: "first" | "all" | "run" | "raw") =>
+      after((statement[name] as (...args: unknown[]) => Promise<unknown>).bind(statement));
+    const waiting = {
+      bind: (...values: unknown[]) => wrap(statement.bind(...values)),
+      first: method("first"),
+      all: method("all"),
+      run: method("run"),
+      raw: method("raw"),
+    } as D1PreparedStatement;
+    real.set(waiting, statement);
+    return waiting;
+  };
+  const over = (db: D1Database | D1DatabaseSession) => ({
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    batch: after((statements: D1PreparedStatement[]) =>
+      db.batch(statements.map((statement) => real.get(statement)!)),
+    ),
+  });
+  return {
+    ...over(d1),
+    exec: after((sql: string) => d1.exec(sql)),
+    withSession: (start?: string) => {
+      // A replica may not have the last rows yet.
+      const session = d1.withSession(start === "first-unconstrained" ? "first-primary" : start);
+      return { ...over(session), getBookmark: () => session.getBookmark() };
+    },
+  } as D1Database;
 }
 
 async function connect({ connectionString }: Hyperdrive) {

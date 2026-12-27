@@ -109,6 +109,21 @@ export const WATCH_POSTGRES = `
   create table if not exists d1_changes.list (
     id bigint generated always as identity primary key, table_name text not null, row_key text not null
   );`;
+/**
+ * Has Postgres refuse every write to the app's tables, since each one adds to the list. Making the
+ * trigger waits for the writes that already did, so after it the list has all of them. The message
+ * is one that `isRetryable` knows.
+ */
+export const STOP_POSTGRES = `
+  create or replace function d1_changes.stop() returns trigger language plpgsql as $$ begin
+    raise exception 'transient issue: the app is moving to D1';
+  end $$;
+  create or replace trigger stop before insert on d1_changes.list
+    for each row execute function d1_changes.stop();`;
+/** Only when it's there, because looking for a trigger to drop holds up the app's writes too. */
+export const LET_POSTGRES_GO = `do $$ begin
+  if exists (select 1 from pg_trigger where tgname = 'stop' and tgrelid = to_regclass('d1_changes.list'))
+    then drop trigger stop on d1_changes.list; end if; end $$`;
 export const UNWATCH_POSTGRES = "drop schema if exists d1_changes cascade";
 export const PENDING_IN_POSTGRES = "select count(*)::int as pending from d1_changes.list";
 

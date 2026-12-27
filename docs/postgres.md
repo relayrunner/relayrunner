@@ -53,7 +53,7 @@ Both ways work alike:
 
 - **Every table is read whole once**, a page at a time in key order. After that, triggers list each changed row's key, and the copier reads those rows again. The copier makes the triggers itself. When a table's triggers are gone, for example because a migration rebuilt it, it makes them again and reads that table from the start. It also does that when a table got a new column.
 - **Only rows that differ are written**, so every pass is also a comparison. After a table's first pass, another should find nothing. When it does, `postgres_copy.missed` is logged and the rows are fixed.
-- **It turns around only when the copy is finished**, because rows still left would be deleted. After setting `APP_DATABASE` too early, it goes on copying to Postgres and the app waits. After unsetting it too early, it logs an error and changes nothing.
+- **It turns around only when the copy is finished**, because rows still left would be deleted. After setting `APP_DATABASE` too early, it goes on copying the same way and the app waits. After unsetting it too early, it logs an error and changes nothing.
 
 What differs:
 
@@ -83,9 +83,12 @@ D1 goes on refusing writes for 15 minutes, because Workers from before the switc
 
 To go back to D1:
 
-1. Stop writes to Postgres. Wait until `tablesLeft`, `d1_changes.list` and `d1_copy.leftover` are empty. Compare every table one last time.
-2. Unset `APP_DATABASE`.
-3. To copy to Postgres again, drop its foreign keys first. The copier refuses until then.
+1. Check that the last `postgres_copy.ran` shows no `tablesLeft`, `leftovers` or `missed`. After the switch that takes 15 minutes and one pass over every table.
+2. Set `APP_DATABASE` to `d1` and deploy, without a migration.
+
+[`finishCopyBack`](../apps/api/src/postgres-copy/finish-back.ts) does the rest before the app goes on in D1. It copies most of the last changes, has Postgres refuse writes, copies the ones left, drops the foreign keys, and logs `postgres_copy.finished`. If the copy isn't ready, it logs `postgres_copy.unready`, the app waits, and the copier goes on. Postgres refuses writes from the Workers of before for 15 minutes. Then the copier starts copying D1 to Postgres from the beginning, so the switch can be made again the same way as the first time.
+
+If Postgres is down and can't be waited for, unset `APP_DATABASE` instead. The app is on D1 at once, without what Postgres got since the copier's last run, a minute at most when all is well. The copier then stops with an error, so nothing in Postgres is lost.
 
 If the app moves to the other database and back before the copier turned around, the copier stops with an error, because rows written in between are only in the database the app left. Copy over by hand what's worth keeping, then run `update d1_copy.state set refused_to = null`. The next pass deletes the rest.
 
