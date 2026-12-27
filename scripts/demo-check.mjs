@@ -124,6 +124,20 @@ async function check(context, address) {
     seen.add(pageKey(next));
     queue.push(next);
   }
+  // Tables and commands can scroll within their panels. The page itself should fit a phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A chart can keep its old width until its resize observer has fired and React has painted.
+  const overflow = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const root = document.documentElement;
+    const until = performance.now() + 1000;
+    do {
+      await new Promise(requestAnimationFrame);
+      if (root.scrollWidth <= root.clientWidth) return 0;
+    } while (performance.now() < until);
+    return root.scrollWidth - root.clientWidth;
+  });
+  if (overflow > 0) found.add(`overflows a phone by ${overflow}px`);
   for (const problem of found) problems.push(`${address} ${problem}`);
   await page.close();
 }
