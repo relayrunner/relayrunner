@@ -1177,6 +1177,13 @@
       "when": 1799539200000,
       "tag": "20270110000000_feedback_email",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "6",
+      "when": 1799625600000,
+      "tag": "20270111000000_runner_wait_half_vcpus",
+      "breakpoints": true
     }
   ]
 }
