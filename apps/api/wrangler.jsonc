@@ -448,7 +448,7 @@
         // Staging only: anyone holding the agents' Access token could sign in where it's set.
         "STAGING_AGENT_ORG": "relayrunner",
         // The app runs on Postgres here, ahead of production (docs/postgres.md).
-        "APP_DATABASE": "postgres",
+        "APP_DATABASE": "d1",
         // Copies what changes there back to D1, so staging can go back.
         "APP_DATABASE_COPY": "closing",
       },
