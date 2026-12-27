@@ -95,10 +95,12 @@ class Finish extends ToPostgres {
   /** Why the copy can't be finished within seconds, if it can't. */
   private async unready(isEmpty: boolean) {
     const { rows } = await this.client.query(
-      "select to_regclass('app_migrations.foreign_key') as keys, closing from d1_copy.state",
+      "select to_regclass('app_migrations.foreign_key') as keys, closing, paused_until > $1 as paused from d1_copy.state",
+      [Date.now()],
     );
     if (!rows[0].keys) return "app_migrations.foreign_key is missing";
-    if (isEmpty) return undefined;
+    // Right after going back to D1, this can be a Worker from before.
+    if (isEmpty) return rows[0].paused ? "copying waits" : undefined;
     if (!rows[0].closing) return "not every table's changes are listed yet";
     const { tablesLeft, leftovers, missed } = await this.status();
     if (tablesLeft.length || leftovers.length || missed.length)

@@ -146,9 +146,9 @@ function waitingD1(d1: D1Database, ready: () => Promise<void>): D1Database {
   return {
     ...over(d1),
     exec: after((sql: string) => d1.exec(sql)),
-    withSession: (start?: string) => {
-      // A replica may not have the last rows yet.
-      const session = d1.withSession(start === "first-unconstrained" ? "first-primary" : start);
+    withSession: () => {
+      // A replica may not have the last rows yet, and a bookmark from before doesn't ask for them.
+      const session = d1.withSession("first-primary");
       return { ...over(session), getBookmark: () => session.getBookmark() };
     },
   } as D1Database;

@@ -840,6 +840,19 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
         expect(await inD1()).toMatchObject([{ quantity: 8 }]);
       });
 
+      test("refuses when D1 may have newer rows, or was never a copy", async () => {
+        await addUsage(1, "a");
+        await switchOver();
+        await query("update actions_usage set quantity = 5");
+        // Unset while Postgres still had changes to copy, so the app writes to D1 again.
+        await expect(copy()).rejects.toThrow("Add foreign keys after copying");
+        await d1("update actions_usage set quantity = 6");
+        expect(await goBack()).toBe(false);
+        expect(await inD1()).toMatchObject([{ quantity: 6 }]);
+        await query("drop schema d1_copy cascade");
+        expect(await goBack()).toBe(false);
+      });
+
       test("an older run can't undo what a newer one saved", async () => {
         await addUsage(1, "a");
         await switchOver();

@@ -96,6 +96,9 @@ const OLD_COLUMNS = `json_to_recordset($1) as now (name text, columns text)
 export const IS_USED =
   'select exists (select 1 from "user") or exists (select 1 from github_installation) as used';
 
+const REFUSED =
+  "The app moved to the other database and back before the copy turned around. What it wrote there isn't copied: see docs/postgres.md";
+
 /** D1 is busy, so copying stops for a while. */
 export class Busy extends Error {}
 /** Another run holds the lease. */
@@ -207,14 +210,15 @@ export abstract class Run {
         where refused_to is null and copying_to is not null and copying_to <> $1`,
       [this.to],
     );
-    const { rows } = await this.client.query<{ refused_to: Side | null }>(
-      "select refused_to from d1_copy.state where refused_to <> $1",
+    if (await this.isRefused()) throw new Error(REFUSED);
+  }
+
+  private async isRefused() {
+    const { rowCount } = await this.client.query(
+      "select 1 from d1_copy.state where refused_to <> $1",
       [this.to],
     );
-    if (rows.length)
-      throw new Error(
-        "The app moved to the other database and back before the copy turned around. What it wrote there isn't copied: see docs/postgres.md",
-      );
+    return rowCount === 1;
   }
 
   /** When the app has changed databases, copying changes direction: what was the copy is now right. */
@@ -269,6 +273,10 @@ export abstract class Run {
     const until = Date.now() + FINISH_WAIT_MS;
     for (;;) {
       if ((await copyingTo(this.client)) !== this.to) return true;
+      if (await this.isRefused()) {
+        log.warn("postgres_copy.unready", REFUSED, { to: this.to });
+        return false;
+      }
       // The databases are left to the request that's finishing, which copies the last changes.
       if (!(await this.isFinishing())) {
         const result = await attempt();

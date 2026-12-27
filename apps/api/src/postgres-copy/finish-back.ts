@@ -7,10 +7,12 @@ import {
   FINISH_LEASE_MS,
   FINISH_PACE,
   finishHolder,
+  IS_USED,
   OLD_WORKERS_MS,
   Superseded,
   TURN,
 } from "./run.ts";
+import { copyingTo } from "./state.ts";
 import { LET_POSTGRES_GO, STOP_POSTGRES } from "./tables.ts";
 import { ToD1 } from "./to-d1.ts";
 
@@ -35,16 +37,23 @@ class FinishBack extends ToD1 {
     super(d1, client, FINISH_PACE, true);
   }
 
-  finishOrWait() {
+  async finishOrWait() {
+    // Without a copier D1 has none of Postgres's rows, which is only right when there are none.
+    if (!(await copyingTo(this.client)) && (await this.client.query(IS_USED)).rows[0].used) {
+      this.refuse("nothing was ever copied to D1");
+      return false;
+    }
     return this.oneFinishes(async () => {
       // Asked before taking the lease, so the copier can go on until it's ready.
       const reason = await this.unready();
-      if (reason) {
-        log.warn("postgres_copy.unready", "the app can't go back to D1 yet", { reason });
-        return "unready";
-      }
+      if (reason) return this.refuse(reason);
       return (await this.takeOver()) && this.finishNow();
     });
+  }
+
+  private refuse(reason: string) {
+    log.warn("postgres_copy.unready", "the app can't go back to D1 yet", { reason });
+    return "unready" as const;
   }
 
   private async finishNow() {
@@ -64,7 +73,7 @@ class FinishBack extends ToD1 {
       await this.moveSequences();
       await this.turn();
     } catch (error) {
-      await this.letPostgresGo(error);
+      await this.letPostgresGo();
       throw error;
     } finally {
       await this.release();
@@ -118,13 +127,14 @@ class FinishBack extends ToD1 {
 
   /**
    * Postgres takes writes again after a failure, unless the copy did turn around and only the answer
-   * was lost, or another request took over. If this fails too, the copier's next run does it.
+   * was lost, or another request took over: then this one no longer has the lease. If this fails too,
+   * the copier's next run does it.
    */
-  private async letPostgresGo(reason: unknown) {
-    if (reason instanceof Superseded) return;
+  private async letPostgresGo() {
     try {
       await this.transaction(() => this.client.query(LET_POSTGRES_GO));
     } catch (error) {
+      if (error instanceof Superseded) return;
       log.warn("postgres_copy.still_stopped", "Postgres may still refuse the app's writes", {
         error,
       });

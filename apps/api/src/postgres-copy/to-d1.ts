@@ -83,6 +83,8 @@ export class ToD1 extends Run {
 
   /** A D1 that was emptied or restored since the last run is behind on runs, so it's copied again. */
   protected async recogniseD1() {
+    // A run that lost the lease would make the newer one's number look old.
+    await this.keepLease();
     const [, answer] = await this.ask(() =>
       this.d1.batch<{ runs: number }>([
         this.d1.prepare(
