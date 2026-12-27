@@ -51,6 +51,23 @@ export default defineConfig(({ mode, command }) => {
       react(),
       tailwindcss(),
       demo ? noindex : cloudflare(),
+      // Start Better Auth's session request while the dashboard downloads.
+      !sampleData && {
+        name: "preload-session",
+        transformIndexHtml: () => [
+          {
+            tag: "link",
+            attrs: {
+              rel: "preload",
+              as: "fetch",
+              href: "/api/auth/get-session",
+              crossorigin: "use-credentials",
+              fetchpriority: "high",
+            },
+            injectTo: "head-prepend",
+          },
+        ],
+      },
     ],
     resolve: {
       alias: { "@": fileURLToPath(new URL("./src", import.meta.url)) },
