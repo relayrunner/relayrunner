@@ -13,6 +13,7 @@ const INSTALLATION = 9_401;
 const REPO = 94_010;
 const now = Date.UTC(2030, 4, 20, 12);
 let db: Db;
+let d1: D1Database;
 
 const pick = (id: number, workflowName: string, ageMs: number) => ({
   id,
@@ -31,7 +32,8 @@ const pick = (id: number, workflowName: string, ageMs: number) => ({
 });
 
 beforeAll(async () => {
-  db = createDb((await testing.createTestEnv()).DB);
+  d1 = (await testing.createTestEnv()).DB;
+  db = createDb(d1);
   await db.insert(schema.githubInstallation).values({
     id: INSTALLATION,
     accountId: INSTALLATION,
@@ -130,6 +132,19 @@ describe("storesJob", () => {
 
   test("keeps a job a runner added from GitHub took", async () => {
     const running = job(["self-hosted"], { name: "mini", group: "Default" });
+    expect(await storesJob(db, running, false)).toBe(true);
+  });
+
+  test("reuses the added runners once the webhook that read them has ended", async () => {
+    let ended = false;
+    const prepare = (sql: string) => {
+      if (ended) throw new Error("its connection is gone");
+      return d1.prepare(sql);
+    };
+    const running = job(["self-hosted"], { name: "mini", group: "Default" });
+    const first = createDb({ prepare } as D1Database);
+    expect(await storesJob(first, running, false)).toBe(true);
+    ended = true;
     expect(await storesJob(db, running, false)).toBe(true);
   });
 
