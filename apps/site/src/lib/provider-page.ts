@@ -335,6 +335,9 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string; routed?: str
   luxor: {
     alone: "The free Starter plan runs 5 jobs at once, and the rest wait their turn.",
   },
+  beam: {
+    alone: "The Developer plan runs up to 30 vCPUs at once, and the rest wait their turn.",
+  },
   checklane: {
     alone: "An organization runs up to 64 vCPUs at once, and the rest wait their turn.",
   },
@@ -352,6 +355,7 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   homemade: "Needs a GitHub organization",
   heaven: "Needs funds in your Heaven balance",
   tuist: "Needs a GitHub organization",
+  beam: "Needs Beam's $20 plan or higher",
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
 };

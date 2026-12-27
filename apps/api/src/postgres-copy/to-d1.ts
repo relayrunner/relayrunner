@@ -10,8 +10,16 @@ import {
   type Row,
   Run,
   stringKey,
+  Superseded,
 } from "./run.ts";
-import { CHANGES, type CopiedTable, TABLES, WATCH_POSTGRES, watchInPostgres } from "./tables.ts";
+import {
+  CHANGES,
+  type CopiedTable,
+  LET_POSTGRES_GO,
+  TABLES,
+  WATCH_POSTGRES,
+  watchInPostgres,
+} from "./tables.ts";
 
 /** A row to copy: its key, and all its values as Postgres writes them in JSON. No row is one that's gone. */
 type Entry = { table: CopiedTable; key: string; row: string | null };
@@ -26,6 +34,8 @@ type Entry = { table: CopiedTable; key: string; row: string | null };
  */
 export class ToD1 extends Run {
   readonly to = "d1";
+  /** This run's number in D1, which a run that took over has raised. */
+  private number = 0;
 
   protected isListed = () => true;
 
@@ -35,16 +45,9 @@ export class ToD1 extends Run {
   protected async checkFinished() {}
 
   protected async watchChanges() {
-    await this.client.query(WATCH_POSTGRES);
-    const { rows } = await this.client.query<{ name: string; triggers: number }>(
-      `select c.relname as name, count(*)::int as triggers
-        from pg_trigger t join pg_class c on c.oid = t.tgrelid
-        where t.tgname like 'd1\\_changes\\_%' and c.relnamespace = current_schema()::regnamespace
-        group by 1`,
-    );
-    const watched = new Map(rows.map(({ name, triggers }) => [name, triggers]));
-    for (const table of TABLES) {
-      if (watched.get(table.name) === 3) continue;
+    // Left by a move to D1 that failed. Never after another request took the lease to go on with it.
+    await this.transaction(() => this.client.query(`${WATCH_POSTGRES} ${LET_POSTGRES_GO}`));
+    for (const table of await this.unwatched()) {
       // What changed before the triggers were there is unknown, so the table is read from the start.
       await this.client.query("delete from d1_copy.progress where table_name = $1", [table.name]);
       // One table at a time, because it waits for the app's writes to it, and they wait for it.
@@ -66,8 +69,22 @@ export class ToD1 extends Run {
     );
   }
 
+  /** The tables whose changes Postgres doesn't list. */
+  protected async unwatched() {
+    const { rows } = await this.client.query<{ name: string; triggers: number }>(
+      `select c.relname as name, count(*)::int as triggers
+        from pg_trigger t join pg_class c on c.oid = t.tgrelid
+        where t.tgname like 'd1\\_changes\\_%' and c.relnamespace = current_schema()::regnamespace
+        group by 1`,
+    );
+    const triggers = new Map(rows.map((row) => [row.name, row.triggers]));
+    return TABLES.filter(({ name }) => triggers.get(name) !== 3);
+  }
+
   /** A D1 that was emptied or restored since the last run is behind on runs, so it's copied again. */
-  private async recogniseD1() {
+  protected async recogniseD1() {
+    // A run that lost the lease would make the newer one's number look old.
+    await this.keepLease();
     const [, answer] = await this.ask(() =>
       this.d1.batch<{ runs: number }>([
         this.d1.prepare(
@@ -79,10 +96,14 @@ export class ToD1 extends Run {
       ]),
     );
     const { runs } = answer!.results[0]!;
-    await this.client.query(
-      `with again as (delete from d1_copy.progress using d1_copy.state where d1_runs >= $1)
-        update d1_copy.state set d1_runs = $1`,
-      [runs],
+    this.number = runs;
+    // An older run that asked D1 first may only get here now, and would delete the newer one's progress.
+    await this.transaction(() =>
+      this.client.query(
+        `with again as (delete from d1_copy.progress using d1_copy.state where d1_runs >= $1)
+          update d1_copy.state set d1_runs = $1`,
+        [runs],
+      ),
     );
   }
 
@@ -164,10 +185,11 @@ export class ToD1 extends Run {
       ...(last ? [`(${key}) <= (${marks})`] : []),
       `(${key}) not in (select ${values(table.key.length)} from json_each(?))`,
     ];
-    const gone = await this.read(
-      `select ${key} from "${table.name}" where ${range.join(" and ")}`,
-      [...after, ...(last ?? []), `[${entries.map((entry) => entry.key).join()}]`],
-    );
+    const gone = await this.read(`select ${key} from ${table.pages} where ${range.join(" and ")}`, [
+      ...after,
+      ...(last ?? []),
+      `[${entries.map((entry) => entry.key).join()}]`,
+    ]);
     entries.push(...gone.rows.map((row) => ({ table, key: stringKey(table, row), row: null })));
     const { changed, sqlMs } = await this.save(entries);
     const chars = read.reduce((sum, { row }) => sum + row.length, 0);
@@ -204,8 +226,13 @@ export class ToD1 extends Run {
       try {
         // Every table's deletes come before any table's rows, which may need their unique values.
         const batch = [...steps.flatMap(({ gone }) => gone), ...steps.flatMap(({ rows }) => rows)];
-        const [, ...results] = await this.timed(() =>
+        const [, , ...results] = await this.timed(() =>
           this.d1.batch<Row>([
+            // What an older run had already sent would undo what a newer one saved. `runs` can't be
+            // null, so then nothing in the batch is.
+            this.d1
+              .prepare("update postgres_copy_run set runs = iif(runs = ?, runs, null) where id = 1")
+              .bind(this.number),
             this.d1.prepare("pragma defer_foreign_keys = on"),
             ...batch.map(({ statement }) => statement),
           ]),
@@ -217,6 +244,7 @@ export class ToD1 extends Run {
         }
         return { changed, sqlMs: results.reduce((sum, { meta }) => sum + meta.duration, 0) };
       } catch (error) {
+        if (causedBy(error, /postgres_copy_run\.runs/)) throw new Superseded();
         if (!isRefused(error)) throw error;
         if (entries.length === 1) {
           await this.leaveOver(entries[0]!.table, [entries[0]!.key], String(error));

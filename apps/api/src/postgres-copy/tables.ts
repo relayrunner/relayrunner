@@ -53,6 +53,13 @@ export interface CopiedTable {
   name: string;
   columns: string[];
   key: string[];
+  /** The key's columns that hold whole numbers, by position. SQLite also keeps a 0.5 there. */
+  wholeKeys: number[];
+  /**
+   * What D1 reads a page from, always by the key: while D1's statistics say a table is small, it can
+   * otherwise read and sort all of it for each page.
+   */
+  pages: string;
   tracked: boolean;
   /** Whether other tables' rows point at its rows, and may go with them. */
   parent: boolean;
@@ -71,10 +78,13 @@ const parents = new Set(
 
 export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }) => {
   const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
+  const isOwnId = key.length === 1 && key[0]!.getSQLType() === "integer";
   return {
     name,
     columns: columns.map((column) => column.name),
     key: key.map((column) => column.name),
+    wholeKeys: key.flatMap((column, i) => (column.getSQLType() === "integer" ? [i] : [])),
+    pages: `"${name}" ${isOwnId ? "not indexed" : `indexed by "sqlite_autoindex_${name}_1"`}`,
     tracked: TRACKED.has(name),
     parent: parents.has(name),
     // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.
@@ -109,6 +119,21 @@ export const WATCH_POSTGRES = `
   create table if not exists d1_changes.list (
     id bigint generated always as identity primary key, table_name text not null, row_key text not null
   );`;
+/**
+ * Has Postgres refuse every write to the app's tables, since each one adds to the list. Making the
+ * trigger waits for the writes that already did, so after it the list has all of them. The message
+ * is one that `isRetryable` knows.
+ */
+export const STOP_POSTGRES = `
+  create or replace function d1_changes.stop() returns trigger language plpgsql as $$ begin
+    raise exception 'transient issue: the app is moving to D1';
+  end $$;
+  create or replace trigger stop before insert on d1_changes.list
+    for each row execute function d1_changes.stop();`;
+/** Only when it's there, because looking for a trigger to drop holds up the app's writes too. */
+export const LET_POSTGRES_GO = `do $$ begin
+  if exists (select 1 from pg_trigger where tgname = 'stop' and tgrelid = to_regclass('d1_changes.list'))
+    then drop trigger stop on d1_changes.list; end if; end $$`;
 export const UNWATCH_POSTGRES = "drop schema if exists d1_changes cascade";
 export const PENDING_IN_POSTGRES = "select count(*)::int as pending from d1_changes.list";
 

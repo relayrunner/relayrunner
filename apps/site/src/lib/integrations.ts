@@ -63,6 +63,7 @@ const INTROS: Record<IntegrationId, string> = {
     "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
   tuist:
     "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
+  beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -198,6 +199,22 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does Tuist have?",
         a: "Every account starts with two profiles: tuist-macos, 8 vCPU and 24 GB on an M5 Pro with Xcode picked on the profile, and tuist-linux, 2 vCPU and 8 GB on Ubuntu 24.04 x64. Other sizes and Xcode versions are profiles you make, each with its own tuist-<name> label. RelayRunner prices only the two defaults, at their default sizes.",
+      },
+    ],
+  },
+  beam: {
+    faqs: [
+      {
+        q: "Is there a free tier?",
+        a: "No. Beam's Developer plan is $20 a month and includes $20 of usage, which is about 6,600 minutes on a 2 vCPU runner. The included usage covers everything you run on Beam and expires each month. Credit you buy on top doesn't expire.",
+      },
+      {
+        q: "How many jobs can Beam run at once?",
+        a: "The Developer plan runs up to 30 vCPUs at once, so seven 4 vCPU jobs, and Team runs up to 1,000. Everything running in your Beam workspace counts toward that. A workspace also runs up to 100 runners at once by default. Past a limit, or with no credit left, Beam leaves new jobs queued.",
+      },
+      {
+        q: "Which runners does Beam have?",
+        a: "Linux x64 only, on Ubuntu 24.04 with Docker: 2, 4, 8, 16 or 32 vCPU, with 4 GB of memory a vCPU and 50 GB of disk. Labels look like beam-4vcpu-ubuntu-2404.",
       },
     ],
   },

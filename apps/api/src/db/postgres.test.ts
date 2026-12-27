@@ -68,29 +68,39 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
   });
 });
 
+// What the layer gives pg for each trip (one-trip.ts).
+type Sent = { queries: { text: string }[]; callback: (error: Error | null) => void };
+
 describe.skipIf(!onPostgres)("a connection that drops", () => {
   beforeEach(() => void vi.spyOn(console, "warn").mockImplementation(() => {}));
 
-  // A row to count with, and a database whose first connection drops at the statement that starts
-  // with `text`: before Postgres gets it, after it has run it but before it can answer, or by
-  // Postgres itself, as when it shuts down.
-  async function dropsAt(text: string, when: "before" | "after" | "refused") {
+  // A row to count with, and a database whose first connection drops at the first write or, with
+  // `atRead`, the first read: before Postgres gets it, after it has saved it but before it can
+  // answer, or by Postgres itself, as when it shuts down.
+  async function drops(when: "before" | "after" | "refused", atRead = false) {
     const env = await createTestEnv();
     await env.DB.prepare("insert into runner_release values ('1', 0)").run();
     let dropped = false;
     const { $client } = createDb(
       connectAgain(async (url) => {
         const client = await connect(url);
-        const query = client.query.bind(client) as (query: unknown) => Promise<unknown>;
+        const query = client.query.bind(client) as (sent: unknown) => unknown;
         return Object.assign(client, {
-          query: async (statement: string | { text: string }) => {
-            const sql = typeof statement === "string" ? statement : statement.text;
-            if (dropped || !sql.startsWith(text)) return query(statement);
+          query: (sent: Sent) => {
+            if (dropped || (sent.queries.length === 1) !== atRead) return query(sent);
             dropped = true;
-            if (when === "refused") return query("select pg_terminate_backend(pg_backend_pid())");
-            if (when === "after") await query(statement);
-            client.connection.stream.destroy();
-            return query("select 1");
+            const { stream } = client.connection;
+            if (when === "refused")
+              sent.queries[1]!.text = "select pg_terminate_backend(pg_backend_pid())";
+            if (when === "before") return void stream.destroy().once("close", () => query(sent));
+            if (when === "after") {
+              const answer = sent.callback;
+              sent.callback = () => {
+                stream.destroy();
+                answer(new Error("Connection terminated unexpectedly"));
+              };
+            }
+            return query(sent);
           },
         });
       }),
@@ -103,22 +113,20 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
   }
 
   test("a read runs again on a new one", async () => {
-    const { count } = await dropsAt("select published_at", "before");
+    const { count } = await drops("before", true);
     expect(await count()).toBe(0);
   });
 
   test("a write that never reached Postgres runs again, once", async () => {
-    const { batch, add, count } = await dropsAt("begin", "before");
+    const { batch, add, count } = await drops("before");
     await batch([add(), add()]);
     expect(await count()).toBe(2);
   });
 
   test("a write Postgres shut down on runs again, once", async () => {
-    for (const at of ["begin", "update"]) {
-      const { add, count } = await dropsAt(at, "refused");
-      await add().run();
-      expect(await count()).toBe(1);
-    }
+    const { add, count } = await drops("refused");
+    await add().run();
+    expect(await count()).toBe(1);
   });
 
   test("a write the old primary refuses runs on the new one", async () => {
@@ -137,7 +145,7 @@ describe.skipIf(!onPostgres)("a connection that drops", () => {
   });
 
   test("a write that may have been committed doesn't", async () => {
-    const { add, count } = await dropsAt("commit", "after");
+    const { add, count } = await drops("after");
     await expect(add().run()).rejects.toThrow(/connection terminated/i);
     expect(await count()).toBe(1);
   });
@@ -154,54 +162,54 @@ describe.skipIf(!onPostgres)("a connection nothing uses", () => {
       return client.on("end", () => (seen.closed = true));
     }, 50);
     const query = () => db.prepare("select pg_sleep(?) is null as n").bind(0.1).first("n");
-    // Longer than the wait, so a query that's still running keeps it open.
+    // Longer than the wait, so a query that's still running keeps them open.
     await Promise.all([query(), query()]);
-    expect(clients).toEqual([{ closed: false }]);
-    await vi.waitFor(() => expect(clients).toEqual([{ closed: true }]));
+    expect(clients).toEqual([{ closed: false }, { closed: false }]);
+    await vi.waitFor(() => expect(clients).toEqual([{ closed: true }, { closed: true }]));
     await query();
-    expect(clients).toEqual([{ closed: true }, { closed: false }]);
+    expect(clients.at(-1)).toEqual({ closed: false });
+    expect(clients).toHaveLength(3);
   });
 });
 
 describe.skipIf(!onPostgres)("trips to Postgres", () => {
-  // What went out and what came back, in order, for a table with one row to count with.
+  // Each trip's statements by their first word, for a table with one row to count with.
   async function watched() {
     const env = await createTestEnv();
     await env.DB.prepare("insert into runner_release values ('1', 0)").run();
-    const log: string[] = [];
+    const trips: string[] = [];
+    let opened = 0;
     const db = connectAgain(async (url) => {
       const client = await connect(url);
-      const query = client.query.bind(client) as (query: unknown) => Promise<unknown>;
+      const query = client.query.bind(client) as (sent: unknown) => unknown;
+      opened += 1;
       return Object.assign(client, {
-        query: async (statement: string | { text: string }) => {
-          const [verb] = (typeof statement === "string" ? statement : statement.text).split(" ");
-          log.push(`${verb} sent`);
-          return query(statement).finally(() => log.push(`${verb} answered`));
+        query: (sent: Sent | string) => {
+          const texts = typeof sent === "string" ? [sent] : sent.queries.map(({ text }) => text);
+          trips.push(texts.map((text) => text.split(" ")[0]).join(" "));
+          return query(sent);
         },
       });
     });
+    const change = (set: string) => db.prepare(`update runner_release set published_at = ${set}`);
     return {
-      log,
+      trips,
+      opened: () => opened,
       batch: (statements: D1PreparedStatement[]) => db.batch(statements),
       count: () => db.prepare("select published_at as n from runner_release").first("n"),
-      add: () => db.prepare("update runner_release set published_at = published_at + 1"),
+      add: () => change("published_at + 1"),
+      addSlowly: () => change("published_at + 1 where pg_sleep(0.2) is not null"),
       addAgain: () => db.prepare("insert into runner_release values ('1', 0)"),
     };
   }
 
-  test("a write takes one, and a batch two", async () => {
-    const { log, batch, add, count } = await watched();
+  test("a write takes one, and so does a batch", async () => {
+    const { trips, batch, add, count } = await watched();
     await add().run();
-    expect(log.splice(0).join(", ")).toBe(
-      "begin sent, update sent, commit sent, begin answered, update answered, commit answered",
-    );
-    await batch([add(), add()]);
-    expect(log.join(", ")).toBe(
-      "begin sent, begin answered, " +
-        "update sent, update sent, commit sent, " +
-        "update answered, update answered, commit answered",
-    );
+    const [first, second] = await batch([add(), add()]);
+    expect([first!.meta.changes, second!.meta.changes]).toEqual([1, 1]);
     expect(await count()).toBe(3);
+    expect(trips).toEqual(["begin update commit", "begin update update commit", "select"]);
   });
 
   test("a batch that fails halfway keeps nothing, and says what failed", async () => {
@@ -212,12 +220,23 @@ describe.skipIf(!onPostgres)("trips to Postgres", () => {
     expect(await count()).toBe(1);
   });
 
-  test("reads share one, and see only the writes asked for before them", async () => {
-    const { log, add, count } = await watched();
-    const [one, two, , three] = await Promise.all([count(), count(), add().run(), count()]);
-    expect([one, two, three]).toEqual([0, 0, 1]);
-    expect(log.slice(0, 5).join(", ")).toBe(
-      "select sent, select sent, select answered, select answered, begin sent",
-    );
+  test("queries go out side by side, and a slow one holds up no other", async () => {
+    const { opened, addSlowly, count } = await watched();
+    const done: string[] = [];
+    await Promise.all([
+      addSlowly()
+        .run()
+        .then(() => done.push("write")),
+      Promise.all([count(), count()]).then(() => done.push("reads")),
+    ]);
+    expect(done).toEqual(["reads", "write"]);
+    expect(opened()).toBe(3);
+  });
+
+  test("writes to the same row that go out together all count", async () => {
+    const { opened, add, count } = await watched();
+    await Promise.all(Array.from({ length: 30 }, () => add().run()));
+    expect(await count()).toBe(30);
+    expect(opened()).toBe(5);
   });
 });

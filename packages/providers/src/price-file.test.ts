@@ -437,7 +437,7 @@ describe("our own copy of a price file", () => {
   });
 
   test.each(copies)("%s's copy prices each rate as the book does", (id) => {
-    const at = Date.parse("2026-12-19T12:00:00Z");
+    const at = Date.parse("2026-12-26T12:00:00Z");
     const file = catalogPriceFile(id)!;
     const listed = pricesAt(file.prices, file.readAt, at);
     for (const { rate, labels } of (

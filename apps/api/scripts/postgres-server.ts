@@ -1,5 +1,8 @@
 import pg from "pg";
 
+/** The PlanetScale branches, by id. */
+export const BRANCHES = { staging: "91b1gj8vr0he", production: "lt3vr64b4rav" };
+
 /** The direct Postgres URL in this environment variable, as pg can use it. */
 export function serverUrl(name: string) {
   // Checked first because the error for a malformed URL would print it, password included.
@@ -12,13 +15,13 @@ export function serverUrl(name: string) {
 }
 
 export const serverClient = (url: URL) =>
-  new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000, pipeline: true });
+  new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
 
 /**
  * Whether a client goes to this PlanetScale branch, or to a Postgres on this machine. Check it
  * before dropping anything, so a wrong URL can't wipe another branch.
  */
-export function isBranch(client: pg.Client, id: string | undefined) {
+export function isBranch(client: pg.Client, id: string) {
   // PlanetScale's usernames are `<role>.<branch id>`, and the branch id is what picks the branch,
   // even through a tunnel on this machine. Read from the client, since a URL's query can override
   // both.

@@ -225,6 +225,7 @@ export interface AppInstallation {
   account: { id: number; login?: string; slug?: string; type?: string } | null;
   // "Organization", "User" or "Enterprise".
   target_type?: string;
+  repository_selection?: "all" | "selected";
   suspended_at: string | null;
   permissions?: Record<string, string>;
 }

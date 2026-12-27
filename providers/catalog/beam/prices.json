@@ -1,0 +1,27 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "linux",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "beam-16vcpu-ubuntu-2404",
+        "beam-2vcpu-ubuntu-2404",
+        "beam-32vcpu-ubuntu-2404",
+        "beam-4vcpu-ubuntu-2404",
+        "beam-8vcpu-ubuntu-2404"
+      ],
+      "from": "2026-12-26",
+      "source": "https://docs.beam.cloud/v2/vm/github-runners",
+      "note": "Listed as $0.003 a minute for a 2 vCPU runner. Billed per second."
+    }
+  ]
+}
