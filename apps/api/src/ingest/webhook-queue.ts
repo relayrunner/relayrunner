@@ -17,6 +17,7 @@
 import { sendUninstallEvent } from "../operator/product-events.ts";
 import { routeIdFromLabels, routeLabel, usesRelayRunner } from "../routing/labels.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
+import { withTimeLimit } from "../time-limit.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq, isNull } from "drizzle-orm";
@@ -81,6 +82,12 @@ import { forgetGitHubTokens } from "../github/user-tokens.ts";
 // error so the dead letter can say why it failed.
 export const MAX_RETRIES = 6;
 
+// A delivery takes seconds, or half a minute when GitHub or the database is slow. One that never ends
+// would hold its batch until Cloudflare stops it after 10 minutes or more. That counts as a failed
+// batch, and Cloudflare answers those by running fewer at a time, down to one: on 2026-12-27 hung
+// batches stopped the whole queue for 9 minutes.
+const PROCESS_LIMIT_MS = 60_000;
+
 /**
  * Handle one batch from the webhook queue or its DLQ. Never throws. The messages run side by side,
  * since processing never depends on arrival order, so a slow one doesn't hold up the pick events
@@ -132,7 +139,9 @@ function processMessage(env: Env, msg: Message<WebhookMessage>) {
     };
     try {
       const outcome = await traced("webhook.process", webhookAttributes(msg), () =>
-        processWebhook(env, msg.body, { retry: msg.attempts > 1 }),
+        withTimeLimit(PROCESS_LIMIT_MS, "the webhook's work", () =>
+          processWebhook(env, msg.body, { retry: msg.attempts > 1 }),
+        ),
       );
       msg.ack();
       // A job that asked for one of our routes but found none is processed, but worth a look.

@@ -7,6 +7,7 @@ import {
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
+import { withTimeLimit } from "../time-limit.ts";
 
 // 1/16 vCPU, 256 MiB: the CLI only waits on Blacksmith's API.
 const INSTANCE = "lite";
@@ -48,7 +49,7 @@ export class BlacksmithSyncer extends AppObject {
         });
       const port = container.getTcpPort(BLACKSMITH_PORT);
       await waitForHealth(port);
-      const body = await withTimeout(RUN_TIMEOUT_MS, "the CLI", async (signal) => {
+      const body = await withTimeLimit(RUN_TIMEOUT_MS, "the CLI", async (signal) => {
         const response = await port.fetch("http://blacksmith/run", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -65,7 +66,7 @@ export class BlacksmithSyncer extends AppObject {
       return { ok: false, reason: "error", message: `the Blacksmith container failed: ${message}` };
     } finally {
       if (container.running)
-        await withTimeout(DESTROY_TIMEOUT_MS, "stopping the container", () =>
+        await withTimeLimit(DESTROY_TIMEOUT_MS, "stopping the container", () =>
           container.destroy(),
         ).catch(() => undefined);
     }
@@ -76,7 +77,7 @@ async function waitForHealth(port: Fetcher) {
   const deadline = Date.now() + BOOT_TIMEOUT_MS;
   for (;;) {
     try {
-      const ok = await withTimeout(HEALTH_TIMEOUT_MS, "the health check", async (signal) => {
+      const ok = await withTimeLimit(HEALTH_TIMEOUT_MS, "the health check", async (signal) => {
         const response = await port.fetch("http://blacksmith/health", { signal });
         await response.body?.cancel();
         return response.ok;
@@ -87,28 +88,6 @@ async function waitForHealth(port: Fetcher) {
     }
     if (Date.now() > deadline) throw new Error("the container didn't start");
     await new Promise((resolve) => setTimeout(resolve, 500));
-  }
-}
-
-// Runs `work`, aborting its signal and rejecting after `ms`. The timer is cleared when the work
-// ends: a pending timer (such as AbortSignal.timeout's) keeps the Durable Object running.
-export async function withTimeout<T>(
-  ms: number,
-  what: string,
-  work: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  const controller = new AbortController();
-  const timedOut = new Promise<never>((_, reject) =>
-    controller.signal.addEventListener("abort", () => reject(controller.signal.reason)),
-  );
-  const timer = setTimeout(
-    () => controller.abort(new Error(`${what} didn't answer within ${Math.round(ms / 1000)}s`)),
-    ms,
-  );
-  try {
-    return await Promise.race([work(controller.signal), timedOut]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -127,7 +106,7 @@ export function blacksmithSyncer(env: Env, workspaceId: string) {
   const namespace = env.BLACKSMITH_SYNCER;
   if (!namespace) return undefined;
   return (request: CliRequest) =>
-    withTimeout(CALL_TIMEOUT_MS, "the Blacksmith container", () =>
+    withTimeLimit(CALL_TIMEOUT_MS, "the Blacksmith container", () =>
       namespace.get(namespace.idFromName(workspaceId)).run(request),
     );
 }

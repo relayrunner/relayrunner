@@ -160,8 +160,8 @@
   ],
   // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
   // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
-  // crons' D1 work. The one every minute copies D1 to Postgres. src/index.ts tells them apart by the
-  // cron string and lists what each one runs.
+  // crons' D1 work. The one every minute checks the webhook queue and copies the database
+  // (docs/postgres.md). src/index.ts tells them apart by the cron string and lists what each one runs.
   "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what
