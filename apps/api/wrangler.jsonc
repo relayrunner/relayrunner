@@ -438,8 +438,8 @@
         // Coding agents sign in as an admin of this org's workspace (src/routes/staging.ts).
         // Staging only: anyone holding the agents' Access token could sign in where it's set.
         "STAGING_AGENT_ORG": "relayrunner",
-        // The app runs on Postgres here, ahead of production (docs/postgres.md).
-        "APP_DATABASE": "postgres",
+        // A rehearsal of going back to D1 (docs/postgres.md). Not for main.
+        "APP_DATABASE": "d1",
         // Copies what changes there back to D1, so staging can go back.
         "APP_DATABASE_COPY": "closing",
       },
