@@ -319,7 +319,7 @@ export function RunnerOrderEditor({
               <div
                 aria-busy={switching}
                 className={cn(
-                  "overflow-hidden rounded-lg border bg-card transition-opacity",
+                  "@container/order overflow-hidden rounded-lg border bg-card transition-opacity",
                   switching && "pointer-events-none opacity-60",
                 )}
               >
@@ -690,22 +690,21 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
-/** The order's columns: drag grip, runner, usage this month, spend cap, options. */
-const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_5.5rem_1.5rem]";
+// The order's columns: drag grip, runner, usage this month, spend cap, options.
+// The aside can leave as little room as a phone. Move usage below the runner in that case.
+const GRID =
+  "grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_1.5rem] gap-x-2 @min-[34rem]/order:grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(0,14rem)_5.5rem_1.5rem] @min-[34rem]/order:gap-x-3";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
   return (
     <div
       aria-hidden
-      className={cn(
-        "grid items-center gap-3 border-b px-3 py-2 text-xs text-muted-foreground",
-        GRID,
-      )}
+      className={cn("grid items-center border-b px-3 py-2 text-xs text-muted-foreground", GRID)}
     >
       <span />
       <span>Runner</span>
-      <span>Usage</span>
+      <span className="@max-[34rem]/order:hidden">Usage</span>
       <span>Cap</span>
       <span />
     </div>
@@ -829,18 +828,17 @@ function StepRow({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        // One column that can shrink, so the notes wrap on a phone where the row above is wider.
         "relative grid grid-cols-[minmax(0,1fr)] bg-card",
         isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
       )}
     >
       {handoff && (
-        <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pl-[3.25rem] text-[11.5px] text-muted-foreground">
-          <ArrowDownIcon aria-hidden className="size-3" />
+        <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pr-3 pl-10 @min-[34rem]/order:pl-[3.25rem] text-[11.5px] text-muted-foreground">
+          <ArrowDownIcon aria-hidden className="size-3 shrink-0" />
           {handoff}
         </div>
       )}
-      <div className={cn("grid items-center gap-3 px-3 py-2.5", GRID)}>
+      <div className={cn("grid items-center gap-y-1.5 px-3 py-2.5", GRID)}>
         {editable ? (
           <button
             ref={setActivatorNodeRef}
@@ -858,8 +856,8 @@ function StepRow({
         <div className={cn("flex min-w-0 items-center gap-2.5", step.skipped && "opacity-60")}>
           <ProviderMark provider={step.key} />
           <div className="grid min-w-0">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h2 className="truncate text-sm font-medium">{label}</h2>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <h2 className="text-sm font-medium wrap-anywhere">{label}</h2>
               {method && <StepMethod method={method} />}
             </div>
             {verdict?.state === "next" ? (
@@ -874,7 +872,7 @@ function StepRow({
             ) : null}
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
           <UsageCell
             step={step}
             account={account}
@@ -961,7 +959,7 @@ function StepRow({
         )}
       </div>
       {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
-        <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
+        <div className="grid gap-1 pr-3 pb-2.5 pl-10 @min-[34rem]/order:pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
@@ -1359,8 +1357,7 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
   return (
-    // On a phone the count goes under the squares, so the squares get the cell's full width.
-    <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center">
+    <div className="flex min-w-0 flex-1 items-center gap-1.5">
       <div
         role="img"
         aria-label={`${busy} of ${total} job slots running`}
@@ -1387,7 +1384,7 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
             />
           ))}
       </div>
-      <span className={cn(MONO, "shrink-0 sm:ml-auto sm:pl-3")}>
+      <span className={cn(MONO, "shrink-0 ml-auto pl-3")}>
         {total - busy} of {total} free
       </span>
     </div>
@@ -1499,10 +1496,10 @@ function CapCell({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="inline-flex min-h-7 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[13px] wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {capLabel(cap)}
-          <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-3">

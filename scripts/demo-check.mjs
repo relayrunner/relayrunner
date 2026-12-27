@@ -139,6 +139,18 @@ async function check(context, address) {
   });
   if (overflow > 0) found.add(`overflows a phone by ${overflow}px`);
   for (const problem of found) problems.push(`${address} ${problem}`);
+  // The order clips its contents, so an offscreen button wouldn't widen the page.
+  if (new URL(page.url()).pathname === "/demo/router") {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const fits = await page.getByRole("list", { name: "Runner order" }).evaluate((order) => {
+      const bounds = order.getBoundingClientRect();
+      return [...order.querySelectorAll("button")].every((button) => {
+        const { left, right } = button.getBoundingClientRect();
+        return left >= bounds.left && right <= bounds.right;
+      });
+    });
+    if (!fits) problems.push(`${address} clips runner controls on a phone`);
+  }
   await page.close();
 }
 
