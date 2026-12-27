@@ -2,7 +2,7 @@ import { pollActionsUsage } from "./providers/minutes/actions-billing.ts";
 import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
-import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
+import { queueName, WEBHOOK_QUEUE, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { copiesAppDatabase, withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
@@ -53,6 +53,7 @@ import {
 } from "./telemetry/export.ts";
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
 import { checkWebhookQueue } from "./ingest/webhook-queue-check.ts";
+import { handOffWebhooks } from "./ingest/webhook-handoff.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
@@ -118,6 +119,8 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
       batch as MessageBatch<HistoryMessage>,
       env,
     );
+  const isWebhooks = queue === WEBHOOK_QUEUE;
+  if (isWebhooks && (await handOffWebhooks(batch as MessageBatch<WebhookMessage>, env))) return;
   // Webhooks, signal rollups and trace exports work out jobs' providers (environmentFor), so
   // operator-added providers have to be loaded here too, not only for dashboard routes.
   await loadCatalog(createDb(env.DB));
@@ -128,7 +131,8 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
   if (queue === JOB_LOG_QUEUE) return handleJobLogBatch(batch as MessageBatch<JobLogMessage>, env);
   if (queue === OPERATOR_PINGS_QUEUE)
     return handleOperatorPingBatch(batch as MessageBatch<OperatorPingMessage>, env);
-  return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env);
+  // Dead letters, and webhooks that couldn't be handed off, which may have been processed all the same.
+  return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env, { repeated: isWebhooks });
 }
 
 export default {

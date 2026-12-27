@@ -46,8 +46,10 @@
   },
   "upload_source_maps": true,
   // Requests run near Postgres, because one makes several queries in a row. Queues and crons don't
-  // use this.
+  // use this, so webhooks are sent from their queue to this Worker as requests, over SELF
+  // (src/ingest/webhook-handoff.ts).
   "placement": { "region": "aws:us-east-1" },
+  "services": [{ "binding": "SELF", "service": "relayrunner-api" }],
   // The deployed version's id, which every log line carries as `version` (src/log.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
@@ -422,6 +424,7 @@
       // Requests run near the databases, because one makes several queries in a row. This is
       // Postgres's region, and D1 is in the same part of the world. Queues and crons don't use it.
       "placement": { "region": "aws:us-east-1" },
+      "services": [{ "binding": "SELF", "service": "relayrunner-api-staging" }],
       // Cloudflare's own logs only: staging stays out of Grafana.
       "observability": {
         "enabled": true,

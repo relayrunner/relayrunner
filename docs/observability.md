@@ -8,7 +8,7 @@ Cloudflare traces every invocation on its own: fetch handlers, queue batches, cr
 
 | Span                  | Where                                        | Tagged with                                                                |
 | --------------------- | -------------------------------------------- | -------------------------------------------------------------------------- |
-| `webhook.process`     | API queue consumer, one per delivery         | `github.event`, `github.action`, `github.delivery_id`, repo, job, run, lag |
+| `webhook.process`     | Webhook batch request, one per delivery      | `github.event`, `github.action`, `github.delivery_id`, repo, job, run, lag |
 | `webhook.dead_letter` | API DLQ consumer, one per dead letter        | Same as above                                                              |
 | `router.route`        | `Router.route`, one per routing decision     | Workspace, repo, run, the runner and step chosen, or the reason for none   |
 | `pick.run`            | `PickRunner` alarm, one per pick runner      | Job, repo, attempt, result (`routed`, `no_runner`, `error`...), runner     |
@@ -91,6 +91,8 @@ A relay job is claimed when a pick runner (`apps/api/src/durable-objects/pick-ru
 The 15-minute sweep logs `sweep.relays_waiting`: relays queued over 5 minutes that are still being tried (`active`) or that it started again (`rescued`), and the ones that don't count as waiting: relays that used up their attempts (`exhausted`), and relays a rescue found already started or gone on GitHub while our row still says queued because their later webhooks never arrived (`settled`). Two sweeps in a row with any waiting raise the `relays:unclaimed` health issue, which posts to the operator Slack webhook and email. When it clears, only Slack hears.
 
 Every minute, `checkWebhookQueue` (`apps/api/src/ingest/webhook-queue-check.ts`) logs `webhook.queue_stalled` and fails when over 200 webhooks wait and the oldest is over 2 minutes old. Look for batches that failed or ran for minutes: Cloudflare runs fewer batches at a time while they fail, and a hung one can hold the last slot. Once the cause is gone, pausing and resuming the queue's delivery starts it at once, and no webhook is lost. A delivery that takes over a minute is stopped and retried (`PROCESS_LIMIT_MS` in `webhook-queue.ts`), so it can't hold its batch.
+
+The consumer sends each batch to the API Worker's own `fetch`, which runs near the database (`apps/api/src/ingest/webhook-handoff.ts`), so a delivery's lines belong to a `POST /api/internal/webhook-batch` request. `webhook.handoff_failed` says that didn't work: the consumer processed the batch itself, or retried it when no answer came within two minutes. A few during a deploy are normal, because the two sides can be different versions.
 
 The same sweep logs `sweep.unfinished_jobs`. GitHub sometimes never delivers a job's `in_progress` or `completed` webhook, which leaves the job looking queued or running on the Runners page and keeps its spend out of the totals. Each job left open over an hour is checked against GitHub at most once an hour and saved as its webhook would have saved it (`apps/api/src/ingest/unfinished-jobs.ts`). A steady `settled` count means webhooks are going missing.
 
