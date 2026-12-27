@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type LiveJob, NO_LIVE_JOBS } from "@/lib/live-jobs";
-import { runningSummary } from "@/lib/running-now";
+import { hasOwnRunner, runningSummary } from "@/lib/running-now";
 
 const job = {} as LiveJob;
 
@@ -19,4 +19,12 @@ describe("runningSummary", () => {
     expect(runningSummary(undefined, true).tone).toBe("unknown");
     expect(runningSummary(NO_LIVE_JOBS, true).tone).toBe("unknown");
   });
+});
+
+test("hasOwnRunner needs a runner that wasn't removed", () => {
+  const removed = { revokedAt: "2026-12-01T00:00:00Z" };
+  expect(hasOwnRunner([removed, { revokedAt: null }])).toBe(true);
+  expect(hasOwnRunner([removed])).toBe(false);
+  expect(hasOwnRunner([])).toBe(false);
+  expect(hasOwnRunner(undefined)).toBe(false);
 });

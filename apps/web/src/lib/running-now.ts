@@ -1,4 +1,5 @@
 import type { LiveJobs } from "@/lib/live-jobs";
+import type { Machine } from "@/lib/machines";
 
 export const jobs = (n: number) => `${n} ${n === 1 ? "job" : "jobs"}`;
 
@@ -12,3 +13,7 @@ export function runningSummary(live: LiveJobs | undefined, failed: boolean) {
     return { tone: "queued", title: `${jobs(queued.length)} queued, none running` } as const;
   return { tone: "idle", title: "Nothing is running right now" } as const;
 }
+
+/** Whether the Runners page lists live jobs: only with a runner that wasn't removed. */
+export const hasOwnRunner = (machines: Pick<Machine, "revokedAt">[] | undefined) =>
+  !!machines?.some((machine) => !machine.revokedAt);

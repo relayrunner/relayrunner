@@ -7,8 +7,9 @@ import { Card } from "@/components/ui/card";
 import { authDisabled } from "@/lib/auth-client";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { getLiveJobs, NO_LIVE_JOBS } from "@/lib/live-jobs";
+import { machinesQuery } from "@/lib/machines";
 import { queryClient } from "@/lib/query";
-import { jobs, runningSummary } from "@/lib/running-now";
+import { hasOwnRunner, jobs, runningSummary } from "@/lib/running-now";
 import { cn } from "@/lib/utils";
 
 // Once a minute, to keep the database load down.
@@ -32,6 +33,9 @@ const DOT = {
 /** Whether any job is running or queued right now, whatever range the rest of the page shows. */
 export function RunningNow() {
   const { data, isError } = useQuery(runningNowQuery);
+  // The Runners page lists the jobs only once the workspace has a runner of its own. History lists
+  // them for everyone, so it's the link until that's known.
+  const ownRunners = hasOwnRunner(useQuery(machinesQuery).data?.machines);
   useLiveRefresh(
     () => queryClient.refetchQueries({ queryKey: runningNowQuery.queryKey, exact: true }),
     { intervalMs: REFRESH_MS, enabled: !authDisabled },
@@ -49,6 +53,8 @@ export function RunningNow() {
   const { running, queued, environments } = isError || !data ? NO_LIVE_JOBS : data;
   const envs = new Map(environments.map((env) => [env.key, env]));
   const more = running.length - SHOWN;
+  const link =
+    "ml-auto flex shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground";
   return (
     <Card
       aria-label="Right now"
@@ -69,13 +75,22 @@ export function RunningNow() {
             </>
           )}
         </span>
-        <Link
-          to="/runners"
-          className="ml-auto flex shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground"
-        >
-          {more > 0 ? `View all ${running.length}` : "View runners"}
-          <ArrowRightIcon aria-hidden className="size-3.5" />
-        </Link>
+        {ownRunners ? (
+          <Link to="/runners" className={link}>
+            {more > 0 ? `View all ${running.length}` : "View runners"}
+            <ArrowRightIcon aria-hidden className="size-3.5" />
+          </Link>
+        ) : (
+          <Link
+            to="/history"
+            search={tone === "running" || tone === "queued" ? { result: "running" } : {}}
+            className={link}
+          >
+            {/* History lists runs, so the count of jobs would be wrong there. */}
+            {more > 0 ? "View all" : "View history"}
+            <ArrowRightIcon aria-hidden className="size-3.5" />
+          </Link>
+        )}
       </div>
       {running.slice(0, SHOWN).map((job) => (
         <JobRow
