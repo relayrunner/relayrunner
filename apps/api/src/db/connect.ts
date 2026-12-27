@@ -4,6 +4,7 @@ import { log } from "../log.ts";
 import { copyingTo } from "../postgres-copy/state.ts";
 import { markUnsaved } from "./errors.ts";
 import { postgresD1 } from "./postgres.ts";
+import { aroundRuns } from "./retry.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -34,15 +35,14 @@ export function withAppDatabase(bindings: Bindings): Env {
     };
   }
   // Asked once for connections that open together.
-  let finished: Promise<void> | undefined;
+  const finished = once((client: Client) => copyFinished(bindings, client));
   return {
     ...env,
     DB: postgresD1(async () => {
       const client = await connect(env.APP_DB!);
       try {
-        await (finished ??= copyFinished(bindings, client));
+        await finished(client);
       } catch (error) {
-        finished = undefined;
         client.end().catch(() => {});
         throw error;
       }
@@ -84,6 +84,7 @@ async function copyFinished(bindings: Bindings, client: Client) {
 
 /** The same the other way, right after going back to D1 (src/postgres-copy/finish-back.ts). */
 async function copyBackFinished(bindings: Bindings) {
+  if (complete.has(bindings.APP_DB!)) return;
   const { finishCopyBack } = await import("../postgres-copy/finish-back.ts");
   await orTryLater(finishCopyBack(bindings));
   complete.add(bindings.APP_DB!);
@@ -103,10 +104,10 @@ async function orTryLater(finishing: Promise<boolean>) {
 }
 
 /** Runs `work` for the first caller, and again only when it failed. */
-function once(work: () => Promise<void>) {
+function once<A extends unknown[]>(work: (...args: A) => Promise<void>) {
   let done: Promise<void> | undefined;
-  return () =>
-    (done ??= work().catch((error) => {
+  return (...args: A) =>
+    (done ??= work(...args).catch((error) => {
       done = undefined;
       throw error;
     }));
@@ -114,38 +115,22 @@ function once(work: () => Promise<void>) {
 
 /** `d1`, where every query first waits until `ready` is done. */
 function waitingD1(d1: D1Database, ready: () => Promise<void>): D1Database {
-  const real = new WeakMap<object, D1PreparedStatement>();
-  const after =
-    <A extends unknown[], T>(run: (...args: A) => Promise<T>) =>
-    async (...args: A) => {
-      await ready().catch((error) => {
-        // The query wasn't sent, so a write can run again too.
-        throw markUnsaved(error);
-      });
-      return run(...args);
-    };
-  const wrap = (statement: D1PreparedStatement) => {
-    const method = (name: "first" | "all" | "run" | "raw") =>
-      after((statement[name] as (...args: unknown[]) => Promise<unknown>).bind(statement));
-    const waiting = {
-      bind: (...values: unknown[]) => wrap(statement.bind(...values)),
-      first: method("first"),
-      all: method("all"),
-      run: method("run"),
-      raw: method("raw"),
-    } as D1PreparedStatement;
-    real.set(waiting, statement);
-    return waiting;
+  const after = async <T>(run: () => Promise<T>) => {
+    await ready().catch((error) => {
+      // The query wasn't sent, so a write can run again too.
+      throw markUnsaved(error);
+    });
+    return run();
   };
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    aroundRuns(statement, after, wrap);
   const over = (db: D1Database | D1DatabaseSession) => ({
     prepare: (sql: string) => wrap(db.prepare(sql)),
-    batch: after((statements: D1PreparedStatement[]) =>
-      db.batch(statements.map((statement) => real.get(statement)!)),
-    ),
+    batch: (statements: D1PreparedStatement[]) => after(() => db.batch(statements)),
   });
   return {
     ...over(d1),
-    exec: after((sql: string) => d1.exec(sql)),
+    exec: (sql: string) => after(() => d1.exec(sql)),
     withSession: () => {
       // A replica may not have the last rows yet, and a bookmark from before doesn't ask for them.
       const session = d1.withSession("first-primary");

@@ -228,12 +228,10 @@ export class ToD1 extends Run {
         const batch = [...steps.flatMap(({ gone }) => gone), ...steps.flatMap(({ rows }) => rows)];
         const [, , ...results] = await this.timed(() =>
           this.d1.batch<Row>([
-            // What an older run had already sent would undo what a newer one saved. SQLite has no
-            // other way to fail outside a trigger than JSON that doesn't parse.
+            // What an older run had already sent would undo what a newer one saved. `runs` can't be
+            // null, so then nothing in the batch is.
             this.d1
-              .prepare(
-                `select json(iif(runs = ?, '1', 'superseded')) from postgres_copy_run where id = 1`,
-              )
+              .prepare("update postgres_copy_run set runs = iif(runs = ?, runs, null) where id = 1")
               .bind(this.number),
             this.d1.prepare("pragma defer_foreign_keys = on"),
             ...batch.map(({ statement }) => statement),
@@ -246,7 +244,7 @@ export class ToD1 extends Run {
         }
         return { changed, sqlMs: results.reduce((sum, { meta }) => sum + meta.duration, 0) };
       } catch (error) {
-        if (await this.wasOvertaken(error)) throw new Superseded();
+        if (causedBy(error, /postgres_copy_run\.runs/)) throw new Superseded();
         if (!isRefused(error)) throw error;
         if (entries.length === 1) {
           await this.leaveOver(entries[0]!.table, [entries[0]!.key], String(error));
@@ -261,12 +259,6 @@ export class ToD1 extends Run {
       changed: new Set([...first.changed, ...second.changed]),
       sqlMs: first.sqlMs + second.sqlMs,
     };
-  }
-
-  private async wasOvertaken(error: unknown) {
-    if (!causedBy(error, /malformed JSON/)) return false;
-    const { rows } = await this.read("select runs from postgres_copy_run where id = 1");
-    return rows[0]?.runs !== this.number;
   }
 
   /** The statements that make one table's rows the same as these. */

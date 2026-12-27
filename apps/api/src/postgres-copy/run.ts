@@ -5,7 +5,6 @@
 import type { Client } from "pg";
 import { isRetryable } from "../db/errors.ts";
 import { log } from "../log.ts";
-import { copyingTo } from "./state.ts";
 import { type CopiedTable, TABLES } from "./tables.ts";
 
 export type Side = "postgres" | "d1";
@@ -84,7 +83,7 @@ export const STATE = `
   );`;
 
 /** Starts copying to the other database from the beginning. */
-export const TURN = `with again as (delete from d1_copy.progress)
+const TURN = `with again as (delete from d1_copy.progress)
   update d1_copy.state set
     change_position = 0, copying_to = $1, refused_to = null, closing = false, d1_runs = 0`;
 
@@ -210,15 +209,11 @@ export abstract class Run {
         where refused_to is null and copying_to is not null and copying_to <> $1`,
       [this.to],
     );
-    if (await this.isRefused()) throw new Error(REFUSED);
-  }
-
-  private async isRefused() {
     const { rowCount } = await this.client.query(
       "select 1 from d1_copy.state where refused_to <> $1",
       [this.to],
     );
-    return rowCount === 1;
+    if (rowCount) throw new Error(REFUSED);
   }
 
   /** When the app has changed databases, copying changes direction: what was the copy is now right. */
@@ -267,33 +262,93 @@ export abstract class Run {
 
   /**
    * Has one request finish the copy when the app changes databases, while the others wait for it.
-   * `attempt` answers false when another one took the lease. Answers whether the app can go on.
+   * Answers whether the app can go on.
    */
-  protected async oneFinishes(attempt: () => Promise<boolean | "unready">) {
+  protected async oneFinishes(steps: {
+    /** Why the copy can't be finished within seconds, if it can't. */
+    unready: () => Promise<string | undefined>;
+    /** Stops the old database's writes, copies the last rows and turns the copy around. */
+    finish: () => Promise<void>;
+    /** Has the old database take writes again after a failure. */
+    letGo: (reason: unknown) => Promise<void>;
+  }) {
     const until = Date.now() + FINISH_WAIT_MS;
     for (;;) {
-      if ((await copyingTo(this.client)) !== this.to) return true;
-      if (await this.isRefused()) {
-        log.warn("postgres_copy.unready", REFUSED, { to: this.to });
-        return false;
-      }
+      const { rows } = await this.client.query(
+        `select copying_to, refused_to <> $1 as refused,
+            holder like 'finish %' and held_until >= $2 as finishing from d1_copy.state`,
+        [this.to, Date.now()],
+      );
+      const { copying_to, refused, finishing } = rows[0];
+      if (copying_to !== this.to) return true;
+      if (refused) return this.refuse(REFUSED);
       // The databases are left to the request that's finishing, which copies the last changes.
-      if (!(await this.isFinishing())) {
-        const result = await attempt();
-        if (result) return result === true;
+      if (!finishing) {
+        // Asked before taking the lease, so the copier can go on until it's ready.
+        const problem = await steps.unready();
+        if (problem) return this.refuse(problem);
+        if (await this.takeOver()) {
+          await this.finishNow(steps);
+          return true;
+        }
       }
       if (Date.now() > until) return false;
       await sleep(250);
     }
   }
 
-  /** Whether another request that finishes the copy holds the lease. */
-  private async isFinishing() {
-    const { rowCount } = await this.client.query(
-      "select 1 from d1_copy.state where holder like 'finish %' and held_until >= $1",
-      [Date.now()],
+  protected refuse(reason: string) {
+    log.warn("postgres_copy.unready", "the app can't go on in the other database yet", {
+      to: this.to,
+      reason,
+    });
+    return false;
+  }
+
+  private async finishNow({ finish, letGo }: Parameters<Run["oneFinishes"]>[0]) {
+    const started = Date.now();
+    try {
+      await finish();
+    } catch (error) {
+      await letGo(error);
+      throw error;
+    } finally {
+      await this.release();
+    }
+    log.info("postgres_copy.finished", "the app goes on in the other database", {
+      to: this.to,
+      ...this.total,
+      durationMs: Date.now() - started,
+    });
+  }
+
+  /** Copies the last rows, once the old database takes no more writes. */
+  protected async copyRest(unready: () => Promise<string | undefined>) {
+    while (await this.copyChanges());
+    // Rows that swapped a unique value, or point at each other, can need another try.
+    for (let tries = 0; tries < 3; tries += 1) await this.retryLeftovers();
+    // Again, now that nothing can change: the old copier may have found something since.
+    const problem = await unready();
+    if (problem) throw new Error(`The copy can't be finished: ${problem}`);
+    await this.moveSequences();
+  }
+
+  /** What a copy in either direction still misses, if anything. */
+  protected async unfinished() {
+    const { tablesLeft, leftovers, missed } = await this.status();
+    if (tablesLeft.length || leftovers.length || missed.length)
+      return JSON.stringify({ tablesLeft, leftovers, missed });
+    if (await this.countOldColumns()) return "a table got a new column";
+    return undefined;
+  }
+
+  /** Has the copier go the other way from `pausedUntil`, in the transaction that ends this copy. */
+  protected async handOver(pausedUntil: number) {
+    await this.client.query(TURN, [this.to === "postgres" ? "d1" : "postgres"]);
+    await this.client.query(
+      "update d1_copy.state set holder = null, held_until = 0, paused_until = $1",
+      [pausedUntil],
     );
-    return rowCount === 1;
   }
 
   /** Takes the lease from the copier, which stops at its next step, but not from another request. */

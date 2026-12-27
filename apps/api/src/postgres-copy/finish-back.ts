@@ -10,7 +10,6 @@ import {
   IS_USED,
   OLD_WORKERS_MS,
   Superseded,
-  TURN,
 } from "./run.ts";
 import { copyingTo } from "./state.ts";
 import { LET_POSTGRES_GO, STOP_POSTGRES } from "./tables.ts";
@@ -39,61 +38,32 @@ class FinishBack extends ToD1 {
 
   async finishOrWait() {
     // Without a copier D1 has none of Postgres's rows, which is only right when there are none.
-    if (!(await copyingTo(this.client)) && (await this.client.query(IS_USED)).rows[0].used) {
-      this.refuse("nothing was ever copied to D1");
-      return false;
+    if (!(await copyingTo(this.client))) {
+      const { rows } = await this.client.query(IS_USED);
+      return rows[0].used ? this.refuse("nothing was ever copied to D1") : true;
     }
-    return this.oneFinishes(async () => {
-      // Asked before taking the lease, so the copier can go on until it's ready.
-      const reason = await this.unready();
-      if (reason) return this.refuse(reason);
-      return (await this.takeOver()) && this.finishNow();
+    return this.oneFinishes({
+      unready: () => this.unready(),
+      finish: async () => {
+        await this.recogniseD1();
+        // Most of them before Postgres stops, so Workers from before wait only for the last few.
+        while ((await this.copyChanges()) === CHANGES_AT_ONCE);
+        await this.transaction(() =>
+          this.client.query(`set local lock_timeout = '5s'; ${STOP_POSTGRES}`),
+        );
+        await this.copyRest(() => this.unready());
+        await this.turn();
+      },
+      letGo: () => this.letPostgresGo(),
     });
-  }
-
-  private refuse(reason: string) {
-    log.warn("postgres_copy.unready", "the app can't go back to D1 yet", { reason });
-    return "unready" as const;
-  }
-
-  private async finishNow() {
-    const started = Date.now();
-    try {
-      await this.recogniseD1();
-      // Most of them before Postgres stops, so Workers from before wait only for the last few.
-      while ((await this.copyChanges()) === CHANGES_AT_ONCE);
-      await this.transaction(() =>
-        this.client.query(`set local lock_timeout = '5s'; ${STOP_POSTGRES}`),
-      );
-      while (await this.copyChanges());
-      // Rows that point at each other can need another try.
-      for (let tries = 0; tries < 3; tries += 1) await this.retryLeftovers();
-      const problem = await this.unready();
-      if (problem) throw new Error(`The copy to D1 can't be finished: ${problem}`);
-      await this.moveSequences();
-      await this.turn();
-    } catch (error) {
-      await this.letPostgresGo();
-      throw error;
-    } finally {
-      await this.release();
-    }
-    log.info("postgres_copy.finished", "the app goes on in D1", {
-      ...this.total,
-      durationMs: Date.now() - started,
-    });
-    return true;
   }
 
   /**
-   * Why the copy can't be finished within seconds, if it can't. In the first minutes after the switch
-   * no table has been compared yet, and D1 still refuses writes.
+   * In the first minutes after the switch no table has been compared yet, and D1 still refuses writes.
    */
   private async unready() {
-    const { tablesLeft, leftovers, missed } = await this.status();
-    if (tablesLeft.length || leftovers.length || missed.length)
-      return JSON.stringify({ tablesLeft, leftovers, missed });
-    if (await this.countOldColumns()) return "a table got a new column";
+    const unfinished = await this.unfinished();
+    if (unfinished) return unfinished;
     if ((await this.unwatched()).length) return "not every change to Postgres was listed";
     return undefined;
   }
@@ -108,20 +78,17 @@ class FinishBack extends ToD1 {
       await this.client.query(`
         set local lock_timeout = '5s';
         delete from app_migrations.foreign_key;
-        insert into app_migrations.foreign_key (sql)
-          select format('alter table %s add constraint %I %s not valid', conrelid::regclass, conname,
-              regexp_replace(pg_get_constraintdef(oid), ' NOT VALID$', ''))
-            from pg_constraint where contype = 'f' and connamespace = current_schema()::regnamespace;
         do $$ declare key record; begin
-          for key in select conrelid::regclass as name, conname from pg_constraint
-            where contype = 'f' and connamespace = current_schema()::regnamespace
-          loop execute format('alter table %s drop constraint %I', key.name, key.conname); end loop;
+          for key in select conrelid::regclass as name, conname,
+              regexp_replace(pg_get_constraintdef(oid), ' NOT VALID$', '') as definition
+            from pg_constraint where contype = 'f' and connamespace = current_schema()::regnamespace
+          loop
+            insert into app_migrations.foreign_key (sql) values (
+              format('alter table %s add constraint %I %s not valid', key.name, key.conname, key.definition));
+            execute format('alter table %s drop constraint %I', key.name, key.conname);
+          end loop;
         end $$`);
-      await this.client.query(TURN, ["postgres"]);
-      await this.client.query(
-        "update d1_copy.state set holder = null, held_until = 0, paused_until = $1",
-        [Date.now() + OLD_WORKERS_MS],
-      );
+      await this.handOver(Date.now() + OLD_WORKERS_MS);
     });
   }
 

@@ -457,16 +457,14 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(pages).toHaveLength(TABLES.length);
     await expectNoScans(DB, [...lookups, ...pages]);
 
-    // With statistics on only one index, and saying 18 rows, D1 read and sorted a whole big table.
+    // With no statistics on the key, and another index saying 18 rows, D1 read and sorted whole tables.
     await d1("delete from sqlite_stat1");
     await d1(
-      "insert into sqlite_stat1 values ('route_decision', 'route_decision_created_idx', '18 1')",
+      `insert into sqlite_stat1 select tbl_name, name, '18 1 1 1' from sqlite_master
+        where type = 'index' and name not like 'sqlite_%'`,
     );
     await d1("analyze sqlite_schema");
-    await expectNoScans(
-      DB,
-      pages.filter((sql) => sql.includes('"route_decision"')),
-    );
+    await expectNoScans(DB, pages);
   });
 
   test("copies a table again when a migration gave it a column", async () => {
