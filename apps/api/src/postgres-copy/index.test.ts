@@ -250,6 +250,22 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
     expect(await query("select day from actions_usage_day")).toHaveLength(44);
   });
 
+  test("leaves over a row with a fraction in a whole number of its key", async () => {
+    for (const day of [1, 2, 2.5, 3])
+      await d1(
+        "insert into runner_wait_day (day, provider, platform, vcpus, installation_id) values (?, 'a', 'linux', 0.5, 1)",
+        day,
+      );
+    const leftovers = [{ table_name: "runner_wait_day", rows: 1 }];
+    expect(await copy()).toMatchObject({ tablesLeft: [], leftovers });
+    // Also when its change is on the list.
+    await d1("update runner_wait_day set jobs = 2");
+    expect(await copy()).toMatchObject({ leftovers });
+    expect(await query("select day, vcpus, jobs from runner_wait_day order by day")).toEqual(
+      [1, 2, 3].map((day) => ({ day, vcpus: 0.5, jobs: 2 })),
+    );
+  });
+
   test("many rows waiting for a unique value don't stop the copy", async () => {
     await copy();
     await query(

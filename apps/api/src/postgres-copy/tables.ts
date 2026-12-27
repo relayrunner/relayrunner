@@ -53,6 +53,8 @@ export interface CopiedTable {
   name: string;
   columns: string[];
   key: string[];
+  /** The key's columns that hold whole numbers, by position. SQLite also keeps a 0.5 there. */
+  wholeKeys: number[];
   /**
    * What D1 reads a page from, always by the key: while D1's statistics say a table is small, it can
    * otherwise read and sort all of it for each page.
@@ -81,6 +83,7 @@ export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }
     name,
     columns: columns.map((column) => column.name),
     key: key.map((column) => column.name),
+    wholeKeys: key.flatMap((column, i) => (column.getSQLType() === "integer" ? [i] : [])),
     pages: `"${name}" ${isOwnId ? "not indexed" : `indexed by "sqlite_autoindex_${name}_1"`}`,
     tracked: TRACKED.has(name),
     parent: parents.has(name),

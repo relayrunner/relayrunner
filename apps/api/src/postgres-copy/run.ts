@@ -603,15 +603,24 @@ export const keyScope = (table: CopiedTable, keys: string[], at = 2): Scope => (
   params: [
     JSON.stringify(
       // Postgres has no row with a key it can't hold.
-      keys.filter(isHoldable).map((key) => {
-        const values = JSON.parse(key) as Key;
-        return Object.fromEntries(table.key.map((column, i) => [column, values[i]]));
-      }),
+      keys
+        .filter((key) => isHoldable(table, key))
+        .map((key) => {
+          const values = JSON.parse(key) as Key;
+          return Object.fromEntries(table.key.map((column, i) => [column, values[i]]));
+        }),
     ),
   ],
 });
 
-/** Whether Postgres can hold this JSON as text: no NUL, and no half of a surrogate pair. */
-export const isHoldable = (json: string) => !/\\u(0000|d[89a-f])/i.test(json);
+/**
+ * Whether Postgres can hold a row's key (a JSON list): no NUL or half of a surrogate pair in its text,
+ * and no fraction in a whole number.
+ */
+export function isHoldable({ wholeKeys }: CopiedTable, key: string) {
+  if (/\\u(0000|d[89a-f])/i.test(key)) return false;
+  const values = JSON.parse(key) as Key;
+  return wholeKeys.every((i) => Number.isInteger(Number(values[i])));
+}
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

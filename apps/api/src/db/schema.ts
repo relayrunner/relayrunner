@@ -1084,8 +1084,8 @@ export const runnerWaitDay = sqliteTable(
     provider: text("provider").notNull(),
     // linux, arm, windows, windows-arm, macos, or other.
     platform: text("platform").notNull(),
-    // 0 when the label doesn't say.
-    vcpus: integer("vcpus").notNull(),
+    // 0 when the label doesn't say. The smallest runners have half of one.
+    vcpus: real("vcpus").notNull(),
     installationId: integer("installation_id")
       .notNull()
       .references(() => githubInstallation.id, { onDelete: "cascade" }),
