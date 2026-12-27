@@ -111,6 +111,7 @@ import {
 } from "@/lib/spend-caps";
 import {
   allFreeMinutesQuery,
+  freeMinutesUnit,
   counted,
   type DirectMinutes,
   type FreeMinutes,
@@ -125,7 +126,8 @@ import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { type ProviderSpend, resetProviderSpend, setResetDay } from "@/lib/provider-spend";
-import { utcShortDate } from "@/lib/time-zone";
+import { runsOutAt } from "@/lib/minutes-pace";
+import { shortDate, utcShortDate } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -1186,20 +1188,39 @@ function MinutesBar({
   used,
   quota,
   direct,
+  unit,
+  outAt,
 }: {
   used: number;
   quota: number;
   /** Minutes from jobs that skipped the router, named on hover. */
   direct?: DirectMinutes | null;
+  /** Named under the bar when the provider doesn't count plain minutes. */
+  unit?: string;
+  /** When the bar fills at this pace, from `runsOutAt`. */
+  outAt: number | null;
 }) {
   const text = `${n(used)} / ${n(quota)} min`;
+  const note = [
+    unit && unit !== "min" ? unit : null,
+    outAt === null ? null : `runs out around ${shortDate(outAt)}`,
+  ].filter((part) => part !== null);
   return (
-    <>
-      <Track used={used} of={quota} label={`${n(used)} of ${n(quota)} included minutes used`} />
-      <span className={MONO}>
-        {direct && direct.minutes >= 0.5 ? <DirectHover direct={direct}>{text}</DirectHover> : text}
-      </span>
-    </>
+    <div className="grid min-w-0 flex-1 gap-0.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Track used={used} of={quota} label={`${n(used)} of ${n(quota)} included minutes used`} />
+        <span className={MONO}>
+          {direct && direct.minutes >= 0.5 ? (
+            <DirectHover direct={direct}>{text}</DirectHover>
+          ) : (
+            text
+          )}
+        </span>
+      </div>
+      {note.length > 0 && (
+        <span className="text-[11.5px] text-muted-foreground">{note.join(" · ")}</span>
+      )}
+    </div>
   );
 }
 
@@ -1252,8 +1273,25 @@ function UsageCell({
     const quota = hasQuota(account) ? account.quotaMinutes! : null;
     const billed = account.netAmount;
     if (cap.kind === "usd") return <DollarBar spent={billed} cap={cap.usd} />;
-    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0))
-      return <MinutesBar used={account.usedMinutes} quota={barQuota(cap, quota)} />;
+    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0)) {
+      const shown = barQuota(cap, quota);
+      const { projection } = account;
+      return (
+        <MinutesBar
+          used={account.usedMinutes}
+          quota={shown}
+          outAt={runsOutAt(
+            account.usedMinutes,
+            shown,
+            account.cycleStart,
+            projection?.resetsAt ?? null,
+            Date.now(),
+            // GitHub's own forecast is for the included minutes, not for a smaller cap.
+            projection && shown === quota ? projection.runsOutAt : undefined,
+          )}
+        />
+      );
+    }
     return <Spent spent={billed} included={quota} />;
   }
   const spent =
@@ -1271,6 +1309,14 @@ function UsageCell({
             used={free.usedMinutes}
             quota={barQuota(cap, free.quotaMinutes)}
             direct={free.direct}
+            unit={freeMinutesUnit(step.key)}
+            outAt={runsOutAt(
+              free.usedMinutes,
+              barQuota(cap, free.quotaMinutes),
+              free.cycleStart,
+              free.resetsAt,
+              Date.now(),
+            )}
           />
         );
       return <Spent spent={spent} included={free.quotaMinutes} />;
