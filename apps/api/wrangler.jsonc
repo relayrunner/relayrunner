@@ -48,6 +48,8 @@
   // The deployed version's id, which every log line carries as `version` (src/log.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
+    // Keeps Postgres a copy of D1, ahead of the switch (docs/postgres.md). Remove it to stop copying.
+    "APP_DATABASE_COPY": "on",
     // The dashboard origin (apps/web forwards /api/* here over a service binding): GitHub's OAuth
     // callback and the link `relayrunner connect` opens. Switch to https://app.relayrunner.dev once
     // that domain moves to this account. Local dev overrides this in .dev.vars.
@@ -152,8 +154,9 @@
   ],
   // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
   // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
-  // crons' D1 work. src/index.ts tells them apart by the cron string and lists what each one runs.
-  "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *"] },
+  // crons' D1 work. The one every minute copies D1 to Postgres. src/index.ts tells them apart by the
+  // cron string and lists what each one runs.
+  "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what
   // WebCrypto imports (GitHub downloads PKCS#1):
@@ -226,6 +229,12 @@
       "binding": "HISTORY",
       "id": "e78696a4bb2b48d89940c212bc2d5aa1",
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/relayrunner",
+    },
+    // The database the app is moving to, on the same server (docs/postgres.md).
+    {
+      "binding": "APP_DB",
+      "id": "51b05a62786946138a456ed85df9ded9",
+      "localConnectionString": "postgres://postgres:postgres@localhost:5432/app",
     },
   ],
   "durable_objects": {
@@ -443,7 +452,6 @@
         // Copies what changes there back to D1, so staging can go back.
         "APP_DATABASE_COPY": "closing",
       },
-      // The same as production's, and one a minute that copies between D1 and Postgres.
       "triggers": {
         "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"],
       },

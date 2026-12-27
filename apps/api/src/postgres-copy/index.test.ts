@@ -112,13 +112,13 @@ test.skipIf(onPostgres)("knows which tables other tables point at", async () => 
   expect(parents.sort()).toEqual(results.map(({ name }) => name).sort());
 });
 
-test("staging runs production's crons, and the one that copies", () => {
+test("staging runs production's crons", () => {
   const config = readFileSync(new URL("../../wrangler.jsonc", import.meta.url), "utf8");
   const { triggers, env: environments } = parseJsonc(config) as {
     triggers: { crons: string[] };
     env: { staging: { triggers: { crons: string[] } } };
   };
-  expect(environments.staging.triggers.crons).toEqual([...triggers.crons, "* * * * *"]);
+  expect(environments.staging.triggers.crons).toEqual(triggers.crons);
 });
 
 describe.skipIf(onPostgres)("copying D1 to Postgres", () => {

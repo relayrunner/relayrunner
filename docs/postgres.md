@@ -1,6 +1,6 @@
 # D1 and Postgres
 
-The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Staging runs on Postgres. Production and self-hosted copies still use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
+The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Staging runs on Postgres. Production uses D1 and keeps a copy in Postgres. Self-hosted copies use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
 
 ## How it works
 
@@ -47,7 +47,7 @@ A write is retried too when Postgres certainly didn't keep it: it never got a co
 
 ## Copying the rows
 
-Where `APP_DATABASE_COPY` is `on` or `closing` and `APP_DB` is bound, a one-minute cron keeps the database the app isn't on a copy of the one it is on ([`src/postgres-copy`](../apps/api/src/postgres-copy/index.ts)). Until the switch it copies D1 to Postgres. Once `APP_DATABASE` is `postgres` it copies Postgres back to D1, so the switch can be undone without losing anything. Only staging has the cron.
+Where `APP_DATABASE_COPY` is `on` or `closing` and `APP_DB` is bound, a one-minute cron keeps the database the app isn't on a copy of the one it is on ([`src/postgres-copy`](../apps/api/src/postgres-copy/index.ts)). Until the switch it copies D1 to Postgres. Once `APP_DATABASE` is `postgres` it copies Postgres back to D1, so the switch can be undone without losing anything.
 
 Both ways work alike:
 
