@@ -872,7 +872,13 @@ function StepRow({
             ) : null}
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
+        <div
+          className={cn(
+            "flex min-w-0 items-center gap-2 @max-[34rem]/order:col-start-2 @max-[34rem]/order:row-start-2",
+            // Keep machine slots under the runner. Only the usage bars need the full row.
+            step.key !== "machine" && "@max-[34rem]/order:col-end-[-1]",
+          )}
+        >
           <UsageCell
             step={step}
             account={account}
@@ -1357,11 +1363,12 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
   const total = each.reduce((sum, m) => sum + m.slots, 0);
   const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5">
+    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+      {/* Up to twelve slots per line leave room for the count beside them in a full usage cell. */}
       <div
         role="img"
         aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 flex-1 flex-wrap gap-[3px]"
+        className="flex min-w-0 max-w-[8.25rem] flex-wrap gap-[3px]"
       >
         {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
         {each
@@ -1384,7 +1391,7 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
             />
           ))}
       </div>
-      <span className={cn(MONO, "shrink-0 ml-auto pl-3")}>
+      <span className={MONO}>
         {total - busy} of {total} free
       </span>
     </div>
