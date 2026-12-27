@@ -130,7 +130,7 @@ Two things don't fail but answer differently:
 
 Write a migration for D1 as before. Postgres gets the same change from it: new tables, columns and indexes, dropped ones, and plain `insert`, `update` and `delete` statements. For anything else, such as renaming a table or making it again to change a column, write the change for Postgres too, in `apps/api/migrations-postgres` under the same file name. Leave its foreign keys out, since the script adds the missing ones, and don't use `$$` bodies, since it splits the file at semicolons. `postgres-migrations.test.ts` fails until it's there, and checks that a migrated database has the same tables as a new one.
 
-Two changes only reach a new database, so give an existing one the change by hand: one to the functions in `src/db/postgres-functions.ts`, and turning a column into a boolean or back in `schema.ts`, which D1 needs no migration for.
+Each deploy also replaces the functions in `src/db/postgres-functions.ts`. Two changes only reach a new database, so give an existing one the change by hand: a new or changed operator, aggregate or list of arguments in that file, and turning a column into a boolean or back in `schema.ts`, which D1 needs no migration for.
 
 ## Running the tests on Postgres
 

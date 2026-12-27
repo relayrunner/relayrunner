@@ -1,6 +1,9 @@
 /**
  * SQLite functions the app's queries call, for Postgres to have too. They answer as SQLite's do,
  * except that a value read out of JSON is always text: cast it before comparing it with a number.
+ *
+ * The ones an aggregate calls for each row are plpgsql. Postgres can't inline those, and a SQL
+ * function then runs as a query of its own: four times slower, and PlanetScale records every one.
  */
 export const SQLITE_FUNCTIONS = [
   // JSON
@@ -22,8 +25,8 @@ export const SQLITE_FUNCTIONS = [
     select $1::jsonb ->> $2 $$`,
   "create operator ->> (leftarg = text, rightarg = integer, function = json_item)",
   "create operator ->> (leftarg = text, rightarg = text, function = json_item)",
-  `create function json_group_array_add(jsonb, anyelement) returns jsonb language sql immutable as $$
-    select $1 || jsonb_build_array($2) $$`,
+  `create function json_group_array_add(jsonb, anyelement) returns jsonb language plpgsql immutable as $$
+    begin return $1 || jsonb_build_array($2); end $$`,
   `create function json_group_array_done(jsonb) returns text language sql immutable as $$
     select replace($1::text, ', ', ',') $$`,
   `create aggregate json_group_array(anyelement) (
@@ -39,8 +42,10 @@ export const SQLITE_FUNCTIONS = [
     end $$`,
 
   // Text
-  `create function group_concat_add(text, text) returns text language sql immutable as $$
-    select case when $1 is null then $2 when $2 is null then $1 else $1 || ',' || $2 end $$`,
+  `create function group_concat_add(text, text) returns text language plpgsql immutable as $$
+    begin
+      return case when $1 is null then $2 when $2 is null then $1 else $1 || ',' || $2 end;
+    end $$`,
   "create aggregate group_concat(text) (sfunc = group_concat_add, stype = text)",
   `create function instr(text, text) returns integer language sql immutable as $$
     select position($2 in $1) $$`,
@@ -57,8 +62,8 @@ export const SQLITE_FUNCTIONS = [
     select case when $1 is not null and $2 is not null then least($1, $2) end $$`,
 
   // Adding up a condition counts the rows it holds for.
-  `create function sum_add(bigint, boolean) returns bigint language sql immutable as $$
-    select case when $2 is null then $1 else coalesce($1, 0) + $2::integer end $$`,
+  `create function sum_add(bigint, boolean) returns bigint language plpgsql immutable as $$
+    begin return case when $2 is null then $1 else coalesce($1, 0) + $2::integer end; end $$`,
   "create aggregate sum(boolean) (sfunc = sum_add, stype = bigint)",
   "create aggregate max(boolean) (sfunc = boolor_statefunc, stype = boolean)",
 ];

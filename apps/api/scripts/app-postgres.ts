@@ -71,8 +71,10 @@ async function prepare() {
   const applied = reset ? undefined : await appliedMigrations();
   if (!applied && target === "production" && !flags.includes("--create"))
     return console.log(`The ${DATABASE} database isn't made yet. Make it with --create.`);
-  if (applied) await migrate(applied);
-  else if (reset || !onPostgres) await build();
+  if (applied) {
+    await replaceFunctions();
+    await migrate(applied);
+  } else if (reset || !onPostgres) await build();
   else throw new Error("No record of its migrations, and building again would lose its rows.");
   // After the migrations, because the copy waits for the tables and columns that D1 has.
   if (onPostgres && flags.includes("--finished")) await copyFinished();
@@ -130,6 +132,14 @@ async function appliedMigrations() {
     const applied = await client.query<{ name: string }>("select name from app_migrations.applied");
     return applied.rows.map(({ name }) => name);
   });
+}
+
+/** Its functions may be from an older deploy. The aggregates and operators that use them stay. */
+async function replaceFunctions() {
+  const statements = schema.functions
+    .filter((sql) => sql.startsWith("create function "))
+    .map((sql) => sql.replace("create function ", "create or replace function "));
+  await inApp((client) => inOneTransaction(client, statements));
 }
 
 async function migrate(applied: string[]) {
