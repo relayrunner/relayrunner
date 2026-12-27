@@ -25,9 +25,11 @@ while (queue.length) {
     queue.push(join(dirname(file), m[1]));
 }
 
-// Fewer files than this means the import pattern above stopped matching the build's output.
-if (files.size < 10) {
-  console.error(`Found only ${files.size} files; check the import pattern against the build.`);
+// Check that we counted the entry, its dependencies and the stylesheet even when Vite
+// combines the initial imports into just a few files.
+for (const expected of [/\/index-[^/]+\.js$/, /\/framework-[^/]+\.js$/, /\.css$/]) {
+  if ([...files].some((file) => expected.test(file))) continue;
+  console.error(`Missing ${expected} from the dashboard entry. Check the build's imports.`);
   process.exit(1);
 }
 

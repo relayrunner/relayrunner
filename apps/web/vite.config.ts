@@ -44,6 +44,24 @@ export default defineConfig(({ mode, command }) => {
       build: { outDir: "dist-demo" },
     }),
     define: { "import.meta.env.DEMO": demo, "import.meta.env.SAMPLE_DATA": sampleData },
+    // Group only the initial client imports. Keep dependencies in a separate chunk so
+    // edits to the dashboard can reuse them, and leave lazy page imports alone.
+    environments: {
+      client: {
+        build: {
+          rolldownOptions: {
+            output: {
+              codeSplitting: {
+                groups: [
+                  { name: "framework", tags: ["$initial"], test: /node_modules/ },
+                  { name: "dashboard", tags: ["$initial"] },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
     plugins: [
       trimProviderFiles,
       // Must run before the React plugin.
