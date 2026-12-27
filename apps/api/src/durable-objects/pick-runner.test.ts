@@ -234,6 +234,31 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
   });
 
+  // Fake time runs out before a real connection answers, so this can't run on Postgres.
+  test.skipIf(onPostgres)(
+    "saves the decision once one that starts after the answer ends",
+    async () => {
+      runner.complete.mockImplementation(async () => void (endsAt = Date.now() + 5_000));
+      await run(0);
+      const { results } = await env.DB.prepare(
+        "select run_id, pick_job_id, runner from route_decision",
+      ).all();
+      expect(results).toEqual([{ run_id: 9001, pick_job_id: "job-1", runner: "ubuntu-latest" }]);
+      // Nothing for Workers Issues to alert on.
+      expect(console.error).not.toHaveBeenCalled();
+    },
+  );
+
+  test("gives up on the decision when it lasts, with the job still answered once", async () => {
+    runner.complete.mockImplementation(async () => void (endsAt = Date.now() + 20 * 60_000));
+    const claimedAt = Date.now();
+    await run(0);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(Date.now() - claimedAt).toBeLessThan(2 * 60_000);
+    const { results } = await env.DB.prepare("select id from route_decision").all();
+    expect(results).toEqual([]);
+  });
+
   test("ends the job with the reason after a long one", async () => {
     await run(20 * 60_000);
     expect(route).not.toHaveBeenCalled();
