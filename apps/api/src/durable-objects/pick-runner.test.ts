@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
-import { createTestEnv, onPostgres } from "../testing.ts";
+import { createTestEnv } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
 import { overloadedD1 } from "../testing-d1.ts";
@@ -131,6 +131,8 @@ describe("PickRunner", () => {
 });
 
 describe("a claimed relay while D1 is overloaded", () => {
+  const { setTimeout: realSetTimeout } = globalThis;
+  const realPause = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms));
   const route = vi.fn();
   let env: Env;
   let pick: InstanceType<typeof PickRunner>;
@@ -220,7 +222,13 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
     const alarm = pick.alarm();
     return async () => {
-      await vi.runAllTimersAsync();
+      let ended = false;
+      void alarm.finally(() => (ended = true)).catch(() => {});
+      // Postgres answers in real time, and only then does the next wait start.
+      while (!ended) {
+        await vi.runAllTimersAsync();
+        await realPause(5);
+      }
       await alarm;
     };
   }
@@ -234,20 +242,16 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
   });
 
-  // Fake time runs out before a real connection answers, so this can't run on Postgres.
-  test.skipIf(onPostgres)(
-    "saves the decision once one that starts after the answer ends",
-    async () => {
-      runner.complete.mockImplementation(async () => void (endsAt = Date.now() + 5_000));
-      await run(0);
-      const { results } = await env.DB.prepare(
-        "select run_id, pick_job_id, runner from route_decision",
-      ).all();
-      expect(results).toEqual([{ run_id: 9001, pick_job_id: "job-1", runner: "ubuntu-latest" }]);
-      // Nothing for Workers Issues to alert on.
-      expect(console.error).not.toHaveBeenCalled();
-    },
-  );
+  test("saves the decision once one that starts after the answer ends", async () => {
+    runner.complete.mockImplementation(async () => void (endsAt = Date.now() + 5_000));
+    await run(0);
+    const { results } = await env.DB.prepare(
+      "select run_id, pick_job_id, runner from route_decision",
+    ).all();
+    expect(results).toEqual([{ run_id: 9001, pick_job_id: "job-1", runner: "ubuntu-latest" }]);
+    // Nothing for Workers Issues to alert on.
+    expect(console.error).not.toHaveBeenCalled();
+  });
 
   test("gives up on the decision when it lasts, with the job still answered once", async () => {
     runner.complete.mockImplementation(async () => void (endsAt = Date.now() + 20 * 60_000));
@@ -304,24 +308,20 @@ describe("a claimed relay while D1 is overloaded", () => {
     });
   }
 
-  // Fake time runs out before a real connection answers, so these two can't run on Postgres.
-  test.skipIf(onPostgres)(
-    "asks again, as the same question, while the Router can't be reached",
-    async () => {
-      unreachableRouter(5 * 60_000);
-      await run(0);
-      expect(runner.complete).toHaveBeenCalledTimes(1);
-      expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
-        outputs: { runner: "ubuntu-latest" },
-      });
-      expect(route.mock.calls.length).toBeGreaterThan(2);
-      expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
-      // Nothing for Workers Issues to alert on.
-      expect(console.error).not.toHaveBeenCalled();
-    },
-  );
+  test("asks again, as the same question, while the Router can't be reached", async () => {
+    unreachableRouter(5 * 60_000);
+    await run(0);
+    expect(runner.complete).toHaveBeenCalledTimes(1);
+    expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "succeeded", {
+      outputs: { runner: "ubuntu-latest" },
+    });
+    expect(route.mock.calls.length).toBeGreaterThan(2);
+    expect(new Set(route.mock.calls.map(([job]) => job.routeId)).size).toBe(1);
+    // Nothing for Workers Issues to alert on.
+    expect(console.error).not.toHaveBeenCalled();
+  });
 
-  test.skipIf(onPostgres)("ends the job in time when the Router stays unreachable", async () => {
+  test("ends the job in time when the Router stays unreachable", async () => {
     unreachableRouter(Infinity);
     let answeredAt = Infinity;
     runner.complete.mockImplementation(async () => void (answeredAt = Date.now()));
