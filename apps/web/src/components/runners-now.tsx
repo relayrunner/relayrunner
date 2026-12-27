@@ -274,7 +274,15 @@ function JobList({
 
 // A job as GitHub names it ("workflow / job"), a line under it, and a ticking timer. The name opens
 // the job in History's run panel.
-function JobRow({ job, from, detail }: { job: LiveJob; from: number | null; detail: ReactNode }) {
+export function JobRow({
+  job,
+  from,
+  detail,
+}: {
+  job: LiveJob;
+  from: number | null;
+  detail: ReactNode;
+}) {
   return (
     <div className="flex min-w-0 items-center gap-3 px-4 py-2.5">
       <StatusIcon status={job.startedAt === null ? "queued" : "in_progress"} conclusion={null} />
@@ -327,7 +335,7 @@ function Running({ job, startedAt }: { job: LiveJob; startedAt: number }) {
 }
 
 // Time since `from`, ticking each second. Its own component, so only the timer re-renders.
-function Clock({ from }: { from: number }) {
+export function Clock({ from }: { from: number }) {
   return clock(useNow(true) - from);
 }
 

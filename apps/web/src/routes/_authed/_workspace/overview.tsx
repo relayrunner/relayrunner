@@ -3,6 +3,7 @@ import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { TimeRangePicker } from "@/components/range-picker";
 import { BreakdownPending, Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
+import { RunningNow } from "@/features/overview/running-now";
 import { Headlines, HeadlinesPending, Trends, TrendsPending } from "@/features/overview/trends";
 import { UnroutableWarning } from "@/features/overview/unroutable-warning";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
@@ -93,6 +94,11 @@ function OverviewPage() {
         </p>
       )}
       {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
+      {!workspace && (
+        <SectionBoundary>
+          <RunningNow />
+        </SectionBoundary>
+      )}
       {report?.totals.jobs === 0 ? (
         <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
           No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees them
