@@ -384,6 +384,25 @@ describe("job times report", () => {
     });
   });
 
+  test("times every machine of a workspace with more than one query takes", async () => {
+    const { cookie, installationId, workspaceId } = await connectedWorkspace();
+    const ids = Array.from({ length: 101 }, (_, i) => `many-${installationId}-${i}`);
+    const db = createDb(env.DB);
+    for (const id of ids) await db.insert(schema.machine).values({ id, workspaceId, name: id });
+    await insert(ids.map((machineId) => timing(installationId, 10, { machineId })));
+    // Another workspace's machine and its job.
+    const other = await connectedWorkspace();
+    const theirs = `many-${other.installationId}`;
+    await db
+      .insert(schema.machine)
+      .values({ id: theirs, workspaceId: other.workspaceId, name: theirs });
+    await insert([timing(other.installationId, 10, { machineId: theirs })]);
+
+    const response = await testing.call(env, "/job-times/machines", cookie);
+    const { machines } = (await response.json()) as { machines: Record<string, Stat> };
+    expect(Object.keys(machines).sort()).toEqual(ids.sort());
+  });
+
   test("counts jobs no runner picked up against where they were sent", async () => {
     const { cookie, installationId } = await connectedWorkspace();
     const missed = (minutes: number, job: Partial<Timing> = {}) => {
