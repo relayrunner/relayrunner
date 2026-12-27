@@ -73,21 +73,17 @@ jobs:
             echo "::error::Add a CLOUDFLARE_STAGING_API_TOKEN secret (docs/staging.md)."
             exit 1
           fi
-      # The database the app is moving to (docs/postgres.md), on the same server. The deploy goes on
-      # without it until staging runs on it. Before D1's wipe on a reset, or the copier could fill D1
-      # again with the old rows.
+      # The database staging runs on (docs/postgres.md), on the same server. Before D1's wipe on a
+      # reset, or the copier could fill D1 again with the old rows.
       - name: Get staging's Postgres database for the app ready
-        id: app-postgres
-        continue-on-error: true
         env:
-          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          STAGING_BRANCH: 91b1gj8vr0he
+          APP_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
           # Only this token has Hyperdrive Edit so far. The script touches one configuration by name.
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           reset=""
           if [ "$RESET" = "true" ]; then reset="--reset"; fi
-          pnpm --filter @relayrunner/api app-postgres:staging $reset
+          pnpm --filter @relayrunner/api app-postgres staging $reset
       - name: Wipe staging D1
         if: env.RESET == 'true'
         run: pnpm --filter @relayrunner/api staging:sync --reset
@@ -96,8 +92,7 @@ jobs:
       - name: Copy operator tables from production
         if: env.RESET == 'true'
         env:
-          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          STAGING_BRANCH: 91b1gj8vr0he
+          APP_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
         run: pnpm --filter @relayrunner/api staging:sync --tables
       # Postgres (docs/history-database.md), wiped first on a reset like D1. Nothing on staging
       # depends on it yet, so the deploy goes on when this fails, and the PR comment says so.
@@ -106,8 +101,6 @@ jobs:
         continue-on-error: true
         env:
           HISTORY_DATABASE_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          # The PlanetScale id of the staging branch, the only one a reset may wipe.
-          HISTORY_RESET_BRANCH: 91b1gj8vr0he
         run: |
           if [ -z "$HISTORY_DATABASE_URL" ]; then
             echo "::error::No STAGING_HISTORY_DATABASE_URL secret (docs/history-database.md)."
@@ -118,19 +111,22 @@ jobs:
           pnpm --filter @relayrunner/api history:migrate $reset
       - name: Deploy the API
         run: pnpm --filter @relayrunner/api deploy:staging
+      - name: Finish the move to Postgres
+        env:
+          APP_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
+          CLOUDFLARE_API_TOKEN: ""
+        run: pnpm --filter @relayrunner/api app-postgres staging --finished
       - name: Deploy webhooks
         run: pnpm --filter @relayrunner/webhooks deploy:staging
       - name: Deploy the dashboard
         run: pnpm --filter @relayrunner/web deploy:staging
       - name: Make production's operators operators on staging
         env:
-          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          STAGING_BRANCH: 91b1gj8vr0he
+          APP_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
         run: pnpm --filter @relayrunner/api staging:sync --operators
       - name: Top up staging balances for partner jobs
         env:
-          STAGING_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
-          STAGING_BRANCH: 91b1gj8vr0he
+          APP_POSTGRES_URL: ${{ secrets.STAGING_HISTORY_DATABASE_URL }}
         run: pnpm --filter @relayrunner/api staging:sync --credits
       - name: Hand staging to this PR
         if: github.event_name == 'pull_request'

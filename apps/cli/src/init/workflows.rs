@@ -1310,6 +1310,7 @@ mod tests {
             Some("heaven")
         );
         assert_eq!(hosted_provider_of("tuist-xcode-26-4"), Some("tuist"));
+        assert_eq!(hosted_provider_of("beam-4vcpu-ubuntu-2404"), Some("beam"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1706,6 +1707,7 @@ jobs:
             ),
             ("tuist-macos", "tuist", ("macos", None, None)),
             ("tuist-linux", "tuist", ("linux", None, None)),
+            ("beam-4vcpu-ubuntu-2404", "beam", ("linux", None, Some(4))),
             ("windows-latest", "github", ("windows", None, None)),
             ("windows-2025", "github", ("windows", None, None)),
             ("windows-11-arm", "github", ("windows", Some("arm64"), None)),

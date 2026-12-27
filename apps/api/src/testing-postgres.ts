@@ -19,7 +19,7 @@ const urlOf = (database: string) => {
 };
 
 export async function connect(connectionString: string) {
-  const client = new Client({ connectionString, pipeline: true });
+  const client = new Client({ connectionString });
   // Dropping a database ends its connections, which is no test's business.
   client.on("error", () => {});
   await client.connect();

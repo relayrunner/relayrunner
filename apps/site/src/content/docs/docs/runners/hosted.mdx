@@ -60,6 +60,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | Jog        | `jog`        |
 | Heaven     | `heaven`     |
 | Tuist      | `tuist`      |
+| Beam       | `beam`       |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -160,6 +161,10 @@ Heaven runs Linux x64 on Ubuntu 24.04 with Docker in four sizes with 4 GB of mem
 <Provider id="tuist" />
 
 Tuist runs macOS on Apple silicon and Linux x64 next to its build cache. Every account starts with `tuist-macos`, 8 vCPU and 24 GB on an M5 Pro, and `tuist-linux`, 2 vCPU and 8 GB on Ubuntu 24.04. Other sizes and Xcode versions are profiles you make in Tuist, each with its own `tuist-<name>` label; RelayRunner prices only the two defaults, at their default sizes. Every plan includes 100 macOS minutes and 2,500 Linux minutes a month. On the free Air plan, jobs stop at the free minutes. To set it up, create an organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Tuist runs only organizations' repos, so the Router skips it for personal accounts.
+
+<Provider id="beam" />
+
+Beam runs Linux x64 on Ubuntu 24.04 with Docker in five sizes: `beam-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-`, `-16vcpu-` and `-32vcpu-`, with 4 GB of memory a vCPU and 50 GB of disk. Each job gets a fresh VM, billed per second. The Developer plan is $20 a month with $20 of usage included, and runs up to 30 vCPUs at once. Team is $89 a month plus usage, and runs up to 1,000. While your Beam workspace is at its limit or out of credit, Beam leaves new jobs queued. To set it up, open Virtual Machines, then GitHub Runners in Beam's dashboard and select Connect GitHub. It works for organizations and personal accounts.
 
 ## Good to know
 

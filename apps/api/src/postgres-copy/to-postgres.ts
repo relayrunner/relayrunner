@@ -197,14 +197,16 @@ export class ToPostgres extends Run {
     const marks = (from: number) => table.key.map((_, i) => `$${from + i}`).join(", ");
     await this.transaction(async () => {
       const { rows: read, sqlMs } = await this.read(
-        `select ${names(table.columns)} from "${table.name}"
+        `select ${names(table.columns)} from ${table.pages}
           ${after.length ? `where (${key}) > (${after.map(() => "?").join(", ")})` : ""}
           order by ${key} limit ${size}`,
         after,
       );
       const more = read.length === size;
       // A key Postgres can't hold can't mark where the page ends, so its row waits for the next one.
-      const end = more ? read.findLastIndex((row) => isHoldable(stringKey(table, row))) : size;
+      const end = more
+        ? read.findLastIndex((row) => isHoldable(table, stringKey(table, row)))
+        : size;
       const rows = read.slice(0, end + 1);
       if (more && !rows.length) throw new Error(`Postgres can't hold any of a page's keys`);
       const last = more ? keyOf(table, rows.at(-1)!) : undefined;
@@ -280,7 +282,8 @@ export class ToPostgres extends Run {
       this.total.deleted += changed.size - saved.length;
       return { changed, chars: json.length };
     } catch (error) {
-      if (!isRefusedRow(error)) throw error;
+      // Without rows it's the scope that Postgres refuses, and there's nothing left to halve.
+      if (!isRefusedRow(error) || !rows.length) throw error;
       await this.client.query("rollback to savepoint page");
       return this.saveInHalves(table, rows, scope, error);
     }

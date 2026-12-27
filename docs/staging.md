@@ -40,6 +40,28 @@ pnpm --filter @relayrunner/api staging:sync --operators   # after a new operator
 pnpm --filter @relayrunner/api staging:sync --credits     # top up staging balances
 ```
 
+## Sign in as an agent
+
+Coding agents sign in without GitHub, with the same Access token they use for admin views ([cloudflare-access.md](cloudflare-access.md#agent-access)). With `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` set, open any page in a signed-in browser:
+
+```sh
+node scripts/staging-browser.mjs /usage --screenshot usage.png
+```
+
+It prints the API requests the page made and how long each took. To click around or measure more, import `openStaging` from that file in a Playwright script. Without a browser, keep the cookies in a file and send the Access headers on every request:
+
+```sh
+curl -X POST -c cookies.txt -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
+  -H "CF-Access-Client-Secret: $CF_ACCESS_CLIENT_SECRET" \
+  https://staging.relayrunner.dev/api/staging/sign-in
+```
+
+Delete `cookies.txt` when you're done, and never commit it.
+
+The session belongs to the **Staging agent** user, an admin of the `relayrunner` workspace. It has no GitHub account and isn't an operator, so the Admin pages, and anything that acts on GitHub as the signed-in person, need a person's sign-in. It loses the workspace after an hour, and signing in again brings it back. It works after a `staging:reset` too.
+
+The route (`apps/api/src/routes/staging.ts`) answers only an Access service token, and only where `STAGING_AGENT_ORG` is set, which is `env.staging` in `apps/api/wrangler.jsonc`. Don't set it in production. A branch has to include this route for sign-in to work while staging runs it.
+
 ## What's left out
 
 Staging has no Checks or Spend App, Boat OAuth, email, Workers AI, CI archive, PostHog or MCP servers. The `env.staging` blocks in each `wrangler.jsonc` say so. When a PR needs one of these, add its staging binding in that PR. Staging runs Stripe on the RelayRunner sandbox (see [stripe.md](stripe.md#where-each-mode-runs)), so top-ups, auto top-up and plan Checkout work there with test cards. Each deploy still tops up every staging workspace's balance to $25 when it's below $10 (`staging:sync --credits`, source `staging`), so mock jobs run without anyone adding a card. Holds keep jobs on the mock provider off a workspace that can't pay, so a workspace created since the last deploy needs another deploy, or that step run by hand, before its mock jobs run.

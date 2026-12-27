@@ -44,6 +44,7 @@ describe("hosted provider labels", () => {
     ["heaven-16vcpu-ubuntu-2404", "heaven"],
     ["tuist-macos", "tuist"],
     ["tuist-xcode-26-4", "tuist"],
+    ["beam-4vcpu-ubuntu-2404", "beam"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],
@@ -83,6 +84,8 @@ describe("provider GitHub Apps", () => {
   });
 
   test("no provider apps, no providers", () => {
+    expect(providersOfAppSlugs(["beam-runners"])).toEqual(["beam"]);
+    expect(providersOfAppSlugs(["beam-analytics"])).toEqual([]);
     expect(providersOfAppSlugs([])).toEqual([]);
     expect(providersOfAppSlugs(["relayrunner", "dependabot"])).toEqual([]);
   });

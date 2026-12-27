@@ -1181,8 +1181,15 @@
     {
       "idx": 168,
       "version": "6",
-      "when": 1798325895057,
-      "tag": "20270110000100_repo_activity",
+      "when": 1799625600000,
+      "tag": "20270111000000_runner_wait_half_vcpus",
+      "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "6",
+      "when": 1798375802217,
+      "tag": "20270111000100_repo_activity",
       "breakpoints": true
     }
   ]

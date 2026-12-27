@@ -102,6 +102,22 @@ describe("Router: jobs wait for a full machine", () => {
     router = new Router(state.ctx as never, env);
   });
 
+  test("routes a job from a caller deployed before the newest provider was added", async () => {
+    const older = (runId: number, inputs: Parameters<typeof relayInputs>[0]) => {
+      const { beam: _, ...rest } = { ...job(runId), ...relayInputs(inputs) };
+      return rest as ReturnType<typeof job>;
+    };
+    expect(await router.route(older(1, { github: ["ubuntu-latest"] }))).toMatchObject({
+      runner: "ubuntu-latest",
+      step: "github",
+    });
+    // One with no labels at all is still refused with its reason.
+    expect(await router.route(older(2, {}))).toMatchObject({
+      runner: null,
+      reason: expect.stringContaining("the relay sets no provider"),
+    });
+  });
+
   test("waits out a D1 overload when the alarm started the read a pick needs", async () => {
     await router.route({ ...job(1), ...relayInputs({ machine: ["self-hosted"] }) });
     vi.useFakeTimers();

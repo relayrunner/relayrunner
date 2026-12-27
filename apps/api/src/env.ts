@@ -26,7 +26,7 @@ export interface Env extends AccessEnv {
   // The app's database: D1, or Postgres behind D1's API (src/db/connect.ts).
   DB: D1Database;
   // The Postgres database the app is moving to (docs/postgres.md), used in DB's place once
-  // APP_DATABASE is "postgres".
+  // APP_DATABASE is "postgres". "d1" is for going back: DB then waits for the last rows from there.
   APP_DB?: Hyperdrive;
   APP_DATABASE?: string;
   // The Postgres database job history is moving to (docs/history-database.md). Optional, so
@@ -172,6 +172,9 @@ export interface Env extends AccessEnv {
   PREVIEW_ORIGINS?: string;
   // Parent domain the session cookie is shared on for hosts under it (see auth.ts).
   SESSION_COOKIE_DOMAIN?: string;
+  // Staging only: lets coding agents sign in as a member of this GitHub org's workspace
+  // (src/routes/staging.ts). Never set in production.
+  STAGING_AGENT_ORG?: string;
   // The RelayRunner GitHub App's OAuth credentials, used as Better Auth's GitHub provider.
   GITHUB_APP_CLIENT_ID: string;
   GITHUB_APP_CLIENT_SECRET: string;
