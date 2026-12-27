@@ -125,6 +125,8 @@ Queries built with Drizzle need no care. In SQL written by hand:
 | A column that isn't in `group by`       | `max(…)`, or `row_number()` to pick a row             | SQLite takes it from any row, and from the `max()` row when there's one |
 | Grouping by an expression with a value  | `group by 3`, its place in the list                   | The value is bound twice, so Postgres sees two expressions              |
 
+Postgres can't look up `is not distinct from` in an index. On a big table, use `=` where the value is known, and `is null` in a query of its own.
+
 Two things don't fail but answer differently:
 
 - Rows without an `order by` come back in another order.

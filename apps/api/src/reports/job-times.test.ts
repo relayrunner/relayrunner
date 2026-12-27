@@ -763,6 +763,8 @@ describe("typical job times", () => {
     }
     // Under FEW_RUNS on Linux: no typical time.
     for (let i = 0; i < 3; i += 1) rows.push(timing(installationId, 90, { name: "build" }));
+    // A job whose workflow isn't known is another job.
+    for (let i = 0; i < 5; i += 1) rows.push(timing(installationId, 70, { workflowName: null }));
     // Failures and old runs don't count.
     rows.push(timing(installationId, 999, { conclusion: "failure" }));
     rows.push(timing(installationId, 999, { hoursAgo: 15 * 24 }));
@@ -773,9 +775,11 @@ describe("typical job times", () => {
     const linux = { ...lint, environment: "github:linux-2-core" };
     const mac = { ...lint, environment: `machine:${machine.id}` };
     const build = { ...lint, name: "build", environment: "github:linux-2-core" };
-    const times = await typicalJobTimes(db, workspaceId, [linux, mac, build]);
+    const unnamed = { ...linux, workflow: null };
+    const times = await typicalJobTimes(db, workspaceId, [linux, mac, build, unnamed]);
     expect(times.get(typicalKey(linux))).toEqual({ medianMs: 42_500, p90Ms: 44_500, samples: 6 });
     expect(times.get(typicalKey(mac))).toEqual({ medianMs: 10_000, p90Ms: 10_000, samples: 6 });
+    expect(times.get(typicalKey(unnamed))).toEqual({ medianMs: 70_000, p90Ms: 70_000, samples: 5 });
     expect(times.has(typicalKey(build))).toBe(false);
 
     expect(await typicalJobTime(db, workspaceId, { ...lint, machineId: machine.id })).toEqual({
@@ -808,7 +812,7 @@ describe("typical job times", () => {
     ]);
 
     const plan = await db.all<{ detail: string }>(
-      sql`explain query plan ${typicalQuery(workspaceId, JSON.stringify([[1, "CI", "lint"]]), 0)}`,
+      sql`explain query plan ${typicalQuery(workspaceId, [lint], 0, "known")}`,
     );
     const steps = plan.map((row) => row.detail).join("\n");
     expect(steps).toContain(
