@@ -104,7 +104,7 @@ export function WorkspaceMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         className={cn(
-          "flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:border-border data-[state=open]:bg-sidebar-accent sm:w-auto sm:max-w-full",
+          "flex w-full min-w-0 items-center gap-2.5 rounded-lg border border-transparent px-2 py-1.5 text-left outline-none transition-colors hover:bg-sidebar-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[state=open]:border-border data-[state=open]:bg-sidebar-accent lg:w-auto lg:max-w-full",
           compact && "justify-center px-1",
         )}
         aria-label={compact ? `${workspace.name} menu` : undefined}

@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
@@ -51,7 +51,8 @@ async function rescueStuckRelays(env: Env, now: number) {
     .where(
       and(
         eq(schema.workflowJob.kind, "pick"),
-        eq(schema.workflowJob.status, "queued"),
+        // Keep the predicate literal so a prepared plan can use workflow_job_queued_idx.
+        sql`${schema.workflowJob.status} = 'queued'`,
         lt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_AFTER_MS)),
         gt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_WINDOW_MS)),
       ),

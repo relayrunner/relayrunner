@@ -51,6 +51,10 @@ export interface FreeMinutes {
   balanceUsd?: number | null;
 }
 
+/** What a provider counts its free minutes in: all but Groundbox count 2-vCPU minutes. */
+export const freeMinutesUnit = (provider: FreeMinutesProvider) =>
+  provider === "groundbox" ? "min" : "2-vCPU min";
+
 /** Whether the provider says its plan has no free minutes, so a minutes limit has nothing to count. */
 export const noFreeMinutes = (minutes: FreeMinutes | null | undefined) =>
   minutes?.reason === "no_free_minutes";

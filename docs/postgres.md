@@ -1,6 +1,6 @@
 # D1 and Postgres
 
-The app is moving from D1 to Postgres. Until it has, the API's code runs on both, so the switch changes the database and nothing else. Staging runs on Postgres. Production uses D1 and keeps a copy in Postgres. Self-hosted copies use D1. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
+The app moved from D1 to Postgres. Production and staging run on Postgres and copy every change back to D1, so they can go back. Self-hosted copies use D1. The API's code runs on both. The plan is in [#1388](https://github.com/relayrunner/relayrunner/issues/1388). Job history already has a Postgres copy of its own, described in [history-database.md](history-database.md).
 
 ## How it works
 
@@ -35,7 +35,7 @@ A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `c
 
 ## The database
 
-[`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts) gets the `app` database ready, on the server that holds the job history. Each staging deploy runs it for staging, which runs on Postgres. It makes D1's tables and indexes, keeps the names of the migrations the database has, and gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). Foreign keys come once the copy from D1 has finished, because until then rows arrive in any order.
+[`scripts/app-postgres.ts`](../apps/api/scripts/app-postgres.ts) gets the `app` database ready, on the server that holds the job history. Each staging deploy runs it for staging, and a merge that changes the migrations or `wrangler.jsonc` runs it for production. It makes D1's tables and indexes, keeps the names of the migrations the database has, and gives it the new ones ([`scripts/postgres-migrations.ts`](../apps/api/scripts/postgres-migrations.ts)). Foreign keys come once the copy from D1 has finished, because until then rows arrive in any order.
 
 A staging deploy with a reset builds the database again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1. Production's is made once, with `--create`, and can't be reset.
 
@@ -125,6 +125,8 @@ Queries built with Drizzle need no care. In SQL written by hand:
 | A column that isn't in `group by`       | `max(…)`, or `row_number()` to pick a row             | SQLite takes it from any row, and from the `max()` row when there's one |
 | Grouping by an expression with a value  | `group by 3`, its place in the list                   | The value is bound twice, so Postgres sees two expressions              |
 
+Postgres can't look up `is not distinct from` in an index. On a big table, use `=` where the value is known, and `is null` in a query of its own.
+
 Two things don't fail but answer differently:
 
 - Rows without an `order by` come back in another order.
@@ -154,7 +156,7 @@ A few tests can't run on Postgres, such as ones that check SQLite's query plans.
 ## Before the switch
 
 - Make production's database: run the workflow "Apply D1 migrations" by hand with `create`. From then on each merge's migrations go to both databases.
-- Run the code that makes many queries near the database. API requests do on staging (`placement` in `wrangler.jsonc`). Queue, cron and Durable Object handlers run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
+- Run the code that makes many queries near the database. API requests do (`placement` in `wrangler.jsonc`), and so do GitHub webhooks, which their queue's consumer sends to the same Worker as requests ([`webhook-handoff.ts`](../apps/api/src/ingest/webhook-handoff.ts)). Other queues, crons and Durable Objects run wherever Cloudflare puts them, and each trip from there can take 60 ms or more. Conflicts between writes no longer depend on it: in a local test at D1's busiest rate, with many writes to the same rows and 65 ms trips, the slowest 1% took 136 ms and none ran again.
 - Raise `max_connections` in PlanetScale (Clusters, then Parameters), so the app, the job history and the scripts all fit. The server restarts for it.
 - Keep `synchronous_commit` on. With it off, a crash loses writes that were already answered.
 - A Postgres index entry holds about 2,700 bytes. `job_timing_job_idx` has a job's workflow and name in it, and D1 takes names of any length, so a longer one would be refused. The job history's copy has the same index, and every name so far fits.

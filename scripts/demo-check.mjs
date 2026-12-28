@@ -124,6 +124,31 @@ async function check(context, address) {
     seen.add(pageKey(next));
     queue.push(next);
   }
+  // Tables and commands can scroll within their panels. The page itself should fit a phone.
+  await page.setViewportSize({ width: 390, height: 844 });
+  // A chart can keep its old width until its resize observer has fired and React has painted.
+  const overflow = await page.evaluate(async () => {
+    await document.fonts.ready;
+    const root = document.documentElement;
+    const until = performance.now() + 1000;
+    do {
+      await new Promise(requestAnimationFrame);
+      if (root.scrollWidth <= root.clientWidth) return 0;
+    } while (performance.now() < until);
+    return root.scrollWidth - root.clientWidth;
+  });
+  if (overflow > 0) found.add(`overflows a phone by ${overflow}px`);
+  // The order clips its contents, so an offscreen button wouldn't widen the page.
+  if (new URL(page.url()).pathname === "/demo/router") {
+    const fits = await page.getByRole("list", { name: "Runner order" }).evaluate((order) => {
+      const bounds = order.getBoundingClientRect();
+      return [...order.querySelectorAll("button")].every((button) => {
+        const { left, right } = button.getBoundingClientRect();
+        return left >= bounds.left && right <= bounds.right;
+      });
+    });
+    if (!fits) found.add("clips runner controls on a phone");
+  }
   for (const problem of found) problems.push(`${address} ${problem}`);
   await page.close();
 }

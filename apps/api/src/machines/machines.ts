@@ -1,6 +1,6 @@
 import { type NewActivityEvent, recordEvent } from "../ingest/activity-log.ts";
 import type { ChangeActor } from "../auth/changes.ts";
-import { type SQL, and, count, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
+import { type SQL, and, count, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type { Db } from "../db/index.ts";
 import { schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -127,29 +127,39 @@ type Machine = typeof schema.machine.$inferSelect;
  * installation. Routing, Runners and Activity all read machines through this.
  */
 export function inWorkspace(db: Db, workspaceId: string): SQL {
-  return or(
-    eq(schema.machine.workspaceId, workspaceId),
-    and(
-      eq(schema.machine.source, "connect"),
-      inArray(
-        schema.machine.id,
-        db
-          .select({ machineId: schema.machineWorkspace.machineId })
-          .from(schema.machineWorkspace)
-          .where(eq(schema.machineWorkspace.workspaceId, workspaceId)),
-      ),
-      // A backstop: membership sync deletes the rows of a workspace the owner leaves, and a row
-      // left behind still never routes.
-      inArray(
-        schema.machine.userId,
-        db
-          .select({ userId: schema.workspaceMember.userId })
-          .from(schema.workspaceMember)
-          .where(eq(schema.workspaceMember.workspaceId, workspaceId)),
-      ),
-    ),
-  )!;
+  return or(eq(schema.machine.workspaceId, workspaceId), sharedWith(db, workspaceId))!;
 }
+
+/**
+ * The ids of inWorkspace's machines, as a subquery for a big table's `in`. A union, because for the
+ * `or` Postgres expects far more machines than there are, and reads every workspace's jobs.
+ */
+export const idsInWorkspace = (db: Db, workspaceId: string) =>
+  sql`select ${schema.machine.id} from ${schema.machine}
+    where ${eq(schema.machine.workspaceId, workspaceId)}
+    union select ${schema.machine.id} from ${schema.machine}
+    where ${sharedWith(db, workspaceId)}`;
+
+const sharedWith = (db: Db, workspaceId: string) =>
+  and(
+    eq(schema.machine.source, "connect"),
+    inArray(
+      schema.machine.id,
+      db
+        .select({ machineId: schema.machineWorkspace.machineId })
+        .from(schema.machineWorkspace)
+        .where(eq(schema.machineWorkspace.workspaceId, workspaceId)),
+    ),
+    // A backstop: membership sync deletes the rows of a workspace the owner leaves, and a row
+    // left behind still never routes.
+    inArray(
+      schema.machine.userId,
+      db
+        .select({ userId: schema.workspaceMember.userId })
+        .from(schema.workspaceMember)
+        .where(eq(schema.workspaceMember.workspaceId, workspaceId)),
+    ),
+  );
 
 /**
  * The workspaces a user is a member of, oldest membership first. `joined` is true for one they only

@@ -26,6 +26,7 @@ import { telemetryRoutes } from "./routes/telemetry.ts";
 import { logBucketRoutes } from "./routes/log-bucket.ts";
 import { githubRoutes } from "./routes/github.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { internalRoutes } from "./routes/internal.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
 import { unsubscribeRoutes } from "./unsubscribe.ts";
@@ -106,6 +107,8 @@ app.route("/ops", opsRoutes);
 app.route("/stripe", stripeRoutes);
 // Slack's Events API for the RelayRunner Ops app: signed by Slack, so no session; it opens D1 itself.
 app.route("/slack", slackRoutes);
+// The Worker's requests to itself: signed, so no session.
+app.route("/internal", internalRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).

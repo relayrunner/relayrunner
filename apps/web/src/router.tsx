@@ -19,12 +19,10 @@ export function getRouter() {
     scrollRestoration: true,
     // Every route gets its own error boundary, so one page failing leaves the rest of the app up.
     defaultErrorComponent: RouteError,
-    // A page whose data isn't back yet shows a skeleton instead of leaving the last page up, so a
-    // click answers at once. Data that comes back quickly (a hover preloaded it) skips the
-    // skeleton, and one that shows stays long enough not to flicker.
+    // Skip the skeleton on fast navigations and replace it as soon as the page is ready.
     defaultPendingComponent: PagePending,
     defaultPendingMs: 80,
-    defaultPendingMinMs: 150,
+    defaultPendingMinMs: 0,
     InnerWrap: ({ children }) => (
       <>
         <AppPending />

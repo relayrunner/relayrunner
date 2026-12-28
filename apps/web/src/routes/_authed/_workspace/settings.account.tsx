@@ -1,7 +1,8 @@
 import { SectionBoundary } from "@/components/error-boundary";
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { ArrowUpRightIcon, LogOutIcon, MonitorIcon, MoonIcon, SunIcon } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { SettingsDetail } from "@/components/settings-detail";
 import { PageHeader } from "@/components/page-header";
 import { DeleteAccountCard } from "@/features/account/delete-account";
 import { UserAvatar } from "@/components/workspace-menu";
@@ -54,20 +55,22 @@ function AccountSettingsPage() {
       <PageHeader title="Profile">
         You sign in with GitHub, so your name, email and avatar come from your GitHub account.
       </PageHeader>
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="flex items-center gap-3 text-sm">
               <UserAvatar user={user} className="size-10" />
-              <span className="grid leading-tight">
+              <span className="grid min-w-0 leading-tight wrap-anywhere">
                 <span className="text-base">{user.name}</span>
                 <span className="font-normal text-muted-foreground">{user.email}</span>
               </span>
             </CardTitle>
           </CardHeader>
-          <CardContent className="grid gap-2 px-4 text-sm">
-            <Row label="Signed in">With GitHub</Row>
-            <Row label="Joined">{formatDate(user.createdAt)}</Row>
+          <CardContent className="px-4">
+            <dl className="grid gap-2 text-sm">
+              <SettingsDetail label="Signed in">With GitHub</SettingsDetail>
+              <SettingsDetail label="Joined">{formatDate(user.createdAt)}</SettingsDetail>
+            </dl>
           </CardContent>
         </Card>
 
@@ -153,7 +156,7 @@ function TimeZoneCard() {
           {formatTime(Date.now(), { hour: "numeric", minute: "2-digit" })} there now.
         </CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-2 px-4">
+      <CardContent className="grid grid-cols-1 gap-2 px-4">
         <Select value={value} onValueChange={choose} disabled={pending}>
           <SelectTrigger aria-label="Time zone" className="w-full max-w-sm">
             <SelectValue />
@@ -282,12 +285,3 @@ function ThemeCard() {
 
 /** "America/New_York" as "America/New York". */
 const zoneName = (zone: string) => zone.replaceAll("_", " ");
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex items-center gap-4">
-      <span className="w-20 shrink-0 text-muted-foreground">{label}</span>
-      <span className="flex min-w-0 items-center">{children}</span>
-    </div>
-  );
-}

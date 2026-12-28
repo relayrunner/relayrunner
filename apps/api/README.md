@@ -101,6 +101,8 @@ pnpm db:migrate:local
 pnpm dev                          # http://localhost:8787/api/health
 ```
 
+`pnpm dev` runs on a local D1, not on Postgres as production does ([postgres.md](../../docs/postgres.md)).
+
 ## Deploy
 
 Deploys still go through Wrangler (`wrangler.jsonc` pins the RelayRunner account). The one-time setup below uses the [cf CLI](https://developers.cloudflare.com/cf/), which reads the account from `CLOUDFLARE_ACCOUNT_ID`, so load the repo's `.env` first (`set -a; source .env; set +a`). Then:

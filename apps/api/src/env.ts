@@ -40,6 +40,9 @@ export interface Env extends AccessEnv {
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
+  // This Worker itself, to process webhooks near the database (src/ingest/webhook-handoff.ts).
+  // Optional: without it they're processed wherever the queue's consumer runs.
+  SELF?: Fetcher;
   // Per-installation work the 15-minute cron hands out (src/github/installation-tasks.ts).
   INSTALLATION_TASKS: Queue<InstallationTask>;
   // Finished runs and jobs as spans, on their way to each workspace's OTLP endpoint

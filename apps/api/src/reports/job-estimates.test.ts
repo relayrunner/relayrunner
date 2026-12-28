@@ -532,6 +532,32 @@ describe("GET /workspaces/:id/job-estimates", () => {
     expect(meta.rows_read).toBeLessThan(count * 12);
   });
 
+  test("reads quiet days together while keeping the latest pick of each day", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("quiet-days", 8839);
+    const timing = schema.jobTiming;
+    await db.run(sql`update ${timing} set completed_at = completed_at - ${DAY_MS},
+      started_at = started_at - ${DAY_MS}
+      where ${timing.installationId} = 8839 and ${timing.id} % 4 < 2`);
+    const window = { from: NOW - 30 * DAY_MS, to: NOW };
+    const middle = NOW - DAY_MS;
+    const rows = (from: number, to: number) =>
+      db.all(historyQuery(workspaceId, { from, to }, [8839]));
+    const parts = [...(await rows(window.from, middle)), ...(await rows(middle, window.to))];
+    const combined = await rows(window.from, window.to);
+    expect(combined).toHaveLength(parts.length);
+    expect(combined).toEqual(expect.arrayContaining(parts));
+    const prepare = vi.spyOn(env.DB, "prepare");
+    try {
+      const result = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+      expect(result.status).toBe(200);
+      expect(prepare.mock.calls.filter(([query]) => query.includes("as lane_labels"))).toHaveLength(
+        1,
+      );
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
   // A workspace where e2e's runs had more relays, which got the same runner as its own.
   async function twinRelays(slug: string, installationId: number) {
     const { workspaceId, cookie, db } = await routedWorkspace(slug, installationId);

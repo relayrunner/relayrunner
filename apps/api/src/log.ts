@@ -24,6 +24,7 @@ const API_EVENTS = [
   "http.request_failed",
   // GitHub webhooks (src/ingest/webhook-queue.ts).
   "webhook.dead_lettered",
+  "webhook.handoff_failed",
   // The CI history archive (src/ingest/archive.ts).
   "archive.send_failed",
   "webhook.dead_letter_not_archived",
@@ -206,6 +207,7 @@ const API_EVENTS = [
   "telemetry.spans_not_queued",
   "webhook.dead_letters_rising",
   "webhook.last_error_not_recorded",
+  "webhook.queue_stalled",
   "pick.finished",
   "postgres_copy.big_table",
   "postgres_copy.finished",
