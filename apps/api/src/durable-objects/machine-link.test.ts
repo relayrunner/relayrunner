@@ -191,6 +191,45 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
   });
 
+  test("a job queued again keeps the runner that's there, and is checked on", async () => {
+    state.data.set("sent:r1", sent({ checkAt: undefined }));
+    expect(await link.stillSent("r1", 42)).toBe(true);
+    expect(github.deleteRunner).not.toHaveBeenCalled();
+    const { claimAt } = state.data.get("sent:r1") as { claimAt: number };
+    expect(claimAt).toBeGreaterThan(Date.now());
+    expect(state.alarm()).toBe(claimAt);
+    // The runner is over, or was for another job.
+    expect(await link.stillSent("r2", 42)).toBe(false);
+    expect(await link.stillSent("r1", 43)).toBe(false);
+  });
+
+  test("a job queued again after its runner was stopped or finished needs another", async () => {
+    for (const over of [{ ended: true }, { runnerGone: true }]) {
+      state.data.set("sent:r1", sent({ checkAt: undefined, ...over }));
+      expect(await link.stillSent("r1", 42)).toBe(false);
+    }
+    // Over, so there's nothing for the CLI to stop.
+    await link.forgetSent("r1");
+    expect([...state.data.keys()]).toEqual([]);
+    state.data.set("sent:r1", sent({ ended: true }));
+    await link.forgetSent("r1");
+    expect([...state.data.keys()]).toEqual(["gone:r1"]);
+  });
+
+  test("a check that began before the job was sent again keeps its new runner", async () => {
+    const again = sent({ runner: { ...runner, id: 100 }, checkAt: undefined });
+    for (const status of ["waiting", "queued"]) {
+      github.jobStatus.mockImplementation(async () => {
+        state.data.set("sent:r1", again);
+        return status;
+      });
+      state.data.set("sent:r1", sent({ runnerGone: true }));
+      await link.alarm();
+      expect(state.data.get("sent:r1")).toEqual(again);
+    }
+    expect(requeueSent).not.toHaveBeenCalled();
+  });
+
   test("a check that isn't due waits for its time", async () => {
     const checkAt = Date.now() + 30_000;
     state.data.set("sent:r1", sent({ checkAt }));

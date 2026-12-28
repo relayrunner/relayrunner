@@ -29,6 +29,7 @@ mod pause;
 mod protocol;
 mod share;
 mod sys;
+mod tidy;
 mod ui;
 mod update_check;
 mod usage;

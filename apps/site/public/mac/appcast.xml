@@ -4,21 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.11.1</title>
-      <pubDate>Wed, 23 Dec 2026 00:30:28 +0000</pubDate>
-      <sparkle:version>0.11.1</sparkle:version>
-      <sparkle:shortVersionString>0.11.1</sparkle:shortVersionString>
+      <title>0.11.3</title>
+      <pubDate>Mon, 28 Dec 2026 19:01:40 +0000</pubDate>
+      <sparkle:version>0.11.3</sparkle:version>
+      <sparkle:shortVersionString>0.11.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
 ### Fixes and improvements
 
-- Stop a runner that's still running a minute after GitHub says its job ended, so it no longer keeps a job slot busy for hours.
+- After a restart, a Mac that runs jobs in VMs starts Apple's container tool by itself when `connect` or the Mac app opens. Before, the app ran jobs on the Mac itself, and Linux jobs skipped it, until you ran `container system start`.
 
-Includes the relayrunner CLI 0.40.0.
+Includes the relayrunner CLI 0.44.2.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.1/RelayRunner-0.11.1.zip" sparkle:edSignature="/ZrKbao9nCwXsZtuvHLbP17LVckht/ZqwyqlSjnkiwbhPJlI2CLZgJ5k6gyq8JBEVF2uo/vM4AVPM1Ag0YOOCQ==" length="3402017" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.3/RelayRunner-0.11.3.zip" sparkle:edSignature="76dnXlCY/hNay7iyQ02+dCHztKX8W8IllFvBnYrcQ8ZAdDUqfvOnYTFxCpGe+R0Fh84bmlAazJpowtNJksHIBQ==" length="3429248" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

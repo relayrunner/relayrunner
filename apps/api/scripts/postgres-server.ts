@@ -18,6 +18,16 @@ export const serverClient = (url: URL) =>
   new pg.Client({ connectionString: url.href, connectionTimeoutMillis: 15_000 });
 
 /**
+ * Closes a connection. The server sometimes never closes its side, and waiting for that held up
+ * production's migrations for 16 minutes, so after a few seconds this side goes.
+ */
+export async function endClient(client: pg.Client) {
+  const giveUp = setTimeout(() => client.connection.stream.destroy(), 5_000);
+  await client.end();
+  clearTimeout(giveUp);
+}
+
+/**
  * Whether a client goes to this PlanetScale branch, or to a Postgres on this machine. Check it
  * before dropping anything, so a wrong URL can't wipe another branch.
  */

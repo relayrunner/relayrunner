@@ -191,7 +191,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   }
 
   return (
-    <section className="grid gap-8">
+    <section className="@container/provider grid grid-cols-1 gap-8">
       <Link
         to="/providers"
         className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
@@ -583,7 +583,7 @@ function TwoLines({ value, detail }: { value: string; detail: string | null }) {
 function Totals({ report }: { report: ProviderReport }) {
   const { jobs, failures, billedMinutes, stat } = report;
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+    <div className="grid grid-cols-2 gap-3 @min-[30rem]/provider:grid-cols-3 @min-[60rem]/provider:grid-cols-6">
       <StatTile label="Jobs" value={<Count value={jobs} />} />
       <StatTile
         label="Billed minutes"

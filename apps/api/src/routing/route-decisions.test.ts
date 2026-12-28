@@ -139,6 +139,28 @@ test("each pick of a run attempt keeps its own decision, and a redelivered pick 
   ]);
 });
 
+test("a job no pick answered has no walk, but still says who started the run", async () => {
+  await recordPick(db, {
+    workspaceId: "w2",
+    repositoryId: 2,
+    context: { ...context(), runId: 21, startedBy: { id: 5, login: "ada" } },
+    jobName: "relay-guard",
+    pickJobId: "relay-guard",
+    decision: routed("ubuntu-latest"),
+    reason: null,
+  });
+  // Another relay's job, and one GitHub skipped with its own runs-on.
+  const key = { repositoryId: 2, runId: 21, runAttempt: 1 };
+  const jobs = [{ ...key, id: 1, labels: ["rr-aaaaaaaaaaaa"] }, { ...key, id: 2, labels: [] }, key];
+  const picks = await picksForJobs(db, jobs);
+  expect(jobs.map((job) => picks.get(pickKey(job))?.walk === null)).toEqual([true, true, false]);
+  expect(jobs.map((job) => picks.get(pickKey(job))?.startedBy?.login)).toEqual([
+    "ada",
+    "ada",
+    "ada",
+  ]);
+});
+
 test("a label is ours when a pick of the same run answered it, in any attempt", async () => {
   const run = { repositoryId: 1, runId: 9 };
   expect(await pickedLabel(db, { ...run, label: "rr-0123456789ab" })).toBe(true);

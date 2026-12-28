@@ -105,7 +105,7 @@ function change(now: number, before: number | undefined) {
   return pct === 0 ? "same as last week" : `${pct > 0 ? "+" : "−"}${Math.abs(pct)}%`;
 }
 
-function subtitle(input: WeeklyDigestInput) {
+function subtitle(input: Pick<WeeklyDigestInput, "minutes" | "prior">) {
   const pct = pctChange(input.minutes, input.prior?.minutes);
   if (pct === null) return "Here's where your CI time went.";
   if (Math.abs(pct) < 5) return "About as busy as the week before.";
@@ -272,11 +272,62 @@ function providerColors(providers: DigestProvider[]) {
   );
 }
 
+const passedText = ({ passed }: Pick<WeeklyDigestInput, "passed">) =>
+  passed === null ? null : `${percent(passed)} passed`;
+
+const busiest = ({ workflows }: Pick<WeeklyDigestInput, "workflows">) =>
+  workflows.map((w) => `${w.name} ${compact(w.minutes)} min`).join(", ");
+
+/** What both the email's text and a chat say, under a first line of their own. */
+type DigestText = Omit<WeeklyDigestInput, "settingsUrl" | "unsubscribeUrl">;
+
+function digestLines(input: DigestText): string[] {
+  const passed = passedText(input);
+  const top = busiest(input);
+  const unread = input.unreadMinutes.map(unreadText);
+  return [
+    subtitle(input),
+    "",
+    `${compact(input.minutes)} CI minutes, ${input.runs.toLocaleString("en-US")} runs${passed ? `, ${passed}` : ""}, ${usd(input.spend)} spend at list prices.`,
+    ...(input.providers.length
+      ? [
+          "",
+          ...input.providers.map(
+            (p) =>
+              `${p.name}: ${compact(p.minutes)} min${p.spend === null ? "" : `, ${usd(p.spend)}`}`,
+          ),
+        ]
+      : []),
+    ...(input.allowances.length || unread.length
+      ? [
+          "",
+          "Included minutes this month:",
+          ...input.allowances.map(
+            (a) =>
+              `${a.name}: ${allowanceMinutes(a.used)} of ${allowanceMinutes(a.included)} min${a.billed ? ", billed now" : ""}`,
+          ),
+          ...unread,
+        ]
+      : []),
+    ...(input.limits.length ? ["", "Limits reached:", ...input.limits.map(limitText)] : []),
+    ...(input.changes.length
+      ? ["", "What changed:", ...input.changes.map((c) => `- ${c.lead} ${c.detail}`)]
+      : []),
+    ...(top ? ["", `Most minutes: ${top}.`] : []),
+    "",
+    `Open usage: ${input.usageUrl}`,
+  ];
+}
+
+/** The same summary for a workspace's chats, as plain text. */
+export const weeklyDigestText = (input: DigestText) =>
+  [`[${input.workspace}] Your CI last week, ${input.period}`, ...digestLines(input)].join("\n");
+
 /** Monday's summary of a workspace's CI last week, to its owners and admins. */
 export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail {
   const colors = providerColors(input.providers);
-  const passed = input.passed === null ? null : `${percent(input.passed)} passed`;
-  const top = input.workflows.map((w) => `${w.name} ${compact(w.minutes)} min`).join(", ");
+  const passed = passedText(input);
+  const top = busiest(input);
   const sub = subtitle(input);
   const unread = input.unreadMinutes.map(unreadText);
   const included = input.allowances.length > 0 || unread.length > 0;
@@ -301,36 +352,7 @@ export function renderWeeklyDigestEmail(input: WeeklyDigestInput): RenderedEmail
 
   const text = [
     `${input.workspace}, ${input.period}`,
-    sub,
-    "",
-    `${compact(input.minutes)} CI minutes, ${input.runs.toLocaleString("en-US")} runs${passed ? `, ${passed}` : ""}, ${usd(input.spend)} spend at list prices.`,
-    ...(input.providers.length
-      ? [
-          "",
-          ...input.providers.map(
-            (p) =>
-              `${p.name}: ${compact(p.minutes)} min${p.spend === null ? "" : `, ${usd(p.spend)}`}`,
-          ),
-        ]
-      : []),
-    ...(included
-      ? [
-          "",
-          "Included minutes this month:",
-          ...input.allowances.map(
-            (a) =>
-              `${a.name}: ${allowanceMinutes(a.used)} of ${allowanceMinutes(a.included)} min${a.billed ? ", billed now" : ""}`,
-          ),
-          ...unread,
-        ]
-      : []),
-    ...(input.limits.length ? ["", "Limits reached:", ...input.limits.map(limitText)] : []),
-    ...(input.changes.length
-      ? ["", "What changed:", ...input.changes.map((c) => `- ${c.lead} ${c.detail}`)]
-      : []),
-    ...(top ? ["", `Most minutes: ${top}.`] : []),
-    "",
-    `Open usage: ${input.usageUrl}`,
+    ...digestLines(input),
     "",
     `Unsubscribe from this workspace's digest: ${input.unsubscribeUrl}`,
   ].join("\n");

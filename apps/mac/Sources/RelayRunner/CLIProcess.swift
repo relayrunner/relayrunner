@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import RelayRunnerKit
 
 /// A running `relayrunner connect --events`. It runs in its own process group, the way a terminal
 /// runs it, so SIGINT to the group reaches a running job's runner too and lets it clean up.
@@ -25,6 +26,7 @@ final class CLIProcess {
     onLine: @escaping (Data) -> Void,
     onExit: @escaping (Int32) -> Void
   ) throws {
+    LogFile.startOver(log)
     var stdinPipe: [Int32] = [0, 0]
     var stdoutPipe: [Int32] = [0, 0]
     guard pipe(&stdinPipe) == 0 else { throw SpawnError(code: errno) }
@@ -39,7 +41,7 @@ final class CLIProcess {
     defer { posix_spawn_file_actions_destroy(&actions) }
     posix_spawn_file_actions_adddup2(&actions, stdinPipe[0], 0)
     posix_spawn_file_actions_adddup2(&actions, stdoutPipe[1], 1)
-    posix_spawn_file_actions_addopen(&actions, 2, log.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+    posix_spawn_file_actions_addopen(&actions, 2, log.path, O_WRONLY | O_CREAT | O_APPEND, 0o600)
 
     var attributes: posix_spawnattr_t? = nil
     posix_spawnattr_init(&attributes)
@@ -99,6 +101,9 @@ final class CLIProcess {
   func send(_ command: String) {
     try? input.write(contentsOf: Data("\(command)\n".utf8))
   }
+
+  /// Whether a job's runner is still going after `connect` itself is gone, as one can after a crash.
+  var leftRunnersGoing: Bool { kill(-pid, 0) == 0 || errno == EPERM }
 
   /// Ctrl-C: goes offline, and a job that's running stops. A second one exits at once.
   func interrupt() {

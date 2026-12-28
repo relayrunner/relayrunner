@@ -21,6 +21,7 @@ import type {
 import type { RetryRunner } from "@relayrunner/runner-order";
 import type { InstallPing } from "../operator/install-ping-queue.ts";
 import type { StepTime } from "../reports/step-phases.ts";
+import { CHAT_KINDS, type ChatAlert } from "@relayrunner/email/catalog";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -569,6 +570,10 @@ export const workflowJob = sqliteTable(
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The pick sweep's recent picks (src/routing/pick-sweep.ts).
     index("workflow_job_kind_created_idx").on(table.kind, table.githubCreatedAt),
+    // Rescue sweeps need only queued jobs. Runner cleanup still needs every recent pick.
+    index("workflow_job_queued_idx")
+      .on(table.kind, table.githubCreatedAt)
+      .where(sql`${table.status} = 'queued'`),
     // The jobs each machine is running, and clearing machine_id when a machine is deleted.
     index("workflow_job_machine_idx")
       .on(table.machineId, table.status)
@@ -607,7 +612,8 @@ export const jobTiming = sqliteTable(
     // since the job's `rr-<route id>` label stops naming a machine once the route goes. Job times
     // (src/reports/environments.ts) report it as its own environment.
     machineId: text("machine_id"),
-    // When GitHub queued the job, for the wait before a runner took it.
+    // When GitHub queued the job, for the wait before a runner took it: its `queued` webhook's time,
+    // or when GitHub created it if that webhook wasn't stored (src/ingest/live-rows.ts).
     queuedAt: integer("queued_at", { mode: "timestamp_ms" }),
     startedAt: integer("started_at", { mode: "timestamp_ms" }),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),
@@ -1084,8 +1090,8 @@ export const runnerWaitDay = sqliteTable(
     provider: text("provider").notNull(),
     // linux, arm, windows, windows-arm, macos, or other.
     platform: text("platform").notNull(),
-    // 0 when the label doesn't say.
-    vcpus: integer("vcpus").notNull(),
+    // 0 when the label doesn't say. The smallest runners have half of one.
+    vcpus: real("vcpus").notNull(),
     installationId: integer("installation_id")
       .notNull()
       .references(() => githubInstallation.id, { onDelete: "cascade" }),
@@ -2485,6 +2491,48 @@ export const notificationWorkspaceSetting = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [primaryKey({ columns: [table.userId, table.workspaceId, table.type] })],
+);
+
+// Where a workspace posts its alerts besides email (src/alerts/chat-channels.ts): a Telegram chat, or
+// a Slack or Discord channel. Its owners and admins add it on Settings › Notifications.
+export const chatChannel = sqliteTable(
+  "chat_channel",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: CHAT_KINDS }).notNull(),
+    // "v<key version>.<iv>.<ciphertext>" of a JSON ChatTarget: the webhook URL, or the bot's token
+    // and the chat.
+    target: text("target").notNull(),
+    // What the dashboard shows of it: the Telegram chat's name (or its ID), or the webhook URL's last four characters.
+    hint: text("hint").notNull(),
+    alerts: text("alerts", { mode: "json" }).$type<ChatAlert[]>().notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    lastSentAt: integer("last_sent_at", { mode: "timestamp_ms" }),
+    // Why the last message didn't arrive, since when none has, and when it paused over that.
+    error: text("error"),
+    failingSince: integer("failing_since", { mode: "timestamp_ms" }),
+    pausedAt: integer("paused_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [index("chat_channel_workspace_idx").on(table.workspaceId)],
+);
+
+// The failed jobs each chat was sent (src/alerts/failed-job-claims.ts), for as long as they could be
+// found again.
+export const chatFailedJob = sqliteTable(
+  "chat_failed_job",
+  {
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => chatChannel.id, { onDelete: "cascade" }),
+    // GitHub's job id.
+    jobId: integer("job_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.jobId] })],
 );
 
 // A third-party runner provider account a workspace connected for real usage and billing

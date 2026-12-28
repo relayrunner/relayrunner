@@ -5,26 +5,36 @@ import {
   NOTIFICATION_TYPES,
   type NotificationType,
 } from "@relayrunner/email/catalog";
+import { ChatChannelsCard } from "@/components/chat-channels";
 import { PageHeader } from "@/components/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorText } from "@/lib/api";
+import { listChatChannels } from "@/lib/chat-channels";
 import {
   listNotifications,
   setNotification,
   type NotificationSetting,
   type WorkspaceNotification,
 } from "@/lib/notifications";
+import { canManage } from "@/lib/roles";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/notifications")({
-  loader: () => listNotifications(),
+  loader: async () => {
+    const [{ notifications }, { channels }] = await Promise.all([
+      listNotifications(),
+      listChatChannels(),
+    ]);
+    return { notifications, channels };
+  },
   component: NotificationSettingsPage,
 });
 
 type KnownSetting = NotificationSetting & { type: NotificationType };
 
 function NotificationSettingsPage() {
-  const { user } = Route.useRouteContext();
-  const { notifications } = Route.useLoaderData();
+  const { user, current } = Route.useRouteContext();
+  const { workspace } = current;
+  const { notifications, channels } = Route.useLoaderData();
   // The API lists them in order, operator alerts only for operators; a type this build doesn't know
   // yet is left out.
   const known = notifications.filter((n): n is KnownSetting => isNotificationType(n.type));
@@ -33,11 +43,21 @@ function NotificationSettingsPage() {
 
   return (
     <section>
-      <PageHeader title="Email">
-        Choose which emails you get at {user.email}. Security emails always send.
+      <PageHeader title="Notifications">
+        Choose which alerts reach you by email, and which ones {workspace.name} posts to a chat.
       </PageHeader>
       <div className="grid gap-4">
-        <EmailCard title="Your account" settings={yours} />
+        <ChatChannelsCard
+          key={workspace.id}
+          channels={channels}
+          workspace={workspace.name}
+          manager={canManage(current.role)}
+        />
+        <EmailCard
+          title="Email"
+          description={`Only you get these, at ${user.email}. Security emails always send.`}
+          settings={yours}
+        />
         {operator.length > 0 && (
           <EmailCard
             title="Operator alerts"

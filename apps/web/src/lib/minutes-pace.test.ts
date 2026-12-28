@@ -1,9 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
-import { paceText } from "./minutes-pace";
+import { paceText, runsOutAt } from "./minutes-pace";
 import { setTimeZone } from "./time-zone";
 
-setTimeZone("UTC");
+beforeEach(() => setTimeZone("UTC"));
+afterEach(() => setTimeZone(null));
 
 const usage = (projection: Partial<MinutesProjection> | null, quota: number | null = 3000) =>
   ({
@@ -78,5 +79,32 @@ describe("paceText", () => {
   test("says nothing without a projection or a quota", () => {
     expect(paceText(usage(null))).toBeNull();
     expect(paceText(usage({}, null))).toBeNull();
+  });
+});
+
+describe("runsOutAt", () => {
+  const start = "2026-12-01T00:00:00.000Z";
+  const reset = "2027-01-01T00:00:00.000Z";
+  const day = (d: number) => Date.UTC(2026, 11, d);
+
+  test("dates the quota at the cycle's average pace", () => {
+    // 100 min a day for 10 days: 3,000 is reached 30 days in.
+    expect(runsOutAt(1000, 3000, start, reset, day(11))).toBe(day(31));
+  });
+
+  test("gives no date when the minutes last, are used up, or nothing ran", () => {
+    expect(runsOutAt(500, 3000, start, reset, day(11))).toBeNull();
+    expect(runsOutAt(3000, 3000, start, reset, day(11))).toBeNull();
+    expect(runsOutAt(0, 3000, start, reset, day(11))).toBeNull();
+  });
+
+  test("gives no date in the first few days of a cycle", () => {
+    expect(runsOutAt(1000, 3000, start, reset, day(3))).toBeNull();
+    expect(runsOutAt(1000, 3000, start, reset, day(3), "2026-12-09T00:00:00Z")).toBeNull();
+  });
+
+  test("takes a known forecast over the average", () => {
+    expect(runsOutAt(500, 3000, start, reset, day(11), "2026-12-20T00:00:00Z")).toBe(day(20));
+    expect(runsOutAt(2900, 3000, start, reset, day(11), null)).toBeNull();
   });
 });

@@ -35,6 +35,8 @@ Waiting for a runner and waiting on one job cost time rather than money, so thos
 
 These jobs waited more than a minute after GitHub queued them before a runner took them, grouped by their `runs-on` labels. Jobs wait when every runner with those labels is busy, or when the account reaches GitHub's limit on jobs running at once. Add a step to your [runner order](/docs/concepts/runner-order) so jobs go to the next runner that's free instead of waiting.
 
+For jobs in runs that didn't go through the [Router](/docs/concepts/routing), the wait usually counts from when GitHub created the job, so it also includes any time the job was held by its own [`concurrency`](https://docs.github.com/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency) group. Another runner doesn't make that job start sooner.
+
 Click a runner's name to open its panel, with its jobs per day and recent jobs. When every waiting job ran on the same machine, the name opens that machine.
 
 ### One job sets the pace

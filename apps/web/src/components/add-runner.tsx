@@ -552,7 +552,7 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
 export function CopyCommand({ command, prompt = true }: { command: string; prompt?: boolean }) {
   return (
     <div className="flex items-center justify-between gap-2 rounded-md border bg-muted/50 py-1 pr-1 pl-3">
-      <code className="overflow-x-auto font-mono text-sm whitespace-nowrap">
+      <code className="min-w-0 py-1 font-mono text-sm whitespace-pre-wrap wrap-anywhere">
         {prompt && <span className="text-muted-foreground select-none">$ </span>}
         {command}
       </code>

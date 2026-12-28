@@ -1,4 +1,5 @@
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { notificationSettings, setNotification } from "../notifications.ts";
@@ -323,6 +324,98 @@ describe("weekly digest email", () => {
       enabled: true,
       workspaces: [{ id: workspace.id, enabled: false }],
     });
+  });
+});
+
+describe("weekly digest in chats", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  test("goes to the chats that ask for it, whoever gets the email", async () => {
+    const key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))));
+    const send = vi.fn(async (_message: { to: string }) => ({ messageId: "m" }));
+    const chatEnv = {
+      ...env,
+      DASHBOARD_URL: "https://app.example",
+      EMAIL: { send },
+      PROVIDER_TOKEN_KEY: { get: async () => key },
+    } as unknown as Env;
+    const db = createDb(env.DB);
+    const owner = await testing.signIn(env);
+    const { workspace } = await testing.createWorkspace(env, owner.cookie, "Chat", "digest-chat");
+    // On its own machine, so the text doesn't change with a list price.
+    await job(workspace.installationId, WEEK + DAY_MS, { minutes: 12, machine: true });
+    await job(workspace.installationId, WEEK + 2 * DAY_MS, {
+      minutes: 3,
+      machine: true,
+      failed: true,
+    });
+
+    let posts: { url: string; text: string }[] = [];
+    let status = 200;
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as { text?: string; content?: string };
+      posts.push({ url, text: body.text ?? body.content ?? "" });
+      return new Response("{}", { status });
+    });
+    const add = async (target: unknown, alerts: string[]) => {
+      const response = await testing.call(chatEnv, "/chat-channels", owner.cookie, {
+        target,
+        alerts,
+      });
+      return ((await response.json()) as { id: string }).id;
+    };
+    const token = `123456789:${"a".repeat(35)}`;
+    const asks = await add({ kind: "telegram", token, chat: "-1001" }, [
+      "long-wait",
+      "weekly-digest",
+    ]);
+    // Alerts only.
+    await add({ kind: "slack", url: "https://hooks.slack.com/services/T0/B0/abcd" }, ["long-wait"]);
+    const paused = await add({ kind: "discord", url: "https://discord.com/api/webhooks/1/abc" }, [
+      "weekly-digest",
+    ]);
+    await db
+      .update(schema.chatChannel)
+      .set({ pausedAt: new Date() })
+      .where(eq(schema.chatChannel.id, paused));
+    const sentAt = async () =>
+      (await db.select().from(schema.chatChannel).where(eq(schema.chatChannel.id, asks)))[0]!;
+    const { lastSentAt: before } = await sentAt();
+    posts = [];
+
+    await sendWeeklyDigest(chatEnv, workspace.id, WEEK);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(posts.map(({ url }) => url)).toEqual([
+      `https://api.telegram.org/bot${token}/sendMessage`,
+    ]);
+    expect(posts[0]!.text.split("\n")).toEqual([
+      "[Chat] Your CI last week, Jan 6 – 12",
+      "Here's where your CI time went.",
+      "",
+      "15 CI minutes, 2 runs, 50% passed, $0 spend at list prices.",
+      "",
+      "Your machines: 15 min, $0",
+      "",
+      "Most minutes: ci 15 min.",
+      "",
+      "Open usage: https://app.example/usage?workspace=digest-chat",
+    ]);
+    expect((await sentAt()).lastSentAt!.getTime()).toBeGreaterThan(before!.getTime());
+
+    // Nobody wants the email: the chat still gets it, and one that fails shows why.
+    await setNotification(db, owner.user.id, "weekly-digest", false);
+    send.mockClear();
+    posts = [];
+    status = 500;
+    await sendWeeklyDigest(chatEnv, workspace.id, WEEK);
+    expect(send).not.toHaveBeenCalled();
+    expect(posts).toHaveLength(1);
+    expect((await sentAt()).error).toBe("Telegram answered 500.");
+
+    // A week without jobs says nothing.
+    posts = [];
+    await sendWeeklyDigest(chatEnv, workspace.id, WEEK + 70 * DAY_MS);
+    expect(posts).toEqual([]);
   });
 });
 

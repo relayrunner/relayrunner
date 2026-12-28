@@ -159,8 +159,9 @@ async function detailPart(
   runsSince: number,
 ): Promise<Omit<DetailRow, "public">[]> {
   const t = schema.jobTiming;
-  // `cross join`, so D1 looks each found job up instead of reading the table. Not `not exists` for a
-  // run's earlier jobs: Postgres can answer that by reading every workspace's.
+  // D1 uses the cross join to look up each job by id. Postgres can join by scanning job_timing
+  // again, so give both sides the same indexed range. The earlier-job check still spans parts.
+  const finished = finishedIn(source.owner, { from, to });
   const groups = await source.all<
     Counts & {
       repositoryId: number;
@@ -181,7 +182,7 @@ async function detailPart(
       select ${t.id} as id, ${t.runId} as run, ${jobRoutingPick} as pick, row_number() over (
         partition by ${t.runId} order by ${t.completedAt}, ${t.id}) as nth
       from ${t}
-      where ${finishedIn(source.owner, { from, to })} and ${COUNTED})
+      where ${finished} and ${COUNTED})
     select ${t.repositoryId} as "repositoryId",
       coalesce(${t.workflowName}, '') as workflow,
       ${t.name} as name,
@@ -198,7 +199,7 @@ async function detailPart(
         where ${t.runId} = found.run and ${t.completedAt} >= ${runsSince}
           and ${t.completedAt} < ${from} and ${COUNTED} limit 1) is null`)} as runs
     from found cross join ${t}
-    where ${t.id} = found.id
+    where ${t.id} = found.id and ${finished}
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`);
   return groups.map((group) => {
     const labels = labelsOf(group.labels);

@@ -1,7 +1,10 @@
 import type { Client } from "pg";
 import type { Bindings, Env } from "../env.ts";
+import { log } from "../log.ts";
 import { copyingTo } from "../postgres-copy/state.ts";
+import { markUnsaved } from "./errors.ts";
 import { postgresD1 } from "./postgres.ts";
+import { aroundRuns } from "./retry.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
 const CONNECT_TIMEOUT_MS = 5_000;
@@ -12,24 +15,34 @@ const ANSWER_TIMEOUT_MS = 40_000;
 const IDLE_MS = 1_000;
 
 /**
- * `env` with `DB` on Postgres when `APP_DATABASE` says so, and otherwise as it is
+ * `env` with `DB` on Postgres when `APP_DATABASE` is `postgres`, and otherwise as it is. When it's
+ * `d1`, because the app went back there, D1 first waits for the last rows from Postgres
  * (docs/postgres.md). Call it where Cloudflare hands over the bindings: once for each request, queue
  * batch and cron run, since a Worker can't share a connection between them, and once for each Durable
  * Object, which can. Nothing connects until the first query.
  */
 export function withAppDatabase(bindings: Bindings): Env {
   const env = bindings as Env;
-  if (!isOnPostgres(env)) return env;
+  if (!isOnPostgres(env)) {
+    if (env.APP_DATABASE !== "d1" || !copiesAppDatabase(env) || complete.has(env.APP_DB!))
+      return env;
+    return {
+      ...env,
+      DB: waitingD1(
+        env.DB,
+        once(() => copyBackFinished(bindings)),
+      ),
+    };
+  }
   // Asked once for connections that open together.
-  let finished: Promise<void> | undefined;
+  const finished = once((client: Client) => copyFinished(bindings, client));
   return {
     ...env,
     DB: postgresD1(async () => {
       const client = await connect(env.APP_DB!);
       try {
-        await (finished ??= copyFinished(bindings, client));
+        await finished(client);
       } catch (error) {
-        finished = undefined;
         client.end().catch(() => {});
         throw error;
       }
@@ -52,7 +65,7 @@ function isOnPostgres(env: Env) {
 export const copiesAppDatabase = ({ APP_DATABASE_COPY, APP_DB }: Bindings) =>
   (APP_DATABASE_COPY === "on" || APP_DATABASE_COPY === "closing") && Boolean(APP_DB);
 
-/** Databases with every row from D1, as far as this isolate has seen. */
+/** Databases whose copy finished when the app came to or left them, as far as this isolate has seen. */
 const complete = new WeakSet<Hyperdrive>();
 
 /**
@@ -64,11 +77,66 @@ async function copyFinished(bindings: Bindings, client: Client) {
   if ((await copyingTo(client)) !== "d1") {
     // Imported here because only the first minutes after the switch need it.
     const { finishCopy } = await import("../postgres-copy/finish.ts");
-    // Worded so that isRetryable takes it.
-    if (!(await finishCopy(bindings)))
-      throw new Error("Transient issue: the copy from D1 to Postgres isn't finished");
+    await orTryLater(finishCopy(bindings));
   }
   complete.add(bindings.APP_DB!);
+}
+
+/** The same the other way, right after going back to D1 (src/postgres-copy/finish-back.ts). */
+async function copyBackFinished(bindings: Bindings) {
+  if (complete.has(bindings.APP_DB!)) return;
+  const { finishCopyBack } = await import("../postgres-copy/finish-back.ts");
+  await orTryLater(finishCopyBack(bindings));
+  complete.add(bindings.APP_DB!);
+}
+
+/** Whatever went wrong, another try can finish the copy, so the error is worded for isRetryable. */
+async function orTryLater(finishing: Promise<boolean>) {
+  const cause = await finishing.then(
+    (isFinished) => (isFinished ? undefined : "it isn't ready, or another request is at it"),
+    (error: unknown) => error,
+  );
+  if (cause === undefined) return;
+  log.warn("postgres_copy.not_finished", "the app waits for the copy's last rows", {
+    error: cause,
+  });
+  throw new Error("Transient issue: the copy to the app's new database isn't finished", { cause });
+}
+
+/** Runs `work` for the first caller, and again only when it failed. */
+function once<A extends unknown[]>(work: (...args: A) => Promise<void>) {
+  let done: Promise<void> | undefined;
+  return (...args: A) =>
+    (done ??= work(...args).catch((error) => {
+      done = undefined;
+      throw error;
+    }));
+}
+
+/** `d1`, where every query first waits until `ready` is done. */
+function waitingD1(d1: D1Database, ready: () => Promise<void>): D1Database {
+  const after = async <T>(run: () => Promise<T>) => {
+    await ready().catch((error) => {
+      // The query wasn't sent, so a write can run again too.
+      throw markUnsaved(error);
+    });
+    return run();
+  };
+  const wrap = (statement: D1PreparedStatement): D1PreparedStatement =>
+    aroundRuns(statement, after, wrap);
+  const over = (db: D1Database | D1DatabaseSession) => ({
+    prepare: (sql: string) => wrap(db.prepare(sql)),
+    batch: (statements: D1PreparedStatement[]) => after(() => db.batch(statements)),
+  });
+  return {
+    ...over(d1),
+    exec: (sql: string) => after(() => d1.exec(sql)),
+    withSession: () => {
+      // A replica may not have the last rows yet, and a bookmark from before doesn't ask for them.
+      const session = d1.withSession("first-primary");
+      return { ...over(session), getBookmark: () => session.getBookmark() };
+    },
+  } as D1Database;
 }
 
 async function connect({ connectionString }: Hyperdrive) {

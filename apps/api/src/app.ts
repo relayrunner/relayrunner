@@ -22,10 +22,12 @@ import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
 import { modalRoutes } from "./routes/modal.ts";
+import { chatChannelRoutes } from "./routes/chat-channels.ts";
 import { telemetryRoutes } from "./routes/telemetry.ts";
 import { logBucketRoutes } from "./routes/log-bucket.ts";
 import { githubRoutes } from "./routes/github.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { internalRoutes } from "./routes/internal.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
 import { unsubscribeRoutes } from "./unsubscribe.ts";
@@ -106,6 +108,8 @@ app.route("/ops", opsRoutes);
 app.route("/stripe", stripeRoutes);
 // Slack's Events API for the RelayRunner Ops app: signed by Slack, so no session; it opens D1 itself.
 app.route("/slack", slackRoutes);
+// The Worker's requests to itself: signed, so no session.
+app.route("/internal", internalRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).
@@ -132,6 +136,7 @@ app.route("/machines", machineRoutes);
 app.route("/agents", agentRoutes);
 app.route("/feedback", feedbackRoutes);
 app.route("/telemetry", telemetryRoutes);
+app.route("/chat-channels", chatChannelRoutes);
 app.route("/modal", modalRoutes);
 app.route("/log-bucket", logBucketRoutes);
 // Operator admin over D1 (users, workspaces, runner prices): Access (above) and an operator

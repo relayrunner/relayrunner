@@ -41,6 +41,8 @@
     "deploy:site:preview": "pnpm --filter @relayrunner/site run deploy:preview",
     "release:mac": "apps/mac/scripts/release-worktree.sh",
     "release:mac:dry-run": "apps/mac/scripts/release-worktree.sh --dry-run",
+    "release:cli:mac": "node scripts/mac-cli-builds.mjs build",
+    "release:cli:mac:dry-run": "node scripts/mac-cli-builds.mjs build --dry-run",
     "screenshots": "node scripts/screenshots.mjs",
     "changeset": "changeset",
     "changeset:lint": "node scripts/changeset-lint.mjs",

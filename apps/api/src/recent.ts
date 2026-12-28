@@ -11,7 +11,9 @@ export class Recent<K, V> {
     const now = Date.now();
     const cached = this.entries.get(key);
     if (cached && now - cached.at < maxAge) return cached.value;
-    const value = read();
+    // A Drizzle query isn't a promise yet: it runs again for each caller that awaits it, on the
+    // connection of the request that made it, which in Postgres is gone once that request ends.
+    const value = Promise.resolve(read());
     this.entries.delete(key); // Re-added last, so the oldest is first to go.
     this.entries.set(key, { at: now, value });
     if (this.entries.size > this.maxSize) this.entries.delete(this.entries.keys().next().value!);

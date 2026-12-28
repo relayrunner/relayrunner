@@ -218,6 +218,37 @@ describe("recordWorkflowRun", () => {
 });
 
 describe("runs list", () => {
+  test.each(["/runs", "/job-times"])(
+    "%s overlaps independent reads only on Postgres",
+    async (path) => {
+      const { cookie, installationId } = await connectedWorkspace();
+      await insert([timing(installationId, 60), timing(installationId, 40, { hoursAgo: 360 })]);
+      const read = async (backend: "d1" | "postgres", days: number) => {
+        const { db, most } = testing.watchOverlap(createDb(env.DB));
+        const session = vi.spyOn(env.DB, "withSession").mockReturnValue({
+          prepare: (query) => db.$client.prepare(query),
+          batch: (statements) => db.$client.batch(statements),
+          getBookmark: () => null,
+        });
+        try {
+          const app = { ...env, APP_DATABASE: backend, APP_DB: {} as Hyperdrive };
+          const res = await testing.call(app, `${path}?days=${days}`, cookie);
+          expect(res.status).toBe(200);
+          return { body: await res.json(), overlap: most() };
+        } finally {
+          session.mockRestore();
+        }
+      };
+      const serial = await read("d1", 14);
+      expect(serial.overlap).toBe(1);
+      const parallel = await read("postgres", 14);
+      expect(parallel.overlap).toBeGreaterThan(1);
+      expect(parallel.body).toEqual(serial.body);
+      if (path === "/job-times") expect((await read("postgres", 30)).overlap).toBe(1);
+      expect((await testing.call(env, path, "")).status).toBe(401);
+    },
+  );
+
   test("joins run details to their jobs, times whole runs and works out the usual time", async () => {
     const { cookie, installationId, workspaceId } = await connectedWorkspace();
     const db = createDb(env.DB);
@@ -414,6 +445,27 @@ describe("runs list", () => {
       { name: "build", status: "in_progress", environment: "github:linux-2-core" },
       { name: "e2e", status: "queued", environment: `machine:${machine.id}`, startedAt: null },
     ]);
+
+    // Everyone watching a running job shares one read of its steps, and a finished job gets its own.
+    const kept = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      default: {
+        match: async (request: Request) => kept.get(request.url)?.clone(),
+        put: async (request: Request, response: Response) => void kept.set(request.url, response),
+      },
+    });
+    const { id: running } = liveJobs.jobs[0]!;
+    requested.length = 0;
+    const readSteps = () => testing.call(env, `/runs/jobs/${running}/steps`, cookie);
+    await readSteps();
+    expect((await readSteps()).status).toBe(200);
+    expect(requested).toHaveLength(1);
+    await db
+      .update(schema.jobTiming)
+      .set({ completedAt: new Date(), conclusion: "success" })
+      .where(sql`${schema.jobTiming.id} = ${running}`);
+    await readSteps();
+    expect(requested).toHaveLength(2);
 
     // The other workspace's run isn't reachable by id.
     const theirs = await testing.call(env, `/runs/${other.installationId * 10}/999/1/jobs`, cookie);

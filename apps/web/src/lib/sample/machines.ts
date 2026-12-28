@@ -164,7 +164,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     owner: "acme",
     mine: false,
     sharing: "anyone",
-    status: { online: true, state: "idle", connectedAt: null },
+    ...busy(RUNNERS.build01.key, 1),
   },
 ];
 

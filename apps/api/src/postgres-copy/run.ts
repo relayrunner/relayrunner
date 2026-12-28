@@ -51,6 +51,16 @@ export const NOT_UNIQUE = "another row has one of its unique values";
 /** A run that stopped without saying so holds the lease this long. */
 const LEASE_MS = 2 * 60_000;
 
+/** Nothing else can use D1's time while the app waits for the copy to finish. */
+export const FINISH_PACE: Pace = { ...PACE, restFactor: 0, slowMs: Infinity };
+/** Short, because the app waits for it when a request stopped halfway. */
+export const FINISH_LEASE_MS = 20_000;
+/** How long to wait for another request that's finishing the copy. */
+const FINISH_WAIT_MS = 25_000;
+export const finishHolder = () => `finish ${crypto.randomUUID()}`;
+/** Workers on the database the app left can go on this long, and it refuses their writes until then. */
+export const OLD_WORKERS_MS = 15 * 60_000;
+
 export const STATE = `
   create schema if not exists d1_copy;
   create table if not exists d1_copy.state (
@@ -73,7 +83,7 @@ export const STATE = `
   );`;
 
 /** Starts copying to the other database from the beginning. */
-export const TURN = `with again as (delete from d1_copy.progress)
+const TURN = `with again as (delete from d1_copy.progress)
   update d1_copy.state set
     change_position = 0, copying_to = $1, refused_to = null, closing = false, d1_runs = 0`;
 
@@ -84,6 +94,9 @@ const OLD_COLUMNS = `json_to_recordset($1) as now (name text, columns text)
 /** Whether a database holds anybody's rows. The migrations add a few of their own to other tables. */
 export const IS_USED =
   'select exists (select 1 from "user") or exists (select 1 from github_installation) as used';
+
+const REFUSED =
+  "The app moved to the other database and back before the copy turned around. What it wrote there isn't copied: see docs/postgres.md";
 
 /** D1 is busy, so copying stops for a while. */
 export class Busy extends Error {}
@@ -196,14 +209,11 @@ export abstract class Run {
         where refused_to is null and copying_to is not null and copying_to <> $1`,
       [this.to],
     );
-    const { rows } = await this.client.query<{ refused_to: Side | null }>(
-      "select refused_to from d1_copy.state where refused_to <> $1",
+    const { rowCount } = await this.client.query(
+      "select 1 from d1_copy.state where refused_to <> $1",
       [this.to],
     );
-    if (rows.length)
-      throw new Error(
-        "The app moved to the other database and back before the copy turned around. What it wrote there isn't copied: see docs/postgres.md",
-      );
+    if (rowCount) throw new Error(REFUSED);
   }
 
   /** When the app has changed databases, copying changes direction: what was the copy is now right. */
@@ -246,6 +256,108 @@ export abstract class Run {
       `update d1_copy.state set holder = $1, held_until = $2
         where held_until < $3 and paused_until < $3`,
       [this.holder, now + this.leaseMs, now],
+    );
+    return rowCount === 1;
+  }
+
+  /**
+   * Has one request finish the copy when the app changes databases, while the others wait for it.
+   * Answers whether the app can go on.
+   */
+  protected async oneFinishes(steps: {
+    /** Why the copy can't be finished within seconds, if it can't. */
+    unready: () => Promise<string | undefined>;
+    /** Stops the old database's writes, copies the last rows and turns the copy around. */
+    finish: () => Promise<void>;
+    /** Has the old database take writes again after a failure. */
+    letGo: (reason: unknown) => Promise<void>;
+  }) {
+    const until = Date.now() + FINISH_WAIT_MS;
+    for (;;) {
+      const { rows } = await this.client.query(
+        `select copying_to, refused_to <> $1 as refused,
+            holder like 'finish %' and held_until >= $2 as finishing from d1_copy.state`,
+        [this.to, Date.now()],
+      );
+      const { copying_to, refused, finishing } = rows[0];
+      if (copying_to !== this.to) return true;
+      if (refused) return this.refuse(REFUSED);
+      // The databases are left to the request that's finishing, which copies the last changes.
+      if (!finishing) {
+        // Asked before taking the lease, so the copier can go on until it's ready.
+        const problem = await steps.unready();
+        if (problem) return this.refuse(problem);
+        if (await this.takeOver()) {
+          await this.finishNow(steps);
+          return true;
+        }
+      }
+      if (Date.now() > until) return false;
+      await sleep(250);
+    }
+  }
+
+  protected refuse(reason: string) {
+    log.warn("postgres_copy.unready", "the app can't go on in the other database yet", {
+      to: this.to,
+      reason,
+    });
+    return false;
+  }
+
+  private async finishNow({ finish, letGo }: Parameters<Run["oneFinishes"]>[0]) {
+    const started = Date.now();
+    try {
+      await finish();
+    } catch (error) {
+      await letGo(error);
+      throw error;
+    } finally {
+      await this.release();
+    }
+    log.info("postgres_copy.finished", "the app goes on in the other database", {
+      to: this.to,
+      ...this.total,
+      durationMs: Date.now() - started,
+    });
+  }
+
+  /** Copies the last rows, once the old database takes no more writes. */
+  protected async copyRest(unready: () => Promise<string | undefined>) {
+    while (await this.copyChanges());
+    // Rows that swapped a unique value, or point at each other, can need another try.
+    for (let tries = 0; tries < 3; tries += 1) await this.retryLeftovers();
+    // Again, now that nothing can change: the old copier may have found something since.
+    const problem = await unready();
+    if (problem) throw new Error(`The copy can't be finished: ${problem}`);
+    await this.moveSequences();
+  }
+
+  /** What a copy in either direction still misses, if anything. */
+  protected async unfinished() {
+    const { tablesLeft, leftovers, missed } = await this.status();
+    if (tablesLeft.length || leftovers.length || missed.length)
+      return JSON.stringify({ tablesLeft, leftovers, missed });
+    if (await this.countOldColumns()) return "a table got a new column";
+    return undefined;
+  }
+
+  /** Has the copier go the other way from `pausedUntil`, in the transaction that ends this copy. */
+  protected async handOver(pausedUntil: number) {
+    await this.client.query(TURN, [this.to === "postgres" ? "d1" : "postgres"]);
+    await this.client.query(
+      "update d1_copy.state set holder = null, held_until = 0, paused_until = $1",
+      [pausedUntil],
+    );
+  }
+
+  /** Takes the lease from the copier, which stops at its next step, but not from another request. */
+  protected async takeOver() {
+    const now = Date.now();
+    const { rowCount } = await this.client.query(
+      `update d1_copy.state set holder = $1, held_until = $2
+        where copying_to = $4 and (held_until < $3 or holder is null or holder not like 'finish %')`,
+      [this.holder, now + this.leaseMs, now, this.to],
     );
     return rowCount === 1;
   }
@@ -491,15 +603,24 @@ export const keyScope = (table: CopiedTable, keys: string[], at = 2): Scope => (
   params: [
     JSON.stringify(
       // Postgres has no row with a key it can't hold.
-      keys.filter(isHoldable).map((key) => {
-        const values = JSON.parse(key) as Key;
-        return Object.fromEntries(table.key.map((column, i) => [column, values[i]]));
-      }),
+      keys
+        .filter((key) => isHoldable(table, key))
+        .map((key) => {
+          const values = JSON.parse(key) as Key;
+          return Object.fromEntries(table.key.map((column, i) => [column, values[i]]));
+        }),
     ),
   ],
 });
 
-/** Whether Postgres can hold this JSON as text: no NUL, and no half of a surrogate pair. */
-export const isHoldable = (json: string) => !/\\u(0000|d[89a-f])/i.test(json);
+/**
+ * Whether Postgres can hold a row's key (a JSON list): no NUL or half of a surrogate pair in its text,
+ * and no fraction in a whole number.
+ */
+export function isHoldable({ wholeKeys }: CopiedTable, key: string) {
+  if (/\\u(0000|d[89a-f])/i.test(key)) return false;
+  const values = JSON.parse(key) as Key;
+  return wholeKeys.every((i) => Number.isInteger(Number(values[i])));
+}
 
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));

@@ -465,19 +465,31 @@ export function sampleJobSteps(job: Pick<RunJob, "startedAt" | "completedAt" | "
   const shares = [0.04, 0.06, 0.05, 0.1, 0.25, 0.48, 0.01, 0.01];
   const start = job.startedAt ?? now;
   const end = job.completedAt ?? now;
+  // A running job is on its checks, with the steps after them still to come.
+  const current = job.completedAt === null ? names.indexOf("Run pnpm check") : names.length;
   let at = start;
   return names.map((name, index): JobStep => {
+    const number = index + 1;
+    if (index > current)
+      return {
+        number,
+        name,
+        status: "pending",
+        conclusion: null,
+        startedAt: null,
+        completedAt: null,
+      };
     const from = at;
+    const live = index === current;
     at = index === names.length - 1 ? end : from + (end - start) * shares[index]!;
     const failed = job.conclusion === "failure" && name === "Run pnpm check";
-    const live = job.completedAt === null && index === names.length - 1;
     return {
-      number: index + 1,
+      number,
       name,
       status: live ? "in_progress" : "completed",
       conclusion: live ? null : failed ? "failure" : "success",
       startedAt: from,
-      completedAt: at,
+      completedAt: live ? null : at,
     };
   });
 }

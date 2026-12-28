@@ -393,6 +393,41 @@ export class MachineLink extends AppObject {
     }
   }
 
+  /**
+   * Whether the runner sent for a job is still there to take it, for a job GitHub queued again
+   * (Router.queuedAgain). It's checked on as usual from now. False once the runner is over, or was
+   * stopped because the job wasn't queued then, such as while it waited for an approval.
+   */
+  async stillSent(routeId: string, jobId: number): Promise<boolean> {
+    const key = SENT_KEY + routeId;
+    const sent = await this.ctx.storage.get<SentRoute>(key);
+    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone) return false;
+    if (sent.runner && sent.claimAt === undefined && sent.checkAt === undefined)
+      await this.watchClaim(key, sent);
+    return true;
+  }
+
+  // Sets when to check that a job came to its runner (checkClaim).
+  private async watchClaim(key: string, sent: SentRoute) {
+    const claimAt = Date.now() + CLAIM_CHECK_MS;
+    await this.ctx.storage.put<SentRoute>(key, { ...sent, claimAt });
+    await this.armAlarm(claimAt);
+  }
+
+  /**
+   * Forgets the runner sent for a route whose job gets another one, and tells the CLI to stop it
+   * unless the machine said it's over.
+   */
+  async forgetSent(routeId: string): Promise<void> {
+    const key = SENT_KEY + routeId;
+    const sent = await this.ctx.storage.get<SentRoute>(key);
+    await this.ctx.storage.delete([key, HOLD_KEY + routeId]);
+    if (!sent || sent.runnerGone) return;
+    const at = Date.now();
+    const told = this.tellJobEnded(routeId);
+    await this.ctx.storage.put<GoneRunner>(GONE_KEY + routeId, { at, ...(told && { toldAt: at }) });
+  }
+
   // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
   // Only our own missing row says so: GitHub's errors can pass. A reinstall sends its own jobs.
   private async uninstalled({ runner }: SentRoute) {
@@ -425,22 +460,18 @@ export class MachineLink extends AppObject {
       jobId === undefined ||
       !(await jobStillQueued(createDb(this.env.DB), getToken, runner.repo, jobId)) ||
       (!sent.runnerGone && (await runnerOnline(await getToken(), runner.scope, runner.id)));
+    // The job may have been sent again meanwhile (Router.queuedAgain): that runner stays.
+    const moved = async () =>
+      (await this.ctx.storage.get<SentRoute>(key))?.runner?.id !== runner?.id;
     if (stays) {
       // It started, or its runner is still there to take it. Kept for a redelivered webhook until
       // the machine says the runner is over.
-      if (sent.runnerGone) await this.ctx.storage.delete(key);
+      if (sent.runnerGone && !(await moved())) await this.ctx.storage.delete(key);
       return false;
     }
     await deleteRunner(await getToken(), runner.scope, runner.id);
-    await this.ctx.storage.delete([key, HOLD_KEY + routeId]);
-    if (!sent.runnerGone) {
-      const at = Date.now();
-      const told = this.tellJobEnded(routeId);
-      await this.ctx.storage.put<GoneRunner>(GONE_KEY + routeId, {
-        at,
-        ...(told && { toldAt: at }),
-      });
-    }
+    if (await moved()) return true;
+    await this.forgetSent(routeId);
     log.warn("machine.job_not_reached_runner", "job never reached its runner", {
       routeId,
       jobId,
@@ -790,11 +821,7 @@ export class MachineLink extends AppObject {
     if (job.usage && jobId) await setJobUsage(createDb(this.env.DB), jobId, job.usage);
     if (job.state === "started") {
       // The runner is up; make sure the job comes to it (checkClaim).
-      if (sent.runner && sent.claimAt === undefined) {
-        const claimAt = Date.now() + CLAIM_CHECK_MS;
-        await this.ctx.storage.put<SentRoute>(key, { ...sent, claimAt });
-        await this.armAlarm(claimAt);
-      }
+      if (sent.runner && sent.claimAt === undefined) await this.watchClaim(key, sent);
       return;
     }
     // The runner is over. If it never got the job, the job goes elsewhere now.

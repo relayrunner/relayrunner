@@ -16,6 +16,32 @@
         document.documentElement.classList.add("dark");
       }
     </script>
+    <script>
+      // Only real dashboard builds have the session preload. A named link may switch
+      // workspaces, so let its guard choose the workspace before reading anything.
+      try {
+        if (
+          document.querySelector('link[rel="preload"][href="/api/auth/get-session"]') &&
+          /(?:^|;\s*)rr_signed_in=1(?:;|$)/.test(document.cookie) &&
+          /^\/(?:$|(?:overview|runners|router|providers?|history|activity|signals|performance|usage|settings|billing)(?:\/|$))/.test(
+            location.pathname,
+          ) &&
+          !new URLSearchParams(location.search).has("workspace")
+        ) {
+          for (const path of ["/workspaces/current?dashboard=1", "/providers/catalog"]) {
+            const link = document.createElement("link");
+            link.rel = "preload";
+            link.as = "fetch";
+            link.crossOrigin = "use-credentials";
+            link.href = "/api" + path;
+            if (path.startsWith("/workspaces/")) link.id = "dashboard-preload";
+            document.head.appendChild(link);
+          }
+        }
+      } catch {
+        // Cookies may be blocked. The route guards still make their normal requests.
+      }
+    </script>
     <link rel="icon" type="image/png" href="/favicon.png" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <title>RelayRunner</title>

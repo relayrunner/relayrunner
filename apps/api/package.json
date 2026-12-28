@@ -4,7 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "wrangler dev --var APP_DATABASE:d1 --var APP_DATABASE_COPY:off",
     "deploy": "node scripts/deploy.ts",
     "deploy:staging": "node scripts/deploy.ts --env staging",
     "staging:sync": "node scripts/staging-sync.ts",

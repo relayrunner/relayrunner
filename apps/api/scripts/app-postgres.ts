@@ -25,7 +25,7 @@ import { copyingTo } from "../src/postgres-copy/state.ts";
 import { parseJsonc } from "./container-images.ts";
 import { postgresMigrations } from "./postgres-migrations.ts";
 import { createDatabase, migrationNames, postgresSchema } from "./postgres-schema.ts";
-import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
+import { BRANCHES, endClient, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
 const HYPERDRIVE = { staging: "relayrunner-staging-app", production: "relayrunner-app" };
@@ -63,7 +63,7 @@ const { rows, ...schema } = postgresSchema();
 try {
   await prepare();
 } finally {
-  await server.end();
+  await endClient(server);
 }
 
 async function prepare() {
@@ -71,8 +71,10 @@ async function prepare() {
   const applied = reset ? undefined : await appliedMigrations();
   if (!applied && target === "production" && !flags.includes("--create"))
     return console.log(`The ${DATABASE} database isn't made yet. Make it with --create.`);
-  if (applied) await migrate(applied);
-  else if (reset || !onPostgres) await build();
+  if (applied) {
+    await replaceFunctions();
+    await migrate(applied);
+  } else if (reset || !onPostgres) await build();
   else throw new Error("No record of its migrations, and building again would lose its rows.");
   // After the migrations, because the copy waits for the tables and columns that D1 has.
   if (onPostgres && flags.includes("--finished")) await copyFinished();
@@ -114,7 +116,7 @@ async function inApp<T>(work: (client: Client) => Promise<T>) {
     await client.query("set statement_timeout = 0; set lock_timeout = '10s'");
     return await work(client);
   } finally {
-    await client.end();
+    await endClient(client);
   }
 }
 
@@ -130,6 +132,14 @@ async function appliedMigrations() {
     const applied = await client.query<{ name: string }>("select name from app_migrations.applied");
     return applied.rows.map(({ name }) => name);
   });
+}
+
+/** Its functions may be from an older deploy. The aggregates and operators that use them stay. */
+async function replaceFunctions() {
+  const statements = schema.functions
+    .filter((sql) => sql.startsWith("create function "))
+    .map((sql) => sql.replace("create function ", "create or replace function "));
+  await inApp((client) => inOneTransaction(client, statements));
 }
 
 async function migrate(applied: string[]) {

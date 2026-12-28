@@ -193,6 +193,16 @@ export const ERRORS = {
   },
   TELEMETRY_HEADER_MISSING: { status: 400, message: "Enter a value for each header." },
   TELEMETRY_NOT_CONFIGURED: { status: 404, message: "Telemetry isn't set up for this workspace." },
+  CHAT_CHANNEL_INVALID: {
+    status: 400,
+    message: "Check the bot token and chat, or the webhook URL.",
+  },
+  CHAT_CHANNEL_REFUSED: { status: 400, message: "The chat didn't take a test message." },
+  CHAT_CHANNEL_LIMIT: {
+    status: 409,
+    message: "This workspace posts to as many chats as it can. Remove one first.",
+  },
+  CHAT_CHANNEL_NOT_FOUND: { status: 404, message: "That chat isn't set up any more." },
   BUCKET_INVALID: {
     status: 400,
     message: "Check the bucket settings: an https endpoint, the bucket's name and its region.",

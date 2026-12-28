@@ -24,6 +24,7 @@ const API_EVENTS = [
   "http.request_failed",
   // GitHub webhooks (src/ingest/webhook-queue.ts).
   "webhook.dead_lettered",
+  "webhook.handoff_failed",
   // The CI history archive (src/ingest/archive.ts).
   "archive.send_failed",
   "webhook.dead_letter_not_archived",
@@ -79,6 +80,9 @@ const API_EVENTS = [
   "admin.user_role_changed",
   "admin.workspace_deleted",
   "ai.call",
+  "chat.alerts_failed",
+  "chat.failed",
+  "chat.not_sent",
   "checks.failing_tests_comment",
   "checks.failing_tests_failed",
   "checks.pr_files_stopped",
@@ -205,6 +209,7 @@ const API_EVENTS = [
   "telemetry.spans_not_queued",
   "webhook.dead_letters_rising",
   "webhook.last_error_not_recorded",
+  "webhook.queue_stalled",
   "pick.finished",
   "postgres_copy.big_table",
   "postgres_copy.finished",
@@ -214,6 +219,7 @@ const API_EVENTS = [
   "postgres_copy.still_stopped",
   "postgres_copy.turned",
   "postgres_copy.unready",
+  "postgres_copy.not_finished",
   "postgres_copy.watching",
   "retry.requested",
   "github.membership_sync_failed",
