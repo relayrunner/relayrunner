@@ -46,7 +46,7 @@ import {
   type UnhealthyRunner,
 } from "@/lib/provider-health";
 import { useLiveRefresh } from "@/lib/live-refresh";
-import { canManage } from "@/lib/roles";
+import { canManage, isOperator } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
@@ -122,7 +122,7 @@ function RouterPage() {
   const freeMinutes = useQuery(allFreeMinutesQuery).data;
   // Providers that stopped accepting their token, so their steps warn.
   const rejectedTokens = useQuery(rejectedTokensQuery).data;
-  const { current } = Route.useRouteContext();
+  const { current, user } = Route.useRouteContext();
   // Owners and admins change the order (#134); members read it. The API refuses a member's save.
   const editable = canManage(current.role);
   // The rail and the steps' low-balance warnings share the same read.
@@ -240,6 +240,7 @@ function RouterPage() {
             spend={loaded.spend}
             waits={health.health?.waits}
             methods={apiOn}
+            operator={isOperator(user)}
             above={
               (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
                 <RepoOrderScope

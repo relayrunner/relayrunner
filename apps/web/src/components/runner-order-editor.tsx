@@ -65,6 +65,7 @@ import { Fragment, type ReactNode, useState, useSyncExternalStore } from "react"
 import { ProviderMark } from "@/components/providers";
 import { limitSuggestion, planLimit } from "@/lib/running-limit";
 import { RunningLimitDialog } from "@/components/running-limit-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -158,6 +159,7 @@ export function RunnerOrderEditor({
   spend = null,
   waits = [],
   methods = false,
+  operator = false,
   above = null,
   below = null,
   aside = null,
@@ -199,6 +201,8 @@ export function RunnerOrderEditor({
   waits?: LongWait[];
   /** Under each provider step, the usage method it runs through (behind `provider-api`). */
   methods?: boolean;
+  /** A RelayRunner operator is looking: "Add runner" offers Hidden providers too, marked. */
+  operator?: boolean;
   /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
@@ -285,11 +289,12 @@ export function RunnerOrderEditor({
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
-  // Only providers operators made Live (Admin › Providers); a Hidden one already in the order keeps
-  // its step. Ones whose GitHub app the org has installed come first; the rest wait in a submenu,
-  // still addable to try out an order. While we can't tell, they all stay at the top.
+  // Only providers operators made Live (Admin › Providers), and for operators the Hidden ones too,
+  // to try in a workspace first. A Hidden one already in the order can be added again by anyone.
+  // Ones whose GitHub app the org has installed come first; the rest wait in a submenu, still
+  // addable to try out an order. While we can't tell, they all stay at the top.
   const clouds = HOSTED_PROVIDER_IDS.filter(
-    (id) => providerInfo(id).status === "live" || steps.some((step) => step.key === id),
+    (id) => operator || providerInfo(id).status === "live" || steps.some((step) => step.key === id),
   );
   // Behind `provider-api`, a cloud the balance pays for is ready to add without its GitHub app.
   const byBalance = (id: HostedProviderId) => methods && viaBalance(id, installedApps);
@@ -460,6 +465,7 @@ export function RunnerOrderEditor({
                     key={id}
                     runner={id}
                     method={byBalance(id) ? "balance" : undefined}
+                    hidden={operator && providerInfo(id).status !== "live"}
                     disabled={false}
                     onSelect={() => addStep(id)}
                   />
@@ -467,7 +473,7 @@ export function RunnerOrderEditor({
                 {otherClouds.length > 0 && (
                   <>
                     <DropdownMenuSeparator />
-                    <NotConnected clouds={otherClouds} onAdd={addStep} />
+                    <NotConnected clouds={otherClouds} operator={operator} onAdd={addStep} />
                   </>
                 )}
               </DropdownMenuContent>
@@ -557,6 +563,7 @@ function AddItem({
   label = RUNNER_LABELS[runner],
   note,
   method,
+  hidden = false,
   disabled,
   onSelect,
 }: {
@@ -565,6 +572,8 @@ function AddItem({
   note?: string;
   /** How the Router would pay for it, when that's worth naming (as on the step). */
   method?: UsageMethod;
+  /** Marks a provider only operators are offered. */
+  hidden?: boolean;
   disabled: boolean;
   onSelect: () => void;
 }) {
@@ -583,6 +592,7 @@ function AddItem({
         {/* A menu has no room for the seal's card; the provider's page has it. */}
         {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
         {method && <StepMethod method={method} />}
+        {hidden && <Badge variant="idle">Hidden</Badge>}
       </span>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </DropdownMenuItem>
@@ -595,9 +605,11 @@ function AddItem({
  */
 function NotConnected({
   clouds,
+  operator,
   onAdd,
 }: {
   clouds: HostedProviderId[];
+  operator: boolean;
   onAdd: (id: HostedProviderId) => void;
 }) {
   const wide = useWide();
@@ -613,6 +625,7 @@ function NotConnected({
       key={id}
       runner={id}
       note={`Needs ${RUNNER_LABELS[id]}'s GitHub app`}
+      hidden={operator && providerInfo(id).status !== "live"}
       disabled={false}
       onSelect={() => onAdd(id)}
     />
