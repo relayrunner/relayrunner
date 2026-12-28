@@ -4,21 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.11.2</title>
-      <pubDate>Mon, 28 Dec 2026 18:08:56 +0000</pubDate>
-      <sparkle:version>0.11.2</sparkle:version>
-      <sparkle:shortVersionString>0.11.2</sparkle:shortVersionString>
+      <title>0.11.3</title>
+      <pubDate>Mon, 28 Dec 2026 19:01:40 +0000</pubDate>
+      <sparkle:version>0.11.3</sparkle:version>
+      <sparkle:shortVersionString>0.11.3</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
 ### Fixes and improvements
 
-- A full disk no longer crashes the part of the app that runs jobs. If it crashes for another reason, your Mac goes back online by itself, after any job that's still running finishes. The app also takes less disk space: it deletes older versions of GitHub's runner and files left by jobs that were cut short, and its log starts over at 5 MB.
+- After a restart, a Mac that runs jobs in VMs starts Apple's container tool by itself when `connect` or the Mac app opens. Before, the app ran jobs on the Mac itself, and Linux jobs skipped it, until you ran `container system start`.
 
-Includes the relayrunner CLI 0.44.1.
+Includes the relayrunner CLI 0.44.2.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.2/RelayRunner-0.11.2.zip" sparkle:edSignature="VYo68wOWlBToSDrn1pVzzuq6ebQ8jZtWo51YOnVqM2U4au9jrQRXFGbyvZbPlgwxVBLsC61HqfIL9lP4thmSCQ==" length="3428725" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.3/RelayRunner-0.11.3.zip" sparkle:edSignature="76dnXlCY/hNay7iyQ02+dCHztKX8W8IllFvBnYrcQ8ZAdDUqfvOnYTFxCpGe+R0Fh84bmlAazJpowtNJksHIBQ==" length="3429248" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>
