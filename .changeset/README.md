@@ -65,7 +65,8 @@ pnpm release:cli:mac:dry-run   # only build and check the commit you're on
 pnpm release:cli:mac           # and finish the release with them
 ```
 
-It needs Rust (rustup) and a signed-in `gh`. It builds the commit that's being
+It needs rustup (`brew install rustup`; Homebrew's `rust` can't build for Intel)
+and a signed-in `gh`. It builds the commit that's being
 released in a temporary worktree, uploads the binaries to a draft GitHub
 release, then cancels the waiting run and starts it again. The workflow uses
 them only if an admin or maintainer uploaded them and the CLI's source matches,

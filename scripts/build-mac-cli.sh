@@ -17,6 +17,12 @@ unset CARGO_ENCODED_RUSTFLAGS MACOSX_DEPLOYMENT_TARGET
 export RUSTFLAGS="--remap-path-prefix=$HOME=/build"
 target_dir=apps/cli/target
 
+# Homebrew's own Rust can't build for Intel, so prefer rustup's, which Homebrew keeps off the PATH.
+export PATH="$HOME/.cargo/bin:/opt/homebrew/opt/rustup/bin:$PATH"
+command -v rustup >/dev/null || {
+  echo "This needs rustup: brew install rustup && /opt/homebrew/opt/rustup/bin/rustup default stable" >&2
+  exit 1
+}
 rustc --version
 rustup target add aarch64-apple-darwin x86_64-apple-darwin
 cargo build --locked --release --manifest-path apps/cli/Cargo.toml --target-dir "$target_dir" \
