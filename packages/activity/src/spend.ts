@@ -1,7 +1,10 @@
+import { runningText } from "@relayrunner/runner-order";
 import type {
+  Backlog,
   MachineUnhealthy,
   ProviderAccess,
   ProviderHeld,
+  RunningLimit,
   SpendUsage,
   StartLimit,
   UsageOver,
@@ -44,13 +47,36 @@ export function heldText(provider: string, held: ProviderHeld | undefined): stri
 }
 
 /**
- * "Groundbox's GitHub App isn't installed on this account", or "Groundbox didn't pick up this
- * repo's last job, so its GitHub App may not have access to the repo", for a provider_no_access skip.
+ * "Groundbox's GitHub App isn't installed on this account", "Groundbox didn't start this repo's
+ * last job within 10 minutes", or "Groundbox didn't pick up this repo's last job, so its GitHub App
+ * may not have access to the repo", for a provider_no_access skip.
  */
 export function accessText(provider: string, access: ProviderAccess | undefined): string {
   if (access?.cause === "not_installed")
     return `${provider}'s GitHub App isn't installed on this account`;
+  if (access?.cause === "slow")
+    return `${provider} didn't start this repo's last job within 10 minutes`;
   return `${provider} didn't pick up this repo's last job, so its GitHub App may not have access to the repo`;
+}
+
+/** "12 jobs on Depot had waited over 10 minutes for a runner", for a backed_up skip. */
+export function backedUpText(provider: string, backlog: Backlog | undefined): string {
+  if (!backlog) return `jobs on ${provider} were waiting too long for a runner`;
+  const { jobs, minutes } = backlog;
+  return `${jobs} jobs on ${provider} had waited over ${minutes} ${minutes === 1 ? "minute" : "minutes"} for a runner`;
+}
+
+/**
+ * "your jobs on Depot were using 30 of the 32 vCPU this step allows and this one needs 4", for a
+ * running_limit skip.
+ */
+export function runningLimitText(provider: string, running: RunningLimit | undefined): string {
+  if (!running) return `your jobs on ${provider} were already using all this step allows`;
+  const { used, needs, limit, unit } = running;
+  if (unit === "jobs")
+    return `${provider} already had ${used} of the ${runningText(limit, unit)} this step allows`;
+  const text = `your jobs on ${provider} were using ${used} of the ${runningText(limit, unit)} this step allows`;
+  return used >= limit ? text : `${text} and this one needs ${needs}`;
 }
 
 /**
@@ -70,12 +96,20 @@ export const relaysPerWindow = ({ window, limit }: UsageOver) =>
 /** "Depot is turned off in the runner order", for a turned_off skip. */
 export const turnedOffText = (provider: string) => `${provider} is turned off in the runner order`;
 
+const DISK_FULL = "its disk is full";
+
 /** "its disk is full" or "its last 3 jobs failed in setup", for one machine_unhealthy machine. */
 export const unhealthyCauseText = ({
   cause,
   failures,
 }: Pick<MachineUnhealthy, "cause" | "failures">) =>
-  cause === "disk_full" ? "its disk is full" : `its last ${failures} jobs failed in setup`;
+  cause === "disk_full" ? DISK_FULL : `its last ${failures} jobs failed in setup`;
+
+/** The cause and failures unhealthyCauseText put in words, which a health issue keeps. */
+export const parseUnhealthyCause = (text: string): Pick<MachineUnhealthy, "cause" | "failures"> =>
+  text === DISK_FULL
+    ? { cause: "disk_full", failures: 1 }
+    : { cause: "setup_failed", failures: Number(/\d+/.exec(text)?.[0] ?? 0) };
 
 /**
  * "mac-mini is skipped because its disk is full", or "every machine that fits keeps failing jobs

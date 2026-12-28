@@ -1,11 +1,11 @@
 // What trace export (src/telemetry/export.ts) and log export (src/telemetry/logs.ts) share: which
 // workspaces export, the saved endpoint and its sealed headers, the POST, and the export's health.
 // Both signals go to one endpoint, so one failing or pausing counts for both.
-import { and, eq, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, isNotNull, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { cachedRead } from "../d1-cache.ts";
-import { type Db, schema } from "../db/index.ts";
+import { type Db, isMissingColumn, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, iso } from "../time.ts";
 import { openToken } from "../providers/connections/provider-tokens.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
@@ -13,6 +13,7 @@ import { log } from "../log.ts";
 // The associated data the headers are sealed with (src/providers/connections/provider-tokens.ts), so they can't be moved
 // onto a provider connection or another workspace.
 export const HEADERS_PURPOSE = "telemetry";
+export const LOG_HEADERS_PURPOSE = "telemetry-logs";
 // An export that has only failed for this long pauses, so a revoked key doesn't keep costing a
 // request per batch forever.
 const FAILING_DAYS = 3;
@@ -85,8 +86,6 @@ export const RESET_STATUS = {
   logsSkippedAt: null,
 };
 
-const iso = (date: Date | null) => date?.toISOString() ?? null;
-
 export function statusView(row: StatusRow): ExportStatusView {
   return {
     logs: row.logs,
@@ -102,13 +101,19 @@ export function statusView(row: StatusRow): ExportStatusView {
 }
 
 /** The workspace's OTLP export, if it has one. */
-export async function exportRow(db: Db, workspaceId: string) {
-  const [row] = await db
-    .select()
-    .from(schema.telemetryExport)
-    .where(eq(schema.telemetryExport.workspaceId, workspaceId))
-    .limit(1);
-  return row;
+export async function exportRow(db: Db, workspaceId: string): Promise<ExportRow | undefined> {
+  const t = schema.telemetryExport;
+  const where = eq(t.workspaceId, workspaceId);
+  try {
+    const [row] = await db.select().from(t).where(where).limit(1);
+    return row;
+  } catch (error) {
+    // The Worker can deploy before the migration that adds the log headers.
+    if (!isMissingColumn(error)) throw error;
+    const { logHeaders: _, logHeaderHints: __, ...columns } = getTableColumns(t);
+    const [row] = await db.select(columns).from(t).where(where).limit(1);
+    return row && { ...row, logHeaders: null, logHeaderHints: null };
+  }
 }
 
 /** The workspace's log bucket, if it has one. */
@@ -275,10 +280,34 @@ function redirectHost(location: string, base: string): string {
   }
 }
 
-export function openHeaders(env: Env, row: Pick<ExportRow, "workspaceId" | "headers">) {
-  return openToken(env, row.workspaceId, HEADERS_PURPOSE, row.headers).then(
-    (json) => JSON.parse(json) as Record<string, string>,
-  );
+type HeaderValues = Record<string, string>;
+
+/** The headers sent with traces, and with job logs unless openLogHeaders has its own. */
+export async function openHeaders(
+  env: Env,
+  row: Pick<ExportRow, "workspaceId" | "headers">,
+): Promise<HeaderValues> {
+  return JSON.parse(await openToken(env, row.workspaceId, HEADERS_PURPOSE, row.headers));
+}
+
+/** The headers saved for job logs alone. */
+export async function openLogHeaders(
+  env: Env,
+  row: Pick<ExportRow, "workspaceId" | "logHeaders">,
+): Promise<HeaderValues> {
+  if (!row.logHeaders) return {};
+  return JSON.parse(await openToken(env, row.workspaceId, LOG_HEADERS_PURPOSE, row.logHeaders));
+}
+
+/**
+ * Every header a job log goes out with: the shared ones, with the log's own added. One with the
+ * same name, whatever its case, replaces the shared one; sending both would join their values.
+ */
+export async function headersForLogs(env: Env, row: ExportRow): Promise<HeaderValues> {
+  const [shared, own] = await Promise.all([openHeaders(env, row), openLogHeaders(env, row)]);
+  const replaced = new Set(Object.keys(own).map((name) => name.toLowerCase()));
+  const kept = Object.entries(shared).filter(([name]) => !replaced.has(name.toLowerCase()));
+  return { ...Object.fromEntries(kept), ...own };
 }
 
 /**

@@ -1,0 +1,55 @@
+name: Outside activity
+
+# Posts to #relayrunner-github in Slack when someone outside the team opens an issue or pull request
+# or comments on one. Kept the same in relayrunner/relayrunner and relayrunner/actions.
+#
+# Needs the org secret OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL, a Slack incoming webhook for the channel.
+# Reviews on a fork's pull request aren't covered: GitHub gives those runs no secrets.
+on:
+  issues:
+    types: [opened, reopened]
+  issue_comment:
+    types: [created]
+  # _target so a fork's pull request gets the secret. Never check out or run its code here.
+  pull_request_target: # zizmor: ignore[dangerous-triggers]
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  slack:
+    name: Post to Slack
+    # Skips bots and the team. The team is also named, because GitHub can report someone whose org
+    # membership is private as a plain contributor.
+    if: >-
+      github.event.sender.type == 'User' &&
+      !contains(fromJSON('["atticoos", "zachdunn"]'), github.event.sender.login) &&
+      !contains(
+        fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'),
+        github.event.comment.author_association ||
+        github.event.issue.author_association ||
+        github.event.pull_request.author_association
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Reads the event from its file, so nothing a stranger wrote is ever part of the script.
+      - name: Post
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL }}
+        run: |
+          jq '
+            def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
+            def clip($max): if length > $max then .[:$max - 1] + "…" else . end;
+            (.issue // .pull_request) as $thread
+            | (.comment // $thread) as $item
+            | (if .pull_request or .issue.pull_request then "PR" else "issue" end) as $kind
+            | (if .comment then ":speech_balloon:" elif $kind == "PR" then ":twisted_rightwards_arrows:" else ":memo:" end) as $icon
+            | (if .comment then "commented on" else .action end) as $did
+            | ($item.body // "" | gsub("<!--[\\s\\S]*?-->"; "") | gsub("</?[A-Za-z][^>]*>"; "") | gsub("\\s*\\n\\s*"; "\n")
+                | gsub("^\\s+|\\s+$"; "") | clip(400) | esc) as $text
+            | "\($icon) *<\(.sender.html_url)|\(.sender.login)>* \($did) \($kind) <\($item.html_url)|\(.repository.full_name)#\($thread.number)>: \($thread.title | clip(200) | esc)"
+              + (if $text == "" then "" else "\n> " + ($text | gsub("\n"; "\n> ")) end)
+            | {text: ., unfurl_links: false, unfurl_media: false}
+          ' "$GITHUB_EVENT_PATH" |
+            curl --fail-with-body --silent --show-error --retry 3 --json @- "$SLACK_WEBHOOK_URL"

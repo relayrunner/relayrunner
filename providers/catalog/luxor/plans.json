@@ -1,0 +1,30 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Starter",
+      "feeUsd": 0,
+      "included": "$100 credit once, with a card",
+      "limits": "250 vCPUs, machines up to 16 cores"
+    },
+    {
+      "name": "Growth",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "1,000 vCPUs, machines up to 32 cores"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "limitsLabel": "At once",
+  "note": "Every workspace starts on Starter, pay as you go with no monthly fee. Growth and Enterprise are set up with Luxor's team, with volume pricing. Billed per second, with no minimums. macOS comes in two sizes, Half (9 vCPU) and Full (18 vCPU); the older size labels run as one of them. Linux x64 and macOS, no Arm.",
+  "platforms": ["x64", "mac"],
+  "connectUrl": "https://luxor.ai/docs/runners/quickstart",
+  "free": "$100 once, with a card",
+  "source": "https://luxor.ai/docs/pricing",
+  "checked": "2026-12-16"
+}

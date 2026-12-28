@@ -1,6 +1,6 @@
 /**
  * Stripe's webhook events: checks the signature, records each event once, and hands it to the
- * handler for its type. There are no handlers yet, so every event is recorded and acknowledged.
+ * handler for its type.
  *
  * Stripe delivers at least once, out of order, and retries a failed delivery for up to three days.
  * So a handler must be safe to run again, an event already processed is skipped, and a handler that

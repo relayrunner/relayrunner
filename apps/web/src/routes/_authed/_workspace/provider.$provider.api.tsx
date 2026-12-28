@@ -2,6 +2,8 @@ import { createFileRoute } from "@tanstack/react-router";
 import { RotateCwIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useState } from "react";
 import { PageHeader } from "@/components/page-header";
+import { DOCS_URL } from "@/components/site-footer";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -10,8 +12,9 @@ import { errorText } from "@/lib/api";
 import { getProviderApi, type ProviderApiSettings, saveProviderApi } from "@/lib/provider-account";
 import { canManage } from "@/lib/roles";
 
-// Where RelayRunner calls the provider's API (apps/api/src/sandboxes/provider-api.ts): its base
-// URL and the key it issued RelayRunner, saved through <console>/api.
+// How RelayRunner calls the provider's API (apps/api/src/providers/compute/): the key the provider
+// issued RelayRunner and, for a provider that implements the Provider API, its base URL, saved
+// through <console>/api. A provider with its own adapter only saves the key.
 export const Route = createFileRoute("/_authed/_workspace/provider/$provider/api")({
   loader: ({ context }): Promise<ProviderApiSettings> => getProviderApi(context.consoleApi),
   // Another provider's console starts fresh, rather than keeping the last one's form.
@@ -32,6 +35,7 @@ function ApiPage() {
 
 function ConnectionSection() {
   const { consoleApi, current, operatorConsole } = Route.useRouteContext();
+  const { provider } = Route.useParams();
   const manager = operatorConsole || canManage(current.role);
   const [saved, setSaved] = useState<ProviderApiSettings>(Route.useLoaderData());
   const [baseUrl, setBaseUrl] = useState(saved.baseUrl ?? "");
@@ -40,7 +44,8 @@ function ConnectionSection() {
   const [replacing, setReplacing] = useState(!saved.keyHint);
   const [pending, setPending] = useState(false);
   const [notice, setNotice] = useState<Notice>(null);
-  const changed = baseUrl.trim() !== (saved.baseUrl ?? "") || apiKey.trim() !== "";
+  const spec = saved.kind === "api";
+  const changed = (spec && baseUrl.trim() !== (saved.baseUrl ?? "")) || apiKey.trim() !== "";
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -48,7 +53,7 @@ function ConnectionSection() {
     setNotice(null);
     try {
       const next = await saveProviderApi(consoleApi, {
-        baseUrl: baseUrl.trim(),
+        ...(spec && { baseUrl: baseUrl.trim() }),
         ...(apiKey.trim() && { apiKey: apiKey.trim() }),
       });
       setSaved(next);
@@ -68,24 +73,31 @@ function ConnectionSection() {
       <Card className="py-4">
         <CardContent className="px-4">
           <form onSubmit={submit} className="grid gap-4 text-sm">
-            <Field
-              label="API base URL"
-              hint="RelayRunner calls POST {base}/runners and the rest from here. HTTPS only."
-            >
-              <Input
-                type="url"
-                required
-                maxLength={500}
-                placeholder="https://api.example.com/v1/partners/relayrunner"
-                className="font-mono text-[13px]"
-                disabled={!manager}
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-              />
-            </Field>
+            <ModeRow kind={saved.kind} provider={provider} />
+            {spec && (
+              <Field
+                label="API base URL"
+                hint="RelayRunner calls POST {base}/runners and the rest from here. HTTPS only."
+              >
+                <Input
+                  type="url"
+                  required
+                  maxLength={500}
+                  placeholder="https://api.example.com/v1/partners/relayrunner"
+                  className="font-mono text-[13px]"
+                  disabled={!manager}
+                  value={baseUrl}
+                  onChange={(e) => setBaseUrl(e.target.value)}
+                />
+              </Field>
+            )}
             <Field
               label="API key for RelayRunner"
-              hint="Issue a key on your side for RelayRunner's partner account. RelayRunner sends it as a bearer token on every call, and you bill that account. It can't be read back once saved."
+              hint={
+                spec
+                  ? "Issue a key on your side for RelayRunner's partner account. RelayRunner sends it as a bearer token on every call, and you bill that account. It can't be read back once saved."
+                  : "Issue a key on your side for RelayRunner's partner account. Your adapter in RelayRunner's provider catalog sends it to your API on every call, and you bill that account. It can't be read back once saved."
+              }
             >
               {replacing ? (
                 <div className="flex flex-wrap gap-2">
@@ -143,6 +155,39 @@ function ConnectionSection() {
         </CardContent>
       </Card>
     </Section>
+  );
+}
+
+// Which path the provider's catalog folder (providers/catalog/<id>/adapter.ts) puts it on.
+const CATALOG = "https://github.com/relayrunner/relayrunner/tree/main/providers/catalog";
+
+function ModeRow({ kind, provider }: { kind: ProviderApiSettings["kind"]; provider: string }) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="font-medium">Mode</span>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="secondary">{kind === "api" ? "Provider API" : "Adapter"}</Badge>
+        {kind === "adapter" ? (
+          <a
+            href={`${CATALOG}/${provider}/adapter.ts`}
+            target="_blank"
+            rel="noreferrer"
+            className="font-mono text-[13px] text-muted-foreground underline-offset-4 hover:underline"
+          >
+            providers/catalog/{provider}/adapter.ts
+          </a>
+        ) : (
+          <a
+            href={`${DOCS_URL}/providers/provider-api`}
+            target="_blank"
+            rel="noreferrer"
+            className="text-muted-foreground underline-offset-4 hover:underline"
+          >
+            Read the spec
+          </a>
+        )}
+      </div>
+    </div>
   );
 }
 

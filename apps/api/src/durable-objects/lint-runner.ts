@@ -1,8 +1,7 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import { LINT_PORT, type LintResult, type LintTool } from "@relayrunner/lint-runner/protocol";
 import { containerRunnerAllowed } from "../routing/container-runner.ts";
 import { createDb } from "../db/index.ts";
-import type { Env } from "../env.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
 import { GitHubAccessError } from "../github/github-api.ts";
 import {
@@ -41,7 +40,7 @@ const LINT_TIMEOUT_MS = 12 * 60_000;
 // check run per tool, boots the lint container without internet access, streams the commit's
 // tarball into it, finishes each check run with its tool's result, and stops the container.
 // Everything happens in the alarm, so a redelivered webhook never opens the runs twice.
-export class LintRunner extends DurableObject<Env> {
+export class LintRunner extends AppObject {
   // Idempotent: a second start for the same commit does nothing.
   async start(work: LintWork): Promise<void> {
     if (await this.ctx.storage.get("started")) return;

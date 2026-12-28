@@ -1,3 +1,4 @@
+import { clearSavedShell } from "@/lib/saved-shell";
 import { oauthProviderClient } from "@better-auth/oauth-provider/client";
 import { inferAdditionalFields, organizationClient } from "better-auth/client/plugins";
 import { createAuthClient } from "better-auth/react";
@@ -33,8 +34,11 @@ export const { signIn, organization, useListOrganizations } = authClient;
 
 export type Session = typeof authClient.$Infer.Session;
 
-/** Dev-only escape hatch so pages render before the API exists. */
-export const authDisabled = import.meta.env.DEV && import.meta.env.VITE_AUTH_DISABLED === "true";
+/**
+ * No API and no sign-in: sample data (lib/sample) answers. The dev preview with VITE_AUTH_DISABLED,
+ * and the public demo.
+ */
+export const authDisabled = import.meta.env.SAMPLE_DATA === true;
 
 /** Resolves the current session; null when signed out, or when it can't be read. */
 export async function getSession(): Promise<Session | null> {
@@ -55,6 +59,7 @@ export async function readSession(): Promise<Session | null | undefined> {
     return undefined;
   }
   rememberSignedIn(Boolean(session));
+  if (!session) clearSavedShell();
   return session;
 }
 

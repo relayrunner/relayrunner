@@ -12,6 +12,7 @@
 // The evaluation's row stays the record the dashboard reads; every step works on it, so a step
 // that runs twice does no harm.
 import { WorkflowEntrypoint, type WorkflowEvent, type WorkflowStep } from "cloudflare:workers";
+import { withAppDatabase } from "../db/connect.ts";
 import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
@@ -36,7 +37,8 @@ const CHECK_EVERY_MS = 5 * 60_000;
 export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams> {
   async run(event: Readonly<WorkflowEvent<EvaluationParams>>, step: WorkflowStep) {
     const id = event.payload.evaluationId;
-    const db = createDb(this.env.DB);
+    const env = withAppDatabase(this.env);
+    const db = createDb(env.DB);
 
     for (;;) {
       const waiting = await step.do("check for its run", () => waitingState(db, id));
@@ -67,7 +69,7 @@ export class EvaluationWorkflow extends WorkflowEntrypoint<Env, EvaluationParams
         await step.do(
           "re-run for the next attempt",
           { retries: { limit: 5, delay: "30 seconds", backoff: "exponential" } },
-          () => rerunAttempt(this.env, db, id),
+          () => rerunAttempt(env, db, id),
         );
       } catch (error) {
         await step.do("fail the evaluation", () =>

@@ -149,6 +149,7 @@ export function StackedBars({
   label,
   height = 200,
   totalText,
+  segmentGap = 2,
   defs,
   select,
   areas = false,
@@ -161,6 +162,8 @@ export function StackedBars({
   height?: number;
   /** The bar's total for the top of its hover card, such as "1.2K min". */
   totalText?: (total: number) => string;
+  /** Smaller gaps keep thin layers visible in compact charts. */
+  segmentGap?: number;
   /** SVG patterns the series' colours refer to. */
   defs?: ReactNode;
   /** Where a click on a bar goes, with a line for its hover card, or null when it goes nowhere. */
@@ -186,14 +189,14 @@ export function StackedBars({
       : dayHeading(bucket.start, bucketMs);
   const data = buckets.map((bucket, i) => ({ ...bucket, i }));
 
-  // A segment with a 2px gap below it when something sits under it, and rounded corners when it's
+  // A segment with a gap below it when something sits under it, and rounded corners when it's
   // the top of its bar.
   const segment =
     (index: number) =>
     ({ x, y, width, height, index: at }: BarShapeProps) => {
       const values = valuesOf(buckets[at]!);
       if (!values[index]) return <g />;
-      const gap = values.slice(0, index).some(Boolean) ? 2 : 0;
+      const gap = values.slice(0, index).some(Boolean) ? segmentGap : 0;
       const top = !values.slice(index + 1).some(Boolean);
       const d = topRounded(x, y + height - gap, width, Math.max(height - gap, 1), top ? 2 : 0);
       return <path d={d} fill={series[index]!.color} />;

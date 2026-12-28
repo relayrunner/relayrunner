@@ -4,10 +4,18 @@
 /**
  * How a job reached its runner: the first step in the order that fits it, further down the order
  * because a step that fits couldn't take it (busy or paused machines, a minutes or spend limit, a
- * provider that stopped picking up jobs), queued for a slot on a full machine, or straight to its
+ * provider that stopped picking up jobs or had too many waiting), queued for a slot on a full machine, or straight to its
  * `runs-on` labels without the router.
  */
-export const FLOW_ROUTES = ["first", "machines", "limit", "unhealthy", "waited", "direct"] as const;
+export const FLOW_ROUTES = [
+  "first",
+  "machines",
+  "limit",
+  "unhealthy",
+  "backlog",
+  "waited",
+  "direct",
+] as const;
 
 export type FlowRoute = (typeof FLOW_ROUTES)[number];
 
@@ -19,7 +27,7 @@ export interface FlowLink {
   /** The runner's vCPUs, when its label or machine says; null when nothing does. */
   vcpus: number | null;
   jobs: number;
-  /** Minutes after rounding each job up, as the services bill. */
+  /** Minutes after rounding each job up: to the second for services that bill so, else to the minute. */
   minutes: number;
   /** Estimated USD at list price; 0 on self-hosted runners and for GitHub's runners in public repos. */
   cost: number;
@@ -38,7 +46,7 @@ export interface RouterFlow {
 /** Jobs a pick routed and their billed minutes, for the Usage page (in GET /api/usage). */
 export interface RoutedSums {
   jobs: number;
-  /** Minutes after rounding each job up, as the services bill. */
+  /** Minutes after rounding each job up to a whole one, whoever ran it. */
   minutes: number;
 }
 

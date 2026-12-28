@@ -1,0 +1,22 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  // The public demo (docs/demo.md): the dashboard built on sample data, served as static files at
+  // relayrunner.dev/demo. No Worker script, bindings or secrets, so there's nothing for it to reach.
+  "name": "relayrunner-demo",
+  "compatibility_date": "2026-11-03",
+  // The RelayRunner Cloudflare account (separate from Atticus's personal account).
+  "account_id": "b233b6d6fd9eae9e093651bfb043c119",
+  "assets": {
+    "directory": "./dist-demo",
+    "base_path": "/demo",
+    // Unknown paths fall back to index.html so client-side routes deep-link.
+    "not_found_handling": "single-page-application",
+  },
+  // The apex is the site's custom domain (apps/site/wrangler.jsonc). A route runs before it, so
+  // these paths come here and the rest still reach the site.
+  "routes": [{ "pattern": "relayrunner.dev/demo*", "zone_name": "relayrunner.dev" }],
+  // Hosts under relayrun.workers.dev receive the dashboard's session cookie, so this has none
+  // (docs/cloudflare-access.md).
+  "workers_dev": false,
+  "preview_urls": false,
+}

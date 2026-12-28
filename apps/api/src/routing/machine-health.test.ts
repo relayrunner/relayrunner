@@ -7,7 +7,7 @@ import {
   WINDOW_MS,
   type MachineHealth,
 } from "./machine-health.ts";
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 
 const MIN = 60_000;
 const now = 1_000 * MIN;

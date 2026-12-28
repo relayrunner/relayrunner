@@ -1,0 +1,12 @@
+{
+  "name": "@relayrunner/provider-api",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    "./provider-api-v1.openapi.json": "./provider-api-v1.openapi.json",
+    "./runner-prices.json": "./runner-prices.json",
+    "./examples/*": "./examples/*"
+  }
+}

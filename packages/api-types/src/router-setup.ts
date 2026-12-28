@@ -59,3 +59,9 @@ export interface RunnerGroupCheck {
   /** Each repo the group leaves out, and why. */
   blocked: { repositoryId: number; block: RunnerGroupBlock }[];
 }
+
+/** How many jobs waited over 10 minutes on a provider in the last 7 days. */
+export interface LongWait {
+  key: HostedProviderId | "github";
+  jobs: number;
+}

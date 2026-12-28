@@ -1,12 +1,11 @@
-// The Router step for Provider API providers (API_PROVIDER_IDS): asks the provider for a runner
-// during the pick and waits for its answer, so a provider that can't take the job is skipped right
-// away instead of after the job queued on its label.
+// The Router step for lease providers (isLeaseProvider): Provider API providers, and hosted runner
+// clouds used through the balance with their adapter. At the pick it mints nothing and calls no
+// provider: the label's ProviderRunner (src/durable-objects/provider-runner.ts) prices the lease and
+// places its balance hold, and a hold that doesn't fit skips the step right away.
 //
-// The Router mints the one-job runner (it holds the workspace's GitHub token) and hands it to the
-// label's ProviderRunner (src/durable-objects/provider-runner.ts), which records the request,
-// calls POST /runners and owns the runner from then on. A 202 answers the label; any other answer,
-// or none in START_BUDGET_MS, skips the step with `refused`.
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
+// Once GitHub queues the job on the label, the ProviderRunner mints the one-job runner, asks the
+// provider to start it, and owns it from then on. A start the provider refuses then ends the job
+// and re-runs its relay on the next runner in the order.
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -16,11 +15,12 @@ import { installationRunnerScope } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { mintRepoFirst } from "./repo-runner.ts";
 import { newRouteId, type ProviderRefusal } from "./routing.ts";
-import { providerApiAdapter, type ProviderApiAccount } from "../sandboxes/provider-api.ts";
+import type { StartResult } from "@relayrunner/provider-adapter";
+import { providerConnection } from "../providers/compute/adapters.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
-  provider: SandboxProviderId;
+  provider: string;
   label: string;
   cpus: number;
   workspaceId: string;
@@ -38,7 +38,10 @@ export interface MintedRunner {
   jitConfig: string;
 }
 
-export type StartAnswer = { ok: true; rate: string } | { ok: false; refused: ProviderRefusal };
+export type StartAnswer =
+  | { ok: true; priceKey: string }
+  // retryAfterSeconds: how long the provider said to wait before asking again, when it said.
+  | { ok: false; refused: ProviderRefusal; retryAfterSeconds?: number | null };
 
 /** A queue-time route's answer: the hold fits and the label is kept, or why not. */
 export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };
@@ -67,51 +70,92 @@ export async function mintLabelRunner(
   };
 }
 
-/** What a refused POST /runners means to the Router: an outcome, and the code the provider gave. */
-export function startRefusal(status: number | null, body: unknown): ProviderRefusal {
-  const code = (body as { error?: { code?: unknown } } | null)?.error?.code;
-  const withCode = typeof code === "string" && code ? { code } : {};
-  if (status === null) return { outcome: "no_answer" };
-  if (status === 429 || status === 503) return { outcome: "full", ...withCode };
-  if (status === 422) return { outcome: "cannot_serve", ...withCode };
-  if (status === 402) return { outcome: "payment_required", ...withCode };
-  if (status === 401 || status === 403) return { outcome: "unauthorized", ...withCode };
-  // A 2xx without a rate is a broken answer, not an acceptance.
-  return {
-    outcome: "failed",
-    ...(status >= 200 && status < 300 ? {} : { code: `${status}` }),
-    ...withCode,
-  };
+/**
+ * What a refused start means to the Router: an outcome, and the code the provider gave (its
+ * detail_code when it names one).
+ */
+export function startRefusal(result: StartResult & { ok: false }): ProviderRefusal {
+  const error = result.refusal;
+  if (!error) return { outcome: "no_answer" };
+  const code = { code: error.detailCode ?? error.code };
+  if (error.code === "unavailable" || error.code === "rate_limited")
+    return { outcome: "full", ...code };
+  if (error.code === "unsupported") return { outcome: "cannot_serve", ...code };
+  if (error.code === "quota_exceeded") return { outcome: "payment_required", ...code };
+  if (error.code === "unauthenticated" || error.code === "forbidden")
+    return { outcome: "unauthorized", ...code };
+  return { outcome: "failed", ...code };
 }
 
-// After this many failures in a row (no answer, an error, a refused key), the Router stops asking
-// the provider for a while, so an outage doesn't cost every pick the 10-second wait.
+// After this many failures in a row (no answer, an error, a refused key), the Router skips the
+// provider for a while.
 const BACKOFF_AFTER = 3;
 const BACKOFF_FIRST_MS = 60_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
+// A provider that says it's full (a start limit, no ready machine) is skipped at once, for the wait
+// it names, or this long when it names none.
+const FULL_WAIT_MS = 30_000;
 
-/** Failures in a row per provider, in the Router's memory: lost on restart, which is fine. */
+/**
+ * Per provider, in the Router's memory (lost on restart, which is fine): failures in a row, and
+ * until when the Router skips it. A full provider (a start or concurrency limit, no ready machine)
+ * is skipped for the wait it gave, up to ten minutes, so jobs go on to the next step instead of
+ * being sent there to be refused when GitHub queues them. A refusal for one job's size or plan
+ * (cannot_serve, payment_required) says nothing about the next job, so it clears the count.
+ */
 export class ProviderBackoff {
-  private state = new Map<string, { failures: number; until: number }>();
+  // full: the code of the full answer that set `until`, when one did.
+  private state = new Map<string, { failures: number; until: number; full?: string }>();
 
   blocked(provider: string, now = Date.now()) {
     return (this.state.get(provider)?.until ?? 0) > now;
   }
 
-  record(provider: string, refused: ProviderRefusal | null, now = Date.now()) {
-    const failed =
-      refused !== null &&
-      (refused.outcome === "no_answer" ||
-        refused.outcome === "failed" ||
-        refused.outcome === "unauthorized");
-    if (!failed) {
+  /** Why the Router skips the provider now: still full, or backing off after failures. */
+  skipReason(provider: string): ProviderRefusal {
+    const full = this.state.get(provider)?.full;
+    return full !== undefined
+      ? { outcome: "full", code: full }
+      : { outcome: "failed", code: "backing_off" };
+  }
+
+  record(
+    provider: string,
+    refused: ProviderRefusal | null,
+    now = Date.now(),
+    retryAfterSeconds?: number | null,
+  ) {
+    if (refused === null) {
       this.state.delete(provider);
       return;
     }
-    const failures = (this.state.get(provider)?.failures ?? 0) + 1;
-    const over = failures - BACKOFF_AFTER;
+    const failures = this.state.get(provider)?.failures ?? 0;
+    if (refused.outcome === "full") {
+      const said =
+        typeof retryAfterSeconds === "number" && retryAfterSeconds >= 0
+          ? retryAfterSeconds * 1000
+          : FULL_WAIT_MS;
+      const until = now + Math.min(said, BACKOFF_MAX_MS);
+      const current = this.state.get(provider);
+      if (current && current.until > until) return;
+      this.state.set(provider, {
+        failures,
+        until,
+        full: refused.code ?? "full",
+      });
+      return;
+    }
+    if (
+      refused.outcome !== "no_answer" &&
+      refused.outcome !== "failed" &&
+      refused.outcome !== "unauthorized"
+    ) {
+      this.state.delete(provider);
+      return;
+    }
+    const over = failures + 1 - BACKOFF_AFTER;
     const until = over >= 0 ? now + Math.min(BACKOFF_FIRST_MS * 2 ** over, BACKOFF_MAX_MS) : 0;
-    this.state.set(provider, { failures, until });
+    this.state.set(provider, { failures: failures + 1, until });
   }
 }
 
@@ -123,40 +167,48 @@ export interface ApiPickDeps {
   route: (job: LabelJob) => Promise<RouteAnswer>;
   backoff: ProviderBackoff;
   /** Whether the workspace's balance covers the lease's hold, checked before routing. */
-  fits?: (provider: SandboxProviderId, workspaceId: string) => Promise<boolean>;
-  account?: (env: Env, db: Db, workspaceId: string) => Promise<ProviderApiAccount | null>;
+  fits?: (provider: string, workspaceId: string) => Promise<boolean>;
+  /** Whether RelayRunner can reach the provider for the workspace: an adapter with its key saved. */
+  account?: (env: Env, db: Db, workspaceId: string) => Promise<unknown>;
   now?: () => number;
 }
 
 /**
- * Routes the job to an API provider: the label it runs on once the label's ProviderRunner holds the
- * lease's money, `refused` when it can't, or null when RelayRunner has no base URL and key for the
- * provider. The provider itself is asked when GitHub queues the job.
+ * Routes the job to a lease provider: the label it runs on once the label's ProviderRunner holds
+ * the lease's money, `refused` when it can't, or null when RelayRunner can't reach the provider (no
+ * adapter, or no key saved for it). The provider itself is asked when GitHub queues the job.
  */
 export async function apiProviderPick(
   env: Env,
   db: Db,
-  provider: SandboxProviderId,
-  job: Omit<LabelJob, "provider" | "label" | "cpus">,
+  provider: string,
+  {
+    routeId = newRouteId(),
+    ...job
+  }: Omit<LabelJob, "provider" | "label" | "cpus"> & {
+    routeId?: string;
+  },
   cpus: number,
   deps: ApiPickDeps,
 ): Promise<string | { refused: ProviderRefusal } | null> {
   const now = deps.now ?? Date.now;
-  const account = await (deps.account ?? providerApiAdapter(provider).account)(
-    env,
-    db,
-    job.workspaceId,
-  ).catch(() => null);
+  const account = await (
+    deps.account ?? ((env, db, workspaceId) => providerConnection(env, db, provider, workspaceId))
+  )(env, db, job.workspaceId).catch(() => null);
   if (!account) return null;
-  if (deps.backoff.blocked(provider, now()))
-    return { refused: { outcome: "failed", code: "backing_off" } };
+  if (deps.backoff.blocked(provider, now())) return { refused: deps.backoff.skipReason(provider) };
   // The ProviderRunner places the hold for real; this only saves waking it for a lease nobody can
   // pay for. A check that fails leaves the decision to the ProviderRunner.
   if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
     return { refused: { outcome: "balance_low" } };
-  const label = sandboxLabel(provider, cpus, newRouteId());
+  const label = sandboxLabel(provider, cpus, routeId);
   const picked: LabelJob = { ...job, provider, label, cpus };
-  const fields = { provider, label, workspaceId: job.workspaceId, repo: job.repo };
+  const fields = {
+    provider,
+    label,
+    workspaceId: job.workspaceId,
+    repo: job.repo,
+  };
 
   // No runner and no provider call yet: those wait for GitHub to queue the job.
   const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
@@ -164,7 +216,10 @@ export async function apiProviderPick(
       ...fields,
       error: errorMessage(error),
     });
-    return { ok: false, refused: { outcome: "failed", code: "route_failed" } };
+    return {
+      ok: false,
+      refused: { outcome: "failed", code: "route_failed" },
+    };
   });
   return routed.ok ? label : { refused: routed.refused };
 }

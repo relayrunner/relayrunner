@@ -1,0 +1,66 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.blacksmith.sh/blacksmith-runners/overview",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        { "label": "blacksmith-2vcpu-ubuntu-2404" },
+        { "label": "blacksmith-4vcpu-ubuntu-2404" },
+        { "label": "blacksmith-8vcpu-ubuntu-2404" },
+        { "label": "blacksmith-16vcpu-ubuntu-2404" },
+        { "label": "blacksmith-32vcpu-ubuntu-2404" }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        { "label": "blacksmith-2vcpu-ubuntu-2404-arm" },
+        { "label": "blacksmith-4vcpu-ubuntu-2404-arm" },
+        { "label": "blacksmith-8vcpu-ubuntu-2404-arm" },
+        { "label": "blacksmith-16vcpu-ubuntu-2404-arm" },
+        { "label": "blacksmith-32vcpu-ubuntu-2404-arm" }
+      ]
+    },
+    {
+      "platform": "windows",
+      "runners": [
+        { "label": "blacksmith-2vcpu-windows-2025" },
+        { "label": "blacksmith-4vcpu-windows-2025" },
+        { "label": "blacksmith-8vcpu-windows-2025" },
+        { "label": "blacksmith-16vcpu-windows-2025" },
+        { "label": "blacksmith-32vcpu-windows-2025" }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        { "label": "blacksmith-6vcpu-macos-latest" },
+        { "label": "blacksmith-12vcpu-macos-latest" }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "blacksmith-2vcpu-ubuntu-2404",
+      "4": "blacksmith-4vcpu-ubuntu-2404",
+      "8": "blacksmith-8vcpu-ubuntu-2404",
+      "16": "blacksmith-16vcpu-ubuntu-2404",
+      "32": "blacksmith-32vcpu-ubuntu-2404"
+    },
+    "arm": {
+      "2": "blacksmith-2vcpu-ubuntu-2404-arm",
+      "4": "blacksmith-4vcpu-ubuntu-2404-arm",
+      "8": "blacksmith-8vcpu-ubuntu-2404-arm",
+      "16": "blacksmith-16vcpu-ubuntu-2404-arm"
+    },
+    "windows": {
+      "2": "blacksmith-2vcpu-windows-2025",
+      "4": "blacksmith-4vcpu-windows-2025",
+      "8": "blacksmith-8vcpu-windows-2025",
+      "16": "blacksmith-16vcpu-windows-2025"
+    },
+    "macos": { "6": "blacksmith-6vcpu-macos-latest" }
+  },
+  "quote": "blacksmith-2vcpu-ubuntu-2404"
+}

@@ -64,7 +64,7 @@ export const boat: BillingAdapter = {
   },
 };
 
-// ---- Readiness: what Evaluate's Connect step checks before a run (src/providers/boat-readiness.ts)
+// ---- Readiness: what Evaluate's Connect step checks before a run
 
 /** The plan of the wallet a CI job bills, from /limits. */
 export interface BoatPlan {

@@ -26,7 +26,7 @@ export function registerPrompts(server: McpServer) {
     },
     () =>
       ask(
-        "Check on my CI. Are my runners online, and what are they running right now (list_runners)? Did anything fail to route or get retried recently (list_activity)? Keep it short, and only call out what needs me.",
+        "Check on my CI. Are any alerts open (list_alerts)? Are my runners online, and what are they running right now (list_runners)? Did anything fail to route or get retried recently (list_activity)? Keep it short, and only call out what needs me.",
       ),
   );
 

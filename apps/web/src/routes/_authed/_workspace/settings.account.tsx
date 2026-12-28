@@ -51,47 +51,42 @@ function AccountSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="Profile">
+      <PageHeader title="Profile">
         You sign in with GitHub, so your name, email and avatar come from your GitHub account.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="flex items-center gap-3 text-sm">
-              {user ? (
-                <>
-                  <UserAvatar user={user} className="size-10" />
-                  <span className="grid leading-tight">
-                    <span className="text-base">{user.name}</span>
-                    <span className="font-normal text-muted-foreground">{user.email}</span>
-                  </span>
-                </>
-              ) : (
-                "Dev (auth disabled)"
-              )}
+              <UserAvatar user={user} className="size-10" />
+              <span className="grid leading-tight">
+                <span className="text-base">{user.name}</span>
+                <span className="font-normal text-muted-foreground">{user.email}</span>
+              </span>
             </CardTitle>
           </CardHeader>
-          {user && (
-            <CardContent className="grid gap-2 px-4 text-sm">
-              <Row label="Signed in">With GitHub</Row>
-              <Row label="Joined">{formatDate(user.createdAt)}</Row>
-            </CardContent>
-          )}
+          <CardContent className="grid gap-2 px-4 text-sm">
+            <Row label="Signed in">With GitHub</Row>
+            <Row label="Joined">{formatDate(user.createdAt)}</Row>
+          </CardContent>
         </Card>
 
-        <SectionBoundary>{(user || authDisabled) && <TimeZoneCard />}</SectionBoundary>
+        <SectionBoundary>
+          <TimeZoneCard />
+        </SectionBoundary>
 
         <SectionBoundary>
           <ThemeCard />
         </SectionBoundary>
 
-        {user && (
+        {/* The demo has no account to keep this choice on, or to delete. */}
+        {!import.meta.env.DEMO && (
           <SectionBoundary>
             <AnalyticsCard offAt={user.analyticsOffAt ?? null} />
           </SectionBoundary>
         )}
 
-        {user && (
+        {!authDisabled && (
           <Card className="py-4">
             <CardHeader className="px-4">
               <CardTitle className="text-sm">Sign out</CardTitle>
@@ -106,7 +101,7 @@ function AccountSettingsPage() {
           </Card>
         )}
 
-        {(user || authDisabled) && (
+        {!import.meta.env.DEMO && (
           <SectionBoundary>
             <DeleteAccountCard />
           </SectionBoundary>

@@ -1,0 +1,43 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://tuist.dev/en/docs/guides/features/runners/profiles",
+  "note": "The profiles every Tuist account starts with. Other sizes are profiles each account names itself.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "tuist-linux"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "tuist-macos",
+          "note": "M5 Pro"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "tuist-linux": {
+      "vcpus": 2,
+      "memoryGb": 8
+    },
+    "tuist-macos": {
+      "vcpus": 8,
+      "memoryGb": 24
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "tuist-linux"
+    },
+    "macos": {
+      "8": "tuist-macos"
+    }
+  },
+  "quote": "tuist-linux"
+}

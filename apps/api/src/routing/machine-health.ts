@@ -11,13 +11,8 @@
 // Each finished job on a machine reaches the Router of the job's workspace (machineJobEnded).
 
 import type { MachineUnhealthy } from "@relayrunner/activity";
-import {
-  FIRST_BACKOFF_MS,
-  MAX_BACKOFF_MS,
-  TRIP_AFTER,
-  trialDue,
-  WINDOW_MS,
-} from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
+import { TRIP_AFTER, WINDOW_MS } from "./provider-health.ts";
 
 export type { MachineUnhealthy };
 

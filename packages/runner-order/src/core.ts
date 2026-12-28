@@ -32,6 +32,16 @@ export const RUNNER_KEYS = [
 ] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
+/** Whether a value names a provider a step can take. */
+export const isRunnerKey = (key: unknown): key is RunnerKey =>
+  (RUNNER_KEYS as readonly unknown[]).includes(key);
+
+/** The providers a workspace can disconnect: every runner cloud, not self-hosted or GitHub's own. */
+export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github">;
+
+export const isDisconnectable = (key: unknown): key is DisconnectableKey =>
+  key !== "machine" && key !== "github" && isRunnerKey(key);
+
 /** A record with an entry for every provider. */
 export function byRunnerKey<T>(value: (key: RunnerKey) => T): Record<RunnerKey, T> {
   return Object.fromEntries(RUNNER_KEYS.map((key) => [key, value(key)])) as Record<RunnerKey, T>;
@@ -53,6 +63,23 @@ export const DEFAULT_SPEND_LIMIT_USD = 100;
 /** The hosted providers RelayRunner knows list prices for, so a spend limit can count spend. */
 export const SPEND_LIMIT_PROVIDERS = HOSTED_PROVIDER_IDS.filter(hasListPrices);
 
+/** The longest wait a step can allow before new jobs go to the next step, in minutes. */
+export const MAX_WAIT_MINUTES = 60;
+
+/** How many of an account's jobs must wait past a step's `maxWait` before new ones skip it. */
+export const BACKED_UP_JOBS = 3;
+
+/**
+ * Whether a provider queues jobs past its own limits, so its step can take a `maxWait` and a
+ * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
+ * passes its jobs on.
+ */
+export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+
+/** A step's `maxWait` in minutes, or undefined without one. */
+export const maxWaitOf = (step: RunnerStep) =>
+  "maxWait" in step ? step.maxWait?.minutes : undefined;
+
 /** What a workspace that never saved an order gets: a free local machine, then GitHub-hosted. */
 export const DEFAULT_RUNNER_ORDER: RunnerOrder = {
   steps: [{ key: "machine" }, { key: "github" }],
@@ -63,10 +90,9 @@ export const hasSpendLimit = (key: RunnerKey) =>
   (SPEND_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /**
- * The providers whose free minutes a step can stop at: GitHub's included minutes, the free
- * minutes of Blacksmith and Groundbox (which need the provider connected in Settings › Providers
- * to count), and Checklane's and Jog's (counted from the jobs RelayRunner sees, with nothing to
- * connect).
+ * The providers whose free minutes a step can stop at: GitHub's included minutes, the free minutes
+ * of Blacksmith and Groundbox (which need the provider connected on its provider page to count),
+ * and Checklane's and Jog's (counted from the jobs RelayRunner sees, with nothing to connect).
  */
 export const MINUTES_LIMIT_PROVIDERS = [
   "github",
@@ -74,6 +100,7 @@ export const MINUTES_LIMIT_PROVIDERS = [
   "groundbox",
   "checklane",
   "jog",
+  "avrea",
 ] as const;
 export type MinutesLimitProvider = (typeof MINUTES_LIMIT_PROVIDERS)[number];
 
@@ -82,7 +109,13 @@ export const hasMinutesLimit = (key: RunnerKey): key is MinutesLimitProvider =>
   (MINUTES_LIMIT_PROVIDERS as readonly string[]).includes(key);
 
 /** The hosted providers whose monthly free minutes a connection counts, for their steps' limits. */
-export const FREE_MINUTES_PROVIDERS = ["blacksmith", "groundbox", "checklane", "jog"] as const;
+export const FREE_MINUTES_PROVIDERS = [
+  "blacksmith",
+  "groundbox",
+  "checklane",
+  "jog",
+  "avrea",
+] as const;
 export type FreeMinutesProvider = (typeof FREE_MINUTES_PROVIDERS)[number];
 
 export const isFreeMinutesProvider = (key: string): key is FreeMinutesProvider =>
@@ -102,10 +135,45 @@ export const FREE_MINUTES: Record<FreeMinutesProvider, number> = {
   checklane: 3_000,
   // Counted in 2-vCPU minutes too, while the account has credit. https://usejog.com/docs/runners/
   jog: 5_000,
+  // Its $12 monthly credit, in minutes of its 2-vCPU Linux runner ($0.004), until its billing_usage
+  // connection says what's left. https://avrea.com/pricing
+  avrea: 3_000,
 };
 
 /** A step's minutes limit, if it's a provider that takes one and has one. */
 export const minutesLimitOf = (step: RunnerStep) => ("limit" in step ? step.limit : undefined);
+
+/**
+ * Whether a step's minutes limit is strict: it also passes jobs on while the usage is unknown, or
+ * its last count is older than STALE_MINUTES_HOURS.
+ */
+export const isStrictLimit = (step: RunnerStep) => minutesLimitOf(step)?.strict === true;
+
+/** How old a minutes count may be before a strict limit stops trusting it. */
+export const STALE_MINUTES_HOURS = 6;
+
+/**
+ * Whether a strict limit still trusts a count last read at `readAt` (ISO). A read that failed since
+ * doesn't matter: the poll tries again, and until then the last count is the best there is.
+ */
+const isFreshCount = (readAt: string | null, now: number) =>
+  readAt !== null && now - Date.parse(readAt) <= STALE_MINUTES_HOURS * 60 * 60_000;
+
+/**
+ * Whether a minutes limit can judge a step by this usage, for the Router and the dashboard's preview
+ * of it. A strict limit goes by the count's age, whether or not a read failed since. A plain limit
+ * goes by the last read: an old count still counts, since it only ever undercounts. `readAt` is left
+ * out for a count that's always current.
+ */
+export const isUsableCount = <
+  T extends { status: string; quotaMinutes: number | null; readAt?: string | null },
+>(
+  usage: T | null | undefined,
+  strict: boolean,
+  now: number,
+): usage is T & { quotaMinutes: number } =>
+  !!usage?.quotaMinutes &&
+  (strict && usage.readAt !== undefined ? isFreshCount(usage.readAt, now) : usage.status === "ok");
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
@@ -158,32 +226,18 @@ export function orderMachineRunners(order: RunnerOrder): MachineRunners | undefi
   return kinds.size === 1 ? [...kinds][0] : undefined;
 }
 
+/** The providers an order can send jobs to, first to last, each once: steps turned off don't count. */
+export const activeKeys = (order: RunnerOrder): RunnerKey[] => [
+  ...new Set(order.steps.filter((step) => !step.skipped).map((step) => step.key)),
+];
+
 /** Whether a step's spend limit is a one-time limit, which never starts over by itself. */
 export const isOneTimeLimit = (step: RunnerStep) =>
   "spendLimit" in step && step.spendLimit?.once === true;
 
-/**
- * A step's cap, without its quota: "When available", "While under 80%", "While under $100/mo",
- * "While under $10 total" (a one-time limit), "No cap".
- */
-export function ruleText(step: RunnerStep) {
-  if (step.key === "machine") return "When available";
-  if ("limit" in step && step.limit) return `While under ${step.limit.percent}%`;
-  if ("spendLimit" in step && step.spendLimit)
-    return `While under $${step.spendLimit.usd.toLocaleString("en-US")}${isOneTimeLimit(step) ? " total" : "/mo"}`;
-  return "No cap";
-}
-
-/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
-export function stepText(step: RunnerStep) {
-  const label = machineStepLabel(step);
-  const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
-  const notes = [
-    ...(limited ? [ruleText(step).toLowerCase()] : []),
-    ...(step.skipped ? ["turned off"] : []),
-  ];
-  return notes.length ? `${label} (${notes.join(", ")})` : label;
-}
+/** Whether a step's spend limit counts only what's spent past the provider's free minutes. */
+export const isPastFreeLimit = (step: RunnerStep) =>
+  "spendLimit" in step && step.spendLimit?.pastFree === true;
 
 /** A label each provider's relay input takes, such as `depot-ubuntu-24.04`. */
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
@@ -209,9 +263,13 @@ export const GITHUB_REFUSED_TEXT =
 export const providerSpendLimitText = (provider: string) =>
   `${provider} is refusing new jobs because the spend limit set in ${provider} was reached`;
 
+/** Why a provider's step skipped a job while RelayRunner has that method to use it turned off (method_disabled). */
+export const methodDisabledText = (provider: string) =>
+  `${provider} isn't available through RelayRunner right now`;
+
 /** Why a machine sat out a job routed by a relay's `jobs` input. */
 export const BATCH_RELAY_TEXT =
-  "machines don't take jobs from a relay that routes several jobs; give this job a relay of its own";
+  "machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`";
 
 /**
  * Why a step skipped a public repo's job: machines never run them, and some hosted providers
@@ -339,3 +397,26 @@ export function noSizeText(key: RunnerKey, vcpus: number | undefined, platform?:
   if (vcpus) return `${RUNNER_LABELS[key]} has no ${runner} with ${vcpus} vCPU or more`;
   return `${RUNNER_LABELS[key]} has no ${runner}${platform ? "" : " that size"}`;
 }
+
+/** The relay input that names the router config a job uses: `router: lite`. */
+export const ROUTER_INPUT = "router";
+
+/** The longest name a router config can have. */
+export const MAX_ROUTER_NAME_LENGTH = 40;
+
+// Lowercase letters and digits, with single hyphens between: `lite`, `free-only`, `relay-2`.
+const ROUTER_NAME = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
+/**
+ * A router config's name as a relay or a request gives it, ignoring case and blanks, or null
+ * when it isn't one: lowercase letters, digits and hyphens, at most MAX_ROUTER_NAME_LENGTH long.
+ */
+export function routerNameOf(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const name = raw.trim().toLowerCase();
+  return name.length <= MAX_ROUTER_NAME_LENGTH && ROUTER_NAME.test(name) ? name : null;
+}
+
+/** Why a relay failed when it asked for a router config the workspace doesn't have. */
+export const unknownRouterText = (name: string) =>
+  `This workspace has no router config named \`${name}\`. Add it on the Router page, or change the relay's \`router\` input.`;

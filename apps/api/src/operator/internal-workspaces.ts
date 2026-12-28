@@ -50,7 +50,7 @@ export async function internalWorkspaceIds(db: Db): Promise<Set<string>> {
       .from(schema.workspaceMember)
       .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId))
       .groupBy(schema.workspaceMember.workspaceId)
-      .having(sql`min(${IS_OPERATOR}) = 1`),
+      .having(sql`min(case when ${IS_OPERATOR} then 1 else 0 end) = 1`),
     memberlessInstalledByOperator(db),
   ]);
   return new Set([...allOperators, ...memberless].map((row) => row.workspaceId));

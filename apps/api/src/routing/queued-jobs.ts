@@ -7,7 +7,7 @@
 
 import { and, eq, gte, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { type GroupAccess, matchLabels } from "../github/github-runners.ts";
+import { type GroupAccess, matchLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { type Candidate, hasLabels } from "./routing.ts";
 
 // GitHub gives up on a queued job after a day.
@@ -19,6 +19,17 @@ export interface WaitingOnGitHub {
   labels: string[];
 }
 
+const waitingOnGitHub = (installationId: number, now: number) => {
+  const t = schema.jobTiming;
+  return and(
+    eq(t.installationId, installationId),
+    isNull(t.completedAt),
+    isNull(t.startedAt),
+    isNull(t.runnerName),
+    gte(t.queuedAt, new Date(now - QUEUED_FOR_MS)),
+  );
+};
+
 /**
  * The installation's jobs GitHub has queued and no runner has started, oldest first, from their
  * webhooks (job_timing). Jobs on a RelayRunner routing or pool label are left out: the Router's
@@ -29,17 +40,24 @@ export async function queuedJobs(db: Db, installationId: number, now: number) {
   const rows = await db
     .select({ repositoryId: t.repositoryId, labels: t.labels })
     .from(t)
-    .where(
-      and(
-        eq(t.installationId, installationId),
-        isNull(t.completedAt),
-        isNull(t.startedAt),
-        isNull(t.runnerName),
-        gte(t.queuedAt, new Date(now - QUEUED_FOR_MS)),
-      ),
-    )
+    .where(waitingOnGitHub(installationId, now))
     .orderBy(t.queuedAt);
   return rows.filter((row) => matchLabels(row.labels).length === row.labels.length);
+}
+
+/** Whether GitHub has a job other than `jobId` queued on an added runner's own label. */
+export async function othersQueuedOn(
+  db: Db,
+  installationId: number,
+  label: string,
+  jobId: number,
+  now: number,
+) {
+  const rows = await db
+    .select({ id: schema.jobTiming.id, labels: schema.jobTiming.labels })
+    .from(schema.jobTiming)
+    .where(waitingOnGitHub(installationId, now));
+  return rows.some((row) => row.id !== jobId && routingLabelFromLabels(row.labels) === label);
 }
 
 /** An idle runner added from GitHub, with what it may take. */

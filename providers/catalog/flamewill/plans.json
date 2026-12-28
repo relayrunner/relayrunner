@@ -1,0 +1,20 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Prepaid",
+      "feeUsd": 0,
+      "included": "Credit from $10, it doesn't expire"
+    },
+    {
+      "name": "Pro",
+      "feeUsd": null,
+      "included": "By invitation"
+    }
+  ],
+  "note": "No subscription and no free tier: an organization runs jobs once it has credit. Billed per minute of the job's steps plus its machine's setup, at most 2 minutes. Linux Arm only, for organizations.",
+  "platforms": ["arm"],
+  "connectUrl": "https://flamewill.com/docs/",
+  "source": "https://flamewill.com/pricing/",
+  "checked": "2026-11-29"
+}

@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://monkci.com/pricing",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "monkci-ubuntu-24.04-2"
+        },
+        {
+          "label": "monkci-ubuntu-24.04-4"
+        },
+        {
+          "label": "monkci-ubuntu-24.04-8"
+        },
+        {
+          "label": "monkci-ubuntu-24.04-16"
+        },
+        {
+          "label": "monkci-ubuntu-24.04-32"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "monkci-ubuntu-24.04-2",
+      "4": "monkci-ubuntu-24.04-4",
+      "8": "monkci-ubuntu-24.04-8",
+      "16": "monkci-ubuntu-24.04-16",
+      "32": "monkci-ubuntu-24.04-32"
+    }
+  },
+  "quote": "monkci-ubuntu-24.04-2"
+}

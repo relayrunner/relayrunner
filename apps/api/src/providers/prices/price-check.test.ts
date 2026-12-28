@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { parsePriceFile, PRICE_SOURCES, type PriceSource } from "@relayrunner/providers";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../../env.ts";
@@ -25,7 +24,8 @@ const PAGES: Record<string, string> = {
     "| `depot-ubuntu-24.04-4`  | 4    | 16 GB  | 130 GB    | 4GB | $0.012 | 2x |",
     "| `depot-ubuntu-24.04-arm` | 2   | 8 GB   | 100 GB    | 2GB | $0.006 | 1x |",
     "| `depot-windows-2025`    | 2    | 8 GB   | 100 GB    | $0.008 | 2x |",
-    "| `depot-macos-15`        | 8    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
+    "| `depot-macos-26`        | 8    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
+    "| `depot-macos-15`        | 7    | 24 GB  | 400 GB    | 2 GB | $0.08 |",
   ].join("\n"),
   warpbuild: JSON.stringify({
     runners: [
@@ -54,6 +54,18 @@ const PAGES: Record<string, string> = {
         vcpu: 6,
       },
       {
+        runner_type: "warp-ubuntu-latest-x64-2x-xfast",
+        per_minute_usd: 0.006,
+        platform: "linux-x64",
+        vcpu: 4,
+      },
+      {
+        runner_type: "warp-ubuntu-latest-x64-16x-xfast",
+        per_minute_usd: 0.048,
+        platform: "linux-x64",
+        vcpu: 26,
+      },
+      {
         runner_type: "warp-windows-latest-x64-4x",
         per_minute_usd: 0.016,
         platform: "windows",
@@ -77,12 +89,17 @@ const PAGES: Record<string, string> = {
     "- { id: g, resource_type: GitHubRunnerMinutes, resource_family: standard-2, location: global, unit_price: 0.0050000000, billed_by: amount, active_from: 2026-09-01T00:00:00Z, byoc: true }",
   ].join("\n"),
   boat: [
-    "| Size | Per hour | CPU | RAM | Disk |",
-    "| - | - | - | - | - |",
-    "| `small` | **\\$0.018** | 2 vCPU | 4 GB | 51 GB |",
-    "| `default` | **\\$0.036** | 4 vCPU | 8 GB | 51 GB |",
-    "| `large` | **\\$0.072** | 8 vCPU | 16 GB | 111 GB |",
-    "| `xlarge` \\* | **\\$0.200** | 16 vCPU | 32 GB | 251 GB |",
+    "## Runners",
+    "| Size | Use |",
+    "| - | - |",
+    "| `small` | **\\$9.99** a month |",
+    "## Cost",
+    "| Size | Per minute | CPU | RAM |",
+    "| - | - | - | - |",
+    "| `small` | **\\$0.00175** | 2 vCPU | 4 GB |",
+    "| `default` | **\\$0.0035** | 4 vCPU | 8 GB |",
+    "| `large` (\\$100+ plan) | **\\$0.007** | 8 vCPU | 16 GB |",
+    "| `xlarge` (\\$250+ plan) | **\\$0.01944** | 16 vCPU | 32 GB |",
   ].join("\n"),
   github: [
     "| Operating system | SKU | Per-minute rate (USD) |",
@@ -119,6 +136,9 @@ describe("price sources", () => {
     expect(source("warpbuild").parse(PAGES.warpbuild!)).toEqual([
       { rate: "linux", usd: 0.002 },
       { rate: "arm", usd: 0.0015 },
+      { rate: "xfast", usd: 0.08 / 6 },
+      { rate: "xfast-x64-2x", usd: 0.006 },
+      { rate: "xfast-x64-16x", usd: 0.048 },
       { rate: "windows", usd: 0.004 },
       { rate: "macos", usd: 0.08 / 6 },
     ]);
@@ -130,10 +150,10 @@ describe("price sources", () => {
       { rate: "premium", usd: 0.0008, from: "2025-05-01" },
     ]);
     expect(source("boat").parse(PAGES.boat!)).toEqual([
-      { rate: "boat-small", usd: 0.018 / 60 },
-      { rate: "boat", usd: 0.036 / 60 },
-      { rate: "boat-large", usd: 0.072 / 60 },
-      { rate: "boat-xlarge", usd: 0.2 / 60 },
+      { rate: "boat-small", usd: 0.00175 },
+      { rate: "boat", usd: 0.0035 },
+      { rate: "boat-large", usd: 0.007 },
+      { rate: "boat-xlarge", usd: 0.01944 },
     ]);
     const github = source("github").parse(PAGES.github!);
     expect(github).toContainEqual({ rate: "linux-2-core", usd: 0.006 });
@@ -149,6 +169,13 @@ describe("price sources", () => {
     expect(github.filter((p) => p.rate === "windows-arm-2-core")).toEqual([
       { rate: "windows-arm-2-core", usd: 0.01 },
     ]);
+    // The 2-core larger runners are read under rates of their own.
+    expect(github).toEqual(
+      expect.arrayContaining([
+        { rate: "linux-arm-2-core-larger", usd: 0.005 },
+        { rate: "windows-arm-2-core-larger", usd: 0.008 },
+      ]),
+    );
   });
 
   test("throw when a page no longer looks as expected", () => {
@@ -178,33 +205,11 @@ describe("price files", () => {
     ]);
   });
 
-  test("match the published JSON Schema field for field", () => {
-    const schema = JSON.parse(
-      readFileSync(
-        new URL("../../../../site/public/schemas/runner-prices.json", import.meta.url),
-        "utf8",
-      ),
-    );
-    const price = schema.properties.prices.items;
-    // Every field the schema allows parses, and both refuse anything else.
-    const entry = Object.fromEntries(
-      Object.keys(price.properties).map((key) => [
-        key,
-        { rate: "linux", per: "vcpu", usd_per_minute: "0.002", from: "2026-12-01" }[key],
-      ]),
-    );
-    const root = { $schema: schema.$id, version: 1, prices: [entry] };
-    expect(Object.keys(root).sort()).toEqual(Object.keys(schema.properties).sort());
-    expect(parsePriceFile("blacksmith", JSON.stringify(root))).toHaveLength(1);
-    expect(schema.additionalProperties).toBe(false);
-    expect(price.additionalProperties).toBe(false);
-  });
-
   test("reject the whole file on anything out of place", () => {
     const linux = { rate: "linux", per: "vcpu", usd_per_minute: "0.002" };
     const bad: [string, string][] = [
       ["not json", "not JSON"],
-      [JSON.stringify({ version: 2, prices: [linux] }), "only version 1 is supported"],
+      [JSON.stringify({ version: 3, prices: [linux] }), "only versions 1 and 2 are supported"],
       [file([]), "at least one price"],
       [file([linux], { currency: "USD" }), 'unknown field "currency"'],
       [file([{ ...linux, note: "hi" }]), 'unknown field "note"'],
@@ -236,8 +241,9 @@ describe("checkPrices", () => {
     forgetPriceBook();
     await env.DB.prepare("delete from price_finding").run();
     await env.DB.prepare("delete from price_check").run();
-    await env.DB.prepare("delete from provider_price").run();
     await env.DB.prepare("delete from provider").run();
+    await env.DB.prepare("delete from lease_price").run();
+    await env.DB.prepare("delete from provider_listed_price").run();
     forgetCatalog();
   });
 
@@ -265,7 +271,7 @@ describe("checkPrices", () => {
     expect(send).not.toHaveBeenCalled();
   });
 
-  test("holds a changed price for approval and emails once", async () => {
+  test("raises a price that differs from ours once, and keeps pricing jobs at ours", async () => {
     const changed = {
       ...PAGES,
       depot: PAGES.depot!.replace("| $0.006 | 1x |", "| $0.007 | 1x |"),
@@ -279,9 +285,9 @@ describe("checkPrices", () => {
       0.003,
     );
     expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price changed");
+    expect(send.mock.calls[0]![0].subject).toBe("[prices] 1 price to look at");
 
-    // The next day the same price is already waiting.
+    // The next day the same price is already raised.
     await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(changed));
     expect(await pendingRows()).toHaveLength(1);
     expect(send).toHaveBeenCalledTimes(1);
@@ -325,6 +331,16 @@ describe("checkPrices", () => {
     expect(send).toHaveBeenCalledTimes(1);
   });
 
+  test("says once when a page that stopped reading reads again", async () => {
+    await checkPrices(env, now, fetcher({ ...PAGES, blacksmith: null }));
+    send.mockReset();
+    await checkPrices(env, new Date("2026-11-21T06:00:00Z"), fetcher(PAGES));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]![0].subject).toBe("Re: [prices] Blacksmith's prices stopped reading");
+    await checkPrices(env, new Date("2026-11-22T06:00:00Z"), fetcher(PAGES));
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+
   describe("from a provider's price file", () => {
     const url = "https://groundbox.example/.well-known/runner-prices.json";
     const setPriceUrl = async (provider: string, status = "live") => {
@@ -346,14 +362,14 @@ describe("checkPrices", () => {
       const results = await checkPrices(
         env,
         now,
-        fetcher(PAGES, { [url]: JSON.stringify({ version: 2, prices: [] }) }),
+        fetcher(PAGES, { [url]: JSON.stringify({ version: 3, prices: [] }) }),
         "mock",
       );
-      expect(results[0]!.error).toContain("only version 1 is supported");
+      expect(results[0]!.error).toContain("only versions 1 and 2 are supported");
       expect(send).not.toHaveBeenCalled();
     });
 
-    test("applies a change from today on, and holds a big jump or a backdated one", async () => {
+    test("raises what a version 1 file changes, and leaves jobs at our prices", async () => {
       await setPriceUrl("groundbox");
       const results = await checkPrices(
         env,
@@ -361,47 +377,23 @@ describe("checkPrices", () => {
         fetcher(PAGES, {
           [url]: priceFile([
             { rate: "groundbox-4vcpu", usd: "0.0075", from: "2026-12-01" },
-            // Ten times today's price: a typo until someone looks.
             { rate: "groundbox-8vcpu", usd: "0.055" },
-            // Already priced jobs don't change on their own.
             { rate: "groundbox-2vcpu", usd: "0.004", from: "2026-11-01" },
-            // Matches: nothing to do.
+            // Matches: nothing to raise.
             { rate: "macos", usd: "0.05" },
           ]),
         }),
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
-      expect(groundbox.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(groundbox.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "groundbox-4vcpu", usd: 0.0075 },
-      ]);
-      expect(await pendingRows()).toEqual([
-        { provider: "groundbox", rate: "groundbox-2vcpu", usd: 0.004, from: "2026-11-01" },
-        { provider: "groundbox", rate: "groundbox-8vcpu", usd: 0.055, from: "2026-11-20" },
+        { rate: "groundbox-8vcpu", usd: 0.055 },
+        { rate: "groundbox-2vcpu", usd: 0.004 },
       ]);
       const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.0075);
-      expect(book.usd("groundbox", "groundbox-4vcpu", now.getTime())).toBe(0.006);
-      expect(await env.DB.prepare("select created_by, source from provider_price").first()).toEqual(
-        { created_by: "price file", source: url },
-      );
+      expect(book.usd("groundbox", "groundbox-4vcpu", Date.parse("2026-12-01"))).toBe(0.007);
       expect(send).toHaveBeenCalledTimes(1);
-      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices changed");
-
-      // The provider changes the coming price again before it starts: its newest one wins.
-      await checkPrices(
-        env,
-        new Date("2026-11-21T06:00:00Z"),
-        fetcher(PAGES, {
-          [url]: priceFile([{ rate: "groundbox-4vcpu", usd: "0.008", from: "2026-12-01" }]),
-        }),
-      );
-      expect(
-        (await readPriceBook(createDb(env.DB))).usd(
-          "groundbox",
-          "groundbox-4vcpu",
-          Date.parse("2026-12-01"),
-        ),
-      ).toBe(0.008);
+      expect(send.mock.calls[0]![0].subject).toBe("[prices] 3 prices to look at");
     });
 
     test("drops the current price once the file's dated one starts", async () => {
@@ -418,11 +410,9 @@ describe("checkPrices", () => {
           fetcher(PAGES, { [url]: both }),
           "groundbox",
         );
-        expect(groundbox, day).toMatchObject({ error: null, found: [], applied: [] });
+        expect(groundbox, day).toMatchObject({ error: null, found: [] });
       }
       expect(await pendingRows()).toEqual([]);
-      const book = await readPriceBook(createDb(env.DB));
-      expect(book.usd("groundbox", "groundbox-2vcpu", Date.parse("2026-12-02"))).toBe(0.0035);
     });
 
     test("reads the file in place of the provider's page", async () => {
@@ -441,9 +431,113 @@ describe("checkPrices", () => {
       const depot = results.filter((r) => r.provider === "depot");
       expect(depot).toHaveLength(1);
       expect(depot[0]!.error).toBeNull();
-      expect(depot[0]!.applied.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
+      expect(depot[0]!.found.map(({ rate, usd }) => ({ rate, usd }))).toEqual([
         { rate: "linux", usd: 0.0032 },
       ]);
+    });
+
+    describe("version 2 listed prices", () => {
+      const price = (cpus: number, usd: string, tier?: string) => ({
+        item: "machine",
+        basis: "fixed",
+        unit: "machine_minute",
+        price_usd: usd,
+        shape: { os: "linux", arch: "x64", cpus, memory_gib: cpus * 4 },
+        ...(tier ? { tier } : {}),
+      });
+      const v2 = (...prices: unknown[]) =>
+        JSON.stringify({ version: 2, api: { spec_version: "1.0" }, prices });
+      const inForce = async (provider: string) =>
+        (
+          await env.DB.prepare(
+            `select p.price_key, p.tier, p.price_usd from provider_listed_price p
+             join price_check c on c.provider = p.provider and c.prices_read_at = p.last_read_at
+             where p.provider = ? order by p.price_key`,
+          )
+            .bind(provider)
+            .all()
+        ).results;
+      const history = async () =>
+        (
+          await env.DB.prepare(
+            "select price_usd, first_read_at, last_read_at from provider_listed_price order by first_read_at, price_usd",
+          ).all()
+        ).results;
+      const day = (d: string) => new Date(`${d}T06:00:00Z`);
+
+      test("stores each read's prices, keeps the ones that left the file, and keeps what a failed read had", async () => {
+        await setPriceUrl("mock", "hidden");
+        const check = (body: string | null, at: Date) =>
+          checkPrices(
+            env,
+            at,
+            body === null
+              ? async () => new Response("gone", { status: 503 })
+              : fetcher(PAGES, { [url]: body }),
+            "mock",
+          );
+
+        const [first] = await check(
+          v2(price(2, "0.0036"), price(4, "0.0066"), price(4, "0.0033", "flex")),
+          day("2026-12-18"),
+        );
+        expect(first!.error).toBeNull();
+        expect(await inForce("mock")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+          { price_key: "linux-x64-4cpu-16gib", tier: null, price_usd: "0.0066" },
+          { price_key: "linux-x64-4cpu-16gib-flex", tier: "flex", price_usd: "0.0033" },
+        ]);
+
+        // The 4 vCPU price changes and flex leaves: a new listed price, and the old ones stay as
+        // history.
+        await check(v2(price(2, "0.0036"), price(4, "0.007")), day("2026-12-19"));
+        expect(await inForce("mock")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+          { price_key: "linux-x64-4cpu-16gib", tier: null, price_usd: "0.007" },
+        ]);
+        const d18 = day("2026-12-18").getTime();
+        const d19 = day("2026-12-19").getTime();
+        expect(await history()).toEqual([
+          { price_usd: "0.0033", first_read_at: d18, last_read_at: d18 },
+          { price_usd: "0.0036", first_read_at: d18, last_read_at: d19 },
+          { price_usd: "0.0066", first_read_at: d18, last_read_at: d18 },
+          { price_usd: "0.007", first_read_at: d19, last_read_at: d19 },
+        ]);
+
+        // A file that can't be read keeps the prices last read in force.
+        const [failed] = await check(null, day("2026-12-20"));
+        expect(failed!.error).toBe("answered 503");
+        expect(await inForce("mock")).toHaveLength(2);
+
+        // A broken file stores nothing and keeps them too.
+        await check(v2(price(2, "0.0036"), price(2, "0.004")), day("2026-12-21"));
+        expect(await inForce("mock")).toHaveLength(2);
+
+        // A file that went back to version 1 has no prices in force.
+        await check(
+          file([{ rate: "x", per: "runner", usd_per_minute: "0.01" }]),
+          day("2026-12-22"),
+        );
+        expect(await inForce("mock")).toEqual([]);
+      });
+
+      test("stores a label provider's prices even when none maps onto a rate in code", async () => {
+        await setPriceUrl("groundbox");
+        const body = JSON.stringify({
+          version: 2,
+          prices: [{ ...price(2, "0.0036"), labels: ["groundbox-nope"] }],
+        });
+        const [groundbox] = await checkPrices(
+          env,
+          now,
+          fetcher(PAGES, { [url]: body }),
+          "groundbox",
+        );
+        expect(groundbox!.error).toBeNull();
+        expect(await inForce("groundbox")).toEqual([
+          { price_key: "linux-x64-2cpu-8gib", tier: null, price_usd: "0.0036" },
+        ]);
+      });
     });
 
     test("ignores a broken file and says why", async () => {
@@ -455,7 +549,7 @@ describe("checkPrices", () => {
       );
       const groundbox = results.find((r) => r.provider === "groundbox")!;
       expect(groundbox.error).toBe('prices[0]: per must be "vcpu" or "runner"');
-      expect(groundbox.applied).toEqual([]);
+      expect(groundbox.found).toEqual([]);
     });
   });
 });

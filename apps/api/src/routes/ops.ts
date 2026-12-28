@@ -8,7 +8,7 @@ import { AppError } from "@relayrunner/errors";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../app.ts";
-import { schema } from "../db/index.ts";
+import { createReplicaDb, schema } from "../db/index.ts";
 import { userGitHubToken } from "../github/installations.ts";
 import { requireOpsOperator } from "../middleware/ops.ts";
 import { routingReport } from "../operator/admin-routing.ts";
@@ -104,7 +104,8 @@ export const opsRoutes = new Hono<AppEnv>()
   .use("*", requireOpsOperator)
   // Who is calling: apps/ops checks this first, and rate-limits by it.
   .get("/me", (c) => c.json({ userId: c.var.operator.id }))
-  .get("/status", async (c) => c.json(await opsStatus(c.env, c.var.db)))
+  // The heavy reports read with createReplicaDb, so they can stay off the primary that webhooks use.
+  .get("/status", async (c) => c.json(await opsStatus(c.env, createReplicaDb(c.env.DB))))
   .get("/workspaces", async (c) =>
     c.json(await findWorkspaces(c.var.db, parse(Search, c.req.query()).q)),
   )
@@ -112,7 +113,9 @@ export const opsRoutes = new Hono<AppEnv>()
     c.json(await findUsers(c.var.db, parse(Search, c.req.query()).q, operatorGitHubToken(c))),
   )
   .get("/integrations", async (c) => c.json(await installHealth(c.var.db)))
-  .get("/routing", async (c) => c.json(await routingReport(c.env, c.var.db, c.req.query("range"))))
+  .get("/routing", async (c) =>
+    c.json(await routingReport(c.env, createReplicaDb(c.env.DB), c.req.query("range"))),
+  )
   .get("/trace", async (c) => {
     const { job, run } = parse(Trace, c.req.query());
     if ((job === undefined) === (run === undefined)) {
@@ -121,7 +124,7 @@ export const opsRoutes = new Hono<AppEnv>()
     return c.json(await jobTrace(c.var.db, { jobId: job, runId: run }));
   })
   .get("/digest", async (c) =>
-    c.json(await digestFor(c.env, c.var.db, parse(Digest, c.req.query()))),
+    c.json(await digestFor(c.env, createReplicaDb(c.env.DB), parse(Digest, c.req.query()))),
   )
   .get("/dead-letters", async (c) => {
     const { event, repository, cursor, limit } = parse(DeadLetters, c.req.query());

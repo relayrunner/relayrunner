@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cached, forgetReportCache, settledWindow } from "./report-cache.ts";
+import { cached, cachedPrior, forgetReportCache } from "./report-cache.ts";
 
 // A stand-in for the Workers Cache API: what was put, by URL.
 function fakeEdge() {
@@ -59,9 +59,10 @@ describe("cached", () => {
   });
 });
 
-it("moves a window to 10-minute marks", () => {
+it("reads a window that has ended from 10-minute marks", async () => {
   const min = 60_000;
-  expect(settledWindow({ from: 12 * min + 5, to: 29 * min })).toEqual({
+  const window = { from: 12 * min + 5, to: 29 * min };
+  expect(await cachedPrior("test", 1, window, {}, async (read) => read)).toEqual({
     from: 10 * min,
     to: 20 * min,
   });

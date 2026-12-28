@@ -13,7 +13,7 @@ export interface PullRequestMinutes {
   /** Time its jobs ran, and the part of it from re-runs (attempt 2 and up). */
   minutes: number;
   rerunMinutes: number;
-  /** Estimated USD after GitHub rounds each job up to a minute, less free public-repo minutes. */
+  /** Estimated USD after rounding each job up as its provider bills it, less free public-repo minutes. */
   cost: number;
   /** Distinct commits that ran. */
   commits: number;

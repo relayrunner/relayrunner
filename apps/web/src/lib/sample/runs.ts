@@ -10,6 +10,9 @@ import {
 import { relayInputs } from "@relayrunner/runner-order";
 import type { RouteWalk } from "../route-walk";
 import { SAMPLE_FAILED_JOB } from "./evaluations";
+import { sampleEnvironment } from "./job-times.ts";
+import { RUNNERS } from "./ledger.ts";
+import { ADA, GRACE } from "./people";
 import type { Environment, TypicalTime } from "../job-times";
 import type {
   HistoryJob,
@@ -26,8 +29,8 @@ import type {
 /** A made-up commit sha for sample data, the same for the same number. */
 export const sampleSha = (n: number) =>
   `${((n * 2_654_435_761) >>> 0).toString(16).padStart(8, "0")}${"0".repeat(32)}`;
-/** Made-up GitHub accounts for sample data. */
-export const sampleActor = (n: number) => (n % 3 === 0 ? "hubot" : "octocat");
+/** Who started sample run `n`. */
+export const sampleActor = (n: number) => (n % 3 === 0 ? GRACE.login : ADA.login);
 
 /** An example failure for a sample job. */
 export function sampleJobFailure(jobId?: number): JobFailure {
@@ -67,7 +70,7 @@ export function sampleJobFailure(jobId?: number): JobFailure {
       "##[group]Run pnpm check",
       "pnpm check",
       "##[endgroup]",
-      "> relayrunner@ check /home/runner/work/app/app",
+      "> app@ check /home/runner/work/app/app",
       "> pnpm lint && pnpm typecheck",
       "",
       "src/routes/runs.ts(49,7): error TS18047: 'user' is possibly 'null'.",
@@ -98,9 +101,9 @@ const SAMPLE_PRS = [
     agents: "claude,codex",
   },
   {
-    branch: "claude/run-filters",
+    branch: "claude/order-filters",
     pullRequest: 216,
-    title: "Add filters to the History page",
+    title: "Add filters to the orders page",
     agents: null,
   },
 ];
@@ -139,7 +142,7 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
     startedAt: now - 12 * MIN,
     updatedAt: now - 9 * MIN,
     wallMs: 161_000,
-    environments: ["container", "github:linux-2-core"],
+    environments: [BOX, LINUX],
     routed: true,
     usualMs: 170_000,
     supersededBy: null,
@@ -150,11 +153,12 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
   return { ...sample, jobMs: run.jobMs ?? Math.round((sample.wallMs ?? 0) * 2.5) };
 }
 
-const SAMPLE_ENVIRONMENTS: Environment[] = [
-  { key: "github:linux-2-core", label: "ubuntu-latest", detail: "GitHub-hosted" },
-  { key: "container", label: "Cloudflare Container", detail: "standard-1" },
-  { key: "machine:sample", label: "Ada's MacBook Pro", detail: "MacBook Pro · Apple M3 Max" },
-];
+const LINUX = RUNNERS.github2.key;
+const BOX = RUNNERS.ciBox.key;
+const MAC = RUNNERS.adaMbp.key;
+const SAMPLE_ENVIRONMENTS: Environment[] = [RUNNERS.github2, RUNNERS.ciBox, RUNNERS.adaMbp].map(
+  sampleEnvironment,
+);
 
 /** Example runs for `VITE_AUTH_DISABLED=true` dev builds, which have no API. */
 export function sampleRuns(): RunsReport {
@@ -165,10 +169,10 @@ export function sampleRuns(): RunsReport {
     runs: [
       sampleRun({
         runId: 6,
-        title: "docs: add the runs view design",
+        title: "docs: explain the order states",
         event: "pull_request",
         pullRequest: 216,
-        branch: "claude/runs-view-design",
+        branch: "claude/order-states",
         status: "in_progress",
         conclusion: null,
         startedAt: now - 65_000,
@@ -177,17 +181,17 @@ export function sampleRuns(): RunsReport {
       }),
       sampleRun({
         runId: 5,
-        title: "feat(api,web): count lint runs in the free check savings",
+        title: "feat(api,web): keep a cart between visits",
         event: "pull_request",
         pullRequest: 193,
-        branch: "feat/lint-savings",
+        branch: "feat/saved-carts",
       }),
       sampleRun({
         runId: 7,
-        title: "feat(api,web): count lint runs in the free check savings",
+        title: "feat(api,web): keep a cart between visits",
         event: "pull_request",
         pullRequest: 193,
-        branch: "feat/lint-savings",
+        branch: "feat/saved-carts",
         conclusion: "cancelled",
         startedAt: now - 15 * MIN,
         updatedAt: now - 12 * MIN,
@@ -196,17 +200,18 @@ export function sampleRuns(): RunsReport {
       }),
       sampleRun({
         runId: 4,
-        repository: "acme/ci-tests",
-        title: "fix(api): start a new pick runner when a relay job is left without one",
+        repositoryId: 3,
+        repository: "acme/api",
+        title: "fix(api): retry a payment that timed out",
         event: "pull_request",
         pullRequest: 12,
-        branch: "feat/fix-picks",
+        branch: "feat/retry-payments",
         conclusion: "failure",
         startedAt: now - 25 * MIN,
         updatedAt: now - 21 * MIN,
         wallMs: 231_000,
         usualMs: 120_000,
-        environments: ["container", "machine:sample", "github:linux-2-core"],
+        environments: [BOX, MAC, LINUX],
       }),
       sampleRun({
         runId: 3,
@@ -217,24 +222,24 @@ export function sampleRuns(): RunsReport {
         updatedAt: now - 39 * MIN,
         wallMs: 52_000,
         usualMs: 61_000,
-        environments: ["github:linux-2-core"],
+        environments: [LINUX],
       }),
       sampleRun({
         runId: 8,
-        title: "docs: add the runs view design",
+        title: "docs: explain the order states",
         event: "pull_request",
         pullRequest: 216,
-        branch: "claude/runs-view-design",
+        branch: "claude/order-states",
         startedAt: now - 70 * MIN,
         updatedAt: now - 67 * MIN,
         wallMs: 148_000,
       }),
       sampleRun({
         runId: 9,
-        title: "docs: add the runs view design",
+        title: "docs: explain the order states",
         event: "pull_request",
         pullRequest: 216,
-        branch: "claude/runs-view-design",
+        branch: "claude/order-states",
         conclusion: "failure",
         startedAt: now - 2 * 60 * MIN,
         updatedAt: now - 2 * 60 * MIN + 3 * MIN,
@@ -250,7 +255,7 @@ export function sampleRuns(): RunsReport {
       }),
       sampleRun({
         runId: 11,
-        title: "fix(web): keep the range when switching workspaces",
+        title: "fix(web): keep the filters when switching tabs",
         startedAt: now - 3 * 60 * MIN,
         updatedAt: now - 3 * 60 * MIN + 3 * MIN,
         wallMs: 166_000,
@@ -290,7 +295,7 @@ export function sampleRuns(): RunsReport {
         updatedAt: now - 9 * 60 * MIN + 15 * MIN,
         wallMs: 15 * MIN + 12_000,
         usualMs: null,
-        environments: ["github:linux-2-core"],
+        environments: [LINUX],
       }),
     ].sort((a, b) => b.updatedAt - a.updatedAt),
     truncated: false,
@@ -304,7 +309,7 @@ const SAMPLE_WALK: RouteWalk = {
     {
       key: "machine",
       reason: "machine_full",
-      full: [{ machine: "MacBook Pro", running: 2, slots: 2 }],
+      full: [{ machine: RUNNERS.ciBox.label, running: 16, slots: 16 }],
     },
   ],
   notInOrder: [],
@@ -313,9 +318,9 @@ const SAMPLE_WALK: RouteWalk = {
 
 // Usual times for the sample runs' jobs, by name.
 const SAMPLE_TYPICAL: Record<string, TypicalTime> = {
-  Lint: { medianMs: 22_000, p90Ms: 26_000, samples: 50 },
-  Test: { medianMs: 140_000, p90Ms: 170_000, samples: 44 },
-  Typecheck: { medianMs: 39_000, p90Ms: 45_000, samples: 31 },
+  lint: { medianMs: 22_000, p90Ms: 26_000, samples: 50 },
+  test: { medianMs: 140_000, p90Ms: 170_000, samples: 44 },
+  typecheck: { medianMs: 39_000, p90Ms: 45_000, samples: 31 },
 };
 
 /** Example jobs for a sample run: one from sampleRuns, or one the sample job list names. */
@@ -372,15 +377,15 @@ export function sampleRunJobs(run: Pick<Run, "runId">): RunJobs {
       walk: SAMPLE_WALK,
       environments: SAMPLE_ENVIRONMENTS,
       jobs: [
-        job(61, "Lint", "container", 2, 21),
+        job(61, "lint", BOX, 2, 21),
         {
-          ...job(62, "Test", "github:linux-2-core", 6, 0),
+          ...job(62, "test", LINUX, 6, 0),
           status: "in_progress",
           conclusion: null,
           completedAt: null,
         },
         {
-          ...job(63, "Typecheck", "machine:sample", 0, 0),
+          ...job(63, "typecheck", MAC, 0, 0),
           status: "queued",
           conclusion: null,
           startedAt: null,
@@ -394,31 +399,20 @@ export function sampleRunJobs(run: Pick<Run, "runId">): RunJobs {
     environments: SAMPLE_ENVIRONMENTS,
     jobs: {
       4: [
-        job(41, "Lint", "container", 22, 24),
-        job(42, "Typecheck", "machine:sample", 190, 41),
-        job(43, "Test", "github:linux-2-core", 8, 150, "failure"),
+        job(41, "lint", BOX, 22, 24),
+        job(42, "typecheck", MAC, 190, 41),
+        job(43, "test", LINUX, 8, 150, "failure"),
       ],
-      2: [job(21, "End-to-end", "github:linux-2-core", 12, 15 * 60, "timed_out")],
-      7: [
-        job(71, "Lint", "container", 20, 23),
-        job(72, "Test", "github:linux-2-core", 7, 47, "cancelled"),
-      ],
-    }[run.runId] ?? [
-      job(51, "Lint", "container", 20, 23),
-      job(52, "Test", "github:linux-2-core", 7, 131),
-    ],
+      2: [job(21, "benchmarks", LINUX, 12, 15 * 60, "timed_out")],
+      7: [job(71, "lint", BOX, 20, 23), job(72, "test", LINUX, 7, 47, "cancelled")],
+    }[run.runId] ?? [job(51, "lint", BOX, 20, 23), job(52, "test", LINUX, 7, 131)],
   };
 }
 
 /** Example job list for `VITE_AUTH_DISABLED=true` dev builds. */
 export function sampleJobs(days: number): JobsReport {
-  const names = ["Lint", "Typecheck", "Test", "Build"];
-  const environments = [
-    "container",
-    "machine:sample",
-    "github:linux-2-core",
-    "github:linux-2-core",
-  ];
+  const names = ["lint", "typecheck", "test", "build"];
+  const environments = [BOX, MAC, LINUX, LINUX];
   const jobs = Array.from({ length: 36 }, (_, index): HistoryJob => {
     const completedAt = now - index * 37 * MIN;
     const runMs = (20 + ((index * 53) % 170)) * 1000;
@@ -430,7 +424,7 @@ export function sampleJobs(days: number): JobsReport {
       ...sampleRunInfo(runId),
       runAttempt: 1,
       ...(index % 9 === 4
-        ? { repositoryId: 2, repository: "acme/ci-tests" }
+        ? { repositoryId: 3, repository: "acme/api" }
         : { repositoryId: 1, repository: "acme/app" }),
       workflow: index % 7 === 3 ? "Release" : "CI",
       name: names[index % 4]!,

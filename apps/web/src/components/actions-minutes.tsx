@@ -1,5 +1,5 @@
 import { Building2Icon, RefreshCwIcon, TriangleAlert } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { authDisabled } from "@/lib/auth-client";
 import { githubInstallHref } from "@/lib/github";
 import {
@@ -7,11 +7,11 @@ import {
   type ActionsUsage,
   getActionsUsage,
   refreshActionsUsage,
-  paceText,
   needsSpendApp,
   SPEND_APP_INSTALL_URL,
   unavailableText,
 } from "@/lib/actions-usage";
+import { paceText } from "@/lib/minutes-pace";
 import { QuotaMeter } from "@/components/quota-meter";
 import { timeAgo } from "@/lib/machines";
 import { cn, count as compactCount, percent } from "@/lib/utils";
@@ -43,12 +43,12 @@ export function useActionsUsage() {
       .then(setUsage, () => undefined)
       .finally(() => setRefreshing(false));
   };
-  return { usage, refresh, refreshing };
+  return { usage, setUsage, refresh, refreshing };
 }
 
 /** Red banner naming every account GitHub billed overage for this month. Null when none. */
 export function OverageBanner({ accounts }: { accounts: AccountUsage[] }) {
-  const over = accounts.filter((account) => account.netAmount > 0);
+  const over = accounts.filter((account) => account.overageAmount > 0);
   if (over.length === 0) return null;
   return (
     <div
@@ -64,7 +64,7 @@ export function OverageBanner({ accounts }: { accounts: AccountUsage[] }) {
         </p>
         <p className="text-muted-foreground">
           {over
-            .map((account) => `${account.accountLogin}: ${usd(account.netAmount)} this month`)
+            .map((account) => `${account.accountLogin}: ${usd(account.overageAmount)} this month`)
             .join(" · ")}
           . Usage went past the plan's included minutes. A minutes cap on GitHub-hosted in the
           Router moves jobs to your machines before that happens.
@@ -82,17 +82,20 @@ export function ActionsMinutes({
   usage,
   onRefresh,
   refreshing = false,
+  children,
 }: {
   usage: AccountUsage;
   /** Reads GitHub billing again now. No button without it. */
   onRefresh?: () => void;
   refreshing?: boolean;
+  /** Settings for these minutes, under the numbers. */
+  children?: ReactNode;
 }) {
   const unavailable = unavailableText(usage);
   const fix = fixLink(usage);
   const quota = usage.quotaMinutes;
   const share = quota ? usage.usedMinutes / quota : 0;
-  const over = usage.netAmount > 0 || share >= 1;
+  const over = usage.overageAmount > 0 || share >= 1;
   const pace = paceText(usage);
   return (
     <div className="grid gap-1.5 rounded-lg border bg-well px-3 py-2.5">
@@ -176,6 +179,7 @@ export function ActionsMinutes({
           )}
         </p>
       )}
+      {children}
     </div>
   );
 }
@@ -194,7 +198,9 @@ function fixLink(usage: AccountUsage) {
   return null;
 }
 
-const planName = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1).replace(/_/g, " ");
+/** A GitHub plan as people write it, such as "Team". */
+export const planName = (plan: string) =>
+  plan.charAt(0).toUpperCase() + plan.slice(1).replace(/_/g, " ");
 
 /**
  * Each connected account's included Actions minutes, for the GitHub provider page. Loads after the

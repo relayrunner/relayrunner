@@ -1,11 +1,11 @@
-// Fails when a changeset names any package other than the two that are released: the CLI (npm)
-// and the Mac app (apps/mac/scripts/release.sh). `changeset version` throws on a name that isn't in
+// Fails when a changeset names any package other than the ones that are released: the CLI (npm),
+// the Mac app (apps/mac/scripts/release.sh) and the Provider API check (npm, publish-npm.yml). `changeset version` throws on a name that isn't in
 // the workspace, and versioning a package nobody releases is a mistake, so either would surprise
 // someone after merge. This catches it in the PR instead.
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-const RELEASED = ["relayrunner", "@relayrunner/mac"];
+const RELEASED = ["relayrunner", "@relayrunner/mac", "@relayrunner/provider-check"];
 const dir = join(import.meta.dirname, "..", ".changeset");
 
 const problems = [];
@@ -23,7 +23,7 @@ for (const file of readdirSync(dir)) {
     if (!match) problems.push(`${file}: can't read "${line.trim()}"`);
     else if (!RELEASED.includes(match[1])) {
       problems.push(
-        `${file}: names "${match[1]}", but only ${RELEASED.map((n) => `"${n}"`).join(" and ")} are released`,
+        `${file}: names "${match[1]}", but only ${RELEASED.map((n) => `"${n}"`).join(", ")} are released`,
       );
     }
   }

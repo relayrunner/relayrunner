@@ -10,6 +10,8 @@
 // A workspace can also have a monthly job cap, off by default: past it, its jobs are kept in a
 // lighter form (src/ingest/job-cap.ts).
 //
+// The paid plan's daily limit is soft: relays past it keep routing, and only operators hear about it.
+//
 // The Router counts relays in its own storage (one Router per workspace), so a relay costs no D1
 // write. The first relay past a limit in a UTC day opens a workspace health issue, which emails the
 // workspace's owners and admins (src/alerts/usage-issues.ts), and pings operators.
@@ -23,9 +25,12 @@ import type { WalkOrder } from "./routing.ts";
 
 /**
  * Relays per minute and per UTC day, and jobs kept in full per UTC month (src/ingest/job-cap.ts).
- * Null is no limit.
+ * Null is no limit. Relays past a soft daily limit keep routing.
  */
-export type UsageLimits = Record<UsageWindow, number | null> & { jobsPerMonth: number | null };
+export type UsageLimits = Record<UsageWindow, number | null> & {
+  jobsPerMonth: number | null;
+  daySoft?: true;
+};
 
 /** A plan's limits, as the Router counts them. */
 export function planUsageLimits(plan: PlanId): UsageLimits {
@@ -34,6 +39,7 @@ export function planUsageLimits(plan: PlanId): UsageLimits {
     minute: limits.relaysPerMinute,
     day: limits.relaysPerDay,
     jobsPerMonth: limits.jobsPerMonth,
+    ...(limits.relaysPerDaySoft && { daySoft: true as const }),
   };
 }
 
@@ -61,7 +67,7 @@ export async function limitsSource(
   const plans = schema.workspacePlan;
   try {
     const [row] = await db
-      .select({ own: table, plan: plans.plan, endsAt: plans.endsAt })
+      .select({ own: table, plan: plans.plan, endsAt: plans.endsAt, reason: plans.reason })
       .from(schema.workspace)
       .leftJoin(table, eq(table.workspaceId, schema.workspace.id))
       .leftJoin(plans, eq(plans.workspaceId, schema.workspace.id))
@@ -93,6 +99,13 @@ const resolved = (own: UsageLimits | null, plan: WorkspacePlan) => ({
   own: own !== null,
   plan,
 });
+
+/**
+ * The paid plan that would raise the workspace's limits, or null when none would: it's on one
+ * already, or an operator set its own limits, which win over any plan's.
+ */
+export const upgradeFor = ({ own, plan }: { own: boolean; plan: WorkspacePlan }) =>
+  own || plan.plan !== "free" ? null : PLANS.paid;
 
 /** The limits the workspace's relays count against: its own if an operator set them, otherwise its plan's. */
 export async function usageLimits(db: Db, workspaceId: string): Promise<UsageLimits> {
@@ -137,6 +150,8 @@ export type UsageCount = {
   monthRouted?: number;
   lastMonth?: { month: string; count: number; routed: number };
   limitedDay?: string;
+  /** The UTC day it last passed a soft daily limit, so operators are pinged once a day. */
+  softLimitedDay?: string;
 };
 
 /** The count with one more relay at `now`, starting a window over when it has moved on. */
@@ -168,10 +183,19 @@ export function countRouted(count: UsageCount | undefined, now: number): UsageCo
   return { ...next, monthRouted: (next.monthRouted ?? 0) + 1 };
 }
 
-/** The limit `count` is past, the day's first, or null when it's within both. */
+const pastDay = (count: UsageCount, limits: UsageLimits) =>
+  limits.day !== null && count.dayCount > limits.day ? limits.day : null;
+
+/** The soft daily limit `count` is past, or null. Its relays still route. */
+export const overSoftLimit = (count: UsageCount, limits: UsageLimits): UsageOver | null => {
+  const limit = limits.daySoft ? pastDay(count, limits) : null;
+  return limit === null ? null : { window: "day", limit };
+};
+
+/** The hard limit `count` is past, the day's first, or null when it's within both. */
 export function overLimit(count: UsageCount, limits: UsageLimits): UsageOver | null {
-  if (limits.day !== null && count.dayCount > limits.day)
-    return { window: "day", limit: limits.day };
+  const day = limits.daySoft ? null : pastDay(count, limits);
+  if (day !== null) return { window: "day", limit: day };
   if (limits.minute !== null && count.minuteCount > limits.minute)
     return { window: "minute", limit: limits.minute };
   return null;

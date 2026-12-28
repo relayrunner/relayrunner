@@ -1,3 +1,5 @@
+import { SIGN_UP_URL } from "@/lib/demo";
+
 // What GET /api/github/setup reports back in ?github=, in plain language.
 export const githubOutcomes = {
   connected: { tone: "go", message: "GitHub account connected." },
@@ -36,5 +38,6 @@ export function isGitHubOutcome(value: unknown): value is GitHubOutcome {
 
 /** Where to send the browser to install the GitHub App, coming back to `next` afterwards. */
 export function githubInstallHref(next?: string) {
+  if (import.meta.env.DEMO) return SIGN_UP_URL;
   return next ? `/api/github/install?next=${encodeURIComponent(next)}` : "/api/github/install";
 }

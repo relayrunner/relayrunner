@@ -101,7 +101,7 @@ export async function freeCheckSavings(
   const now = Date.now();
   const book = await loadPriceBook(db, now);
   const prices = pricePeriods(book, table.occurredAt, window.from, window.to);
-  const repositoryId = sql<number>`json_extract(${table.data}, '$.repositoryId')`;
+  const repositoryId = sql<number>`cast(json_extract(${table.data}, '$.repositoryId') as bigint)`;
   const check = sql<string>`json_extract(${table.data}, '$.check')`;
   const rows = await db
     .select({
@@ -109,7 +109,7 @@ export async function freeCheckSavings(
       check,
       repositoryId,
       // Its current name when mirrored, so a renamed repo's checks add up under one name.
-      repository: sql<string>`coalesce(${schema.githubRepository.fullName}, json_extract(${table.data}, '$.repository'))`,
+      repository: sql<string>`max(coalesce(${schema.githubRepository.fullName}, json_extract(${table.data}, '$.repository')))`,
       private: schema.githubRepository.private,
       checks: sql<number>`count(*)`,
     })

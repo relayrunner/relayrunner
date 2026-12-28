@@ -1,12 +1,14 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
+// Cards are flat: a hairline border on the card tone, with no shadow, like every other panel in
+// the dashboard. Shadows are for things that float over the page, such as popovers and dialogs.
 function Card({ className, ...props }: React.ComponentProps<"div">) {
   return (
     <div
       data-slot="card"
       className={cn(
-        "flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground shadow-sm",
+        "flex flex-col gap-6 rounded-xl border bg-card py-6 text-card-foreground",
         className,
       )}
       {...props}

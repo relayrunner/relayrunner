@@ -1,7 +1,9 @@
 # Changesets
 
-Pending releases of the `relayrunner` npm package (the CLI in `apps/cli`) and of
-`@relayrunner/mac`, the Mac app in `apps/mac`, which has its own version.
+Pending releases of the `relayrunner` npm package (the CLI in `apps/cli`), of
+`@relayrunner/mac` (the Mac app in `apps/mac`) and of
+`@relayrunner/provider-check` (the Provider API check in
+`providers/provider-check`). Each has its own version.
 
 ## Adding a changeset
 
@@ -22,13 +24,14 @@ What changed, written for someone who runs the CLI.
 ```
 
 A PR that changes the Mac app names `"@relayrunner/mac"` instead (or as well),
-written for someone who uses the app.
+written for someone who uses the app. A PR that changes the Provider API check
+names `"@relayrunner/provider-check"`.
 
 Use `patch` for fixes, `minor` for new features and `major` for breaking
-changes. `relayrunner` and `@relayrunner/mac` are the only packages a changeset
-may name. The API, web app and other workspace packages are private and deploy
-through Workers Builds, so they never get a changeset. `pnpm changeset:lint`
-(run in CI) rejects any other name.
+changes. Those three are the only packages a changeset may name. The API, web
+app and other workspace packages are private and deploy through Workers Builds,
+so they never get a changeset. `pnpm changeset:lint` (run in CI) rejects any
+other name.
 
 ## Release flow
 

@@ -953,6 +953,230 @@
       "when": 1797386400000,
       "tag": "20261216020000_provider_runner_shape",
       "breakpoints": true
+    },
+    {
+      "idx": 136,
+      "version": "6",
+      "when": 1797530400000,
+      "tag": "20261217180000_feedback_slack_message",
+      "breakpoints": true
+    },
+    {
+      "idx": 137,
+      "version": "6",
+      "when": 1797548400000,
+      "tag": "20261217230000_price_row_lease_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 138,
+      "version": "6",
+      "when": 1797552000000,
+      "tag": "20261218000000_lease_price_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 139,
+      "version": "6",
+      "when": 1797562800000,
+      "tag": "20261218030000_router_config",
+      "breakpoints": true
+    },
+    {
+      "idx": 140,
+      "version": "6",
+      "when": 1797570000000,
+      "tag": "20261218170000_provider_api_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 141,
+      "version": "6",
+      "when": 1797573600000,
+      "tag": "20261218180000_price_row_minute_units",
+      "breakpoints": true
+    },
+    {
+      "idx": 142,
+      "version": "6",
+      "when": 1797631200000,
+      "tag": "20261218220000_provider_listed_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 143,
+      "version": "6",
+      "when": 1797634800000,
+      "tag": "20261218230000_listed_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 144,
+      "version": "6",
+      "when": 1797636600000,
+      "tag": "20261218233000_stored_price_reads",
+      "breakpoints": true
+    },
+    {
+      "idx": 145,
+      "version": "6",
+      "when": 1797638400000,
+      "tag": "20261219000000_receipt_job_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 146,
+      "version": "6",
+      "when": 1797724800000,
+      "tag": "20261220000000_job_rollup",
+      "breakpoints": true
+    },
+    {
+      "idx": 147,
+      "version": "6",
+      "when": 1797811200000,
+      "tag": "20261221000000_job_rollup_runner_key",
+      "breakpoints": true
+    },
+    {
+      "idx": 148,
+      "version": "6",
+      "when": 1797897600000,
+      "tag": "20261222000000_job_detail_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 149,
+      "version": "6",
+      "when": 1797984000000,
+      "tag": "20261223000000_provider_api_optional_base_url",
+      "breakpoints": true
+    },
+    {
+      "idx": 150,
+      "version": "6",
+      "when": 1798070400000,
+      "tag": "20261224000000_provider_connection_plan",
+      "breakpoints": true
+    },
+    {
+      "idx": 151,
+      "version": "6",
+      "when": 1798156800000,
+      "tag": "20261225000000_auto_top_up",
+      "breakpoints": true
+    },
+    {
+      "idx": 152,
+      "version": "6",
+      "when": 1798243200000,
+      "tag": "20261226000000_auto_top_up_attempt",
+      "breakpoints": true
+    },
+    {
+      "idx": 153,
+      "version": "6",
+      "when": 1798329600000,
+      "tag": "20261227000000_provider_methods",
+      "breakpoints": true
+    },
+    {
+      "idx": 154,
+      "version": "6",
+      "when": 1798416000000,
+      "tag": "20261228000000_price_check_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 155,
+      "version": "6",
+      "when": 1798502400000,
+      "tag": "20261229000000_drop_provider_price",
+      "breakpoints": true
+    },
+    {
+      "idx": 156,
+      "version": "6",
+      "when": 1798675200000,
+      "tag": "20261231000000_balance_adjustment",
+      "breakpoints": true
+    },
+    {
+      "idx": 157,
+      "version": "6",
+      "when": 1798761600000,
+      "tag": "20270101000000_subscription_cancels_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 158,
+      "version": "6",
+      "when": 1798848000000,
+      "tag": "20270102000000_operator_install_ping",
+      "breakpoints": true
+    },
+    {
+      "idx": 159,
+      "version": "6",
+      "when": 1798934400000,
+      "tag": "20270103000000_enterprise_trial",
+      "breakpoints": true
+    },
+    {
+      "idx": 160,
+      "version": "6",
+      "when": 1799020800000,
+      "tag": "20270104000000_included_minutes",
+      "breakpoints": true
+    },
+    {
+      "idx": 161,
+      "version": "6",
+      "when": 1799107200000,
+      "tag": "20270105000000_route_decision_relay",
+      "breakpoints": true
+    },
+    {
+      "idx": 162,
+      "version": "6",
+      "when": 1799193600000,
+      "tag": "20270106000000_job_report_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 163,
+      "version": "6",
+      "when": 1799280000000,
+      "tag": "20270107000000_provider_reset_day",
+      "breakpoints": true
+    },
+    {
+      "idx": 164,
+      "version": "6",
+      "when": 1799366400000,
+      "tag": "20270108000000_telemetry_log_headers",
+      "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "6",
+      "when": 1799366401000,
+      "tag": "20270108000001_route_decision_hour",
+      "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "6",
+      "when": 1799452800000,
+      "tag": "20270109000000_job_detail_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "6",
+      "when": 1799539200000,
+      "tag": "20270110000000_feedback_email",
+      "breakpoints": true
     }
   ]
 }

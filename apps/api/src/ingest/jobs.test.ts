@@ -992,3 +992,39 @@ describe("recordJobStateFromGitHub", () => {
     expect(await startedJobStatus(db, runId + 1)).toBe("completed");
   });
 });
+
+describe("reading the installation once for many deliveries", () => {
+  const reads = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls.filter(([sql]) => /from "github_installation" left join/.test(String(sql)));
+
+  test("a burst of jobs from one installation reads it once", async () => {
+    const { installationId, runId } = await connectedWorkspace();
+    const prepare = vi.spyOn(env.DB, "prepare");
+    try {
+      for (const id of [98101, 98102, 98103])
+        await processWebhook(
+          env,
+          jobEvent(installationId, { id, runId, name: "unit", labels: ["ubuntu-latest"] }),
+        );
+      expect(reads(prepare)).toHaveLength(1);
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+
+  test("a job that lands after an uninstall fails once, and its retry stores nothing", async () => {
+    const { installationId, runId } = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const job = { runId, name: "unit", labels: ["ubuntu-latest"] };
+    await processWebhook(env, jobEvent(installationId, { ...job, id: 98201 }));
+    // Another isolate handled the uninstall, so this one still has the workspace.
+    await db
+      .delete(schema.githubInstallation)
+      .where(eq(schema.githubInstallation.id, installationId));
+    const late = jobEvent(installationId, { ...job, id: 98202 }, "completed");
+    await expect(processWebhook(env, late)).rejects.toThrow();
+    await processWebhook(env, late, { retry: true });
+    const { jobTiming } = schema;
+    expect(await db.select().from(jobTiming).where(eq(jobTiming.id, 98202))).toEqual([]);
+  });
+});

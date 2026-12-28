@@ -1,4 +1,6 @@
 import { runnerClass } from "../reports/runner-rates.ts";
+import { spendMinutes } from "../providers/minutes/spend-minutes.ts";
+import { accountSpend } from "../providers/prices/provider-spend.ts";
 import { JOB_TIMING_RETENTION_DAYS, RAW_RETENTION_DAYS } from "../time.ts";
 import type { WebhookMessage, WorkflowJob } from "@relayrunner/github-webhooks";
 import { eq } from "drizzle-orm";
@@ -268,6 +270,27 @@ describe("usage report", () => {
       .bind(installationId)
       .first<{ n: number }>();
     expect(counted?.n).toBe(1);
+  });
+
+  test("counts short jobs' free minutes to the second where the provider bills so", async () => {
+    const { installationId } = await connectedWorkspace();
+    const run = (seconds: number, label: string) =>
+      processWebhook(
+        env,
+        finished(installationId, seconds, { labels: [label], runnerGroupName: null }),
+      );
+    // 20 s and 70 s on 2 vCPUs, and 30 s on 4, which uses them twice as fast: 150 s of free minutes.
+    await run(20, "checklane-2vcpu");
+    await run(70, "checklane-2vcpu-ubuntu-2404");
+    await run(30, "checklane-4vcpu-ubuntu-2404");
+    // Blacksmith's 20 s count as a whole minute, at $0.004.
+    await run(20, "blacksmith-2vcpu-ubuntu-2404");
+
+    const db = createDb(env.DB);
+    const minutes = await spendMinutes(db, installationId, "checklane");
+    expect(minutes.usedMinutes).toBeCloseTo(2.5, 3);
+    const blacksmith = await accountSpend(db, installationId, "blacksmith");
+    expect(blacksmith.spentUsd).toBeCloseTo(0.004, 6);
   });
 
   test("prices Namespace jobs by shape, and a profile's once its connection reports the shape", async () => {

@@ -55,6 +55,41 @@ describe("walkSummary", () => {
     );
   });
 
+  test("says how many jobs were waiting when a step passed one on", () => {
+    const backlog = { jobs: 12, minutes: 10 };
+    const moved = walk({
+      step: "depot",
+      skipped: [{ key: "github", reason: "backed_up", backlog }],
+      depot: ["depot-ubuntu-24.04"],
+    });
+    expect(walkSummary(moved)).toEqual({
+      text: "12 jobs waiting over 10 min on GitHub-hosted",
+      tone: "fallback",
+    });
+    expect(walkLines(moved, "depot-ubuntu-24.04")[0]?.text).toBe(
+      "12 jobs on GitHub-hosted had waited over 10 minutes for a runner, so the job went to the next runner",
+    );
+  });
+
+  test("says how full a step was when it passed a job on", () => {
+    const moved = (running: NonNullable<RouteWalk["skipped"][number]["running"]>) =>
+      walk({
+        step: "github",
+        skipped: [{ key: "depot", reason: "running_limit", running }],
+        depot: ["depot-ubuntu-24.04-4"],
+      });
+    const vcpus = moved({ used: 30, needs: 4, limit: 32, unit: "vcpus" });
+    expect(walkSummary(vcpus)).toEqual({ text: "30 of 32 vCPU in use on Depot", tone: "fallback" });
+    expect(walkLines(vcpus, "ubuntu-latest")[0]?.text).toBe(
+      "your jobs on Depot were using 30 of the 32 vCPU this step allows and this one needs 4, so the job went to the next runner",
+    );
+    expect(
+      walkLines(moved({ used: 5, needs: 1, limit: 5, unit: "jobs" }), "ubuntu-latest")[0]?.text,
+    ).toBe(
+      "Depot already had 5 of the 5 jobs this step allows, so the job went to the next runner",
+    );
+  });
+
   test("names the paused machines", () => {
     const paused = (names: string[]) =>
       walk({
@@ -215,6 +250,37 @@ test("walkLines walks the order, then the providers outside it when nothing ran"
   expect(
     walkLines(walk({ step: "github", notInOrder: ["machine", "depot"] }), "ubuntu-latest"),
   ).toEqual([{ position: 1, key: "github", state: "ran", text: "on ubuntu-latest" }]);
+});
+
+test("a step that took the job as a last resort reads as the one that ran it", () => {
+  const last = walk({
+    step: "depot",
+    skipped: [
+      { key: "blacksmith", reason: "not_configured" },
+      {
+        key: "depot",
+        reason: "provider_unhealthy",
+        unhealthy: { misses: 3, retryAt: 1 },
+        lastResort: true,
+      },
+      { key: "machine", reason: "no_machine" },
+    ],
+    depot: ["depot-ubuntu-24.04"],
+    machine: [],
+  });
+  expect(walkLines(last, "depot-ubuntu-24.04")).toEqual([
+    { position: 1, key: "blacksmith", state: "skipped", text: "the relay doesn't set blacksmith" },
+    {
+      position: 2,
+      key: "depot",
+      state: "ran",
+      text: "on depot-ubuntu-24.04 as a last resort: depot-ubuntu-24.04 isn't starting jobs",
+    },
+    { position: 3, key: "machine", state: "skipped", text: expect.any(String) },
+  ]);
+  expect(walkSummary(last)?.text).toContain(
+    "depot-ubuntu-24.04 isn't starting jobs, but nothing else could take the job",
+  );
 });
 
 test("failureText drops the prefix GitHub shows", () => {

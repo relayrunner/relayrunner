@@ -175,6 +175,7 @@ describe("waiting for GitHub to name the installer", () => {
     ownerPending,
     installations: [],
     provider: null,
+    trial: null,
   });
 
   test("only while the owner is pending on a freshly made workspace", () => {

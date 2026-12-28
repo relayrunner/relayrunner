@@ -1,0 +1,41 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://starsling.dev/pricing",
+  "note": "starsling-ubuntu-24.04 with no size is 4 vCPU.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "starsling-ubuntu-24.04-2"
+        },
+        {
+          "label": "starsling-ubuntu-24.04-4"
+        },
+        {
+          "label": "starsling-ubuntu-24.04-8"
+        },
+        {
+          "label": "starsling-ubuntu-24.04-16"
+        },
+        {
+          "label": "starsling-ubuntu-24.04-32"
+        },
+        {
+          "label": "starsling-ubuntu-24.04-64"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "starsling-ubuntu-24.04-2",
+      "4": "starsling-ubuntu-24.04",
+      "8": "starsling-ubuntu-24.04-8",
+      "16": "starsling-ubuntu-24.04-16",
+      "32": "starsling-ubuntu-24.04-32",
+      "64": "starsling-ubuntu-24.04-64"
+    }
+  },
+  "quote": "starsling-ubuntu-24.04-2"
+}

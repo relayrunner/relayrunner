@@ -1,12 +1,19 @@
 // Receipts: what a workspace paid for each partner runner that took its job (schema.receipt). The
 // ProviderRunner (src/durable-objects/provider-runner.ts) builds one when the provider reports the
 // runner's usage as final, and writes it through writeReceipt until the insert lands. The charge is
-// the provider's billed seconds at sellPrice(), the meter the provider invoices from; GitHub's job
-// times ride along as evidence. Holds and a ledger come later, so one running job can take the
-// balance a little below zero.
-import { dayOf, sellPrice } from "@relayrunner/providers";
+// the provider's billed seconds at the sell price of the listed price the lease is priced at,
+// the meter the provider invoices from; GitHub's job times ride along as evidence.
+import {
+  ceilSeconds,
+  decimalUnits,
+  type LeasePrice,
+  leaseCostMicros,
+  microsPerMinute,
+  sellMicros,
+  unitsDecimal,
+} from "@relayrunner/providers";
 import { eq } from "drizzle-orm";
-import type { RunnerUsage } from "./sandboxes/provider-api.ts";
+import type { Usage as RunnerUsage } from "@relayrunner/provider-adapter";
 import { type Db, schema } from "./db/index.ts";
 
 const table = schema.receipt;
@@ -15,10 +22,15 @@ export type ReceiptRow = typeof table.$inferInsert;
 
 /** What the provider's final usage report said, kept until the receipt is written. */
 export interface FinalUsage {
-  rate: string;
+  // Machine-seconds owed at the lease's listed price: the owed lines' exact sum, as a decimal string.
+  quantity: string;
+  // The quantity rounded up to whole seconds, for the integer billed_seconds columns.
   billedSeconds: number;
   usageStartedAt: number | null;
   usageEndedAt: number | null;
+  // bound: the provider missed its finality deadline, so the lease settled at bound B.
+  // capped: the provider reported more than bound B, which isn't owed.
+  settled?: "bound" | "capped";
 }
 
 /** GitHub's word on the job this runner ran, as evidence. */
@@ -33,28 +45,48 @@ const time = (value: string | null | undefined) => {
   return Number.isFinite(at) ? at : null;
 };
 
-/** A final usage report's facts, or null when it isn't one RelayRunner can charge from. */
-export function finalUsage(usage: RunnerUsage | null): FinalUsage | null {
-  if (usage?.status !== "final") return null;
-  const { rate, billed_seconds: seconds } = usage;
-  if (typeof rate !== "string" || !rate || !Number.isSafeInteger(seconds) || seconds < 0)
-    return null;
+// Usage line units RelayRunner owes for a machine, as seconds per unit: usage is in seconds.
+const MACHINE_UNITS: Record<string, bigint> = { machine_second: 1n };
+
+/**
+ * A final usage report's facts, or null when it isn't one RelayRunner can charge from. Lines name
+ * only an item and a quantity: `machine` lines in a machine unit are owed at the lease's listed
+ * price, and the rest are left out and returned as `ignored` to log. A final report with no lines
+ * owes nothing.
+ */
+export function finalUsage(usage: RunnerUsage | null): (FinalUsage & { ignored: number }) | null {
+  if (usage?.status !== "final" || !Array.isArray(usage.lines)) return null;
+  let total = 0n;
+  let ignored = 0;
+  let start: number | null = null;
+  let end: number | null = null;
+  for (const line of usage.lines) {
+    const units = decimalUnits(line?.quantity);
+    const per = MACHINE_UNITS[line?.unit];
+    if (units === null) return null;
+    if (line.item !== "machine" || !per) {
+      ignored++;
+      continue;
+    }
+    total += units * per;
+    const from = time(line.start);
+    const to = time(line.end);
+    if (from !== null) start = start === null ? from : Math.min(start, from);
+    if (to !== null) end = end === null ? to : Math.max(end, to);
+  }
+  const quantity = unitsDecimal(total);
   return {
-    rate,
-    billedSeconds: seconds,
-    usageStartedAt: time(usage.start),
-    usageEndedAt: time(usage.end),
+    quantity,
+    billedSeconds: ceilSeconds(quantity),
+    usageStartedAt: start,
+    usageEndedAt: end,
+    ignored,
   };
 }
 
-/** Millionths of a dollar for `seconds` at a price a minute, rounded up to a whole micro-dollar. */
-export const chargeMicros = (seconds: number, microsPerMinute: number) =>
-  Math.ceil((seconds * microsPerMinute) / 60);
-
 /**
- * The receipt for a runner, priced at sellPrice() on the UTC day the provider accepted it. Null
- * when the rate has no sell price. Every input is fixed once the usage is final, so building it
- * again for a retry gives the same row.
+ * The receipt for a runner, at the sell price of the listed price the lease is priced at. Every input
+ * is fixed once the usage is final, so building it again for a retry gives the same row.
  */
 export function receiptRow(input: {
   requestId: string;
@@ -64,21 +96,20 @@ export function receiptRow(input: {
   acceptedAt: number;
   createdAt: number;
   usage: FinalUsage;
+  price: LeasePrice;
   job: JobEvidence | null;
-}): ReceiptRow | null {
-  const { usage, job } = input;
-  const price = sellPrice(input.provider, usage.rate, dayOf(new Date(input.acceptedAt)));
-  if (!price) return null;
+}): ReceiptRow {
+  const { usage, job, price } = input;
   const date = (at: number | null | undefined) => (at == null ? null : new Date(at));
   return {
     requestId: input.requestId,
     workspaceId: input.workspaceId,
     githubAccountId: input.githubAccountId,
     provider: input.provider,
-    rate: usage.rate,
+    listedPriceId: price.listedPriceId,
     billedSeconds: usage.billedSeconds,
-    microsPerMinute: price.microsPerMinute,
-    amountMicros: chargeMicros(usage.billedSeconds, price.microsPerMinute),
+    microsPerMinute: sellMicros(microsPerMinute(price)),
+    amountMicros: sellMicros(leaseCostMicros(usage.quantity, price)),
     usageStartedAt: date(usage.usageStartedAt),
     usageEndedAt: date(usage.usageEndedAt),
     jobId: job?.jobId ?? null,

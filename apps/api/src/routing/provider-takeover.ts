@@ -9,19 +9,28 @@
 //
 // A provider that ran a job of the repo lately can see it, so a job still queued there after a
 // minute is a slow start (a burst of jobs, a cold pool), not a missing App: the takeover waits up
-// to SLOW_START_MS for it before ending it, and only then skips the provider for the repo.
+// to SLOW_START_MS for it before ending it, and only then skips the provider for the repo. That
+// skip is a slow one: the provider still sees the repo (its next job gets the slow-start wait
+// too), and its runners starting jobs that queued before it don't end it, since a provider working
+// through a backlog one job at a time starts some jobs while others wait. Only a job sent after the
+// miss (the trial, or one that names the label itself) starting there does.
+//
+// A provider that's only full isn't stuck: it's starting or running the account's other jobs, and this
+// one is in line. Ending it is worth it only when the relay re-run then moves it, and when our
+// runner can't be handed someone else's job, since GitHub offers it any job waiting on the label.
+// Otherwise the job stays in line (leaveInLine in provider-line.ts), checked now and then in case the provider stops,
+// and only new jobs skip the provider.
 //
 // Before a job ever goes there, the Router also skips a provider whose GitHub App isn't installed
 // on the job's account at all (Router.checkAccess).
 
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import type { HostedProviderId } from "@relayrunner/providers";
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
+import { LEASED_HOSTED_IDS, type SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { ProviderAccess } from "@relayrunner/activity";
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 
-// How long a routed job may wait on a provider's label before it's taken over. Flex runners that
-// wait for spare room may need longer (a follow-up).
+// How long a routed job may wait on a provider's label before it's taken over.
 export const TAKEOVER_AFTER_MS = 60_000;
 // How long a job may wait on a provider that ran a job of the repo within SEEN_TTL_MS, checked
 // every SLOW_CHECK_MS, before it's taken over all the same.
@@ -41,13 +50,21 @@ export const MAX_TAKEOVER_TRIES = 3;
 export const MAX_TAKEOVER_ATTEMPT = 3;
 // How long a provider's GitHub App installations are trusted for an account.
 export const APPS_TTL_MS = 5 * 60_000;
-// The providers whose GitHub App slug APP_SLUG_PATTERNS is known to match, from a real install. A
-// pattern that missed a provider's real slug would skip it for every job, so the others are left
-// to the takeover.
-export const APP_CHECKED: readonly HostedProviderId[] = ["blacksmith", "groundbox"];
+// The providers whose GitHub App the Router checks is installed before sending a job there: the
+// ones whose slug APP_SLUG_PATTERNS is known to match from a real install, and every hosted
+// provider with an adapter, since a missing App is what sends its jobs to the balance instead
+// (routing.ts). A pattern that missed a provider's real slug would skip its App for every job,
+// so providers without an adapter are left to the takeover until their slug is confirmed.
+export const APP_CHECKED: readonly HostedProviderId[] = [
+  ...new Set<HostedProviderId>([
+    "blacksmith",
+    "groundbox",
+    ...(LEASED_HOSTED_IDS as readonly HostedProviderId[]),
+  ]),
+];
 
 // What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
-// (no single relay routed the job, or the run was re-run too often), say how to.
+// (it can't tell which relay routed the job, or the run was re-run too often), say how to.
 const nextStep = (rerun: boolean) =>
   rerun
     ? "so RelayRunner ended it and is re-running the relay to pick another runner."
@@ -65,11 +82,18 @@ export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boo
 }
 
 /**
- * The error on a job a takeover's runner was offered in place of the one it came for. It's re-run
- * once the run finishes: a routed job by its relay, any other by itself.
+ * The error on a job a takeover's runner was offered in place of the one it came for. `rerun`: it's
+ * re-run once the run finishes, a routed job by its relay when that can be told, any other by itself
+ * or with the run's other failed jobs. False on a run that was re-run too often.
  */
-export function takenByMistakeMessage(key: HostedProviderId | SandboxProviderId): string {
-  return `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}, and re-runs it once the run finishes.`;
+export function takenByMistakeMessage(
+  key: HostedProviderId | SandboxProviderId,
+  rerun: boolean,
+): string {
+  const took = `RelayRunner took this job by mistake while moving a stuck job off ${RUNNER_LABELS[key]}`;
+  return rerun
+    ? `${took}, and re-runs it once the run finishes.`
+    : `${took}. This run was already re-run several times, so use "Re-run all jobs" to run it again.`;
 }
 
 /** The error on a job whose sandbox provider couldn't start a sandbox for it. */
@@ -80,14 +104,6 @@ export function sandboxFailedMessage(key: SandboxProviderId, reason: string, rer
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */
 export const takeoverName = (jobId: number) => `takeover:${jobId}`;
 
-const TAKEOVER_RUNNER_PREFIX = "relayrunner-move-";
-
-/** The name of the runner that takes a job over. */
-export const takeoverRunnerName = (jobId: number) => `${TAKEOVER_RUNNER_PREFIX}${jobId}`;
-
-/** Whether a runner is one a takeover registered (for this job or another). */
-export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNER_PREFIX);
-
 /** The Router's storage id for a provider's misses in one repo. */
 export const missId = (key: string, repositoryId: number) => `${key}:${repositoryId}`;
 
@@ -97,25 +113,52 @@ export const seenId = (key: string, repositoryId: number) => `${key}:${repositor
 /** A provider that missed a job of one repo: skipped there until `retryAt`, then one trial. */
 export interface RepoMiss {
   missedAt: number;
+  // It could see the repo but didn't start the job within SLOW_START_MS. Absent before Dec 2026.
+  slow?: boolean;
   retryAt: number;
   backoffMs: number;
   // When the trial job went, or null while none is out.
   trialAt: number | null;
 }
 
-/** The state after a miss: the first starts the backoff, a missed trial doubles it. */
-export function missed(state: RepoMiss | undefined, now: number): RepoMiss {
+/**
+ * The state after a miss by a job that queued at `queuedAt`: the first starts the backoff, a missed
+ * trial doubles it. A slow miss by a job that queued before the last one is from the same backlog,
+ * so it changes nothing.
+ */
+export function missed(
+  state: RepoMiss | undefined,
+  now: number,
+  slow: boolean,
+  queuedAt: number,
+): RepoMiss {
+  if (state && slow && !pickupEnds(state, queuedAt)) return state;
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return { missedAt: now, retryAt: now + backoffMs, backoffMs, trialAt: null };
+  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }
 
-/** What a pick does with a provider for a repo: take it, take it as the trial, or skip it. */
+/**
+ * Whether a runner picking up a job of the repo that queued at `queuedAt` ends a miss: always for
+ * one where the provider couldn't see the repo, but for a slow one only a job queued since.
+ */
+export const pickupEnds = (state: RepoMiss, queuedAt: number) =>
+  !state.slow || queuedAt >= state.missedAt;
+
+/**
+ * What a pick does with a provider for a repo: take it, take it as the trial, or skip it. A `peek`
+ * never answers a trial: one that's due still reads as skipped.
+ */
 export function missGate(
   state: RepoMiss | undefined,
   now: number,
+  peek = false,
 ): "ok" | "trial" | ProviderAccess {
   if (!state) return "ok";
-  if (now >= state.retryAt && (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS))
+  if (
+    !peek &&
+    now >= state.retryAt &&
+    (state.trialAt === null || now - state.trialAt >= TRIAL_TIMEOUT_MS)
+  )
     return "trial";
-  return { cause: "missed", retryAt: state.retryAt };
+  return { cause: state.slow ? "slow" : "missed", retryAt: state.retryAt };
 }

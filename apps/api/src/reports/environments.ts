@@ -3,7 +3,12 @@
 import type { DeviceKind, Environment } from "@relayrunner/api-types";
 import { and, inArray } from "drizzle-orm";
 import { runnerSize } from "@relayrunner/providers";
-import { SANDBOX_PROVIDERS, sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import {
+  isSandboxProvider,
+  SANDBOX_PROVIDERS,
+  sandboxOfLabels,
+} from "@relayrunner/providers/sandbox";
+import { providerName } from "@relayrunner/providers";
 import { INSTANCE, usesContainerRunner } from "../routing/container-runner.ts";
 import { type Db, schema } from "../db/index.ts";
 import { cloudProviderFor, isGitHubHostedLabel } from "../providers/catalog/cloud-providers.ts";
@@ -45,7 +50,9 @@ export function environmentFor(
   // environment is the provider and the size it chose, not the label.
   const sandbox = sandboxOfLabels(labels);
   if (sandbox) {
-    const name = SANDBOX_PROVIDERS[sandbox.provider].name;
+    const name = isSandboxProvider(sandbox.provider)
+      ? SANDBOX_PROVIDERS[sandbox.provider].name
+      : providerName(sandbox.provider);
     const { cpus } = sandbox;
     return {
       key: `${sandbox.provider}:${cpus}cpu`,

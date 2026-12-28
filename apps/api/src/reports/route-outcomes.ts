@@ -6,34 +6,15 @@
 // Each route_decision row is one pick, which routes one job, so the counts are routed jobs (a run
 // with several relay jobs counts each).
 //
-// Database cost: one statement, a range of route_decision_workspace_idx (the workspace, created in
-// the window), grouped so repeated walks come back once.
-import { MOVE_REASONS, type MoveReason, type SkipReason } from "@relayrunner/activity";
-import { sql } from "drizzle-orm";
-import { type Db, schema } from "../db/index.ts";
+// Database cost: a few route_decision_hour rows for each hour of the window, and the decisions of the
+// last hour or two (route-decision-read.ts).
+import type { MoveReason } from "@relayrunner/activity";
+import type { Db } from "../db/index.ts";
+import { readDecisions } from "./route-decision-read.ts";
 import { type Buckets, bucketStarts, chartBuckets, type Window } from "./report-window.ts";
 import type { OutcomeBucket, OutcomeCounts, RouteOutcomes } from "@relayrunner/api-types";
 
-const table = schema.routeDecision;
-
-interface Row {
-  bucket: number;
-  failed: number;
-  waited: number;
-  skipped: string;
-  runs: number;
-}
-
 const empty = (): OutcomeCounts => ({ first: 0, movedOn: 0, waited: 0, failed: 0 });
-
-/** The first skip that moved a run on, or null when every skip was down to how the job is set up. */
-export function moveReason(skipped: { reason: string }[]): MoveReason | null {
-  for (const step of skipped) {
-    const reason = MOVE_REASONS[step.reason as SkipReason];
-    if (reason) return reason;
-  }
-  return null;
-}
 
 /** The workspace's routing outcomes in `window`, a bar each of `buckets`. */
 export async function routeOutcomes(
@@ -42,37 +23,22 @@ export async function routeOutcomes(
   window: Window,
   buckets: Buckets = chartBuckets(window),
 ): Promise<RouteOutcomes> {
-  const { bucketMs, origin } = buckets;
-  const rows = await db.all<Row>(sql`
-    select cast((${table.createdAt} - ${origin}) / ${bucketMs} as integer) as bucket,
-      ${table.step} is null as failed, ${table.waitedAt} is not null as waited,
-      ${table.skipped} as skipped, count(*) as runs
-    from ${table}
-    where ${table.workspaceId} = ${workspaceId} and ${table.createdAt} >= ${window.from}
-      and ${table.createdAt} < ${window.to}
-    group by 1, 2, 3, 4`);
-
+  const { bucketMs } = buckets;
   const bars: OutcomeBucket[] = bucketStarts(window, buckets).map((start) => ({
     start,
     ...empty(),
   }));
   const totals = empty();
   const reasons = new Map<MoveReason, number>();
-  for (const row of rows) {
-    const runs = Number(row.runs);
-    const bar = bars[Math.min(bars.length - 1, Math.max(0, Number(row.bucket)))]!;
-    let outcome: keyof OutcomeCounts = "first";
-    if (Number(row.failed)) outcome = "failed";
-    else if (Number(row.waited)) outcome = "waited";
-    else {
-      const reason = moveReason(JSON.parse(row.skipped) as { reason: string }[]);
-      if (reason) {
-        outcome = "movedOn";
-        reasons.set(reason, (reasons.get(reason) ?? 0) + runs);
-      }
-    }
-    bar[outcome] += runs;
-    totals[outcome] += runs;
+  for (const { bucket, outcome, reason, jobs } of await readDecisions(
+    db,
+    window,
+    buckets,
+    workspaceId,
+  )) {
+    bars[Math.min(bars.length - 1, Math.max(0, bucket))]![outcome] += jobs;
+    totals[outcome] += jobs;
+    if (reason) reasons.set(reason, (reasons.get(reason) ?? 0) + jobs);
   }
 
   return {

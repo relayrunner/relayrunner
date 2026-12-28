@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://namespace.so/docs/reference/github-actions/runners",
+  "auto": {
+    "linux": {
+      "2": "nscloud-ubuntu-24.04-amd64-2x8",
+      "4": "nscloud-ubuntu-24.04-amd64-4x16",
+      "8": "nscloud-ubuntu-24.04-amd64-8x32",
+      "16": "nscloud-ubuntu-24.04-amd64-16x64",
+      "32": "nscloud-ubuntu-24.04-amd64-32x128"
+    }
+  },
+  "table": {
+    "unpriced": "Priced by runner profile"
+  }
+}

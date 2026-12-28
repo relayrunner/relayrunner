@@ -59,6 +59,18 @@ export function usePageReport<T>(options: ReturnType<typeof pageQuery<T>>, first
 }
 
 /**
+ * A page's report for a page that shows before it's back: undefined until the first one arrives,
+ * then kept fresh as usePageReport does. A first load that fails goes to the page's error view.
+ */
+export function useLoadingReport<T>(options: ReturnType<typeof pageQuery<T>>): T | undefined {
+  const { data, error } = useQuery({ ...options, placeholderData: keepPreviousData });
+  const last = useRef(data);
+  if (data !== undefined) last.current = data;
+  if (last.current === undefined && error) throw error;
+  return last.current;
+}
+
+/**
  * A tab's first report: the loader's when it loaded this tab, else read here (null until it's
  * back). Switching tabs then keeps the page's header and tabs up instead of reloading the page.
  */

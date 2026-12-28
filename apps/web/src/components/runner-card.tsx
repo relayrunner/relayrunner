@@ -343,7 +343,7 @@ export function machineView(machine: Machine) {
         : busy
           ? "running"
           : "idle";
-  // A machine with several runners counts them; a 1-runner machine reads as before.
+  // Only a machine with several runners counts them.
   const label =
     tone === "running" && slots > 1
       ? `${Math.min(running, slots)} of ${slots} running`

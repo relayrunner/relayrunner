@@ -2,10 +2,15 @@
 // account, verification), then the organization plugin's, renamed to workspaces (see auth.ts).
 // Gateway tables (installations and their repos, then machines and routes) follow. After changing anything
 // here, run `pnpm db:generate` to write a new migration.
-import { JOB_LOG_CHOICES, type MachineSharing } from "@relayrunner/activity";
-import { EVALUATION_STATES } from "@relayrunner/api-types";
+import { JOB_LOG_CHOICES, type MachineSharing, type MoveReason } from "@relayrunner/activity";
+import { EVALUATION_STATES, type OutcomeCounts } from "@relayrunner/api-types";
 import type { JobUsage } from "@relayrunner/machine-protocol";
-import type { HostedProviderId, NamespaceShape } from "@relayrunner/providers";
+import type {
+  HostedProviderId,
+  NamespaceShape,
+  PriceFileApi,
+  PriceFileSource,
+} from "@relayrunner/providers";
 import type {
   ProviderRegion,
   ProviderStatus,
@@ -14,12 +19,14 @@ import type {
   ZeroDataRetention,
 } from "@relayrunner/providers/catalog";
 import type { RetryRunner } from "@relayrunner/runner-order";
+import type { InstallPing } from "../operator/install-ping-queue.ts";
 import type { StepTime } from "../reports/step-phases.ts";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
   index,
   integer,
+  foreignKey,
   primaryKey,
   real,
   sqliteTable,
@@ -119,11 +126,10 @@ export const verification = sqliteTable(
   (table) => [index("verification_identifier_idx").on(table.identifier)],
 );
 
-// A workspace is Better Auth's organization. It is created by a user (who becomes its owner), not
-// mirrored from GitHub: it connects many GitHub App installations and owns the machine fleet.
-// A workspace is one GitHub App installation (#315): installing the App on an account or org makes
-// its workspace, and uninstalling deletes it with everything under it. Name, slug and logo follow
-// the account's login and avatar (src/github/installations.ts ensureWorkspace). Users can't create one.
+// A workspace is Better Auth's organization, and one GitHub App installation (#315): installing the
+// App on an account or org makes its workspace, and uninstalling deletes it with everything under
+// it. Name, slug and logo follow the account's login and avatar (src/github/installations.ts
+// ensureWorkspace). Users can't create one.
 export const workspace = sqliteTable(
   "workspace",
   {
@@ -241,8 +247,8 @@ export const githubInstallation = sqliteTable("github_installation", {
 });
 
 // The last 14 days of an installation's workflow runs, read from GitHub once when the App is
-// installed (src/run-history.ts), so a new workspace can evaluate a provider against the runs it
-// had before RelayRunner saw any webhooks. One row per installation; goes away with it.
+// installed (src/ingest/run-history.ts), so a new workspace can evaluate a provider against the
+// runs it had before RelayRunner saw any webhooks. One row per installation; goes away with it.
 export const runHistoryImport = sqliteTable("run_history_import", {
   installationId: integer("installation_id")
     .primaryKey({ autoIncrement: false })
@@ -266,6 +272,33 @@ export const githubEnterpriseOrganization = sqliteTable("github_enterprise_organ
   enterpriseInstallationId: integer("enterprise_installation_id")
     .notNull()
     .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  ...timestamps,
+});
+
+// Orgs whose enterprise is on a GitHub Enterprise Cloud trial, which includes fewer Actions minutes
+// than the paid plan. GitHub's API doesn't say an enterprise is on a trial, so an owner or admin
+// says so in Settings › GitHub (src/providers/minutes/enterprise-trial.ts).
+export const enterpriseTrial = sqliteTable("enterprise_trial", {
+  // The org's own installation, not the enterprise's: a workspace only answers for its own org.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // After this, the org is judged on the paid plan's minutes again.
+  endsAt: integer("ends_at", { mode: "timestamp_ms" }).notNull(),
+  ...timestamps,
+});
+
+// The included Actions minutes a workspace says its GitHub account has, when they aren't the plan's
+// usual number: a custom deal, or GitHub changing its amounts. An owner or admin sets it in
+// Settings › GitHub (src/providers/minutes/included-minutes-setting.ts).
+export const includedMinutes = sqliteTable("included_minutes", {
+  // The org's own installation, not its enterprise's, as in enterprise_trial.
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  minutes: integer("minutes").notNull(),
+  // The plan it was set for (IncludedMinutesSetting.plan). It stops counting on another plan.
+  plan: text("plan").notNull(),
   ...timestamps,
 });
 
@@ -395,9 +428,8 @@ export const machine = sqliteTable(
     routingLabel: text("routing_label").unique(),
     githubLabels: text("github_labels"),
     // 'connect' only: the device the CLI reported on its last hello (#165). Each part is its own
-    // typed column, never a display string, so routing could match on specs later. Null when the
-    // CLI didn't report it (older CLIs) or couldn't read it.
-    // laptop, desktop, server, vm or unknown.
+    // typed column, never a display string. Null when the CLI didn't report it (older CLIs) or
+    // couldn't read it. laptop, desktop, server, vm or unknown.
     deviceKind: text("device_kind"),
     // A display name ("MacBook Pro") and the raw identifier it came from ("Mac15,9").
     deviceModel: text("device_model"),
@@ -431,6 +463,16 @@ export const machine = sqliteTable(
 export const operatorPingSent = sqliteTable("operator_ping_sent", {
   key: text("key").primaryKey(),
   sentAt: integer("sent_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// App installs and uninstalls held a couple of minutes before their operator ping, so related ones
+// post together (src/operator/install-pings.ts). Rows go once posted. An uninstall's row carries what
+// the ping says, since its workspace is deleted, so there's no foreign key.
+export const operatorInstallPing = sqliteTable("operator_install_ping", {
+  // `install:<workspace id>` or `uninstall:<workspace id>`, its operator_ping_sent key once posted.
+  key: text("key").primaryKey(),
+  at: integer("at", { mode: "timestamp_ms" }).notNull(),
+  data: text("data", { mode: "json" }).$type<InstallPing>().notNull(),
 });
 
 // When each person first ran the Mac app (a hello with macAppVersion from a machine they own), so
@@ -724,6 +766,246 @@ export const routedJobDay = sqliteTable(
   (table) => [primaryKey({ columns: [table.installationId, table.day] })],
 );
 
+// The shared job rollup (src/ingest/job-rollup.ts): every finished job that wasn't skipped and isn't
+// a pick, summed per installation, UTC hour, runner, route step and whether a runner ran it, so
+// reports read a few rows instead of every job. job_rollup_hour holds the last
+// JOB_ROLLUP_HOURLY_DAYS days, then each day moves to job_rollup_day, which is kept for good.
+// job_rollup_state says how far each installation is built and which days to build again. Each
+// installation's rows are rebuilt from job_timing by its installation task, writing only rows that
+// changed, never from the webhook path. Every measure adds up across rows, histograms included
+// (src/ingest/job-histogram.ts). The hour and state rows go away with their installation;
+// job_rollup_day is spend history, like cost_day, and outlives it.
+const jobRollupKey = {
+  // Key columns are never null ('' or 0 instead): SQLite's primary key treats each null as
+  // different, so an upsert would never find its row.
+  // The runner environment, environmentFor(labels, runner group, machine).key: `machine:<id>`,
+  // `github:linux-2-core`, `blacksmith:<label>`, `modal:4cpu`... Never the raw labels, which a
+  // machine route or a sandbox provider makes unique to each job.
+  runner: text("runner").notNull(),
+  // job_timing's cost provider and usage type (USAGE_TYPE), or '' and 0 when it has none.
+  provider: text("provider").notNull(),
+  usageType: integer("usage_type").notNull(),
+  // 1 when the repo is public, 0 when it's private or RelayRunner has no row for it. Read when the
+  // row is built.
+  public: integer("public").notNull(),
+  // The runner order step of the pick that routed the job ('machine', 'github', ...), 'unknown'
+  // for a pick that named no step, and '' for a job RelayRunner only observed.
+  step: text("step").notNull(),
+  // 1 when a runner started the job (RAN_ON_RUNNER); 0 when it ended without one. The job cap
+  // counts both; most reports read 1 only.
+  ran: integer("ran").notNull(),
+};
+
+// The rollup's counters (COUNTERS in src/ingest/job-rollup-rows.ts), on every one of its tables.
+const jobRollupCounters = {
+  jobs: integer("jobs").notNull().default(0),
+  succeeded: integer("succeeded").notNull().default(0),
+  // Failed or timed out.
+  failed: integer("failed").notNull().default(0),
+  // Anything else that ended: cancelled, mostly.
+  cancelled: integer("cancelled").notNull().default(0),
+  // Failed before any of its own steps ran (RUNNER_FAILED).
+  runnerFailures: integer("runner_failures").notNull().default(0),
+  // Ran under SHORT_JOB_SECONDS.
+  shortJobs: integer("short_jobs").notNull().default(0),
+  // Start to finish, summed.
+  runMs: integer("run_ms").notNull().default(0),
+  // Each job's run time rounded up to a whole minute, at least one (BILLED_MINUTES), summed, and
+  // the same for short jobs only.
+  roundedMinutes: integer("rounded_minutes").notNull().default(0),
+  shortRoundedMinutes: integer("short_rounded_minutes").notNull().default(0),
+  // Queued to started, summed over the jobs that ran and whose queue time is known (waited_jobs).
+  waitMs: integer("wait_ms").notNull().default(0),
+  waitedJobs: integer("waited_jobs").notNull().default(0),
+  // job_timing's cost_micros and included_micros, summed over the jobs that have them
+  // (costed_jobs); estimated_jobs of those are still estimates (COST_BASIS.estimated).
+  costMicros: integer("cost_micros").notNull().default(0),
+  includedMicros: integer("included_micros").notNull().default(0),
+  costedJobs: integer("costed_jobs").notNull().default(0),
+  estimatedJobs: integer("estimated_jobs").notNull().default(0),
+  // Rounded minutes of jobs that ran with no cost, for a reader to price with its minute rate.
+  unpricedMinutes: integer("unpriced_minutes").notNull().default(0),
+};
+
+const jobRollupMeasures = {
+  // The runs-on labels (job_timing's JSON text) and runner group of one of the row's jobs, the
+  // lowest in sort order: what a reader prices unpriced minutes with (minuteRate) and shows. Not
+  // part of the key.
+  labels: text("labels").notNull(),
+  runnerGroupName: text("runner_group_name").notNull(),
+  ...jobRollupCounters,
+  // Histograms over JOB_HISTOGRAM_EDGES: bucket index to jobs, non-empty buckets only. Run times
+  // of jobs that succeeded, of jobs that ran and didn't, and waits of jobs that ran.
+  okRunHist: text("ok_run_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+  otherRunHist: text("other_run_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+  waitHist: text("wait_hist", { mode: "json" })
+    .$type<Record<number, number>>()
+    .notNull()
+    .default({}),
+};
+
+export const jobRollupHour = sqliteTable(
+  "job_rollup_hour",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    ...jobRollupKey,
+    // The UTC hour the jobs finished in.
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
+    ...jobRollupMeasures,
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.hour,
+        table.runner,
+        table.provider,
+        table.usageType,
+        table.public,
+        table.step,
+        table.ran,
+      ],
+    }),
+  ],
+);
+
+// job_rollup_hour's rows past JOB_ROLLUP_HOURLY_DAYS, per UTC day, and with cost_day the record of
+// what workspaces spent (REL-50): cost_micros and included_micros are job_timing's, so on Credits
+// the sale price charged, never what RelayRunner paid. Never purged, and no foreign key: before an
+// installation is deleted, everything its rollup would hold is written here in the same batch
+// (jobRollupFlush), and a reinstall finds it again by github_account_id, like cost_day and receipt.
+export const jobRollupDay = sqliteTable(
+  "job_rollup_day",
+  {
+    installationId: integer("installation_id").notNull(),
+    // The installation's GitHub account, to find the history after a reinstall.
+    githubAccountId: integer("github_account_id").notNull(),
+    ...jobRollupKey,
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    ...jobRollupMeasures,
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.runner,
+        table.provider,
+        table.usageType,
+        table.public,
+        table.step,
+        table.ran,
+      ],
+    }),
+    // An account's spend history, across reinstalls.
+    index("job_rollup_day_account_idx").on(table.githubAccountId, table.day),
+  ],
+);
+
+// The same jobs as job_rollup_hour that a runner ran (ran = 1), per UTC day and per repo, workflow
+// and job (src/ingest/job-detail.ts): what the jobs were, where job_rollup_hour says when. Matrix
+// legs share one row (matrixName). A day keeps its JOB_DETAIL_ROWS busiest rows by rounded
+// minutes; the rest are summed into one row per runner with repository_id 0 and empty workflow and
+// job, so the day's totals still add up. Built a day at a time once the day is over, and kept
+// JOB_DETAIL_DAYS. Goes away with its installation.
+export const jobDetailDay = sqliteTable(
+  "job_detail_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The UTC midnight starting the day the jobs finished on.
+    day: integer("day", { mode: "timestamp_ms" }).notNull(),
+    // Key columns are never null, as in job_rollup_hour.
+    repositoryId: integer("repository_id").notNull(),
+    // The workflow's name, or '' when GitHub sent none.
+    workflow: text("workflow").notNull(),
+    // The job's name, without a matrix leg's values.
+    job: text("job").notNull(),
+    // As in job_rollup_hour.
+    runner: text("runner").notNull(),
+    provider: text("provider").notNull(),
+    usageType: integer("usage_type").notNull(),
+    // 1 when a pick routed the jobs, 0 when RelayRunner only observed them.
+    routed: integer("routed").notNull(),
+    // Not part of the key: the repo's full name and whether it's public, and the runs-on labels and
+    // runner group of one of the row's jobs, as in job_rollup_hour.
+    repository: text("repository").notNull(),
+    public: integer("public").notNull(),
+    labels: text("labels").notNull(),
+    runnerGroupName: text("runner_group_name").notNull(),
+    ...jobRollupCounters,
+    // Runs whose first job to finish (of those a runner ran) is one of the row's, so a run counts
+    // once however many rows, days or attempts its jobs are in. Null on a day that isn't refilled yet.
+    runs: integer("runs"),
+  },
+  (table) => [
+    primaryKey({
+      columns: [
+        table.installationId,
+        table.day,
+        table.repositoryId,
+        table.workflow,
+        table.job,
+        table.runner,
+        table.provider,
+        table.usageType,
+        table.routed,
+      ],
+    }),
+  ],
+);
+
+export const jobRollupState = sqliteTable("job_rollup_state", {
+  installationId: integer("installation_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => githubInstallation.id, { onDelete: "cascade" }),
+  // Every hour before this is built. Starts at the oldest day job_timing still holds whole and
+  // moves forward a day per run until it reaches today.
+  builtThrough: integer("built_through", { mode: "timestamp_ms" }).notNull(),
+  // Every UTC day of job_detail_day before this is built, a little behind built_through; null
+  // until its first day is.
+  detailBuiltThrough: integer("detail_built_through", { mode: "timestamp_ms" }),
+  // Every built day of job_detail_day from this one on has its runs: the refill of older days moves
+  // it back to the oldest day job_timing holds whole (refillDetailRuns). Null until that starts.
+  detailRunsFrom: integer("detail_runs_from", { mode: "timestamp_ms" }),
+  // UTC days before built_through whose jobs changed after they were built (a late `completed`, a
+  // receipt, an import, a runner claimed), as day-start epoch ms: built again one per run.
+  dirtyDays: text("dirty_days", { mode: "json" }).$type<number[]>().notNull().default([]),
+  ...timestamps,
+});
+
+// A finished UTC day of an installation's jobs, as the rows a heavy report would read from job_timing
+// for it (src/ingest/job-report-days.ts), so the report reads one row a day instead of every job.
+// Built by the job rollup's runs once the day is over, and again when the day is marked dirty.
+// Purged once its report no longer reads it. Goes away with its installation.
+export const jobReportDay = sqliteTable(
+  "job_report_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    // The SavedReport it holds (src/reports/saved-days.ts).
+    report: text("report").notNull(),
+    // The UTC midnight starting the day the jobs finished on, as epoch ms.
+    day: integer("day").notNull(),
+    // The SavedReport's version when it was built: a report reads only rows of its own version.
+    version: integer("version").notNull(),
+    // The report's rows as gzipped JSON in base64, or null when they're too long to save.
+    rows: text("rows"),
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.report, table.day] })],
+);
+
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
 // rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
@@ -772,12 +1054,9 @@ export const jobCountDay = sqliteTable(
 );
 
 // How long jobs waited for a hosted runner to take them, per UTC day, runner and installation,
-// rebuilt from job_timing for the last two days by the hourly cron (src/ingest/runner-waits.ts). Kept past
-// job_timing's raw retention so a public comparison of runners (#492) can later report medians
-// and the share started within a minute over any range, and only show a runner once enough
-// installations used it. Holds no repo, workflow or label text: a runner is its provider, platform
-// and vCPUs. Kept JOB_TIMING_RETENTION_DAYS like the other rollups, and goes away with its
-// installation.
+// rebuilt from job_timing once a day (src/ingest/runner-waits.ts). Kept past job_timing's raw
+// retention. Holds no repo, workflow or label text: a runner is its provider, platform and vCPUs.
+// Kept JOB_TIMING_RETENTION_DAYS like the other rollups, and goes away with its installation.
 export const WAIT_BUCKETS = {
   under10s: 10_000,
   under30s: 30_000,
@@ -830,14 +1109,16 @@ export const runnerWaitDay = sqliteTable(
 // What each GitHub account spent on each priced hosted provider per UTC calendar month, at list
 // prices, counted once when job_timing first records a job finished (src/providers/prices/provider-spend.ts). A
 // hosted step with a spend limit reads its row when it's reached, so the check is one key lookup.
-// Months that start before JOB_TIMING_RETENTION_DAYS are purged hourly.
+// An account whose provider resets on another day (provider_reset_day) has a second row for the
+// period that day started, beside the calendar month's. Rows that start before
+// JOB_TIMING_RETENTION_DAYS are purged hourly.
 export const providerSpendMonth = sqliteTable(
   "provider_spend_month",
   {
     installationId: integer("installation_id")
       .notNull()
       .references(() => githubInstallation.id, { onDelete: "cascade" }),
-    // The UTC midnight starting the month.
+    // The UTC midnight starting the month, or the period from the provider's reset day.
     month: integer("month", { mode: "timestamp_ms" }).notNull(),
     provider: text("provider").notNull(),
     // Millionths of a dollar, so sums of per-minute prices stay whole numbers.
@@ -849,6 +1130,24 @@ export const providerSpendMonth = sqliteTable(
     // The hourly purge of past months.
     index("provider_spend_month_month_idx").on(table.month),
   ],
+);
+
+/**
+ * The day of the month (1 to 31, UTC) a provider's free minutes and monthly spend limit start over
+ * for a GitHub account, when an owner or admin picked one
+ * (src/providers/minutes/reset-days.ts).
+ */
+export const providerResetDay = sqliteTable(
+  "provider_reset_day",
+  {
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    day: integer("day").notNull(),
+    ...timestamps,
+  },
+  (table) => [primaryKey({ columns: [table.installationId, table.provider] })],
 );
 
 /**
@@ -1236,6 +1535,27 @@ export const repoRunnerOrder = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.repositoryId] })],
 );
 
+// A router config a workspace keeps under a name, such as `lite`, which a relay asks for with its
+// `router` input (`router: lite`). Today it holds a runner order, which its jobs walk instead of
+// their repository's own order or the workspace's: a full copy, like a repository's
+// (repo_runner_order), with caps shared the same way (src/routing/runner-orders.ts). A relay that
+// names a config the workspace doesn't have fails.
+export const routerConfig = sqliteTable(
+  "router_config",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // Lowercase letters, digits and hyphens (routerNameOf in @relayrunner/runner-order).
+    name: text("name").notNull(),
+    // JSON RunnerOrder (@relayrunner/runner-order).
+    runnerOrder: text("runner_order").notNull(),
+    updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
+);
+
 // How each pick walked its workspace's runner order (src/routing/routing.ts decideRoute), one row per pick
 // (a run attempt can have several relay jobs, each routing its own job), so the Activity page can
 // say why a run's jobs went where they did. Written by the PickRunner when it answers. A re-run of
@@ -1261,15 +1581,19 @@ export const routeDecision = sqliteTable(
     // What the pick answered: a route's `rr-<id>`, or a GitHub or hosted provider's label. Null
     // when nothing fit.
     runner: text("runner"),
-    // The earlier steps, in order, as [{key, reason}].
+    // The earlier steps, in order, as [{key, reason}]. When the run went to a step the pick was
+    // skipping, because nothing else could take it, every step, with that one marked lastResort.
     skipped: text("skipped", { mode: "json" })
-      .$type<{ key: string; reason: string; paused?: string[] }[]>()
+      .$type<{ key: string; reason: string; paused?: string[]; lastResort?: true }[]>()
       .notNull(),
     // Providers the relay set that the order leaves out.
     notInOrder: text("not_in_order", { mode: "json" }).$type<string[]>().notNull(),
     // Whether the walk was the repo's own runner order (repo_runner_order) instead of the
     // workspace's. False before #709.
     ownOrder: integer("own_order", { mode: "boolean" }).notNull().default(false),
+    // The router config the relay asked for with its `router` input (router_config), or null
+    // when it asked for none. Set too when the workspace had no config by that name.
+    router: text("router"),
     // The relay's `machine` and `github` inputs, and each hosted provider's input it set, by id.
     machine: text("machine", { mode: "json" }).$type<string[]>().notNull(),
     github: text("github", { mode: "json" }).$type<string[]>().notNull(),
@@ -1304,10 +1628,60 @@ export const routeDecision = sqliteTable(
     // workspace's first run on a machine, read from the index alone.
     index("route_decision_created_idx").on(table.createdAt),
     index("route_decision_step_workspace_idx").on(table.step, table.workspaceId, table.createdAt),
-    // The Router page's routing outcomes (src/reports/route-outcomes.ts): a workspace's decisions in a window.
+    // A workspace's decisions in a window (src/reports/route-decision-read.ts).
     index("route_decision_workspace_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Which relay a route_decision was for. The job estimates (src/reports/job-estimates.ts) tell the
+// relays of a run apart by it when they got the same runner, and a stuck job's re-run finds the relay
+// that sent it (missedRelay in src/routing/retries.ts).
+// A table of its own, because a new route_decision column would lose every pick between a deploy and
+// its migration: Drizzle's inserts name every column. No row for a pick before #1366.
+export const routeDecisionRelay = sqliteTable("route_decision_relay", {
+  decisionId: integer("decision_id")
+    .primaryKey({ autoIncrement: false })
+    .references(() => routeDecision.id, { onDelete: "cascade" }),
+  // The relay's job in the workflow, such as `relay-test (node 24)` (relayNameOf).
+  job: text("job").notNull(),
+});
+
+// Routing decisions counted per workspace and UTC hour (src/ingest/route-decision-hours.ts), so reports
+// over days read a few rows an hour instead of every route_decision. Rows go with their workspace, or
+// after 90 days (src/ingest/retention.ts).
+export const routeDecisionHour = sqliteTable(
+  "route_decision_hour",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // The start of the UTC hour the decisions were made in.
+    hour: integer("hour", { mode: "timestamp_ms" }).notNull(),
+    // route_decision's step, or '' when nothing fit.
+    step: text("step").notNull(),
+    // 'failed' when nothing fit, 'waited' when the job queued for a machine, 'movedOn' when a skip
+    // with a move reason sent it down the order, and otherwise 'first'.
+    outcome: text("outcome").$type<keyof OutcomeCounts>().notNull(),
+    // Why it moved on (MOVE_REASONS in packages/activity, as it was when the hour was built), or ''.
+    reason: text("reason").$type<MoveReason | "">().notNull(),
+    decisions: integer("decisions").notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.hour, table.step, table.outcome, table.reason],
+    }),
+    // Rebuilding an hour, the cleanup, and reports over every workspace.
+    index("route_decision_hour_hour_idx").on(table.hour),
+  ],
+);
+
+// The hours of route_decision_hour that are built, for every workspace alike: [built_from,
+// built_through). One row, with id 1.
+export const routeDecisionHourState = sqliteTable("route_decision_hour_state", {
+  id: integer("id").primaryKey({ autoIncrement: false }),
+  builtFrom: integer("built_from", { mode: "timestamp_ms" }).notNull(),
+  builtThrough: integer("built_through", { mode: "timestamp_ms" }).notNull(),
+});
 
 // GitHub Actions usage this billing cycle from each org's billing usage report (#116,
 // src/providers/minutes/actions-billing.ts): one row per installation, cycle, repo and SKU, summed over the cycle's
@@ -1691,10 +2065,11 @@ export const agentIssuer = sqliteTable(
 );
 
 // Feedback from people (the dashboard's feedback popover) and agents (the MCP server's
-// send_feedback tool), both through routes/feedback.ts, already sanitized and with secrets redacted.
-// Also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents only, as plain text so
-// the feedback outlives a disconnected agent; page is the dashboard path it was sent from. It goes
-// with its user.
+// send_feedback tool), both through routes/feedback.ts, and emails to the feedback inbox
+// (src/operator/email-feedback.ts), already sanitized and with secrets redacted.
+// All but the emails are also emailed to FEEDBACK_EMAIL. grant_id and client_id are set for agents
+// only, as plain text so the feedback outlives a disconnected agent; page is the dashboard path it
+// was sent from. It goes with its user.
 export const feedback = sqliteTable(
   "feedback",
   {
@@ -1712,7 +2087,7 @@ export const feedback = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),
-    source: text("source", { enum: ["agent", "dashboard", "machine"] })
+    source: text("source", { enum: ["agent", "dashboard", "machine", "email"] })
       .notNull()
       .default("agent"),
     page: text("page"),
@@ -1724,6 +2099,18 @@ export const feedback = sqliteTable(
     index("feedback_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
   ],
 );
+
+// Who sent each piece of feedback that came in as an email (src/operator/email-feedback.ts). The
+// address is whatever the email said, so it's never matched to a user. message_id is the email's
+// Message-ID without its angle brackets, for finding it in Gmail.
+export const feedbackEmail = sqliteTable("feedback_email", {
+  feedbackId: text("feedback_id")
+    .primaryKey()
+    .references(() => feedback.id, { onDelete: "cascade" }),
+  address: text("address").notNull(),
+  name: text("name"),
+  messageId: text("message_id"),
+});
 
 // Operators' own record of where a piece of feedback stands (the operator MCP server's
 // list_feedback and set_feedback_status). Internal only: the sender is never told. Feedback without
@@ -1737,6 +2124,21 @@ export const feedbackReview = sqliteTable("feedback_review", {
   operatorId: text("operator_id").references(() => user.id, { onDelete: "set null" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
+
+// The Slack message each piece of feedback was posted as, when the RelayRunner Ops bot posted it
+// (src/operator/slack-feedback.ts), so a ✅ on that message can mark the feedback addressed and
+// set_feedback_status can add or take back the bot's ✅. Feedback posted through the webhook has none.
+export const feedbackSlackMessage = sqliteTable(
+  "feedback_slack_message",
+  {
+    feedbackId: text("feedback_id")
+      .primaryKey()
+      .references(() => feedback.id, { onDelete: "cascade" }),
+    channel: text("channel").notNull(),
+    ts: text("ts").notNull(),
+  },
+  (table) => [uniqueIndex("feedback_slack_message_ts_idx").on(table.channel, table.ts)],
+);
 
 // Webhook subscriptions to the operator MCP server's events (MCP Events extension, webhook mode;
 // src/operator/event-webhooks.ts). The id is derived from (operator, url, name, arguments), so
@@ -1774,39 +2176,16 @@ export const opsEventSubscription = sqliteTable(
   ],
 );
 
-// Runner prices operators record, on top of the base list in @relayrunner/providers
-// (BASE_PRICES): USD for a minute of one provider rate from a UTC day (YYYY-MM-DD), until the same
-// rate's next row. Global, not per workspace. A wrong row is deleted and added again; a real
-// change is a new row from its own day, so past jobs keep the price they ran at.
-export const providerPrice = sqliteTable(
-  "provider_price",
-  {
-    id: text("id").primaryKey(),
-    provider: text("provider").notNull(),
-    rate: text("rate").notNull(),
-    usd: real("usd").notNull(),
-    from: text("effective_from").notNull(),
-    /** Where the price came from: a pricing page URL or a note. */
-    source: text("source"),
-    createdBy: text("created_by").notNull(),
-    createdAt: integer("created_at", { mode: "timestamp_ms" })
-      .notNull()
-      .$defaultFn(() => new Date()),
-  },
-  (table) => [
-    uniqueIndex("provider_price_rate_from_idx").on(table.provider, table.rate, table.from),
-  ],
-);
-
 /** The daily price check's last run per provider's price page (apps/api/src/providers/prices/price-check.ts). */
 /**
- * Where RelayRunner calls a provider that implements the Provider API (src/sandboxes/provider-api.ts):
- * its base URL and the key it issued RelayRunner's partner account, sealed like provider tokens. Set in
- * the provider's console.
+ * How RelayRunner reaches a provider's compute (src/providers/compute/): the key it issued
+ * RelayRunner's partner account, sealed like provider tokens, and for a provider that implements the
+ * Provider API its base URL. Set in the provider's console.
  */
 export const providerApi = sqliteTable("provider_api", {
   provider: text("provider").primaryKey(),
-  baseUrl: text("base_url").notNull(),
+  /** Where a Provider API provider is called. Null for one whose own adapter knows its API. */
+  baseUrl: text("base_url"),
   /** The key, sealed (src/providers/connections/provider-tokens.ts); null until one is saved. */
   apiKey: text("api_key"),
   /** Its last four characters, to show which key is saved. */
@@ -1817,8 +2196,9 @@ export const providerApi = sqliteTable("provider_api", {
 
 /**
  * One runner RelayRunner asked a Provider API provider for (POST /runners), by its request_id: what
- * was asked, what the provider answered, and where the runner is now. Updated as it goes. A pick that fell through to another step still leaves
- * its request here, since the provider may have started (and billed) a machine for it.
+ * was asked, what the provider answered, and where the runner is now. Updated as it goes. A start
+ * that got no answer still leaves its request here, since the provider may have started (and
+ * billed) a machine for it.
  */
 export const runnerRequest = sqliteTable(
   "runner_request",
@@ -1848,8 +2228,6 @@ export const runnerRequest = sqliteTable(
     }).notNull(),
     /** Why it was refused (full, cannot_serve, payment_required, unauthorized, no_answer, failed). */
     refusal: text("refusal"),
-    /** The rate the 202 named, a ceiling for what it bills. */
-    rate: text("rate"),
     /** not_needed: no job queued on the label in time; a later job gets a runner of its own. */
     cancelReason: text("cancel_reason", {
       enum: ["not_online", "not_needed", "job_cancelled", "job_taken"],
@@ -1871,17 +2249,110 @@ export const runnerRequest = sqliteTable(
   ],
 );
 
+/**
+ * A price a provider listed in its version 2 price file, as RelayRunner read it when it priced a
+ * lease. Never edited: a changed price in the file is a new listed price here, so a lease keeps the
+ * price it was requested at. `id` is a hash of the provider and the price as written, so a price
+ * read again is the same one, and every lease at it points at it.
+ */
+export const providerListedPrice = sqliteTable(
+  "provider_listed_price",
+  {
+    id: text("id").primaryKey(),
+    provider: text("provider").notNull(),
+    /** Which machine (or other item) it prices, such as linux-x64-4cpu-16gib (priceKey). */
+    priceKey: text("price_key").notNull(),
+    /** What it prices: machine today; cpu, memory, storage and the like later. */
+    item: text("item").notNull(),
+    basis: text("basis").notNull(),
+    unit: text("unit").notNull(),
+    /** USD for one `unit`, the decimal string as the file wrote it. */
+    priceUsd: text("price_usd").notNull(),
+    minimumSeconds: integer("minimum_seconds").notNull(),
+    incrementSeconds: integer("increment_seconds").notNull(),
+    /** Its tier, such as flex, or null for the standard machine of its shape. */
+    tier: text("tier"),
+    /** The day it takes effect, or null for an undated price. */
+    from: text("effective_from"),
+    /** The price exactly as the file wrote it, shape and any fields RelayRunner doesn't read yet included. */
+    entry: text("entry", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    /** When RelayRunner first read it. */
+    firstReadAt: integer("first_read_at", { mode: "timestamp_ms" }).notNull(),
+    /**
+     * When the daily check last read it in the provider's price file, or null when only a lease
+     * pick has read it. It is in force while this is the provider's price_check.prices_read_at.
+     */
+    lastReadAt: integer("last_read_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    index("provider_listed_price_key_idx").on(table.provider, table.priceKey),
+    index("provider_listed_price_read_idx").on(table.provider, table.lastReadAt),
+  ],
+);
+
+/**
+ * The listed prices a lease is priced at, one per item, linked when RelayRunner asks the provider for
+ * it. A new priced item is a new link here, not a new column on runner_request.
+ */
+export const leasePrice = sqliteTable(
+  "lease_price",
+  {
+    requestId: text("request_id")
+      .notNull()
+      .references(() => runnerRequest.requestId, { onDelete: "cascade" }),
+    item: text("item").notNull(),
+    listedPriceId: text("listed_price_id")
+      .notNull()
+      .references(() => providerListedPrice.id),
+  },
+  (table) => [primaryKey({ columns: [table.requestId, table.item] })],
+);
+
 export const priceCheck = sqliteTable("price_check", {
   provider: text("provider").primaryKey(),
   checkedAt: integer("checked_at", { mode: "timestamp_ms" }).notNull(),
   /** Why the last check couldn't read the page; null when it could. */
   error: text("error"),
+  /**
+   * When the check last read a version 2 price file's prices into provider_listed_price, or null
+   * when the provider's last read file had none (a version 1 file, a page, or no file). A failed
+   * read leaves it as it was, so the prices last read stay in force.
+   */
+  pricesReadAt: integer("prices_read_at", { mode: "timestamp_ms" }),
+  /**
+   * Whose file prices_read_at read: `provider` for the provider's own version 2 file, `catalog` for
+   * our copy of it (providers/catalog/<id>/prices.json), which the check stores for a provider that
+   * publishes none. Null when prices_read_at is.
+   */
+  pricesSource: text("prices_source").$type<PriceFileSource>(),
+  /**
+   * The Provider API facts (`api` block) of the version 2 price file last read, or null when it had
+   * none. Kept like prices_read_at: a failed read leaves it as it was.
+   */
+  api: text("api", { mode: "json" }).$type<PriceFileApi>(),
+  /**
+   * The newest read held for an operator because a price moved more than 2x against the one in
+   * force: when it was read, the listed prices it held, and its `api` block. The prices last read
+   * stay in force until an operator approves it in Admin › Prices; a read that passes clears it.
+   */
+  held: text("held", { mode: "json" }).$type<HeldRead>(),
 });
+
+/** A price file read the 2x guard held (price_check.held). */
+export interface HeldRead {
+  /** Epoch ms of the read. */
+  at: number;
+  /** The provider_listed_price ids it listed. */
+  ids: string[];
+  api: PriceFileApi | null;
+  /** Whose file it was; absent on reads held before our copies were stored (the provider's). */
+  source?: PriceFileSource;
+}
 
 /**
  * A price the daily check found that differs from the one jobs are priced at. It prices nothing:
- * an operator approves it into provider_price or dismisses it, and a dismissed one stays so the
- * check doesn't raise the same price again.
+ * a held read's finding is approved into force (listed_price_id), any other is fixed in our copy by
+ * a pull request or dismissed, and a dismissed one stays so the check doesn't raise it again.
  */
 export const priceFinding = sqliteTable("price_finding", {
   id: text("id").primaryKey(),
@@ -1892,6 +2363,12 @@ export const priceFinding = sqliteTable("price_finding", {
   source: text("source").notNull(),
   foundAt: integer("found_at", { mode: "timestamp_ms" }).notNull(),
   dismissedAt: integer("dismissed_at", { mode: "timestamp_ms" }),
+  /**
+   * For a price in a version 2 file's read held by the 2x guard: the listed price that moved, whose
+   * key is `rate`. Approving it puts the held read in force (price_check.held); null for a book
+   * price.
+   */
+  listedPriceId: text("listed_price_id"),
 });
 
 /**
@@ -1946,6 +2423,11 @@ export const provider = sqliteTable("provider", {
   operatingSince: text("operating_since"),
   /** verified | community (ProviderTrust), set by operators only. Null shows neither. */
   trust: text("trust").$type<ProviderTrust>(),
+  // Whether each method to use the provider (UsageMethod in @relayrunner/providers/catalog) is on, as
+  // an operator set it. Null keeps the code's choice; a method code hasn't built stays off whatever.
+  subscriptionMethodEnabled: integer("subscription_method_enabled", { mode: "boolean" }),
+  byokMethodEnabled: integer("byok_method_enabled", { mode: "boolean" }),
+  balanceMethodEnabled: integer("balance_method_enabled", { mode: "boolean" }),
   updatedBy: text("updated_by").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" })
     .notNull()
@@ -2024,6 +2506,10 @@ export const providerConnection = sqliteTable(
     options: text("options", { mode: "json" }).$type<Record<string, string>>().notNull(),
     // The account the token belongs to, as the provider names it, when it says.
     accountName: text("account_name"),
+    // The plan the account is on, as the provider names it (Groundbox's "free"), when it says: read
+    // on connect and kept up to date by the account reads that return it. The Overview counts the
+    // plan's included minutes (src/reports/included-minutes.ts).
+    plan: text("plan"),
     connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),
     // The end of the window the last successful sync read, so the next starts there.
     syncedThrough: integer("synced_through", { mode: "timestamp_ms" }),
@@ -2142,6 +2628,26 @@ export const providerRunnerShape = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider, table.label] })],
 );
 
+/**
+ * The day of the month a connected provider says its billing month starts on, as the last sync that
+ * said read it. It goes with the connection (src/providers/minutes/reset-days.ts).
+ */
+export const providerReportedDay = sqliteTable(
+  "provider_reported_day",
+  {
+    workspaceId: text("workspace_id").notNull(),
+    provider: text("provider").notNull(),
+    day: integer("day").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.provider] }),
+    foreignKey({
+      columns: [table.workspaceId, table.provider],
+      foreignColumns: [providerConnection.workspaceId, providerConnection.provider],
+    }).onDelete("cascade"),
+  ],
+);
+
 // Where a workspace sends its CI traces (Settings → Telemetry, src/telemetry): each finished run
 // and job as OpenTelemetry spans, POSTed to `endpoint` as OTLP/HTTP JSON. The header values (API
 // keys) are one JSON object, encrypted like provider tokens (src/providers/connections/provider-tokens.ts) and never sent
@@ -2165,6 +2671,12 @@ export const exportStatus = () => ({
   logsSkippedAt: integer("logs_skipped_at", { mode: "timestamp_ms" }),
 });
 
+/**
+ * What the dashboard may show of a saved telemetry header: its last four characters, and its whole
+ * `value` only when someone saved it as not secret.
+ */
+export type HeaderHint = { name: string; hint: string; value?: string };
+
 export const telemetryExport = sqliteTable("telemetry_export", {
   workspaceId: text("workspace_id")
     .primaryKey()
@@ -2174,9 +2686,11 @@ export const telemetryExport = sqliteTable("telemetry_export", {
   endpoint: text("endpoint").notNull(),
   // "v<key version>.<iv>.<ciphertext>" of a JSON object of header name to value.
   headers: text("headers").notNull(),
-  headerHints: text("header_hints", { mode: "json" })
-    .$type<{ name: string; hint: string }[]>()
-    .notNull(),
+  headerHints: text("header_hints", { mode: "json" }).$type<HeaderHint[]>().notNull(),
+  // Headers that go only with job logs, kept the same way: each is added to `headers`, or replaces
+  // the one with its name. Null when logs use `headers` as they are.
+  logHeaders: text("log_headers"),
+  logHeaderHints: text("log_header_hints", { mode: "json" }).$type<HeaderHint[]>(),
   // The resource's service.name.
   serviceName: text("service_name").notNull(),
   // Traces. Logs are exportStatus's `logs`; a pause stops both.
@@ -2267,9 +2781,9 @@ export const aiUsageDay = sqliteTable(
   ],
 );
 
-// Answers the model already gave, by a hash of the feature, its question version, the model and
-// the input (src/ai/cache.ts), so the same question costs one call. Kept per workspace; expired
-// rows are purged hourly.
+// Answers the model already gave, by a hash of the feature, its question version, the model and the
+// input (src/ai/classify.ts), so the same question costs one call. Kept per workspace; expired rows
+// are purged hourly.
 export const aiCache = sqliteTable(
   "ai_cache",
   {
@@ -2343,10 +2857,11 @@ export const jobTypeSetting = sqliteTable(
   ],
 );
 
-// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts): a cron
-// task, an installation's queued task, or a workspace's broken integration. One row per
-// thing, by `key`. It opens on a failure and clears on the next success; alerts go out when it
-// passes its threshold, twice more over the next week while it stays open, and when it clears.
+// Something that keeps failing and that someone should hear about (src/operator/health-issues.ts):
+// a cron task, an installation's queued task, a provider's usage syncs, or a workspace's broken
+// integration. One row per thing, by `key`. It opens on a failure and clears on the next success;
+// alerts go out when it passes its threshold, twice more over the next week while it stays open,
+// and when it clears.
 export const healthIssue = sqliteTable(
   "health_issue",
   {
@@ -2357,7 +2872,8 @@ export const healthIssue = sqliteTable(
     kind: text("kind").notNull(),
     // The latest error, cut short, or what's wrong with an integration.
     error: text("error").notNull(),
-    // Failures in a row since the last success.
+    // Failures in a row since the last success, or, for a kind that waits to count as fixed
+    // (fixedAfterMs), since it was last fixed.
     failures: integer("failures").notNull(),
     firstFailedAt: integer("first_failed_at", { mode: "timestamp_ms" }).notNull(),
     // Set by the first success after failures; the row is deleted once that's been told.
@@ -2516,6 +3032,42 @@ export const workspaceBilling = sqliteTable("workspace_billing", {
   stripeSubscriptionId: text("stripe_subscription_id"),
   // Stripe's subscription status, such as active, past_due or canceled.
   subscriptionStatus: text("subscription_status"),
+  // When a subscription someone canceled stops; null while it renews.
+  cancelsAt: integer("cancels_at", { mode: "timestamp_ms" }),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+});
+
+// A workspace's auto top-up (src/auto-top-up.ts, docs/stripe.md): the card saved for it and when to
+// charge it. One row per workspace, written when someone saves a card or changes the settings. A
+// refill charges the card off-session when the spendable balance falls below the threshold.
+export const autoTopUp = sqliteTable("auto_top_up", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  enabled: integer("enabled", { mode: "boolean" }).notNull(),
+  // Whole US dollars, in cents. A refill runs when the spendable balance is below the threshold.
+  thresholdCents: integer("threshold_cents").notNull(),
+  amountCents: integer("amount_cents").notNull(),
+  // The saved card: a Stripe PaymentMethod on the workspace's customer. Null once it's removed.
+  paymentMethodId: text("payment_method_id"),
+  cardBrand: text("card_brand"),
+  cardLast4: text("card_last4"),
+  cardExpMonth: integer("card_exp_month"),
+  cardExpYear: integer("card_exp_year"),
+  // Only one refill at a time. A refill sets all three when it takes the lock and clears them only
+  // once its charge has a known outcome, and only if the attempt is still its own. A lock that
+  // passes with an attempt still set means the outcome was never seen: the next check finds that
+  // attempt's PaymentIntent on Stripe (metadata attempt_id) before anything is charged again.
+  chargingUntil: integer("charging_until", { mode: "timestamp_ms" }),
+  chargingAttemptId: text("charging_attempt_id"),
+  chargingStartedAt: integer("charging_started_at", { mode: "timestamp_ms" }),
+  // Why auto top-up turned itself off: the last refill was "declined" or "action_required" (the
+  // bank asked to authenticate), or a balance payment was refunded or disputed ("reversed",
+  // src/reversals.ts). Cleared when it's turned on again.
+  failure: text("failure", { enum: ["declined", "action_required", "reversed"] }),
+  failureMessage: text("failure_message"),
+  failedAt: integer("failed_at", { mode: "timestamp_ms" }),
+  updatedBy: text("updated_by").references(() => user.id, { onDelete: "set null" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });
 
@@ -2537,9 +3089,9 @@ export const workspacePlan = sqliteTable("workspace_plan", {
 });
 
 // Money a workspace put on its balance (src/balance.ts, docs/stripe.md): one row per credit, never
-// updated or deleted. The balance is the sum of a workspace's rows, read when needed. workspaceId
-// has no foreign key on purpose, so money already paid outlives an uninstalled or deleted
-// workspace; an operator finds it again by githubAccountId or stripeCustomerId.
+// updated or deleted. balanceMicros (src/balance.ts) works out the balance. workspaceId has no
+// foreign key on purpose, so money already paid outlives an uninstalled or deleted workspace; an
+// operator finds it again by githubAccountId or stripeCustomerId.
 export const balanceCredit = sqliteTable(
   "balance_credit",
   {
@@ -2550,7 +3102,7 @@ export const balanceCredit = sqliteTable(
     githubAccountId: integer("github_account_id").notNull(),
     // Millionths of a US dollar, like provider_spend_month.usd_micros. Always above zero.
     amountMicros: integer("amount_micros").notNull(),
-    // "stripe" for a top-up through Checkout.
+    // "stripe" for a top-up through Checkout, "auto_top_up" for a refill charged to the saved card.
     source: text("source").notNull(),
     // Makes writing a credit safe to repeat: the PaymentIntent id for Stripe.
     idempotencyKey: text("idempotency_key").notNull().unique(),
@@ -2566,10 +3118,38 @@ export const balanceCredit = sqliteTable(
   ],
 );
 
+// Money a payment's refund or dispute took off a workspace's balance, or a won dispute put back
+// (src/reversals.ts, docs/stripe.md): one row per refund, dispute or won dispute, never updated or
+// deleted. Only payments that credited the balance get one; a plan's payments don't touch it.
+// Like balance_credit, workspaceId has no foreign key, so it outlives a deleted workspace.
+export const balanceAdjustment = sqliteTable(
+  "balance_adjustment",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id").notNull(),
+    githubAccountId: integer("github_account_id").notNull(),
+    // Millionths of a US dollar, signed: below zero for a refund or dispute, above for a won dispute.
+    amountMicros: integer("amount_micros").notNull(),
+    reason: text("reason", { enum: ["refund", "dispute", "dispute_won"] }).notNull(),
+    // The balance_credit the refunded or disputed payment wrote.
+    creditId: text("credit_id").notNull(),
+    // Makes writing one safe to repeat: the Refund's id, or `dispute:` / `dispute_won:` and the
+    // Dispute's id.
+    idempotencyKey: text("idempotency_key").notNull().unique(),
+    stripeChargeId: text("stripe_charge_id").notNull(),
+    // The Refund's or the Dispute's id.
+    stripeObjectId: text("stripe_object_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("balance_adjustment_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+  ],
+);
+
 // What RelayRunner owes a partner provider for one runner lease (src/purchases.ts): one row per
 // runner it asked for, keyed by its request, whether or not the runner took a job. Written by
 // ProviderRunner once the provider reports the runner's usage as final, and never updated or
-// deleted. The amount is the provider's billed seconds at costPrice(). It's the supplier side of the
+// deleted. The amount is the provider's billed seconds at the lease's listed price (lease_price). It's the supplier side of the
 // lease; the receipt is the customer side, and only runners that took their job have one. Like
 // receipt, workspaceId has no foreign key, so a purchase outlives a deleted workspace.
 export const purchase = sqliteTable(
@@ -2579,12 +3159,13 @@ export const purchase = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The rate the provider's usage report named.
-    rate: text("rate").notNull(),
+    // The listed price the lease is priced at (provider_listed_price.id); null for a purchase
+    // written before listed prices were linked.
+    listedPriceId: text("listed_price_id"),
     billedSeconds: integer("billed_seconds").notNull(),
-    // costPrice() for the rate on the UTC day the provider accepted the runner.
+    // The listed price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds times the price a minute, rounded up. A runner the
+    // Millionths of a US dollar: billed seconds at the listed price, exact and rounded half-up once. A runner the
     // provider billed nothing for has a row with 0, so a known zero never reads as a missing one.
     amountMicros: integer("amount_micros").notNull(),
     // The runner took its job, so the lease also has a receipt.
@@ -2604,10 +3185,9 @@ export const purchase = sqliteTable(
 
 // Money set aside on a workspace's balance for one partner runner lease (src/holds.ts), keyed by
 // the lease's request. Placed before RelayRunner asks the provider, only when the spendable balance
-// (credits minus receipts minus active holds) covers it, so two picks can't spend the same money.
-// It ends settled when the lease's receipt is written, or released when the lease ends without a
-// charge; a sweep releases any still active after a day. Like receipt, workspaceId has no foreign
-// key.
+// (the balance minus active holds) covers it, so two picks can't spend the same money. It ends
+// settled when the lease's receipt is written, or released when the lease ends without a charge; a
+// sweep releases any still active after a day. Like receipt, workspaceId has no foreign key.
 export const balanceHold = sqliteTable(
   "balance_hold",
   {
@@ -2636,11 +3216,11 @@ export const balanceHold = sqliteTable(
 
 // What a workspace paid for a partner runner that took its job (src/receipts.ts): one row per
 // runner, keyed by its request, written by ProviderRunner once the provider reports the runner's
-// usage as final, and never updated or deleted. The amount is the provider's billed seconds at
-// sellPrice(), so a user pays from the same meter the provider invoices from. GitHub's job id and
-// times are copied as evidence only and never set an amount. The balance is a workspace's credits
-// minus its receipts, read when needed. Like balance_credit, workspaceId has no foreign key, so a
-// charge outlives a deleted workspace; an operator finds it again by githubAccountId.
+// usage as final, and never updated or deleted. The amount is the provider's billed seconds at the
+// lease's listed price, sold (sellMicros), so a user pays from the same meter the provider invoices
+// from. GitHub's job id and times are copied as evidence only and never set an amount. Like
+// balance_credit, workspaceId has no foreign key, so a charge outlives a deleted workspace; an
+// operator finds it again by githubAccountId.
 export const receipt = sqliteTable(
   "receipt",
   {
@@ -2648,12 +3228,13 @@ export const receipt = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     githubAccountId: integer("github_account_id").notNull(),
     provider: text("provider").notNull(),
-    // The rate the provider's usage report named.
-    rate: text("rate").notNull(),
+    // The listed price the lease is priced at (provider_listed_price.id); null for a receipt
+    // written before listed prices were linked.
+    listedPriceId: text("listed_price_id"),
     billedSeconds: integer("billed_seconds").notNull(),
-    // sellPrice() for the rate on the UTC day the provider accepted the runner.
+    // The listed price's sale price a minute, rounded (the amount is exact).
     microsPerMinute: integer("micros_per_minute").notNull(),
-    // Millionths of a US dollar: billed seconds times the price a minute, rounded up.
+    // Millionths of a US dollar: billed seconds at the listed price, sold, exact and rounded half-up once.
     amountMicros: integer("amount_micros").notNull(),
     // What the usage priced at before the charge was capped at the lease's hold or quoted rate.
     // Null when no cap applied, so amount_micros is the uncapped price.
@@ -2672,5 +3253,7 @@ export const receipt = sqliteTable(
   (table) => [
     index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
     index("receipt_github_account_id_idx").on(table.githubAccountId),
+    // A job's cost reads its receipt by job (src/ingest/job-cost.ts).
+    index("receipt_job_id_idx").on(table.jobId),
   ],
 );

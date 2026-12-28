@@ -1,0 +1,163 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "linux",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "warp-ubuntu-latest-x64-16x",
+        "warp-ubuntu-latest-x64-2x",
+        "warp-ubuntu-latest-x64-32x",
+        "warp-ubuntu-latest-x64-4x",
+        "warp-ubuntu-latest-x64-8x"
+      ],
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Listed as $0.004 a minute for a 2 vCPU runner."
+    },
+    {
+      "rate": "arm",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.0015",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "labels": [
+        "warp-ubuntu-latest-arm64-16x",
+        "warp-ubuntu-latest-arm64-2x",
+        "warp-ubuntu-latest-arm64-32x",
+        "warp-ubuntu-latest-arm64-4x",
+        "warp-ubuntu-latest-arm64-8x"
+      ],
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Listed as $0.003 a minute for a 2 vCPU runner."
+    },
+    {
+      "rate": "xfast",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.013333333333",
+      "shape": {
+        "os": "linux",
+        "arch": "arm64"
+      },
+      "tier": "xfast",
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Arm xfast runners (Linux on Apple Silicon), such as warp-ubuntu-2604-arm64-6x-xfast. Listed as $0.08 a minute for a 6 vCPU runner."
+    },
+    {
+      "rate": "xfast-x64-2x",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4
+      },
+      "tier": "xfast",
+      "labels": ["warp-ubuntu-latest-x64-2x-xfast"],
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "x64 xfast runners are priced per runner: warp-ubuntu-latest-x64-2x-xfast is 4 vCPU."
+    },
+    {
+      "rate": "xfast-x64-4x",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.012",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8
+      },
+      "tier": "xfast",
+      "labels": ["warp-ubuntu-latest-x64-4x-xfast"],
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "xfast-x64-8x",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.024",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16
+      },
+      "tier": "xfast",
+      "labels": ["warp-ubuntu-latest-x64-8x-xfast"],
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "xfast-x64-16x",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.048",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 26
+      },
+      "tier": "xfast",
+      "labels": ["warp-ubuntu-latest-x64-16x-xfast"],
+      "from": "2026-11-27",
+      "source": "https://www.warpbuild.com/pricing"
+    },
+    {
+      "rate": "windows",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.004",
+      "shape": {
+        "os": "windows",
+        "arch": "x64"
+      },
+      "labels": [
+        "warp-windows-latest-x64-16x",
+        "warp-windows-latest-x64-32x",
+        "warp-windows-latest-x64-4x",
+        "warp-windows-latest-x64-8x"
+      ],
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Listed as $0.016 a minute for a 4 vCPU runner."
+    },
+    {
+      "rate": "macos",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.013333333333",
+      "shape": {
+        "os": "macos",
+        "arch": "arm64"
+      },
+      "labels": ["warp-macos-latest-arm64-12x", "warp-macos-latest-arm64-6x"],
+      "from": "2026-11-11",
+      "source": "https://www.warpbuild.com/pricing",
+      "note": "Listed as $0.08 a minute for a 6 vCPU runner."
+    }
+  ]
+}

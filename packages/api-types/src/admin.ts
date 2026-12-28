@@ -32,6 +32,11 @@ export interface PendingPrice {
   source: string | null;
   /** What jobs are priced at on that day now. */
   current: number | null;
+  /**
+   * Whether it held a price file's read, which approving puts in force. Otherwise it only says a
+   * page or version 1 file differs from our copy, which a PR to the copy fixes.
+   */
+  held: boolean;
 }
 
 /** The price check's last run on one provider's page. */

@@ -348,6 +348,63 @@ describe("adding GitHub runners", () => {
     expect(Date.now() - Date.parse(lastJobAt!)).toBeLessThan(3 * 3_600_000);
   });
 
+  test("reads a busy org's jobs a day at a time, and only until each runner is found", async () => {
+    const { cookie, installationId } = await setup();
+    const DAY = 24 * 3_600_000;
+    const completedAt = new Date(Date.now() - 3 * DAY);
+    await createDb(env.DB)
+      .insert(schema.jobTiming)
+      .values({
+        id: installationId * 10 + 1,
+        installationId,
+        repositoryId: 1,
+        repositoryFullName: "acme/app",
+        runId: 1,
+        runAttempt: 1,
+        name: "build",
+        labels: ["self-hosted"],
+        runnerName: "atticus-mac-mini",
+        startedAt: completedAt,
+        completedAt,
+      });
+    const windows: number[] = [];
+    const prepare = env.DB.prepare.bind(env.DB);
+    const spy = vi.spyOn(env.DB, "prepare").mockImplementation((query) => {
+      const statement = prepare(query);
+      if (!/runner_name" as name/.test(query)) return statement;
+      const bind = statement.bind.bind(statement);
+      statement.bind = (...values) => {
+        windows.push(Number(values[2]) - Number(values[1]));
+        return bind(...values);
+      };
+      return statement;
+    });
+    try {
+      const list = async () => {
+        windows.length = 0;
+        const response = await testing.call(env, "/machines/github-runners?groups=false", cookie);
+        const { orgs } = (await response.json()) as {
+          orgs: { runners: { lastJobAt: string | null }[] }[];
+        };
+        return orgs[0].runners.map((each) => each.lastJobAt);
+      };
+      // Today and the three days before it, then no more.
+      expect(await list()).toEqual([completedAt.toISOString()]);
+      expect(windows).toEqual([DAY, DAY, DAY, DAY]);
+
+      // Once it's added, nothing shows its last job, so nothing is read.
+      const added = await testing.call(env, "/machines/github-runners", cookie, {
+        installationId,
+        runnerIds: [11],
+      });
+      expect(added.status).toBe(200);
+      expect(await list()).toEqual([null]);
+      expect(windows).toEqual([]);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test("groups=false reads only the runner list, for the found card", async () => {
     const { cookie } = await setup();
     const before = routerReads;

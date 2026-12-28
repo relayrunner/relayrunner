@@ -37,7 +37,8 @@ export async function checkDeadLetterGrowth(
     env,
     {
       slack: `:rotating_light: ${count} GitHub webhook deliveries were dead-lettered in the past hour (alert at ${threshold}). ${slackLink(page, "Inspect and replay them")}.`,
-      email: { template: "dead-letter-alert", context: { count, threshold } },
+      kind: "dead-letter-alert",
+      emails: [{ template: "dead-letter-alert", context: { count, threshold } }],
     },
     fetcher,
   );

@@ -28,13 +28,13 @@ export function sampleRepoChecks(): RepoChecksView {
       },
       {
         ...none,
-        repository: "acme/web",
+        repository: "acme/ios",
         path: ".github/relayrunner.yml",
         error: 'checks: Unrecognized key: "pr-titel"',
       },
     ],
-    checked: 12,
-    total: 12,
+    checked: 6,
+    total: 6,
     lintAvailable: false,
   };
 }

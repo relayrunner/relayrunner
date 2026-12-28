@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "tuist",
+  "name": "Tuist",
+  "summary": "Apple silicon macOS and Linux x64 runners for GitHub Actions, next to Tuist's build cache, billed per minute.",
+  "labels": "tuist-<profile>, such as tuist-macos or tuist-linux",
+  "example": "tuist-macos",
+  "setup": "Create a Tuist organization at tuist.dev, install the Tuist GitHub App on your GitHub organization from its Integrations tab, and connect a Tuist project to the repository. Every organization starts with the tuist-macos and tuist-linux profiles.",
+  "dashboardUrl": "https://tuist.dev",
+  "docsUrl": "https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["tuist-"],
+    "appSlug": "tuist",
+    "skipsPersonalAccounts": true
+  }
+}

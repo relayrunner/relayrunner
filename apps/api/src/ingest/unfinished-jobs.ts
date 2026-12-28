@@ -5,6 +5,7 @@
 // for the jobs left open longer than UNFINISHED_AFTER_MS and saves the answer as the webhook
 // would have.
 
+import { copyToHistory } from "../history/copy-queue.ts";
 import { toWebhookMessage, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, gt, isNull, lt } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -72,6 +73,7 @@ export async function settleUnfinishedJobs(env: Env, now = Date.now()) {
       if (!payload) {
         // The run was deleted: nothing will ever finish it.
         await db.delete(timing).where(and(eq(timing.id, job.id), isNull(timing.completedAt)));
+        copyToHistory({ jobTiming: [job.id] });
         return "gone";
       }
       return (await saveJob(db, job, payload, now)) ? "settled" : "still_open";
@@ -143,5 +145,6 @@ async function saveJob(
       .update(schema.jobTiming)
       .set({ updatedAt: new Date(now) })
       .where(eq(schema.jobTiming.id, job.id));
+  copyToHistory({ jobTiming: [job.id] });
   return finished;
 }

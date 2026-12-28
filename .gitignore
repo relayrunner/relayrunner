@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The public demo's build (docs/demo.md).
+dist-demo/
 coverage/
 .DS_Store
 

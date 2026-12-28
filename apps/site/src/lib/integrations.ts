@@ -15,19 +15,9 @@ import {
   type ProviderId,
 } from "@relayrunner/providers";
 
-/** The runner clouds added on 2026-11-17, named here so their pages exist whichever list holds them. */
-export const NEWER_CLOUD_IDS = [
-  "starsling",
-  "monkci",
-  "runloft",
-  "latchkey",
-  "berrybox",
-  "celesto",
-  "instabox",
-] as const satisfies readonly ProviderId[];
-
 export const INTEGRATION_IDS = [
-  ...new Set([...HOSTED_PROVIDER_IDS, ...NEWER_CLOUD_IDS, "github"] as const),
+  ...HOSTED_PROVIDER_IDS,
+  "github",
 ] as const satisfies readonly ProviderId[];
 
 export type IntegrationId = (typeof INTEGRATION_IDS)[number];
@@ -71,6 +61,9 @@ const INTROS: Record<IntegrationId, string> = {
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
     "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
+  tuist:
+    "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
+  beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
@@ -191,6 +184,38 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "What's on a Heaven runner?",
         a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
+      },
+    ],
+  },
+  tuist: {
+    faqs: [
+      {
+        q: "How far do Tuist's free minutes go?",
+        a: "Every plan includes 100 macOS minutes and 2,500 Linux minutes a month. Linux minutes count on a 2 vCPU · 8 GB runner such as tuist-linux, so bigger runners use them faster. On Air, the free plan, jobs stop at the free minutes and you need no card. On Pro, minutes past them cost from $0.05 on macOS and $0.001 on Linux.",
+      },
+      {
+        q: "How do I set Tuist up?",
+        a: "Create an organization at tuist.dev, install the Tuist GitHub App from its Integrations tab on your GitHub organization, and connect a Tuist project to the repository. Tuist runs jobs only from repos that belong to a GitHub organization.",
+      },
+      {
+        q: "Which runners does Tuist have?",
+        a: "Every account starts with two profiles: tuist-macos, 8 vCPU and 24 GB on an M5 Pro with Xcode picked on the profile, and tuist-linux, 2 vCPU and 8 GB on Ubuntu 24.04 x64. Other sizes and Xcode versions are profiles you make, each with its own tuist-<name> label. RelayRunner prices only the two defaults, at their default sizes.",
+      },
+    ],
+  },
+  beam: {
+    faqs: [
+      {
+        q: "Is there a free tier?",
+        a: "No. Beam's Developer plan is $20 a month and includes $20 of usage, which is about 6,600 minutes on a 2 vCPU runner. The included usage covers everything you run on Beam and expires each month. Credit you buy on top doesn't expire.",
+      },
+      {
+        q: "How many jobs can Beam run at once?",
+        a: "The Developer plan runs up to 30 vCPUs at once, so seven 4 vCPU jobs, and Team runs up to 1,000. Everything running in your Beam workspace counts toward that. A workspace also runs up to 100 runners at once by default. Past a limit, or with no credit left, Beam leaves new jobs queued.",
+      },
+      {
+        q: "Which runners does Beam have?",
+        a: "Linux x64 only, on Ubuntu 24.04 with Docker: 2, 4, 8, 16 or 32 vCPU, with 4 GB of memory a vCPU and 50 GB of disk. Labels look like beam-4vcpu-ubuntu-2404.",
       },
     ],
   },
@@ -328,4 +353,4 @@ export const INTEGRATIONS = INTEGRATION_IDS.map(integration);
 /** Where people suggest a provider we don't support yet: a GitHub issue, or email. */
 export const SUGGEST_ISSUE_URL =
   "https://github.com/relayrunner/relayrunner/issues/new?title=Integration%20request%3A%20";
-export const SUGGEST_EMAIL = "mailto:feedback@relayrunner.app?subject=Integration%20request";
+export const SUGGEST_EMAIL = "mailto:feedback@relayrunner.dev?subject=Integration%20request";

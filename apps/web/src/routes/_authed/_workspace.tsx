@@ -24,6 +24,7 @@ import {
   GaugeIcon,
   ReceiptTextIcon,
   HistoryIcon,
+  LayoutDashboardIcon,
   LoaderCircleIcon,
   type LucideIcon,
   MailIcon,
@@ -44,15 +45,24 @@ import {
   WaypointsIcon,
   WebhookIcon,
 } from "lucide-react";
-import { lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { Fragment, lazy, type ReactNode, Suspense, useEffect, useMemo, useState } from "react";
+import { COLLAPSED_KEY } from "@/components/app-pending";
 import { SectionBoundary } from "@/components/error-boundary";
 import { FeedbackPopover } from "@/components/feedback-popover";
 import { PagePending } from "@/components/page-pending";
-import { HISTORY_TABS, PERFORMANCE_TABS, type Tab, USAGE_TABS } from "@/components/page-tabs";
+import {
+  billingTabs,
+  HISTORY_TABS,
+  PERFORMANCE_TABS,
+  type Tab,
+  USAGE_TABS,
+} from "@/components/page-tabs";
+import { DemoNotice } from "@/components/demo-notice";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
 import { StatusBanner, StatusLink } from "@/components/service-status";
+import { TrialBanner } from "@/components/trial-banner";
 import { parseWorkflowParam } from "@/lib/workflow-ref";
 import {
   RUNNER_DEFAULT_RANGE,
@@ -64,17 +74,18 @@ import { Sheet, SheetContent, SheetTitle, SheetTrigger } from "@/components/ui/s
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkspaceMark, WorkspaceMenu } from "@/components/workspace-menu";
 import { setWorkspace } from "@/lib/analytics";
+import { api } from "@/lib/api";
 import { authDisabled } from "@/lib/auth-client";
 import { loadFlags } from "@/lib/flags";
 import { isGitHubOutcome } from "@/lib/github";
 import { FIXED_STATUS } from "@relayrunner/providers/catalog";
 import { catalogProviders, loadProviderCatalog, providerInfo } from "@/lib/provider-catalog";
 import { canManage, isOperator } from "@/lib/roles";
-import type { FlagKey } from "@relayrunner/api-types";
+import type { FlagKey, PlanUsage } from "@relayrunner/api-types";
 import { textParam } from "@/lib/search-params";
 import { rangeOrDaysParam, type TimeRange, timeRangeParam } from "@/lib/time-range";
 import { readChoice, readFlag, saveChoice, saveFlag } from "@/lib/stored-flag";
-import { useFlag } from "@/lib/use-flag";
+import { Flag, useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 import {
   awaitingOwner,
@@ -94,17 +105,19 @@ const WorkflowSheet = lazy(() =>
   import("@/components/workflow-sheet").then((m) => ({ default: m.WorkflowSheet })),
 );
 
-const devWorkspace: CurrentWorkspace = {
+/** The workspace while sample data answers: the dev preview and the public demo. */
+const sampleWorkspace: CurrentWorkspace = {
   workspace: {
     id: "dev",
-    name: "Dev workspace",
-    slug: "dev",
-    logo: "https://github.com/relayrunner.png?size=96",
-    createdAt: new Date(0).toISOString(),
+    name: "Acme",
+    slug: "acme",
+    logo: null,
+    createdAt: "2026-09-14T00:00:00Z",
   },
   role: "owner",
   installations: [],
   provider: null,
+  trial: null,
 };
 
 // Pathless layout for pages that act on a workspace. Sends users without one to /welcome (installing
@@ -144,12 +157,15 @@ export const Route = createFileRoute("/_authed/_workspace")({
   },
   beforeLoad: async ({ context, location }) => {
     if (authDisabled || !context.session) {
-      // The dev preview's sample catalog labels some providers Verified or Community.
       const [flags] = await Promise.all([
-        loadFlags(devWorkspace.workspace.id),
+        loadFlags(sampleWorkspace.workspace.id),
         loadProviderCatalog(),
       ]);
-      return { current: devWorkspace, flags };
+      // `?sample=paid-trial` is on a trial, as its Plan page says (lib/sample/usage.ts).
+      const usage = authDisabled ? await api<PlanUsage>("/usage/plan") : null;
+      const trial = usage?.trial ? { plan: usage.name, endsAt: usage.endsAt! } : null;
+      const current = { ...sampleWorkspace, trial };
+      return { current, flags };
     }
     // A link naming a workspace switches to it first, so it opens where it was made.
     const named = textParam((location.search as { workspace?: unknown }).workspace);
@@ -164,7 +180,7 @@ export const Route = createFileRoute("/_authed/_workspace")({
     try {
       // Pages name providers synchronously from the catalog, so it's loaded before any renders.
       // Both are read once and kept (lib/session.ts), so later navigations don't wait on them.
-      // Feature flags too (lib/flags.ts), so pages and their guards check them synchronously.
+      // Feature flags too (lib/flags.tsx), so pages and their guards check them synchronously.
       const [current, , flags] = await Promise.all([
         cachedWorkspace(workspaceId),
         loadProviderCatalog(),
@@ -177,8 +193,8 @@ export const Route = createFileRoute("/_authed/_workspace")({
       throw redirect({ to: "/welcome" });
     }
   },
-  // The first page load shows nothing until the guards are done, rather than a page skeleton
-  // without the app around it. Later navigations reuse their answer, so only the page is pending.
+  // Nothing until the guards are done: a skeleton shown here would stay up, over the sidebar, until
+  // the page inside has loaded too. The first load draws the app's frame meanwhile (AppPending).
   pendingMs: Infinity,
   component: WorkspaceLayout,
 });
@@ -226,15 +242,8 @@ const settingsNav = [
     items: [
       { to: "/settings/general", label: "General", icon: SlidersHorizontalIcon },
       { to: "/settings/members", label: "Members", icon: UsersIcon },
-      { to: "/settings/plan", label: "Plan", icon: GaugeIcon },
-      // Partner compute's prepaid balance: owners and admins, behind its flag.
-      {
-        to: "/settings/balance",
-        label: "Balance",
-        icon: WalletIcon,
-        flag: "provider-api",
-        managers: true,
-      },
+      // Until paid plans launch; then the plan is Billing's Plan tab.
+      { to: "/settings/plan", label: "Plan", icon: GaugeIcon, hiddenBy: "billing" },
     ],
   },
   {
@@ -258,7 +267,12 @@ const settingsNav = [
 }[];
 
 /** A settings page that shows only while its flag is on, or only to owners and admins. */
-type SettingsNavItem = NavItem & { flag?: FlagKey; managers?: boolean };
+type SettingsNavItem = NavItem & {
+  flag?: FlagKey;
+  /** A flag that, when on, hides the page because it has moved. */
+  hiddenBy?: FlagKey;
+  managers?: boolean;
+};
 
 // The provider console's pages, shown in place of the workspace nav under /provider.
 const providerNav = [
@@ -276,9 +290,6 @@ const navActiveParent = { className: "font-medium text-sidebar-accent-foreground
 const iconButton =
   "flex items-center justify-center rounded-md text-sidebar-foreground outline-none transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
-// Whether the sidebar is collapsed to icons, kept per browser. Phones get a top bar with a menu instead.
-// The sidebar's children style themselves off its data-collapsed attribute (the sidebar group).
-const COLLAPSED_KEY = "relayrunner:sidebar:collapsed";
 // Whether an operator opened the Admin group, kept per browser. Closed until they do.
 const ADMIN_OPEN_KEY = "relayrunner:sidebar:admin-open";
 // Whether the provider consoles show in the sidebar, kept per browser. Open until closed.
@@ -295,7 +306,7 @@ function WorkspaceLayout() {
   const { user, current } = Route.useRouteContext();
   const { runner, runnerRange, wf, wfRange } = Route.useSearch();
   const workflow = useMemo(() => parseWorkflowParam(wf), [wf]);
-  const showAdmin = authDisabled || isOperator(user);
+  const showAdmin = isOperator(user);
   const matchRoute = useMatchRoute();
   const inSettings = matchRoute({ to: "/settings", fuzzy: true });
   // The console's provider: the workspace's own, or the one an operator opened.
@@ -343,9 +354,10 @@ function WorkspaceLayout() {
           )}
         </MobileMenu>
       </header>
+      {/* Collapsed, it scrolls without a scrollbar, which would take the width its icons need. */}
       <aside
         data-collapsed={collapsed || undefined}
-        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 sm:flex"
+        className="group/sidebar sticky top-0 hidden h-screen flex-col gap-6 overflow-y-auto border-r border-sidebar-border bg-sidebar px-3 py-5 data-[collapsed]:px-2 data-[collapsed]:[scrollbar-width:none] sm:flex"
       >
         {inSettings ? (
           <SettingsNav workspace={current.workspace} />
@@ -371,6 +383,8 @@ function WorkspaceLayout() {
           on long ones. */}
       <main className="flex min-w-0 flex-col">
         <StatusBanner />
+        {import.meta.env.DEMO && <DemoNotice />}
+        {current.trial && <TrialBanner trial={current.trial} />}
         <div className="flex-1 p-4 sm:p-8">
           <OwnerPending current={current} />
           {/* From the click on another workspace until its page has loaded, so the old
@@ -440,8 +454,17 @@ function PageNav({
   return (
     <>
       <nav className="flex flex-col gap-0.5 px-1 group-data-[collapsed]/sidebar:px-0">
+        <Flag name="overview">
+          <NavLink
+            item={{ to: "/overview", label: "Overview", icon: LayoutDashboardIcon }}
+            collapsed={collapsed}
+          />
+        </Flag>
         {nav.map((item) => (
-          <NavLink key={item.to} item={item} collapsed={collapsed} />
+          <Fragment key={item.to}>
+            <NavLink item={item} collapsed={collapsed} />
+            {item.to === "/providers" && <BillingNavLink collapsed={collapsed} />}
+          </Fragment>
         ))}
       </nav>
       <nav aria-label="Analytics" className="px-1 group-data-[collapsed]/sidebar:px-0">
@@ -652,11 +675,13 @@ function OwnerPending({ current }: { current: CurrentWorkspace }) {
 function SettingsNav({ workspace }: { workspace: { name: string; logo: string | null } }) {
   const { flags, current } = Route.useRouteContext();
   const shown = (item: SettingsNavItem) =>
-    (!item.flag || flags[item.flag]) && (!item.managers || canManage(current.role));
+    (!item.flag || flags[item.flag]) &&
+    (!item.hiddenBy || !flags[item.hiddenBy]) &&
+    (!item.managers || canManage(current.role));
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
@@ -685,7 +710,7 @@ function ProviderNav({ provider }: { provider: string }) {
   return (
     <div className="grid gap-5 px-1">
       <Link
-        to="/runners"
+        to="/overview"
         className="inline-flex items-center gap-1.5 px-2.5 text-sm text-muted-foreground hover:text-foreground"
       >
         <ArrowLeftIcon aria-hidden className="size-4" />
@@ -739,9 +764,31 @@ function ComingSoonNavItem({ icon: Icon, label }: { icon: LucideIcon; label: str
 const navItem =
   "flex items-center gap-2.5 group-data-[collapsed]/sidebar:justify-center group-data-[collapsed]/sidebar:px-0";
 
+/**
+ * Billing, under Providers: the balance and spend that pay for partner runners, and the plan. Only
+ * while one of its tabs' flags is on, and with those tabs listed when there's more than one.
+ */
+function BillingNavLink({ collapsed }: { collapsed: boolean }) {
+  const { flags, current } = Route.useRouteContext();
+  const tabs = billingTabs(flags, canManage(current.role));
+  if (tabs.length === 0) return null;
+  return (
+    <NavLink
+      item={{
+        to: "/billing",
+        label: "Billing",
+        icon: WalletIcon,
+        tabs: tabs.length > 1 ? tabs : undefined,
+      }}
+      collapsed={collapsed}
+    />
+  );
+}
+
 /** A page in the sidebar: icon and name, or just the icon with the name on hover when collapsed. */
 function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
-  const awaiting = useAwaitingSetup(item.setup);
+  const { current } = Route.useRouteContext();
+  const awaiting = useAwaitingSetup(current.workspace.id, item.setup);
   if (item.tabs && !collapsed) return <NavLinkWithTabs item={item} tabs={item.tabs} />;
   const { to, label, icon: Icon } = item;
   return (
@@ -765,7 +812,8 @@ function NavLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
 
 /**
  * Marks a page whose setup step isn't done yet: no runner, or no job through the Router. Blue, so it
- * stays apart from green (live and actions) and reads as a next step rather than a warning.
+ * stays apart from green (live and actions) and reads as a next step rather than a warning. Hiding
+ * the page's setup cards hides it too.
  */
 function SetupCue() {
   return (
@@ -854,14 +902,17 @@ function SidebarFoot({
         item={{ to: "/settings", label: "Settings", icon: SettingsIcon }}
         collapsed={collapsed}
       />
-      <CollapsedTooltip label="Feedback" collapsed={collapsed}>
-        <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
-          <button type="button" className={cn(navLink, navItem, "w-full")}>
-            <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
-            <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
-          </button>
-        </FeedbackPopover>
-      </CollapsedTooltip>
+      {/* Nothing would receive it in the demo. */}
+      {!import.meta.env.DEMO && (
+        <CollapsedTooltip label="Feedback" collapsed={collapsed}>
+          <FeedbackPopover side={inMenu ? "top" : "right"} align={inMenu ? "start" : "end"}>
+            <button type="button" className={cn(navLink, navItem, "w-full")}>
+              <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
+              <span className="group-data-[collapsed]/sidebar:sr-only">Feedback</span>
+            </button>
+          </FeedbackPopover>
+        </CollapsedTooltip>
+      )}
       <CollapsedTooltip label="Docs" collapsed={collapsed}>
         <a href={DOCS_URL} className={cn(navLink, navItem)}>
           <BookOpenIcon aria-hidden className="size-4 shrink-0" />

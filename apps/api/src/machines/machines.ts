@@ -25,20 +25,20 @@ import type { MachineSharing } from "@relayrunner/activity";
 import { isolatedLabels, machineLabels } from "../routing/routing.ts";
 import { log } from "../log.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
+import { sha256Hex } from "../sha256.ts";
 
 // Machine tokens: what `relayrunner connect` holds after enrolling, and sends on the MachineLink
 // WebSocket upgrade. Only their SHA-256 is stored, so a leaked database can't impersonate a
 // machine. The prefix makes them easy to spot in logs and secret scanners.
 export const MACHINE_TOKEN_PREFIX = "rrm_";
 
+/** Whether `token` is shaped like a machine's, not whether it's a valid one. */
+export const isMachineToken = (token: string | null | undefined): token is string =>
+  token?.startsWith(MACHINE_TOKEN_PREFIX) ?? false;
+
 export function generateMachineToken() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
   return MACHINE_TOKEN_PREFIX + base64Url(bytes);
-}
-
-export async function sha256Hex(value: string) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 /**
@@ -48,7 +48,7 @@ export async function sha256Hex(value: string) {
  * token stops working. That covers a `token_saved` that never arrived.
  */
 export async function verifyMachineToken(db: Db, token: string | null | undefined) {
-  if (!token?.startsWith(MACHINE_TOKEN_PREFIX)) return null;
+  if (!isMachineToken(token)) return null;
   const hash = await sha256Hex(token);
   const [machine] = await db
     .select()
@@ -565,6 +565,15 @@ export async function recordMacAppFirstUse(
       return [];
     });
   if (saved.length > 0) await enqueueOperatorPing({ kind: "mac_app", userId: machine.userId });
+}
+
+/** Whether the user has run the Mac app on any computer, even one since removed. */
+export async function hasUsedMacApp(db: Db, userId: string) {
+  const [row] = await db
+    .select({ userId: schema.macAppFirstUse.userId })
+    .from(schema.macAppFirstUse)
+    .where(eq(schema.macAppFirstUse.userId, userId));
+  return row !== undefined;
 }
 
 /**

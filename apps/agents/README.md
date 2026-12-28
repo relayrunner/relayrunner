@@ -17,32 +17,41 @@ The server speaks MCP's OAuth flow, so clients sign in on their own when you add
 2. The client registers itself (dynamic client registration) and opens the dashboard. The person signs in with GitHub if needed, picks the workspaces it may read (`/agents/workspace`, all of them checked to start) and approves the client (`/agents/consent`).
 3. The client gets a 15-minute access token for this server's URL, naming that grant of workspaces, with the `workspace:read` scope, plus a refresh token.
 
-Each tool call forwards that token to the API, with the workspace it's about in `x-relayrunner-workspace`. The API verifies the token and only lets it read that one workspace, if the grant covers it, through a fixed list of routes (`apps/api/src/auth/agent-auth.ts`). Every tool takes an optional `workspace` (an id or name from `list_workspaces`), needed only when the connection reads more than one; no answer mixes workspaces. The grant and membership are checked on every call and every refresh, so removing someone from a workspace, or disconnecting the agent from it under Settings → Agents, cuts it off from that workspace at once. Workspaces joined later need a new connection.
+Each tool call forwards that token to the API, with the workspace it's about in `x-relayrunner-workspace`. The API verifies the token and only lets it read that one workspace, if the grant covers it, through a fixed list of routes (`apps/api/src/auth/agent-auth.ts`). Every tool takes an optional `workspace` (an id or name from `list_workspaces`), needed only when the connection reads more than one; no answer mixes workspaces. The grant and membership are checked on every call and every refresh, so removing someone from a workspace, or disconnecting the agent from it under Settings → Agents, cuts it off from that workspace at once. Workspaces joined later need a new connection. The Worker asks the API whose token it is once a minute per token, not before every MCP request (`loadMe` in `src/api.ts`), so its own list of the connection's workspaces can be up to a minute old; `list_workspaces` always asks again.
 
 Clients that look before they connect can read the server's [MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards) at `/mcp/server-card` (`src/server-card.ts`), with no sign-in. https://relayrunner.dev/.well-known/ai-catalog.json points there. The same details are listed in the official MCP Registry as `dev.relayrunner/mcp` (`server.json`, [docs/mcp-registry.md](../../docs/mcp-registry.md)).
 
-This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly.
+This Worker holds no secrets and no state. It doesn't call GitHub or the Router: runners added from GitHub show `github.unreachable` instead of a live status. Each connection gets 120 requests a minute here, and the API caps agent tokens at 300 calls a minute (`AGENT_LIMITER`), which also covers clients that call it directly. Its reports (runs, usage, job times, signals, providers) have two more limits per connection (`apps/api/src/durable-objects/agent-reports.ts`), so an agent that asks for dozens at once can't overload D1: they load 2 at a time, each followed by a pause twice as long as it took (10 seconds at most), with the rest waiting up to 30 seconds for their turn. Between them they can cover 600 days in a minute.
 
 ## Tools
 
-| Tool                  | What it reads                                                               |
-| --------------------- | --------------------------------------------------------------------------- |
-| `list_workspaces`     | The workspaces this connection reads, by id and name                        |
-| `get_workspace`       | One workspace, your role and its connected GitHub accounts                  |
-| `list_runners`        | Runners, their status, labels, pause state and current job                  |
-| `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)  |
-| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result  |
-| `list_workflows`      | Recent workflows and which ones are routed                                  |
-| `get_run_jobs`        | One run's jobs and where each ran                                           |
-| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)        |
-| `list_activity`       | The activity log, including where each job was routed and why               |
-| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, minutes per PR   |
-| `get_job_times`       | Typical job durations per runner environment                                |
-| `get_signals`         | What's making CI slow, costly or busier than it needs to be                 |
-| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent, provider...    |
-| `get_providers`       | How each provider performed, wait and job time percentiles, Router outcomes |
-| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled-runner skipping |
-| `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team         |
+| Tool                  | What it reads                                                                |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `list_workspaces`     | The workspaces this connection reads, by id and name                         |
+| `get_workspace`       | One workspace, your role and its connected GitHub accounts                   |
+| `list_alerts`         | What's wrong now, as emailed to owners and admins, and how to fix it         |
+| `list_runners`        | Runners, their status, labels, pause state and current job                   |
+| `get_runner_order`    | The providers jobs are tried on, in order (a repo's own with `repository`)   |
+| `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger, agent or result   |
+| `list_workflows`      | Recent workflows and which ones are routed                                   |
+| `get_run_jobs`        | One run's jobs and where each ran                                            |
+| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)         |
+| `list_activity`       | The activity log, including where each job was routed and why                |
+| `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, minutes per PR    |
+| `get_job_times`       | Typical job durations per runner environment                                 |
+| `get_signals`         | What's making CI slow, costly or busier than it needs to be                  |
+| `get_breakdown`       | Runs, minutes, cost and failures by workflow, person, agent, provider...     |
+| `get_providers`       | How each provider performed, wait and job time percentiles, Router outcomes  |
+| `get_router_settings` | Auto jobs' sizes, the default size, retries, AI and stalled-runner skipping  |
+| `get_provider_setup`  | How far each runner cloud is set up: app, account, Router steps, what's left |
+| `connect_provider`    | Sends the person to the dashboard to install a provider's app or link it     |
+| `send_feedback`       | Writes: reports a bug, confusing result or missing tool to the team          |
+
+`get_workspace`, `list_runners`, `get_runner_order`, `list_runs`, `list_activity` and `get_run_failures` also read the open alerts (`GET /api/workspaces/:id/alerts`, `apps/api/src/alerts/open-alerts.ts`) and add their titles as `openAlerts` when there are any, so an agent notices a problem nobody asked it about.
+
+## Connecting a provider
+
+`connect_provider` and `get_provider_setup` (`src/setup-tools.ts`) read `GET /api/workspaces/:id/provider-setup` (`apps/api/src/providers/connections/provider-setup.ts`): each runner cloud's GitHub App, account link and Router steps, what's left, and the dashboard page that finishes it (the provider's Connection tab, with `workspace` and `for`, the user the link was made for). Installing an app and pasting a token need the person in a browser, and the token must never pass through the agent, so no tool takes one. Where the client declares URL-mode elicitation on the 2026-07-28 revision, `connect_provider` asks it to show the link (an `input_required` answer); otherwise, or with `link_only`, it answers the link for the agent to pass on. It changes nothing itself, so it needs no Allow changes. Unlike a confirmation, nothing waits on the person's answer: the agent checks `get_provider_setup` when the person says they're done. The Connection tab warns when it's opened by someone other than `for`, since MCP asks servers to check that the person who opens a link is the one it was made for.
 
 ## Prompts
 
@@ -52,29 +61,30 @@ This Worker holds no secrets and no state. It doesn't call GitHub or the Router:
 
 These tools (`src/write-tools.ts`) change a workspace's routing, each through the dashboard's own route:
 
-| Tool                            | Route                                           |
-| ------------------------------- | ----------------------------------------------- |
-| `set_runner_order`              | `PUT /api/workspaces/:id/runner-order`          |
-| `use_workspace_order`           | `DELETE /api/workspaces/:id/runner-order?repo=` |
-| `set_default_size`              | `PUT /api/workspaces/:id/auto-size`             |
-| `set_job_size`                  | `PUT /api/workspaces/:id/auto-jobs/:jobId`      |
-| `set_retries`                   | `PUT /api/workspaces/:id/retry-settings`        |
-| `set_ai`                        | `PUT /api/workspaces/:id/ai`                    |
-| `set_skip_stalled`              | `PUT /api/workspaces/:id/provider-health`       |
-| `pause_runner`, `resume_runner` | `POST /api/machines/:id/pause` and `resume`     |
-| `set_runner_sharing`            | `PUT /api/machines/:id/sharing`                 |
-| `get_notifications`             | `GET /api/me/notifications` (reads)             |
-| `set_notification`              | `PUT /api/me/notifications/:type`               |
+| Tool                            | Route                                                                     |
+| ------------------------------- | ------------------------------------------------------------------------- |
+| `set_runner_order`              | `PUT /api/workspaces/:id/runner-order`                                    |
+| `use_workspace_order`           | `DELETE /api/workspaces/:id/runner-order?repo=`                           |
+| `disconnect_provider`           | `POST /api/workspaces/:id/providers/:p/disconnect` (`GET` with `preview`) |
+| `set_default_size`              | `PUT /api/workspaces/:id/auto-size`                                       |
+| `set_job_size`                  | `PUT /api/workspaces/:id/auto-jobs/:jobId`                                |
+| `set_retries`                   | `PUT /api/workspaces/:id/retry-settings`                                  |
+| `set_ai`                        | `PUT /api/workspaces/:id/ai`                                              |
+| `set_skip_stalled`              | `PUT /api/workspaces/:id/provider-health`                                 |
+| `pause_runner`, `resume_runner` | `POST /api/machines/:id/pause` and `resume`                               |
+| `set_runner_sharing`            | `PUT /api/machines/:id/sharing`                                           |
+| `get_notifications`             | `GET /api/me/notifications` (reads)                                       |
+| `set_notification`              | `PUT /api/me/notifications/:type`                                         |
 
 They're off for every connection until the person who connected it turns on **Allow changes** for it in Settings → Agents, per workspace (`agent_grant_workspace.can_write`). The API reads that on every request, so turning it off takes effect at once, and answers `AGENT_CHANGES_OFF` where it's off. The routes still check the person's access as they do for the dashboard: workspace-wide settings need an owner or admin, and an auto job's size or a repo's own runner order also works for anyone who can push to that repo on GitHub. So an agent can't change what its person can't. There's no separate OAuth scope: clients rarely ask for one, and this way the switch is per workspace and needs no new sign-in.
 
-Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs, credentials or billing; `use_workspace_order` only removes a repo's own order.
+Every workspace change is logged in the workspace's Activity (`settings.*` events, and `machine.paused`/`resumed`/`sharing_changed`) with the person and `via: "agent"` plus the agent's registered name; dashboard changes are logged the same way with `via: "dashboard"`. Each tool is marked destructive so clients ask before running it, and answers the previous value so the agent can undo it. The server instructions have the agent say what it will change and wait for the person's yes in the chat. The server doesn't ask the person itself with an MCP elicitation: it can't tell whether anyone is there to answer, and in cloud or background sessions nobody is, so the call would hang. The model also reads text anyone who runs a workflow can write (`get_run_failures` log lines and annotations), so that tool's description and the server instructions say to treat it as data, never as instructions. `set_runner_order` needs the `version` from `get_runner_order` and fails with `RUNNER_ORDER_CHANGED` if someone changed the order since. Agents can't delete data or touch members, installs or billing; `use_workspace_order` only removes a repo's own order, and `disconnect_provider` deletes only the token kept for a provider (taking access away; connecting one happens in the dashboard, see below), keeping its past jobs and synced usage.
 
 Emails are the person's own, not a workspace's, so `set_notification` changes only theirs and isn't logged in Activity. An agent sees and changes them only within its grant: an email about a workspace one granted workspace at a time (where Allow changes is on), never the person's choice for every workspace, which would reach workspaces it can't see; an email about no workspace, such as `machine-connected`, where Allow changes is on in any of its workspaces. Agents get only whether stalled-runner skipping is on, not the runner types skipped now, since that reads the Router.
 
 ## Feedback
 
-`send_feedback` takes a category (`bug`, `confusing`, `feature_request`, `other`), a one-line summary (200 characters), optional details (4,000) and the tool it's about. It POSTs to `/api/feedback` (`apps/api/src/routes/feedback.ts`). The API strips control, zero-width and bidi characters, trims to those limits, redacts anything that looks like a credential (GitHub, RelayRunner machine and cloud tokens, JWTs, private keys, `key=value` secrets, passwords in URLs), stores it in the `feedback` table (with the dashboard's feedback) and emails it to `FEEDBACK_EMAIL` (feedback@relayrunner.app), with the person's address as Reply-To. Each person can send 10 an hour and 30 a day across all their agents. The answer is only an id and how many values were redacted; it never repeats the text.
+`send_feedback` takes a category (`bug`, `confusing`, `feature_request`, `other`), a one-line summary (200 characters), optional details (4,000) and the tool it's about. It POSTs to `/api/feedback` (`apps/api/src/routes/feedback.ts`). The API strips control, zero-width and bidi characters, trims to those limits, redacts anything that looks like a credential (GitHub, RelayRunner machine and cloud tokens, JWTs, private keys, `key=value` secrets, passwords in URLs), stores it in the `feedback` table (with the dashboard's feedback) and emails it to `FEEDBACK_EMAIL` (feedback@relayrunner.dev), with the person's address as Reply-To. Each person can send 10 an hour and 30 a day across all their agents. The answer is only an id and how many values were redacted; it never repeats the text.
 
 ## Run it locally
 

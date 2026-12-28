@@ -1,0 +1,58 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://usejog.com/docs/runners/",
+  "note": "Auto picks plain Jog only: Jog Max costs twice as much, so it's a label people pin themselves.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "jog-2vcpu"
+        },
+        {
+          "label": "jog-4vcpu"
+        },
+        {
+          "label": "jog-8vcpu"
+        },
+        {
+          "label": "jog-16vcpu"
+        },
+        {
+          "label": "jog-32vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Jog Max",
+      "runners": [
+        {
+          "label": "jog-max-2vcpu"
+        },
+        {
+          "label": "jog-max-4vcpu"
+        },
+        {
+          "label": "jog-max-8vcpu"
+        },
+        {
+          "label": "jog-max-16vcpu"
+        },
+        {
+          "label": "jog-max-32vcpu"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "jog-2vcpu",
+      "4": "jog-4vcpu",
+      "8": "jog-8vcpu",
+      "16": "jog-16vcpu",
+      "32": "jog-32vcpu"
+    }
+  },
+  "quote": "jog-2vcpu"
+}

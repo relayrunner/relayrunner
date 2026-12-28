@@ -35,12 +35,18 @@ export async function planFeedbackReply(
     throw new AppError("INVALID_REQUEST", {
       message: "There's no team inbox (FEEDBACK_EMAIL) for replies. Pass reply_to instead.",
     });
-  const { feedback: fb, user, opsAudit: audit } = schema;
+  const { feedback: fb, feedbackEmail, user, opsAudit: audit } = schema;
   const [[row], [before]] = await Promise.all([
     db
-      .select({ summary: fb.summary, at: fb.createdAt, name: user.name, email: user.email })
+      .select({
+        summary: fb.summary,
+        at: fb.createdAt,
+        name: sql<string | null>`coalesce(${user.name}, ${feedbackEmail.name})`,
+        email: sql<string | null>`coalesce(${user.email}, ${feedbackEmail.address})`,
+      })
       .from(fb)
       .leftJoin(user, eq(user.id, fb.userId))
+      .leftJoin(feedbackEmail, eq(feedbackEmail.feedbackId, fb.id))
       .where(eq(fb.id, args.id))
       .limit(1),
     // Earlier emails about this feedback, from the audit log.

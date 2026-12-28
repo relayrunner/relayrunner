@@ -7,7 +7,7 @@
       "entry": ["scripts/*.mjs", "tests/*.ts"]
     },
     "apps/api": {
-      "entry": ["src/**/*.tear.ts"]
+      "entry": ["src/**/*.tear.ts", "src/testing-postgres.ts"]
     },
     "packages/blacksmith-cli": {
       "entry": ["src/server.ts"]

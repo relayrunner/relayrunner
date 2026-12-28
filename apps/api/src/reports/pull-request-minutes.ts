@@ -37,11 +37,12 @@ import {
 import { and, eq, gte, lt, sql } from "drizzle-orm";
 import { type Db, isMissingColumn, isMissingTable, schema } from "../db/index.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
+import { billedMinutesReader } from "./billed-minutes.ts";
 import { BILLED_MINUTES, DURATION_MS, RAN_ON_RUNNER } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 import { cached, LIVE_MS, roundDown } from "../report-cache.ts";
 import { cents, pricePeriods, tenths } from "./runner-rates.ts";
-import { minuteRate } from "./provider-report.ts";
+import { minuteRate } from "./minute-rates.ts";
 import { PERSON } from "./run-filters.ts";
 
 const job = schema.jobTiming;
@@ -51,15 +52,16 @@ const run = schema.workflowRun;
 const AGENT_LOGINS = AGENTS.flatMap((agent) => agent.logins);
 
 /**
- * Of a group's runs, who started the first one a person started (isPersonLogin, in SQL), as "<start ms, padded>|<login>"
- * so the earliest sorts first across groups too. Null when only bots and agents did.
+ * Of a group's runs, who started the first one a person started (isPersonLogin, in SQL), as
+ * "<start ms>|<login>" so the earliest sorts first across groups too: every time has 13 digits, and
+ * so does the one given to an unknown start. Null when only bots and agents did.
  */
 const FIRST_PERSON = sql<string | null>`min(case
   when ${PERSON} not like '%[bot]' and lower(${PERSON}) not in (${sql.join(
     AGENT_LOGINS.map((login) => sql`${login}`),
     sql`, `,
   )})
-  then printf('%015d|', coalesce(${run.runStartedAt}, 0)) || ${PERSON} end)`;
+  then coalesce(${run.runStartedAt}, 1000000000000) || '|' || ${PERSON} end)`;
 
 /**
  * Which pull requests to list: one repo's (all when not given), from the coding agents `agent`
@@ -133,7 +135,7 @@ async function pullRequestRows(
     RAN_ON_RUNNER,
   );
   const counted = repository ? and(inWindow, eq(job.repositoryFullName, repository)) : inWindow;
-  const offDefault = sql`${run.headBranch} is not ${run.defaultBranch}`;
+  const offDefault = sql`${run.headBranch} is distinct from ${run.defaultBranch}`;
   // The branch a run without a pull request is matched by: none on the default branch.
   const unnamedBranch = sql<
     string | null
@@ -169,8 +171,8 @@ async function pullRequestRows(
     );
 
   // Per pull request and branch off the default one: its commits, which don't add up across the
-  // sums' groups, and its newest run's title, which SQLite takes from the row holding
-  // max(completed_at). Named rows also say which pull request each branch belongs to.
+  // sums' groups, and its newest run's title: the greatest of the titles with their times in front,
+  // which all have 13 digits. Named rows also say which pull request each branch belongs to.
   const metaQuery = db
     .select({
       repository: job.repositoryFullName,
@@ -178,7 +180,9 @@ async function pullRequestRows(
       branch: run.headBranch,
       commits: sql<number>`count(distinct ${run.headSha})`,
       lastAt: sql<number>`max(${job.completedAt})`,
-      title: run.displayTitle,
+      title: sql<
+        string | null
+      >`substr(max(${job.completedAt} || coalesce(${run.displayTitle}, '')), 14)`,
       firstPerson: FIRST_PERSON,
       agents: sql<string | null>`group_concat(distinct ${run.agent})`,
       defaultBranch: sql<string | null>`max(${run.defaultBranch})`,
@@ -263,13 +267,14 @@ async function pullRequestRows(
     .filter((meta) => meta.number !== null)
     .toSorted((a, b) => Number(a.lastAt) - Number(b.lastAt))) {
     if (meta.branch !== null) branches.set(branchKey(meta.repository, meta.branch), meta.number!);
-    titles.set(prKey(meta.repository, meta.number!), meta.title);
+    titles.set(prKey(meta.repository, meta.number!), meta.title || null);
   }
   const numberOf = ({ repository, number, branch }: Keyed) =>
     number ?? (branch === null ? undefined : branches.get(branchKey(repository, branch)));
 
   const pullRequests = new Map<string, PullRequestMinutes>();
   const outside = new Map<string, number>();
+  const billedOn = billedMinutesReader();
   for (const row of sums) {
     const minutes = Number(row.runMs) / 60_000;
     const number = numberOf(row);
@@ -300,7 +305,7 @@ async function pullRequestRows(
     pr.minutes += minutes;
     pr.rerunMinutes += Number(row.rerunMs) / 60_000;
     pr.cost +=
-      Number(row.billedMinutes) *
+      billedOn(row.labels, row.runnerGroupName, Number(row.runMs), Number(row.billedMinutes)) *
       minuteRate(book, row.labels, row.runnerGroupName, row.private, prices.at(Number(row.period)));
     pullRequests.set(key, pr);
   }

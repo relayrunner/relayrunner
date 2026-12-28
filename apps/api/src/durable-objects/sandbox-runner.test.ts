@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { createTestEnv } from "../testing.ts";
+import { IDLE_LIMIT_MS } from "../routing/container-runner.ts";
 import { FULL_RETRY_MS, FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -221,5 +222,32 @@ describe("SandboxRunner", () => {
 
     expect(state.data.has("launched")).toBe(true);
     expect(releaseSandbox).not.toHaveBeenCalled();
+  });
+
+  describe("past the idle limit", () => {
+    beforeEach(async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      await runner.alarm();
+      provider.status.mockResolvedValue({ ok: true, exitCode: null });
+      vi.setSystemTime(Date.now() + IDLE_LIMIT_MS + 60_000);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    test("keeps a running sandbox when GitHub can't say whether its runner is busy", async () => {
+      github.runnerBusy.mockRejectedValue(new Error("502"));
+      await runner.alarm();
+
+      expect(provider.stop).not.toHaveBeenCalled();
+      expect(github.deleteRunner).not.toHaveBeenCalled();
+      expect(state.data.has("launched")).toBe(true);
+    });
+
+    test("stops a sandbox whose runner never got a job", async () => {
+      github.runnerBusy.mockResolvedValue(false);
+      await runner.alarm();
+
+      expect(provider.stop).toHaveBeenCalledTimes(1);
+      expect(state.data.has("launched")).toBe(false);
+    });
   });
 });

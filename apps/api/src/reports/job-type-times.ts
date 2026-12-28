@@ -68,11 +68,11 @@ export async function jobTypeTimes(
         count(*) as runs, sum(${table.completedAt} - ${table.startedAt}) as run_ms,
         count(${table.steps}) as stepped
       from ${table} where ${windowWhere(workspaceId, since, window.to)}${gap}
-      group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, ${day}`),
+      group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, 5`),
     // Each job's seconds per step name in the window, sorted into parts below.
     db.all<StepRow>(sql`
       select ${table.repositoryId} as repository_id, ${table.workflowName} as workflow_name,
-        ${table.name} as name, step.value ->> 0 as step, sum(step.value ->> 1) as seconds
+        ${table.name} as name, step.value ->> 0 as step, sum(cast(step.value ->> 1 as double precision)) as seconds
       from ${table}, json_each(${table.steps}) as step
       where ${windowWhere(workspaceId, new Date(start), window.to)}
       group by ${table.repositoryId}, ${table.workflowName}, ${table.name}, step.value ->> 0`),

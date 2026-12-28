@@ -4,7 +4,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
-import { providerApiSettings } from "../../sandboxes/provider-api.ts";
+import { providerApiSettings } from "../compute/provider-api.ts";
 import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { findIntegrationProblems } from "../../operator/integration-issues.ts";
 import * as testing from "../../testing.ts";
@@ -189,23 +189,25 @@ describe("/api/provider-account", () => {
     expect(((await res.json()) as Account).provider.status).toBe("hidden");
   });
 
-  test("Check now reads the price file, at most once a minute, and a broken file is a problem to tell", async () => {
+  test("saving a price file reads it, Check now reads it at most once a minute, and a broken file is a problem to tell", async () => {
     const { workspace, cookie } = await providerWorkspace("namespace");
     const current = ((await (await account(cookie)).json()) as Account).provider;
-    await account(cookie, {
-      summary: current.summary,
-      priceUrl: "https://namespace.example/.well-known/runner-prices.json",
-    });
     vi.stubGlobal(
       "fetch",
       vi.fn(async () => new Response("not json", { status: 200 })),
     );
+    const saved = await account(cookie, {
+      summary: current.summary,
+      priceUrl: "https://namespace.example/.well-known/runner-prices.json",
+    });
+    expect(((await saved.json()) as Account).check?.error).toBeTruthy();
+    expect((await account(cookie, {}, "POST", "/check")).status).toBe(429);
+
+    vi.setSystemTime(Date.now() + 61_000);
     const res = await account(cookie, {}, "POST", "/check");
     expect(res.status).toBe(200);
-    const body = (await res.json()) as Account;
-    expect(body.check?.error).toBeTruthy();
-
-    expect((await account(cookie, {}, "POST", "/check")).status).toBe(429);
+    expect(((await res.json()) as Account).check?.error).toBeTruthy();
+    vi.useRealTimers();
 
     const problems = await findIntegrationProblems(createDb(env.DB));
     expect(problems).toContainEqual(
@@ -292,7 +294,12 @@ describe("/api/provider-account", () => {
   test("owners save the API base URL and key; and the key never comes back", async () => {
     const { workspace, cookie } = await providerWorkspace("ubicloud");
     const empty = await account(cookie, undefined, "GET", "/api");
-    expect(await empty.json()).toEqual({ baseUrl: null, keyHint: null, updatedAt: null });
+    expect(await empty.json()).toEqual({
+      kind: "api",
+      baseUrl: null,
+      keyHint: null,
+      updatedAt: null,
+    });
     // The first save needs a key, and only https.
     const url = "https://api.ubicloud.example/v1/relayrunner/";
     expect((await account(cookie, { baseUrl: url }, "PUT", "/api")).status).toBe(400);

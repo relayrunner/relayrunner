@@ -22,6 +22,7 @@ import {
   type Session,
 } from "@/lib/auth-client";
 import { setTimeZone } from "./time-zone.ts";
+import { clearSavedShell, savedPart, savePart } from "@/lib/saved-shell";
 import { getCurrentWorkspace, type CurrentWorkspace } from "@/lib/workspace";
 
 /** How old a copy can get before the guards check it again, in the background. */
@@ -51,8 +52,36 @@ export function setOnSessionChange(listener: typeof onChange) {
 export const isWorkspacePage = (match: { routeId: string }) =>
   match.routeId.startsWith("/_authed/_workspace/");
 
+/**
+ * Starts from the copies this browser saved on the last visit, when nothing has been read yet. They
+ * count as stale, so the guards use them at once and check them in the background.
+ */
+export function restoreSession() {
+  if (session || sessionLoad) return;
+  const savedSession = savedPart<Session>("session");
+  const savedWorkspace = savedPart<CurrentWorkspace>("workspace");
+  if (!savedSession || new Date(savedSession.session.expiresAt).getTime() <= Date.now()) return;
+  session = { value: savedSession, at: 0 };
+  if (savedWorkspace && savedWorkspace.workspace.id === savedSession.session.activeOrganizationId)
+    workspace = { id: savedWorkspace.workspace.id, value: savedWorkspace, at: 0 };
+}
+
+function keepSession(value: Session | null) {
+  session = { value, at: Date.now() };
+  if (!value) return;
+  // The session's token stays in its HttpOnly cookie.
+  const { ipAddress: _ip, userAgent: _agent, ...rest } = value.session;
+  savePart("session", { ...value, session: { ...rest, token: "" } });
+}
+
+function keepWorkspace(id: string, value: CurrentWorkspace) {
+  workspace = { id, value, at: Date.now() };
+  savePart("workspace", value);
+}
+
 /** Drops both copies, so the guards read them fresh on the next navigation. */
 export function forgetSession() {
+  clearSavedShell();
   session = undefined;
   sessionLoad = undefined;
   workspace = undefined;
@@ -124,7 +153,7 @@ export function cachedSession(): Promise<Session | null> {
   sessionLoad ??= readSession().then((read) => {
     const value = read ?? null;
     // A read that couldn't tell isn't kept: the next navigation asks again.
-    if (read !== undefined) session = { value, at: Date.now() };
+    if (read !== undefined) keepSession(value);
     sessionLoad = undefined;
     return value;
   });
@@ -140,7 +169,7 @@ export function cachedWorkspace(id: string): Promise<CurrentWorkspace> {
   if (workspaceLoad?.id !== id) {
     const promise = getCurrentWorkspace().then(
       (value) => {
-        workspace = { id, value, at: Date.now() };
+        keepWorkspace(id, value);
         if (workspaceLoad?.promise === promise) workspaceLoad = undefined;
         return value;
       },
@@ -168,6 +197,8 @@ function sessionKey(value: Session | null) {
     user.role,
     user.termsVersion,
     user.privacyVersion,
+    user.timeZone,
+    user.analyticsOffAt && String(new Date(user.analyticsOffAt)),
   ]);
 }
 
@@ -181,7 +212,7 @@ export function revalidateSession(): Promise<void> {
       const changed = sessionKey(read) !== sessionKey(session.value);
       const workspaceChanged =
         read?.session.activeOrganizationId !== session.value?.session.activeOrganizationId;
-      session = { value: read, at: Date.now() };
+      keepSession(read);
       if (changed) {
         workspace = undefined;
         onChange(workspaceChanged);
@@ -203,7 +234,7 @@ export function revalidateWorkspace(): Promise<void> {
     .then(
       (value) => {
         if (workspace !== cached) return;
-        workspace = { id: cached.id, value, at: Date.now() };
+        keepWorkspace(cached.id, value);
         if (JSON.stringify(value) !== JSON.stringify(cached.value)) onChange();
       },
       (error: unknown) => {

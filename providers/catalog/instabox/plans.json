@@ -1,0 +1,42 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Free",
+      "feeUsd": 0,
+      "included": "None",
+      "limits": "1 machine, instabox-medium only, no macOS",
+      "trial": true
+    },
+    {
+      "name": "Pro",
+      "feeUsd": 20,
+      "included": "$20 credit a month",
+      "limits": "100 machines, up to 8 vCPU"
+    },
+    {
+      "name": "Builder",
+      "feeUsd": 100,
+      "included": "$100 credit a month",
+      "limits": "200 machines, up to 16 vCPU"
+    },
+    {
+      "name": "Team",
+      "feeUsd": 500,
+      "included": "$500 credit a month",
+      "limits": "500 machines, up to 32 vCPU"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "limitsLabel": "At once",
+  "note": "Linux usage is $0.004 per vCPU-hour plus $0.00225 per GiB-hour, billed per second, on top of the plan. macOS jobs run on M6 Macs on paid plans at $0.04 a minute (instabox-macos) or $0.08 (instabox-macos-large, a whole Mac), rounded up to the whole minute per job. Each CI job is one machine start: Free 3 a minute, 50 an hour and 100 a day; Pro 30, 200, 500; Builder 50, 700, 2,500; Team 100, 1,200, 6,000. A job over the minute or hour waits, and one over the day is refused. On a paid plan an admin can allow extra starts at $0.05 each, up to a daily most of 2,500 on Pro, 12,500 on Builder and 30,000 on Team.",
+  "platforms": ["x64", "mac"],
+  "connectUrl": "https://instabox.sh",
+  "source": "https://instabox.sh/docs/account/pricing",
+  "checked": "2026-12-08"
+}

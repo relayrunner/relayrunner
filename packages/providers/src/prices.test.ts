@@ -2,8 +2,10 @@ import { describe, expect, test } from "vitest";
 import {
   BASE_PRICES,
   githubLargerRate,
+  githubMatch,
   isRate,
   labelRate,
+  billedJobSeconds,
   listRate,
   priceBook,
   RATES,
@@ -26,6 +28,14 @@ describe("labelRate", () => {
     ["warpbuild", "warp-ubuntu-latest-arm64-2x", "arm", 2],
     ["warpbuild", "warp-macos-15-arm64-6x", "macos", 6],
     ["warpbuild", "warp-ubuntu-2604-arm64-12x-xfast", "xfast", 12],
+    ["groundbox", "groundbox-macos-6vcpu", "macos-6vcpu", 6],
+    ["groundbox", "groundbox-8vcpu-ubuntu-2604", "groundbox-8vcpu", 8],
+    ["groundbox", "groundbox-4vcpu-ubuntu-2604-arm", "groundbox-4vcpu-arm", 4],
+    ["lizard", "lizard-big-ubuntu-2404", "lizard-big", 16],
+    ["warpbuild", "warp-ubuntu-latest-x64-4x-xfast", "xfast-x64-4x", 8],
+    ["warpbuild", "warp-ubuntu-latest-x64-16x-xfast", "xfast-x64-16x", 26],
+    ["luxor", "luxor-macos-26-small", "macos-half", 9],
+    ["luxor", "tenki-macos-latest-full", "macos-full", 18],
     // New Ubicloud accounts run x64 on premium by default, whatever the label says.
     ["ubicloud", "ubicloud", "premium", 2],
     ["ubicloud", "ubicloud-standard-4", "premium", 4],
@@ -35,6 +45,9 @@ describe("labelRate", () => {
     ["boat", "boat", "boat", 4],
     ["boat", "boat-large/debug", "boat-large", 8],
     ["groundbox", "groundbox-macos", "macos", 12],
+    ["tuist", "tuist-macos", "tuist-macos", 8],
+    ["tuist", "tuist-linux", "tuist-linux", 2],
+    ["beam", "beam-32vcpu-ubuntu-2404", "linux", 32],
     ["instabox", "instabox-macos", "instabox-macos", 6],
     ["instabox", "instabox-macos-large", "instabox-macos-large", 12],
     ["groundbox", "groundbox-windows", "groundbox-windows-4vcpu", 4],
@@ -56,6 +69,8 @@ describe("labelRate", () => {
     ["bead", "bead-small", "linux", 2],
     ["bead", "bead", "linux", 4],
     ["bead", "bead-xlarge", "linux", 16],
+    ["bead", "bead-small-snapshot-ci-compiler", "linux", 2],
+    ["bead", "bead-snapshot-ci-tools", "linux", 4],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -66,7 +81,11 @@ describe("labelRate", () => {
     expect(labelRate("ubicloud", "ubicloud-gpu")).toBeNull();
     expect(labelRate("groundbox", "groundbox")).toBeNull();
     expect(labelRate("jog", "jog-64vcpu")).toBeNull();
+    expect(labelRate("beam", "beam-64vcpu-ubuntu-2404")).toBeNull();
+    // A profile the account made can be any size.
+    expect(labelRate("tuist", "tuist-linux-large")).toBeNull();
     expect(labelRate("bead", "bead-medium")).toBeNull();
+    expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
   });
 });
 
@@ -127,5 +146,54 @@ describe("githubLargerRate", () => {
     ["my-runner", null],
   ])("%s", (label, rate) => {
     expect(githubLargerRate(label)).toBe(rate);
+  });
+});
+
+describe("Groundbox 32 vCPU", () => {
+  test("prices standard Linux x64 and arm64 at 32 vCPU, but not flex or Windows", () => {
+    expect(labelRate("groundbox", "groundbox-32vcpu-ubuntu-2404")).toEqual({
+      rate: "groundbox-32vcpu",
+      vcpus: 32,
+    });
+    expect(labelRate("groundbox", "groundbox-32vcpu-arm")?.rate).toBe("groundbox-32vcpu-arm");
+    expect(labelRate("groundbox", "groundbox-flex-32vcpu")).toBeNull();
+    expect(labelRate("groundbox", "groundbox-windows-32vcpu")).toBeNull();
+    expect(isRate("groundbox", "groundbox-32vcpu")).toBe(true);
+    expect(isRate("groundbox", "groundbox-32vcpu-arm")).toBe(true);
+  });
+});
+
+describe("githubMatch", () => {
+  test("picks the smallest GitHub runner of the same system with enough vCPUs", () => {
+    expect(githubMatch("linux", 2)).toBe("linux-2-core");
+    expect(githubMatch("linux", 6)).toBe("linux-8-core");
+    expect(githubMatch("arm", 4)).toBe("linux-arm-4-core");
+    expect(githubMatch("macos", 3)).toBe("macos");
+    expect(githubMatch("windows", 2)).toBe("windows-2-core");
+  });
+
+  test("has no match past GitHub's biggest runner", () => {
+    expect(githubMatch("arm", 96)).toBeNull();
+  });
+});
+
+describe("billedJobSeconds", () => {
+  test("counts seconds, rounded up, for a provider that bills by the second", () => {
+    expect(billedJobSeconds("checklane", "checklane-2vcpu", 20_000)).toBe(20);
+    expect(billedJobSeconds("jog", "jog-4vcpu", 61_200)).toBe(62);
+  });
+
+  test("counts whole minutes for a provider that doesn't", () => {
+    expect(billedJobSeconds("blacksmith", "blacksmith-2vcpu-ubuntu-2404", 20_000)).toBe(60);
+    expect(billedJobSeconds("ubicloud", "ubicloud-standard-2", 61_000)).toBe(120);
+  });
+
+  test("counts whole minutes on the platforms a per-second provider bills by the minute", () => {
+    expect(billedJobSeconds("instabox", "instabox-small", 62_000)).toBe(62);
+    expect(billedJobSeconds("instabox", "instabox-macos", 62_000)).toBe(120);
+  });
+
+  test("a job whose times run backwards bills no seconds", () => {
+    expect(billedJobSeconds("checklane", "checklane-2vcpu", -5_000)).toBe(0);
   });
 });

@@ -24,7 +24,7 @@ import {
   exportRow,
   type Exporting,
   gzip,
-  openHeaders,
+  headersForLogs,
   otlpUrl,
   postOtlp,
   recordSend,
@@ -230,7 +230,7 @@ async function toEndpoint(
   const url = otlpUrl(row.endpoint, "logs");
   const resource = jobResource(row, repository, job);
   const [headers, { traceId }, jobSpan, records] = await Promise.all([
-    openHeaders(env, row),
+    headersForLogs(env, row),
     runIds(repository.id, job.runId, job.runAttempt),
     jobSpanId(job.id),
     recordChunks(body, log),

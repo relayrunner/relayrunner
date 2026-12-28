@@ -1,0 +1,11 @@
+{
+  "name": "@relayrunner/provider-adapter",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./provider-api": "./provider-api.ts"
+  }
+}

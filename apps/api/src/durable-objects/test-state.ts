@@ -33,6 +33,11 @@ export function memoryState() {
   return {
     data,
     alarm: () => alarm,
-    ctx: { storage, blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn() },
+    ctx: {
+      storage,
+      blockConcurrencyWhile: <T>(fn: () => Promise<T>) => fn(),
+      // Background work, such as an auto top-up check, runs on without being waited for.
+      waitUntil: (promise: Promise<unknown>) => void promise,
+    },
   };
 }

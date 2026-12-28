@@ -269,7 +269,7 @@ fn local_date(value: &Value) -> Option<String> {
 }
 
 /// Seconds since 1970 for "2026-11-16T22:28:36.123Z" (UTC).
-fn iso_seconds(text: &str) -> Option<i64> {
+pub fn iso_seconds(text: &str) -> Option<i64> {
     let num = |range: std::ops::Range<usize>| text.get(range)?.parse::<i64>().ok();
     let (y, m, d) = (num(0..4)?, num(5..7)?, num(8..10)?);
     let (hh, mm, ss) = if text.len() >= 19 {

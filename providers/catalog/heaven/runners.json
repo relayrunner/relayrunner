@@ -1,0 +1,46 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://heaven.dev/docs/github-actions-runners",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "heaven-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "heaven-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "heaven-8vcpu-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "heaven-2vcpu": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "heaven-4vcpu": {
+      "vcpus": 4,
+      "memoryGb": 8
+    },
+    "heaven-8vcpu": {
+      "vcpus": 8,
+      "memoryGb": 16
+    },
+    "heaven-16vcpu": {
+      "vcpus": 16,
+      "memoryGb": 64
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "heaven-2vcpu-ubuntu-2404",
+      "4": "heaven-4vcpu-ubuntu-2404",
+      "8": "heaven-8vcpu-ubuntu-2404"
+    }
+  },
+  "quote": "heaven-2vcpu-ubuntu-2404"
+}

@@ -1,0 +1,17 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "bead",
+  "name": "bead",
+  "summary": "Linux x64 runners for GitHub Actions, a fresh VM per job that's deleted when the job ends, billed per second from prepaid credit.",
+  "labels": "bead-small, bead, bead-large, bead-xlarge",
+  "example": "bead",
+  "setup": "Create a bead organization, add credit (a job starts once the organization's credit covers its full time limit), then run `bead ci connect` and install the bead GitHub App on your organization or personal account.",
+  "dashboardUrl": "https://bead.run/dashboard",
+  "docsUrl": "https://docs.bead.run/use-cases/ci-cd",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["bead-"],
+    "appSlug": "bead-run-ci",
+    "skipsPublicRepos": true
+  }
+}

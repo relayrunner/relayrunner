@@ -207,7 +207,7 @@ describe("feedback event webhooks", () => {
     const op = await testing.signInOperator(env);
     const hook = endpoint();
     const { id } = await subscribeWebhook(env, db, op.user.id, input(), hook.fetcher);
-    await env.DB.prepare("update user set role = null where id = ?").bind(op.user.id).run();
+    await env.DB.prepare('update "user" set role = null where id = ?').bind(op.user.id).run();
     await queueFeedbackDeliveries(db);
     expect(await deliverWebhookEvents(env, db, id, 1, hook.fetcher)).toBe("done");
     expect(hook.posts.at(-1)!.body).toMatchObject({

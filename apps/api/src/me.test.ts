@@ -27,7 +27,7 @@ describe("POST /api/me/legal", () => {
     const agreed = await testing.call(env, "/me/legal", cached, LEGAL_VERSIONS);
     expect(agreed.status).toBe(200);
     const row = await env.DB.prepare(
-      "select terms_version, privacy_version, legal_agreed_at from user where id = ?",
+      'select terms_version, privacy_version, legal_agreed_at from "user" where id = ?',
     )
       .bind(user.id)
       .first<{ terms_version: string; privacy_version: string; legal_agreed_at: number }>();

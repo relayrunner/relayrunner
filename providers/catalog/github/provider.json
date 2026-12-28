@@ -1,0 +1,6 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "github",
+  "name": "GitHub",
+  "summary": "GitHub-hosted runners. Only our copy of GitHub's list prices lives here; GitHub routes in code."
+}

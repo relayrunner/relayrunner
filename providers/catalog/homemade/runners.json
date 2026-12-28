@@ -1,0 +1,55 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.homemade.dev/ci-runners",
+  "note": "Homemade's free Hobby plan runs nano and tiny only, so auto stops at tiny (2 vCPU).",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "homemade-nano"
+        },
+        {
+          "label": "homemade-tiny"
+        },
+        {
+          "label": "homemade-small"
+        },
+        {
+          "label": "homemade-medium"
+        },
+        {
+          "label": "homemade-large"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "homemade-nano": {
+      "vcpus": 0.5,
+      "memoryGb": 1
+    },
+    "homemade-tiny": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "homemade-small": {
+      "vcpus": 4,
+      "memoryGb": 8
+    },
+    "homemade-medium": {
+      "vcpus": 8,
+      "memoryGb": 16
+    },
+    "homemade-large": {
+      "vcpus": 16,
+      "memoryGb": 32
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "homemade-tiny"
+    }
+  },
+  "quote": "homemade-tiny"
+}

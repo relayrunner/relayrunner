@@ -30,15 +30,20 @@ function b64url(value: string | Uint8Array) {
     .replace(/=+$/, "");
 }
 
-/** A valid Access JWT for the fake team, as Access sends it in `Cf-Access-Jwt-Assertion`. */
-export async function accessJwt() {
+/**
+ * A valid Access JWT for the fake team, as Access sends it in `Cf-Access-Jwt-Assertion`: a service
+ * token's, or a person's with their `email` and `sub`.
+ */
+export async function accessJwt(
+  who: { common_name: string } | { email: string; sub: string } = { common_name: "agent" },
+) {
   serveCerts();
   const now = Math.floor(Date.now() / 1000);
   const claims = {
     iss: `https://${ACCESS_TEAM}`,
     aud: [ACCESS_AUD],
     exp: now + 300,
-    common_name: "agent",
+    ...who,
   };
   const body = `${b64url(JSON.stringify({ alg: "RS256", kid }))}.${b64url(JSON.stringify(claims))}`;
   const sig = await crypto.subtle.sign(

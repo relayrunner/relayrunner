@@ -89,7 +89,7 @@ describe("DELETE /api/me", () => {
     const { me } = await setUp();
     const unconfirmed = await testing.call(env, "/me", me.cookie, {}, "DELETE");
     expect(unconfirmed.status).toBe(400);
-    expect(await count("select count(*) as n from user where id = ?", me.user.id)).toBe(1);
+    expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(1);
   });
 
   test("deletes the user, their own and chosen workspaces and machines, and leaves the org's", async () => {
@@ -108,7 +108,7 @@ describe("DELETE /api/me", () => {
     // The session cookie is cleared in this browser.
     expect(response.headers.getSetCookie().join("\n")).toMatch(/session_token=;/);
 
-    expect(await count("select count(*) as n from user where id = ?", me.user.id)).toBe(0);
+    expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(0);
     for (const table of ["session", "account", "workspace_member", "machine"])
       expect(await count(`select count(*) as n from ${table} where user_id = ?`, me.user.id)).toBe(
         0,
@@ -186,7 +186,7 @@ describe("DELETE /api/me", () => {
       "DELETE",
     );
     expect(shared.status).toBe(409);
-    expect(await count("select count(*) as n from user where id = ?", me.user.id)).toBe(1);
+    expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(1);
     expect((await testing.call(env, "/me", cookie)).status).toBe(200);
   });
 
@@ -199,6 +199,6 @@ describe("DELETE /api/me", () => {
       }),
     );
     expect((await testing.call(env, "/me", cookie, { confirm: true }, "DELETE")).status).toBe(200);
-    expect(await count("select count(*) as n from user where id = ?", me.user.id)).toBe(0);
+    expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(0);
   });
 });

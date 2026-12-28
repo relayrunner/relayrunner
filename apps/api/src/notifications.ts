@@ -116,7 +116,6 @@ export async function managesWorkspace(db: Db, userId: string, workspaceId: stri
   return Boolean(row);
 }
 
-/** Whether the user wants this email. */
 export async function wantsEmail(db: Db, userId: string, type: NotificationType) {
   return (await choices(db, userId)).get(type) ?? NOTIFICATION_TYPES[type].on;
 }

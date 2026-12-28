@@ -8,7 +8,7 @@ import {
   refusalGate,
   refusedOrder,
 } from "./github-refusals.ts";
-import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS } from "./provider-health.ts";
+import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS } from "./backoff.ts";
 import { decideRoute, noRunnerReason } from "./routing.ts";
 
 const MESSAGE =

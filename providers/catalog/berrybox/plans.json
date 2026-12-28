@@ -1,0 +1,23 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "None",
+      "limits": "16 vCPU"
+    },
+    {
+      "name": "Build",
+      "feeUsd": 100,
+      "included": "$100 credit a month",
+      "limits": "64 vCPU"
+    }
+  ],
+  "limitsLabel": "At once",
+  "note": "Credit is prepaid, at least $20 at a time. Private repositories in GitHub organizations only.",
+  "platforms": ["x64"],
+  "connectUrl": "https://berrybox.io/login",
+  "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+  "checked": "2026-11-29"
+}

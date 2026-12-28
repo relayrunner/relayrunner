@@ -16,9 +16,8 @@ export const FAILURE_CAUSES = {
 // "unclear" is how the model says it isn't sure; it's never given as a cause.
 export type { FailureCause, FailureCauseKind };
 
-// Jev, the first model, ran overconfident: it called a failed deep-equal test "flaky" at 74%. These
-// thresholds are kept for Clef-flash until real failures say otherwise. Causes below
-// SHOWN aren't given, and a re-run verdict needs a sure answer that agrees with the cause.
+// Set for an earlier model and not yet tuned for Clef-flash. Causes below SHOWN aren't given, and a
+// re-run verdict needs a sure answer that agrees with the cause.
 const SHOWN = 0.7;
 const SURE = 0.85;
 const PASSES_ON_RERUN: ReadonlySet<FailureCauseKind> = new Set(["flaky", "infra"]);

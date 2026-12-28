@@ -124,7 +124,8 @@ export function AccountConnection({
     });
 
   const remove = () => {
-    if (!window.confirm(`Remove the ${name} token and the usage synced with it?`)) return;
+    if (!window.confirm(`Remove the ${name} token? Usage it already synced stays in your reports.`))
+      return;
     void run(async () => {
       setConnection(await removeConnection(provider));
       setReplacing(false);

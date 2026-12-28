@@ -1,0 +1,33 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://checklane.sh/docs/runners",
+  "note": "Auto always picks a sized label (a bare checklane is whatever default the org picked), pinned to Ubuntu 24.04 since a plain size label is 26.04.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "checklane-2vcpu-ubuntu-2404"
+        },
+        {
+          "label": "checklane-4vcpu-ubuntu-2404"
+        },
+        {
+          "label": "checklane-8vcpu-ubuntu-2404"
+        },
+        {
+          "label": "checklane-16vcpu-ubuntu-2404"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "checklane-2vcpu-ubuntu-2404",
+      "4": "checklane-4vcpu-ubuntu-2404",
+      "8": "checklane-8vcpu-ubuntu-2404",
+      "16": "checklane-16vcpu-ubuntu-2404"
+    }
+  },
+  "quote": "checklane-2vcpu"
+}

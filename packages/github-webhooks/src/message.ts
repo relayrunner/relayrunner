@@ -150,6 +150,18 @@ interface Base {
   receivedAt: string;
 }
 
+/** Who did what a webhook reports. */
+export interface WebhookSender {
+  id: number;
+  login: string;
+}
+
+/** The GitHub enterprise an account belongs to. GitHub leaves it out for accounts in none. */
+export interface WebhookEnterprise {
+  id: number;
+  name: string;
+}
+
 export type WebhookMessage =
   | (Base & {
       event: "workflow_job";
@@ -167,6 +179,10 @@ export type WebhookMessage =
       repositories: InstallationRepo[];
       // The GitHub user who acted: on `created`, whoever installed the App (its workspace's owner).
       senderId?: number | null;
+      // The same user with their login, and the enterprise the account belongs to, for operator
+      // pings. Missing from messages queued by an older ingress.
+      sender?: WebhookSender | null;
+      enterprise?: WebhookEnterprise | null;
     })
   | (Base & {
       event: "installation_repositories";
@@ -326,6 +342,8 @@ export function toWebhookMessage(
           isRecord(payload.sender) && typeof payload.sender.id === "number"
             ? payload.sender.id
             : null,
+        sender: senderOf(payload.sender),
+        enterprise: enterpriseOf(payload.enterprise),
       };
     case "installation_repositories":
       return {
@@ -428,6 +446,18 @@ export function toWebhookMessage(
     default:
       return null;
   }
+}
+
+function senderOf(value: unknown): WebhookSender | null {
+  if (!isRecord(value) || typeof value.id !== "number" || typeof value.login !== "string")
+    return null;
+  return { id: value.id, login: value.login };
+}
+
+function enterpriseOf(value: unknown): WebhookEnterprise | null {
+  if (!isRecord(value) || typeof value.id !== "number") return null;
+  const name = stringOrNull(value.name) || stringOrNull(value.slug);
+  return name ? { id: value.id, name } : null;
 }
 
 function installationSummary(value: unknown, selection?: unknown): InstallationSummary | null {

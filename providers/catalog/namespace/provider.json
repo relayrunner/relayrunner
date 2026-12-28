@@ -1,0 +1,42 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "namespace",
+  "name": "Namespace",
+  "summary": "Hosted runners for GitHub Actions, sized by runner profile.",
+  "labels": "namespace-profile-*, nscloud-*",
+  "example": "namespace-profile-default",
+  "setup": "Sign up for Namespace and connect it to your GitHub organization.",
+  "dashboardUrl": "https://cloud.namespace.so",
+  "docsUrl": "https://namespace.so/docs",
+  "featured": true,
+  "cache": {
+    "text": "Disk kept between jobs",
+    "url": "https://namespace.so/docs/solutions/github-actions/caching"
+  },
+  "routing": {
+    "labelPrefixes": ["namespace-profile-", "nscloud-"],
+    "appSlug": "namespace|nscloud"
+  },
+  "billing": {
+    "token": "Revokable token",
+    "tokenUrl": "https://namespace.so/docs/reference/cli/token-create",
+    "tokenHelp": "Run `nsc token create` and paste the token it prints.",
+    "reads": "Unit minutes per day, and how long each job's instance ran.",
+    "options": [
+      {
+        "key": "region",
+        "label": "Region",
+        "choices": [
+          {
+            "value": "us",
+            "label": "US"
+          },
+          {
+            "value": "eu",
+            "label": "EU"
+          }
+        ]
+      }
+    ]
+  }
+}

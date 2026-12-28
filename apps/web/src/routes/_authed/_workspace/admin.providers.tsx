@@ -2,12 +2,24 @@ import {
   type CatalogProvider,
   FIXED_STATUS,
   PROVIDER_STATUSES,
+  USAGE_METHODS,
   type ProviderStatus,
   type ProviderTrust,
+  type UsageMethod,
+  type UsageMethods,
 } from "@relayrunner/providers/catalog";
 import { PRICE_FILE_PATH } from "@relayrunner/providers";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { PencilIcon, PlusIcon, RotateCcwIcon, StarIcon, Trash2Icon } from "lucide-react";
+import {
+  KeyRoundIcon,
+  PencilIcon,
+  PlusIcon,
+  RotateCcwIcon,
+  StarIcon,
+  Trash2Icon,
+  TicketIcon,
+  WalletIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { Seal } from "@/components/provider-trust";
@@ -81,6 +93,21 @@ const STATUS: Record<ProviderStatus, { label: string; hint: string; dot: string 
 
 type Filter = ProviderStatus | "all";
 
+const METHOD_ICONS = { subscription: TicketIcon, byok: KeyRoundIcon, balance: WalletIcon } as const;
+
+// The methods to use a provider. Only the methods code has built for it get a switch.
+const METHODS: Record<UsageMethod, { label: string; hint: string }> = {
+  subscription: {
+    label: "Subscription",
+    hint: "Their own plan, through its GitHub App and labels.",
+  },
+  byok: {
+    label: "Your key",
+    hint: "Their own account, through our adapter with a key they connect.",
+  },
+  balance: { label: "Balance", hint: "Our account there, paid from the workspace's balance." },
+};
+
 // Verified or Community is an operator's call, never worked out from what a provider says.
 const TRUST: Record<ProviderTrust | "unset", { label: string; hint: string }> = {
   unset: { label: "Not set", hint: "Shows neither label." },
@@ -123,7 +150,7 @@ function ProvidersAdminPage() {
   async function setFlags(provider: CatalogProvider, flags: ProviderFlags) {
     setNotice(null);
     // Show it at once; the reload puts back what the API kept.
-    setProviders((list) => list.map((p) => (p.id === provider.id ? { ...p, ...flags } : p)));
+    setProviders((list) => list.map((p) => (p.id !== provider.id ? p : { ...p, ...flags })));
     try {
       await setProviderFlags(provider.id, flags);
       await reload(
@@ -154,8 +181,10 @@ function ProvidersAdminPage() {
         Every provider we know, and which ones users are offered. Live ones are listed on the
         Providers page, and Featured ones come first there. Hidden ones aren't offered, but jobs on
         their labels still count as them. Trust marks a provider Verified or Community; Not set
-        shows neither. Changes show up right away. A provider you add starts Hidden, counts jobs by
-        its label prefixes, and you can give it a price on the{" "}
+        shows neither. Methods are how each can be used: its subscription, a key the workspace
+        connects, or the balance; edit a provider to turn them on or off, and an off method is never
+        routed. Changes show up right away. A provider you add starts Hidden, counts jobs by its
+        label prefixes, and you can give it a price on the{" "}
         <Link to="/admin/prices" className="underline">
           Prices
         </Link>{" "}
@@ -223,15 +252,16 @@ const columns = column.columns([
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <TrustCell provider={row.original} />,
   }),
+  column.display({
+    id: "methods",
+    header: "Methods",
+    meta: { className: "py-2 align-top" },
+    cell: ({ row }) => <MethodIconsCell provider={row.original} />,
+  }),
   column.accessor("featured", {
     header: () => <span className="sr-only">Featured</span>,
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <FeaturedCell provider={row.original} />,
-  }),
-  column.accessor("labels", {
-    header: "Labels",
-    sortFn: "text",
-    meta: { className: "py-3 align-top font-mono text-xs" },
   }),
   column.accessor((provider) => provider.updatedAt ?? undefined, {
     id: "changed",
@@ -295,6 +325,64 @@ function StatusCell({ provider }: { provider: CatalogProvider }) {
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+function Switch({
+  on,
+  label,
+  onChange,
+}: {
+  on: boolean;
+  label: string;
+  onChange: (on: boolean) => void;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={() => onChange(!on)}
+      className={cn(
+        "relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors",
+        on ? "bg-foreground" : "bg-muted-foreground/30",
+      )}
+    >
+      <span
+        className={cn(
+          "inline-block size-4 rounded-full bg-background shadow transition-transform",
+          on ? "translate-x-4.5" : "translate-x-0.5",
+        )}
+      />
+    </button>
+  );
+}
+
+// Three icons, one per method: solid when on, dashed when off, faint when not built. The switches are
+// in the edit dialog.
+function MethodIconsCell({ provider }: { provider: CatalogProvider }) {
+  return (
+    <span className="flex gap-1.5 pt-1.5">
+      {USAGE_METHODS.map((method) => {
+        const state = provider.methods[method];
+        const Icon = METHOD_ICONS[method];
+        return (
+          <span
+            key={method}
+            title={`${METHODS[method].label}: ${state === undefined ? "not built" : state ? "on" : "off"}`}
+            className={cn(
+              "grid size-6 place-items-center rounded-md border",
+              state === true && "border-border text-foreground",
+              state === false && "border-dashed border-border text-muted-foreground/50",
+              state === undefined && "border-transparent text-muted-foreground/20",
+            )}
+          >
+            <Icon aria-hidden className="size-3.5" />
+          </span>
+        );
+      })}
+    </span>
   );
 }
 
@@ -450,6 +538,7 @@ function ProviderForm({
   const [workspace, setWorkspace] = useState(linked);
   const isNew = editing === "new";
   const [fields, setFields] = useState<ProviderFields>(isNew ? EMPTY : providerFields(editing));
+  const [methods, setMethods] = useState<UsageMethods>(isNew ? {} : editing.methods);
   const [id, setId] = useState<string | null>(null);
   const [prefixes, setPrefixes] = useState(fields.prefixes.join(", "));
   const [error, setError] = useState<string | null>(null);
@@ -483,6 +572,9 @@ function ProviderForm({
       } else {
         if (relink) await link(editing.id);
         await saveProvider(editing.id, body);
+        for (const method of USAGE_METHODS)
+          if (methods[method] !== undefined && methods[method] !== editing.methods[method])
+            await setProviderFlags(editing.id, { method: { method, on: methods[method] } });
       }
       await onSaved(isNew ? `Added ${fields.name}.` : `Saved ${fields.name}.`);
     } catch (caught) {
@@ -550,6 +642,7 @@ function ProviderForm({
           </span>
         </label>
       </div>
+      {!isNew && <DialogMethods methods={methods} onChange={setMethods} />}
       <Field label="Summary" hint="One line, shown under its name.">
         <Input required value={fields.summary} onChange={(e) => set("summary")(e.target.value)} />
       </Field>
@@ -642,5 +735,46 @@ function ProviderForm({
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+// The methods to use a provider, each with a switch where it's built. Saved with the rest.
+function DialogMethods({
+  methods,
+  onChange,
+}: {
+  methods: UsageMethods;
+  onChange: (methods: UsageMethods) => void;
+}) {
+  return (
+    <div className="grid gap-1.5">
+      <span className="text-sm font-medium">Usage methods</span>
+      <div className="divide-y rounded-md border">
+        {USAGE_METHODS.map((method) => {
+          const state = methods[method];
+          const Icon = METHOD_ICONS[method];
+          return (
+            <div key={method} className="flex items-center gap-3 px-3 py-2.5">
+              <Icon aria-hidden className="size-4 text-muted-foreground" />
+              <span className="grid flex-1 leading-tight">
+                <span className={cn("text-sm", state === undefined && "text-muted-foreground")}>
+                  {METHODS[method].label}
+                </span>
+                <span className="text-xs text-muted-foreground">
+                  {state === undefined ? "Not built yet" : METHODS[method].hint}
+                </span>
+              </span>
+              {state !== undefined && (
+                <Switch
+                  on={state}
+                  label={METHODS[method].label}
+                  onChange={(on) => onChange({ ...methods, [method]: on })}
+                />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

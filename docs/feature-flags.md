@@ -6,10 +6,13 @@ RelayRunner account (app id `95c8465d-fccc-4ab0-aca0-228994c84e52`). You turn a 
 yourself, for a workspace, for a percentage of people or for everyone in the Cloudflare dashboard,
 and the change reaches every Worker within about 30 seconds without a deploy.
 
-Use a flag for work that changes what existing users see or how their CI behaves, or that carries
-real risk, such as a new routing behavior. Skip it for low-risk additions that change nothing until
-someone opts in, such as a new setting or page section. Every flag is one more thing to create,
-turn on and retire later.
+Most changes don't need a flag: ship them on for everyone. Every flag is one more thing to create,
+turn on and retire later, so changing what people see or how their CI behaves isn't a reason by
+itself. Use one for a specific reason, and say it in the PR:
+
+- The feature takes several PRs and would look broken until the last one.
+- A few workspaces should try it before everyone else.
+- You must be able to turn it off faster than a deploy.
 
 Only the API evaluates flags, through the `FLAGS` binding in `apps/api/wrangler.jsonc`. The
 dashboard reads them from `GET /api/flags`, because reading Flagship from the browser would need a
@@ -66,7 +69,8 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider_/e
 ```
 
 Hiding UI isn't protection on its own, so guard the feature's API routes too. In the dev preview
-without sign-in (`VITE_AUTH_DISABLED=true`), every flag is on.
+without sign-in (`VITE_AUTH_DISABLED=true`), every flag is on. In the [public demo](demo.md), only the
+flags in `DEMO_FLAGS` (`apps/web/src/lib/demo.ts`) are.
 
 ## Targeting
 
@@ -129,3 +133,7 @@ Once a feature is on for everyone and working:
 1. Remove the key from `FLAG_KEYS`. TypeScript then points at every remaining check.
 2. Delete the checks, keeping the code path for "on", and deploy.
 3. Delete the flag in Flagship.
+
+The [public demo](demo.md) keeps its own list of released flags, `DEMO_FLAGS` in
+`apps/web/src/lib/demo.ts`. Add a flag there when it goes on for everyone, and take it out when you
+retire it.

@@ -3,13 +3,15 @@ import { api } from "@/lib/api";
 
 /**
  * GET/PUT /api/workspaces/:id/runner-order. `isDefault` until the workspace saves one. `version`
- * changes whenever the order does. The workspace's lists the repos with their own order.
+ * changes whenever the order does. The workspace's lists the repos with their own order and the
+ * router configs relays ask for with `router: <name>`.
  */
 export type RunnerOrderResponse = {
   order: RunnerOrder;
   isDefault: boolean;
   version?: string;
   ownOrders?: { repositoryId: number; repository: string }[];
+  routerConfigs?: { name: string }[];
 };
 
 /** The order a repo's jobs walk: its own, or the workspace's (`scope`). */
@@ -21,23 +23,44 @@ export type RepoRunnerOrder = RunnerOrderResponse & {
   canEdit: boolean;
 };
 
-const path = (workspaceId: string, repo?: string) =>
-  `/workspaces/${encodeURIComponent(workspaceId)}/runner-order${repo ? `?${new URLSearchParams({ repo })}` : ""}`;
+/** One of the workspace's router configs' order. Owners and admins can change it (`canEdit`). */
+export type RouterConfigOrder = RunnerOrderResponse & {
+  scope: "router";
+  name: string;
+  canEdit: boolean;
+};
+
+/** Which order a request is for: a repo's (`repo`), a router config's (`router`), or the workspace's. */
+export type OrderTarget = { repo?: string; router?: string };
+
+const path = (workspaceId: string, { repo, router }: OrderTarget = {}) => {
+  const query: Record<string, string> | null = repo ? { repo } : router ? { router } : null;
+  return `/workspaces/${encodeURIComponent(workspaceId)}/runner-order${query ? `?${new URLSearchParams(query)}` : ""}`;
+};
 
 export function getRunnerOrder(workspaceId: string) {
   return api<RunnerOrderResponse>(path(workspaceId));
 }
 
 export function getRepoRunnerOrder(workspaceId: string, repo: string) {
-  return api<RepoRunnerOrder>(path(workspaceId, repo));
+  return api<RepoRunnerOrder>(path(workspaceId, { repo }));
+}
+
+export function getRouterConfigOrder(workspaceId: string, name: string) {
+  return api<RouterConfigOrder>(path(workspaceId, { router: name }));
 }
 
 /**
- * Saves the workspace's order, or gives `repo` its own. A refused order fails with
- * RUNNER_ORDER_INVALID, its message the first problem found.
+ * Saves the workspace's order, gives a repo its own, or saves a router config's. A refused order fails
+ * with RUNNER_ORDER_INVALID, its message the first problem found. `version: "new"` only adds a
+ * router config, failing with RUNNER_ORDER_CHANGED when the name is taken.
  */
-export function saveRunnerOrder(workspaceId: string, order: RunnerOrder, repo?: string) {
-  return api<RunnerOrderResponse>(path(workspaceId, repo), {
+export function saveRunnerOrder(
+  workspaceId: string,
+  order: RunnerOrder & { version?: string },
+  target?: OrderTarget,
+) {
+  return api<RunnerOrderResponse>(path(workspaceId, target), {
     method: "PUT",
     body: JSON.stringify(order),
   });
@@ -45,5 +68,10 @@ export function saveRunnerOrder(workspaceId: string, order: RunnerOrder, repo?: 
 
 /** Puts `repo` back on the workspace's order. */
 export function removeRepoOrder(workspaceId: string, repo: string) {
-  return api<RunnerOrderResponse>(path(workspaceId, repo), { method: "DELETE" });
+  return api<RunnerOrderResponse>(path(workspaceId, { repo }), { method: "DELETE" });
+}
+
+/** Removes a router config. Relays that ask for it fail from then on. */
+export function removeRouterConfig(workspaceId: string, name: string) {
+  return api<{ router: string }>(path(workspaceId, { router: name }), { method: "DELETE" });
 }

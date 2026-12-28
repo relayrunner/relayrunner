@@ -8,7 +8,16 @@ export {
   type StripeHandler,
   verifyStripeEvent,
 } from "./webhook.ts";
-export { checkoutUrl, createCustomer, portalUrl, subscriptionPlan } from "./checkout.ts";
+export {
+  checkoutUrl,
+  createCustomer,
+  firstChargeAt,
+  keepsPlan,
+  portalUrl,
+  subscriptionCancelsAt,
+  subscriptionPlan,
+  subscriptionPrice,
+} from "./checkout.ts";
 export {
   checkTopUpAmount,
   type ConfirmedTopUp,
@@ -19,4 +28,22 @@ export {
   type TopUpRefusal,
   topUpCheckoutUrl,
 } from "./top-up.ts";
+export {
+  AUTO_TOP_UP_DEFAULT_AMOUNT_CENTS,
+  AUTO_TOP_UP_DEFAULT_THRESHOLD_CENTS,
+  AUTO_TOP_UP_MAX_THRESHOLD_CENTS,
+  AUTO_TOP_UP_MONTHLY_MAX_CENTS,
+  type CardFailure,
+  cardFailure,
+  chargeSavedCard,
+  checkAutoTopUpSettings,
+  confirmAutoTopUp,
+  confirmSavedCard,
+  detachCard,
+  findAttemptIntent,
+  readPaymentIntent,
+  readSaveCardSession,
+  type SavedCard,
+  saveCardCheckoutUrl,
+} from "./auto-top-up.ts";
 export { isPlanId, PLAN_IDS, PLANS, type Plan, type PlanId, type PlanLimits } from "./plans.ts";

@@ -1,0 +1,1 @@
+CREATE INDEX "workflow_job_created_idx" ON "workflow_job" USING btree ("github_created_at");

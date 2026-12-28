@@ -5,14 +5,16 @@
  * bucket that paused after days of failed sends, or GitHub minutes that can't be read while a
  * GitHub step has a minutes limit. Unreadable minutes alone aren't one: GitHub already asks owners
  * to accept new permissions and the dashboard shows what's missing. With a limit, though, the
- * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off.
+ * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off, or a
+ * strict limit skips the step for every job.
  * The hourly cron reads them
  * from the rows that already record each failure and keeps one health issue per problem
  * (src/operator/health-issues.ts). The health alert sweep then tells each one on its schedule (first alert,
  * two reminders over a week, then quiet): to the workspace's owners and admins
  * (src/alerts/workspace-alerts.ts), and to operators in Slack.
  */
-import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   isUnreadReason,
   UNREAD_REASONS,
@@ -35,8 +37,25 @@ export type IntegrationProblem = WorkspaceProblem & {
 
 const w = schema.workspace;
 
-/** Every problem open now, by its health issue key. */
-export async function findIntegrationProblems(db: Db): Promise<IntegrationProblem[]> {
+// What an integration issue's key starts with, before its workspace.
+const KEYS = {
+  suspended: "integration:app-suspended",
+  token: "integration:provider-token",
+  prices: "integration:price-file",
+  telemetry: "integration:telemetry-paused",
+  logs: "integration:log-bucket-paused",
+  minutes: "integration:github-minutes",
+};
+
+/** Every start an integration issue's key can have, for reading one workspace's. */
+export const INTEGRATION_KEYS = Object.values(KEYS);
+
+/** Every problem open now, by its health issue key; with `workspaceIds`, only theirs. */
+export async function findIntegrationProblems(
+  db: Db,
+  workspaceIds?: string[],
+): Promise<IntegrationProblem[]> {
+  const within = (column: AnySQLiteColumn) => workspaceIds && inArray(column, workspaceIds);
   const [suspended, providers, exports, buckets, unread, priceFiles] = await Promise.all([
     db
       .select({
@@ -47,28 +66,35 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       })
       .from(schema.githubInstallation)
       .innerJoin(w, eq(w.installationId, schema.githubInstallation.id))
-      .where(isNotNull(schema.githubInstallation.suspendedAt)),
+      .where(and(isNotNull(schema.githubInstallation.suspendedAt), within(w.id))),
     db
       .select({
         workspaceId: schema.providerConnection.workspaceId,
         provider: schema.providerConnection.provider,
       })
       .from(schema.providerConnection)
-      .where(eq(schema.providerConnection.failure, "token_rejected")),
+      .where(
+        and(
+          eq(schema.providerConnection.failure, "token_rejected"),
+          within(schema.providerConnection.workspaceId),
+        ),
+      ),
     db
       .select({ workspaceId: schema.telemetryExport.workspaceId })
       .from(schema.telemetryExport)
-      .where(isNotNull(schema.telemetryExport.pausedAt)),
+      .where(
+        and(isNotNull(schema.telemetryExport.pausedAt), within(schema.telemetryExport.workspaceId)),
+      ),
     db
       .select({ workspaceId: schema.logBucket.workspaceId })
       .from(schema.logBucket)
-      .where(isNotNull(schema.logBucket.pausedAt)),
-    unreadGitHubMinutes(db),
-    unreadPriceFiles(db),
+      .where(and(isNotNull(schema.logBucket.pausedAt), within(schema.logBucket.workspaceId))),
+    unreadGitHubMinutes(db, within(w.id)),
+    unreadPriceFiles(db, within(schema.providerWorkspace.workspaceId)),
   ]);
   return [
     ...suspended.map(({ workspaceId, ...installation }) => ({
-      key: `integration:app-suspended:${workspaceId}`,
+      key: `${KEYS.suspended}:${workspaceId}`,
       workspaceId,
       kind: "app-suspended" as const,
       account: installation.accountLogin,
@@ -76,14 +102,14 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       summary: "the App is paused (suspended) on GitHub",
     })),
     ...providers.map(({ workspaceId, provider }) => ({
-      key: `integration:provider-token:${workspaceId}:${provider}`,
+      key: `${KEYS.token}:${workspaceId}:${provider}`,
       workspaceId,
       kind: "provider-token" as const,
       providerName: providerName(provider),
       summary: `${providerName(provider)} rejected its API token`,
     })),
     ...priceFiles.map(({ workspaceId, provider, error }) => ({
-      key: `integration:price-file:${workspaceId}:${provider}`,
+      key: `${KEYS.prices}:${workspaceId}:${provider}`,
       workspaceId,
       kind: "price-file" as const,
       providerName: providerName(provider),
@@ -91,23 +117,23 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
       summary: `${providerName(provider)}'s price file can't be read: ${error}`,
     })),
     ...exports.map(({ workspaceId }) => ({
-      key: `integration:telemetry-paused:${workspaceId}`,
+      key: `${KEYS.telemetry}:${workspaceId}`,
       workspaceId,
       kind: "telemetry-paused" as const,
       summary: "the telemetry export paused",
     })),
     ...buckets.map(({ workspaceId }) => ({
-      key: `integration:log-bucket-paused:${workspaceId}`,
+      key: `${KEYS.logs}:${workspaceId}`,
       workspaceId,
       kind: "log-bucket-paused" as const,
       summary: "the log archive paused",
     })),
     ...unread.map(({ workspaceId, ...account }) => ({
-      key: `integration:github-minutes:${workspaceId}`,
+      key: `${KEYS.minutes}:${workspaceId}`,
       workspaceId,
       kind: "github-minutes-unread" as const,
       ...account,
-      summary: `the GitHub minutes limit is off: ${account.account}'s minutes can't be read (${account.reason})`,
+      summary: `the GitHub minutes limit can't be checked: ${account.account}'s minutes can't be read (${account.reason})`,
     })),
   ];
 }
@@ -116,7 +142,7 @@ export async function findIntegrationProblems(db: Db): Promise<IntegrationProble
  * Providers whose own price file the last price check couldn't read, with the workspace that speaks
  * for them (provider_workspace). A page RelayRunner reads for a provider isn't theirs to fix.
  */
-async function unreadPriceFiles(db: Db) {
+async function unreadPriceFiles(db: Db, within: SQL | undefined) {
   const check = schema.priceCheck;
   const link = schema.providerWorkspace;
   try {
@@ -125,7 +151,7 @@ async function unreadPriceFiles(db: Db) {
       .from(link)
       .innerJoin(check, eq(check.provider, link.provider))
       .innerJoin(schema.provider, eq(schema.provider.id, link.provider))
-      .where(and(isNotNull(check.error), isNotNull(schema.provider.priceUrl)));
+      .where(and(isNotNull(check.error), isNotNull(schema.provider.priceUrl), within));
     // The query keeps only rows with an error.
     return rows.map((row) => ({ ...row, error: row.error! }));
   } catch (error) {
@@ -141,6 +167,7 @@ async function unreadPriceFiles(db: Db) {
  */
 async function unreadGitHubMinutes(
   db: Db,
+  within: SQL | undefined,
 ): Promise<(UnreadGitHubMinutes & { workspaceId: string })[]> {
   const billing = schema.actionsBilling;
   const rows = await db
@@ -158,7 +185,8 @@ async function unreadGitHubMinutes(
         inArray(billing.failure, [...UNREAD_REASONS]),
       ),
     )
-    .innerJoin(schema.githubInstallation, eq(schema.githubInstallation.id, w.installationId));
+    .innerJoin(schema.githubInstallation, eq(schema.githubInstallation.id, w.installationId))
+    .where(within);
   const unread = rows.flatMap(({ reason, ...row }) =>
     isUnreadReason(reason) ? [{ ...row, reason }] : [],
   );
@@ -199,18 +227,20 @@ export async function checkIntegrations(env: Env, db: Db, now = new Date()) {
  * The integration problems due to be told (from sendHealthAlerts), re-read for what the email
  * links to, so one fixed since stays quiet.
  */
-export async function integrationAlerts(db: Db, alerts: HealthAlert[]): Promise<WorkspaceAlert[]> {
+export async function integrationAlerts(
+  db: Db,
+  alerts: HealthAlert[],
+  workspaceIds?: string[],
+): Promise<WorkspaceAlert[]> {
   const due = new Map(
     alerts
       .filter((alert) => alert.kind === "integration" && alert.state === "failing")
-      .map((alert) => [alert.key, alert.reminder]),
+      .map((alert) => [alert.key, alert]),
   );
   if (!due.size) return [];
-  return (await findIntegrationProblems(db))
-    .filter((problem) => due.has(problem.key))
-    .map(({ key, workspaceId, summary: _summary, ...problem }) => ({
-      workspaceId,
-      problem,
-      reminder: due.get(key) ?? false,
-    }));
+  const problems = await findIntegrationProblems(db, workspaceIds);
+  return problems.flatMap(({ key, workspaceId, summary: _summary, ...problem }) => {
+    const alert = due.get(key);
+    return alert ? [{ workspaceId, problem, reminder: alert.reminder, since: alert.since }] : [];
+  });
 }

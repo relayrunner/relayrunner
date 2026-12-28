@@ -1,0 +1,83 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://instabox.sh/docs/use-cases/ci",
+  "note": "instabox-medium (4 vCPU) is the one size every plan runs, so it also answers 2 vCPU. macOS runners need a paid plan.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "instabox-small"
+        },
+        {
+          "label": "instabox-medium"
+        },
+        {
+          "label": "instabox-large"
+        },
+        {
+          "label": "instabox-xlarge"
+        },
+        {
+          "label": "instabox-2xlarge"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "instabox-macos",
+          "note": "M6"
+        },
+        {
+          "label": "instabox-macos-large",
+          "note": "M6"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "instabox-small": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "instabox-medium": {
+      "vcpus": 4,
+      "memoryGb": 8
+    },
+    "instabox-large": {
+      "vcpus": 8,
+      "memoryGb": 16
+    },
+    "instabox-xlarge": {
+      "vcpus": 16,
+      "memoryGb": 32
+    },
+    "instabox-2xlarge": {
+      "vcpus": 32,
+      "memoryGb": 64
+    },
+    "instabox-macos": {
+      "vcpus": 6,
+      "memoryGb": 8
+    },
+    "instabox-macos-large": {
+      "vcpus": 12,
+      "memoryGb": 16
+    }
+  },
+  "auto": {
+    "linux": {
+      "4": "instabox-medium",
+      "8": "instabox-large",
+      "16": "instabox-xlarge",
+      "32": "instabox-2xlarge"
+    },
+    "macos": {
+      "6": "instabox-macos",
+      "12": "instabox-macos-large"
+    }
+  },
+  "quote": "instabox-small"
+}

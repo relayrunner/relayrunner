@@ -9,7 +9,7 @@ import type { SQLiteSelect } from "drizzle-orm/sqlite-core";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { githubUsers, type TokenSource } from "./github-users.ts";
-import { iso } from "./ops-lookups.ts";
+import { iso } from "../time.ts";
 import { parseGithubIds, testUserIds } from "./test-accounts.ts";
 
 export const FEEDBACK_STATUSES = schema.feedbackReview.status.enumValues;
@@ -40,7 +40,7 @@ export async function listFeedback(
   filter: FeedbackFilter,
   githubToken: TokenSource,
 ) {
-  const { feedback: fb, feedbackReview: review, user } = schema;
+  const { feedback: fb, feedbackEmail, feedbackReview: review, user } = schema;
   const testUsers = filter.operators
     ? []
     : [...(await testUserIds(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS)))];
@@ -84,9 +84,17 @@ export async function listFeedback(
   try {
     rows = await joined(
       db
-        .select({ ...base, status: review.status, note: review.note, reviewedAt: review.updatedAt })
+        .select({
+          ...base,
+          status: review.status,
+          note: review.note,
+          reviewedAt: review.updatedAt,
+          senderAddress: feedbackEmail.address,
+          senderName: feedbackEmail.name,
+        })
         .from(fb)
         .leftJoin(review, eq(review.feedbackId, fb.id))
+        .leftJoin(feedbackEmail, eq(feedbackEmail.feedbackId, fb.id))
         .where(
           and(
             ...conditions,
@@ -98,7 +106,7 @@ export async function listFeedback(
         .$dynamic(),
     );
   } catch (error) {
-    // Until the feedback_review migration has run, everything is open.
+    // Until the feedback_review and feedback_email migrations have run, everything is open.
     if (!isMissingTable(error)) throw error;
     if (filter.status && filter.status !== "open") return { feedback: [] };
     const open = await joined(
@@ -108,7 +116,14 @@ export async function listFeedback(
         .where(and(...conditions))
         .$dynamic(),
     );
-    rows = open.map((row) => ({ ...row, status: null, note: null, reviewedAt: null }));
+    rows = open.map((row) => ({
+      ...row,
+      status: null,
+      note: null,
+      reviewedAt: null,
+      senderAddress: null,
+      senderName: null,
+    }));
   }
   const github = await githubUsers(
     db,
@@ -135,6 +150,8 @@ export async function listFeedback(
             github: github.get(row.userId) ?? null,
           }
         : null,
+      // Who an email says it's from. Anyone can write any address, so it isn't matched to a user.
+      sender: row.senderAddress ? { email: row.senderAddress, name: row.senderName } : null,
       workspace: row.workspaceId ? { id: row.workspaceId, name: row.workspaceName } : null,
       status: row.status ?? "open",
       note: row.note,

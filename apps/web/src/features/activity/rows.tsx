@@ -1,5 +1,6 @@
 // One row per kind of Activity event: jobs, checks, retries, routing failures and settings changes.
 import { Link } from "@tanstack/react-router";
+import { providerName } from "@relayrunner/providers";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
   Archive,
@@ -10,6 +11,7 @@ import {
   ListOrdered,
   CircleCheck,
   CircleMinus,
+  Hourglass,
   Laptop,
   Lock,
   Pause,
@@ -51,9 +53,13 @@ import {
   type ActivityStarters,
 } from "@/lib/activity";
 import { minutes, money, type FreeCheckSavings } from "@/lib/usage";
+import { COUNT_DOCS } from "@/lib/auto-jobs";
 import { typeLabel } from "@/lib/job-types";
 import { failureText, jobNames, walkSummary } from "@/lib/route-walk";
 import { formatDateTime } from "@/lib/time-zone";
+import { exact } from "@/lib/utils";
+import { plural } from "@/lib/job-times";
+import { ordersText } from "@/features/provider/disconnect";
 
 const usd = (amount: number) =>
   amount.toLocaleString("en-US", { style: "currency", currency: "USD" });
@@ -95,6 +101,8 @@ function sentence(item: ActivityItem) {
       return "routed a job";
     case "job.unroutable":
       return "couldn't route a job";
+    case "job.matrix_unstarted":
+      return "routed a matrix that never started";
     case "job.retried":
       return "retried a job";
     case "check.completed":
@@ -123,12 +131,18 @@ function memberSentence(item: ActivityItem) {
 function settingsSentence(item: ActivityItem) {
   switch (item.type) {
     case "settings.runner_order": {
-      const { repository, steps } = item.data;
-      const order = repository ? `${repository}'s runner order` : "the runner order";
+      const { repository, router, steps } = item.data;
+      const order = router
+        ? `the ${router} router config's order`
+        : repository
+          ? `${repository}'s runner order`
+          : "the runner order";
       return `set ${order} to ${steps.map(stepText).join(", then ")}`;
     }
     case "settings.runner_order_removed":
-      return `put ${item.data.repository} back on the workspace's runner order`;
+      return item.data.router
+        ? `removed the ${item.data.router} router config`
+        : `put ${item.data.repository} back on the workspace's runner order`;
     case "settings.auto_size":
       return `set the default size for auto jobs to ${item.data.size} vCPU`;
     case "settings.job_size": {
@@ -160,10 +174,33 @@ function settingsSentence(item: ActivityItem) {
       const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
       return `reset ${name} spend to $0 for its one-time limit (it had been ${money(previousUsd)})`;
     }
+    case "settings.provider_reset_day": {
+      const { provider, day } = item.data;
+      return `set ${providerName(provider)}'s month to reset on day ${day}`;
+    }
+    case "settings.provider_disconnected": {
+      const { provider, orders, routers, firstJobs, account } = item.data;
+      const name = RUNNER_LABELS[provider as keyof typeof RUNNER_LABELS] ?? provider;
+      const from = ordersText(orders, routers);
+      const parts = [
+        ...(from ? [`took it out of ${from}`] : []),
+        ...(firstJobs > 0 ? [`stopped ${plural(firstJobs, "job")} trying it first`] : []),
+        ...(account ? ["deleted its token"] : []),
+      ];
+      return parts.length ? `disconnected ${name}: ${parts.join(", ")}` : `disconnected ${name}`;
+    }
     case "settings.skip_unhealthy":
       return item.data.enabled
         ? "turned on skipping hosted runners that stop picking up jobs"
         : "turned off skipping hosted runners that stop picking up jobs";
+    case "settings.enterprise_trial":
+      return item.data.enabled
+        ? "said the GitHub enterprise is on a trial"
+        : "said the GitHub enterprise is no longer on a trial";
+    case "settings.included_minutes":
+      return item.data.minutes === null
+        ? "went back to the plan's usual included GitHub minutes"
+        : `set the included GitHub minutes to ${exact(item.data.minutes)} a month`;
     case "settings.agent_writes":
       return item.data.enabled
         ? `let ${item.data.client} change settings`
@@ -240,6 +277,7 @@ const EVENT_ICONS = {
   "member.removed": UserMinus,
   "job.routed": Laptop,
   "job.unroutable": Ban,
+  "job.matrix_unstarted": Ban,
   "job.retried": RotateCw,
   "check.completed": CircleCheck,
   "member.joined": UserCheck,
@@ -253,7 +291,11 @@ const EVENT_ICONS = {
   "settings.ai": Sparkles,
   "settings.ai_answers_deleted": Trash2,
   "settings.provider_spend_reset": RotateCcw,
+  "settings.provider_reset_day": RotateCcw,
+  "settings.provider_disconnected": Unplug,
   "settings.skip_unhealthy": SkipForward,
+  "settings.enterprise_trial": Hourglass,
+  "settings.included_minutes": Hourglass,
   "settings.agent_writes": Bot,
   "settings.agent_platform": Bot,
   "settings.job_logs": ScrollText,
@@ -747,6 +789,50 @@ export function UnroutableRow({
       )}{" "}
       <span className="text-destructive">couldn't run</span>{" "}
       <Reason text={failureText(data.reason)} tone="failure" toggle={toggle} />
+    </Row>
+  );
+}
+
+// A matrix the relay routed that GitHub never started: "CI / shards never started
+// may have more legs than its count, 4 · repo". GitHub gives no reason of its own,
+// so the row says what usually causes it.
+export function UnstartedMatrixRow({
+  item,
+  now,
+}: {
+  item: Extract<ActivityItem, { type: "job.matrix_unstarted" }>;
+  now: number;
+}) {
+  const { data } = item;
+  const [first] = data.jobs;
+  return (
+    <Row
+      icon={<Ban aria-label="Never started" className={`${ICON} text-destructive`} />}
+      at={item.occurredAt}
+      now={now}
+      cells={{ repo: <RepoCell repository={data.repository} /> }}
+    >
+      <WorkflowLink
+        repository={data.repository}
+        workflow={data.workflow}
+        fallback="Workflow"
+        className={QUIET}
+      />
+      <span className="text-muted-foreground"> / </span>
+      <RunLink run={data} className="font-medium hover:underline">
+        {jobNames(data.jobs.map((job) => job.name))}
+      </RunLink>{" "}
+      <span className="text-destructive">never started</span>{" "}
+      <a href={COUNT_DOCS} target="_blank" rel="noreferrer">
+        <Reason
+          tone="failure"
+          text={
+            data.jobs.length === 1 && first
+              ? `may have more legs than its count, ${first.count}`
+              : "one may have more legs than its count"
+          }
+        />
+      </a>
     </Row>
   );
 }

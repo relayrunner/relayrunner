@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { PLANS, RUNNER_CLOUD_IDS, startsAt, twoVcpuMinute } from "./plans.ts";
+import { HOSTED_PROVIDER_IDS } from "./index.ts";
 
 // Prices change on set days, so pin the clock: these tests check the prices in force on this day.
 // Bump it when a test needs a price that starts later.
@@ -7,31 +8,8 @@ vi.hoisted(() => vi.setSystemTime(new Date("2026-12-01T12:00:00Z")));
 
 describe("plans", () => {
   it("offers the third-party runner clouds, not GitHub", () => {
-    expect(RUNNER_CLOUD_IDS).toEqual([
-      "blacksmith",
-      "depot",
-      "namespace",
-      "warpbuild",
-      "ubicloud",
-      "boat",
-      "starsling",
-      "monkci",
-      "runloft",
-      "latchkey",
-      "berrybox",
-      "celesto",
-      "instabox",
-      "lizard",
-      "groundbox",
-      "checklane",
-      "avrea",
-      "luxor",
-      "flamewill",
-      "homemade",
-      "jog",
-      "heaven",
-      "bead",
-    ]);
+    // Every runner cloud in providers/catalog that sells plans, in its order; RunsOn sells none.
+    expect(RUNNER_CLOUD_IDS).toEqual(HOSTED_PROVIDER_IDS.filter((id) => id !== "runs-on"));
   });
 
   it("lists each provider's plans cheapest first", () => {
@@ -57,6 +35,8 @@ describe("plans", () => {
     expect(startsAt(PLANS.homemade!)).toBe("$20/mo");
     expect(startsAt(PLANS.jog!)).toBe("Pay as you go");
     expect(startsAt(PLANS.heaven!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.tuist!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.beam!)).toBe("$20/mo");
     expect(startsAt(PLANS.bead!)).toBe("Pay as you go");
   });
 
@@ -64,7 +44,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("blacksmith")).toBeCloseTo(0.004);
     expect(twoVcpuMinute("depot")).toBeCloseTo(0.006);
     expect(twoVcpuMinute("boat")).toBeCloseTo(0.0003);
-    expect(twoVcpuMinute("namespace")).toBe(0.006);
+    expect(twoVcpuMinute("namespace")).toBe(0.003);
     expect(twoVcpuMinute("berrybox")).toBe(0.002);
     // Listed runner clouds come from the price list, at a 2 vCPU size.
     expect(twoVcpuMinute("latchkey")).toBe(0.0025);
@@ -80,7 +60,16 @@ describe("plans", () => {
     expect(twoVcpuMinute("homemade")).toBeCloseTo(0.00027, 6);
     expect(twoVcpuMinute("jog")).toBe(0.0012);
     expect(twoVcpuMinute("heaven")).toBeCloseTo(0.000667, 6);
+    expect(twoVcpuMinute("tuist")).toBeCloseTo(0.0024, 6);
+    expect(twoVcpuMinute("beam")).toBe(0.003);
     expect(twoVcpuMinute("bead")).toBeCloseTo(0.003);
     expect(twoVcpuMinute("other")).toBeNull();
+  });
+
+  it("lists trial-only providers with a trial and nothing free", () => {
+    for (const id of ["depot", "latchkey", "monkci"] as const) {
+      expect(PLANS[id]?.free).toBeUndefined();
+      expect(PLANS[id]?.trialDays).toBeGreaterThan(0);
+    }
   });
 });

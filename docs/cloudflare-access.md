@@ -13,7 +13,7 @@ Cloudflare Access keeps dashboard preview URLs and the operator admin views priv
 | `webhooks.relayrunner.app`                                          | No              | GitHub posts webhooks here and can't log in. The signature check protects it.                     |
 | `api.relayrunner.dev`, `api.relayrunner.app`                        | No              | The dashboard reaches it over a service binding. `/api/admin/*` checks the Access JWT itself.     |
 
-The API, webhooks and agents Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
+The API, webhooks, agents and demo Workers set `"workers_dev": false` and `"preview_urls": false`, so they have no hostnames under `relayrun.workers.dev`. Keep it that way: the session cookie is shared across `relayrun.workers.dev` (`SESSION_COOKIE_DOMAIN`), so every host there either runs reviewed production code or sits behind Access.
 
 ## Admin views
 
@@ -53,18 +53,16 @@ A user delete also removes their sessions, GitHub sign-in and device codes, so a
 
 ## Runner prices
 
-`/admin/prices` lists each provider rate's prices by the day they took effect: the base list in code (`packages/providers/src/prices.ts`) and the rows operators add here (D1 `provider_price`). Jobs are priced at the rate on the day they ran, so a price change is a new row from its own day, never an edit. A new row applies to reports within a minute. To correct a mistake, remove the row and add it again. Operator session and Access, as above:
+`/admin/prices` lists each provider rate's prices by the day they took effect, from our copy of each provider's prices (`providers/catalog/<id>/prices.json`, GitHub's included). Jobs are priced at the rate on the day they ran, so a price change is a new dated price in the copy, never an edit. Prices change only in a pull request to the copy. Operator session and Access, as above:
 
-| Route                                | What it does                                                                                                       |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /api/admin/prices`              | Every rate, with today's price and its rows, oldest first.                                                         |
-| `POST /api/admin/prices`             | Adds `{ "provider", "rate", "usd", "from", "source" }`. `usd` is per vCPU or per runner, as the rate says. Logged. |
-| `DELETE /api/admin/prices/:id`       | Removes a row operators added. Logged.                                                                             |
-| `POST /api/admin/prices/:id/approve` | Adds a found price as a row, from the day it was found. Logged.                                                    |
-| `POST /api/admin/prices/:id/dismiss` | Turns a found price down. The check won't raise the same price again. Logged.                                      |
-| `POST /api/admin/prices/check`       | Runs the price check now.                                                                                          |
+| Route                                | What it does                                                                                           |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `GET /api/admin/prices`              | Every rate, with today's price and its prices, oldest first, and what the check found.                 |
+| `POST /api/admin/prices/:id/approve` | Puts a price file read the 2x guard held in force. Any other finding answers `PRICE_NOT_HELD`. Logged. |
+| `POST /api/admin/prices/:id/dismiss` | Turns a found price down. The check won't raise the same price again. Logged.                          |
+| `POST /api/admin/prices/check`       | Runs the price check now.                                                                              |
 
-Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`. A price that differs from the one jobs are priced at is saved to D1 `price_finding`, which prices nothing until an operator approves it on `/admin/prices`. The check tells operators when it finds a change or when a page stops reading (a parser throws rather than guess when a page changes shape). A page that stops reading is reported once, with the URL it read, the error, when it last read and a link to that provider's Pricing page in the console. A hidden provider (a test cloud, or one still being set up) shows its error only in its console. Each page's last check and error are in D1 `price_check`.
+Once a day (06:30 UTC, its own cron in `wrangler.jsonc`) the API reads each provider's price page, listed with its parser in `packages/providers/src/price-sources.ts`, or the price file it publishes. A price a page or version 1 file shows that differs from ours is saved to D1 `price_finding` and raised once to operators. It prices nothing: to take it, change our copy in a pull request, or dismiss it. A version 2 file's prices are stored as read and price that provider's jobs, unless one moved more than 2x, which holds the read until an operator approves it here. The check tells operators when it finds a difference or when a page stops reading (a parser throws rather than guess when a page changes shape). A page that stops reading is reported once, with the URL it read, the error, when it last read and a link to that provider's Pricing page in the console. A hidden provider (a test cloud, or one still being set up) shows its error only in its console. Each page's last check and error are in D1 `price_check`.
 
 ## Webhook dead letters
 
@@ -83,7 +81,7 @@ Replaying acts on production. Fix the cause first, then replay what failed. An h
 
 ## Operator notices
 
-Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. Both are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
+Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOOK_URL`, a Slack incoming webhook; feedback goes to `FEEDBACK_SLACK_WEBHOOK_URL` instead when that's set), the operator inbox (`OPERATOR_ALERT_EMAIL`, or `FEEDBACK_EMAIL` for feedback), or both. All of these are Worker secrets set with `cf workers secrets update`. Operators can also get their own email copy of each alert in Account settings. One table, `OPERATOR_ROUTES` in `apps/api/src/operator/notify.ts`, decides where each kind goes; change a kind's line there to move it.
 
 | Kind                                                | Slack | Email |
 | --------------------------------------------------- | ----- | ----- |
@@ -96,13 +94,15 @@ Everything the API tells operators goes to the ops Slack (`OPERATOR_SLACK_WEBHOO
 | Signups, installs, firsts, uninstalls               | Yes   | No    |
 | Runs that couldn't be routed                        | Yes   | No    |
 | Usage limits, outsized workspaces                   | Yes   | No    |
+| Workspaces whose routed jobs wait a long time       | Yes   | No    |
+| Top-ups, grants, refunds, plan subscriptions        | Yes   | No    |
 | Daily and weekly digests                            | Yes   | No    |
 
-Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first. Health alerts are split by who has to act (`operatorAudience` in `apps/api/src/operator/health-issues.ts`): only our own failing work is emailed. A workspace's broken integration or machine already emailed its owners and admins, so operators see it in Slack and never hear that it cleared. Each line says what broke, for how long, and what it holds up.
+Problems that need an operator go to both. News goes to Slack only; emailing a news kind needs an email template for it first. Health alerts are split by who has to act (`operatorAudience` in `apps/api/src/operator/health-issues.ts`): only our own failing work is emailed, and when it works again that email gets a reply in the same conversation. The price check does the same when a price page reads again. Related emails share a made-up `References` id (`threadHeaders` in `packages/email/src/card.ts`) and the first email's subject after `Re: `, since Email Sending sets each Message-ID itself. A workspace's broken integration or machine already emailed its owners and admins, so operators see it in Slack and never hear that it cleared. Each line says what broke, for how long, and what it holds up.
 
 Every notice names what it's about in words, never by internal id: the workspace's name, linked in Slack to its admin page (`/admin/workspaces/<id>`) with `workspaceLink` in `notify.ts`, and the runner, its owner or the GitHub account where there is one. Health alerts keep ids in their `health_issue` keys, so `apps/api/src/operator/alert-subjects.ts` reads the names behind each key before the alert goes out. A new key shape needs a line there, or its alert shows the raw key.
 
-Every 15 minutes the API also posts operator pings to the ops Slack: new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
+Every 15 minutes the API also posts operator pings to the ops Slack: new signups, App installs, a workspace's first machine, its first run routed to a machine, someone's first use of the Mac app (once per person, from `mac_app_first_use`), and runs that couldn't be routed (one ping per workspace per window). Workspaces an operator is a member of or installed, and operators' own signups, are left out (`apps/api/src/operator/operator-pings.ts`). Test accounts that aren't operators (like `ajwhitetest`) are left out by GitHub user id in `OPERATOR_PINGS_IGNORE_GITHUB_IDS` (wrangler.jsonc vars). App installs and uninstalls wait two minutes, then those made by the same person or in the same GitHub enterprise post as one message. An uninstall also says how many jobs were routed in the last 7 days and how long the slowest 5% waited (`apps/api/src/operator/install-pings.ts`). Once an hour the API also looks for workspaces whose routed jobs keep waiting: at least 20 of the jobs that finished in the last 24 hours, and at least 20% of them, waited over 15 minutes for a runner, whether they then started or were cancelled first. Each is pinged at most once a day (`apps/api/src/operator/waiting-workspaces.ts`). Feedback also posts here as it arrives, and can start a Claude Code routine that triages it (`FEEDBACK_ROUTINE_URL` and `FEEDBACK_ROUTINE_TOKEN`, see `apps/ops/README.md`).
 
 ## Account setup
 
@@ -133,7 +133,9 @@ curl -H "CF-Access-Client-Id: $CF_ACCESS_CLIENT_ID" \
      https://app.relayrunner.dev/admin/access
 ```
 
-For a browser, such as Playwright, set the headers as `extraHTTPHeaders` on the context. Access then sets a `CF_Authorization` cookie for the host.
+Access sets no cookie for a service token, so a browser has to send the headers on every request too. In Playwright, add them with `context.route` for that one origin, as `scripts/staging-browser.mjs` does. `extraHTTPHeaders` would send the token to every other site the page loads from.
+
+The token gets you past Access, and the dashboard's own sign-in comes after it. On staging, agents can sign in there as well ([staging.md](staging.md#sign-in-as-an-agent)). In production they can't.
 
 To rotate the token, create a new one, add it to the Service Auth policy, update the agents, and then revoke the old token.
 

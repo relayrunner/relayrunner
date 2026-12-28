@@ -1,4 +1,5 @@
 // @ts-check
+import mdx from "@astrojs/mdx";
 import sitemap from "@astrojs/sitemap";
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
@@ -67,7 +68,12 @@ export default defineConfig({
         ThemeSelect: "./src/components/ThemeSelect.astro",
         ThemeProvider: "./src/components/ThemeProvider.astro",
         Pagination: "./src/components/Pagination.astro",
+        MobileMenuToggle: "./src/components/MobileMenuToggle.astro",
       },
     }),
+    // Starlight adds MDX with optimize on unless MDX is already listed (after it, for code blocks).
+    // That static pass wrote the inline code block styles (expressiveCode above) as a literal
+    // `<style set:html="...">`, so code blocks on .mdx pages had no frame or colors. Skip <style>.
+    mdx({ optimize: { ignoreElementNames: ["style"] } }),
   ],
 });

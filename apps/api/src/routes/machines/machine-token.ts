@@ -209,9 +209,9 @@ export const machineTokenRoutes = new Hono<MachineEnv>()
     return c.json(await presentWorkspaceChoice(db, machine));
   })
   // Connects a provider account for one of the owner's workspaces, for `relayrunner blacksmith
-  // connect`. The owner must own or administer that workspace, as in Settings → Providers.
-  // `workspace` (an id, slug or name) picks one; without it, the workspace installed on the
-  // provider's organization, or the owner's only one.
+  // connect`. The owner must own or administer that workspace, as in the dashboard. `workspace` (an
+  // id, slug or name) picks one; without it, the workspace installed on the provider's
+  // organization, or the owner's only one.
   .put("/me/providers/:provider/connection", async (c) => {
     const { machine, machineDb: db } = c.var;
     if (!machine.userId) throw new AppError("MACHINE_NOT_OWNED");

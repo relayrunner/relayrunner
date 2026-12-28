@@ -4,12 +4,12 @@
 // minutes (src/routing/pick-sweep.ts) such jobs are ended with the `orphaned` reason, so the run finishes
 // and automatic retries re-run the relay, which picks a runner again.
 
+import { routeIdFromLabels, routeLabel } from "./labels.ts";
 import { and, desc, eq, gt, lt, sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { workspaceIdForInstallation } from "../github/installations.ts";
 import { pickedLabel } from "./route-decisions.ts";
-import { routeIdFromLabels, routeLabel } from "./routing.ts";
 import { strandedJobName } from "./stranded-jobs.ts";
 import { log } from "../log.ts";
 

@@ -30,6 +30,7 @@ import {
   LOG_GRID,
   JobRow,
   UnroutableRow,
+  UnstartedMatrixRow,
   CheckRow,
   RetryRow,
   EventRow,
@@ -228,6 +229,8 @@ function Log({
               <JobRow key={item.id} job={item.job} now={now} />
             ) : item.type === "job.unroutable" ? (
               <UnroutableRow key={item.id} item={item} now={now} />
+            ) : item.type === "job.matrix_unstarted" ? (
+              <UnstartedMatrixRow key={item.id} item={item} now={now} />
             ) : item.type === "check.completed" ? (
               <CheckRow key={item.id} item={item} now={now} />
             ) : item.type === "job.retried" ? (

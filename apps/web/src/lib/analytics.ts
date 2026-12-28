@@ -103,7 +103,7 @@ export function startAnalytics() {
         // Checked per event, so turning analytics off stops them at once.
         before_send: (event) => (blocked ? null : scrub(event)),
       });
-      posthog.register({ app: "dashboard" });
+      posthog.register({ app: import.meta.env.DEMO ? "demo" : "dashboard" });
       return posthog;
     });
 }

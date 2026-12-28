@@ -59,6 +59,8 @@ pub struct Hello {
     pub hears_waiting: bool,
     /// Always true: this CLI reads `skipped` messages.
     pub hears_skipped: bool,
+    /// Always true: this CLI reads `job_ended` messages.
+    pub hears_job_ended: bool,
     pub slots: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub isolated: Option<Place>,
@@ -202,6 +204,11 @@ pub enum GatewayMessage {
     Skipped {
         skipped: Vec<Skip>,
     },
+    /// GitHub says a job sent here is over, so its runner should be exiting.
+    JobEnded {
+        #[serde(rename = "routeId")]
+        route_id: String,
+    },
 }
 
 /// A workspace that stopped sending jobs here after one ran out of disk (`disk_full`) or
@@ -306,6 +313,7 @@ mod tests {
                 rotates_token: true,
                 hears_waiting: true,
                 hears_skipped: true,
+                hears_job_ended: true,
                 slots: 2,
                 isolated: Some(Place {
                     os: "linux",

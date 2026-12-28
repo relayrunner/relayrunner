@@ -153,16 +153,19 @@ describe("classifyJobTypes", () => {
     ]);
   });
 
-  test("reads jobs from earlier in the week only every few hours", async () => {
+  test("reads every part of the week within 34 hourly runs, a few hours of it at a time", async () => {
     await enableAi();
-    const hour = Math.floor(Date.now() / 3_600_000) * 3_600_000;
-    const at = (full: boolean) =>
-      [0, 1, 2, 3, 4, 5]
-        .map((h) => hour + h * 3_600_000 + 60_000)
-        .find((t) => (new Date(t).getUTCHours() % 6 === installationId % 6) === full)!;
-    await job("checks", "CI", ["ubuntu-latest"], null, hour - 2 * 86_400_000);
-    expect(await classifyJobTypes(env, installationId, at(false))).toBe(0);
-    expect(await classifyJobTypes(env, installationId, at(true))).toBe(1);
+    const start = Date.now();
+    // One-off jobs, 5 hours to 5 days old: every one is still within the week by the last run.
+    const ages = Array.from({ length: 24 }, (_, i) => 5 + i * 5);
+    for (const age of ages)
+      await job(`checks-${age}`, "CI", ["ubuntu-latest"], null, start - age * 3_600_000);
+    const found: number[] = [];
+    for (let hour = 0; hour < 34; hour++)
+      found.push(await classifyJobTypes(env, installationId, start + hour * 3_600_000));
+    expect(found.reduce((sum, n) => sum + n)).toBe(ages.length);
+    // Six hours of the week hold at most two of them.
+    expect(Math.max(...found)).toBeLessThanOrEqual(2);
   });
 
   test("asks again about an unsure job a week later", async () => {

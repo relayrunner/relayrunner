@@ -152,6 +152,115 @@ describe("telemetry settings", () => {
     expect(samePath.status).toBe(200);
   });
 
+  test("headers for job logs are kept, moved and removed like the shared ones", async () => {
+    const { cookie } = await owner();
+    const logHeaders = [{ name: "x-dataset", value: "secret-logs-5678" }];
+    const view = await (await save(cookie, { ...settings, logHeaders })).json();
+    expect(view).toMatchObject({ logHeaders: [{ name: "x-dataset", hint: "5678" }] });
+    expect(JSON.stringify(view)).not.toContain("secret-logs");
+
+    // Left blank or left out, the saved value stays.
+    for (const kept of [{ logHeaders: [{ name: "x-dataset" }] }, {}])
+      expect(await (await save(cookie, { ...settings, ...kept })).json()).toMatchObject({
+        logHeaders: [{ name: "x-dataset", hint: "5678" }],
+      });
+
+    // The shared header's saved value isn't one for logs.
+    const unset = await save(cookie, { ...settings, logHeaders: [{ name: "x-honeycomb-team" }] });
+    expect(await unset.json()).toMatchObject({
+      error: {
+        code: "TELEMETRY_HEADER_MISSING",
+        message: "Enter a value for x-honeycomb-team for job logs.",
+      },
+    });
+
+    // A new host needs the value again, whether or not the request names the header.
+    const moved = { ...settings, endpoint: "https://collector.example.test" };
+    for (const blank of [{ logHeaders: [{ name: "x-dataset" }] }, {}])
+      expect(await (await save(cookie, { ...moved, ...blank })).json()).toMatchObject({
+        error: { code: "TELEMETRY_HEADER_MISSING" },
+      });
+
+    const cleared = await save(cookie, { ...settings, logHeaders: [] });
+    expect(await cleared.json()).toMatchObject({ logHeaders: [] });
+  });
+
+  test("only a header saved as not secret can be read back", async () => {
+    const { cookie, workspace } = await owner();
+    const dataset = { name: "x-dataset", value: "ci-traces", secret: false };
+    const put = async (header: object, changes: object = {}) =>
+      (await (await save(cookie, { ...settings, headers: [header], ...changes })).json()) as {
+        headers?: unknown;
+      };
+    const readable = [{ name: "x-dataset", hint: "aces", value: "ci-traces" }];
+    const hidden = [{ name: "x-dataset", hint: "aces" }];
+
+    expect((await put(dataset)).headers).toEqual(readable);
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    expect(await (await testing.call(env, "/telemetry", member.cookie)).json()).toMatchObject({
+      headers: readable,
+    });
+    // It still goes out, and a save that doesn't say keeps it readable.
+    expect((await put({ name: "x-dataset" })).headers).toEqual(readable);
+    const sent = stubEndpoint();
+    await testing.call(env, "/telemetry/test", cookie, {});
+    expect(sent[0]!.headers.get("x-dataset")).toBe("ci-traces");
+    vi.unstubAllGlobals();
+
+    // Made secret, it can't be revealed without its value, in either list.
+    expect((await put({ name: "x-dataset", secret: true })).headers).toEqual(hidden);
+    const refused = {
+      error: {
+        code: "TELEMETRY_HEADER_MISSING",
+        message: "Enter the value for x-dataset again to stop keeping it secret.",
+      },
+    };
+    expect(await put({ name: "x-dataset", secret: false })).toMatchObject(refused);
+    await put({ name: "x-dataset" }, { logHeaders: [{ name: "x-logs", value: "secret-logs" }] });
+    expect(
+      await put({ name: "x-dataset" }, { logHeaders: [{ name: "x-logs", secret: false }] }),
+    ).toMatchObject({ error: { code: "TELEMETRY_HEADER_MISSING" } });
+    expect((await put({ name: "x-dataset" })).headers).toEqual(hidden);
+
+    // A short secret has no hint, since four characters could be all of it.
+    expect((await put({ name: "x-org", value: "1234" })).headers).toEqual([
+      { name: "x-org", hint: "" },
+    ]);
+
+    // A value is secret unless the save says otherwise.
+    expect((await put({ name: "x-dataset", value: "ci-traces" })).headers).toEqual(hidden);
+    // Making the same value readable shows in Activity.
+    const changes = async () => {
+      const response = await testing.call(env, "/activity?filter=settings", cookie);
+      const { items } = (await response.json()) as { items: { type: string }[] };
+      return items.filter((item) => item.type === "settings.log_destination").length;
+    };
+    const before = await changes();
+    expect((await put(dataset)).headers).toEqual(readable);
+    expect(await changes()).toBe(before + 1);
+    await put({ name: "x-dataset" });
+    expect(await changes()).toBe(before + 1);
+  });
+
+  test("still works before the migration adds the log headers", async () => {
+    const early = await testing.createTestEnv({
+      env: { PROVIDER_TOKEN_KEY: env.PROVIDER_TOKEN_KEY },
+    });
+    const { cookie } = await testing.signIn(early);
+    const { workspace } = await testing.createWorkspace(early, cookie, "Acme", "acme-early");
+    await testing.call(early, "/telemetry", cookie, settings, "PUT");
+    for (const column of ["log_headers", "log_header_hints"])
+      await early.DB.prepare(`alter table telemetry_export drop column ${column}`).run();
+
+    const view = await testing.call(early, "/telemetry", cookie);
+    expect(await view.json()).toMatchObject({ configured: true, logHeaders: [] });
+    const sent = stubEndpoint();
+    const { batch, acked } = batchOf([{ workspaceId: workspace.id, resource: {}, spans: [] }]);
+    await handleTelemetryBatch(batch, early);
+    expect(sent[0]!.headers.get("x-honeycomb-team")).toBe("hc-key-abcd1234");
+    expect(acked).toEqual([0]);
+  });
+
   test("refuses endpoints it shouldn't call", async () => {
     const { cookie } = await owner();
     for (const endpoint of [
@@ -188,6 +297,35 @@ describe("telemetry settings", () => {
   });
 });
 
+const runMessage = (installationId: number) =>
+  ({
+    deliveryId: "d",
+    installationId,
+    receivedAt: "2026-11-14T10:03:00Z",
+    event: "workflow_run",
+    action: "completed",
+    repository: { id: 7, fullName: "acme/app" },
+    run: {
+      id: 90,
+      runAttempt: 1,
+      workflowName: "CI",
+      displayTitle: "Fix",
+      event: "push",
+      actorLogin: "octo",
+      startedBy: null,
+      triggeredBy: null,
+      headBranch: "main",
+      headSha: "abc",
+      pullRequestNumber: null,
+      headCommitMessage: null,
+      status: "completed",
+      conclusion: "success",
+      htmlUrl: null,
+      runStartedAt: "2026-11-14T10:00:00Z",
+      updatedAt: "2026-11-14T10:03:00Z",
+    },
+  }) as Extract<WebhookMessage, { event: "workflow_run" }>;
+
 describe("exporting", () => {
   test("queues a finished job only for workspaces with an export on", async () => {
     const { cookie, workspace } = await owner();
@@ -215,36 +353,37 @@ describe("exporting", () => {
   test("queues a finished run's root span", async () => {
     const { cookie, workspace } = await owner();
     await save(cookie, settings);
-    await exportRun(env, createDb(env.DB), {
-      deliveryId: "d",
-      installationId: workspace.installationId,
-      receivedAt: "2026-11-14T10:03:00Z",
-      event: "workflow_run",
-      action: "completed",
-      repository: { id: 7, fullName: "acme/app" },
-      run: {
-        id: 90,
-        runAttempt: 1,
-        workflowName: "CI",
-        displayTitle: "Fix",
-        event: "push",
-        actorLogin: "octo",
-        startedBy: null,
-        triggeredBy: null,
-        headBranch: "main",
-        headSha: "abc",
-        pullRequestNumber: null,
-        headCommitMessage: null,
-        status: "completed",
-        conclusion: "success",
-        htmlUrl: null,
-        runStartedAt: "2026-11-14T10:00:00Z",
-        updatedAt: "2026-11-14T10:03:00Z",
-      },
-    } as Extract<WebhookMessage, { event: "workflow_run" }>);
+    await exportRun(env, createDb(env.DB), runMessage(workspace.installationId));
     expect(queued[0]!.spans[0]).toMatchObject({
       name: "RUN CI",
       attributes: { "relayrunner.routed": false, "relayrunner.retry": false },
+    });
+  });
+
+  test("a run sent to a skipped provider says it was a last resort", async () => {
+    const { cookie, workspace } = await owner();
+    await save(cookie, settings);
+    const db = createDb(env.DB);
+    await db.insert(schema.routeDecision).values({
+      workspaceId: workspace.id,
+      repositoryId: 7,
+      runId: 90,
+      runAttempt: 1,
+      step: "depot",
+      runner: "depot-ubuntu-24.04",
+      skipped: [
+        { key: "depot", reason: "provider_unhealthy", lastResort: true },
+        { key: "github", reason: "minutes_limit" },
+      ],
+      notInOrder: [],
+      machine: [],
+      github: [],
+    });
+    await exportRun(env, db, runMessage(workspace.installationId));
+    expect(queued[0]!.spans[0]!.attributes).toMatchObject({
+      "relayrunner.route.provider": "depot",
+      "relayrunner.route.last_resort": "provider_unhealthy",
+      "relayrunner.route.skipped": ["github: minutes_limit"],
     });
   });
 

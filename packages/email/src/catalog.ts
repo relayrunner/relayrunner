@@ -52,6 +52,14 @@ export const NOTIFICATION_TYPES = {
     description:
       "When 3 or more jobs in an hour find no runner in your order they can use, or your workspace passes its relay limit.",
   },
+  "long-wait": {
+    operator: false,
+    on: true,
+    workspace: true,
+    label: "Long job waits",
+    description:
+      "When 3 or more routed jobs have each waited over 30 minutes for a runner, one has waited over 2 hours, or a provider stops starting your jobs.",
+  },
   // To a workspace's owners and admins on Mondays (apps/api/src/reports/weekly-digest.ts).
   "weekly-digest": {
     operator: false,
@@ -83,14 +91,16 @@ export const NOTIFICATION_TYPES = {
     on: false,
     workspace: false,
     label: "Failing tasks",
-    description: "When our own background work keeps failing and needs a fix.",
+    description:
+      "When our own background work keeps failing and needs a fix, and when it works again.",
   },
   "price-check": {
     operator: true,
     on: false,
     workspace: false,
     label: "Price changes",
-    description: "When the daily price check finds a new price or can't read a page.",
+    description:
+      "When the daily price check finds a new price, can't read a page, or reads it again.",
   },
 } as const satisfies Record<
   string,

@@ -3,16 +3,24 @@
 // ./job-timings.ts): an estimate from the runner's price and the job's time. Later steps make it
 // final from a better source (a Credits receipt, a provider's usage report) and never let an
 // estimate overwrite one. The cost is always what the job cost the workspace: on Credits the sale
-// at sellPrice, never what RelayRunner paid its supplier.
-import { dayOf, type PriceBook, providerOfEnvironment, sellPrice } from "@relayrunner/providers";
-import { isApiProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
-import { desc, eq } from "drizzle-orm";
+// at the lease's listed price, never what RelayRunner paid its supplier.
+import {
+  billableSeconds,
+  leaseCostMicros,
+  type PriceBook,
+  providerOfEnvironment,
+  sellMicros,
+} from "@relayrunner/providers";
+import { isLeaseProvider, sandboxOfLabels } from "@relayrunner/providers/sandbox";
+import { eq } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { environmentFor } from "../reports/environments.ts";
-import { minuteRate } from "../reports/provider-report.ts";
-import { billedMinutes, freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
+import { minuteRate } from "../reports/minute-rates.ts";
+import { jobBilledMinutes } from "../reports/billed-minutes.ts";
+import { freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
+import { labelPrice } from "../providers/compute/provider-api-store.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
 export const USAGE_TYPE = {
@@ -54,6 +62,8 @@ export interface JobCost {
 
 /** A finished job as its cost reads it. */
 export interface CostedJob {
+  /** GitHub's job id. */
+  id: number;
   labels: string[];
   runnerName: string | null;
   runnerGroupName: string | null;
@@ -67,7 +77,7 @@ const MICROS = 1_000_000;
 /**
  * The estimate for a finished job, or null for one no runner ran (cancelled while queued) and for
  * the Router's pick jobs, which only route their run. Reads the repository's visibility for
- * GitHub's runners, and the lease's quoted rate for a Credits job.
+ * GitHub's runners, and the lease's listed price for a Credits job.
  */
 export async function estimateJobCost(
   db: Db,
@@ -80,14 +90,24 @@ export async function estimateJobCost(
   const at = completedAt.getTime();
 
   const sandbox = sandboxOfLabels(labels);
-  if (sandbox && isApiProvider(sandbox.provider)) {
-    // A Credits job: its lease's rate, at the sell price, for the seconds it ran.
-    const rate = await leaseRate(db, sandbox.label);
-    const price = rate ? sellPrice(sandbox.provider, rate, dayOf(completedAt)) : null;
+  if (sandbox && isLeaseProvider(sandbox.provider)) {
+    // A Credits job: what its receipt charged, when the receipt landed first (receiptJobCost
+    // writes it onto the job otherwise). Until then, its lease's listed price, sold, for the
+    // seconds it ran, billed as the provider bills them: at least the minimum, in whole increments.
+    const charged = await receiptAmount(db, job.id);
+    if (charged !== null)
+      return {
+        usageType: USAGE_TYPE.credits,
+        provider: sandbox.provider,
+        costMicros: charged,
+        costBasis: COST_BASIS.receipt,
+      };
+    const price = await labelPrice(db, sandbox.label);
+    const seconds = price ? billableSeconds(Math.ceil(runMs / 1000), price) : 0;
     return {
       usageType: USAGE_TYPE.credits,
       provider: sandbox.provider,
-      costMicros: price ? Math.ceil(((runMs / 1000) * price.microsPerMinute) / 60) : null,
+      costMicros: price ? sellMicros(leaseCostMicros(String(seconds), price)) : null,
       costBasis: COST_BASIS.estimated,
     };
   }
@@ -119,22 +139,39 @@ export async function estimateJobCost(
   return {
     usageType: github ? USAGE_TYPE.github : USAGE_TYPE.subscription,
     provider,
-    costMicros: Math.round(billedMinutes(runMs) * perMinute * MICROS),
+    costMicros: Math.round(jobBilledMinutes(labels, runnerGroupName, runMs) * perMinute * MICROS),
     costBasis: COST_BASIS.estimated,
   };
 }
 
-// The rate the provider quoted for the label's latest lease, or null without one.
-async function leaseRate(db: Db, label: string): Promise<string | null> {
-  const request = schema.runnerRequest;
+// What the job's receipt charged, or null when it has none yet.
+async function receiptAmount(db: Db, jobId: number): Promise<number | null> {
   const [row] = await db
-    .select({ rate: request.rate })
-    .from(request)
-    .where(eq(request.label, label))
-    .orderBy(desc(request.requestedAt))
+    .select({ amountMicros: schema.receipt.amountMicros })
+    .from(schema.receipt)
+    .where(eq(schema.receipt.jobId, jobId))
     .limit(1);
-  return row?.rate ?? null;
+  return row?.amountMicros ?? null;
 }
+
+/**
+ * Puts a receipt's charge on its job as the job's final cost, for the batch that writes the
+ * receipt. Does nothing when the job has no row yet: estimateJobCost reads the receipt when its
+ * `completed` arrives. Safe to repeat.
+ */
+export const receiptJobCost = (
+  db: Db,
+  receipt: { jobId: number; provider: string; amountMicros: number },
+) =>
+  db
+    .update(schema.jobTiming)
+    .set({
+      usageType: USAGE_TYPE.credits,
+      provider: receipt.provider,
+      costMicros: receipt.amountMicros,
+      costBasis: COST_BASIS.receipt,
+    })
+    .where(eq(schema.jobTiming.id, receipt.jobId));
 
 // Whether the repository is private, or null when RelayRunner has no row for it.
 async function repositoryPrivate(db: Db, repositoryId: number): Promise<boolean | null> {

@@ -155,6 +155,25 @@ pub fn tree_reading(output: &str, root: u32, cores: u32) -> Option<Reading> {
     })
 }
 
+/// `root` and every process under it, from `ps -o pid=,ppid=` output.
+#[cfg(unix)]
+pub fn tree(output: &str, root: u32) -> Vec<u32> {
+    let parents: Vec<(u32, u32)> = output
+        .lines()
+        .filter_map(|line| {
+            let (pid, ppid) = line.trim().split_once(char::is_whitespace)?;
+            Some((pid.parse().ok()?, ppid.trim().parse().ok()?))
+        })
+        .collect();
+    let mut found = vec![root];
+    let mut next = 0;
+    while let Some(&parent) = found.get(next) {
+        found.extend(parents.iter().filter(|(_, p)| *p == parent).map(|(c, _)| c));
+        next += 1;
+    }
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,6 +185,14 @@ mod tests {
         assert!((reading.cpu - 0.2).abs() < 1e-9);
         assert_eq!(reading.memory_bytes, 3072 * 1024);
         assert_eq!(tree_reading(ps, 99, 4), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lists_a_process_tree() {
+        let ps = "  1   0\n 10   1\n 11  10\n 12   1\n 13  11\n";
+        assert_eq!(tree(ps, 10), vec![10, 11, 13]);
+        assert_eq!(tree("", 10), vec![10]);
     }
 
     #[test]

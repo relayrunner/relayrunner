@@ -1,0 +1,21 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "$10 credit at sign-up"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom"
+    }
+  ],
+  "note": "Job concurrency is unlimited.",
+  "platforms": ["x64", "arm", "mac", "win"],
+  "connectUrl": "https://app.warpbuild.com",
+  "free": "$10 once, at sign-up",
+  "source": "https://www.warpbuild.com/pricing",
+  "checked": "2026-11-29"
+}

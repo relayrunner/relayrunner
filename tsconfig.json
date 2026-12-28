@@ -16,6 +16,7 @@
     "packages/**/*.ts",
     "packages/**/*.mts",
     "packages/**/*.cts",
+    "providers/**/*.ts",
     "tests/**/*.ts",
     "tests/**/*.mts"
   ],

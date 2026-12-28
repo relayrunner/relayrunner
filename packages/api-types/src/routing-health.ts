@@ -8,6 +8,8 @@ export type SetupReason =
   | "no_repo_access"
   | "runner_group"
   | "unreadable_job"
+  // The relay asked for a router config the workspace doesn't have.
+  | "unknown_router"
   | "other";
 
 /** What kept one relay from routing. */
@@ -48,6 +50,11 @@ export interface UnroutableReport {
   to: number;
   /** Relays that couldn't route in the window. */
   failed: number;
+  /**
+   * What stopped most of them, to start a headline ("build-mac was paused"), and how many it
+   * stopped. Null when no cause accounts for at least half, or there's nothing more specific to say.
+   */
+  cause: { text: string; count: number } | null;
   /** Most first. */
   reasons: UnroutableReason[];
 }

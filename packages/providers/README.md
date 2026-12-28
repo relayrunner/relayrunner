@@ -2,6 +2,10 @@
 
 What RelayRunner knows about each place a job can run, as plain data and pure functions with no database or network. The API ([`apps/api`](../../apps/api)), the dashboard ([`apps/web`](../../apps/web)), the site ([`apps/site`](../../apps/site)) and the MCP server ([`apps/agents`](../../apps/agents)) all read it, so it holds nothing that only one of them needs.
 
+## Where providers are defined
+
+A provider's facts live in its own folder in [`providers/catalog`](../../providers/catalog): `provider.json`, `runners.json`, `prices.json`, `plans.json`, and a little code for reading its labels. This package builds the tables below from them, the same way for every provider. GitHub, the Cloudflare Container, Modal and the mock provider aren't runner clouds, so theirs stay in the files below.
+
 ## What's in it
 
 - **Providers** (`index.ts`): the code list of providers, their runs-on labels and how a job's labels name one. `catalog.ts` lays the rows operators save in Admin › Providers on top of it.

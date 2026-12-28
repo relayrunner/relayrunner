@@ -217,6 +217,7 @@ describe("installing the GitHub App makes a workspace (#316)", () => {
       role: "owner",
       ownerPending: false,
       provider: null,
+      trial: null,
       installations: [
         {
           id: github.id,

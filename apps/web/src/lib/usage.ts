@@ -14,7 +14,6 @@ export function getUsage(range: TimeRange, filters: RunFilters = {}) {
   return api<UsageReport>(`/usage?${reportQuery(range, { ...filters })}`);
 }
 
-/** The free checks' savings in a range. */
 export function getCheckSavings(range: TimeRange) {
   return api<FreeCheckSavings>(`/usage/checks?${rangeQuery(range)}`);
 }

@@ -77,9 +77,11 @@ export const ERRORS = {
 
   // Machines and the CLI
   MACHINE_NOT_OWNED: { status: 403, message: "Only a machine with an owner can do this." },
+  // A code that expired reads the same: the client's next poll after it expires deletes it.
   DEVICE_CODE_INVALID: {
     status: 400,
-    message: "That code doesn't match a sign-in request. Check it against your terminal.",
+    message:
+      "That code has expired or doesn't match a sign-in request. Use the newest code in your terminal, or start the sign-in again.",
   },
   DEVICE_CODE_EXPIRED: {
     status: 400,
@@ -135,7 +137,7 @@ export const ERRORS = {
   PROVIDER_NOT_LINKED: {
     status: 404,
     message:
-      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.app to link one.",
+      "This workspace doesn't manage a provider listing. Email feedback@relayrunner.dev to link one.",
   },
   PROVIDER_WORKSPACE_TAKEN: {
     status: 409,
@@ -143,6 +145,11 @@ export const ERRORS = {
   },
   WORKSPACE_UNKNOWN: { status: 404, message: "There's no workspace with that slug." },
   PROVIDER_NOT_CONNECTED: { status: 404, message: "That provider isn't connected." },
+  PROVIDER_LAST_STEP: {
+    status: 409,
+    message:
+      "That provider is the only step turned on in a runner order. Add or turn on another step there first.",
+  },
   PROVIDER_SIGN_IN_UNAVAILABLE: {
     status: 404,
     message:
@@ -169,10 +176,10 @@ export const ERRORS = {
     status: 502,
     message: "The provider's API didn't answer. Try again shortly.",
   },
-  PRICE_INVALID: { status: 400, message: "Check the price and date." },
-  PRICE_EXISTS: {
-    status: 409,
-    message: "That rate already has a price from that day. Remove it first to correct it.",
+  PRICE_NOT_HELD: {
+    status: 400,
+    message:
+      "Only a held price file read can be approved. To change this price, change our copy of the provider's prices in a pull request.",
   },
   TOKEN_STORAGE_UNAVAILABLE: {
     status: 503,
@@ -242,6 +249,10 @@ export const ERRORS = {
     status: 503,
     message: "This plan has no price yet. Try again later.",
   },
+  ALREADY_SUBSCRIBED: {
+    status: 409,
+    message: "This workspace already has a subscription. Choose Manage billing to change it.",
+  },
   BALANCE_TOP_UP_AMOUNT: {
     status: 400,
     message: "Add between $1 and $500 at a time, in whole dollars.",
@@ -249,6 +260,19 @@ export const ERRORS = {
   BALANCE_PAYMENT_UNCONFIRMED: {
     status: 409,
     message: "Stripe hasn't confirmed this payment yet. Your balance updates once it does.",
+  },
+  AUTO_TOP_UP_SETTINGS: {
+    status: 400,
+    message:
+      "Set a threshold from $0 to $1,000 and a top-up amount from $1 to $500, in whole dollars.",
+  },
+  AUTO_TOP_UP_NO_CARD: {
+    status: 409,
+    message: "Save a card before you turn on auto top-up.",
+  },
+  AUTO_TOP_UP_CARD_UNCONFIRMED: {
+    status: 409,
+    message: "Stripe hasn't confirmed this card yet. Try again in a moment.",
   },
   STRIPE_SIGNATURE_INVALID: {
     status: 400,

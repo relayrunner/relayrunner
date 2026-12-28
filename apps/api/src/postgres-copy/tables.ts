@@ -1,0 +1,137 @@
+// What copying the app's tables from D1 to Postgres knows about each one (docs/postgres.md).
+import { getTableName, is } from "drizzle-orm";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
+import * as schema from "../db/schema.ts";
+
+/**
+ * Big tables, where D1 triggers note each change in CHANGES. The rest are small enough to read whole
+ * every few minutes, which costs D1 less than an extra write for every change. `copy.ts` warns when
+ * one of those has grown.
+ */
+export const TRACKED = new Set([
+  "activity_event",
+  "actions_usage",
+  "actions_usage_day",
+  "ai_cache",
+  "cost_day",
+  "job_detail_day",
+  "job_report_day",
+  "job_rollup_day",
+  "job_rollup_hour",
+  "job_timing",
+  "job_timing_daily",
+  "job_type",
+  "provider_job_usage",
+  "pull_request",
+  "pull_request_paths",
+  "route_decision",
+  "route_decision_hour",
+  "route_decision_relay",
+  "runner_request",
+  "runner_wait_day",
+  "signal_day",
+  "workflow_job",
+  "workflow_run",
+]);
+
+/** D1's list of changed rows: which table, and the row's primary key as a JSON list. */
+export const CHANGES = "postgres_copy_change";
+
+/** D1 never gives out an id twice (`autoincrement`), so a position in the list stays one. */
+export const CREATE_CHANGES = `create table if not exists ${CHANGES} (id integer primary key autoincrement, table_name text not null, row_key text not null)`;
+
+/**
+ * A trigger that has D1 refuse every write to the app's tables, once triggers list the changes to
+ * all of them. The message is one that `isRetryable` knows. Each has a name of its own, so a copier
+ * that read the names earlier can't drop a newer one.
+ */
+export const stopD1 = (id: string) =>
+  `create trigger "${STOP}${id}" before insert on ${CHANGES} begin select raise(abort, 'transient issue: the app is moving to Postgres'); end`;
+export const STOP = "postgres_copy_stop_";
+
+export interface CopiedTable {
+  name: string;
+  columns: string[];
+  key: string[];
+  tracked: boolean;
+  /** Whether other tables' rows point at its rows, and may go with them. */
+  parent: boolean;
+  /** The most rows to read at once. */
+  mostRows: number;
+}
+
+const configs = Object.values(schema)
+  .filter((value) => is(value, SQLiteTable))
+  .map((table) => getTableConfig(table));
+const parents = new Set(
+  configs.flatMap(({ foreignKeys }) =>
+    foreignKeys.map((key) => getTableName(key.reference().foreignTable)),
+  ),
+);
+
+export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }) => {
+  const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
+  return {
+    name,
+    columns: columns.map((column) => column.name),
+    key: key.map((column) => column.name),
+    tracked: TRACKED.has(name),
+    parent: parents.has(name),
+    // Its rows hold up to 700,000 characters each, and D1 answers with at most 50 MB.
+    mostRows: name === "job_report_day" ? 50 : 2_000,
+  };
+});
+
+/** A table's triggers, by name. A key that changes is noted before and after. */
+export function triggersOf({ name, key }: CopiedTable): Map<string, string> {
+  const note = (row: "old" | "new") =>
+    `insert into ${CHANGES} (table_name, row_key) values ('${name}', json_array(${key.map((column) => `${row}."${column}"`).join(", ")}));`;
+  const moved = key.map((column) => `old."${column}" is not new."${column}"`).join(" or ");
+  const trigger = (event: string, on: string, body: string, when = "") =>
+    [
+      `postgres_copy_${name}_${event}`,
+      `create trigger postgres_copy_${name}_${event} after ${on} on "${name}"${when} begin ${body} end`,
+    ] as const;
+  return new Map([
+    trigger("insert", "insert", note("new")),
+    trigger("update", "update", note("new")),
+    trigger("move", "update", note("old"), ` when ${moved}`),
+    trigger("delete", "delete", note("old")),
+  ]);
+}
+
+/**
+ * Postgres's list of changed rows, once the app is on Postgres. It has a schema of its own, which the
+ * triggers go with when it's dropped.
+ */
+export const WATCH_POSTGRES = `
+  create schema if not exists d1_changes;
+  create table if not exists d1_changes.list (
+    id bigint generated always as identity primary key, table_name text not null, row_key text not null
+  );`;
+export const UNWATCH_POSTGRES = "drop schema if exists d1_changes cascade";
+export const PENDING_IN_POSTGRES = "select count(*)::int as pending from d1_changes.list";
+
+/**
+ * Makes a table's triggers in Postgres. They run once for each statement, not each row, and nothing
+ * reads the list in a serializable transaction, so it never makes two of the app's writes conflict.
+ */
+export function watchInPostgres({ name, key }: CopiedTable) {
+  const keys = `json_build_array(${key.map((column) => `"${column}"`).join(", ")})::text`;
+  const list = (event: string, rows: string) =>
+    `create or replace function d1_changes."${name}_${event}"() returns trigger language plpgsql as $$ begin
+      insert into d1_changes.list (table_name, row_key) select '${name}', row_key from (${rows}) as changed;
+      return null;
+    end $$;`;
+  const trigger = (on: string, tables: string, event: string) =>
+    `create or replace trigger d1_changes_${on} after ${on} on "${name}" referencing ${tables}
+      for each statement execute function d1_changes."${name}_${event}"();`;
+  return [
+    list("one", `select ${keys} as row_key from changed`),
+    // A key that changes is listed as it was and as it is.
+    list("both", `select ${keys} as row_key from changed union select ${keys} from before`),
+    trigger("insert", "new table as changed", "one"),
+    trigger("delete", "old table as changed", "one"),
+    trigger("update", "new table as changed old table as before", "both"),
+  ].join("\n");
+}

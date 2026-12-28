@@ -1,5 +1,6 @@
 // Hosted runner services a job asks for by its `runs-on` labels, and the labels GitHub publishes
 // for its own hosted runners. The Job times report and the Runners page group cloud jobs by these.
+import { hostedProviderOf } from "@relayrunner/providers";
 import {
   BASE_CATALOG,
   type CatalogProvider,
@@ -39,6 +40,10 @@ function runsOnRunner(labels: string[]): string {
 const GITHUB_HOSTED_LABEL =
   /^(ubuntu-(latest|slim|\d{2}\.\d{2}(-arm)?)|windows-(latest|\d{4}(-vs\d{4})?|11(-vs\d{4})?-arm)|macos-(latest|\d+)(-(intel|large|xlarge))?|macos-latest-(large|xlarge)|xcode-\d+)$/;
 export const isGitHubHostedLabel = (label: string) => GITHUB_HOSTED_LABEL.test(label);
+
+/** The runner-order step a label's jobs run on: GitHub-hosted, a hosted provider, or null. */
+export const stepKeyOf = (label: string) =>
+  isGitHubHostedLabel(label.toLowerCase()) ? "github" : hostedProviderOf(label);
 
 /**
  * Whether a label names one of GitHub's standard runners, which public repos use for free: a hosted

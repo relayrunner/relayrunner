@@ -1,8 +1,6 @@
 import { api } from "./api";
-import { shortDate, utcShortDate } from "./time-zone";
-import { count, exact } from "./utils";
-import type { AccountUsage, MinutesProjection } from "@relayrunner/api-types";
-export type { AccountUsage, MinutesProjection };
+import type { AccountUsage } from "@relayrunner/api-types";
+export type { AccountUsage };
 
 // Each connected GitHub account's Actions minutes this billing cycle, read from GitHub billing
 // (#116, GET /api/usage/actions). Per account, never pooled: each has its own included quota.
@@ -47,32 +45,10 @@ export function unavailableText(account: AccountUsage): string | null {
     case "sign_in_needed":
       return `GitHub only shows a personal account's minutes to its owner. ${account.accountLogin} needs to be a member of this workspace and sign in to RelayRunner again.`;
     case "unknown_plan":
-      return `RelayRunner doesn't know the included minutes for the ${account.plan ?? "account's"} plan, so a minutes limit can't judge it.`;
+      return `GitHub doesn't say how many minutes ${account.plan ? `the ${account.plan}` : "this account's"} plan includes. An owner or admin can set the number in Settings > GitHub, so a minutes limit can use it.`;
     case "not_read_yet":
       return "Not read yet. RelayRunner reads billing every 15 minutes.";
     case "error":
       return "Couldn't read billing from GitHub. RelayRunner tries again every 15 minutes.";
-  }
-}
-
-/**
- * Where the cycle is headed at the recent pace: when the included minutes run out, or how many will
- * go unused by the reset. Null without a projection.
- */
-export function paceText(usage: AccountUsage) {
-  const projection = usage.projection;
-  const quota = usage.quotaMinutes;
-  if (!projection || quota === null) return null;
-  const { projectedMinutes: projected, runsOutAt } = projection;
-  const reset = utcShortDate(projection.resetsAt);
-  switch (projection.outlook) {
-    case "runs_out":
-      return `At this pace, included minutes run out around ${shortDate(Date.parse(runsOutAt!))}. GitHub bills jobs after that, until the ${reset} reset.`;
-    case "over":
-      return `At this pace, about ${exact(Math.round(projected - quota))} more billed min by the ${reset} reset.`;
-    case "surplus":
-      return `At this pace, about ${count(quota - projected)} of ${count(quota)} min go unused by the ${reset} reset.`;
-    case "on_track":
-      return `At this pace, about ${count(projected)} of ${count(quota)} min used by the ${reset} reset.`;
   }
 }

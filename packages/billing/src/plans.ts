@@ -8,9 +8,11 @@ export type PlanId = (typeof PLAN_IDS)[number];
 
 /** A null limit means no limit. */
 export interface PlanLimits {
-  /** Relays routed per minute and per UTC day. Past either, only GitHub-hosted steps take jobs. */
+  /** Relays routed per minute and per UTC day. Past a hard limit, only GitHub-hosted steps take jobs. */
   relaysPerMinute: number | null;
   relaysPerDay: number | null;
+  /** Whether relays keep routing past the daily limit, which then only tells operators. */
+  relaysPerDaySoft: boolean;
   /** Jobs stored in full per UTC month. Past it, only finished jobs and runs are stored. */
   jobsPerMonth: number | null;
 }
@@ -23,11 +25,21 @@ export interface Plan {
 export const PLANS: Record<PlanId, Plan> = {
   free: {
     name: "Free",
-    limits: { relaysPerMinute: 600, relaysPerDay: 10_000, jobsPerMonth: null },
+    limits: {
+      relaysPerMinute: 600,
+      relaysPerDay: 10_000,
+      relaysPerDaySoft: false,
+      jobsPerMonth: null,
+    },
   },
   paid: {
     name: "Paid",
-    limits: { relaysPerMinute: null, relaysPerDay: null, jobsPerMonth: null },
+    limits: {
+      relaysPerMinute: 600,
+      relaysPerDay: 25_000,
+      relaysPerDaySoft: true,
+      jobsPerMonth: null,
+    },
   },
 };
 

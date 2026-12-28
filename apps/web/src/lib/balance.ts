@@ -1,18 +1,37 @@
 // The workspace's prepaid balance (apps/api/src/routes/balance.ts), behind the `provider-api` flag.
 import type {
+  AutoTopUp,
   Balance,
   BalanceLedger,
+  LedgerAdjustment,
   LedgerCharge,
   LedgerEntry,
   LedgerHold,
   LedgerTopUp,
+  SpendMonth,
+  SpendRow,
 } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "./api";
 
-export type { Balance, BalanceLedger, LedgerCharge, LedgerEntry, LedgerHold, LedgerTopUp };
+export type {
+  AutoTopUp,
+  Balance,
+  BalanceLedger,
+  LedgerAdjustment,
+  LedgerCharge,
+  LedgerEntry,
+  LedgerHold,
+  LedgerTopUp,
+  SpendMonth,
+  SpendRow,
+};
 
 export const readBalance = () => api<Balance>("/balance");
+
+/** What the workspace's provider jobs cost in a UTC month (YYYY-MM), this one when left out. */
+export const readSpend = (month?: string) =>
+  api<SpendMonth>(month ? `/balance/spend?month=${encodeURIComponent(month)}` : "/balance/spend");
 
 /**
  * Partner providers the balance can't cover, for the Router's steps. Empty when it can't be read,
@@ -51,6 +70,27 @@ export const confirmTopUp = (sessionId: string) =>
     method: "POST",
     body: JSON.stringify({ sessionId }),
   });
+
+/** Saves auto top-up's on/off, threshold and amount, in whole dollars. Answers it as saved. */
+export const saveAutoTopUp = (settings: {
+  enabled: boolean;
+  thresholdUsd: number;
+  amountUsd: number;
+}) => api<AutoTopUp>("/balance/auto-top-up", { method: "PUT", body: JSON.stringify(settings) });
+
+/** Opens Stripe Checkout to save a card for auto top-up. Answers its URL. */
+export const startSaveCard = () =>
+  api<{ url: string }>("/balance/card", { method: "POST", body: "{}" });
+
+/** Back from saving a card: asks the API to keep it now, in case its webhook is late. */
+export const confirmSavedCard = (sessionId: string) =>
+  api<AutoTopUp>("/balance/card/confirm", {
+    method: "POST",
+    body: JSON.stringify({ sessionId }),
+  });
+
+/** Forgets the saved card and turns auto top-up off. */
+export const removeSavedCard = () => api<AutoTopUp>("/balance/card", { method: "DELETE" });
 
 /**
  * Millionths of a dollar in dollars, such as $25.00. Whole cents show two decimals, and anything

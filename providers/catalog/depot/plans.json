@@ -1,0 +1,26 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Developer",
+      "feeUsd": 20,
+      "included": "2,000 min a month"
+    },
+    {
+      "name": "Startup",
+      "feeUsd": 200,
+      "included": "20,000 min a month"
+    },
+    {
+      "name": "Business",
+      "feeUsd": null,
+      "included": "Custom"
+    }
+  ],
+  "note": "No free tier: paid plans start with a 7-day trial, and minutes come only with a plan. Developer is for 1 user. Concurrency is unlimited on every plan.",
+  "platforms": ["x64", "arm", "mac", "win"],
+  "connectUrl": "https://depot.dev/sign-up",
+  "trialDays": 7,
+  "source": "https://depot.dev/pricing",
+  "checked": "2026-12-17"
+}

@@ -1,7 +1,9 @@
 import type { BillingProviderId } from "@relayrunner/providers";
+import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-/** One provider on Settings → Providers (GET /api/providers/connections). Never the token. */
+import { SIGN_UP_URL } from "@/lib/demo";
+/** One provider's connection (GET /api/providers/connections). Never the token. */
 export type ProviderConnection = {
   provider: BillingProviderId;
   connected: boolean;
@@ -46,7 +48,9 @@ export const rejectedTokensQuery = queryOptions({
 
 /** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
 export const signInConnectUrl = (provider: BillingProviderId, next: string) =>
-  `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
+  import.meta.env.DEMO
+    ? SIGN_UP_URL
+    : `/api/providers/${provider}/connect?${new URLSearchParams({ next })}`;
 
 export function connectProvider(provider: string, token: string, options: Record<string, string>) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, {
@@ -62,3 +66,25 @@ export function testConnection(provider: string) {
 export function removeConnection(provider: string) {
   return api<ProviderConnection>(`/providers/${provider}/connection`, { method: "DELETE" });
 }
+
+const disconnectPath = (workspaceId: string, provider: string) =>
+  `/workspaces/${encodeURIComponent(workspaceId)}/providers/${provider}/disconnect`;
+
+/** What disconnecting a provider would change, without changing it. */
+export function previewDisconnect(workspaceId: string, provider: string) {
+  return api<ProviderDisconnect>(disconnectPath(workspaceId, provider));
+}
+
+/** Takes a provider out of every runner order and deletes its token. Past jobs stay. */
+export function disconnectProvider(workspaceId: string, provider: string) {
+  return api<ProviderDisconnect>(disconnectPath(workspaceId, provider), {
+    method: "POST",
+    body: "{}",
+  });
+}
+
+/** Where the GitHub account's installed apps are listed, to uninstall a provider's. */
+export const githubAppsUrl = (account: { accountLogin: string; accountType: string } | undefined) =>
+  account?.accountType === "Organization"
+    ? `https://github.com/organizations/${encodeURIComponent(account.accountLogin)}/settings/installations`
+    : "https://github.com/settings/installations";

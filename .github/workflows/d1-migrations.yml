@@ -1,8 +1,10 @@
 name: Apply D1 migrations
 
 # Applies apps/api/migrations to the production D1 database (relayrunner) on every merge to main
-# that touches them. Needs the CLOUDFLARE_API_TOKEN repo secret (D1 Edit on the RelayRunner account;
-# wrangler.jsonc pins the account id).
+# that touches them, and to the Postgres database the app is moving to (docs/postgres.md) once that's
+# made. Needs the CLOUDFLARE_API_TOKEN repo secret (D1 Edit and Hyperdrive Edit on the RelayRunner
+# account; wrangler.jsonc pins the account id), and HISTORY_DATABASE_URL, the direct URL of the
+# Postgres server.
 on:
   push:
     branches: [main]
@@ -12,6 +14,11 @@ on:
       - apps/api/scripts/rename-legacy-migrations.sql
       - .github/workflows/d1-migrations.yml
   workflow_dispatch:
+    inputs:
+      create:
+        description: Make the app's Postgres database, if there's none yet
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -25,7 +32,7 @@ jobs:
   migrate:
     name: Apply migrations to production D1
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     env:
       HUSKY: "0"
       CI: "true"
@@ -51,3 +58,9 @@ jobs:
         run: pnpm --filter @relayrunner/api exec wrangler d1 migrations list relayrunner --remote
       - name: Apply migrations
         run: pnpm --filter @relayrunner/api db:migrate:remote
+      # Main's migrations only, and a run by hand can pick any branch.
+      - name: Apply migrations to the app's Postgres database
+        if: github.ref == 'refs/heads/main'
+        env:
+          APP_POSTGRES_URL: ${{ secrets.HISTORY_DATABASE_URL }}
+        run: pnpm --filter @relayrunner/api app-postgres production --finished ${{ inputs.create && '--create' || '' }}

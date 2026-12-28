@@ -1,6 +1,7 @@
 // Settings → Telemetry: where a workspace sends its traces. Header values go in encrypted and never
 // come back out (src/providers/connections/provider-tokens.ts); the dashboard sees each header's name and last four
-// characters, and leaves a value blank to keep the saved one.
+// characters, and leaves a value blank to keep the saved one. A header saved as not secret, such as
+// a dataset name, also keeps a copy of its value in its hint, which any member can read.
 import { eq } from "drizzle-orm";
 import type { JobLogChoice } from "@relayrunner/activity";
 import { type Db, schema } from "../db/index.ts";
@@ -14,8 +15,11 @@ import {
   exportRow,
   type ExportStatusView,
   HEADERS_PURPOSE,
+  headersForLogs,
+  LOG_HEADERS_PURPOSE,
   NO_STATUS,
   openHeaders,
+  openLogHeaders,
   recordSend,
   RESET_STATUS,
   type SendResult,
@@ -26,11 +30,15 @@ import { testSpans } from "./spans.ts";
 
 export const DEFAULT_SERVICE_NAME = "github-actions";
 
-// `logs`: which finished jobs' logs go out too.
+// A secret shorter than this gets no hint.
+const HINTED_LENGTH = 8;
+
+// `logs`: which finished jobs' logs go out too. `logHeaders`: the headers only they get.
 export interface TelemetryView extends ExportStatusView {
   configured: boolean;
   endpoint: string;
-  headers: { name: string; hint: string }[];
+  headers: schema.HeaderHint[];
+  logHeaders: schema.HeaderHint[];
   serviceName: string;
   enabled: boolean;
 }
@@ -42,6 +50,7 @@ const NOT_CONFIGURED: TelemetryView = {
   configured: false,
   endpoint: "",
   headers: [],
+  logHeaders: [],
   serviceName: DEFAULT_SERVICE_NAME,
   enabled: false,
 };
@@ -53,6 +62,7 @@ function present(row: Row | undefined): TelemetryView {
     configured: true,
     endpoint: row.endpoint,
     headers: row.headerHints,
+    logHeaders: row.logHeaderHints ?? [],
     serviceName: row.serviceName,
     enabled: row.enabled,
   };
@@ -88,10 +98,16 @@ export function endpointProblem(endpoint: string, credentials = "in a header"): 
   return null;
 }
 
+// A header without a value keeps the value saved under that name. `secret` left out means yes, or
+// whatever a kept value already is.
+type HeaderInput = { name: string; value?: string; secret?: boolean };
+
 export interface SaveInput {
   endpoint: string;
-  // A header without a value keeps the value saved under that name.
-  headers: { name: string; value?: string }[];
+  headers: HeaderInput[];
+  // Sent only with job logs, on top of `headers` or in place of the one with the same name. Left
+  // out, the saved ones stay.
+  logHeaders?: HeaderInput[];
   serviceName: string;
   enabled: boolean;
   // Left out, the saved choice stays (off for a new export).
@@ -108,6 +124,36 @@ export type SaveResult =
       message: string;
     };
 
+/**
+ * The headers a save asks for and what to show of them, with saved values filled in, or why the
+ * first one that can't be saved needs its value. A saved secret only becomes readable when its
+ * value is entered again, so nobody can use the switch to reveal one.
+ */
+function fillHeaders(
+  input: HeaderInput[],
+  saved: Record<string, string>,
+  savedHints: schema.HeaderHint[],
+) {
+  const headers: Record<string, string> = {};
+  const hints: schema.HeaderHint[] = [];
+  for (const { name, value, secret } of input) {
+    const kept = value || saved[name];
+    if (!kept) return { missing: name, reveals: false };
+    const readable = !value && savedHints.some((h) => h.name === name && h.value !== undefined);
+    const show = !(secret ?? !readable);
+    if (show && !value && !readable) return { missing: name, reveals: true };
+    headers[name] = kept;
+    // The last four characters of a short secret would be most of it.
+    const hint = show || kept.length >= HINTED_LENGTH ? tokenHint(kept) : "";
+    hints.push({ name, hint, ...(show && { value: kept }) });
+  }
+  return { headers, hints };
+}
+
+/** Headers as one string to compare: names, values and which are readable, in any order. */
+const headersKey = (headers: Record<string, string>, hints: schema.HeaderHint[]) =>
+  JSON.stringify(hints.map(({ name, value }) => [name, headers[name], value !== undefined]).sort());
+
 /** Save (or replace) the workspace's export. Throws TokenKeyError when headers can't be sealed. */
 export async function saveTelemetry(
   env: Env,
@@ -120,33 +166,53 @@ export async function saveTelemetry(
   const problem = endpointProblem(endpoint);
   if (problem) return { ok: false, error: "TELEMETRY_ENDPOINT_INVALID", message: problem };
   const existing = await load(db, workspaceId);
-  const saved = existing ? await openHeaders(env, existing) : {};
+  const [saved, savedForLogs] = existing
+    ? await Promise.all([openHeaders(env, existing), openLogHeaders(env, existing)])
+    : [{}, {}];
   // A saved value only stays for the host it was entered for. Moving the endpoint means entering
   // each header again, so a secret nobody can read back can't be sent somewhere new.
   const moved = !!existing && new URL(existing.endpoint).origin !== new URL(endpoint).origin;
-  const keepable = moved ? {} : saved;
-  const headers: Record<string, string> = {};
-  for (const { name, value } of input.headers) {
-    const kept = value || keepable[name];
-    if (!kept)
-      return {
-        ok: false,
-        error: "TELEMETRY_HEADER_MISSING",
-        message: moved
-          ? `The endpoint changed: enter the value for ${name} again.`
-          : `Enter a value for ${name}.`,
-      };
-    headers[name] = kept;
-  }
-  const key = (all: Record<string, string>) => JSON.stringify(Object.entries(all).sort());
+  const missing = (name: string, reveals: boolean): SaveResult => ({
+    ok: false,
+    error: "TELEMETRY_HEADER_MISSING",
+    message: moved
+      ? `The endpoint changed: enter the value for ${name} again.`
+      : reveals
+        ? `Enter the value for ${name} again to stop keeping it secret.`
+        : `Enter a value for ${name}.`,
+  });
+  const savedHints = existing?.headerHints ?? [];
+  const savedLogHints = existing?.logHeaderHints ?? [];
+  const shared = fillHeaders(input.headers, moved ? {} : saved, savedHints);
+  if (!shared.headers) return missing(shared.missing, shared.reveals);
+  const forLogs = fillHeaders(
+    input.logHeaders ?? Object.keys(savedForLogs).map((name) => ({ name })),
+    moved ? {} : savedForLogs,
+    savedLogHints,
+  );
+  if (!forLogs.headers) return missing(`${forLogs.missing} for job logs`, forLogs.reveals);
+  const { headers } = shared;
+  const logHeaders = Object.keys(forLogs.headers).length ? forLogs.headers : null;
   const changes = destinationChanges(
-    existing ? { place: existing.endpoint, key: key(saved) } : null,
-    { place: endpoint, key: key(headers) },
+    existing
+      ? {
+          place: existing.endpoint,
+          key: headersKey(saved, savedHints) + headersKey(savedForLogs, savedLogHints),
+        }
+      : null,
+    {
+      place: endpoint,
+      key: headersKey(headers, shared.hints) + headersKey(forLogs.headers, forLogs.hints),
+    },
   );
   const values = {
     endpoint,
     headers: await sealToken(env, workspaceId, HEADERS_PURPOSE, JSON.stringify(headers)),
-    headerHints: Object.entries(headers).map(([name, value]) => ({ name, hint: tokenHint(value) })),
+    headerHints: shared.hints,
+    logHeaders:
+      logHeaders &&
+      (await sealToken(env, workspaceId, LOG_HEADERS_PURPOSE, JSON.stringify(logHeaders))),
+    logHeaderHints: logHeaders && forLogs.hints,
     serviceName: input.serviceName.trim() || DEFAULT_SERVICE_NAME,
     enabled: input.enabled,
     logs: input.logs ?? existing?.logs ?? "off",
@@ -187,14 +253,14 @@ export async function testTelemetry(
 ): Promise<{ sent: SendResult; telemetry: TelemetryView } | null> {
   const row = await load(db, workspaceId);
   if (!row) return null;
-  const headers = await openHeaders(env, row);
   let sent = await sendSpans(
     row,
-    headers,
+    await openHeaders(env, row),
     [{ resource: { "relayrunner.test": true }, spans: await testSpans() }],
     fetcher,
   );
-  if (sent.ok && row.logs !== "off") sent = await testLogs(row, headers, fetcher);
+  if (sent.ok && row.logs !== "off")
+    sent = await testLogs(row, await headersForLogs(env, row), fetcher);
   // A test that works also brings a paused export's status back; it doesn't turn it on.
   await recordSend(db, workspaceId, sent, schema.telemetryExport);
   return { sent, telemetry: await telemetryView(db, workspaceId) };

@@ -138,7 +138,7 @@ function present(row: Row): MachineJob {
 
 /**
  * The machine's finished jobs, newest first, `limit` at a time. `before` (a completedAt in ms)
- * continues a page. Jobs are kept as long as job_timing keeps them, about a week.
+ * continues a page. Jobs are kept as long as job_timing keeps them.
  *
  * The first page (no `before`) also has the jobs running or waiting to start on it now, unless
  * it's filtered by result, and the repos and workflows it ran jobs from, for filters.

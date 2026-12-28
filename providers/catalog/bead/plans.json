@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "None",
+      "limits": "Needs prepaid credit"
+    }
+  ],
+  "note": "Billed per second from prepaid credit, with no minimum per job; RAM and disk are included in the per-vCPU price. A job starts once the organization's credit covers its full time limit. Linux x64 only, for organizations and personal accounts.",
+  "platforms": ["x64"],
+  "connectUrl": "https://docs.bead.run/use-cases/ci-cd",
+  "source": "https://bead.run/pricing",
+  "checked": "2026-12-12"
+}

@@ -1,6 +1,6 @@
-// Connecting a third-party provider account for real usage (Settings → Providers): save, test and
-// remove a workspace's read-only token, and list what each connection has synced. Tokens go in
-// encrypted and never come back out (src/providers/connections/provider-tokens.ts).
+// Connecting a third-party provider account for real usage: save, test and remove a workspace's
+// read-only token, and list what each connection has synced. Tokens go in encrypted and never come
+// back out (src/providers/connections/provider-tokens.ts).
 import {
   BILLING_PROVIDER_IDS,
   BILLING_PROVIDERS,
@@ -9,14 +9,13 @@ import {
   defaultBillingOptions,
 } from "@relayrunner/providers";
 import { canManage } from "@relayrunner/api-types";
-import { and, count, eq, gte, inArray, sum } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, sum } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { enqueueInstallationTasks } from "../../github/installation-queue.ts";
 import { type AdapterContext, ADAPTERS, ProviderAuthError } from "./billing/index.ts";
 import { MONTH_TOTAL_UNIT } from "./billing/types.ts";
-import { cycleStart } from "../minutes/actions-billing.ts";
 import { adapterTools, byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { workspaceLogin } from "../../github/installations.ts";
 import { sealToken, tokenHint } from "./provider-tokens.ts";
@@ -96,16 +95,23 @@ export async function listConnections(
     monthProviders.length === 0
       ? []
       : db
-          .select({ provider: days.provider, minutes: days.quantity, costUsd: days.costUsd })
+          .select({
+            provider: days.provider,
+            minutes: days.quantity,
+            costUsd: days.costUsd,
+          })
           .from(days)
           .where(
             and(
               eq(days.workspaceId, workspaceId),
               inArray(days.provider, monthProviders),
-              eq(days.day, cycleStart(now)),
+              // The longest a month runs, for a bill that starts on any day.
+              gte(days.day, new Date(now.getTime() - 31 * DAY_MS)),
               eq(days.unit, MONTH_TOTAL_UNIT),
             ),
-          ),
+          )
+          // The one the last sync read: a token replaced with another account's leaves the old bill.
+          .orderBy(desc(days.syncedAt)),
   ]);
   return (only ? [only] : BILLING_PROVIDER_IDS).map((provider) => {
     const row = rows.find((r) => r.provider === provider);
@@ -190,7 +196,7 @@ function organizationMismatch(given: string, login: string) {
 }
 
 export type VerifyResult =
-  | { ok: true; accountName: string | null }
+  | { ok: true; accountName: string | null; plan: string | null }
   | {
       ok: false;
       error: "PROVIDER_TOKEN_REJECTED" | "PROVIDER_UNREACHABLE" | "PROVIDER_ORGANIZATION_MISMATCH";
@@ -205,8 +211,8 @@ export async function verifyToken(
   tools: Pick<AdapterContext, "fetch" | "cli"> = { fetch },
 ): Promise<VerifyResult> {
   try {
-    const { accountName } = await ADAPTERS[provider].verify({ token, options, ...tools });
-    return { ok: true, accountName };
+    const { accountName, plan } = await ADAPTERS[provider].verify({ token, options, ...tools });
+    return { ok: true, accountName, plan: plan ?? null };
   } catch (error) {
     const message = errorMessage(error);
     return error instanceof ProviderAuthError
@@ -266,6 +272,7 @@ export async function connectProvider(
     tokenHint: tokenHint(token),
     options,
     accountName: verified.accountName,
+    plan: verified.plan,
     connectedBy: userId,
     syncedThrough: null,
     lastSyncedAt: null,
@@ -305,7 +312,7 @@ export async function testConnection(
   const token = await connectionBearer(env, db, workspaceId, provider, row.token);
   const verified = await verifyToken(provider, token, row.options, adapterTools(env, workspaceId));
   const update = verified.ok
-    ? { accountName: verified.accountName, ...NO_FAILURE }
+    ? { accountName: verified.accountName, plan: verified.plan, ...NO_FAILURE }
     : verified.error === "PROVIDER_TOKEN_REJECTED"
       ? { failure: "token_rejected", error: verified.message, failedAt: new Date() }
       : null;
@@ -327,27 +334,22 @@ export async function hasProviderConnection(db: Db, workspaceId: string, provide
 }
 
 /**
- * Forget a provider's token and everything synced with it. `removed` says whether there was one,
- * for Activity.
+ * Deletes a provider's saved token, as a statement to run or batch. The day its month resets on goes
+ * with it (provider_reported_day), while usage it already synced stays for reports, and ages out like
+ * the rest.
  */
+export const deleteToken = (db: Db, workspaceId: string, provider: string) =>
+  db
+    .delete(schema.providerConnection)
+    .where(byConnection(schema.providerConnection, workspaceId, provider));
+
+/** Forget a provider's token (deleteToken). `removed` says whether there was one, for Activity. */
 export async function disconnectProvider(db: Db, workspaceId: string, provider: BillingProviderId) {
-  const [deleted] = await db.batch([
-    db
-      .delete(schema.providerConnection)
-      .where(byConnection(schema.providerConnection, workspaceId, provider))
-      .returning({ provider: schema.providerConnection.provider }),
-    db
-      .delete(schema.providerJobUsage)
-      .where(byConnection(schema.providerJobUsage, workspaceId, provider)),
-    db
-      .delete(schema.providerDailyUsage)
-      .where(byConnection(schema.providerDailyUsage, workspaceId, provider)),
-    db
-      .delete(schema.providerRunnerShape)
-      .where(byConnection(schema.providerRunnerShape, workspaceId, provider)),
-  ]);
+  const deleted = await deleteToken(db, workspaceId, provider).returning({
+    provider: schema.providerConnection.provider,
+  });
   return {
-    view: present(provider, undefined, { jobs: 0, billableMinutes: 0, costUsd: null }),
+    view: (await listConnections(db, workspaceId, new Date(), provider))[0]!,
     removed: deleted.length > 0,
   };
 }

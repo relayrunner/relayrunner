@@ -9,13 +9,6 @@ import { cn } from "@/lib/utils";
 
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
 
-/** The day the next month's free minutes start: "Dec 1". */
-function resets(cycleStart: string) {
-  const start = new Date(cycleStart);
-  const next = new Date(Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1));
-  return utcShortDate(next);
-}
-
 /** A counted free-minutes total: used against the quota, then what ran past it. */
 export function FreeMinutesMeter({
   provider,
@@ -47,7 +40,7 @@ export function FreeMinutesMeter({
           </span>
         </span>
         <span className="text-muted-foreground">
-          {pace && `${pace} · `}resets {resets(minutes.cycleStart)}
+          {pace && `${pace} · `}resets {utcShortDate(minutes.resetsAt)}
         </span>
       </div>
       <QuotaMeter

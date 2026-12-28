@@ -1,0 +1,28 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://runloft.dev/pricing/",
+  "note": "Only Linux x64 at 2 and 4 vCPU is served today; the rest is priced but not yet available. Windows and macOS are turned on per account.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "runloft-ubuntu-24.04"
+        },
+        {
+          "label": "runloft-ubuntu-24.04-4cpu"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "runloft-ubuntu-24.04",
+      "4": "runloft-ubuntu-24.04-4cpu"
+    }
+  },
+  "quote": "runloft-ubuntu-24.04",
+  "table": {
+    "macos": null
+  }
+}

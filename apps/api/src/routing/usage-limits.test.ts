@@ -6,6 +6,7 @@ import {
   countRouted,
   limitedOrder,
   overLimit,
+  overSoftLimit,
   type UsageCount,
 } from "./usage-limits.ts";
 
@@ -70,6 +71,15 @@ describe("overLimit", () => {
       window: "minute",
       limit: 600,
     });
+  });
+
+  test("a soft daily limit is named on its own, and leaves the minute's in force", () => {
+    const soft = { minute: 600, day: 25_000, jobsPerMonth: null, daySoft: true } as const;
+    expect(overLimit(count(5, 25_001), soft)).toBeNull();
+    expect(overLimit(count(601, 25_001), soft)).toEqual({ window: "minute", limit: 600 });
+    expect(overSoftLimit(count(5, 25_001), soft)).toEqual({ window: "day", limit: 25_000 });
+    expect(overSoftLimit(count(5, 25_000), soft)).toBeNull();
+    expect(overSoftLimit(count(5, 25_001), { ...soft, daySoft: undefined })).toBeNull();
   });
 
   test("a null limit never trips", () => {

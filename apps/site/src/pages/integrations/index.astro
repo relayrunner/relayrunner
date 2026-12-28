@@ -125,7 +125,7 @@ const first = cellKey("linux", 2);
           <col class="int-col-price" />
           <col class="int-col-price" />
           <col class="int-col-plan" />
-          <col class="int-col-included" />
+          <col class="int-col-free" />
           <col class="int-col-go" />
         </colgroup>
         <thead>
@@ -134,7 +134,7 @@ const first = cellKey("linux", 2);
             <th scope="col" class="num">Per minute</th>
             <th scope="col" class="num int-wide">Per hour</th>
             <th scope="col" class="int-after-price int-wide">Plan</th>
-            <th scope="col" class="int-wide">Included</th>
+            <th scope="col" class="int-wide">Free</th>
             <td class="int-go"></td>
           </tr>
         </thead>
@@ -178,8 +178,11 @@ const first = cellKey("linux", 2);
                   <td class="num int-mute int-wide" data-hour>
                     {cell && hourText(cell.usd)}
                   </td>
-                  <td class="int-after-price int-wide int-wrap">{row.plan}</td>
-                  <td class="int-mute int-wide int-wrap">{row.included}</td>
+                  <td class="int-after-price int-wide int-wrap">
+                    {row.plan}
+                    {row.trial && <span class="int-trial">{row.trial}</span>}
+                  </td>
+                  <td class="int-mute int-wide int-wrap">{row.free}</td>
                   <td class="int-go"><Chevron /></td>
                 </tr>
               );
@@ -209,7 +212,7 @@ const first = cellKey("linux", 2);
     <p class="int-note">
       {PRICES_AS_OF}, list prices and plans from each provider's own pricing page. Plan is
       the cheapest one you can run real CI on, leaving out trials and one-machine free tiers, and each
-      provider's page lists them all. Per minute is past any included minutes.
+      provider's page lists them all. Free is what you get without paying, each month or once. Per minute is past any included minutes.
     </p>
     <p class="int-note">
       The cards' speeds and cost per build compare each runner cloud's 4 vCPU runner with GitHub's

@@ -40,7 +40,19 @@ export const SIDEBAR = [
   },
   {
     label: "For providers",
-    items: ["docs/providers/get-listed", "docs/providers/publish-prices"],
+    items: [
+      "docs/providers/overview",
+      // On the customer's own account.
+      "docs/providers/get-listed",
+      "docs/providers/publish-prices",
+      // On demand: an adapter first, the Provider API for providers without an API of their own.
+      "docs/providers/adapters",
+      // Built from providers/adapter/index.ts by src/lib/api-reference/adapter.ts.
+      { label: "Adapter reference", link: "/docs/providers/adapter-reference" },
+      "docs/providers/provider-api",
+      // An Astro page, not a docs file: ApiReference.astro renders the Provider API spec there.
+      { label: "Provider API reference", link: "/docs/providers/api" },
+    ],
   },
   // Collapsed groups start closed, but the one holding the current page always opens.
   {
@@ -81,7 +93,7 @@ export const SIDEBAR = [
       "docs/reference/repo-config",
       "docs/reference/mcp",
       "docs/reference/api",
-      // An Astro page, not a docs file: Scalar renders /openapi.json there.
+      // An Astro page, not a docs file: ApiReference.astro renders /openapi.json there.
       { label: "API routes", link: "/docs/reference/api/routes" },
     ],
   },
@@ -102,6 +114,7 @@ export const SIDEBAR = [
     items: [
       "docs/reference/troubleshooting",
       "docs/reference/errors",
+      "docs/reference/pricing",
       "docs/reference/faq",
       // Built from apps/cli/CHANGELOG.md, apps/mac/CHANGELOG.md and src/content/changelog (src/lib/changelog.ts).
       "docs/changelog",

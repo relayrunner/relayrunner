@@ -34,6 +34,16 @@ export async function runAttemptStatus(
   return (await getJson<{ status: string }>(token, path)).status;
 }
 
+/** The number of a run's newest attempt. */
+export async function currentRunAttempt(
+  token: string,
+  repo: string,
+  runId: number,
+): Promise<number> {
+  return (await getJson<{ run_attempt: number }>(token, `/repos/${repo}/actions/runs/${runId}`))
+    .run_attempt;
+}
+
 /** A workflow job as GitHub's REST API has it (the same shape as a workflow_job webhook's), or null when it's gone. */
 export async function workflowJobPayload(token: string, repo: string, jobId: number) {
   return workflowJob<Record<string, unknown>>(token, repo, jobId);
@@ -342,6 +352,18 @@ export async function findPushRun(
 /** Re-runs every job of a finished run as a new attempt (Actions write). Null on success. */
 export async function rerunRun(token: string, repo: string, runId: number): Promise<string | null> {
   return postForMessage(token, `/repos/${repo}/actions/runs/${runId}/rerun`);
+}
+
+/**
+ * Re-runs a finished run's failed jobs and the jobs that need them, as a new attempt (Actions
+ * write). Null on success.
+ */
+export async function rerunFailedJobs(
+  token: string,
+  repo: string,
+  runId: number,
+): Promise<string | null> {
+  return postForMessage(token, `/repos/${repo}/actions/runs/${runId}/rerun-failed-jobs`);
 }
 
 /** Cancels a run's current attempt (Actions write). Null on success or when it already ended. */

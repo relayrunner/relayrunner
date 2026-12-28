@@ -1,5 +1,4 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
-import { authDisabled } from "@/lib/auth-client";
 import { consoleApi } from "@/lib/provider-account";
 import { isKnownProvider } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
@@ -19,13 +18,13 @@ export const Route = createFileRoute("/_authed/_workspace/provider/$provider")({
         replace: true,
       });
     }
-    const operator = authDisabled || isOperator(context.user);
+    const operator = isOperator(context.user);
     const allowed =
       params.provider === own ||
       (operator &&
         isKnownProvider(params.provider) &&
         !["github", "other"].includes(params.provider));
-    if (!allowed) throw redirect({ to: "/runners" });
+    if (!allowed) throw redirect({ to: "/overview" });
     return {
       consoleApi: consoleApi(params.provider, own),
       // An operator working on a provider their workspace doesn't speak for.

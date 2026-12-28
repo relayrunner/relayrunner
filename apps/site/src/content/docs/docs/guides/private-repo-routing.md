@@ -36,6 +36,8 @@ If the relay fails, `test` still runs, on `ubuntu-latest`. Without `!cancelled()
 
 Make `test` the required check, not the relay.
 
+The failed relay still marks the whole run as failed. To keep the run green when `test` passes, set [`continue-on-error`](/docs/reference/relay-inputs#when-the-relay-fails) on the relay.
+
 The fallback only helps once the relay has ended. If the Router can't answer at all, the relay stays queued. See [When RelayRunner can't answer](/docs/concepts/routing#when-relayrunner-cant-answer).
 
 ## What the Router receives

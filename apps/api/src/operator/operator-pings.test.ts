@@ -1,3 +1,5 @@
+import { writeGrant } from "./grant-credit.ts";
+import { writeCredit } from "../balance.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -5,7 +7,6 @@ import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   collectOperatorPings,
-  FIRST_FRESH_MS,
   handleOperatorPingBatch,
   loadExclusions,
   operatorReasons,
@@ -13,9 +14,8 @@ import {
   pingKey,
   renderOperatorPing,
   sendOperatorPings,
-  uninstallPingText,
 } from "./operator-pings.ts";
-import type { OperatorPingMessage } from "./ping-queue.ts";
+import { FIRST_FRESH_MS, type OperatorPingMessage } from "./ping-queue.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import * as testing from "../testing.ts";
 
@@ -267,6 +267,122 @@ describe("operator pings", () => {
     expect(pingKey(cloudRun("boat"))).toBe(`first_cloud_run:${ws.id}:boat`);
   });
 
+  test("pings every balance credit grant, with who granted it and why", async () => {
+    const { workspace: ws, user } = await workspace("Grant Co");
+    await writeGrant(createDb(env.DB), {
+      workspaceId: ws.id,
+      amountCents: 2500,
+      operatorId: user.id,
+      key: `grant:pings-${ids}`,
+      reason: "fund <the> test workload",
+    });
+    const row = await env.DB.prepare("select id from balance_credit where workspace_id = ?")
+      .bind(ws.id)
+      .first<{ id: string }>();
+    const granted = {
+      kind: "credit_granted",
+      creditId: row!.id,
+      reason: "fund <the> test workload",
+    } as const;
+    expect(await render(granted)).toBe(
+      `:moneybag: *${user.name}* (${user.email}) granted $25.00 of balance credit to *Grant Co*: fund &lt;the&gt; test workload`,
+    );
+    expect(pingKey(granted)).toBe(`credit_granted:${row!.id}`);
+    expect(await render({ ...granted, creditId: "gone" })).toBeNull();
+  });
+
+  test("pings every paid top-up and auto top-up, with who paid", async () => {
+    const { workspace: ws, user } = await workspace("Fund Co");
+    const db = createDb(env.DB);
+    const pay = (source: "stripe" | "auto_top_up", cents: number, createdBy: string | null) =>
+      writeCredit(db, {
+        workspaceId: ws.id,
+        amountCents: cents,
+        source,
+        paymentIntentId: `pi_${source}_${ids}`,
+        checkoutSessionId: null,
+        customerId: `cus_fund_${ids}`,
+        createdBy,
+      });
+    const creditId = async (source: string) =>
+      (await env.DB.prepare("select id from balance_credit where workspace_id = ? and source = ?")
+        .bind(ws.id, source)
+        .first<{ id: string }>())!.id;
+
+    expect(await pay("stripe", 500, user.id)).toBe(true);
+    const manual = { kind: "balance_funded", creditId: await creditId("stripe") } as const;
+    expect(await render(manual)).toBe(
+      `:moneybag: *${user.name}* (${user.email}) added $5.00 to *Fund Co*'s balance. Its balance is now $5.00.`,
+    );
+    expect(pingKey(manual)).toBe(`balance_funded:${manual.creditId}`);
+
+    expect(await pay("auto_top_up", 2500, null)).toBe(true);
+    expect(await render({ kind: "balance_funded", creditId: await creditId("auto_top_up") })).toBe(
+      ":repeat: *Fund Co*'s auto top-up charged $25.00 to its saved card. Its balance is now $30.00.",
+    );
+    expect(await render({ ...manual, creditId: "gone" })).toBeNull();
+  });
+
+  test("pings every refund and dispute, a top-up's or a plan's", async () => {
+    const { workspace: ws } = await workspace("Refund Co");
+    const reversal = {
+      kind: "payment_reversed",
+      reason: "refund",
+      objectId: "re_1",
+      workspaceId: ws.id,
+      customerId: "cus_1",
+      amountCents: 2000,
+      balance: true,
+      dueBy: null,
+    } as const;
+    expect(await render(reversal)).toBe(
+      ":leftwards_arrow_with_hook: Refunded $20.00 of a top-up for *Refund Co*. It came off the balance and auto top-up is off. Its balance is now $0.00.",
+    );
+    expect(pingKey(reversal)).toBe("payment_reversed:re_1:refund");
+    expect(
+      await render({ ...reversal, reason: "dispute", balance: false, dueBy: 1767225600 }),
+    ).toBe(
+      ":rotating_light: A $20.00 plan payment for *Refund Co* was disputed. Stripe took the money back. Evidence is due 2026-01-01. Respond in Stripe.",
+    );
+    expect(await render({ ...reversal, workspaceId: null, reason: "dispute_lost" })).toBe(
+      ":x: Lost the dispute on a $20.00 top-up for customer cus_1.",
+    );
+  });
+
+  test("pings each change to a plan subscription", async () => {
+    const { workspace: ws } = await workspace("Plan Co");
+    const change = {
+      kind: "plan_changed",
+      change: "subscribed",
+      workspaceId: ws.id,
+      subscriptionId: "sub_1",
+      plan: "paid",
+      status: "active",
+      amountCents: 1200,
+      endsAt: null,
+      at: 1767225600000,
+    } as const;
+    expect(await render(change)).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid for $12.00 a month.",
+    );
+    expect(await render({ ...change, amountCents: null })).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid.",
+    );
+    expect(await render({ ...change, status: "trialing" })).toBe(
+      ":credit_card: *Plan Co* subscribed to Paid for $12.00 a month. The first payment is when their trial ends.",
+    );
+    expect(await render({ ...change, change: "canceled", endsAt: 1767225600000 })).toBe(
+      ":calendar: *Plan Co* canceled Paid. It ends 2026-01-01.",
+    );
+    expect(await render({ ...change, change: "resumed" })).toBe(
+      ":repeat: *Plan Co* kept Paid after canceling. It renews again.",
+    );
+    expect(await render({ ...change, change: "ended", status: "unpaid" })).toBe(
+      ":x: *Plan Co*'s Paid subscription ended. Stripe has it as unpaid.",
+    );
+    expect(pingKey(change)).toBe("plan_changed:sub_1:subscribed:1767225600000");
+  });
+
   test("pings each evaluation started, and not one an operator started", async () => {
     const { workspace: ws, user } = await workspace("Eval Co");
     const id = await startEvaluation(ws.id, user.id, new Date(Date.now() - 1_000));
@@ -346,6 +462,27 @@ describe("operator pings", () => {
     ]);
     expect(first.acked).toHaveLength(2);
     expect(second.acked).toHaveLength(1);
+  });
+
+  test("a D1 overload is posted once an hour", async () => {
+    const fetcher = vi.fn(async () => new Response("ok"));
+    const env2 = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.slack.com/x" };
+    const at = (time: string): OperatorPingMessage => ({
+      kind: "d1_overload",
+      at: Date.parse(`2026-12-23T${time}Z`),
+    });
+    const { batch, acked } = batchOf(
+      at("22:10:34"),
+      at("22:10:35"),
+      at("22:59:00"),
+      at("23:01:00"),
+    );
+    await handleOperatorPingBatch(batch, env2, Date.now(), fetcher as never);
+    expect(acked).toHaveLength(4);
+    expect(slackTexts(fetcher)).toEqual([
+      expect.stringContaining("overloaded at 22:10 UTC"),
+      expect.stringContaining("overloaded at 23:01 UTC"),
+    ]);
   });
 
   test("a failed post retries, and the retry still posts", async () => {
@@ -433,21 +570,6 @@ describe("operator pings", () => {
     expect(pings[0]).toMatch(
       /^:warning: \*Stuck Co\*: 2 runs couldn't be routed in the last 15 minutes\. Latest in <https:\/\/github\.com\/acme\/app\/actions\/runs\/\d+\|acme\/app>: "nothing fits: github not set"$/,
     );
-  });
-
-  test("writes an uninstall's ping before the workspace is forgotten", async () => {
-    const { workspace: ws } = await workspace("Gone Co");
-    const db = createDb(env.DB);
-    const [row] = await db
-      .select({ installationId: schema.workspace.installationId })
-      .from(schema.workspace)
-      .where(eq(schema.workspace.id, ws.id));
-    const at = Date.now() + 3 * 24 * 3_600_000;
-    expect(await uninstallPingText(env, db, row!.installationId, at)).toMatch(
-      /^:wastebasket: App uninstalled from the .+ after 3 days$/,
-    );
-    // Already gone (an operator delete): nothing to say.
-    expect(await uninstallPingText(env, db, 987_654_321, at)).toBeNull();
   });
 
   test("leaves out operators' signups and our own workspaces, but not a user's org with an operator in it", async () => {

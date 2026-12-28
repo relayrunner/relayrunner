@@ -28,10 +28,13 @@ import {
   setUsageLimits,
   type UsageLimits,
 } from "../routing/usage-limits.ts";
-import { setWorkspacePlan, workspacePlan } from "../workspace-plan.ts";
+import { setWorkspacePlan, STRIPE_REASON, workspacePlan } from "../workspace-plan.ts";
 import { FEEDBACK_STATUSES, feedbackStatuses, setFeedbackStatus } from "./feedback-review.ts";
+import { syncStatusReactions } from "./slack-feedback.ts";
 import { type FlagPlan, planFlagChange, SetFlagArgs, writeFlag } from "./flag-admin.ts";
 import { FeedbackReplyArgs, planFeedbackReply, sendFeedbackReply } from "./feedback-reply.ts";
+import { grantTarget, MAX_GRANT_USD, usdText, writeGrant } from "./grant-credit.ts";
+import { balanceMicros } from "../balance.ts";
 
 const WINDOW_MS = 5 * 60_000;
 
@@ -39,6 +42,8 @@ interface ActionContext {
   env: Env;
   db: Db;
   operatorId: string;
+  /** The confirm token, while applying. */
+  confirm?: string;
 }
 
 interface Action<A, P = undefined> {
@@ -246,7 +251,9 @@ export const OPS_ACTIONS = {
         endsAt: z.iso.datetime({ offset: true }).optional(),
         reason: z.string().trim().max(500).optional(),
       })
-      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end."),
+      .refine((args) => !(args.plan === "free" && args.endsAt), "Free doesn't end.")
+      // Marks the rows a subscription wrote (workspace-plan.ts).
+      .refine((args) => args.reason !== STRIPE_REASON, "That reason is kept for subscriptions."),
     async preview({ db }, args) {
       const [workspace, { own, plan: current }] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
@@ -257,9 +264,11 @@ export const OPS_ACTIONS = {
         throw new AppError("INVALID_REQUEST", { message: "endsAt is in the past." });
       const name = (id: PlanId) => PLANS[id].name;
       const until = endsAt ? ` until ${endsAt.toISOString()}, then Free` : "";
-      const now = current.endsAt
-        ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
-        : name(current.plan);
+      const now = current.subscribed
+        ? `${name(current.plan)}, paid through Stripe`
+        : current.endsAt
+          ? `${name(current.plan)} until ${current.endsAt.toISOString()}`
+          : name(current.plan);
       const override = own
         ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
         : "";
@@ -278,6 +287,45 @@ export const OPS_ACTIONS = {
         plan: args.plan,
         endsAt: endsAt?.toISOString() ?? null,
       };
+    },
+  }),
+
+  // Balance credit from RelayRunner, not a payment (grant-credit.ts). Keyed by the confirm token, so
+  // confirming the same preview twice grants once.
+  grant_credit: action({
+    args: z.object({
+      workspaceId: z.string().min(1),
+      // Whole cents, at most MAX_GRANT_USD.
+      amountUsd: z
+        .number()
+        .positive()
+        .max(MAX_GRANT_USD)
+        .refine((usd) => Math.abs(usd * 100 - Math.round(usd * 100)) < 1e-6, "Whole cents only.")
+        .refine((usd) => Math.round(usd * 100) >= 1, "At least one cent."),
+      reason: z.string().trim().min(1).max(500),
+    }),
+    async preview({ db }, args) {
+      const [workspace, balance] = await Promise.all([
+        grantTarget(db, args.workspaceId),
+        balanceMicros(db, args.workspaceId),
+      ]);
+      const micros = Math.round(args.amountUsd * 100) * 10_000;
+      return `Grant ${usdText(micros)} of balance credit to ${workspace.name} (balance ${usdText(balance)} → ${usdText(balance + micros)}), because: ${args.reason}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`;
+    },
+    async apply({ db, operatorId, confirm }, args) {
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(confirm ?? ""));
+      const key = `grant:${base64url(new Uint8Array(digest))}`;
+      const amountCents = Math.round(args.amountUsd * 100);
+      const granted = await writeGrant(db, {
+        workspaceId: args.workspaceId,
+        amountCents,
+        operatorId,
+        key,
+        reason: args.reason,
+      });
+      if (!granted)
+        throw new AppError("INVALID_REQUEST", { message: "This grant was already applied." });
+      return { workspaceId: args.workspaceId, amountUsd: amountCents / 100 };
     },
   }),
 
@@ -329,8 +377,9 @@ export const OPS_ACTIONS = {
       const why = note && status !== "open" ? ` with the note "${note}"` : "";
       return `Mark ${found.length} piece${found.length === 1 ? "" : "s"} of feedback ${label}${why}, for our own records only (the sender isn't told): ${items}.`;
     },
-    async apply({ db, operatorId }, { ids, status, note }) {
+    async apply({ env, db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
+      await syncStatusReactions(env, db, ids, status);
       return { ids, status };
     },
   }),
@@ -432,7 +481,7 @@ export async function runOpsAction(
     return { preview: summary, confirm: base64url(new Uint8Array(mac)) };
   }
 
-  const result = await spec.apply(ctx, args, plan);
+  const result = await spec.apply({ ...ctx, confirm }, args, plan);
   await ctx.db.insert(schema.opsAudit).values({
     operatorId: ctx.operatorId,
     action: name,
@@ -479,9 +528,12 @@ function confirmKey(env: Env) {
   );
 }
 
+// Only the token's one spelling counts: atob also takes padding, whitespace and other last
+// characters for the same bytes, and grant_credit keys its credit by the token as given.
 function decodeToken(token: string) {
   try {
-    return fromBase64url(token);
+    const mac = fromBase64url(token);
+    return base64url(mac) === token ? mac : null;
   } catch {
     return null;
   }
@@ -502,7 +554,8 @@ function limitsText(limits: UsageLimits) {
     limits.jobsPerMonth === null
       ? "no job cap"
       : `${limits.jobsPerMonth.toLocaleString("en-US")} jobs a month`;
-  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")} and ${jobs}`;
+  const soft = limits.daySoft ? " (soft: jobs keep routing past it)" : "";
+  return `${one(limits.minute, "a minute")}, ${one(limits.day, "a day")}${soft} and ${jobs}`;
 }
 
 /** The workspace's name, for a preview; NOT_FOUND when there's no such workspace. */

@@ -1,0 +1,50 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://latchkey.dev/pricing",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "latchkey-small"
+        },
+        {
+          "label": "latchkey-medium"
+        },
+        {
+          "label": "latchkey-large"
+        },
+        {
+          "label": "latchkey-xlarge"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "latchkey-small": {
+      "vcpus": 2,
+      "memoryGb": 8
+    },
+    "latchkey-medium": {
+      "vcpus": 4,
+      "memoryGb": 16
+    },
+    "latchkey-large": {
+      "vcpus": 8,
+      "memoryGb": 32
+    },
+    "latchkey-xlarge": {
+      "vcpus": 16,
+      "memoryGb": 64
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "latchkey-small",
+      "4": "latchkey-medium",
+      "8": "latchkey-large",
+      "16": "latchkey-xlarge"
+    }
+  },
+  "quote": "latchkey-small"
+}

@@ -1,8 +1,9 @@
 //! `relayrunner` in Rust: `connect` (with sign-in, runner install and updates, and VMs), `init`,
 //! `login`, `whoami`, `pause`, `resume`, `share`, `workspaces`, `firewall`, `sandbox`, `history`, `jobs`,
-//! `benchmark` (once `eval`), `blacksmith` and `feedback`. It shares ~/.relayrunner with older (TypeScript) versions.
+//! `alerts`, `benchmark` (once `eval`), `blacksmith` and `feedback`. It shares ~/.relayrunner with older (TypeScript) versions.
 
 mod agent_auth;
+mod alerts;
 mod api;
 mod blacksmith;
 mod connect;
@@ -205,8 +206,8 @@ const COMMANDS: &[Command] = &[
     ),
     (
         "order",
-        "Show or replace the runner order for a workspace or repository, or reset a repository to the workspace's order. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
-        "relayrunner order [--workspace ID] [--repo OWNER/NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME] [--version V] [--yes] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes]",
+        "Show or replace the runner order for a workspace, a repository or a router config, reset a repository to the workspace's order, or remove a router config. The first time, you approve the CLI in your browser and pick the workspaces it may use; changes need Allow changes for it in Settings › Agents.",
+        "relayrunner order [--workspace ID] [--repo OWNER/NAME | --router NAME] [--json] | relayrunner order set <step>... [--workspace ID] [--repo OWNER/NAME | --router NAME] [--version V] [--yes] [--json] | relayrunner order reset --repo OWNER/NAME [--workspace ID] [--yes] [--json] | relayrunner order remove --router NAME [--workspace ID] [--yes]",
         &[
             (
                 "--workspace ID",
@@ -217,18 +218,37 @@ const COMMANDS: &[Command] = &[
                 "Read or change this repository's order",
             ),
             (
+                "--router NAME",
+                "Read, add, change or remove the router config a relay picks with `router: NAME`",
+            ),
+            (
                 "--json",
-                "Print the API's answer as JSON when reading the order",
+                "Print the API's answer as JSON: the order it read, or with set or reset and --yes, the order it saved",
             ),
             (
                 "--version V",
                 "With set: save only if the order still has this version (default: read it first)",
             ),
-            ("--yes", "Save or reset without asking for confirmation"),
+            (
+                "--yes",
+                "Save, reset or remove without asking for confirmation",
+            ),
             (
                 "<step>",
-                "Use provider[:cap][:skip], such as github:80% or runloft:$5:skip. Caps use N% or $N in whole numbers; the API checks provider support and ranges. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
+                "Use provider[:cap][:once|:past-free|:strict][:wait=Nm][:max=Nvcpu|:max=Njobs][:skip], such as github:80%, github:1500min, github:80%:strict, github:wait=10m, depot:max=32vcpu or runloft:$5:skip. Caps use N%, Nmin or $N in whole numbers; :once makes a $N cap a one-time limit, :past-free makes it count only what's spent past the free minutes, and :strict makes an N% or Nmin cap skip the step while its usage can't be read; the API checks provider support and ranges. :wait=Nm sends new jobs to the next step while others have waited more than N minutes on that provider, and :max=32vcpu or :max=20jobs once your unfinished jobs there would pass that limit. Use machine for both kinds of self-hosted runner, or machine:personal and machine:shared, each optionally followed by :skip. Include each kind at most once. Quote steps containing $.",
             ),
+        ],
+    ),
+    (
+        "alerts",
+        "Show what's wrong in a workspace now, such as a provider that stopped starting jobs or a runner that's offline, and how to fix it. The first time, you approve the CLI in your browser and pick the workspaces it may use.",
+        "relayrunner alerts [--workspace ID] [--json]",
+        &[
+            (
+                "--workspace ID",
+                "Use this workspace (default: the only workspace the CLI's sign-in covers)",
+            ),
+            ("--json", "Print the alerts as JSON"),
         ],
     ),
     (
@@ -468,6 +488,7 @@ async fn main() {
         "workspaces" => plain(move || workspaces::command(&signed_in()?, &rest)).await,
         "order" => plain(move || order::command(&rest)).await,
         "jobs" => plain(move || jobs::command(&rest, signed_in)).await,
+        "alerts" => plain(move || alerts::command(&rest)).await,
         "benchmark" | "eval" => benchmark_command(rest).await,
         "blacksmith" => plain(move || blacksmith::command(&signed_in()?, &rest)).await,
         "feedback" => plain(move || feedback::command(&signed_in()?, &rest)).await,

@@ -23,6 +23,7 @@ const NAMES: Partial<Record<NotificationType, string>> = {
   "runner-offline": "offline runner emails",
   "runner-problem": "runner problem emails",
   "routing-problem": "routing problem emails",
+  "long-wait": "long job wait emails",
 };
 
 const encoder = new TextEncoder();

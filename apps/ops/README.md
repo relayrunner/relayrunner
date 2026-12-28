@@ -35,7 +35,7 @@ Each operator gets 60 calls a minute.
 | `job_trace`      | One routed run by job or run id: jobs, route decisions, machines and retries         |
 | `digest`         | The operator digest for any day or week, without posting it to Slack                 |
 | `dead_letters`   | Webhooks that failed every retry, kept 14 days                                       |
-| `list_feedback`  | Feedback from the dashboard, agents and Mac crash reports, with our review status    |
+| `list_feedback`  | Feedback from the dashboard, agents, Mac crash reports and emails, with our status   |
 | `list_flags`     | Feature flags in Flagship: on or off for everyone, and who each rule turns it on for |
 | `audit_log`      | The changes operators applied with the tools below                                   |
 
@@ -62,7 +62,7 @@ All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules
 
 ## New feedback
 
-The server supports the MCP [Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`) with one event type, `feedback.received`, by poll (`events/poll`), push (`events/stream`) or webhook (`events/subscribe`). Clients that support Events can subscribe to it and hear about new feedback without an agent calling `list_feedback`. The optional `source` argument limits it to `dashboard`, `agent` or `machine` feedback. Each event carries the feedback's id, source, category, summary and workspace, and `list_feedback` has the rest. Operators' and test accounts' feedback is left out. A push stream checks for new feedback every 30 seconds and closes after 10 minutes, so the client reconnects with its cursor and a fresh token. The cursors come from `GET /api/ops/feedback/events` (`apps/api/src/operator/feedback-events.ts`), and the handlers are in `src/events.ts`.
+The server supports the MCP [Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`) with one event type, `feedback.received`, by poll (`events/poll`), push (`events/stream`) or webhook (`events/subscribe`). Clients that support Events can subscribe to it and hear about new feedback without an agent calling `list_feedback`. The optional `source` argument limits it to `dashboard`, `agent`, `machine` or `email` feedback. Each event carries the feedback's id, source, category, summary and workspace, and `list_feedback` has the rest. Operators' and test accounts' feedback is left out. A push stream checks for new feedback every 30 seconds and closes after 10 minutes, so the client reconnects with its cursor and a fresh token. The cursors come from `GET /api/ops/feedback/events` (`apps/api/src/operator/feedback-events.ts`), and the handlers are in `src/events.ts`.
 
 For a webhook, the client gives an https URL and its own `whsec_` secret. Before the first delivery to a URL, the API POSTs a signed `verification` envelope, and the endpoint must echo its `challenge` in a 2xx answer. After that, each new piece of feedback is POSTed with Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) and `X-MCP-Subscription-Id`, in order, through the operator-pings queue. A subscription lasts an hour unless the client asks for between 5 minutes and a day, and the client subscribes again to refresh it. A failing endpoint is retried for about 15 minutes, then delivery pauses until the next refresh, which replays from the client's cursor. An operator can hold 20 subscriptions, and one who loses the role gets a `terminated` envelope. The URL must be a public host name, not an IP address, and redirects aren't followed. Secrets are sealed with `PROVIDER_TOKEN_KEY` and aren't in the reseal list, since a subscription lives a day at most. Deliveries are signed with one secret at a time, so a client rotating its secret should accept the old one for a few minutes. The code is in `apps/api/src/operator/event-webhooks.ts`.
 
@@ -75,6 +75,34 @@ To turn it on:
 3. Set both values as secrets on `relayrunner-api`: `FEEDBACK_ROUTINE_URL` (the fire URL the trigger shows) and `FEEDBACK_ROUTINE_TOKEN`. Use `cf workers secrets update`.
 
 With either secret unset, nothing is sent. A routine takes up to 30 runs an hour, so a burst past that retries with backoff. To change the routine's prompt, edit it on claude.ai. Generating a new token revokes the old one, so update the secret after you do.
+
+## Feedback by email
+
+An email to the feedback inbox (`FEEDBACK_EMAIL`, a Google Group) is saved as feedback with the source `email`, so it posts to Slack, takes a status and shows in `list_feedback` like the rest (`apps/api/src/operator/email-feedback.ts`). Three kinds of email are skipped: the app's own, which are already saved, operators', and automatic replies. At most 10 emails an hour are saved from one address, and 60 from everyone. The group keeps every email either way.
+
+An email can claim to be from anyone, so its sender is stored as written and never matched to a user. `email_feedback_sender` writes to that address.
+
+The setup is done once, after a deploy that has the `email` handler:
+
+1. In Cloudflare, under Email Routing on relayrunner.app, add a custom address such as `feedback-intake@relayrunner.app` that sends to the `relayrunner-api` Worker. Don't use `feedback@relayrunner.app`, which forwards to the group.
+2. In Google Groups, add that address as a member of the feedback group, with every email delivered.
+
+## Feedback in Slack
+
+New feedback posts to #relayrunner-feedback as the RelayRunner Ops Slack app's bot, and the emoji on each message stay in step with `set_feedback_status` (`apps/api/src/operator/slack-feedback.ts`):
+
+- When an operator adds ✅ to a feedback message, the feedback is marked addressed under that operator. When they add 🚫, it's marked won't fix. An operator is a Slack account whose email matches a RelayRunner operator's.
+- When one comes off, what's left decides: addressed while any ✅ remains (the bot's included), otherwise won't fix while any 🚫 remains, otherwise open.
+- `set_feedback_status` puts the bot's ✅ (addressed) or 🚫 (won't fix) on the message and takes the other one off. Opening it again takes both off.
+
+To set it up:
+
+1. In the RelayRunner Ops app at api.slack.com/apps, add the bot scopes `chat:write`, `reactions:read`, `reactions:write`, `users:read` and `users:read.email`, then reinstall it.
+2. Set `SLACK_BOT_TOKEN` (the Bot User OAuth Token) and `SLACK_SIGNING_SECRET` (Basic Information) as secrets on `relayrunner-api`. `FEEDBACK_SLACK_CHANNEL` in `apps/api/wrangler.jsonc` names the channel.
+3. Invite the bot to the channel: `/invite @RelayRunner Ops`.
+4. Under Event Subscriptions, turn events on with the Request URL `https://app.relayrunner.dev/api/slack/events`, and subscribe to the bot events `reaction_added` and `reaction_removed`.
+
+Without the token, feedback goes through `FEEDBACK_SLACK_WEBHOOK_URL` as before, and nothing syncs. Feedback posted before the bot took over has no saved message, so a ✅ on it does nothing.
 
 ## Setup
 

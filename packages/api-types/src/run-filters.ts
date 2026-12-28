@@ -90,7 +90,6 @@ export interface FilterableRun {
   agent: RunAgent | null;
 }
 
-/** Whether a run matches every filter that's set. */
 export function runMatches(filters: RunFilters, run: FilterableRun): boolean {
   const { workflow, person, branch, trigger, agent } = filters;
   if (workflow && run.workflow !== workflow) return false;

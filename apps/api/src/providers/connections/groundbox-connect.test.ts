@@ -51,8 +51,7 @@ function stubGroundbox(groundbox: FakeGroundbox) {
     if (!auth.startsWith("Bearer gbx_")) return json({ error: { code: "unauthorized" } }, 401);
     // Anything the connection's first read asks for: an account that's fine.
     return json({
-      team: { id: "team_1", name: "acme" },
-      plan: "free",
+      team: { id: "team_1", name: "acme", plan: "free" },
       balance_micros: 5_000_000,
       ci_minutes: { used: 0, included: 3000 },
       data: [],
@@ -91,10 +90,10 @@ async function connect(cookie: string, next = "/providers/groundbox?view=connect
 
 const connectionRow = (workspaceId: string) =>
   env.DB.prepare(
-    "select token, token_hint from provider_connection where workspace_id = ? and provider = 'groundbox'",
+    "select token, token_hint, plan from provider_connection where workspace_id = ? and provider = 'groundbox'",
   )
     .bind(workspaceId)
-    .first<{ token: string; token_hint: string }>();
+    .first<{ token: string; token_hint: string; plan: string | null }>();
 
 describe("Connect with Groundbox", () => {
   test("sends the browser to Groundbox's sign-in with PKCE and the two read scopes", async () => {
@@ -128,6 +127,8 @@ describe("Connect with Groundbox", () => {
     const row = await connectionRow(workspace.id);
     expect(row?.token_hint).toBe("Groundbox sign-in");
     expect(await openToken(env, workspace.id, "groundbox", row!.token)).toBe("gbx_signin_1");
+    // Kept for the Overview, which counts the Free plan's included minutes.
+    expect(row?.plan).toBe("free");
 
     const listed = (await (await testing.call(env, "/providers/connections", cookie)).json()) as {
       signIn: string[];

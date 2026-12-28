@@ -80,7 +80,7 @@ function Heading({
 function Mark({ className }: { className?: string }) {
   return (
     <span className={cn("inline-flex shrink-0 items-center gap-2 font-semibold", className)}>
-      <img src="/runner-head.svg" alt="" className="size-6" />
+      <img src={`${import.meta.env.BASE_URL}runner-head.svg`} alt="" className="size-6" />
       relayrunner.dev
     </span>
   );

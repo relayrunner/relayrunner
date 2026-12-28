@@ -1,0 +1,22 @@
+{
+  "name": "@relayrunner/provider-catalog",
+  "private": true,
+  "license": "Apache-2.0",
+  "version": "0.0.0",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./adapters": "./adapters.ts"
+  },
+  "scripts": {
+    "generate": "node generate.ts",
+    "try": "node try-adapter.ts",
+    "boat-environment": "node boat/setup-environment.ts"
+  },
+  "dependencies": {
+    "@relayrunner/provider-adapter": "workspace:*"
+  },
+  "devDependencies": {
+    "zod": "catalog:"
+  }
+}

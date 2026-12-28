@@ -3,7 +3,9 @@ import { DAY_MS, HOUR_MS } from "../job-times";
 import type { RunnerBucket } from "../runner-days.ts";
 import { zoneParts } from "../time-zone";
 import { type RunnerReport, utcOffset } from "../runner-report.ts";
-import { sampleJobTimes } from "./job-times.ts";
+import { sampleEnvironment, sampleJobTimes, sampleStat } from "./job-times.ts";
+import { FAILED, REPOSITORIES, type SampleRunner, sampleLanes, spread } from "./ledger.ts";
+import { sampleMachines } from "./machines.ts";
 import { sampleRunInfo } from "./runs.ts";
 import { seededRandom } from "./shared.ts";
 
@@ -20,10 +22,14 @@ export function sampleRunnerReport(
     stat,
     ...environment
   } = env ?? {
-    key,
-    label: key.slice(key.indexOf(":") + 1),
-    detail: "",
-    stat: sample.environments[0]!.stat,
+    // One that ran nothing in the window.
+    ...sampleEnvironment({
+      key,
+      label: sampleMachines().find(({ id }) => key === `machine:${id}`)?.name ?? key.split(":")[1]!,
+      provider: key.split(":")[0] as SampleRunner["provider"],
+    }),
+    stat: sampleStat(0, 0),
+    missed: 0,
   };
   const random = seededRandom(key.length * 7 + 3);
   const median = stat.medianMs ?? 60_000;
@@ -31,24 +37,31 @@ export function sampleRunnerReport(
   // As the API's bucketFor cuts them.
   const bucketMs = span <= 6 * HOUR_MS ? 900_000 : span <= 2 * DAY_MS + HOUR_MS ? HOUR_MS : DAY_MS;
   const offsetMs = utcOffset() * 60_000;
-  const buckets: RunnerBucket[] = [];
-  for (
-    let start = Math.floor((from + offsetMs) / bucketMs) * bucketMs - offsetMs;
-    start < to;
-    start += bucketMs
-  ) {
-    // Busy in working hours on weekdays, quiet at night and at weekends.
+  const first = Math.floor((from + offsetMs) / bucketMs) * bucketMs - offsetMs;
+  const starts = Array.from(
+    { length: Math.ceil((to - first) / bucketMs) },
+    (_, i) => first + i * bucketMs,
+  );
+  // Busy in working hours on weekdays, quiet at night and at weekends.
+  const weights = starts.map((start) => {
     const { hour, weekday } = zoneParts(start);
-    const busy =
-      (weekday % 6 === 0 ? 0.5 : 1) *
-      (bucketMs === DAY_MS ? 14 : hour >= 9 && hour < 19 ? (bucketMs === HOUR_MS ? 6 : 2) : 0.4);
-    const jobs = Math.round(random() * busy);
-    const failures = jobs && random() > 0.8 ? 1 : 0;
-    buckets.push({ start, jobs, failures, busyMs: jobs * median });
-  }
-  const names = ["lint", "test (node 24)", "build", "typecheck", "e2e"];
-  const recent = Array.from({ length: 12 }, (_, index) => {
-    const completedAt = to - (index * span) / 14 - random() * (span / 14);
+    const working = bucketMs === DAY_MS || (hour >= 9 && hour < 19);
+    return (weekday % 6 === 0 ? 0.3 : 1) * (working ? 1 : 0.1) * (0.6 + random() * 0.8);
+  });
+  const jobs = spread(stat.runs, weights);
+  const failures = spread(Math.round(stat.runs * FAILED), weights);
+  const buckets = starts.map((start, i): RunnerBucket => ({
+    start,
+    jobs: jobs[i]!,
+    failures: Math.min(failures[i]!, jobs[i]!),
+    busyMs: jobs[i]! * median,
+  }));
+  // The jobs it takes (ledger.ts).
+  const lanes = sampleLanes(days).filter((lane) => lane.runner.key === key);
+  const gap = span / Math.max(14, stat.runs);
+  const recent = Array.from({ length: lanes.length && 12 }, (_, index) => {
+    const lane = lanes[index % lanes.length]!;
+    const completedAt = to - (index + random()) * gap;
     const runMs = median * (0.7 + random() * 0.6);
     const startedAt = completedAt - runMs;
     // A few jobs to a run, as a workflow's jobs share one.
@@ -63,10 +76,10 @@ export function sampleRunnerReport(
       queuedAt: startedAt - random() * 20_000,
       startedAt,
       completedAt,
-      repositoryId: 1,
-      repository: "acme/app",
-      workflow: "CI",
-      name: names[index % names.length]!,
+      repositoryId: REPOSITORIES[lane.repository],
+      repository: lane.repository,
+      workflow: lane.workflow,
+      name: lane.job,
     };
   });
   const connections = key.startsWith("machine:sample")

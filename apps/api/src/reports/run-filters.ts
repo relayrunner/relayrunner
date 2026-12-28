@@ -3,8 +3,9 @@
 // Jobs match through their run's workflow_run row, so a job whose run was never stored matches
 // only a workflow filter.
 //
-// Database cost: a filtered job report looks up each job's run by workflow_run's primary key, one
-// row per job it reads. The options are one range of workflow_run_installation_idx.
+// Database cost: a report that filters its jobs in SQL (jobFilterSql) looks up each job's run by
+// workflow_run's primary key, one row per job it reads. Those that filter saved days look up each run
+// once (matching-runs.ts). The options are one range of workflow_run_installation_idx.
 import {
   AGENTS,
   type AgentFilter,
@@ -20,7 +21,7 @@ import {
 } from "@relayrunner/api-types";
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { inWorkspace } from "./job-sql.ts";
+import { inWorkspace, type JobOwner } from "./job-sql.ts";
 import type { Window } from "./report-window.ts";
 
 const runs = schema.workflowRun;
@@ -31,9 +32,10 @@ export const PERSON = sql`coalesce(${runs.startedByLogin}, ${runs.actorLogin})`;
 
 /** A branch name that starts with one of an agent's prefixes, in SQL. */
 function branchLike(prefixes: readonly string[]): SQL {
-  if (!prefixes.length) return sql`0`;
+  if (!prefixes.length) return sql`false`;
   return sql.join(
-    prefixes.map((prefix) => sql`lower(${runs.headBranch}) like ${`${prefix}%`}`),
+    // A run without a branch isn't an agent's. A null would leave it out of `none` too.
+    prefixes.map((prefix) => sql`lower(coalesce(${runs.headBranch}, '')) like ${`${prefix}%`}`),
     sql` or `,
   );
 }
@@ -63,8 +65,22 @@ function runConditions(filters: RunFilters): SQL[] {
   return conditions;
 }
 
+const allOf = (parts: SQL[]) => (parts.length ? sql.join(parts, sql` and `) : sql`true`);
+
+/** The owner's runs last updated in a stretch of time: a range of workflow_run_installation_idx. */
+export const updatedIn = (owner: JobOwner, { from, to }: Window) =>
+  sql`${inWorkspace(owner, runs.installationId)}
+    and ${runs.githubUpdatedAt} >= ${from} and ${runs.githubUpdatedAt} < ${to}`;
+
+/** The filters as one condition over workflow_run (`true` without any), as rowMatches decides it. */
+export function runFilterSql(filters: RunFilters): SQL {
+  const parts = runConditions(filters);
+  if (filters.workflow) parts.push(sql`${runs.workflowName} = ${filters.workflow}`);
+  return allOf(parts);
+}
+
 /**
- * The filters as one condition over job_timing (`1` without any), for after an ` and `. Jobs match
+ * The filters as one condition over job_timing (`true` without any), for after an ` and `. Jobs match
  * through their run's row.
  */
 export function jobFilterSql(filters: RunFilters): SQL {
@@ -72,21 +88,27 @@ export function jobFilterSql(filters: RunFilters): SQL {
   if (filters.workflow) parts.push(sql`${timing.workflowName} = ${filters.workflow}`);
   const conditions = runConditions(filters);
   if (conditions.length)
-    parts.push(sql`exists (select 1 from ${runs}
-      where ${runs.id} = ${timing.runId} and ${runs.runAttempt} = ${timing.runAttempt}
-        and ${sql.join(conditions, sql` and `)})`);
-  return parts.length ? sql.join(parts, sql` and `) : sql`1`;
+    // Not `exists`: Postgres turns that into a join, and reads every workspace's runs for it. This is
+    // one lookup by key per job in both databases, and null, so no match, for a run that isn't stored.
+    parts.push(sql`(select ${sql.join(conditions, sql` and `)} from ${runs}
+      where ${runs.id} = ${timing.runId} and ${runs.runAttempt} = ${timing.runAttempt})`);
+  return allOf(parts);
 }
 
-type RunRow = Pick<
+/** What started a run and who, from its workflow_run row. */
+export type RunRow = Pick<
   typeof runs.$inferSelect,
   "startedByLogin" | "actorLogin" | "headBranch" | "event" | "agent"
 >;
 
+/** PERSON, from the row. */
+export const personOf = (row: Pick<RunRow, "startedByLogin" | "actorLogin">) =>
+  row.startedByLogin ?? row.actorLogin;
+
 /** A workflow_run row as the filters see it. */
 const filterable = (row: RunRow, workflow: string | null): FilterableRun => ({
   workflow,
-  person: row.startedByLogin ?? row.actorLogin,
+  person: personOf(row),
   branch: row.headBranch,
   event: row.event,
   agent: runAgent(row.agent, row.headBranch),
@@ -109,7 +131,7 @@ const BRANCH_LIMIT = 30;
 export async function runFilterOptions(
   db: Db,
   workspaceId: string,
-  { from, to }: Window,
+  window: Window,
 ): Promise<RunFilterOptions> {
   const rows = await db
     .select({
@@ -121,10 +143,7 @@ export async function runFilterOptions(
       runs: sql<number>`count(*)`,
     })
     .from(runs)
-    .where(
-      sql`${inWorkspace(workspaceId, runs.installationId)}
-        and ${runs.githubUpdatedAt} >= ${from} and ${runs.githubUpdatedAt} < ${to}`,
-    )
+    .where(updatedIn(workspaceId, window))
     .groupBy(runs.workflowName, PERSON, runs.headBranch, runs.event, runs.agent);
 
   const options = tallyRunFilters(

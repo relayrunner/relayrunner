@@ -134,10 +134,11 @@ export function sampleWorkspaceJobs(range: WorkspaceRange = "7d"): JobsOverTime 
   };
 }
 
-export function sampleWorkspaceRateLimit(): WorkspaceRateLimit {
+/** GitHub API use this hour, with `used` REST requests: near the limit unless asked for less. */
+export function sampleWorkspaceRateLimit(used = 4_612): WorkspaceRateLimit {
   const reset = new Date(Date.now() + 23 * 60_000).toISOString();
   return {
-    core: { limit: 5_000, used: 4_612, remaining: 388, reset },
+    core: { limit: 5_000, used, remaining: 5_000 - used, reset },
     graphql: { limit: 5_000, used: 0, remaining: 5_000, reset },
     actionsRunnerRegistration: {
       limit: 10_000,

@@ -1,0 +1,292 @@
+---
+/*
+ * How a job reaches an on-demand provider, as a sequence diagram: who calls whom, from a queued job
+ * to the final usage. `path` picks the Provider API's calls (the default) or an adapter's. Drawn in
+ * SVG with the docs theme's colors, so it follows light and dark mode.
+ *
+ *   <ProviderApiLoop />
+ *   <ProviderApiLoop path="adapter" />
+ */
+interface Props {
+  path?: "api" | "adapter";
+}
+const { path = "api" } = Astro.props;
+
+const lanes = [
+  { x: 90, label: "GitHub" },
+  { x: 300, label: "RelayRunner" },
+  { x: 510, label: "Your API" },
+  { x: 700, label: "Your machine" },
+];
+const [gh, rr, api, vm] = lanes.map((l) => l.x);
+/** Whether a lane is the provider's own: your API or your machine. */
+const yours = (x: number) => x === api || x === vm;
+
+type Step = { from: number; to: number; text: string; code?: boolean; dashed?: boolean };
+// One row per message, top to bottom. `from === to` draws a note on that lane.
+const apiSteps: (Step & { group?: string })[] = [
+  { from: api, to: rr, text: "price file, synced daily", dashed: true, group: "Before any job" },
+  { from: gh, to: rr, text: "job queued", group: "Start" },
+  { from: rr, to: rr, text: "match the cheapest machine that fits" },
+  { from: rr, to: gh, text: "register a one-job runner" },
+  { from: rr, to: api, text: "POST /runners", code: true },
+  { from: api, to: rr, text: "202 accepted", dashed: true },
+  { from: api, to: vm, text: "boot a machine" },
+  { from: vm, to: gh, text: "runner online, runs the job", group: "Run" },
+  { from: vm, to: vm, text: "job done, machine stops" },
+  { from: rr, to: api, text: "GET /runners/{id}/usage", code: true, group: "Usage" },
+  { from: api, to: rr, text: "usage lines, final", dashed: true },
+];
+// The adapter runs inside RelayRunner, so its calls start on RelayRunner's lane and reach your API.
+const adapterSteps: (Step & { group?: string })[] = [
+  { from: gh, to: rr, text: "job queued", group: "Start" },
+  { from: rr, to: rr, text: "match the cheapest machine that fits" },
+  { from: rr, to: gh, text: "register a one-job runner" },
+  { from: rr, to: api, text: "adapter start()", code: true },
+  { from: api, to: rr, text: "machine id", dashed: true },
+  { from: api, to: vm, text: "boot, run.sh --jitconfig", code: true },
+  { from: vm, to: gh, text: "runner online, runs the job", group: "Run" },
+  { from: vm, to: vm, text: "job done, machine stops" },
+  { from: rr, to: api, text: "adapter status()", code: true },
+  { from: api, to: rr, text: "ended", dashed: true },
+  { from: rr, to: api, text: "adapter usage()", code: true, group: "Usage" },
+  { from: api, to: rr, text: "seconds it ran", dashed: true },
+];
+const steps = path === "adapter" ? adapterSteps : apiSteps;
+const title =
+  path === "adapter"
+    ? "How a job reaches your API through an adapter, from the queued job to its usage"
+    : "How a job reaches a Provider API provider, from the queued job to its final usage";
+const id = `rr-loop-title-${path}`;
+
+const top = 64;
+const row = 42;
+const groupGap = 26;
+let y = top;
+const placed = steps.map((s, i) => {
+  if (s.group) y += groupGap;
+  const at = y;
+  y += row;
+  return { ...s, y: at, n: i + 1 };
+});
+const height = y + 8;
+const width = 790;
+---
+
+<figure class="rr-loop not-content">
+  <div class="rr-loop-scroll">
+    <svg
+      viewBox={`0 0 ${width} ${height}`}
+      role="img"
+      aria-labelledby={id}
+      xmlns="http://www.w3.org/2000/svg"
+    >
+      <title id={id}>{title}</title>
+      <defs>
+        <marker
+          id="rr-arrow"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0 0 L10 5 L0 10 z" class="rr-head"></path>
+        </marker>
+        <marker
+          id="rr-arrow-muted"
+          viewBox="0 0 10 10"
+          refX="9"
+          refY="5"
+          markerWidth="7"
+          markerHeight="7"
+          orient="auto-start-reverse"
+        >
+          <path d="M0 0 L10 5 L0 10 z" class="rr-head-muted"></path>
+        </marker>
+      </defs>
+
+      <rect x={api - 88} y={2} width={vm - api + 176} height={height - 4} rx={12} class="rr-yours" />
+
+      {
+        lanes.map((l) => (
+          <g>
+            <rect
+              x={l.x - 70}
+              y={8}
+              width={140}
+              height={32}
+              rx={8}
+              class={yours(l.x) ? "rr-actor rr-actor-yours" : "rr-actor"}
+            />
+            <text x={l.x} y={29} class="rr-actor-label">
+              {l.label}
+            </text>
+            <line x1={l.x} y1={40} x2={l.x} y2={height - 4} class="rr-life" />
+          </g>
+        ))
+      }
+
+      {
+        placed.map((s) =>
+          s.group ? (
+            <text x={8} y={s.y - 12} class="rr-group">
+              {s.group}
+            </text>
+          ) : null,
+        )
+      }
+
+      {
+        placed.map((s) => {
+          const self = s.from === s.to;
+          const left = Math.min(s.from, s.to);
+          const right = Math.max(s.from, s.to);
+          const dir = s.to > s.from ? 1 : -1;
+          // A note sits on its lane, kept inside the drawing; its number sits just left of it.
+          const noteW = 230;
+          const noteX = Math.min(Math.max(s.from - noteW / 2, 28), width - noteW - 4);
+          const mid = self ? noteX + noteW / 2 : (left + right) / 2;
+          // A message's number sits just outside the lane it starts from, away from the arrow.
+          const numX = self ? noteX - 14 : s.from - dir * 16;
+          const numY = self ? s.y + 9 : s.y + 14;
+          // Steps that involve your API or machine carry the color; RelayRunner's own are muted.
+          const mine = yours(s.from) || yours(s.to);
+          return (
+            <g class={mine ? "rr-step" : "rr-step rr-muted"}>
+              {self ? (
+                <rect x={noteX} y={s.y - 4} width={noteW} height={26} rx={6} class="rr-note" />
+              ) : (
+                <line
+                  x1={s.from + dir * 4}
+                  y1={s.y + 14}
+                  x2={s.to - dir * 4}
+                  y2={s.y + 14}
+                  class={s.dashed ? "rr-msg rr-dashed" : "rr-msg"}
+                  marker-end={mine ? "url(#rr-arrow)" : "url(#rr-arrow-muted)"}
+                />
+              )}
+              <circle cx={numX} cy={numY} r={9} class="rr-num-bg" />
+              <text x={numX} y={numY + 4} class="rr-num">
+                {s.n}
+              </text>
+              <text
+                x={mid}
+                y={self ? s.y + 13 : s.y + 6}
+                class={s.code ? "rr-label rr-code" : "rr-label"}
+              >
+                {s.text}
+              </text>
+            </g>
+          );
+        })
+      }
+    </svg>
+  </div>
+</figure>
+
+<style>
+  .rr-loop {
+    margin: 1.5rem 0;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.75rem;
+    background: var(--sl-color-bg-nav);
+    padding: 1rem 0.75rem;
+  }
+  .rr-loop-scroll {
+    overflow-x: auto;
+  }
+  .rr-loop svg {
+    display: block;
+    width: 100%;
+    min-width: 640px;
+    height: auto;
+    font-family: var(--sl-font);
+  }
+  .rr-yours {
+    fill: var(--sl-color-accent-low);
+    fill-opacity: 0.35;
+    stroke: var(--sl-color-accent);
+    stroke-opacity: 0.35;
+    stroke-dasharray: 4 4;
+  }
+  .rr-actor-yours {
+    stroke: var(--sl-color-accent) !important;
+  }
+  .rr-muted .rr-msg {
+    stroke: var(--sl-color-gray-4);
+    stroke-width: 1;
+  }
+  .rr-head-muted {
+    fill: var(--sl-color-gray-4);
+  }
+  .rr-muted .rr-note {
+    fill: var(--sl-color-gray-6);
+    stroke: var(--sl-color-gray-5);
+    stroke-opacity: 1;
+  }
+  .rr-muted .rr-label {
+    fill: var(--sl-color-gray-3);
+  }
+  .rr-muted .rr-num-bg {
+    fill: var(--sl-color-gray-5);
+  }
+  .rr-muted .rr-num {
+    fill: var(--sl-color-gray-2);
+  }
+  .rr-actor {
+    fill: var(--sl-color-bg);
+    stroke: var(--sl-color-gray-4);
+  }
+  .rr-actor-label {
+    fill: var(--sl-color-white);
+    font-size: 14px;
+    font-weight: 600;
+    text-anchor: middle;
+  }
+  .rr-life {
+    stroke: var(--sl-color-gray-5);
+    stroke-dasharray: 2 4;
+  }
+  .rr-group {
+    fill: var(--sl-color-gray-3);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+  }
+  .rr-msg {
+    stroke: var(--sl-color-accent);
+    stroke-width: 1.5;
+  }
+  .rr-dashed {
+    stroke-dasharray: 5 4;
+  }
+  .rr-head {
+    fill: var(--sl-color-accent);
+  }
+  .rr-note {
+    fill: var(--sl-color-accent-low);
+    stroke: var(--sl-color-accent);
+    stroke-opacity: 0.4;
+  }
+  .rr-label {
+    fill: var(--sl-color-gray-2);
+    font-size: 13px;
+    text-anchor: middle;
+  }
+  .rr-code {
+    font-family: var(--__sl-font-mono, ui-monospace, monospace);
+    font-size: 12px;
+  }
+  .rr-num-bg {
+    fill: var(--sl-color-accent);
+  }
+  .rr-num {
+    fill: var(--sl-color-black);
+    font-size: 11px;
+    font-weight: 700;
+    text-anchor: middle;
+  }
+</style>

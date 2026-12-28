@@ -82,8 +82,9 @@ function query(range: TimeRange, filter: SignalFilter, extra: Record<string, str
   return reportQuery(range, { ...extra, ...Object.fromEntries(filters) });
 }
 
-export function getSignals(range: TimeRange, filter: SignalFilter = {}) {
-  return api<SignalsReport>(`/signals?${query(range, filter)}`);
+/** `base` is "" for the signed-in workspace, or an operator's /admin/workspaces/:id for another. */
+export function getSignals(range: TimeRange, filter: SignalFilter = {}, base = "") {
+  return api<SignalsReport>(`${base}/signals?${query(range, filter)}`);
 }
 
 export function getSignalRuns(row: SignalRowRef, range: TimeRange, filter: SignalFilter) {
@@ -150,7 +151,7 @@ export const SIGNAL_COPY: Record<
     area: "cost",
     title: "Short jobs rounded up",
     about:
-      "GitHub bills each job by the whole minute. These jobs finished in under a minute on a billed runner, so you paid for time they didn't use. Minutes and spend are the unused part.",
+      "GitHub and some other providers bill each job by the whole minute. These jobs finished in under a minute on a billed runner, so you paid for time they didn't use. Minutes and spend are the unused part.",
     found: (n: number) =>
       `${plural(n, "job")} finished in under a minute and were billed for a whole one.`,
     passed: "No job on a billed runner finished in under a minute.",

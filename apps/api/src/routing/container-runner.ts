@@ -51,8 +51,9 @@ export function containerRunnerAllowed(allowed: string | undefined, org: string)
 }
 
 // The JIT runner as GitHub lists it: busy with the job, online waiting for one, or gone (GitHub
-// removes a JIT runner once its job is done).
-export type RunnerState = "busy" | "idle" | "gone";
+// removes a JIT runner once its job is done). Unknown when GitHub couldn't say: the runner may be
+// busy, so only the lifetime limit stops it.
+export type RunnerState = "busy" | "idle" | "gone" | "unknown";
 
 // What a check on a container decides: it exited (done), keep watching (wait), or stop it.
 export type WatchStep = "done" | "wait" | "stop_finished" | "stop_idle" | "stop_timeout";

@@ -1,0 +1,129 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.avrea.com/runners/",
+  "note": "Auto is pinned to Ubuntu 24.04: avrea-ubuntu-latest is moving to 26.04 org by org.",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "avrea-ubuntu-24.04-1-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-2-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-4-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-8-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-16-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-32-vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Half memory",
+      "runners": [
+        {
+          "label": "avrea-ubuntu-24.04-4-vcpu-8gb"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-8-vcpu-16gb"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "runners": [
+        {
+          "label": "avrea-ubuntu-24.04-arm-1-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-arm-2-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-arm-4-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-arm-8-vcpu"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-arm-16-vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "arm",
+      "variant": "Half memory",
+      "runners": [
+        {
+          "label": "avrea-ubuntu-24.04-arm-4-vcpu-8gb"
+        },
+        {
+          "label": "avrea-ubuntu-24.04-arm-8-vcpu-16gb"
+        }
+      ]
+    },
+    {
+      "platform": "windows",
+      "runners": [
+        {
+          "label": "avrea-windows-2025-2-vcpu"
+        },
+        {
+          "label": "avrea-windows-2025-4-vcpu"
+        },
+        {
+          "label": "avrea-windows-2025-8-vcpu"
+        },
+        {
+          "label": "avrea-windows-2025-16-vcpu"
+        }
+      ]
+    },
+    {
+      "platform": "macos",
+      "runners": [
+        {
+          "label": "avrea-macos-26-8-vcpu",
+          "note": "M5 Max"
+        },
+        {
+          "label": "avrea-macos-26-16-vcpu",
+          "note": "M5 Max"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "avrea-ubuntu-24.04-2-vcpu",
+      "4": "avrea-ubuntu-24.04-4-vcpu",
+      "8": "avrea-ubuntu-24.04-8-vcpu",
+      "16": "avrea-ubuntu-24.04-16-vcpu",
+      "32": "avrea-ubuntu-24.04-32-vcpu"
+    },
+    "arm": {
+      "2": "avrea-ubuntu-24.04-arm-2-vcpu",
+      "4": "avrea-ubuntu-24.04-arm-4-vcpu",
+      "8": "avrea-ubuntu-24.04-arm-8-vcpu",
+      "16": "avrea-ubuntu-24.04-arm-16-vcpu"
+    },
+    "windows": {
+      "2": "avrea-windows-2025-2-vcpu",
+      "4": "avrea-windows-2025-4-vcpu",
+      "8": "avrea-windows-2025-8-vcpu",
+      "16": "avrea-windows-2025-16-vcpu"
+    },
+    "macos": {
+      "8": "avrea-macos-26-8-vcpu"
+    }
+  },
+  "quote": "avrea-ubuntu-24.04-2-vcpu"
+}

@@ -173,10 +173,10 @@ function batchOf(messages: JobLogMessage[]) {
   return { batch, acked };
 }
 
-async function queuedLog(conclusion = "failure") {
+async function queuedLog(changes: object = {}) {
   const { cookie, workspace } = await owner();
-  await save(cookie, settings);
-  await exportJob(env, createDb(env.DB), jobMessage(workspace.installationId, conclusion));
+  await save(cookie, { ...settings, ...changes });
+  await exportJob(env, createDb(env.DB), jobMessage(workspace.installationId));
   return { cookie, workspace };
 }
 
@@ -300,6 +300,30 @@ describe("sending", () => {
     const response = await testing.call(env, "/telemetry/test", cookie, {});
     expect(await response.json()).toMatchObject({ sent: { ok: true } });
     expect(sent.map((s) => new URL(s.url).pathname)).toEqual(["/v1/traces", "/v1/logs"]);
+  });
+
+  test("a job log goes out with its own headers over the shared ones", async () => {
+    const { cookie } = await queuedLog({
+      headers: [
+        { name: "Authorization", value: "Bearer shared-token" },
+        { name: "X-Axiom-Dataset", value: "ci-traces" },
+      ],
+      logHeaders: [{ name: "x-axiom-dataset", value: "ci-logs" }],
+    });
+    const sent = stubFetch();
+    await handleJobLogBatch(batchOf([queued.shift()!.body]).batch, env);
+    await testing.call(env, "/telemetry/test", cookie, {});
+    expect(
+      sent.map(({ url, headers }) => [
+        new URL(url).pathname,
+        headers.get("authorization"),
+        headers.get("x-axiom-dataset"),
+      ]),
+    ).toEqual([
+      ["/v1/logs", "Bearer shared-token", "ci-logs"],
+      ["/v1/traces", "Bearer shared-token", "ci-traces"],
+      ["/v1/logs", "Bearer shared-token", "ci-logs"],
+    ]);
   });
 });
 

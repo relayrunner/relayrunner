@@ -1,4 +1,4 @@
-import { DurableObject } from "cloudflare:workers";
+import { AppObject } from "./app-object.ts";
 import {
   CONTAINER_LABEL,
   containerLabels,
@@ -45,7 +45,7 @@ const TOKEN_REUSE_MS = 50 * 60_000;
 // the runner any queued job with the label in the org, which is fine: every such job gets its own
 // container. An alarm checks on the container every minute, stops one that never got a job or ran
 // too long, and deletes the runner if it's still registered.
-export class ContainerRunner extends DurableObject<Env> {
+export class ContainerRunner extends AppObject {
   // The installation token, kept in memory while the object is awake.
   private cachedToken?: { value: string; at: number };
 
@@ -143,7 +143,7 @@ export class ContainerRunner extends DurableObject<Env> {
     const lifetimeMs = now - launched.startedAt;
     const running = container?.running ?? false;
     let token: string | undefined;
-    let runner: RunnerState = "idle";
+    let runner: RunnerState = "unknown";
     try {
       token = await this.token(launched.installationId);
       // An exited container needs no status, only the runner's cleanup.

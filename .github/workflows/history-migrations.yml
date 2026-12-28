@@ -1,0 +1,52 @@
+name: Apply history database migrations
+
+# Applies apps/api/migrations-history to production's Postgres history database
+# (docs/history-database.md) on every merge to main that touches them. Needs the
+# HISTORY_DATABASE_URL repo secret: the direct URL (port 5432) of the PlanetScale main branch.
+on:
+  push:
+    branches: [main]
+    paths:
+      - apps/api/migrations-history/**
+      - apps/api/scripts/history-migrations.ts
+      - apps/api/scripts/migrate-history.ts
+      - .github/workflows/history-migrations.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two applies against the same database at once, and never cancel one midway.
+concurrency:
+  group: history-migrations-production
+  cancel-in-progress: false
+
+jobs:
+  migrate:
+    name: Apply migrations to production's history database
+    # A run by hand can pick any branch, and only main's migrations belong here.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      HUSKY: "0"
+      CI: "true"
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Apply migrations
+        env:
+          HISTORY_DATABASE_URL: ${{ secrets.HISTORY_DATABASE_URL }}
+        run: |
+          if [ -z "$HISTORY_DATABASE_URL" ]; then
+            echo "::error::No HISTORY_DATABASE_URL secret (docs/history-database.md)."
+            exit 1
+          fi
+          pnpm --filter @relayrunner/api history:migrate

@@ -9,6 +9,7 @@
 // checks the group's access before it picks the runner. A repo runner has no group: it takes only
 // its own repo's jobs.
 
+import { routeIdFromLabels } from "../routing/labels.ts";
 import { appInstallationToken } from "./github-app.ts";
 import {
   getOrgRunnerGroup,
@@ -21,7 +22,6 @@ import {
   type RunnerScope,
 } from "./runners-api.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
-import { routeIdFromLabels } from "../routing/routing.ts";
 import type { RunnerGroupBlock } from "@relayrunner/api-types";
 
 export const ROUTING_LABEL_PREFIX = "rr-runner-";

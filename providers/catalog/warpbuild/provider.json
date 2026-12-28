@@ -1,0 +1,26 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "warpbuild",
+  "name": "WarpBuild",
+  "summary": "Hosted runners for GitHub Actions.",
+  "labels": "warp-*",
+  "example": "warp-ubuntu-latest-x64-2x",
+  "setup": "Sign up for WarpBuild and install its GitHub App on your organization.",
+  "dashboardUrl": "https://app.warpbuild.com",
+  "docsUrl": "https://docs.warpbuild.com",
+  "featured": true,
+  "cache": {
+    "text": "GitHub's or WarpBuild's",
+    "url": "https://www.warpbuild.com/docs/ci/features/caching"
+  },
+  "routing": {
+    "labelPrefixes": ["warp-"],
+    "appSlug": "warpbuild"
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://app.warpbuild.com",
+    "tokenHelp": "Create an API key with the ci scope in your WarpBuild dashboard.",
+    "reads": "What each job cost, and daily spend."
+  }
+}

@@ -10,13 +10,7 @@ beforeAll(async () => {
   env = await testing.createTestEnv();
 });
 
-async function operator() {
-  const signedIn = await testing.signIn(env);
-  await env.DB.prepare("update user set role = 'operator' where id = ?")
-    .bind(signedIn.user.id)
-    .run();
-  return signedIn;
-}
+const operator = () => testing.signInOperator(env);
 
 // A workspace whose members haven't synced yet, installed by a GitHub account.
 async function memberless(slug: string, installerGithubId: number) {

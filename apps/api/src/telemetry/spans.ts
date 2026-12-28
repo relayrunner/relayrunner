@@ -9,6 +9,8 @@
 import type { JobStep, WorkflowJob, WorkflowRun } from "@relayrunner/github-webhooks";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import { jobUrl } from "../reports/run-job.ts";
+import { isOtherTakeoverRunner, isTakeoverRunner } from "../routing/labels.ts";
+import { isStrandedRunner } from "../routing/stranded-jobs.ts";
 
 export type AttributeValue = string | number | boolean | string[];
 export type Attributes = Record<string, AttributeValue | null | undefined>;
@@ -48,10 +50,8 @@ async function hashId(text: string, bytes: number) {
   );
 }
 
-/** A job's span id. */
 export const jobSpanId = (jobId: number) => hashId(`job:${jobId}`, 8);
 
-/** A job step's span id. */
 export const stepSpanId = (jobId: number, step: number) => hashId(`job:${jobId}:step:${step}`, 8);
 
 /** A run attempt's trace id, and its root span's id. */
@@ -107,7 +107,8 @@ export interface RunDetails {
   repository: Repository;
   run: WorkflowRun;
   // The run's pick, when it had one: the provider it chose and the ones it passed over, with why.
-  route: { provider: string | null; skipped: string[] } | null;
+  // `lastResort` is why the Router was skipping the one it chose, when nothing else could take the job.
+  route: { provider: string | null; skipped: string[]; lastResort?: string } | null;
   // RelayRunner started this attempt because the last one's runner failed (src/routing/retries.ts).
   retry: boolean;
 }
@@ -142,6 +143,7 @@ export async function runSpan({ repository, run, route, retry }: RunDetails): Pr
       "relayrunner.routed": route !== null,
       "relayrunner.route.provider": route?.provider,
       "relayrunner.route.skipped": route?.skipped.length ? route.skipped : null,
+      "relayrunner.route.last_resort": route?.lastResort,
       "relayrunner.retry": retry,
     },
     error,
@@ -157,6 +159,21 @@ export interface JobDetails {
   usage: JobUsage | null;
 }
 
+// Why RelayRunner ended a job itself, with what its span's status says.
+const ENDED = {
+  provider_not_started: "RelayRunner ended the job because its provider didn't start it",
+  ended_by_mistake: "RelayRunner ended the job by mistake, in place of one a provider didn't start",
+  no_runner: "RelayRunner ended the job because the runner it was sent to never started it",
+};
+
+/** Why RelayRunner's own runner took the job to end it, or null when it ran like any other. */
+function endedReason({ id, runnerName }: WorkflowJob): keyof typeof ENDED | null {
+  if (!runnerName) return null;
+  if (isStrandedRunner(runnerName)) return "no_runner";
+  if (!isTakeoverRunner(runnerName)) return null;
+  return isOtherTakeoverRunner(runnerName, id) ? "ended_by_mistake" : "provider_not_started";
+}
+
 /** A finished job's span, its wait for a runner, and its steps. Empty when GitHub sent no times. */
 export async function jobSpans({ repository, job, ranOn, usage }: JobDetails): Promise<Span[]> {
   const queued = time(job.createdAt);
@@ -167,6 +184,7 @@ export async function jobSpans({ repository, job, ranOn, usage }: JobDetails): P
   const spanId = await jobSpanId(job.id);
   const { value, error } = result(job.conclusion);
   const ran = started !== null && started >= queued;
+  const ended = endedReason(job);
   const spans: Span[] = [
     {
       traceId,
@@ -187,14 +205,16 @@ export async function jobSpans({ repository, job, ranOn, usage }: JobDetails): P
         "relayrunner.provider": ranOn?.provider,
         "relayrunner.runner": ranOn?.runner,
         "relayrunner.queue.wait_ms": ran ? started - queued : null,
-        // GitHub rounds each job up to whole minutes.
-        "relayrunner.billed_minutes": ran ? Math.max(1, Math.ceil((end - started) / 60_000)) : null,
+        "relayrunner.ended_reason": ended,
+        // GitHub rounds each job up to whole minutes. One RelayRunner ended used none.
+        "relayrunner.billed_minutes":
+          ran && !ended ? Math.max(1, Math.ceil((end - started) / 60_000)) : null,
         "relayrunner.cpu.p95": usage?.cpuP95,
         "relayrunner.memory.p95_mb": usage?.memoryP95Mb,
         "relayrunner.cpus": usage?.cpus,
         "relayrunner.memory_mb": usage?.memoryMb,
       },
-      error,
+      error: ended ? ENDED[ended] : error,
     },
   ];
   if (ran && started > queued)

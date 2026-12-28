@@ -1,0 +1,6 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "mock",
+  "name": "Mock provider",
+  "summary": "RelayRunner's test provider: real one-job runners on Cloudflare Containers, through the Provider API."
+}

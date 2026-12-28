@@ -62,9 +62,12 @@ A routed job's size isn't in the workflow file. Pick it on the Router page, such
 
 The relay job finishes in about a second without a runner, so it uses no minutes. Jobs on your own machines don't use GitHub minutes either. Jobs that go to GitHub-hosted runners use your included minutes as usual. See [Spend controls](/docs/guides/spend-controls).
 
+## Matrix jobs
+
+A matrix can run on hosted providers, with each leg routed by itself, or on your own runners. See [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs) for which setup to use.
+
 ## What you can't route yet
 
-- **Matrix jobs.** One relay routes one job.
 - **Reusable workflows.** They choose their own runner.
 - **GitHub Enterprise Server.**
 - **Public repos on your machines.** Public repos can still route between hosted providers.

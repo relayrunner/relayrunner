@@ -51,8 +51,10 @@ import {
 } from "@/lib/providers";
 import { evaluationSizes } from "@/lib/evaluations";
 import { cn } from "@/lib/utils";
+import { minutes } from "@/lib/usage";
 import {
   optionParam,
+  textParam,
   type RangeSearch,
   unlessDefault,
   rangeSearch,
@@ -63,9 +65,15 @@ import { usePageTitle } from "@/lib/page-title";
 import { PageTabs, type Tab, viewOf } from "@/components/page-tabs";
 import { canManage } from "@/lib/roles";
 import { useFlag } from "@/lib/use-flag";
-import { ConnectionTab, ReconnectBanner, SetupChip } from "@/features/provider/connection-tab";
+import {
+  ConnectionTab,
+  OtherAccountNotice,
+  ReconnectBanner,
+  SetupChip,
+} from "@/features/provider/connection-tab";
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
+import { UsageMethods } from "@/features/provider/usage-methods";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
@@ -75,6 +83,8 @@ type ProviderSearch = RangeSearch & {
   prices?: PriceView;
   chart?: TrendMetric;
   p?: Percentile;
+  /** The user an agent's connect link was made for (the agents MCP server's connect_provider). */
+  for?: string;
   /** What "Connect with <provider>" came back with, as `?boat=connected`, for the Connection tab. */
   [outcome: string]: unknown;
 };
@@ -102,6 +112,7 @@ const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
     TREND_METRICS.map((metric) => metric.value),
   ),
   p: PERCENTILE_OPTIONS.slice(1).find((option) => option.value === Number(search.p))?.value,
+  for: textParam(search.for),
   ...Object.fromEntries(
     BILLING_PROVIDER_IDS.flatMap((id) =>
       typeof search[id] === "string" ? [[id, search[id]]] : [],
@@ -160,9 +171,11 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   const connectUrl = providerPlans(provider)?.connectUrl;
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
-  const { current } = Route.useRouteContext();
-  const { setup, update, updateModal } = useProviderSetup(current.workspace.id);
+  const { current, user } = Route.useRouteContext();
+  const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id);
   const status = setup && setupStatus(setup, provider, report.jobs > 0 || !unused);
+  // With usage methods, connecting sits in their section instead of a card of its own.
+  const methodsOn = useFlag("provider-api");
   // A sandbox provider bills by the second in the workspace's own account: no runner prices here.
   const tabs = TABS.filter(
     (tab) =>
@@ -218,15 +231,18 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           </SectionBoundary>
         )}
 
+        {view === "connection" && search.for && search.for !== user.id && <OtherAccountNotice />}
         {view === "connection" && (
           <ConnectionTab
+            workspaceId={current.workspace.id}
             provider={provider}
             setup={setup}
             ran={report.jobs > 0 || !unused}
             manager={canManage(current.role)}
-            organization={current.installations[0]?.accountLogin ?? null}
+            account={current.installations[0]}
             onConnection={update}
             onModal={updateModal}
+            onDisconnected={reload}
           />
         )}
 
@@ -265,14 +281,30 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
                 manager={canManage(current.role)}
               />
             )}
+            {methodsOn && (
+              <SectionBoundary>
+                <UsageMethods
+                  provider={provider}
+                  subscribed={status ? status.app : null}
+                  keyConnected={setup?.modal?.connected ?? false}
+                  connectUrl={connectUrl}
+                  manager={canManage(current.role)}
+                />
+              </SectionBoundary>
+            )}
             {notSetUp && isSandboxProvider(provider) ? (
               <SandboxSetUp
                 provider={provider}
                 os={relayOs(catalog)}
                 connected={setup?.modal?.connected ?? false}
+                card={!methodsOn}
               />
             ) : notSetUp ? (
-              <SetUp provider={provider} os={relayOs(catalog)} connectUrl={connectUrl} />
+              <SetUp
+                provider={provider}
+                os={relayOs(catalog)}
+                connectUrl={methodsOn ? undefined : connectUrl}
+              />
             ) : (
               <div className="grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -426,15 +458,18 @@ function SandboxSetUp({
   provider,
   os,
   connected,
+  card,
 }: {
   provider: string;
   os: string;
   connected: boolean;
+  /** The connect card above the steps, left out where the usage methods have it. */
+  card: boolean;
 }) {
   const { name } = providerInfo(provider);
   return (
     <div className="grid max-w-3xl gap-8">
-      {!connected && (
+      {card && !connected && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
           <div className="grid gap-0.5">
             <span className="font-medium">Connect your {name} account</span>
@@ -552,8 +587,8 @@ function Totals({ report }: { report: ProviderReport }) {
       <StatTile label="Jobs" value={<Count value={jobs} />} />
       <StatTile
         label="Billed minutes"
-        value={billedMinutes.toLocaleString()}
-        detail="Rounded up per job"
+        value={minutes(billedMinutes)}
+        detail="As the provider bills them"
       />
       <StatTile label="Estimated cost" value={costText(report)} detail="At list prices" />
       <StatTile

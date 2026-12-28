@@ -81,8 +81,19 @@ test("drops Activity rows past 90 days but keeps each workspace's first machine 
       decision(4, "github", recent),
     ]);
 
-  // The old job and its event, two old events and two old decisions.
-  expect(await purgeOldActivity(db, now)).toBe(6);
+  const counted = (hour: Date) => ({
+    workspaceId: workspace.id,
+    hour,
+    step: "github",
+    outcome: "first" as const,
+    reason: "" as const,
+    decisions: 1,
+  });
+  await db.insert(schema.routeDecisionHour).values([counted(old), counted(recent)]);
+
+  // The old job and its event, two old events, two old decisions and the old hour's counts.
+  // Postgres doesn't count the job's event, since deleting the job deletes it.
+  expect(await purgeOldActivity(db, now)).toBeGreaterThanOrEqual(6);
 
   expect((await db.select().from(schema.workflowJob)).map((row) => row.id)).toEqual([2]);
   const events = await db.select().from(schema.activityEvent);
@@ -90,4 +101,6 @@ test("drops Activity rows past 90 days but keeps each workspace's first machine 
   expect(events[1].jobId).toBe(2);
   const decisions = await db.select().from(schema.routeDecision);
   expect(decisions.map((row) => row.runId)).toEqual([1, 4]);
+  const hours = await db.select().from(schema.routeDecisionHour);
+  expect(hours.map((row) => row.hour)).toEqual([recent]);
 });

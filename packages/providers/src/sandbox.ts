@@ -5,10 +5,16 @@
 // watches and stops the sandbox. Each one is a step in the runner order, named by its id, and an
 // adapter in the API (apps/api/src/sandboxes) that starts, checks and stops its sandboxes.
 
+import { ADAPTER_IDS } from "@relayrunner/provider-catalog";
 import type { ShapePlatform } from "./auto-sizes.ts";
 
 // The ids live in sandbox-ids.ts, small enough for the dashboard's first load to carry.
-import { SANDBOX_PROVIDER_IDS, type SandboxProviderId } from "./sandbox-ids.ts";
+import {
+  isApiProvider,
+  isSandboxProvider,
+  SANDBOX_PROVIDER_IDS,
+  type SandboxProviderId,
+} from "./sandbox-ids.ts";
 export {
   API_PROVIDER_IDS,
   type ApiProviderId,
@@ -55,6 +61,28 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
   },
 };
 
+/**
+ * A hosted runner cloud RelayRunner can also lease a machine from through its adapter
+ * (providers/catalog/<id>/adapter.ts), on RelayRunner's account there and paid from the workspace's
+ * balance: its Balance usage method. Its jobs still go to its labels when the workspace uses it by
+ * subscription.
+ */
+export const leasesHosted = (key: string) => ADAPTER_IDS.includes(key) && !isSandboxProvider(key);
+
+/**
+ * A provider whose jobs the Router leases a machine for, held and settled by the label's
+ * ProviderRunner: a Provider API provider, or a hosted runner cloud through its adapter.
+ */
+export const isLeaseProvider = (key: string) => isApiProvider(key) || leasesHosted(key);
+
+/** The hosted runner clouds with an adapter (leasesHosted). */
+export const LEASED_HOSTED_IDS: readonly string[] = ADAPTER_IDS.filter(
+  (id) => !isSandboxProvider(id),
+);
+
+// The providers a per-job label can name: the sandbox providers and the hosted ones with an adapter.
+const LABEL_PROVIDERS: readonly string[] = [...SANDBOX_PROVIDER_IDS, ...LEASED_HOSTED_IDS];
+
 // The label a sandbox provider's job queues on. The Router answers a fresh one per job,
 // `relayrunner-<provider>-<cpus>cpu-<id>`, so the one-job runner minted for it can only take that
 // job, and the sandbox started for it gets the size the pick chose. Only the Router sends jobs to
@@ -63,21 +91,21 @@ const LABEL_PREFIX = "relayrunner-";
 const PICKED = /^(\d{1,3})cpu-[a-z0-9]{8,32}$/;
 
 /** The label the Router answers for one job it sent to a sandbox provider. */
-export const sandboxLabel = (provider: SandboxProviderId, cpus: number, pickId: string) =>
+export const sandboxLabel = (provider: string, cpus: number, pickId: string) =>
   `${LABEL_PREFIX}${provider}-${cpus}cpu-${pickId}`;
 
 /**
- * The sandbox provider and size of the per-job label the Router answered, if a job's labels hold
- * one. Null otherwise.
+ * The provider and size of the per-job label the Router answered, if a job's labels hold one: a
+ * sandbox provider, or a hosted one leased through its adapter (leasesHosted). Null otherwise.
  */
 export function sandboxOfLabels(
   labels: readonly string[],
-): { provider: SandboxProviderId; label: string; cpus: number } | null {
+): { provider: string; label: string; cpus: number } | null {
   for (const label of labels) {
     const lower = label.toLowerCase();
     if (!lower.startsWith(LABEL_PREFIX)) continue;
     const rest = lower.slice(LABEL_PREFIX.length);
-    for (const provider of SANDBOX_PROVIDER_IDS) {
+    for (const provider of LABEL_PROVIDERS) {
       const picked =
         rest.startsWith(`${provider}-`) && PICKED.exec(rest.slice(provider.length + 1));
       if (picked) return { provider, label, cpus: Number(picked[1]) };

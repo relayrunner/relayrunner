@@ -1,0 +1,257 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://relayrunner.dev/schemas/runner-prices.json",
+  "title": "Runner price file",
+  "description": "List prices a CI runner service publishes on its own site, usually at /.well-known/runner-prices.json. Version 2 is the format for every provider: it prices each machine per unit with its shape, the runs-on labels it covers, its minimum and increment, and its api block states the Provider API facts of a provider that also takes jobs through it. Version 1, a price a minute per rate, is deprecated and still read. See https://relayrunner.dev/docs/providers/publish-prices and https://relayrunner.dev/docs/providers/api#price-file",
+  "oneOf": [
+    {
+      "$ref": "#/$defs/version1"
+    },
+    {
+      "$ref": "#/$defs/version2"
+    }
+  ],
+  "$defs": {
+    "version1": {
+      "deprecated": true,
+      "description": "Deprecated: publish version 2. RelayRunner still reads version 1 files.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "prices"],
+      "properties": {
+        "$schema": {
+          "type": "string"
+        },
+        "version": {
+          "const": 1,
+          "description": "The format version."
+        },
+        "prices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["rate", "per", "usd_per_minute"],
+            "properties": {
+              "rate": {
+                "type": "string",
+                "minLength": 1,
+                "description": "The rate's id: a runner size or platform, such as linux or acme-4vcpu."
+              },
+              "per": {
+                "enum": ["vcpu", "runner"],
+                "description": "What one minute of the rate is priced per."
+              },
+              "usd_per_minute": {
+                "type": "string",
+                "pattern": "^\\d+(\\.\\d+)?$",
+                "description": "The list price of one minute in US dollars, as a decimal string."
+              },
+              "from": {
+                "type": "string",
+                "format": "date",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                "description": "The UTC day the price starts. Leave it out for a price that applies now."
+              }
+            }
+          }
+        }
+      }
+    },
+    "version2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "prices"],
+      "properties": {
+        "$schema": {
+          "type": "string",
+          "description": "https://relayrunner.dev/schemas/runner-prices.json, for your editor."
+        },
+        "version": {
+          "const": 2,
+          "description": "The format version: always 2."
+        },
+        "api": {
+          "type": "object",
+          "required": ["spec_version"],
+          "description": "Only if you take jobs through the Provider API: your Provider API facts. Leave it out when you only take jobs by runs-on label. RelayRunner ignores fields here it doesn't know, so a later minor version can add some.",
+          "properties": {
+            "spec_version": {
+              "type": "string",
+              "pattern": "^1\\.\\d+$",
+              "description": "The Provider API minor version you speak, such as 1.0. RelayRunner only sends the request fields of that minor version."
+            },
+            "usage_final_within_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 86400,
+              "description": "Your finality deadline: how long after a lease ends its usage turns final, 1 to 86400. 3600 when left out. A lease whose usage misses it settles at its bound."
+            },
+            "max_runtime_seconds": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The longest lease you run. RelayRunner never asks for more in a start's max_runtime_seconds."
+            }
+          }
+        },
+        "prices": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/price"
+          },
+          "description": "The prices, at least one. Each prices one machine (or other item) per unit. RelayRunner skips a price it can't use and reads the rest."
+        }
+      },
+      "description": "Version 2 of the price file, for every provider: one taking jobs by runs-on label, through the Provider API, or both. It says what machines you run, what each costs at list price and how you bill it. Prices carry labels for jobs that name a label; the api block, when present, states the Provider API facts RelayRunner needs before it leases from you. No other top-level fields are allowed."
+    },
+    "price": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["item", "basis", "unit", "price_usd", "shape"],
+      "properties": {
+        "labels": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "The runs-on labels that run this machine at this price, such as example-4vcpu-ubuntu-2404 and example-4vcpu-ubuntu-2204. List every spelling that costs the same, so one price covers them all, and each label on one price only. Leave it out for a machine only leased through the Provider API. RelayRunner prices a job on one of these labels at this price."
+        },
+        "tier": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Set when the machine isn't your standard one of its shape: cheaper interruptible capacity (spot, flex) or a premium line, such as \"flex\". A Provider API lease is priced at your standard machines only, so a tiered machine is reached by label alone. Leave it out for a standard machine."
+        },
+        "item": {
+          "anyOf": [
+            {
+              "enum": ["machine", "cpu", "memory"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What this prices: machine (a whole machine of this shape), cpu (a vCPU) or memory (a GiB of memory). RelayRunner routes machine and cpu today, and picks a lease's machine from machine prices, so publish one machine price for each machine you offer. Open: a minor version can add items."
+        },
+        "basis": {
+          "anyOf": [
+            {
+              "enum": ["fixed", "allocated"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "How the quantity is counted: fixed (one unit per lease, such as a whole machine) or allocated (per unit allocated to the lease, such as per vCPU). Both are routed."
+        },
+        "unit": {
+          "anyOf": [
+            {
+              "enum": [
+                "machine_minute",
+                "machine_second",
+                "vcpu_minute",
+                "vcpu_second",
+                "gib_minute",
+                "gib_second",
+                "gib_month",
+                "gb",
+                "each",
+                "month"
+              ]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What price_usd is per, and it has to fit the item: machine_minute or machine_second for machine; vcpu_minute or vcpu_second for cpu; gib_minute or gib_second for memory; gib_month, gb, each and month for items RelayRunner doesn't route yet. Use the unit your pricing page lists, usually a minute. Usage is in seconds, so a minute price is divided by 60."
+        },
+        "price_usd": {
+          "type": "string",
+          "pattern": "^\\d+(\\.\\d{1,12})?$",
+          "description": "The list price of one unit in US dollars, as a decimal string with at most 12 decimals, such as \"0.008\"."
+        },
+        "shape": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The machine, named like a start request's shape. A machine fits a lease when it has the same os and arch and at least the cpus and memory_gib asked for; one that leaves cpus or memory_gib out fits any amount. RelayRunner prices each lease at the cheapest fitting machine before it asks you. Serve a machine that fits; a bigger one is still charged at the listed price of the one that fits.",
+          "properties": {
+            "os": {
+              "anyOf": [
+                {
+                  "enum": ["linux", "windows", "macos"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "linux, windows or macos. Open: a minor version can add values."
+            },
+            "arch": {
+              "anyOf": [
+                {
+                  "enum": ["x64", "arm64"]
+                },
+                {
+                  "type": "string"
+                }
+              ],
+              "description": "x64 or arm64. Open: a minor version can add values."
+            },
+            "images": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Every GitHub runner image label the machine offers."
+            },
+            "cpus": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "The machine's vCPUs."
+            },
+            "memory_gib": {
+              "type": "number",
+              "minimum": 0,
+              "description": "The machine's memory in GiB."
+            }
+          }
+        },
+        "minimum_seconds": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The shortest time you charge for, 0 when left out. RelayRunner routes a price only when it's at most 300."
+        },
+        "increment_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The step a charge rounds up to, 1 (per second) when left out. RelayRunner routes a price only when it's at most 60."
+        },
+        "included": {
+          "type": "string",
+          "description": "Usage included at no charge, with price_usd \"0\". Reserved: RelayRunner skips these prices today."
+        },
+        "scope": {
+          "anyOf": [
+            {
+              "enum": ["lease", "customer"]
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "description": "What the charge belongs to: lease (one lease, the default) or customer (a standing charge, such as storage kept between leases). RelayRunner routes lease only."
+        },
+        "from": {
+          "type": "string",
+          "format": "date",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "The UTC day the price starts, such as 2027-02-01. Leave it out for a price that applies now."
+        }
+      },
+      "description": "One machine (or other item) and its price per unit. A price has no id of its own: its shape and tier say which machine it is, so list each shape and tier once for a day. No other fields are allowed."
+    }
+  }
+}

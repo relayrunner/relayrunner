@@ -7,6 +7,7 @@ import {
   renderWorkspaceProblemEmail,
   renderPriceCheckEmail,
   renderMachineConnectedEmail,
+  renderAutoTopUpFailedEmail,
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
@@ -15,6 +16,26 @@ import {
 import { compact, limitText, usd } from "./weekly-digest.ts";
 
 describe("templates", () => {
+  it("an auto top-up failure says it's off and why, escaped", () => {
+    const declined = renderAutoTopUpFailedEmail({
+      workspace: "<acme>",
+      kind: "declined",
+      message: "Your card has insufficient funds.",
+      balanceUrl: "https://app.example/settings/balance?workspace=acme",
+    });
+    expect(declined.subject).toBe("Auto top-up is off for <acme>");
+    expect(declined.html).not.toContain("<acme>");
+    expect(declined.text).toContain("The charge was declined: Your card has insufficient funds.");
+    expect(declined.text).toContain("https://app.example/settings/balance?workspace=acme");
+    const confirm = renderAutoTopUpFailedEmail({
+      workspace: "acme",
+      kind: "action_required",
+      message: "",
+      balanceUrl: "https://app.example/settings/balance",
+    });
+    expect(confirm.text).toContain("Your bank wants you to confirm the payment yourself");
+  });
+
   it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {
     const email = renderFeedbackReplyEmail({
       subject: "About your feedback",
@@ -139,12 +160,44 @@ describe("templates", () => {
     expect(email.text).toContain("https://app.example/admin/webhooks");
   });
 
-  it("health alert shows the lines it's given", () => {
+  const cronLine = (text: string) => ({
+    key: "cron:syncRunnerReleases",
+    name: "The syncRunnerReleases cron task",
+    text,
+  });
+
+  it("health alert names one failing thing and shows its line", () => {
     const email = renderHealthAlertEmail({
-      lines: ["The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"],
+      lines: [
+        cronLine("The syncRunnerReleases cron task failed 3 times in a row over 30 minutes: 403"),
+      ],
     });
-    expect(email.subject).toBe("[health] 1 thing keeps failing");
+    expect(email.subject).toBe("[health] The syncRunnerReleases cron task keeps failing");
     expect(email.text).toContain("syncRunnerReleases cron task failed 3 times in a row");
+    expect(email.headers).toEqual({
+      References: "<health.cron.syncRunnerReleases@relayrunner.dev>",
+    });
+  });
+
+  it("health alert counts several failing things", () => {
+    const email = renderHealthAlertEmail({
+      lines: [cronLine("a"), { key: "relays:unclaimed", name: "Claiming relay jobs", text: "b" }],
+    });
+    expect(email.subject).toBe("[health] 2 things keep failing");
+    expect(email.headers?.References).toContain("<health.relays.unclaimed@relayrunner.dev>");
+  });
+
+  it("health alert answers the failing email when it works again", () => {
+    const failing = renderHealthAlertEmail({ lines: [cronLine("failed")] });
+    const back = renderHealthAlertEmail({
+      cleared: cronLine("The syncRunnerReleases cron task works again, after 2 hours of failures."),
+    });
+    expect(back.subject).toBe(`Re: ${failing.subject}`);
+    expect(back.text).toContain("works again, after 2 hours");
+    expect(back.headers).toEqual({
+      "In-Reply-To": "<health.cron.syncRunnerReleases@relayrunner.dev>",
+      References: "<health.cron.syncRunnerReleases@relayrunner.dev>",
+    });
   });
 
   it("integration problem names the provider and links to its fix, escaping the workspace", () => {
@@ -174,7 +227,7 @@ describe("templates", () => {
     expect(reminder.subject).toBe("Reminder: Your telemetry export paused (Acme)");
   });
 
-  it("integration problem says a GitHub minutes limit is off and what fixes it", () => {
+  it("integration problem says a GitHub minutes limit can't be checked and what fixes it", () => {
     const email = renderWorkspaceProblemEmail({
       problems: [
         {
@@ -187,7 +240,7 @@ describe("templates", () => {
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
-    expect(email.subject).toBe("Your GitHub minutes limit isn't being applied (Acme)");
+    expect(email.subject).toBe("Your GitHub minutes limit can't be checked (Acme)");
     expect(email.text).toContain("Install the RelayRunner Spend App on acme to share its billing.");
     expect(email.text).toContain("https://app.example/settings/github");
   });
@@ -227,6 +280,24 @@ describe("templates", () => {
     expect(off.subject).toBe("Jobs keep failing in setup on build-box (Acme)");
     expect(off.text).toContain("build-box's last 3 jobs failed");
     expect(off.text).toContain("jobs keep going to it");
+    const again = renderWorkspaceProblemEmail({
+      problems: [
+        {
+          kind: "machine-unhealthy",
+          machine: "build-box",
+          machineId: "m1",
+          cause: "disk_full",
+          failures: 1,
+          skipping: true,
+          repeated: { times: 4, since: new Date(Date.now() - 50 * 3_600_000) },
+        },
+      ],
+      reminder: true,
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(again.subject).toBe("Reminder: build-box's disk is full (Acme)");
+    expect(again.text).toContain("Jobs there started failing 4 times in the last 2 days");
   });
 
   it("runner problems batch into one email per workspace, with a one-click unsubscribe", () => {
@@ -266,6 +337,116 @@ describe("templates", () => {
     expect(many.headers).toBeUndefined();
   });
 
+  it("a passed relay limit asks for Feedback, or offers a plan that would raise it", () => {
+    const limited = { kind: "usage-limited", window: "day", limit: 10_000 } as const;
+    const render = (
+      problem: Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],
+    ) =>
+      renderWorkspaceProblemEmail({
+        problems: [problem],
+        workspace: "Acme",
+        dashboardUrl: "https://app.example",
+      }).text;
+    const plain = render(limited);
+    expect(plain).toContain("tell us with Feedback in the dashboard");
+    expect(plain).not.toContain("upgrade");
+    const offer = render({ ...limited, upgrade: { name: "Paid", relaysPerDay: 25_000 } });
+    expect(offer).toContain(
+      "The Paid plan includes 25,000 relays a day, and you can upgrade from the Plan page.",
+    );
+    expect(offer).toContain("https://app.example/settings/plan");
+    expect(offer).not.toContain("Feedback");
+  });
+
+  it("a provider that isn't starting jobs says what the Router does about it", () => {
+    const render = (labels: string[], skipping = true) =>
+      renderWorkspaceProblemEmail({
+        problems: [
+          { kind: "provider-stalled", providerName: "Depot", labels, misses: 4, skipping },
+        ],
+        workspace: "Acme",
+        slug: "acme",
+        dashboardUrl: "https://app.example",
+      });
+    const one = render(["depot-ubuntu-24.04"]);
+    expect(one.subject).toBe("Depot isn't starting your jobs (Acme)");
+    expect(one.text).toContain("The last 4 jobs sent to depot-ubuntu-24.04 waited over 10 minutes");
+    expect(one.text).toContain("sends new jobs to the next runner in your order");
+    expect(one.text).toContain("https://app.example/router?workspace=acme");
+    const three = render(["a", "b", "c"], false).text;
+    expect(three).toContain("The last few jobs sent to each of a, b and c waited");
+    expect(three).toContain("turned off, so jobs keep going to Depot");
+  });
+
+  describe("jobs waiting a long time", () => {
+    type Waiting = Extract<
+      Parameters<typeof renderWorkspaceProblemEmail>[0]["problems"][number],
+      { kind: "jobs-waiting" }
+    >;
+    const render = (waitingFor: Waiting["waitingFor"], rest: Partial<Waiting> = {}) =>
+      renderWorkspaceProblemEmail({
+        problems: [
+          {
+            kind: "jobs-waiting",
+            count: 12,
+            waitedMs: 3 * 3_600_000,
+            repos: ["acme/api"],
+            others: 0,
+            waitingFor,
+            ...rest,
+          },
+        ],
+        workspace: "Acme",
+        dashboardUrl: "https://app.example",
+      });
+    const box = (machine: string, set = {}) => ({
+      machine,
+      machineId: machine,
+      state: "busy" as const,
+      update: false,
+      app: false,
+      ...set,
+    });
+
+    it("one job on one busy machine reads as one", () => {
+      const email = render({ kind: "machines", machines: [box("mac")], passed: [] }, { count: 1 });
+      expect(email.subject).toBe("mac is busy, so 1 job has waited 3 hours (Acme)");
+      expect(email.text).toContain("The job is in acme/api.");
+      expect(email.text).toContain("https://app.example/router");
+    });
+
+    it("says how to restart each kind of stuck machine", () => {
+      const text = (set: object) =>
+        render({ kind: "machines", machines: [box("mac", { state: "stuck", ...set })] }).text;
+      expect(text({})).toContain('Restart "relayrunner connect" there');
+      expect(text({ update: true })).toContain("Update relayrunner there");
+      expect(text({ app: true })).toContain("Quit and reopen the RelayRunner app there");
+      expect(text({ app: true, update: true })).toContain("Update the RelayRunner app there");
+      const two = render({
+        kind: "machines",
+        machines: [box("a", { state: "stuck" }), box("b", { state: "stuck", app: true }), box("c")],
+      });
+      expect(two.subject).toBe("a and b may be stuck, so 12 jobs have waited up to 3 hours (Acme)");
+      expect(two.text).toContain('Restart "relayrunner connect" on a');
+      expect(two.text).toContain("the RelayRunner app on b");
+    });
+
+    it("counts machines when there are many, and doesn't guess at reasons it can't see", () => {
+      const email = render({ kind: "machines", machines: ["a", "b", "c"].map((id) => box(id)) });
+      expect(email.subject).toBe(
+        "3 machines are busy, so 12 jobs have waited up to 3 hours (Acme)",
+      );
+      expect(email.text).not.toContain("Nothing else in your runner order");
+    });
+
+    it("a runner no step knows gets no advice about steps", () => {
+      const email = render({ kind: "provider", name: null, startedByUs: false }, { others: 2 });
+      expect(email.subject).toBe("12 jobs have waited up to 3 hours for a runner (Acme)");
+      expect(email.text).toContain("Another 2 jobs are waiting for other runners.");
+      expect(email.text).not.toContain("Skip when jobs wait");
+    });
+  });
+
   it("unroutable jobs link to the Router page", () => {
     const email = renderWorkspaceProblemEmail({
       problems: [{ kind: "jobs-unroutable", count: 4 }],
@@ -284,14 +465,28 @@ describe("templates", () => {
           count: 4,
           repos: ["acme/api", "acme/web"],
           reason: "Blacksmith's free minutes are used up",
+          cause: { text: "Blacksmith was over its minutes limit", count: 3 },
         },
       ],
       workspace: "Acme",
       dashboardUrl: "https://app.example",
     });
+    expect(email.subject).toBe(
+      "Blacksmith was over its minutes limit, so 3 jobs couldn't run (Acme)",
+    );
     expect(email.text).toContain(
       "In the last hour, 4 jobs found no runner in your order they could use, mostly in acme/api and acme/web. The most common reason was: Blacksmith's free minutes are used up. The Router page shows every reason.",
     );
+  });
+
+  it("unroutable jobs that piled up count from the last email", () => {
+    const email = renderWorkspaceProblemEmail({
+      problems: [{ kind: "jobs-unroutable", count: 126, more: true }],
+      workspace: "Acme",
+      dashboardUrl: "https://app.example",
+    });
+    expect(email.subject).toBe("126 more jobs couldn't be routed (Acme)");
+    expect(email.text).toContain("Since our last email, 126 more jobs found no runner");
   });
 
   const failure = {
@@ -305,21 +500,34 @@ describe("templates", () => {
 
   it("price check lists changes and unreadable pages", () => {
     const email = renderPriceCheckEmail({
-      changes: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
-      applied: [],
+      held: [],
+      drift: [{ name: "Depot linux", price: "$0.0035/min", from: "2026-11-20" }],
       failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
-    expect(email.subject).toBe("[prices] 1 price changed");
+    expect(email.subject).toBe("[prices] 1 price to look at");
     expect(email.text).toContain("Depot linux: $0.0035/min from 2026-11-20");
+    expect(email.text).toContain("fix our copy (providers/catalog/<id>/prices.json) with a PR");
     expect(email.text).toContain("Acme (acme) couldn't be read: answered 404");
     expect(email.text).toContain("https://app.example/admin/prices");
   });
 
+  it("price check lists the labels a provider's price file doesn't price", () => {
+    const email = renderPriceCheckEmail({
+      held: [],
+      drift: [],
+      failures: [],
+      unpriced: [{ name: "Groundbox", labels: ["groundbox-16vcpu", "groundbox-gpu"] }],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    expect(email.subject).toBe("[prices] 2 labels without a listed price");
+    expect(email.text).toContain("Groundbox: groundbox-16vcpu, groundbox-gpu");
+  });
+
   it("price check gives what to act on for a page that stopped reading", () => {
     const email = renderPriceCheckEmail({
-      changes: [],
-      applied: [],
+      held: [],
+      drift: [],
       failures: [failure],
       pricesUrl: "https://app.example/admin/prices",
     });
@@ -330,16 +538,36 @@ describe("templates", () => {
     expect(email.html).toContain("Open Acme pricing");
   });
 
-  it("price check separates prices that already apply from ones waiting", () => {
+  it("price check answers a page that reads again in its stopped-reading conversation", () => {
+    const failed = renderPriceCheckEmail({
+      held: [],
+      drift: [],
+      failures: [failure],
+      pricesUrl: "https://app.example/admin/prices",
+    });
+    const back = renderPriceCheckEmail({
+      recovered: { name: "Acme", id: "acme", consoleUrl: failure.consoleUrl },
+    });
+    expect(back.subject).toBe(`Re: ${failed.subject}`);
+    expect(back.text).toContain("reads Acme's prices again");
+    expect(back.html).toContain("Open Acme pricing");
+    expect(failed.headers).toEqual({ References: "<price-check.acme@relayrunner.dev>" });
+    expect(back.headers).toEqual({
+      "In-Reply-To": "<price-check.acme@relayrunner.dev>",
+      References: "<price-check.acme@relayrunner.dev>",
+    });
+  });
+
+  it("price check separates held reads waiting for approval from prices that only differ", () => {
     const email = renderPriceCheckEmail({
-      changes: [],
-      applied: [{ name: "Groundbox groundbox-4vcpu", price: "$0.007/min", from: "2026-12-01" }],
+      held: [{ name: "Mock linux-x64-2cpu-8gib", price: "$0.04/min", from: "2026-12-20" }],
+      drift: [],
       failures: [],
       pricesUrl: "https://app.example/admin/prices",
     });
-    expect(email.subject).toBe("[prices] 1 price changed");
-    expect(email.text).toContain("Applied from the providers' own price files:");
-    expect(email.text).not.toContain("Waiting for your approval");
+    expect(email.subject).toBe("[prices] 1 price to look at");
+    expect(email.text).toContain("waits for your approval");
+    expect(email.text).not.toContain("fix our copy");
   });
 
   describe("weekly digest", () => {
@@ -429,7 +657,7 @@ describe("templates", () => {
       expect(email.headers).toBeUndefined();
     });
 
-    it("says when a GitHub minutes limit wasn't applied, and how to fix it", () => {
+    it("says when a GitHub minutes limit couldn't be checked, and how to fix it", () => {
       const email = renderWeeklyDigestEmail({
         ...digest,
         allowances: [],
@@ -437,7 +665,7 @@ describe("templates", () => {
       });
       expect(email.html).toContain("Included minutes this month");
       expect(email.text).toContain(
-        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit wasn't applied. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
+        "octo's GitHub minutes couldn't be read, so the GitHub step's minutes limit couldn't be checked. GitHub only shows a personal account's minutes to its owner, so octo needs to sign in to RelayRunner again.",
       );
     });
 

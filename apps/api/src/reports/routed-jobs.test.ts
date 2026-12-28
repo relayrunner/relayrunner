@@ -3,8 +3,9 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { runJobRollup } from "../ingest/job-rollup.ts";
 import { recordJobTiming, rollUpJobTimings } from "../ingest/job-timings.ts";
-import { DAY_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
+import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { lastDays, withPrior } from "./report-window.ts";
 import { routedTotals } from "./routed-jobs.ts";
@@ -138,7 +139,7 @@ describe("routed jobs", () => {
         billedMinutes: 9,
       },
     ]);
-    const after = await routedTotals(db, ws.id, withPrior(lastDays(7)));
+    const after = await routedTotals(db, ws, withPrior(lastDays(7)));
     expect(after).toMatchObject({ jobs: 4, minutes: 9, kept: { jobs: 4, minutes: 9 } });
   });
 
@@ -161,7 +162,7 @@ describe("routed jobs", () => {
     await finish(db, ws.installationId, { runId: 50, labels: ["rr-abc"] });
 
     const window = withPrior({ from: now - 90 * DAY_MS, to: now });
-    const totals = await routedTotals(db, ws.id, window, {}, now);
+    const totals = await routedTotals(db, ws, window, { now });
     expect(totals).toMatchObject({ jobs: 41, minutes: 122 });
     // The 90 days before reach past the first kept day.
     expect(totals.prior).toBeNull();
@@ -171,7 +172,75 @@ describe("routed jobs", () => {
       minutes: 127,
     });
     // Filters read single jobs only.
-    const filtered = await routedTotals(db, ws.id, window, { workflow: "CI" }, now);
+    const filtered = await routedTotals(db, ws, window, { filters: { workflow: "CI" }, now });
     expect(filtered).toMatchObject({ jobs: 1, minutes: 2, kept: null });
+  });
+
+  test("the job rollup's hours give the same totals, and no job is counted twice", async () => {
+    const { workspace: ws } = await workspace();
+    const db = createDb(env.DB);
+    const { installationId } = ws;
+    const now = utcDay(Date.now()) + 12 * HOUR_MS + 30 * 60_000;
+    await db.insert(schema.routeDecision).values([60, 61, 62, 63].map((run) => pick(ws.id, run)));
+    const labels = ["rr-abc"];
+    // Two days ago, nine days ago (the window before), and a job no pick routed.
+    await finish(db, installationId, { runId: 60, labels, completedAt: now - 2 * DAY_MS });
+    await finish(db, installationId, { runId: 61, labels, completedAt: now - 9 * DAY_MS });
+    await finish(db, installationId, {
+      runId: 60,
+      labels: ["ubuntu-latest"],
+      completedAt: now - 2 * DAY_MS,
+    });
+    const read = (at = now) => routedTotals(db, ws, withPrior(lastDays(7, at)), { now: at });
+    const expected = { jobs: 1, minutes: 2, prior: { jobs: 1, minutes: 2 }, kept: { jobs: 2 } };
+    expect(await read()).toMatchObject(expected);
+    while (await runJobRollup(db, installationId, now));
+    expect(await read()).toMatchObject(expected);
+
+    // Finished since the rollup last ran.
+    await finish(db, installationId, { runId: 62, labels, completedAt: now - 60_000 });
+    expect(await read()).toMatchObject({ jobs: 2, minutes: 4, kept: { jobs: 3 } });
+    // A late job in a day already built marks it dirty: read from job_timing until it's rebuilt.
+    await finish(db, installationId, { runId: 63, labels, completedAt: now - 3 * DAY_MS });
+    const totals = await read();
+    expect(totals).toMatchObject({ jobs: 3, minutes: 6, kept: { jobs: 4, minutes: 8 } });
+    await runJobRollup(db, installationId, now);
+    expect(await read()).toEqual(totals);
+
+    // The days leave job_timing for routed_job_day, while the rollup's hours stay.
+    const later = now + (RAW_RETENTION_DAYS + 2) * DAY_MS;
+    await rollUpJobTimings(db, later);
+    expect(await read(later)).toMatchObject({ jobs: 0, kept: { jobs: 4, minutes: 8 } });
+  });
+
+  test("counts to the millisecond where a window starts or ends inside an hour", async () => {
+    const { workspace: ws } = await workspace();
+    const db = createDb(env.DB);
+    const { installationId } = ws;
+    const labels = ["rr-abc"];
+    const today = utcDay(Date.now());
+    const now = today + 12 * HOUR_MS + 45 * 60_000;
+    // This calendar day so far against the same stretch of one four days back, both ending 12:45.
+    const window = withPrior({ from: today, to: now }, today - 4 * DAY_MS);
+    const from = window.prior.from;
+    const at = [
+      from + 12 * HOUR_MS + 40 * 60_000, // in the prior window's last, partial hour
+      from + 12 * HOUR_MS + 50 * 60_000, // just after it
+      from - 1, // just before it
+      from,
+    ];
+    await db.insert(schema.routeDecision).values(at.map((_, i) => pick(ws.id, 70 + i)));
+    for (const [i, completedAt] of at.entries())
+      await finish(db, installationId, { runId: 70 + i, labels, completedAt });
+    const read = () => routedTotals(db, ws, window, { now });
+    const raw = await read();
+    expect(raw).toMatchObject({ jobs: 0, prior: { jobs: 2, minutes: 4 }, kept: { jobs: 4 } });
+    while (await runJobRollup(db, installationId, now));
+    expect(await read()).toEqual(raw);
+
+    // Recorded after its hour was built, too recent for the rollup to mark dirty.
+    await db.insert(schema.routeDecision).values(pick(ws.id, 80));
+    await finish(db, installationId, { runId: 80, labels, completedAt: today + 11.5 * HOUR_MS });
+    expect(await read()).toMatchObject({ jobs: 1, minutes: 2, kept: { jobs: 5 } });
   });
 });

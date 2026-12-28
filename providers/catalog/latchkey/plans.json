@@ -1,0 +1,36 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Developer",
+      "feeUsd": 5,
+      "included": "2,000 min a month",
+      "limits": "20 jobs, 1 repo, 1 seat"
+    },
+    {
+      "name": "Launch",
+      "feeUsd": 19,
+      "included": "4,000 min a month",
+      "limits": "40 jobs, 10 repos, 3 seats"
+    },
+    {
+      "name": "Scale",
+      "feeUsd": 49,
+      "included": "6,000 min a month",
+      "limits": "80 jobs, 40 repos, 5 seats"
+    },
+    {
+      "name": "Enterprise",
+      "feeUsd": null,
+      "included": "Custom",
+      "limits": "Custom"
+    }
+  ],
+  "limitsLabel": "Jobs at once, repos, seats",
+  "note": "No free tier: new accounts get a 30-day trial on Launch with no card, then need a plan, and minutes come only with a plan. Minutes count as latchkey-small minutes. Extra seats are $5 each. GitHub organizations only.",
+  "platforms": ["x64"],
+  "connectUrl": "https://github.com/apps/latchkey-app",
+  "trialDays": 30,
+  "source": "https://latchkey.dev/pricing",
+  "checked": "2026-12-17"
+}

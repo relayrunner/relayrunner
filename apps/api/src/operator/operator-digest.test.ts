@@ -1,4 +1,5 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -9,6 +10,7 @@ import {
   digestPeriods,
   type DigestCounts,
   formatDigest,
+  machineJobsQuery,
   previousPeriod,
   sendOperatorDigests,
   zoneMidnight,
@@ -35,7 +37,7 @@ async function workspaceOn(name: string, at: Date) {
   const { cookie, user } = await testing.signIn(env);
   const { workspace } = await testing.createWorkspace(env, cookie, name, `digest-${ids}`);
   await env.DB.batch([
-    env.DB.prepare("update user set created_at = ? where id = ?").bind(at.getTime(), user.id),
+    env.DB.prepare('update "user" set created_at = ? where id = ?').bind(at.getTime(), user.id),
     env.DB.prepare("update workspace set created_at = ? where id = ?").bind(
       at.getTime(),
       workspace.id,
@@ -201,13 +203,24 @@ describe("collectDigest", () => {
     expect(later.activeWorkspaces).toBe(1);
   });
 
+  test.skipIf(testing.onPostgres)("reads only the period's machine jobs", async () => {
+    const db = createDb(env.DB);
+    const plan = async (query: ReturnType<typeof machineJobsQuery>) =>
+      (await db.all<{ detail: string }>(sql`explain query plan ${query}`)).map((row) => row.detail);
+    expect(await plan(machineJobsQuery(day(1)))).toContainEqual(
+      expect.stringMatching(
+        /job_timing USING INDEX job_timing_machine_idx \(machine_id=\? AND completed_at>\? AND completed_at<\?\)/,
+      ),
+    );
+  });
+
   test("test accounts are left out", async () => {
     const period = day(3);
     const at = new Date(period.since.getTime() + 1_000);
     ids += 1;
     const { cookie, user, githubId } = await testing.signIn(env);
     await testing.createWorkspace(env, cookie, "Test Account", `digest-${ids}`);
-    await env.DB.prepare("update user set created_at = ? where id = ?")
+    await env.DB.prepare('update "user" set created_at = ? where id = ?')
       .bind(at.getTime(), user.id)
       .run();
     await env.DB.prepare("update workspace set created_at = ? where slug = ?")
@@ -304,6 +317,13 @@ describe("formatDigest", () => {
       ["Machine CI minutes", "6.2K", "5K", "+25%"],
     ]);
     expect(blocks.map((block) => block.type)).toEqual(["section", "table", "section"]);
+    // Slack answers invalid_blocks to a null column setting.
+    expect((blocks[1] as { column_settings: unknown[] }).column_settings).toEqual([
+      {},
+      { align: "right" },
+      { align: "right" },
+      { align: "right" },
+    ]);
   });
 
   test("a quiet week is the table alone", () => {
@@ -354,6 +374,15 @@ describe("sendOperatorDigests", () => {
       ":sunrise: *Daily digest* · Sun, Nov 29",
       ":calendar: *Weekly digest* · Mon, Nov 23 to Sun, Nov 29",
     ]);
+  });
+
+  test("still posts the weekly digest when the daily one fails", async () => {
+    const fetcher = vi
+      .fn(async () => new Response("ok"))
+      .mockResolvedValueOnce(new Response("", { status: 500 }));
+    const withSlack = { ...env, OPERATOR_SLACK_WEBHOOK_URL: "https://hooks.example.com/x" };
+    expect(await sendOperatorDigests(withSlack, new Date("2026-11-30T13:00:00Z"), fetcher)).toBe(1);
+    expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
   test("falls back to the text when Slack refuses the blocks", async () => {

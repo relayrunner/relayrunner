@@ -7,6 +7,7 @@ import {
 } from "@relayrunner/runner-order";
 import type { MinutesUsage } from "./minutes-rule.ts";
 import { describe, expect, test, vi } from "vitest";
+import { routeIdFromLabels, routeLabel } from "./labels.ts";
 import {
   admits,
   canClaim,
@@ -27,8 +28,6 @@ import {
   parseLabels,
   pausedMatches,
   ROUTE_HOLD_MS,
-  routeIdFromLabels,
-  routeLabel,
   takeHold,
   type MachineHold,
   fullMachines,
@@ -1033,7 +1032,7 @@ describe("decideRoute", () => {
     expect(pick).not.toHaveBeenCalled();
     const decision = await decideRoute(machineFirst, { ...both, github: [], batch: true }, pick);
     expect(decision.runner === null && decision.reason).toBe(
-      "No runner available: machines don't take jobs from a relay that routes several jobs; give this job a relay of its own; `github` isn't set on this relay.",
+      "No runner available: machines don't take jobs from a relay that routes several; give this job a relay of its own, or for a matrix put your runners' labels in `runs-on`; `github` isn't set on this relay.",
     );
   });
 
@@ -1355,7 +1354,207 @@ describe("decideRoute", () => {
             undefined,
             depotDown,
           ),
-        ).toEqual({ runner: "depot-ubuntu-24.04", step: "depot", skipped: [], notInOrder: [] });
+        ).toEqual({
+          runner: "depot-ubuntu-24.04",
+          step: "depot",
+          skipped: [
+            { key: "depot", reason: "provider_unhealthy", unhealthy, lastResort: true },
+            { key: "github", reason: "not_configured" },
+          ],
+          notInOrder: [],
+        });
+      });
+    });
+
+    describe("a step past its limit on running jobs", () => {
+      const job = { ...both, machine: [], depot: ["depot-ubuntu-24.04"] };
+      const full = { used: 32, needs: 2, limit: 32, unit: "vcpus" as const };
+      const maxRunning = { vcpus: 32 };
+      const walk = (steps: RunnerOrder["steps"], request = job) => {
+        const none = undefined;
+        const health = vi.fn(async (_key: string, _label: string, _peek: boolean) => null);
+        const access = vi.fn(async (_key: string, _peek: boolean) => null);
+        const running = vi.fn(async (_key: string, _label: string, _max: object) => full);
+        const decision = decideRoute(
+          { steps },
+          request,
+          free,
+          none,
+          health,
+          none,
+          none,
+          none,
+          none,
+          access,
+          none,
+          none,
+          none,
+          running,
+        );
+        return { decision, health, access, running };
+      };
+
+      test("passes new jobs to the next step without using up a trial", async () => {
+        const { decision, health, access, running } = walk([
+          { key: "depot", maxRunning },
+          { key: "github" },
+        ]);
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "depot", reason: "running_limit", running: full }],
+          notInOrder: [],
+        });
+        expect(running.mock.calls).toEqual([
+          ["depot", "depot-ubuntu-24.04", { limit: 32, unit: "vcpus" }],
+        ]);
+        expect(access.mock.calls).toEqual([["depot", true]]);
+        expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
+      });
+
+      test("gives its room back before the walk goes on", async () => {
+        const calls: string[] = [];
+        const none = undefined;
+        await decideRoute(
+          {
+            steps: [
+              { key: "depot", maxRunning, spendLimit: { usd: 1 } },
+              { key: "github", maxRunning },
+            ],
+          },
+          job,
+          free,
+          none,
+          none,
+          async () => ({ account: "acme", spentUsd: 5 }),
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          async (key) => (calls.push(key), null),
+          () => void calls.push("release"),
+        );
+        expect(calls).toEqual(["release", "depot", "release", "github"]);
+      });
+
+      test("still takes the job when nothing else can", async () => {
+        const { decision } = walk([{ key: "depot", maxRunning }, { key: "github" }], {
+          ...job,
+          github: [],
+        });
+        expect(await decision).toMatchObject({ step: "depot", skipped: [] });
+      });
+    });
+
+    describe("a step whose jobs wait past its longest wait", () => {
+      const job = { ...both, machine: [], depot: ["depot-ubuntu-24.04"] };
+      const waiting = { jobs: 4, minutes: 10 };
+      const maxWait = { minutes: 10 };
+      const walk = (
+        steps: RunnerOrder["steps"],
+        request: Parameters<typeof decideRoute>[1] = job,
+        pick: Parameters<typeof decideRoute>[2] = free,
+        health?: Parameters<typeof decideRoute>[4],
+      ) => {
+        const backlog = vi.fn(async (_key: string, _label: string, _minutes: number) => waiting);
+        const none = undefined;
+        const decision = decideRoute(
+          { steps },
+          request,
+          pick,
+          none,
+          health,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          none,
+          backlog,
+        );
+        return { decision, backlog };
+      };
+
+      test("passes new jobs to the next step", async () => {
+        const { decision, backlog } = walk([{ key: "github", maxWait }, { key: "depot" }]);
+        expect(await decision).toEqual({
+          runner: "depot-ubuntu-24.04",
+          step: "depot",
+          skipped: [{ key: "github", reason: "backed_up", backlog: waiting }],
+          notInOrder: [],
+        });
+        expect(backlog.mock.calls).toEqual([["github", "ubuntu-latest", 10]]);
+      });
+
+      test("without one, a step never asks", async () => {
+        const { decision, backlog } = walk([{ key: "github" }, { key: "depot" }]);
+        expect(await decision).toMatchObject({ step: "github" });
+        expect(backlog).not.toHaveBeenCalled();
+      });
+
+      test("a hosted step passes jobs on without letting its health check count a trial", async () => {
+        const health = vi.fn(async (_key: string, _label: string, _peek: boolean) => null);
+        const { decision } = walk(
+          [{ key: "depot", maxWait }, { key: "github" }],
+          job,
+          free,
+          health,
+        );
+        expect(await decision).toMatchObject({ step: "github" });
+        expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
+      });
+
+      test("when every step is backed up, one that starts jobs beats one that doesn't", async () => {
+        const unhealthy = { misses: 3, retryAt: 1_000 };
+        const { decision } = walk(
+          [
+            { key: "depot", maxWait },
+            { key: "github", maxWait },
+          ],
+          job,
+          free,
+          async () => unhealthy,
+        );
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "depot", reason: "provider_unhealthy", unhealthy }],
+          notInOrder: [],
+        });
+      });
+
+      test("the first one still takes the job when no other step can", async () => {
+        const { decision } = walk([
+          { key: "github", maxWait },
+          { key: "depot", maxWait },
+        ]);
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [],
+          notInOrder: [],
+        });
+      });
+
+      test("takes a job rather than leaving it in line for a full machine", async () => {
+        const full = [{ machine: "ci-runner", running: 1, slots: 1 }];
+        const { decision } = walk(
+          [{ key: "machine" }, { key: "github", maxWait }],
+          both,
+          async () => ({
+            full,
+          }),
+        );
+        expect(await decision).toEqual({
+          runner: "ubuntu-latest",
+          step: "github",
+          skipped: [{ key: "machine", reason: "machine_full", full }],
+          notInOrder: [],
+        });
       });
     });
 
@@ -1380,7 +1579,15 @@ describe("decideRoute", () => {
         expect(await decideRoute(machineFirst, { ...both, github: [] }, sick)).toEqual({
           runner: "rr-runner-0123abcd",
           step: "machine",
-          skipped: [],
+          skipped: [
+            {
+              key: "machine",
+              reason: "machine_unhealthy",
+              unhealthyMachines: unhealthy,
+              lastResort: true,
+            },
+            { key: "github", reason: "not_configured" },
+          ],
           notInOrder: [],
         });
       });
@@ -1472,6 +1679,7 @@ describe("decideRoute with a minutes limit", () => {
     usedMinutes: 1000,
     grossAmount: 6,
     netAmount: 0,
+    overageAmount: 0,
     burnRatePerHour: 30,
     budget: null,
     cycleStart: "2026-11-01T00:00:00.000Z",
@@ -1567,6 +1775,38 @@ describe("decideRoute with a minutes limit", () => {
       const decision = await decideRoute(order, job, none, read);
       expect(decision).toMatchObject({ step: "github", skipped: [] });
     }
+  });
+
+  test("a strict limit passes the job on while usage is unknown, and says why", async () => {
+    const strict: RunnerOrder = {
+      steps: [{ key: "github", limit: { percent: 80, strict: true } }, { key: "machine" }],
+    };
+    const fresh = usage({ readAt: new Date().toISOString() });
+    const taken = await decideRoute(strict, job, free, async () => fresh);
+    expect(taken).toMatchObject({ step: "github", skipped: [] });
+    const unread = await decideRoute(strict, job, free, async () => null);
+    expect(unread).toMatchObject({
+      step: "machine",
+      skipped: [{ key: "github", reason: "minutes_unknown", unknownMinutes: { readAt: null } }],
+    });
+    const stale = await decideRoute(strict, job, none, async () => usage());
+    expect(stale.runner === null && stale.reason).toContain(
+      "acme's included minutes were last read over 6 hours ago, so the strict limit skips GitHub-hosted until they're read again",
+    );
+  });
+
+  test("a strict limit keeps a public repo's free jobs while usage is unknown", async () => {
+    const strict: RunnerOrder = {
+      steps: [{ key: "github", limit: { percent: 80, strict: true } }, { key: "machine" }],
+    };
+    const open = { ...job, private: false };
+    const pick = (request: typeof job) => decideRoute(strict, request, free, async () => null);
+    expect(await pick({ ...open, github: ["ubuntu-latest"] })).toMatchObject({ step: "github" });
+    // Larger runners are billed on public repos too.
+    expect(await pick({ ...open, github: ["ubuntu-24-16core"] })).toMatchObject({
+      runner: null,
+      skipped: [{ reason: "minutes_unknown" }, { reason: "public_repo" }],
+    });
   });
 
   test("usage is read once per pick, and only when a limited step is reached", async () => {
@@ -2007,7 +2247,7 @@ describe("decideRoute with a spend limit", () => {
       undefined,
       read,
     );
-    expect(read).toHaveBeenCalledWith("depot", false);
+    expect(read).toHaveBeenCalledWith("depot", { usd: 200 });
     expect(failed.runner === null && failed.reason).toContain(
       "acme has spent $250 on Depot this month, past its $200 limit",
     );
@@ -2019,7 +2259,7 @@ describe("decideRoute with a spend limit", () => {
       steps: [{ key: "depot", spendLimit: { usd: 10, once: true } }, { key: "github" }],
     };
     const decision = await decideRoute(once, job, none, undefined, undefined, read);
-    expect(read).toHaveBeenCalledWith("depot", true);
+    expect(read).toHaveBeenCalledWith("depot", { usd: 10, once: true });
     expect(decision).toMatchObject({
       step: "github",
       skipped: [{ key: "depot", reason: "spend_limit", spend: { limitUsd: 10, once: true } }],
@@ -2101,6 +2341,23 @@ describe("decideRoute with Blacksmith's free minutes", () => {
   test("without a connection the count is unknown, so Blacksmith keeps taking jobs", async () => {
     const decision = await decide(minutes(2900, { status: "not_available" }));
     expect(decision).toMatchObject({ step: "blacksmith", skipped: [] });
+  });
+
+  test("a strict limit passes jobs on once Blacksmith's sync falls behind", async () => {
+    const strict: RunnerOrder = {
+      steps: [{ key: "blacksmith", limit: { percent: 80, strict: true } }, { key: "github" }],
+    };
+    const synced = (hoursAgo: number) =>
+      minutes(1200, { readAt: new Date(Date.now() - hoursAgo * 60 * 60_000).toISOString() });
+    expect(await decide(synced(1), strict)).toMatchObject({ step: "blacksmith", skipped: [] });
+    expect(await decide(synced(8), strict)).toMatchObject({
+      step: "github",
+      skipped: [{ key: "blacksmith", reason: "minutes_unknown" }],
+    });
+    expect(await decide(minutes(0, { status: "not_available" }), strict)).toMatchObject({
+      step: "github",
+      skipped: [{ key: "blacksmith", reason: "minutes_unknown" }],
+    });
   });
 
   test("Blacksmith twice: free minutes first, then Blacksmith past them", async () => {
@@ -2301,7 +2558,11 @@ describe("decideRoute with a Groundbox step", () => {
         ...args,
         access,
       ),
-    ).toMatchObject({ runner: job.groundbox[0], step: "groundbox", skipped: [] });
+    ).toMatchObject({
+      runner: job.groundbox[0],
+      step: "groundbox",
+      skipped: [{ key: "groundbox", reason: "provider_no_access", lastResort: true }, {}],
+    });
     // Its spend limit still holds.
     const capped = await decideRoute(
       { steps: [{ key: "groundbox", spendLimit: { usd: 1 } }] },

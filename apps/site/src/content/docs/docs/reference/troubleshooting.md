@@ -29,6 +29,7 @@ The message starts with the reason you can act on, then says why each other prov
 - **"GitHub is refusing this account's GitHub-hosted jobs"**: GitHub stopped running the account's jobs for billing. Check the billing settings on GitHub, or add a step after GitHub-hosted.
 - **"Blacksmith is refusing new jobs because the spend limit set in Blacksmith was reached"**: raise or remove the limit under **Settings › Spend limits** in Blacksmith, or add a step after Blacksmith. See [When a provider's own spend limit is reached](/docs/concepts/routing#when-a-providers-own-spend-limit-is-reached).
 - **"GitHub's API limit … was reached"**: your org used up its GitHub API calls for the hour, so the Router couldn't check your machines. Routing goes back to normal when GitHub resets the limit. Add a `github` fallback so jobs still run in the meantime.
+- **"RelayRunner had a problem and couldn't pick one"**: something failed on our side. Use **Re-run failed jobs** on the run to try again.
 
 ## The job ran somewhere I didn't expect
 
@@ -41,7 +42,11 @@ Open the job on the Activity page and choose **Show why**. Each skipped step has
 
 ## Only the first job ran
 
-Two jobs, or a matrix, share one relay's output. Give each job its own relay.
+Two jobs, or a matrix, share one relay's output, and the relay picked a self-hosted machine, a sandbox or a provider paid from your balance. Each of those takes one job per relay. Give each job its own relay. For a matrix, see [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs).
+
+## The run failed and my matrix never started
+
+The matrix probably has more legs than the relay's `count`. GitHub then fails the run without starting or showing any of the legs. Set `count` to the number of legs, or [count them in an earlier job](/docs/reference/relay-inputs#one-runner-per-leg) so the two always match. Activity lists the matrix as never started, and the Router page says so under the job until it runs again.
 
 ## The job failed on my machine but passes on GitHub
 

@@ -8,7 +8,7 @@ import { createDb } from "../db/index.ts";
 // rides back in a cookie and the next request starts from it, so the dashboard always sees its own
 // writes. Code that reads rows another request has just written (auth, the CLI's machine routes,
 // Durable Objects, queues and crons) uses `createDb(env.DB)` on the primary instead. Background reads
-// that can lag a few seconds use `createReplicaDb` (src/db/index.ts).
+// and operators' reports that can lag a few seconds use `createReplicaDb` (src/db/index.ts).
 export const BOOKMARK_COOKIE = "rr_d1_bookmark";
 
 export const d1Session = createMiddleware<AppEnv>(async (c, next) => {

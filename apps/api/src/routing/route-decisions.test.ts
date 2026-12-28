@@ -9,6 +9,8 @@ import {
   pickKey,
   picksForJobs,
   recordPick,
+  recordRelays,
+  relayNameOf,
   routedStep,
 } from "./route-decisions.ts";
 import * as testing from "../testing.ts";
@@ -183,4 +185,61 @@ test("queues the first-run ping only while no other run of the workspace went to
     { kind: "first_machine_run", workspaceId: "w3" },
     { kind: "first_machine_run", workspaceId: "w3" },
   ]);
+});
+
+test("names a relay by its job in the workflow", () => {
+  expect(relayNameOf("relay-test (node 24) / RelayRunner", "a")).toBe("relay-test (node 24)");
+  expect(relayNameOf("relay", "a")).toBe("relay");
+  expect(relayNameOf(null, "a")).toBeNull();
+  // One of the jobs of a relay that routes several, and in a workflow another calls.
+  expect(relayNameOf("relay / RelayRunner", "a:lint")).toBe("relay-lint");
+  expect(relayNameOf("ci / relay / RelayRunner", "a:lint")).toBe("ci / relay-lint");
+  expect(relayNameOf(null, "a:lint")).toBe("relay-lint");
+});
+
+test("keeps which relay a pick was for, and the pick alone until the table is there", async () => {
+  const relayPick = async (pickJobId: string, jobName: string) => {
+    const id = await recordPick(db, {
+      workspaceId: "w2",
+      repositoryId: 2,
+      context: { ...context(), runId: 50 },
+      jobName,
+      pickJobId,
+      decision: routed("rr-dddddddddddd"),
+      reason: null,
+    });
+    await recordRelays(db, jobName, id === null ? [] : [{ id, pickJobId }]);
+  };
+  const kept = () =>
+    db
+      .select({
+        pickJobId: schema.routeDecision.pickJobId,
+        job: schema.routeDecisionRelay.job,
+      })
+      .from(schema.routeDecision)
+      .leftJoin(
+        schema.routeDecisionRelay,
+        eq(schema.routeDecisionRelay.decisionId, schema.routeDecision.id),
+      )
+      .where(eq(schema.routeDecision.runId, 50))
+      .orderBy(schema.routeDecision.id);
+  await relayPick("a", "relay-test / RelayRunner");
+  // Redelivered: the first stays.
+  await relayPick("a", "relay-other / RelayRunner");
+  expect(await kept()).toEqual([{ pickJobId: "a", job: "relay-test" }]);
+
+  await db.run("alter table route_decision_relay rename to not_yet");
+  try {
+    await relayPick("b", "relay-lint / RelayRunner");
+  } finally {
+    await db.run("alter table not_yet rename to route_decision_relay");
+  }
+  expect(await kept()).toEqual([
+    { pickJobId: "a", job: "relay-test" },
+    { pickJobId: "b", job: null },
+  ]);
+
+  // It goes with its decision.
+  await db.delete(schema.routeDecision).where(eq(schema.routeDecision.runId, 50));
+  expect(await db.select().from(schema.routeDecisionRelay)).toEqual([]);
 });

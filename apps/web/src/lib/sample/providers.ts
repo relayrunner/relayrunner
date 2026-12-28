@@ -1,14 +1,6 @@
 // Provider reports for the dev preview (lib/sample/answers.ts), like GET /api/providers and
 // /api/providers/:provider.
-import {
-  BASE_BOOK,
-  githubRate,
-  listRate,
-  PRICES_CHECKED,
-  type ProviderId,
-  ratePrices,
-  runnerSize,
-} from "@relayrunner/providers";
+import { BASE_BOOK, PRICES_CHECKED, type ProviderId, ratePrices } from "@relayrunner/providers";
 import { DAY_MS, type Stat } from "../job-times";
 import {
   type ChartPer,
@@ -18,60 +10,44 @@ import {
   type ProvidersOverview,
   barStart,
 } from "../providers.ts";
-import { sampleStat } from "./job-times.ts";
+import { sampleEnvironment, sampleStat } from "./job-times.ts";
+import {
+  FAILED,
+  groupLanes,
+  hostedSeconds,
+  type Lane,
+  sampleLanes,
+  spread,
+  sum,
+  tally,
+  workflowOf,
+} from "./ledger.ts";
 
 const HOUR_MS = 3_600_000;
 
 const cents = (usd: number) => Math.round(usd * 1000) / 1000;
 
-const sum = <T>(list: T[], pick: (item: T) => number) => list.reduce((n, x) => n + pick(x), 0);
-
-// A sample runner type: `jobs` jobs around `medianS` seconds, 3% of them failed.
-function sampleRunner(
-  provider: ProviderId,
-  label: string,
-  detail: string,
-  jobs: number,
-  medianS: number,
-): ProviderRunner {
-  const billedMinutes = jobs * Math.ceil(medianS / 60);
-  const perMinute =
-    provider === "github"
-      ? githubRate(BASE_BOOK, "linux-2-core")
-      : listRate(BASE_BOOK, provider, label);
-  const size = runnerSize(provider, provider === "github" ? "linux-2-core" : label);
-  return {
-    // The API keys GitHub runners by their rate.
-    key: `${provider}:${provider === "github" ? "linux-2-core" : label}`,
-    label,
-    detail,
-    ...(size && { size }),
-    jobs,
-    failures: Math.round(jobs * 0.03),
-    billedMinutes,
-    waits: jobs,
-    // Machines you host start everything at once; clouds start most jobs within a minute.
-    quickStarts: Math.round(jobs * (provider === "github" ? 0.97 : 0.92)),
-    runnerFailures: Math.round(jobs * (provider === "github" ? 0 : 0.004)),
-    perMinute,
-    cost: perMinute === null ? 0 : cents(billedMinutes * perMinute),
-    unpricedJobs: perMinute === null ? jobs : 0,
-    stat: sampleStat(medianS, jobs),
-  };
+// A provider's runner types and the sample's jobs (ledger.ts) on each.
+function sampleRunners(lanes: Lane[]): ProviderRunner[] {
+  return groupLanes(lanes, (lane) => lane.runner.key).map(([, rows]) => {
+    const { runner } = rows[0]!;
+    const { runs, minutes, cost } = tally(rows);
+    return {
+      ...sampleEnvironment(runner),
+      jobs: runs,
+      failures: Math.round(runs * FAILED),
+      billedMinutes: minutes,
+      waits: runs,
+      quickStarts: Math.round(runs * 0.95),
+      runnerFailures: Math.round(runs * 0.002),
+      perMinute: runner.perMinute,
+      cost: cents(cost),
+      unpricedJobs: 0,
+      // Every provider waits, starts and fails alike, and is as fast as another of its size.
+      stat: sampleStat(hostedSeconds(runner), runs),
+    };
+  });
 }
-
-const SAMPLE_RUNNERS: Partial<Record<ProviderId, ProviderRunner[]>> = {
-  blacksmith: [
-    sampleRunner("blacksmith", "blacksmith-4vcpu-ubuntu-2404", "Blacksmith", 872, 228),
-    sampleRunner("blacksmith", "blacksmith-2vcpu-ubuntu-2404", "Blacksmith", 410, 130),
-    sampleRunner("blacksmith", "blacksmith-8vcpu-ubuntu-2404", "Blacksmith", 281, 365),
-    sampleRunner("blacksmith", "blacksmith-16vcpu-ubuntu-2404-arm", "Blacksmith", 40, 552),
-  ],
-  github: [sampleRunner("github", "ubuntu-latest", "GitHub-hosted", 410, 128)],
-  depot: [sampleRunner("depot", "depot-ubuntu-24.04", "Depot", 96, 400)],
-  ubicloud: [sampleRunner("ubicloud", "ubicloud-standard-2", "Ubicloud", 174, 332)],
-  other: [sampleRunner("other", "gpu-runner", "Self-hosted", 57, 302)],
-};
 
 function sampleTotals(list: ProviderRunner[]): ProviderCounts & { stat: Stat } {
   const jobs = sum(list, (r) => r.jobs);
@@ -88,15 +64,18 @@ function sampleTotals(list: ProviderRunner[]): ProviderCounts & { stat: Stat } {
   };
 }
 
-/** Made-up numbers for the dev server with auth off. Only a few providers have jobs. */
+/** A provider's jobs in the sample (ledger.ts). Only a few providers have any. */
 export function sampleProviderReport(provider: string, days: number): ProviderReport {
-  const runners = SAMPLE_RUNNERS[provider as ProviderId] ?? [];
+  const lanes = sampleLanes(days).filter((lane) => lane.runner.provider === provider);
+  const runners = sampleRunners(lanes);
   const total = sampleTotals(runners);
-  const workflows = [
-    { repository: "acme/web", workflow: "CI", jobs: Math.round(total.jobs * 0.48) },
-    { repository: "acme/api", workflow: "Test", jobs: Math.round(total.jobs * 0.31) },
-    { repository: "acme/cli", workflow: "Release", jobs: Math.round(total.jobs * 0.13) },
-  ].filter((w) => w.jobs > 0);
+  const workflows = groupLanes(lanes, workflowOf)
+    .slice(0, 5)
+    .map(([, rows]) => ({
+      repository: rows[0]!.repository,
+      workflow: rows[0]!.workflow,
+      jobs: tally(rows).runs,
+    }));
   return {
     provider,
     days,
@@ -115,18 +94,18 @@ export function sampleProvidersOverview(
   days: number,
   { now = Date.now(), per = "day" }: { now?: number; per?: ChartPer } = {},
 ): ProvidersOverview {
-  const providers = Object.entries(SAMPLE_RUNNERS)
-    .map(([provider, runners]) => {
-      const totals = sampleTotals(runners);
-      const drift = SAMPLE_DRIFT[provider as ProviderId] ?? 0;
-      return {
-        provider: provider as ProviderId,
-        ...totals,
-        runners,
-        priorBilledMinutes: Math.round(totals.billedMinutes * (1 - drift / 2)),
-      };
-    })
-    .sort((a, b) => b.jobs - a.jobs);
+  const hosted = sampleLanes(days).filter((lane) => lane.runner.provider !== "machine");
+  const providers = groupLanes(hosted, (lane) => lane.runner.provider).map(([provider, lanes]) => {
+    const runners = sampleRunners(lanes);
+    const totals = sampleTotals(runners);
+    const drift = SAMPLE_DRIFT[provider as ProviderId] ?? 0;
+    return {
+      provider: provider as ProviderId,
+      ...totals,
+      runners,
+      priorBilledMinutes: Math.round(totals.billedMinutes * (1 - drift / 2)),
+    };
+  });
   const hourly = per === "hour" && days <= 2;
   const bucketMs = hourly ? HOUR_MS : per === "week" || days > 31 ? 7 * DAY_MS : DAY_MS;
   const count = Math.max(1, Math.ceil((days * DAY_MS) / bucketMs));
@@ -139,33 +118,35 @@ export function sampleProvidersOverview(
     const x = Math.sin((origin / bucketMs + i) * 12.9898 + rank * 78.233) * 43758.5453;
     return x - Math.floor(x);
   };
-  const buckets = Array.from({ length: count }, (_, i) => {
-    const at = count === 1 ? 1 : i / (count - 1);
-    // Weekends, and nights, are quiet.
-    const when = new Date(origin + i * bucketMs);
-    const weekday = when.getDay();
-    const hour = when.getHours();
-    const night = hourly && (hour < 8 || hour >= 20);
-    const weekend = bucketMs === DAY_MS && (weekday === 0 || weekday === 6);
-    const quiet = night ? 0.2 : weekend ? 0.3 : 1;
-    // Volume grows over the window, so weekly bars show a trend.
-    const growth = 0.8 + 0.4 * at;
-    return {
-      start: origin + i * bucketMs,
-      minutes: Object.fromEntries(
-        providers.map((p, rank) => {
-          const drift = SAMPLE_DRIFT[p.provider] ?? 0;
-          // Real CI comes in bursts: busy days, quiet days, and smaller providers that only take
-          // jobs now and then.
-          const roll = noise(i, rank);
-          const burst = noise(i + 101, rank) > 0.85 ? 2.4 : 1;
-          const idle = rank > 0 && noise(i + 211, rank) < 0.1 + rank * 0.06;
-          const wobble = idle ? 0 : (0.35 + 1.3 * roll) * burst;
-          const share = (1 + drift * (at - 0.5)) * wobble * quiet;
-          return [p.provider, Math.round((p.billedMinutes / count) * share * growth)];
-        }),
-      ),
-    };
-  });
+  const starts = Array.from({ length: count }, (_, i) => origin + i * bucketMs);
+  // Each provider's minutes over the bars, which add up to its total.
+  const bars = providers.map((p, rank) =>
+    spread(
+      p.billedMinutes,
+      starts.map((start, i) => {
+        const at = count === 1 ? 1 : i / (count - 1);
+        // Weekends, and nights, are quiet.
+        const when = new Date(start);
+        const weekday = when.getDay();
+        const hour = when.getHours();
+        const night = hourly && (hour < 8 || hour >= 20);
+        const weekend = bucketMs === DAY_MS && (weekday === 0 || weekday === 6);
+        const quiet = night ? 0.2 : weekend ? 0.3 : 1;
+        // Volume grows over the window, so weekly bars show a trend.
+        const growth = 0.8 + 0.4 * at;
+        const drift = SAMPLE_DRIFT[p.provider] ?? 0;
+        // Real CI comes in bursts: busy days, quiet days, and smaller providers that only take
+        // jobs now and then.
+        const burst = noise(i + 101, rank) > 0.85 ? 2.4 : 1;
+        const idle = rank > 0 && noise(i + 211, rank) < 0.1 + rank * 0.06;
+        const wobble = idle && i < count - 1 ? 0 : (0.35 + 1.3 * noise(i, rank)) * burst;
+        return (1 + drift * (at - 0.5)) * wobble * quiet * growth;
+      }),
+    ),
+  );
+  const buckets = starts.map((start, i) => ({
+    start,
+    minutes: Object.fromEntries(providers.map((p, rank) => [p.provider, bars[rank]![i]!])),
+  }));
   return { days, pricesChecked: PRICES_CHECKED, providers, bucketMs, buckets };
 }

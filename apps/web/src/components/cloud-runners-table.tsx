@@ -4,6 +4,7 @@ import { RunnerPanelLink } from "@/components/runner-panel-link";
 import { medianText, p90Text, plural, type Stat } from "@/lib/job-times";
 import { costText, type ProviderRunner, type ProviderSummary } from "@/lib/providers";
 import type { TimeRange } from "@/lib/time-range";
+import { minutes } from "@/lib/usage";
 import { cn } from "@/lib/utils";
 
 // Runner | Size | Share of minutes | Jobs | Typical | Est. cost. On a phone only the runner (with its
@@ -76,7 +77,7 @@ function ProviderRows({ summary, range }: { summary: ProviderSummary; range?: Ti
           {only ? vcpuText(only) : ""}
         </span>
         <span className={cn(WIDE, "text-xs text-muted-foreground")}>
-          {summary.billedMinutes.toLocaleString()} min
+          {minutes(summary.billedMinutes)} min
         </span>
         <span className="text-right font-medium">{summary.jobs.toLocaleString()}</span>
         <span className={cn(WIDE, "text-right text-muted-foreground")}>

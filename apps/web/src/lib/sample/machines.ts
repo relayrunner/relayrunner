@@ -1,6 +1,14 @@
 // Connected machines for the dev preview (lib/sample/answers.ts), like GET /api/machines.
-import type { Machine } from "../machines.ts";
-import { sampleMachineJob } from "./live-jobs.ts";
+import type {
+  GitHubRunner,
+  GitHubRunners,
+  Machine,
+  MachineSharing,
+  OtherMachine,
+} from "../machines.ts";
+import { RUNNERS } from "./ledger.ts";
+import { sampleMachineJobs } from "./live-jobs.ts";
+import { ADA } from "./people.ts";
 
 // The dev preview's machines, matching the sample reports' `machine:` keys.
 const SAMPLE_MACHINE: Machine = {
@@ -44,23 +52,31 @@ const SAMPLE_MACHINE: Machine = {
   },
 };
 
-export const SAMPLE_MACHINES: Machine[] = [
-  // Running the sample live jobs' job on it (lib/live-jobs.ts).
-  {
-    ...SAMPLE_MACHINE,
-    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots: 4, running: 2 },
-    job: sampleMachineJob(),
-    jobs: [
-      sampleMachineJob(),
-      {
-        repository: "acme/app",
-        workflow: "CI",
-        name: "typecheck",
-        url: "https://github.com/acme/app/actions",
-        startedAt: new Date(Date.now() - 41_000).toISOString(),
-      },
-    ],
+// A machine running the sample's live jobs on it (live-jobs.ts).
+const busy = (key: string, slots: number): Pick<Machine, "status" | "job" | "jobs"> => {
+  const jobs = sampleMachineJobs(key);
+  return {
+    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots, running: jobs.length },
+    job: jobs[0],
+    jobs,
+  };
+};
+
+/** The machine as it looks when its disk keeps filling up: skipped now, or working again. */
+export const failingMachine = (machine: Machine, skipped: boolean): Machine => ({
+  ...machine,
+  canRevoke: true,
+  unhealthy: skipped ? { cause: "disk_full", failures: 1, retryAt: Date.now() + 600_000 } : null,
+  recentFailures: {
+    cause: "disk_full",
+    times: 4,
+    since: Date.now() - 50 * 3_600_000,
+    recoveredAt: skipped ? null : Date.now() - 20 * 60_000,
   },
+});
+
+export const SAMPLE_MACHINES: Machine[] = [
+  { ...SAMPLE_MACHINE, ...busy(RUNNERS.adaMbp.key, 4) },
   {
     ...SAMPLE_MACHINE,
     id: "sample-mini",
@@ -82,7 +98,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     },
     status: { online: false, state: null, connectedAt: null },
   },
-  // A big Linux box running 16 jobs at once, most of them busy.
+  // A big Linux box that can run 16 jobs at once.
   {
     ...SAMPLE_MACHINE,
     id: "sample-linux",
@@ -90,6 +106,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     sharing: "anyone",
     os: "linux",
     arch: "x64",
+    labels: ["self-hosted", "Linux", "X64"],
     device: {
       ...SAMPLE_MACHINE.device!,
       kind: "desktop",
@@ -102,26 +119,7 @@ export const SAMPLE_MACHINES: Machine[] = [
     },
     macApp: null,
     runner: { version: "2.331.0", update: null, updateBy: null },
-    status: { ...SAMPLE_MACHINE.status!, state: "busy", slots: 16, running: 11 },
-    jobs: [
-      "lint",
-      "typecheck",
-      "test (1/4)",
-      "test (2/4)",
-      "test (3/4)",
-      "test (4/4)",
-      "build",
-      "e2e (chromium)",
-      "e2e (webkit)",
-      "bench",
-      "docs",
-    ].map((name, i) => ({
-      repository: i < 9 ? "acme/app" : "acme/site",
-      workflow: "CI",
-      name,
-      url: "https://github.com/acme/app/actions",
-      startedAt: new Date(Date.now() - (i + 1) * 47_000).toISOString(),
-    })),
+    ...busy(RUNNERS.ciBox.key, 16),
   },
   {
     ...SAMPLE_MACHINE,
@@ -169,3 +167,99 @@ export const SAMPLE_MACHINES: Machine[] = [
     status: { online: true, state: "idle", connectedAt: null },
   },
 ];
+
+// The machines as this page load has left them: a change to them lasts until a reload.
+let machines = SAMPLE_MACHINES;
+export const sampleMachines = () => machines;
+
+/** The user's Mac that runs jobs in another of their workspaces. */
+export const sampleOtherMachines = (): OtherMachine[] => {
+  const { id, name, os, arch, device } = SAMPLE_MACHINE;
+  return [
+    { id, name, os, arch, device, online: true, sharing: "only_me", workspaces: ["ada-labs"] },
+  ];
+};
+
+/** What was done to the machines since the page loaded, for the Activity log. */
+export const machineChanges: {
+  at: string;
+  machine: Pick<Machine, "id" | "name">;
+  change: { paused: boolean } | { sharing: MachineSharing };
+}[] = [];
+
+function changeMachine(
+  id: string,
+  change: (typeof machineChanges)[number]["change"],
+  fields: Partial<Machine>,
+) {
+  machines = machines.map((each) => (each.id === id ? { ...each, ...fields } : each));
+  const machine = machines.find((each) => each.id === id)!;
+  machineChanges.push({ at: new Date().toISOString(), machine, change });
+  return { machine };
+}
+
+/** Pauses a machine, so new jobs skip it, or resumes it. */
+export const pauseSampleMachine = (id: string, paused: boolean) =>
+  changeMachine(
+    id,
+    { paused },
+    { paused: paused ? { at: new Date().toISOString(), by: ADA.name } : null },
+  );
+
+/** Sets whose jobs a machine takes. */
+export const shareSampleMachine = (id: string, sharing: MachineSharing) =>
+  changeMachine(id, { sharing }, { sharing });
+
+/** Revoking a machine, or taking it out of the workspace. */
+export function removeSampleMachine(id: string) {
+  machines = machines.filter((machine) => machine.id !== id);
+  return { removed: id };
+}
+
+/** Adds runners from sampleGithubRunners, each like build-01. */
+export function addSampleRunners(ids: number[]) {
+  const like = SAMPLE_MACHINES.find((machine) => machine.id === "sample-github")!;
+  const added = sampleGithubRunners()
+    .runners.filter((runner) => ids.includes(runner.id) && !runner.machineId)
+    .map((runner): Machine => ({
+      ...like,
+      id: `sample-github-${runner.id}`,
+      name: runner.name,
+      labels: runner.labels,
+      github: { ...like.github!, repo: null, runnerId: runner.id },
+      status: { online: runner.status === "online", state: "idle", connectedAt: null },
+    }));
+  machines = [...machines, ...added];
+  return { added, skipped: [] };
+}
+
+/** The org's self-hosted runners on GitHub: build-01, added already, and two that could be. */
+export function sampleGithubRunners() {
+  const runner = (id: number, name: string, rest: Partial<GitHubRunner> = {}): GitHubRunner => ({
+    id,
+    name,
+    os: "linux",
+    arch: "x64",
+    status: "online",
+    busy: false,
+    labels: ["self-hosted", "Linux", "X64"],
+    access: "Default group · all private repos",
+    repo: null,
+    blocked: null,
+    machineId: machines.find((machine) => machine.github?.runnerId === id)?.id ?? null,
+    lastJobAt: new Date(Date.now() - id * 3_600_000).toISOString(),
+    ...rest,
+  });
+  return {
+    installationId: 1,
+    org: "acme",
+    personal: false,
+    runners: [
+      runner(7, "build-01"),
+      runner(8, "build-02", { busy: true }),
+      runner(9, "build-03", { status: "offline" }),
+    ],
+    moreRepos: false,
+    repoNotFound: false,
+  } satisfies GitHubRunners;
+}

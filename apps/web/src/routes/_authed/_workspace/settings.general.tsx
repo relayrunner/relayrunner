@@ -20,11 +20,11 @@ function GeneralSettingsPage() {
 
   return (
     <section>
-      <PageHeader className="max-w-3xl" title="General">
+      <PageHeader title="General">
         Your workspace is one GitHub account with the RelayRunner App installed. Its name and logo
         come from GitHub.
       </PageHeader>
-      <div className="grid max-w-3xl gap-4">
+      <div className="grid gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="flex items-center gap-2.5 text-sm">

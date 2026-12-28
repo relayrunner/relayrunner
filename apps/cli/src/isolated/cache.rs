@@ -155,6 +155,11 @@ impl Cache {
     pub fn lease(self: &Arc<Self>, repo: &str, saves: bool) -> Option<Lease> {
         let dir = repo_dir(&self.root, repo)?;
         std::fs::create_dir_all(&dir).ok()?;
+        // The folder takes this process's umask, which can be 077 (a systemd service with
+        // UMask=0077). In a Linux sandbox, the job's runner user isn't the folder's owner and
+        // couldn't open it then. It owns the folders it saves to inside; this one only needs
+        // to let it through. Set on every lease, to fix folders made before.
+        crate::sys::set_mode(&dir, 0o755).ok()?;
         let mut in_use = self.in_use.lock().unwrap();
         let entry = in_use.entry(repo.to_string()).or_default();
         let access = if saves && !entry.saving {
@@ -557,6 +562,20 @@ mod tests {
         ] {
             assert_eq!(repo_dir(root, bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn lets_the_job_user_into_a_repo_folder_whatever_the_umask() {
+        use std::os::unix::fs::PermissionsExt;
+        let cache = Cache::new(temp(), Limits::default());
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().permissions().mode() & 0o777;
+        // A folder made under umask 077.
+        let made = repo_dir(&cache.root, "acme/app").unwrap();
+        std::fs::create_dir_all(&made).unwrap();
+        crate::sys::set_mode(&made, 0o700).unwrap();
+        let lease = cache.lease("acme/app", true).unwrap();
+        assert_eq!(mode(&lease.dir), 0o755);
+        assert_eq!(mode(&cache.lease("acme/new", false).unwrap().dir), 0o755);
     }
 
     #[test]

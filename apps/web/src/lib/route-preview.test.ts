@@ -28,6 +28,7 @@ const used = (usedMinutes: number): AccountUsage[] =>
   sampleRouterAccounts("team").map((account) => ({ ...account, usedMinutes }));
 
 const now = new Date("2026-11-30T12:00:00Z");
+const resetsAt = "2026-12-01T00:00:00.000Z";
 const month = (spend: Record<string, number>) => ({ month: spend, totals: {} });
 
 describe("previewRoute", () => {
@@ -109,6 +110,51 @@ describe("previewRoute", () => {
     expect(preview.next?.title).toBe("GitHub-hosted");
   });
 
+  test("a strict limit skips its step while the usage it checks is unknown or stale", () => {
+    const github = [{ key: "github" as const, limit: { percent: 80, strict: true as const } }];
+    const skipped = {
+      state: "skipped",
+      reason:
+        "GitHub-hosted's usage can't be read or is over 6 hours old, so its strict limit skips it",
+      skip: "Skipped · usage unknown",
+    };
+    expect(previewRoute(github, [], sampleRouterAccounts("enterprise")).steps[0]).toEqual(skipped);
+    const readAt = (iso: string) => used(100).map((account) => ({ ...account, readAt: iso }));
+    const fresh = previewRoute(github, [], readAt("2026-11-30T11:00:00Z"), {}, { now });
+    expect(fresh.steps[0]?.state).toBe("next");
+    const stale = previewRoute(github, [], readAt("2026-11-30T03:00:00Z"), {}, { now });
+    expect(stale.steps[0]).toEqual(skipped);
+    // A read that failed since goes by the last count, for as long as it's fresh.
+    const failed = (iso: string) =>
+      readAt(iso).map((account) => ({
+        ...account,
+        status: "not_available" as const,
+        reason: "error" as const,
+      }));
+    const kept = previewRoute(github, [], failed("2026-11-30T11:00:00Z"), {}, { now });
+    expect(kept.steps[0]?.state).toBe("next");
+    const old = previewRoute(github, [], failed("2026-11-30T03:00:00Z"), {}, { now });
+    expect(old.steps[0]).toEqual(skipped);
+    const blacksmith = [
+      { key: "blacksmith" as const, limit: { percent: 80, strict: true as const } },
+    ];
+    const unsynced = previewRoute(blacksmith, [], [], {
+      blacksmith: sampleFreeMinutes("blacksmith", false),
+    });
+    expect(unsynced.steps[0]).toMatchObject({ state: "skipped", skip: "Skipped · usage unknown" });
+    const synced = { ...sampleFreeMinutes("blacksmith", true), usedMinutes: 100 };
+    const behind = (readAt: string) =>
+      previewRoute(blacksmith, [], [], { blacksmith: { ...synced, readAt } }, { now }).steps[0];
+    expect(behind("2026-11-30T11:00:00Z")?.state).toBe("next");
+    expect(behind("2026-11-30T03:00:00Z")?.skip).toBe("Skipped · usage unknown");
+    // Paid from the balance, the provider's own free minutes don't count.
+    const groundbox = [
+      { key: "groundbox" as const, limit: { percent: 80, strict: true as const } },
+    ];
+    const paid = previewRoute(groundbox, [], [], {}, { viaBalance: () => true });
+    expect(paid.steps[0]?.state).toBe("next");
+  });
+
   test("nothing takes the job when every step passes it on", () => {
     expect(previewRoute([{ key: "machine" }], [], []).next).toBeNull();
   });
@@ -129,7 +175,7 @@ describe("previewRoute", () => {
       { key: "blacksmith" as const, limit: { percent: 70 } },
       { key: "github" as const },
     ];
-    const minutes = { blacksmith: sampleFreeMinutes("blacksmith", true) }; // 2,140 of 3,000: 71%.
+    const minutes = { blacksmith: { ...sampleFreeMinutes("blacksmith", true), resetsAt } }; // 2,140 of 3,000: 71%.
     const past = previewRoute(steps, [], [], minutes, { now });
     expect(past.steps[0]).toEqual({
       state: "skipped",
@@ -150,7 +196,7 @@ describe("previewRoute", () => {
       { key: "groundbox" as const, limit: { percent: 40 } },
       { key: "github" as const },
     ];
-    const groundbox = sampleFreeMinutes("groundbox", true); // 1,260 of 3,000: 42%.
+    const groundbox = { ...sampleFreeMinutes("groundbox", true), resetsAt }; // 1,260 of 3,000: 42%.
     expect(previewRoute(steps, [], [], { groundbox }, { now }).steps[0]).toEqual({
       state: "skipped",
       reason: "Used 42% of the free minutes, past the 40% limit",
@@ -177,6 +223,22 @@ describe("previewRoute", () => {
     expect(under.steps[0]?.state).toBe("next");
     // Spend that couldn't be read never blocks.
     expect(previewRoute(steps, [], [], {}, { spend: null }).steps[0]?.state).toBe("next");
+  });
+
+  test("a skipped step comes back on its provider's reset day, or the date the provider reports", () => {
+    const groundbox = {
+      ...sampleFreeMinutes("groundbox", true),
+      resetsAt: "2026-12-15T00:00:00.000Z",
+    };
+    const spend = { month: { groundbox: 24 }, totals: {}, resetDays: { groundbox: 20 } };
+    const skip = (caps: object) =>
+      previewRoute([{ key: "groundbox", ...caps }], [], [], { groundbox }, { spend, now }).steps[0];
+    expect(skip({ limit: { percent: 40 } })).toMatchObject({ skip: "Skipped until Dec 15" });
+    expect(skip({ spendLimit: { usd: 20 } })).toMatchObject({ skip: "Skipped until Dec 20" });
+    // Under its minutes limit, a step with both waits for its spend limit's day.
+    expect(skip({ limit: { percent: 90 }, spendLimit: { usd: 20 } })).toMatchObject({
+      skip: "Skipped until Dec 20",
+    });
   });
 
   test("a used-up one-time limit reads its own spend and doesn't wait for the month", () => {

@@ -28,7 +28,7 @@ export async function workspaceInstallationToken(
   workspaceId: string | undefined,
   installationId: number,
 ): Promise<string> {
-  // Work queued before it carried its workspace mints here, as it used to.
+  // Work queued before it carried its workspace mints here.
   if (!workspaceId) return appInstallationToken(env, installationId);
   const cached = cachedInstallationToken(installationId);
   if (cached) return cached.token;

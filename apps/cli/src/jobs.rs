@@ -5,6 +5,7 @@
 //! same kind of route (GET /api/jobs) with the CLI's agent sign-in, like `order`.
 
 use crate::agent_auth::{self, Granted, Session};
+use crate::alerts;
 use crate::api::{self, Reply};
 use crate::credentials::Credentials;
 use crate::error::Error;
@@ -188,9 +189,13 @@ pub fn command(
         None => Source::Machine(machine()?),
     };
     match args.id {
-        Some(id) => show(&mut source, id, args.json),
-        None => list(&mut source, &args),
+        Some(id) => show(&mut source, id, args.json)?,
+        None => list(&mut source, &args)?,
     }
+    if let Source::Workspace(session, workspace) = &mut source {
+        alerts::notice(session, workspace);
+    }
+    Ok(())
 }
 
 /// The list's query string, without the `?`.

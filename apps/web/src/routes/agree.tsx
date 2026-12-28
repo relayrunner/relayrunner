@@ -20,7 +20,7 @@ export const Route = createFileRoute("/agree")({
     redirect: typeof search.redirect === "string" ? search.redirect : undefined,
   }),
   beforeLoad: async ({ search, location }) => {
-    const next = search.redirect ?? "/runners";
+    const next = search.redirect ?? "/overview";
     if (authDisabled) throw redirect({ to: next });
     const session = await getSession();
     if (!session) throw redirect({ to: "/login", search: { redirect: location.href } });

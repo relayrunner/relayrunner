@@ -1,20 +1,13 @@
 // Providers a workspace can connect with a read-only API token, so RelayRunner reads what they
 // actually billed instead of estimating it from job times. The API's adapters
-// (apps/api/src/providers/connections/billing) and the dashboard's Settings → Providers page share this list.
+// (apps/api/src/providers/connections/billing) and the dashboard's provider pages share this list.
 
-import type { ProviderId } from "./index.ts";
+import { BILLING_IDS, type BillingId, CATALOG } from "@relayrunner/provider-catalog";
 
-export const BILLING_PROVIDER_IDS = [
-  "blacksmith",
-  "boat",
-  "depot",
-  "groundbox",
-  "namespace",
-  "ubicloud",
-  "warpbuild",
-] as const satisfies readonly ProviderId[];
+export type BillingProviderId = BillingId;
 
-export type BillingProviderId = (typeof BILLING_PROVIDER_IDS)[number];
+/** In alphabetical order. */
+export const BILLING_PROVIDER_IDS: readonly BillingProviderId[] = [...BILLING_IDS].sort();
 
 export const isBillingProvider = (id: string): id is BillingProviderId =>
   (BILLING_PROVIDER_IDS as readonly string[]).includes(id);
@@ -43,7 +36,7 @@ export interface BillingProviderInfo {
   reads: string;
   /**
    * The scopes the token needs, each with what it's for, when the provider asks for them as the
-   * token is made. Settings › Providers lists them by the token field.
+   * token is made. The provider page lists them by the token field.
    */
   scopes?: readonly { scope: string; for: string }[];
   options?: readonly BillingOption[];
@@ -65,86 +58,23 @@ export interface BillingProviderInfo {
   monthTotals?: boolean;
 }
 
-export const BILLING_PROVIDERS: Record<BillingProviderId, BillingProviderInfo> = {
-  blacksmith: {
-    token: "Organization token",
-    tokenUrl: "https://docs.blacksmith.sh/blacksmith-cli/overview",
-    tokenHelp:
-      "As a Blacksmith org admin, run `blacksmith org-token create`, approve it for this workspace's GitHub organization, and paste the token it prints.",
-    command: "npx relayrunner blacksmith connect",
-    reads: "Billable minutes and cost per day, and each job's billable minutes.",
-    githubOrganization: true,
-  },
-  boat: {
-    token: "API key",
-    tokenUrl: "https://docs.boat.dev/api-keys",
-    tokenHelp:
-      "Create a Boat API key allowed only the account.read action, and paste it. It starts with boat_.",
-    reads:
-      "How many job starts your plan has left this hour and day, so jobs go to the next step in your runner order when Boat has none left.",
-    limitsOnly: true,
-  },
-  depot: {
-    token: "Organization token",
-    tokenUrl: "https://depot.dev/orgs/_/settings",
-    tokenHelp: "Create an organization token in your Depot organization settings.",
-    reads: "Billable and queue time for each job.",
-  },
-  groundbox: {
-    token: "API key",
-    tokenUrl: "https://app.groundbox.dev",
-    tokenHelp:
-      "In Groundbox's dashboard, create an API key with only these two scopes, and paste it. It starts with `gbx_`.",
-    scopes: [
-      { scope: "account:read", for: "your plan, minutes used this month and any holds" },
-      { scope: "billing:read", for: "what each job cost and your spend, synced hourly" },
-    ],
-    reads:
-      "Your Groundbox usage from Groundbox's own billing: minutes used this month, what each job cost, your spend, and whether Groundbox is holding jobs.",
-    costOnly: true,
-  },
-  namespace: {
-    token: "Revokable token",
-    tokenUrl: "https://namespace.so/docs/reference/cli/token-create",
-    tokenHelp: "Run `nsc token create` and paste the token it prints.",
-    reads: "Unit minutes per day, and how long each job's instance ran.",
-    options: [
-      {
-        key: "region",
-        label: "Region",
-        choices: [
-          { value: "us", label: "US" },
-          { value: "eu", label: "EU" },
-        ],
-      },
-    ],
-  },
-  ubicloud: {
-    token: "Personal access token",
-    tokenUrl: "https://www.ubicloud.com/docs/api-reference/overview#authentication",
-    tokenHelp:
-      "On your Ubicloud project's Tokens page, create a personal access token and paste it. For the project ID, paste the project's console URL or its ID (it starts with pj). The token needs to see billing, which Admin can by default.",
-    reads:
-      "Ubicloud's own invoice for this month so far: runner minutes and what they cost, including the monthly credit and premium runners.",
-    options: [
-      {
-        key: "project",
-        label: "Project ID",
-        pattern: /(?:^|\/project\/)(pj[0-9a-hj-km-np-tv-z]{24})(?:$|[/?#])/,
-        placeholder: "pj…",
-      },
-    ],
-    monthTotals: true,
-  },
-  warpbuild: {
-    token: "API key",
-    tokenUrl: "https://app.warpbuild.com",
-    tokenHelp: "Create an API key with the ci scope in your WarpBuild dashboard.",
-    reads: "What each job cost, and daily spend.",
-  },
-};
+// A provider.json writes a typed option's pattern as a string.
+function billingInfo(id: BillingProviderId): BillingProviderInfo {
+  const info = CATALOG[id].provider.billing!;
+  if (!info.options) return info as BillingProviderInfo;
+  return {
+    ...info,
+    options: info.options.map((option) =>
+      "pattern" in option ? { ...option, pattern: new RegExp(option.pattern) } : option,
+    ),
+  };
+}
 
 /** Each choice option's first choice, as a provider's defaults. Typed options have none. */
+export const BILLING_PROVIDERS = Object.fromEntries(
+  BILLING_PROVIDER_IDS.map((id) => [id, billingInfo(id)]),
+) as Record<BillingProviderId, BillingProviderInfo>;
+
 export function defaultBillingOptions(id: BillingProviderId): Record<string, string> {
   return Object.fromEntries(
     (BILLING_PROVIDERS[id].options ?? []).flatMap((option) =>

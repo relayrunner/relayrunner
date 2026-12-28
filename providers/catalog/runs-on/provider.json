@@ -1,0 +1,18 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "runs-on",
+  "name": "RunsOn",
+  "summary": "Runners started in your own AWS account.",
+  "labels": "runs-on=<run id>/runner=<type>",
+  "example": "runs-on=${{ github.run_id }}/runner=2cpu-linux-x64",
+  "setup": "Deploy RunsOn into your AWS account and install the GitHub App it creates.",
+  "docsUrl": "https://runs-on.com/docs/",
+  "cache": {
+    "text": "S3 in your AWS account",
+    "url": "https://runs-on.com/docs/performance/caching/actions/"
+  },
+  "routing": {
+    "labelPrefixes": ["runs-on=", "runs-on/"],
+    "appSlug": "runs-?on"
+  }
+}

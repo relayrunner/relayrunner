@@ -7,12 +7,15 @@
 // default-branch run, or when the row is new: a branch that edits the relay doesn't flip it.
 //
 // Database cost per auto pick: one upsert on auto_job's identity index (returning the job's
-// setting) and one workspace read by primary key, run together.
+// setting) and one workspace read by primary key, run together, plus the stored price files
+// (cached per isolate).
 import {
   AUTO_SIZE_MESSAGE,
   DEFAULT_AUTO_SIZE,
   isAutoSize,
   labelForShape,
+  listedLabelFor,
+  pricesAt,
   type ShapePlatform,
   shapePlatform,
 } from "@relayrunner/providers";
@@ -27,8 +30,10 @@ import {
 import { and, desc, eq, gte, inArray, isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
 import { type Db, schema } from "../db/index.ts";
+import { retryRepeatable } from "../db/retry.ts";
 import type { JobContext } from "./routing.ts";
 import type { AutoJobRow } from "@relayrunner/api-types";
+import { loadStoredPriceFiles } from "../providers/prices/listed-prices.ts";
 
 const table = schema.autoJob;
 
@@ -72,44 +77,54 @@ export async function autoPick(
   const { context } = job;
   const shape = hasShape(context.shape) ? context.shape : null;
   const cpus = shape?.cpus ?? null;
-  const [[setting], [workspace]] = await Promise.all([
-    db
-      .insert(table)
-      .values({
-        workspaceId: job.workspaceId,
-        repositoryId: job.repositoryId,
-        repository: context.repo,
-        workflowPath: context.workflowPath ?? context.workflow ?? "",
-        workflow: context.workflow,
-        relayJob: job.relayJob,
-        cpus,
-        pinned: null,
-        lastSeenAt: new Date(now),
-      })
-      .onConflictDoUpdate({
-        target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
-        set: {
-          repository: context.repo,
-          workflow: context.workflow,
-          ...(context.onDefaultBranch && { cpus, pinned: null }),
-          lastSeenAt: new Date(now),
-        },
-      })
-      .returning({ size: table.size, first: table.first }),
+  const [[setting], [workspace], files] = await Promise.all([
+    retryRepeatable(
+      () =>
+        db
+          .insert(table)
+          .values({
+            workspaceId: job.workspaceId,
+            repositoryId: job.repositoryId,
+            repository: context.repo,
+            workflowPath: context.workflowPath ?? context.workflow ?? "",
+            workflow: context.workflow,
+            relayJob: job.relayJob,
+            cpus,
+            pinned: null,
+            lastSeenAt: new Date(now),
+          })
+          .onConflictDoUpdate({
+            target: [table.workspaceId, table.repositoryId, table.workflowPath, table.relayJob],
+            set: {
+              repository: context.repo,
+              workflow: context.workflow,
+              ...(context.onDefaultBranch && { cpus, pinned: null }),
+              lastSeenAt: new Date(now),
+            },
+          })
+          .returning({ size: table.size, first: table.first }),
+      "auto_job",
+    ),
     db
       .select({ autoSize: schema.workspace.autoSize })
       .from(schema.workspace)
       .where(eq(schema.workspace.id, job.workspaceId))
       .limit(1),
+    loadStoredPriceFiles(db, now),
   ]);
   const size = cpus ?? setting?.size ?? workspace?.autoSize ?? DEFAULT_AUTO_SIZE;
   const first = RUNNER_KEYS.find((key) => key === setting?.first) ?? null;
   const platform = shapePlatform(shape?.os, shape?.arch);
-  const label = (key: string) =>
-    labelForShape(key, platform, size, {
+  const label = (key: string) => {
+    // A provider's price file is the record of the runners it sells: a provider with one gets a
+    // label it lists, and the size table in code is only for providers without one.
+    const file = files.get(key);
+    if (file) return listedLabelFor(pricesAt(file.prices, file.readAt, now), platform, size);
+    return labelForShape(key, platform, size, {
       runId: context.runId,
       publicRepo: !job.private,
     });
+  };
   return {
     inputs: resolveAutoInputs(context, label, shape),
     size,

@@ -52,8 +52,8 @@ export function renderMachineConnectedEmail(ctx: {
   });
 }
 
-// "Acme", "Acme and atticoos", "Acme, Beta and atticoos"; "" for none.
-function joinNames(names: string[]) {
+/** "Acme", "Acme and atticoos", "Acme, Beta and atticoos"; "" for none. */
+export function joinNames(names: string[]) {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 }

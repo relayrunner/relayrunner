@@ -49,6 +49,12 @@ describe("watchStep", () => {
     expect(watchStep({ running: true, runner: "idle", startedAt, now: at(60_000) })).toBe("wait");
   });
 
+  test("keeps a container GitHub can't answer for, up to the lifetime limit", () => {
+    const check = { running: true, runner: "unknown" as const, startedAt };
+    expect(watchStep({ ...check, now: at(IDLE_LIMIT_MS + 1) })).toBe("wait");
+    expect(watchStep({ ...check, now: at(MAX_LIFETIME_MS + 1) })).toBe("stop_timeout");
+  });
+
   test("stops a container whose runner is gone, never got a job, or ran too long", () => {
     expect(watchStep({ running: true, runner: "gone", startedAt, now: at(60_000) })).toBe(
       "stop_finished",

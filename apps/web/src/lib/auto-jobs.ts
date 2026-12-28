@@ -1,6 +1,10 @@
 import type { AutoJob, AutoJobs } from "@relayrunner/api-types";
 export type { AutoJob, AutoJobs };
+import { DOCS_URL } from "@/components/site-footer";
 import { api } from "@/lib/api";
+
+/** The docs on counting a matrix's legs for a relay's `count`. */
+export const COUNT_DOCS = `${DOCS_URL}/reference/relay-inputs#one-runner-per-leg`;
 
 const path = (workspaceId: string) => `/workspaces/${encodeURIComponent(workspaceId)}`;
 

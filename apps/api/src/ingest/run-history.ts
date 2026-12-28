@@ -17,6 +17,7 @@
 //
 // GitHub cost: one runs page per 100 runs (at most MAX_PAGES a repo, MAX_REPOS repos), one call for
 // each repo's default branch, and one jobs call per baseline run, at most MAX_JOB_READS in all.
+import { copyToHistory } from "../history/copy-queue.ts";
 import { toWebhookMessage, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -29,6 +30,7 @@ import { repoDefaultBranch } from "../github/repos-api.ts";
 import { BASELINE_DAYS, BASELINE_RUNS } from "../reports/evaluations.ts";
 import { workflowRunValues } from "../reports/runs.ts";
 import { DAY_MS } from "../time.ts";
+import { applyMark, markDirtyTimes } from "./job-rollup-dirty.ts";
 import { jobTimingValues } from "./job-timings.ts";
 import { log } from "../log.ts";
 import type { EvaluationWorkflow } from "@relayrunner/api-types";
@@ -191,19 +193,24 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
       ) as RunMessage | null;
       return message ? [message] : [];
     });
-    await writeInBatches(
-      db,
-      runs.map((message) =>
-        db
-          .insert(schema.workflowRun)
-          .values({
-            id: message.run.id,
-            runAttempt: message.run.runAttempt,
-            ...workflowRunValues(message),
-          })
-          .onConflictDoNothing(),
-      ),
-    );
+    // Queued even when a batch fails, since the ones before it are saved.
+    try {
+      await writeInBatches(
+        db,
+        runs.map((message) =>
+          db
+            .insert(schema.workflowRun)
+            .values({
+              id: message.run.id,
+              runAttempt: message.run.runAttempt,
+              ...workflowRunValues(message),
+            })
+            .onConflictDoNothing(),
+        ),
+      );
+    } finally {
+      copyToHistory({ workflowRun: runs.map(({ run }) => [run.id, run.runAttempt]) });
+    }
     written += runs.length;
 
     const wanted = baselineRuns(runs).slice(0, jobReads);
@@ -231,13 +238,24 @@ async function importRuns(env: Env, db: Db, installationId: number, now: number)
         if (message && message.job.conclusion !== "skipped") jobs.push(message);
       }
     }
-    await writeInBatches(
-      db,
-      jobs.map((message) =>
-        db
-          .insert(schema.jobTiming)
-          .values(jobTimingValues(installationId, message.repository, message.job).values)
-          .onConflictDoNothing(),
+    const rows = jobs.map(
+      (message) => jobTimingValues(installationId, message.repository, message.job).values,
+    );
+    try {
+      await writeInBatches(
+        db,
+        rows.map((values) => db.insert(schema.jobTiming).values(values).onConflictDoNothing()),
+      );
+    } finally {
+      copyToHistory({ jobTiming: rows.map((values) => values.id) });
+    }
+    // Days the job rollup already built get these jobs too.
+    await applyMark(
+      markDirtyTimes(
+        db,
+        installationId,
+        rows.flatMap((values) => (values.completedAt ? [values.completedAt.getTime()] : [])),
+        now,
       ),
     );
     await setState(db, installationId, { runs: written });

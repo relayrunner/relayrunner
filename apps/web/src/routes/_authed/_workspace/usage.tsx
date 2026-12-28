@@ -57,7 +57,12 @@ import { JobLengths } from "@/components/job-lengths";
 import { RouterFlowChart } from "@/components/router-flow";
 import { ShareUsage } from "@/components/share-usage";
 import { RunnerLink } from "@/components/runner-link";
-import { FLOW_MEASURES, FLOW_RAN_ON, type FlowMeasure, type FlowRanOn } from "@/lib/router-flow";
+import {
+  FLOW_MEASURES,
+  FLOW_RAN_ON,
+  type FlowMeasure,
+  type FlowRanOn,
+} from "@/lib/router-flow-options";
 import type { ExportColumn } from "@/lib/table-export";
 
 // As far back as the API keeps jobs, starting on this month since GitHub's included minutes reset
@@ -148,21 +153,18 @@ function UsagePage() {
   const view = Route.useSearch({ select: (search) => search.view ?? "overview" });
   return (
     <section>
-      <PageHeader className="max-w-4xl" title="Usage">
+      <PageHeader title="Usage">
         Every job in your connected repos, whichever runner took it. GitHub rounds each job up to a
         whole minute.
       </PageHeader>
-      {/* The pull requests table takes the full width; the overview's charts read better narrower. */}
-      <div className={view === "pull-requests" ? undefined : "max-w-4xl"}>
-        <PageTabs tabs={TABS} value={view} />
-        {view === "pull-requests" ? (
-          <PullRequestsTab
-            loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
-          />
-        ) : (
-          <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
-        )}
-      </div>
+      <PageTabs tabs={TABS} value={view} />
+      {view === "pull-requests" ? (
+        <PullRequestsTab
+          loaded={loaded.view === "pull-requests" ? loaded.pullRequests : undefined}
+        />
+      ) : (
+        <OverviewTab loaded={loaded.view === "overview" ? loaded.usage : undefined} />
+      )}
     </section>
   );
 }
@@ -378,7 +380,7 @@ function Routed({ report, range }: { report: UsageReport; range: TimeRange }) {
         <StatTile
           label="Minutes routed"
           value={<Count value={routed.minutes} />}
-          detail={`${share(routed.minutes, totals.billedMinutes)} of ${count(totals.billedMinutes)} billed min`}
+          detail={`${share(routed.minutes, report.wholeMinutes)} of ${count(report.wholeMinutes)} min`}
           note={trend(routed.minutes, routed.prior?.minutes)}
           noteTitle={`Compared with ${trendPhrase(range)}`}
         />

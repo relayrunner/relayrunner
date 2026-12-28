@@ -1,4 +1,6 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { openAlerts } from "../alerts/open-alerts.ts";
+import { clearStall } from "../alerts/provider-stalls.ts";
 import {
   dashboardJobType,
   jobTypeSettingSchema,
@@ -12,8 +14,13 @@ import {
   retrySettingsSchema,
   runnerOrderSchema,
   hasSpendLimit,
+  isDisconnectable,
+  isResetDay,
+  MAX_ROUTER_NAME_LENGTH,
+  nextReset,
+  routerNameOf,
 } from "@relayrunner/runner-order";
-import { and, asc, count, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, count, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import { createMiddleware } from "hono/factory";
@@ -22,31 +29,52 @@ import type { AppEnv } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import { isWorkspaceMember } from "../github/installations.ts";
 import { inWorkspace } from "../machines/machines.ts";
+import { accountUsage } from "../providers/minutes/actions-billing.ts";
+import { setEnterpriseTrial } from "../providers/minutes/enterprise-trial.ts";
+import {
+  isIncludedMinutes,
+  setIncludedMinutes,
+} from "../providers/minutes/included-minutes-setting.ts";
+import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
 import { canManage, requireManager } from "../auth/roles.ts";
 import { assertCanEditRepo, canEditRepo, editableRepos } from "../github/repo-access.ts";
 import { findRepo, publicRepos } from "../github/repositories.ts";
 import {
+  countRouterConfigs,
+  listRouterConfigs,
   listRepoRunnerOrders,
+  routerConfigOrder,
   presentRunnerOrder,
+  removeRouterConfig,
   removeRepoRunnerOrder,
   resolveRunnerOrder,
+  saveRouterConfig,
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import { resetProviderSpend, workspaceSpendTotals } from "../providers/prices/provider-spend.ts";
+import {
+  resetProviderSpend,
+  setResetDay,
+  workspaceSpendTotals,
+} from "../providers/prices/provider-spend.ts";
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
+import { providerSetup } from "../providers/connections/provider-setup.ts";
+import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
+import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
 import { runnerGroupCheck } from "../github/runner-group-check.ts";
 import { repoChecks } from "../checks/repo-checks.ts";
+import { resetDay, resetDays } from "../providers/minutes/reset-days.ts";
+import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { changeActor, changeSetting, recordChange } from "../auth/changes.ts";
 import { DEFAULT_AUTO_SIZE } from "@relayrunner/providers";
 import { deleteAiAnswers, hasAiAnswers, setWorkspaceAi } from "../ai/settings.ts";
@@ -59,10 +87,15 @@ import {
   plannedSizesSchema,
   setAutoJob,
 } from "../routing/auto-jobs.ts";
+import { lastUnstarted } from "../routing/unstarted-matrix.ts";
 import { log } from "../log.ts";
 import { workspaceEnterprises } from "../github/enterprise.ts";
 import { linkedProvider } from "../providers/catalog/provider-listing.ts";
-import type { AutoJobs } from "@relayrunner/api-types";
+import {
+  type AutoJobs,
+  MAX_INCLUDED_MINUTES,
+  type ProviderDisconnect,
+} from "@relayrunner/api-types";
 
 // Any member of the workspace in the path. Someone outside it gets a 404, so ids don't leak.
 // An agent token (agent-auth.ts) only reaches the workspaces it was granted, and changes one only
@@ -89,7 +122,7 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider] = await Promise.all([
+    const [installations, provider, trial] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
@@ -97,6 +130,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
         .orderBy(asc(schema.githubInstallation.accountLogin)),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
+      workspaceTrial(db, workspace.id),
     ]);
     const { runnerOrder: _, ...rest } = workspace;
     // Right after installing on an org, the Setup URL usually lands before GitHub's
@@ -110,6 +144,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       role,
       ownerPending,
       provider,
+      trial,
       installations: installations.map(present),
     });
   })
@@ -138,12 +173,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ counts });
   })
   // What's left to set up, for the sidebar's cue on Runners and Router: whether the workspace has a
-  // runner (same filter as GET /api/machines), and whether any job has gone through the Router yet.
-  // Each is one row read off an index.
+  // runner, and whether any job has gone through the Router yet. A runner is a machine (same filter
+  // as GET /api/machines) or a runner cloud the Router has sent a job to: a workspace that runs only
+  // in the cloud has its runners. Each is one row read off an index.
   .get("/current/setup", requireUser, requireWorkspace, async (c) => {
     const { db } = c.var;
     const workspaceId = c.var.workspace.id;
-    const [runner, routed] = await Promise.all([
+    const [runner, cloud, routed] = await Promise.all([
       db
         .select({ id: schema.machine.id })
         .from(schema.machine)
@@ -158,20 +194,38 @@ export const workspaceRoutes = new Hono<AppEnv>()
       db
         .select({ id: schema.routeDecision.id })
         .from(schema.routeDecision)
+        .where(
+          and(
+            inArray(schema.routeDecision.step, HOSTED_PROVIDER_IDS),
+            eq(schema.routeDecision.workspaceId, workspaceId),
+          ),
+        )
+        .limit(1),
+      db
+        .select({ id: schema.routeDecision.id })
+        .from(schema.routeDecision)
         .where(eq(schema.routeDecision.workspaceId, workspaceId))
         .limit(1),
     ]);
-    return c.json({ runners: runner.length > 0, routed: routed.length > 0 });
+    return c.json({ runners: runner.length > 0 || cloud.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
-  // its own (#709), or the workspace's when it has none (`scope` says which). The workspace's also
-  // lists the repos with their own order (`ownOrders`); a repo's says whether the signed-in user may
-  // change it (`canEdit`).
+  // its own (#709), or the workspace's when it has none (`scope` says which). With `?router=lite`, the
+  // order of the workspace's router config by that name, which relays ask for with `router: lite`.
+  // The workspace's also lists the repos with their own order (`ownOrders`) and the router configs
+  // (`routerConfigs`); a repo's
+  // says whether the signed-in user may change it (`canEdit`).
   // `version` changes whenever the order does: pass it back to the PUT to refuse saving over a change
   // made since.
   .get("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
+    const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("router"));
+    if (target.name) {
+      const order = await routerConfigOrder(c.var.db, id, target.name);
+      if (!order) throw noRouterConfig(target.name);
+      return c.json({ ...(await presentRunnerOrder(order)), canEdit: canManage(c.var.role) });
+    }
+    const { repo } = target;
     if (repo) {
       const [order, canEdit] = await Promise.all([
         resolveRunnerOrder(c.var.db, id, repo.id).then(presentRunnerOrder),
@@ -179,18 +233,25 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ]);
       return c.json({ ...order, repository: repo.fullName, repositoryId: repo.id, canEdit });
     }
-    const [order, ownOrders] = await Promise.all([
+    const [order, ownOrders, routerConfigs] = await Promise.all([
       resolveRunnerOrder(c.var.db, id).then(presentRunnerOrder),
       listRepoRunnerOrders(c.var.db, id),
+      listRouterConfigs(c.var.db, id),
     ]);
-    return c.json({ ...order, ownOrders });
+    return c.json({
+      ...order,
+      ownOrders,
+      routerConfigs: routerConfigs.map(({ name }) => ({ name })),
+    });
   })
   // Saves the workspace's order, which repos with their own keep theirs through, or with `?repo=` gives
-  // that repo its own. The workspace's: owners and admins; a repo's: they too, and anyone who can push
-  // to the repo. Members can read either. Answers the new order and the one it replaced.
+  // that repo its own, or with `?router=` adds or replaces a router config. The workspace's and
+  // router configs: owners and admins; a repo's: they too, and anyone who can push to the repo.
+  // Members can read any. Answers the new order and the one it replaced (null for a new config).
   .put("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
+    const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("router"));
+    const { repo, name } = target;
     await assertCanChangeOrder(c, repo);
     const parsed = runnerOrderBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -201,37 +262,69 @@ export const workspaceRoutes = new Hono<AppEnv>()
       });
     }
     const { version, ...order } = parsed.data;
-    const previous = await presentRunnerOrder(await resolveRunnerOrder(c.var.db, id, repo?.id));
-    if (version !== undefined && version !== previous.version) {
+    const replaced = name
+      ? await routerConfigOrder(c.var.db, id, name)
+      : await resolveRunnerOrder(c.var.db, id, repo?.id);
+    const previous = replaced && (await presentRunnerOrder(replaced));
+    // A router config that doesn't exist yet has no version to compare.
+    if (version !== undefined && version !== (previous?.version ?? "new")) {
       throw new AppError("RUNNER_ORDER_CHANGED");
     }
+    if (name && !previous) await assertRoomForRouterConfig(c.var.db, id);
     const stored = JSON.stringify(order);
-    const scope = repo ? "repository" : "workspace";
+    const scope = name ? "router" : repo ? "repository" : "workspace";
     await changeSetting(c, id, {
       // A repo taking the workspace's steps as its own is still a change.
-      previous: { scope: previous.scope, order: previous.order },
+      previous: previous && { scope: previous.scope, order: previous.order },
       next: { scope, order },
       write: () =>
-        repo
-          ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
-          : setWorkspace(c.var.db, id, { runnerOrder: stored }),
+        name
+          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id)
+          : repo
+            ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
+            : setWorkspace(c.var.db, id, { runnerOrder: stored }),
       event: {
         type: "settings.runner_order",
-        data: { steps: order.steps, ...(repo && { repository: repo.fullName }) },
+        data: {
+          steps: order.steps,
+          ...(repo && { repository: repo.fullName }),
+          ...(name && { router: name }),
+        },
       },
     });
     return c.json({
-      ...(await presentRunnerOrder({ order, scope, stored })),
+      ...(await presentRunnerOrder({ order, scope, stored, ...(name && { name }) })),
       ...(repo && { repository: repo.fullName }),
-      previous: previous.order,
+      previous: previous?.order ?? null,
     });
   })
-  // Puts `?repo=` back on the workspace's order. The same people as saving the repo's order. Answers
-  // the order the repo walks now and the one it had.
+  // Puts `?repo=` back on the workspace's order, or removes the router config `?router=`, whose
+  // relays then fail until it's added again. The same people as saving it. Answers the order the
+  // repo walks now and the one it had, or the router config's order that went.
   .delete("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const repo = await orderRepo(c.var.db, id, c.req.query("repo"));
-    if (!repo) throw new AppError("INVALID_REQUEST", { message: "Say which repo with ?repo=." });
+    const { repo, name } = await orderTarget(
+      c.var.db,
+      id,
+      c.req.query("repo"),
+      c.req.query("router"),
+    );
+    if (name) {
+      await assertCanChangeOrder(c);
+      const previous = await routerConfigOrder(c.var.db, id, name);
+      if (!previous) throw noRouterConfig(name);
+      await changeSetting(c, id, {
+        previous: previous.order,
+        next: null,
+        write: () => removeRouterConfig(c.var.db, id, name),
+        event: { type: "settings.runner_order_removed", data: { router: name } },
+      });
+      return c.json({ router: name, previous: previous.order });
+    }
+    if (!repo)
+      throw new AppError("INVALID_REQUEST", {
+        message: "Say which repo with ?repo=, or which router config with ?router=.",
+      });
     await assertCanChangeOrder(c, repo);
     const previous = await resolveRunnerOrder(c.var.db, id, repo.id);
     await changeSetting(c, id, {
@@ -254,6 +347,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { installed } = await workspaceProviderApps(c.env, c.var.db, c.req.param("id"));
     return c.json({ installed });
   })
+  // How far each runner cloud is set up (its app, account link and Router steps) with the dashboard
+  // page that finishes it, for agents (src/providers/connections/provider-setup.ts). `provider`
+  // narrows it to one. Any member can look.
+  .get("/:id/provider-setup", requireUser, requireMember, async (c) =>
+    c.json(
+      await providerSetup(
+        c.env,
+        c.var.db,
+        c.req.param("id"),
+        c.var.user!.id,
+        c.req.query("provider") || undefined,
+      ),
+    ),
+  )
   // The Router page's setup panel: recent workflows, routed or not, and the hosted labels jobs
   // ran on (src/reports/router-setup.ts).
   .get("/:id/router-setup", requireUser, requireMember, async (c) =>
@@ -267,17 +374,24 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const id = c.req.param("id");
     const { db, role, user } = c.var;
     const [row, jobs] = await Promise.all([settings(db, id), listAutoJobs(db, id)]);
-    const editable = canManage(role)
-      ? null
-      : await editableRepos(
-          c.env,
-          db,
-          user!.id,
-          jobs.map((job) => job.repositoryId),
-        );
+    const [editable, unstarted] = await Promise.all([
+      canManage(role)
+        ? null
+        : editableRepos(
+            c.env,
+            db,
+            user!.id,
+            jobs.map((job) => job.repositoryId),
+          ),
+      lastUnstarted(db, id, jobs),
+    ]);
     return c.json({
       size: row.autoSize,
-      jobs: jobs.map((job) => ({ ...job, canEdit: !editable || editable.has(job.repositoryId) })),
+      jobs: jobs.map((job) => ({
+        ...job,
+        canEdit: !editable || editable.has(job.repositoryId),
+        ...(unstarted.has(job.id) && { unstarted: unstarted.get(job.id) }),
+      })),
     } satisfies AutoJobs);
   })
   // The default size for auto jobs. Owners and admins, like the order.
@@ -455,17 +569,23 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .get("/:id/public-repos", requireUser, requireMember, async (c) =>
     c.json({ repositories: await publicRepos(c.var.db, c.req.param("id")) }),
   )
-  // Whether the Router skips hosted provider runner types that stopped picking up jobs, and the
-  // ones it skips now (src/routing/provider-health.ts). Agents stay off the Router, so they get
-  // only the setting.
+  // Whether the Router skips hosted provider runner types that stopped picking up jobs, the ones it
+  // skips now (src/routing/provider-health.ts), and how many jobs waited long on each provider
+  // lately (src/routing/long-waits.ts). Agents stay off the Router, so they get only the setting.
   .get("/:id/provider-health", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const [{ skipUnhealthy: enabled }, unhealthy] = await Promise.all([
+    const router = c.var.agent ? null : c.env.ROUTER.getByName(id);
+    const [{ skipUnhealthy: enabled }, unhealthy, waits] = await Promise.all([
       settings(c.var.db, id),
-      c.var.agent ? undefined : c.env.ROUTER.getByName(id).unhealthy(),
+      router?.unhealthy(),
+      router?.longWaits(),
     ]);
-    return c.json({ enabled, unhealthy });
+    return c.json({ enabled, unhealthy, waits });
   })
+  // What's wrong in the workspace now, as its owners and admins are emailed (src/alerts/open-alerts.ts).
+  .get("/:id/alerts", requireUser, requireMember, async (c) =>
+    c.json({ alerts: await openAlerts(c.env, c.var.db, c.req.param("id")) }),
+  )
   // The Router page's routing outcomes over ?from=&to= (src/reports/route-outcomes.ts), a day at a time
   // from ?origin= (the reader's midnight), or a week at a time past a month.
   .get("/:id/route-outcomes", requireUser, requireMember, async (c) => {
@@ -473,6 +593,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // What each routed job should take and cost on every step of the workspace's order, or with
+  // `?repo=` or `?router=` of that one's, and what another order would have saved
+  // (src/reports/job-estimates.ts).
+  .get("/:id/job-estimates", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { repo, name } = await orderTarget(db, id, c.req.query("repo"), c.req.query("router"));
+    const order = name
+      ? await routerConfigOrder(db, id, name)
+      : await resolveRunnerOrder(db, id, repo?.id);
+    // Only a router config can be missing: a repo without its own order uses the workspace's.
+    if (!order) throw noRouterConfig(name ?? "");
+    return c.json(await jobEstimates(db, id, order, repo?.id));
   })
   // Why the workspace's jobs couldn't route over ?from=&to= (src/reports/unroutable.ts).
   .get("/:id/unroutable", requireUser, requireMember, async (c) => {
@@ -493,6 +627,55 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.skip_unhealthy", data: { enabled } },
     });
     return c.json({ enabled, previous });
+  })
+  // Says the org's GitHub enterprise is on a trial, or no longer is
+  // (src/providers/minutes/enterprise-trial.ts). Owners and admins, like the order.
+  .put("/:id/enterprise-trial", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { enabled?: unknown } | null;
+    if (typeof body?.enabled !== "boolean") throw new AppError("INVALID_REQUEST");
+    const { enabled } = body;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const usage = await accountUsage(c.var.db, installationId);
+    if (!usage?.enterprise)
+      throw new AppError("INVALID_REQUEST", {
+        message: "RelayRunner doesn't read a GitHub enterprise's minutes for this org.",
+      });
+    const previous = !!usage.enterpriseTrialEndsAt;
+    // Turning it on again would push its end back, so a repeat changes nothing.
+    await changeSetting(c, id, {
+      previous,
+      next: enabled,
+      write: () => setEnterpriseTrial(c.var.db, installationId, enabled),
+      event: { type: "settings.enterprise_trial", data: { enabled } },
+    });
+    return c.json({ enabled, previous });
+  })
+  // Sets the GitHub account's included minutes a month, or with null goes back to the plan's usual
+  // number (src/providers/minutes/included-minutes-setting.ts). Owners and admins, like the order.
+  .put("/:id/included-minutes", requireUser, requireMember, requireManager, async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { minutes?: unknown } | null;
+    const minutes = body?.minutes;
+    if (minutes !== null && !isIncludedMinutes(minutes))
+      throw new AppError("INVALID_REQUEST", {
+        message: `Included minutes are a whole number from 1 to ${MAX_INCLUDED_MINUTES.toLocaleString("en-US")}.`,
+      });
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(c.var.db, id);
+    const setting = (await accountUsage(c.var.db, installationId))?.includedMinutes;
+    if (!setting)
+      throw new AppError("INVALID_REQUEST", {
+        message:
+          "GitHub doesn't share the minutes this account uses yet, so there's nothing to count.",
+      });
+    const previous = setting.own;
+    await changeSetting(c, id, {
+      previous,
+      next: minutes,
+      write: () => setIncludedMinutes(c.var.db, installationId, setting.plan, minutes),
+      event: { type: "settings.included_minutes", data: { minutes } },
+    });
+    return c.json({ minutes, previous });
   })
   // What the workspace's GitHub account has spent against a one-time limit (a spend limit with
   // `once`) on each priced provider since it was last reset, in dollars
@@ -519,6 +702,82 @@ export const workspaceRoutes = new Hono<AppEnv>()
         data: { provider, previousUsd },
       });
       return c.json({ provider, previousUsd });
+    },
+  )
+  // The day of the month each provider's free minutes and monthly spend limit reset on, where it
+  // isn't the 1st, and the days connected providers report (src/providers/minutes/reset-days.ts).
+  .get("/:id/reset-days", requireUser, requireMember, async (c) => {
+    const installationId = await workspaceInstallation(c.var.db, c.req.param("id"));
+    return c.json(await resetDays(c.var.db, installationId));
+  })
+  // Sets one, for a provider whose billing month starts on another day. The day its
+  // connection reports, or 1 without one, goes back to following that. Owners and admins, like the order. The Router's cached counts catch up within a minute.
+  .put("/:id/reset-days/:provider", requireUser, requireMember, requireManager, async (c) => {
+    const provider = c.req.param("provider") as HostedProviderId;
+    if (!hasSpendLimit(provider)) throw new AppError("NOT_FOUND");
+    const body = (await c.req.json().catch(() => null)) as { day?: unknown } | null;
+    const day = body?.day;
+    if (!isResetDay(day))
+      throw new AppError("INVALID_REQUEST", {
+        message: "A reset day is a whole number from 1 to 31.",
+      });
+    const { db } = c.var;
+    const id = c.req.param("id");
+    const installationId = await workspaceInstallation(db, id);
+    const [previous, book] = await Promise.all([
+      resetDay(db, installationId, provider),
+      loadWorkspacePriceBook(db, { workspaceId: id }),
+    ]);
+    await changeSetting(c, id, {
+      previous,
+      next: day,
+      write: () => setResetDay(db, book, installationId, provider, day),
+      event: { type: "settings.provider_reset_day", data: { provider, day } },
+    });
+    return c.json({
+      provider,
+      day,
+      previous,
+      resetsAt: nextReset(Date.now(), day).toISOString(),
+    });
+  })
+  // What disconnecting a runner cloud would change (src/providers/connections/disconnect.ts): its
+  // steps in each runner order, auto jobs that try it first, jobs whose relay names its labels, and
+  // whether a token or sign-in is kept for it. Any member can look.
+  .get("/:id/providers/:provider/disconnect", requireUser, requireMember, async (c) => {
+    const provider = c.req.param("provider");
+    if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+    const { plan } = await planDisconnect(c.var.db, c.req.param("id"), provider);
+    return c.json(plan);
+  })
+  // Disconnects it: takes it out of every runner order, puts jobs that tried it first back on the
+  // order, and deletes its token or sign-in. Past jobs and synced usage stay. Owners and admins.
+  // Refused, with nothing changed, while it's the only step turned on in an order.
+  .post(
+    "/:id/providers/:provider/disconnect",
+    requireUser,
+    requireMember,
+    requireManager,
+    async (c) => {
+      const provider = c.req.param("provider");
+      if (!isDisconnectable(provider)) throw new AppError("NOT_FOUND");
+      const id = c.req.param("id");
+      const { plan, done } = await disconnect(c.env, c.var.db, id, provider, c.var.user!.id);
+      if (!done)
+        throw new AppError("PROVIDER_LAST_STEP", {
+          details: ordersOf(plan.orders.filter((order) => order.lastOn)),
+        });
+      if (plan.orders.length > 0 || plan.firstJobs > 0 || plan.account)
+        await recordChange(c, id, {
+          type: "settings.provider_disconnected",
+          data: {
+            provider,
+            ...ordersOf(plan.orders),
+            firstJobs: plan.firstJobs,
+            account: plan.account,
+          },
+        });
+      return c.json(plan);
     },
   )
   // When the workspace turned off AI features (src/ai), or null while they're on (the default), and
@@ -585,7 +844,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
       const key = c.req.param("key");
       if (!(HOSTED_PROVIDER_IDS as readonly string[]).includes(key))
         throw new AppError("PROVIDER_UNKNOWN");
-      await c.env.ROUTER.getByName(c.req.param("id")).clearHealth(key, c.req.param("label"));
+      const id = c.req.param("id");
+      const label = c.req.param("label");
+      await c.env.ROUTER.getByName(id).clearHealth(key, label);
+      // Its alert opens again if jobs still don't start.
+      await clearStall(createDb(c.env.DB), id, { key, label });
       return c.json({ cleared: true });
     },
   );
@@ -618,16 +881,55 @@ function setWorkspace(
   return db.update(schema.workspace).set(values).where(eq(schema.workspace.id, workspaceId));
 }
 
-// The repo a runner order request names with `?repo=owner/name` (any case), among the workspace's,
-// or undefined when it names none.
-async function orderRepo(db: Db, workspaceId: string, name: string | undefined) {
-  if (!name) return undefined;
-  const found = await findRepo(db, { workspaceId }, name);
-  if (!found) throw new AppError("NOT_FOUND", { message: `No repo ${name} in this workspace.` });
-  return found;
+// The order a runner order request is for: a repo with `?repo=owner/name` (any case), among the
+// workspace's, a router config with `?router=`, or the workspace's when it gives neither.
+async function orderTarget(
+  db: Db,
+  workspaceId: string,
+  repoName: string | undefined,
+  router: string | undefined,
+): Promise<{ repo?: NonNullable<Awaited<ReturnType<typeof findRepo>>>; name?: string }> {
+  if (repoName && router)
+    throw new AppError("INVALID_REQUEST", { message: "Give ?repo= or ?router=, not both." });
+  if (router) {
+    const name = routerNameOf(router);
+    if (!name)
+      throw new AppError("INVALID_REQUEST", {
+        message: `A router config's name is lowercase letters, digits and hyphens, at most ${MAX_ROUTER_NAME_LENGTH} long, such as lite.`,
+      });
+    return { name };
+  }
+  if (!repoName) return {};
+  const found = await findRepo(db, { workspaceId }, repoName);
+  if (!found)
+    throw new AppError("NOT_FOUND", { message: `No repo ${repoName} in this workspace.` });
+  return { repo: found };
 }
 
-// The workspace's order is owners' and admins'. A repo's is theirs too, and anyone's who can push to
+const noRouterConfig = (name: string) =>
+  new AppError("NOT_FOUND", { message: `No router config named ${name} in this workspace.` });
+
+// Router configs a workspace can keep: enough for tiers of jobs, few enough to read on one page.
+const MAX_ROUTER_CONFIGS = 20;
+
+async function assertRoomForRouterConfig(db: Db, workspaceId: string) {
+  if ((await countRouterConfigs(db, workspaceId)) >= MAX_ROUTER_CONFIGS)
+    throw new AppError("INVALID_REQUEST", {
+      message: `A workspace can keep ${MAX_ROUTER_CONFIGS} router configs. Remove one first.`,
+    });
+}
+
+// The orders a provider's disconnect changed, for Activity: the workspace's (null) and repos' own
+// in `orders`, router configs in `routers`.
+function ordersOf(orders: ProviderDisconnect["orders"]) {
+  const routers = orders.flatMap((order) => (order.router ? [order.router] : []));
+  return {
+    orders: orders.filter((order) => !order.router).map((order) => order.repository),
+    ...(routers.length > 0 && { routers }),
+  };
+}
+
+// The workspace's order and router configs are owners' and admins'. A repo's is theirs too, and anyone's who can push to
 // the repo, like its jobs' sizes: they could set its runners in the workflow files anyway.
 function assertCanChangeOrder(c: Context<AppEnv>, repo?: { id: number; fullName: string }) {
   if (repo) return assertCanEditRepo(c, repo, "its runner order");

@@ -2,12 +2,15 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
+import { recordPrimaryQueries } from "./testing-d1.ts";
 import { agentFlows } from "./testing-agent.ts";
 import { createDb } from "./db/index.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import { usageLimits } from "./routing/usage-limits.ts";
 import { workspacePlan } from "./workspace-plan.ts";
+import { balanceMicros } from "./balance.ts";
+import { readLedger } from "./ledger.ts";
 import { listFeedback } from "./operator/feedback-review.ts";
 import { feedbackCursor } from "./operator/feedback-events.ts";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
@@ -67,7 +70,7 @@ describe("ops sign-in", () => {
 
   test("checks the operator role on every call", async () => {
     const op = await operator("Demoted Co", "demoted-co");
-    await env.DB.prepare("update user set role = null where id = ?").bind(op.user.id).run();
+    await env.DB.prepare('update "user" set role = null where id = ?').bind(op.user.id).run();
     expect((await call("/ops/status", op.token)).status).toBe(403);
   });
 
@@ -112,6 +115,21 @@ describe("/api/ops", () => {
     expect(await json("/ops/integrations", op.token)).toEqual({ problems: expect.any(Array) });
     expect((await call("/ops/routing?range=7d", op.token)).status).toBe(200);
     expect((await call("/ops/routing?range=1y", op.token)).status).toBe(400);
+  });
+
+  test("reads its heavy reports through a session, off the primary where D1 can", async () => {
+    const op = await operator("Replica Ops", "replica-ops");
+    const { d1, queries } = recordPrimaryQueries(env.DB);
+    for (const path of ["/status", "/routing", "/digest?kind=weekly"]) {
+      const headers = { authorization: `Bearer ${op.token}` };
+      const response = await app.request(`/api/ops${path}`, { headers }, { ...env, DB: d1 });
+      expect(response.status, path).toBe(200);
+    }
+    // The operator's role is still read from the primary.
+    expect(queries).toContainEqual(expect.stringContaining('from "user"'));
+    expect(
+      queries.filter((query) => /\b(route_decision|workflow_job|job_timing)\b/.test(query)),
+    ).toEqual([]);
   });
 
   test("traces a routed run by job or run id", async () => {
@@ -206,7 +224,7 @@ describe("ops actions", () => {
     const body = (await preview.json()) as { preview: string; confirm: string };
     expect(body.preview).toContain("operator");
     const role = () =>
-      env.DB.prepare("select role from user where id = ?").bind(member.user.id).first("role");
+      env.DB.prepare('select role from "user" where id = ?').bind(member.user.id).first("role");
     expect(await role()).toBeNull();
 
     // The token only covers the action and the exact arguments it was given for.
@@ -256,28 +274,31 @@ describe("ops actions", () => {
     expect(await paused()).toMatchObject({ operatorId: op.user.id, reason: "runaway retries" });
     // New picks walk only GitHub-hosted while it lasts.
     const walked = await routingOrder(createDb(env.DB), op.workspace.id, 1);
-    expect(walked.order).toEqual({ steps: [{ key: "github" }] });
+    expect(walked).toMatchObject({ order: { steps: [{ key: "github" }] }, paused: true });
     // Pausing twice says so instead of doing nothing.
     expect(
       (await act(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: true })).status,
     ).toBe(400);
     await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
     expect(await paused()).toBeNull();
-    expect((await routingOrder(createDb(env.DB), op.workspace.id, 1)).order.steps).not.toEqual([
-      { key: "github" },
-    ]);
+    expect(await routingOrder(createDb(env.DB), op.workspace.id, 1)).not.toHaveProperty("paused");
   });
 
   test("sets a workspace's plan, which sets its limits unless an operator set its own", async () => {
     const op = await operator("Plan Co", "plan-co");
     const db = createDb(env.DB);
     const id = op.workspace.id;
-    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, id)).toMatchObject({ plan: "free", endsAt: null });
     expect(await usageLimits(db, id)).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
 
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "pilot" });
     expect((await workspacePlan(db, id)).plan).toBe("paid");
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({
+      minute: 600,
+      day: 25_000,
+      jobsPerMonth: null,
+      daySoft: true,
+    });
 
     // An operator's own limits win over the plan's, and defaults goes back to the plan's.
     const router = {
@@ -288,7 +309,12 @@ describe("ops actions", () => {
     await confirmAct(op.token, "set_usage_limits", own, router);
     expect(await usageLimits(db, id)).toEqual({ minute: 10, day: 20, jobsPerMonth: 30 });
     await confirmAct(op.token, "set_usage_limits", { workspaceId: id, defaults: true }, router);
-    expect(await usageLimits(db, id)).toEqual({ minute: null, day: null, jobsPerMonth: null });
+    expect(await usageLimits(db, id)).toEqual({
+      minute: 600,
+      day: 25_000,
+      jobsPerMonth: null,
+      daySoft: true,
+    });
 
     // A trial ends on its own.
     const endsAt = new Date(Date.now() + 86_400_000).toISOString();
@@ -299,14 +325,65 @@ describe("ops actions", () => {
       (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", endsAt: past })).status,
     ).toBe(400);
 
+    // The reason that marks a subscription's rows isn't an operator's to use.
+    expect(
+      (await act(op.token, "set_plan", { workspaceId: id, plan: "paid", reason: "stripe" })).status,
+    ).toBe(400);
+
     await confirmAct(op.token, "set_plan", { workspaceId: id, plan: "free" });
-    expect(await workspacePlan(db, id)).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, id)).toMatchObject({ plan: "free", endsAt: null });
+  });
+
+  test("grants balance credit once per confirmed preview, shown as credit from RelayRunner", async () => {
+    const op = await operator("Grant Co", "grant-co");
+    const db = createDb(env.DB);
+    const args = { workspaceId: op.workspace.id, amountUsd: 25, reason: "fund the test workload" };
+
+    const preview = await act(op.token, "grant_credit", args);
+    const body = (await preview.json()) as { preview: string; confirm: string };
+    expect(body.preview).toContain("$0.00 → $25.00");
+    expect(await balanceMicros(db, op.workspace.id)).toBe(0);
+
+    expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(200);
+    // Confirming the same preview again grants nothing more.
+    expect((await act(op.token, "grant_credit", args, body.confirm)).status).toBe(400);
+    // Nor does the same token spelled another way that decodes to the same bytes.
+    for (const respelled of [`${body.confirm}=`, ` ${body.confirm}`])
+      expect((await act(op.token, "grant_credit", args, respelled)).status).toBe(409);
+    expect(await balanceMicros(db, op.workspace.id)).toBe(25_000_000);
+
+    const row = await env.DB.prepare(
+      "select source, created_by from balance_credit where workspace_id = ?",
+    )
+      .bind(op.workspace.id)
+      .first();
+    expect(row).toEqual({ source: "grant", created_by: op.user.id });
+    const ledger = await readLedger(db, op.workspace.id, null);
+    expect(ledger.entries[0]).toMatchObject({
+      kind: "top-up",
+      granted: true,
+      auto: false,
+      createdBy: null,
+    });
+
+    // Whole cents, above zero, at most $500, with a reason.
+    for (const bad of [
+      { ...args, amountUsd: 0.005 },
+      { ...args, amountUsd: 1e-9 },
+      { ...args, amountUsd: -1 },
+      { ...args, amountUsd: 501 },
+      { ...args, reason: " " },
+    ])
+      expect((await act(op.token, "grant_credit", bad)).status).toBe(400);
+    expect(
+      (await act(op.token, "grant_credit", { ...args, workspaceId: "no-such-workspace" })).status,
+    ).toBe(404);
   });
 
   test("reads as free before the plan table's migration has run", async () => {
     const before = await testing.createTestEnv({ before: "20261210173000" });
     const db = createDb(before.DB);
-    expect(await workspacePlan(db, "any")).toEqual({ plan: "free", endsAt: null });
+    expect(await workspacePlan(db, "any")).toMatchObject({ plan: "free", endsAt: null });
     expect(await usageLimits(db, "any")).toEqual({ minute: 600, day: 10_000, jobsPerMonth: null });
   });
 

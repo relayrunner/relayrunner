@@ -1,11 +1,12 @@
+import type { LongWait } from "@relayrunner/api-types";
 import type { HostedProviderId } from "@relayrunner/providers";
 import { api } from "@/lib/api";
 
-/** A hosted provider runner type the Router skips because its last jobs weren't picked up. */
+/** A hosted provider runner type the Router skips because its last jobs didn't start. */
 export type UnhealthyRunner = {
   key: HostedProviderId;
   label: string;
-  // How many jobs in a row weren't picked up when it tripped.
+  // How many jobs in a row didn't start when it tripped.
   misses: number;
   // When the Router next lets one job through to try it.
   retryAt: number;
@@ -14,8 +15,15 @@ export type UnhealthyRunner = {
 const path = (workspaceId: string) =>
   `/workspaces/${encodeURIComponent(workspaceId)}/provider-health`;
 
-/** Whether the Router skips runner types that stop picking up jobs, and the ones it skips now. */
-export type ProviderHealth = { enabled: boolean; unhealthy: UnhealthyRunner[] };
+/**
+ * Whether the Router skips runner types that stop picking up jobs, the ones it skips now, and how
+ * many jobs waited long on each provider lately.
+ */
+export type ProviderHealth = {
+  enabled: boolean;
+  unhealthy: UnhealthyRunner[];
+  waits: LongWait[];
+};
 
 export function getProviderHealth(workspaceId: string) {
   return api<ProviderHealth>(path(workspaceId));

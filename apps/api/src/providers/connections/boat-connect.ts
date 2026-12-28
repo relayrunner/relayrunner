@@ -73,7 +73,6 @@ export interface BoatReadiness {
   connected: boolean;
   /** Boat refused the saved connection: connect again. */
   rejected: boolean;
-  /** The Boat account, as Boat names it. */
   accountName: string | null;
   /** The GitHub account the workspace is installed on, which Boat's app must be on too. */
   githubAccount: string | null;

@@ -50,12 +50,13 @@ export interface SessionState {
     | "rotatesToken"
     | "hearsWaiting"
     | "hearsSkipped"
+    | "hearsJobEnded"
     | "slots"
     | "isolated"
     | "vm"
   >;
   state?: "idle" | "busy";
-  // Jobs running, from the last `status`. Unset from a CLI older than concurrency (runningOf).
+  // Jobs running, from the last `status`. Unset from a CLI older than concurrency.
   running?: number;
   // Free and total MB on the disk the runner works on, from the last `status` that said.
   disk?: StatusMessage["disk"];
@@ -122,6 +123,7 @@ export function handleFrame(
       rotatesToken,
       hearsWaiting,
       hearsSkipped,
+      hearsJobEnded,
       slots,
       isolated,
       vm,
@@ -140,6 +142,7 @@ export function handleFrame(
           rotatesToken,
           hearsWaiting,
           hearsSkipped,
+          hearsJobEnded,
           slots,
           isolated,
           vm,

@@ -1,5 +1,5 @@
 ---
-// Moved from index.html; the header is now the shared SiteHeader. Astro bundles the imported CSS into the page's <head>.
+// Astro bundles the imported CSS into the page's <head>.
 import CloseBox from "../components/CloseBox.astro";
 import LandingRelay from "../components/LandingRelay.astro";
 import RoutingFlow from "../components/RoutingFlow.astro";
@@ -84,13 +84,16 @@ const structuredData = {
       operatingSystem: "macOS, Linux",
       keywords: "GitHub Actions, self-hosted runners, CI runner",
       license: "https://www.apache.org/licenses/LICENSE-2.0",
-      // Free and open source; providers bill their own minutes (FAQ).
-      offers: {
+      // Plans go by relays a day; providers bill their own minutes (docs/reference/pricing.md).
+      offers: [
+        { name: "Free", price: "0" },
+        { name: "Paid", price: "25" },
+      ].map((plan) => ({
         "@type": "Offer",
-        price: "0",
+        ...plan,
         priceCurrency: "USD",
-        url: `${site}/docs/reference/faq#is-relayrunner-free`,
-      },
+        url: `${site}/docs/reference/pricing`,
+      })),
       softwareHelp: `${site}/docs`,
       publisher: { "@id": `${site}/#organization` },
     },
@@ -235,6 +238,26 @@ const structuredData = {
             </ol>
           </div>
         </div>
+      </section>
+
+      <!-- Dashboard: the picture opens the same page in the public demo -->
+      <section class="section wrap" id="dashboard" aria-labelledby="dashboard-h">
+        <div class="split-head">
+          <h2 id="dashboard-h">See every runner and queued job <span class="hl">in one place.</span></h2>
+          <div>
+            <p class="body">
+              Know what's running and waiting right now, how busy each runner is, and what needs
+              you.
+            </p>
+            <a class="feature-link" href="/demo">Explore the demo →</a>
+          </div>
+        </div>
+        <a class="shot-link" href="/demo/runners" aria-label="Open the Runners page in the demo">
+          <Screenshot
+            name="runners"
+            alt="The Runners page: running, idle and offline counts, a Needs attention list, jobs running now and queued, and each self-hosted runner."
+          />
+        </a>
       </section>
 
       <!-- Your machine -->
@@ -564,18 +587,6 @@ const structuredData = {
           </p>
           <a class="feature-link" href="/docs/reference/mcp">MCP server →</a>
         </div>
-      </section>
-
-      <!-- Dashboard -->
-      <section class="section wrap" aria-labelledby="dashboard-h">
-        <h2 id="dashboard-h">See every runner and queued job <span class="hl">in one place.</span></h2>
-        <p class="body">
-          Know what's running and waiting right now, how busy each runner is, and what needs you.
-        </p>
-        <Screenshot
-          name="runners"
-          alt="The Runners page: running, idle and offline counts, a Needs attention list, jobs running now and queued, and each self-hosted runner."
-        />
       </section>
 
       <!-- Safety -->

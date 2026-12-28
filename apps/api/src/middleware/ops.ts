@@ -10,7 +10,6 @@ import {
 import { createAuth } from "../auth/auth.ts";
 import { createDb } from "../db/index.ts";
 import { annotate } from "../tracing.ts";
-import { waitUntil } from "./session.ts";
 
 /**
  * The operator MCP server's routes (routes/ops.ts). apps/ops forwards the caller's OAuth access
@@ -23,7 +22,7 @@ export const requireOpsOperator = createMiddleware<AppEnv>(async (c, next) => {
   if (audience.length === 0) throw new AppError("NOT_FOUND");
   const token = agentBearer(c.req.raw.headers);
   if (!token) throw new AppError("UNAUTHENTICATED");
-  const auth = createAuth(c.env, waitUntil(c), new URL(c.req.url).hostname);
+  const auth = createAuth(c.env, new URL(c.req.url).hostname);
   const claims = await verifyAgentToken(c.env, auth, token, audience);
   if (!claims) throw new AppError("INVALID_TOKEN");
   const db = createDb(c.env.DB);

@@ -19,7 +19,8 @@ import type { ActivityEvent } from "@relayrunner/activity";
 import { and, eq, gte, inArray, isNotNull, like, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { loadExclusions, PING_WINDOW_MS, type Uninstall } from "./operator-pings.ts";
+import { accountTypeOf, type Uninstall } from "./install-ping-queue.ts";
+import { loadExclusions, PING_WINDOW_MS } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import { log } from "../log.ts";
 
@@ -103,7 +104,7 @@ export async function collectProductEvents(
   for (const install of installs) {
     if (ours.has(install.id)) continue;
     const timestamp = install.createdAt.toISOString();
-    const accountType = install.accountType === "Organization" ? "organization" : "personal";
+    const accountType = accountTypeOf(install.accountType);
     events.push({
       event: "$groupidentify",
       distinct_id: workspaceActor(install.id),

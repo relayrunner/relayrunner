@@ -4,25 +4,21 @@
   <channel>
     <title>RelayRunner for Mac</title>
     <item>
-      <title>0.11.0</title>
-      <pubDate>Fri, 11 Dec 2026 02:27:14 +0000</pubDate>
-      <sparkle:version>0.11.0</sparkle:version>
-      <sparkle:shortVersionString>0.11.0</sparkle:shortVersionString>
+      <title>0.11.1</title>
+      <pubDate>Wed, 23 Dec 2026 00:30:28 +0000</pubDate>
+      <sparkle:version>0.11.1</sparkle:version>
+      <sparkle:shortVersionString>0.11.1</sparkle:shortVersionString>
       <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
       <description sparkle:format="markdown"><![CDATA[
 
-### New
-
-- The menu bar icon gets an orange badge while your Mac is on but can't finish jobs: its disk has less than 5 GB free, or a workspace stopped sending it jobs after one ran out of disk or several failed in setup. The menu says which, and when the workspace sends a test job to try again. The Jobs window shows a job stopped by its `timeout-minutes` as timed out, with a timer icon, instead of as failed.
-
 ### Fixes and improvements
 
-- The Settings and Jobs windows open where you last left them, after you close them or quit the app, instead of in the middle of the screen.
+- Stop a runner that's still running a minute after GitHub says its job ended, so it no longer keeps a job slot busy for hours.
 
-Includes the relayrunner CLI 0.30.2.
+Includes the relayrunner CLI 0.40.0.
 ]]></description>
       <sparkle:fullReleaseNotesLink>https://github.com/relayrunner/relayrunner/blob/main/apps/mac/CHANGELOG.md</sparkle:fullReleaseNotesLink>
-      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.0/RelayRunner-0.11.0.zip" sparkle:edSignature="mblz212wLgzg4KZ+LSC8etdviOIu6l1Sk35ZfhmylDz7FYPlc/5avJRi27Fz8wMY34o7ItZgZGQccxXwuaDtBw==" length="3381718" type="application/octet-stream"/>
+      <enclosure url="https://github.com/relayrunner/relayrunner/releases/download/mac-v0.11.1/RelayRunner-0.11.1.zip" sparkle:edSignature="/ZrKbao9nCwXsZtuvHLbP17LVckht/ZqwyqlSjnkiwbhPJlI2CLZgJ5k6gyq8JBEVF2uo/vM4AVPM1Ag0YOOCQ==" length="3402017" type="application/octet-stream"/>
     </item>
   </channel>
 </rss>

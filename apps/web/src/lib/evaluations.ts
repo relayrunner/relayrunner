@@ -45,7 +45,7 @@ export function evaluationSizes(provider: string) {
 export const getEvaluationWorkflows = () =>
   api<{ workflows: EvaluationWorkflow[] }>("/evaluations/workflows").then((r) => r.workflows);
 
-/** The new installation's run history import (apps/api/src/run-history.ts); null when it had none. */
+/** The new installation's run history import (apps/api/src/ingest/run-history.ts); null when it had none. */
 export type RunHistory = { state: "queued" | "running" | "done" | "failed"; runs: number } | null;
 
 export const getRunHistory = () =>

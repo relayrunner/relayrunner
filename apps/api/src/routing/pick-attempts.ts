@@ -1,5 +1,6 @@
 // How the pick runner (src/durable-objects/pick-runner.ts) retries a relay job. Kept apart from
 // the Durable Object so it can be tested without the Workers runtime.
+import { OUTLAST_MS } from "../db/retry.ts";
 import { context, scalar } from "./pipeline-context.ts";
 
 // How long one pick runner waits for a job.
@@ -17,8 +18,9 @@ export const MAX_TRANSIENT_RETRIES = 12;
 export function transientRetryDelayMs(retry: number) {
   return Math.min(15_000 * 2 ** Math.max(0, retry - 1), 2 * 60_000);
 }
-// A run that started longer ago than this was cut off (a deploy evicts the object mid-wait).
-export const RUN_STALE_MS = WAIT_FOR_JOB_MS + 2 * 60_000;
+// A run that started longer ago than this was cut off (a deploy evicts the object mid-wait). A live
+// one can wait for a job, then wait out a D1 overload to answer it.
+export const RUN_STALE_MS = WAIT_FOR_JOB_MS + OUTLAST_MS + 2 * 60_000;
 const PICK_RUNNER_PREFIX = "relayrunner-pick-";
 
 // Replacements get their own name, so one left registered can't block the next.

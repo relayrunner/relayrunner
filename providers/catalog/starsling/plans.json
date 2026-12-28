@@ -1,0 +1,16 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "2,000 min in the first month"
+    }
+  ],
+  "note": "Free minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Concurrency is unlimited. GPU runners are available on request.",
+  "platforms": ["x64"],
+  "connectUrl": "https://runners.starsling.dev/login",
+  "free": "2,000 min, first month",
+  "source": "https://starsling.dev/pricing",
+  "checked": "2026-11-29"
+}

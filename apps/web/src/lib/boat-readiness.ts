@@ -2,7 +2,7 @@ import { api } from "@/lib/api";
 
 /** Where the workspace's Boat setup stands, read live from Boat (GET /api/providers/boat/readiness). */
 export interface BoatReadiness {
-  /** Whether "Connect Boat" goes through Boat's sign-in here. False: connect by installing, as before. */
+  /** Whether "Connect Boat" goes through Boat's sign-in here. False: connect by installing. */
   signIn: boolean;
   connected: boolean;
   /** Boat refused the saved connection: connect again. */
@@ -28,10 +28,6 @@ export interface BoatReadiness {
 }
 
 export const getBoatReadiness = () => api<BoatReadiness>("/providers/boat/readiness");
-
-/** The full-page trip to Boat's sign-in, coming back to `next`. */
-export const boatConnectUrl = (next: string) =>
-  `/api/providers/boat/connect?${new URLSearchParams({ next })}`;
 
 // Boat's dashboard: its billing tab (plans) and its CI tab (the CI GitHub App).
 export const BOAT_BILLING_URL = "https://boat.dev/dashboard?tab=billing";

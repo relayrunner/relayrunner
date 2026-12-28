@@ -1,5 +1,11 @@
 # @relayrunner/mac
 
+## 0.11.1
+
+### Patch Changes
+
+- ce642d0: Stop a runner that's still running a minute after GitHub says its job ended, so it no longer keeps a job slot busy for hours.
+
 ## 0.11.0
 
 ### Minor Changes
