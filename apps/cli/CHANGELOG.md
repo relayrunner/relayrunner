@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.44.2
+
+### Patch Changes
+
+- e2a9c79: After a restart, a Mac that runs jobs in VMs starts Apple's container tool by itself when `connect` or the Mac app opens. Before, the app ran jobs on the Mac itself, and Linux jobs skipped it, until you ran `container system start`.
+
 ## 0.44.1
 
 ### Patch Changes
