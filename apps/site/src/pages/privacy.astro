@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated December 27, 2026</p>
+      <p class="updated">Last updated December 28, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -126,6 +126,17 @@ const site = Astro.site!.origin;
         workspace owner or admin turns on job log export in Settings → Telemetry, we read each
         finished job's log from GitHub and send it to the endpoint or bucket they chose, without
         keeping a copy.
+      </p>
+
+      <h3>Failing tests on pull requests</h3>
+      <p>
+        When a workflow run on a pull request fails, we look for the names of the tests that failed,
+        so we can list them in a comment on the pull request. We read them from the failed jobs'
+        GitHub annotations and the end of their logs. If those don't name every failure, we download
+        the run's artifacts whose names look like test reports, such as "junit" or "test-results". We
+        store the test names, the job or artifact names and links to the run, but not the logs or
+        reports. To turn this off for a repository, set
+        <code>{"comments: { failing-tests: false }"}</code> in its <code>relayrunner.yml</code>.
       </p>
 
       <h3>Connected machines</h3>
