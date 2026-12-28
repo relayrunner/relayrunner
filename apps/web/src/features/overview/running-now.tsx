@@ -17,7 +17,7 @@ import { cn } from "@/lib/utils";
 // Once a minute, to keep the database load down.
 const REFRESH_MS = 60_000;
 const SHOWN = 3;
-const FOLDED_FLAG = "relayrunner:overview:running-now-folded";
+const OPEN_FLAG = "relayrunner:overview:running-now-open";
 
 // Its own key: the Runners page's read answers no jobs when it fails, and this one has to say so.
 const runningNowQuery = queryOptions({
@@ -35,10 +35,11 @@ const DOT = {
 
 /**
  * The jobs running and queued right now, whatever range the rest of the page shows, with what each
- * queued one waits for. It folds to its first line, which stays as it was left in this browser.
+ * queued one waits for. It shows only its first line until opened, and stays as it was left in this
+ * browser.
  */
 export function RunningNow() {
-  const [folded, setFolded] = useState(() => readFlag(FOLDED_FLAG));
+  const [open, setOpen] = useState(() => readFlag(OPEN_FLAG));
   const { data, isError } = useQuery(runningNowQuery);
   // The Runners page lists the jobs only once the workspace has a runner of its own. History lists
   // them for everyone, so it's the link until that's known.
@@ -75,10 +76,10 @@ export function RunningNow() {
           {running.length + queued.length > 0 ? (
             <button
               type="button"
-              aria-expanded={!folded}
+              aria-expanded={open}
               onClick={() => {
-                saveFlag(FOLDED_FLAG, !folded);
-                setFolded(!folded);
+                saveFlag(OPEN_FLAG, !open);
+                setOpen(!open);
               }}
               className="flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
@@ -87,7 +88,7 @@ export function RunningNow() {
                 aria-hidden
                 className={cn(
                   "size-4 text-muted-foreground transition-transform",
-                  !folded && "rotate-90",
+                  open && "rotate-90",
                 )}
               />
             </button>
@@ -124,7 +125,7 @@ export function RunningNow() {
           </Link>
         )}
       </div>
-      {!folded &&
+      {open &&
         running.slice(0, SHOWN).map((job) => (
           <JobRow
             key={job.id}
@@ -139,7 +140,7 @@ export function RunningNow() {
           />
         ))}
       {/* Without the machines, a wait for one would read as having none. */}
-      {!folded &&
+      {open &&
         machines &&
         queued
           .slice(0, SHOWN)
