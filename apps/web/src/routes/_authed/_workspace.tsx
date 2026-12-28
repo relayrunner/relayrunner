@@ -27,7 +27,7 @@ import {
   LayoutDashboardIcon,
   LoaderCircleIcon,
   type LucideIcon,
-  MailIcon,
+  BellIcon,
   MenuIcon,
   MessageSquareIcon,
   PanelLeftCloseIcon,
@@ -258,7 +258,7 @@ const settingsNav = [
     label: "Account",
     items: [
       { to: "/settings/account", label: "Profile", icon: CircleUserIcon },
-      { to: "/settings/notifications", label: "Email", icon: MailIcon },
+      { to: "/settings/notifications", label: "Notifications", icon: BellIcon },
       { to: "/settings/agents", label: "Agents", icon: BotIcon },
     ],
   },

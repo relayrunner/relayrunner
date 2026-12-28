@@ -3,8 +3,8 @@
 //
 // Database cost: every statement reads one workspace through an index. Members by
 // workspace_member_workspace_user_unique, machines by machine_workspace's primary key and
-// machine.workspace_id, their jobs by job_timing_machine_idx over 7 days, and the chart by
-// route_decision_workspace_idx, grouped by bar and provider. The rate limit is one call to
+// machine.workspace_id, their jobs by job_timing_machine_idx over 7 days, and the chart from
+// route_decision_hour with raw decisions for partial or unbuilt hours. The rate limit is one call to
 // GitHub's /rate_limit, which doesn't count against the limit, with the token the workspace's
 // Router already holds.
 import { and, eq, gte, inArray, isNull, sql } from "drizzle-orm";
@@ -15,6 +15,7 @@ import { rateLimits } from "../github/github-app.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { bucketStarts, Epoch } from "../reports/report-window.ts";
+import { readDecisionSteps } from "../reports/route-decision-read.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 
 /** The chart's ranges, each with its window and bar length. */
@@ -161,18 +162,7 @@ export async function workspaceJobs(
     bucketMs,
     origin: fits ? origin : Math.floor(window.from / bucketMs) * bucketMs,
   };
-  const table = schema.routeDecision;
-  const rows = await db.all<{
-    bucket: number;
-    step: string | null;
-    jobs: number;
-  }>(sql`
-    select cast((${table.createdAt} - ${buckets.origin}) / ${bucketMs} as integer) as bucket,
-      ${table.step} as step, count(*) as jobs
-    from ${table}
-    where ${table.workspaceId} = ${id} and ${table.createdAt} >= ${window.from}
-      and ${table.createdAt} < ${window.to}
-    group by 1, 2`);
+  const rows = await readDecisionSteps(db, window, buckets, id);
 
   const bars = bucketStarts(window, buckets).map((start) => ({
     start,
@@ -182,6 +172,7 @@ export async function workspaceJobs(
   }));
   const totals = { routed: 0, notRouted: 0 };
   const byProvider = new Map<string, number>();
+  // Saved and live counts can share a bar and step.
   for (const row of rows) {
     const jobs = Number(row.jobs);
     const bar = bars[Math.min(bars.length - 1, Math.max(0, Number(row.bucket)))]!;
@@ -203,7 +194,7 @@ export async function workspaceJobs(
     // The providers that took jobs in the range, most jobs first.
     providers: [...byProvider]
       .map(([provider, jobs]) => ({ provider, jobs }))
-      .sort((a, b) => b.jobs - a.jobs),
+      .sort((a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider)),
   };
 }
 

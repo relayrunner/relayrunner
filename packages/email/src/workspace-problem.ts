@@ -14,6 +14,7 @@ export type WorkspaceProblem =
   | { kind: "price-file"; providerName: string; error: string }
   | { kind: "telemetry-paused" }
   | { kind: "log-bucket-paused" }
+  | { kind: "chat-paused"; chat: string }
   | ({ kind: "github-minutes-unread" } & UnreadGitHubMinutes)
   | ({ kind: "machine-unhealthy" } & UnhealthyMachineProblem)
   | { kind: "runner-offline"; machine: string; machineId: string; since: Date }
@@ -272,6 +273,13 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
         body: "Your OpenTelemetry endpoint refused every send for days, so RelayRunner paused the export. Fix the endpoint or its headers, then turn the export back on.",
         url: dashboardPage(ctx, "/settings/telemetry"),
         label: "Open Telemetry settings",
+      };
+    case "chat-paused":
+      return {
+        title: `Alerts to ${ctx.chat} paused`,
+        body: `${ctx.chat} hasn't taken any of this workspace's alerts for 3 days or more, so RelayRunner stopped posting there. Check the bot or webhook in ${ctx.chat}, then send a test to start again, or remove the chat.`,
+        url: dashboardPage(ctx, "/settings/notifications"),
+        label: "Open Notifications settings",
       };
     case "github-minutes-unread":
       return {

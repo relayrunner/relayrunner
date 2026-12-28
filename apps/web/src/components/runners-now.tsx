@@ -9,6 +9,7 @@ import { clock, progressOf, progressText } from "@/lib/job-times";
 import { runnerCounts, waitReason } from "@/lib/live-job-waits";
 import type { LiveJob, LiveJobs } from "@/lib/live-jobs";
 import type { Machine } from "@/lib/machines";
+import { busyText } from "@/lib/running-now";
 import { formatTime } from "@/lib/time-zone";
 import { useNow } from "@/lib/use-now";
 import { cn } from "@/lib/utils";
@@ -107,36 +108,9 @@ export function RunnersNow({
           <More count={running.length - SHOWN} />
         </JobList>
         <JobList title="Queued" count={queued.length} empty="Nothing is waiting for a runner.">
-          {queued.slice(0, SHOWN).map((job) => {
-            const reason = waitReason(job, envs.get(job.environment), machines);
-            return (
-              <JobRow
-                key={job.id}
-                job={job}
-                from={job.queuedAt}
-                detail={
-                  <>
-                    <span
-                      className={cn(
-                        "flex min-w-0 items-center gap-1",
-                        reason.problem && "text-run",
-                      )}
-                    >
-                      {reason.problem && (
-                        <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
-                      )}
-                      <span className="sm:truncate">{reason.text}</span>
-                    </span>
-                    <span aria-hidden>·</span>
-                    <span className="truncate">
-                      {job.repository}
-                      <PublicRepoMark repository={job.repository} />
-                    </span>
-                  </>
-                }
-              />
-            );
-          })}
+          {queued.slice(0, SHOWN).map((job) => (
+            <QueuedRow key={job.id} job={job} live={live} machines={machines} />
+          ))}
           <More count={queued.length - SHOWN} />
         </JobList>
       </div>
@@ -310,6 +284,55 @@ export function JobRow({
         ))}
     </div>
   );
+}
+
+/** A queued job, with why it waits and, for a busy machine, until when. */
+export function QueuedRow({
+  job,
+  live,
+  machines,
+}: {
+  job: LiveJob;
+  live: LiveJobs;
+  machines: Machine[];
+}) {
+  const env = live.environments.find((each) => each.key === job.environment);
+  const reason = waitReason(job, env, machines, live.running);
+  return (
+    <JobRow
+      job={job}
+      from={job.queuedAt}
+      detail={
+        <>
+          {/* On phones the reason gets a line of its own, since it can take two. */}
+          <span
+            className={cn(
+              "flex min-w-0 items-center gap-1 max-sm:basis-full",
+              reason.problem && "text-run",
+            )}
+          >
+            {reason.problem && <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />}
+            <span className="tabular-nums sm:truncate">
+              {reason.text}
+              {reason.holding && reason.holding.length > 0 && <Busy holding={reason.holding} />}
+            </span>
+          </span>
+          <span aria-hidden className="max-sm:hidden">
+            ·
+          </span>
+          <span className="truncate">
+            {job.repository}
+            <PublicRepoMark repository={job.repository} />
+          </span>
+        </>
+      }
+    />
+  );
+}
+
+// Ticks with the running job's own timer, so the two agree.
+function Busy({ holding }: { holding: LiveJob[] }) {
+  return busyText(holding, useNow(true));
 }
 
 // A running job's timer with how it's doing against its usual time on that runner: the time left,

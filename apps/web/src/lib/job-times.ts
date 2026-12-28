@@ -3,6 +3,7 @@ import type {
   JobRun,
   RunFilters,
   PerformanceReport,
+  JobTimesReport as Jobs,
   PerformanceWorkflow,
   Stat,
   JobType,
@@ -10,6 +11,7 @@ import type {
   WorkflowReport,
 } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
+import { pageQuery, queryClient } from "@/lib/query";
 import { type RangeOptions, reportQuery, type TimeRange } from "./time-range.ts";
 import { count } from "@/lib/utils";
 
@@ -61,8 +63,26 @@ export const JOB_RANGES: RangeOptions = {
   presets: ["24h", "7d", "14d", "30d", "week", "lastweek", "month", "lastmonth"],
 };
 
-export function getJobTimes(range: TimeRange, filters: RunFilters = {}) {
-  return api<JobTimesReport>(`/job-times?${reportQuery(range, { ...filters })}`);
+// A full report can serve any tab. Only Workflows needs whole-run times and costs.
+type Report = (Jobs & { jobsOnly: true }) | (PerformanceReport & { jobsOnly: false });
+
+export function jobTimesQuery(range: TimeRange, filters: RunFilters, jobsOnly: boolean) {
+  const key = ["job-times", range, filters];
+  const query = pageQuery<Report>(jobsOnly ? [...key, "jobs"] : key, async () => {
+    const params = reportQuery(range, { ...filters, jobsOnly: jobsOnly ? "true" : undefined });
+    const path = `/job-times?${params}`;
+    return jobsOnly
+      ? { ...(await api<Jobs>(path)), jobsOnly: true }
+      : { ...(await api<PerformanceReport>(path)), jobsOnly: false };
+  });
+  // Reuse a recent Workflows visit without extending the report's freshness.
+  return jobsOnly
+    ? {
+        ...query,
+        initialData: () => queryClient.getQueryData<Report>(key),
+        initialDataUpdatedAt: () => queryClient.getQueryState(key)?.dataUpdatedAt,
+      }
+    : query;
 }
 
 export function getJobRuns(

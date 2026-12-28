@@ -922,6 +922,36 @@ describe("GET /api/signals", () => {
     expect(docs).toMatchObject({ count: COUNT, minutes: COUNT });
   });
 
+  test("counts jobs before midnight but ranks the entire run across midnight", async () => {
+    const ctx = await connectedWorkspace();
+    const { start, end } = lastUtcDays(1, NOW - 86_400_000);
+    const startAgo = (NOW - end) / MINUTE + 10;
+    // The run updated after the requested day. Its last job prevents either earlier job
+    // from being the slowest job of the run, even though that last job isn't in the report.
+    const runId = await runWithJob(ctx, {
+      start: startAgo,
+      minutes: 8,
+      githubUpdatedAt: new Date(end + MINUTE),
+    });
+    await job(ctx, { start: startAgo, minutes: 2, name: "lint", runId });
+    await job(ctx, { start: startAgo, minutes: 10, name: "build", runId });
+    const range = `from=${start}&to=${end}`;
+    const res = await testing.call(env, `/signals?${range}&repo=acme/app`, ctx.cookie);
+    expect(res.status).toBe(200);
+    const page = (await res.json()) as SignalsReport;
+    expect(page.totals.jobs).toBe(2);
+    expect(page.signals.some((row) => row.id === "slowest-job")).toBe(false);
+    const runs = await testing.call(
+      env,
+      `/signals/runs?${range}&in=acme/app&signal=slowest-job&subject=${encodeURIComponent("CI › test")}`,
+      ctx.cookie,
+    );
+    expect(await runs.json()).toMatchObject({ total: 0, runs: [] });
+    expect(
+      (await testing.call(env, `/signals?from=${end}&to=${end}&repo=acme/app`, ctx.cookie)).status,
+    ).toBe(400);
+  });
+
   test("keeps a filtered page to the days single jobs cover", async () => {
     const ctx = await connectedWorkspace();
     const res = await testing.call(env, "/signals?days=90&repo=acme/app", ctx.cookie);

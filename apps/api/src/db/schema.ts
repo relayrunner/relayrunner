@@ -21,6 +21,7 @@ import type {
 import type { RetryRunner } from "@relayrunner/runner-order";
 import type { InstallPing } from "../operator/install-ping-queue.ts";
 import type { StepTime } from "../reports/step-phases.ts";
+import { CHAT_KINDS, type ChatAlert } from "@relayrunner/email/catalog";
 import { sql } from "drizzle-orm";
 import {
   type AnySQLiteColumn,
@@ -2493,6 +2494,33 @@ export const notificationWorkspaceSetting = sqliteTable(
       .$defaultFn(() => new Date()),
   },
   (table) => [primaryKey({ columns: [table.userId, table.workspaceId, table.type] })],
+);
+
+// Where a workspace posts its alerts besides email (src/alerts/chat-channels.ts): a Telegram chat, or
+// a Slack or Discord channel. Its owners and admins add it on Settings › Notifications.
+export const chatChannel = sqliteTable(
+  "chat_channel",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    kind: text("kind", { enum: CHAT_KINDS }).notNull(),
+    // "v<key version>.<iv>.<ciphertext>" of a JSON ChatTarget: the webhook URL, or the bot's token
+    // and the chat.
+    target: text("target").notNull(),
+    // What the dashboard shows of it: the Telegram chat, or the webhook URL's last four characters.
+    hint: text("hint").notNull(),
+    alerts: text("alerts", { mode: "json" }).$type<ChatAlert[]>().notNull(),
+    createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
+    lastSentAt: integer("last_sent_at", { mode: "timestamp_ms" }),
+    // Why the last message didn't arrive, since when none has, and when it paused over that.
+    error: text("error"),
+    failingSince: integer("failing_since", { mode: "timestamp_ms" }),
+    pausedAt: integer("paused_at", { mode: "timestamp_ms" }),
+    ...timestamps,
+  },
+  (table) => [index("chat_channel_workspace_idx").on(table.workspaceId)],
 );
 
 // A third-party runner provider account a workspace connected for real usage and billing

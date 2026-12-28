@@ -23,14 +23,25 @@ export function sampleLiveJobs(now = Date.now()): LiveJobs {
   return {
     environments: [
       { key: RUNNERS.github2.key, label: RUNNERS.github2.label, detail: "GitHub-hosted" },
-      ...[RUNNERS.adaMbp, RUNNERS.studioMini, RUNNERS.ciBox].map(({ key, label }) => ({
-        key,
-        label,
-        detail: "",
-      })),
+      ...[RUNNERS.adaMbp, RUNNERS.studioMini, RUNNERS.ciBox, RUNNERS.build01].map(
+        ({ key, label }) => ({
+          key,
+          label,
+          detail: "",
+        }),
+      ),
       { key: "self-hosted:default", label: "Self-hosted", detail: "" },
     ],
     running: [
+      job({
+        id: 110,
+        name: "evals",
+        workflow: "Nightly",
+        environment: RUNNERS.build01.key,
+        labels: ["self-hosted", "gpu"],
+        startedAt: now - 21 * MIN - 12_000,
+        typical: { medianMs: 34 * MIN, p90Ms: 41 * MIN, samples: 24 },
+      }),
       job({
         id: 101,
         name: "test",
@@ -81,6 +92,14 @@ export function sampleLiveJobs(now = Date.now()): LiveJobs {
         queuedAt: now - 12 * MIN - 4_000,
       }),
       job({
+        id: 111,
+        name: "train",
+        workflow: "Models",
+        environment: "self-hosted:default",
+        labels: ["self-hosted", "gpu"],
+        queuedAt: now - 6 * MIN - 48_000,
+      }),
+      job({
         id: 104,
         repositoryId: REPOSITORIES["acme/api"],
         repository: "acme/api",
@@ -96,6 +115,16 @@ export function sampleLiveJobs(now = Date.now()): LiveJobs {
         queuedAt: now - 9_000,
       }),
     ],
+  };
+}
+
+/** The live jobs without build-01's, for the site's screenshots, which leave that runner out. */
+export function sampleSiteLiveJobs(): LiveJobs {
+  const { environments, running, queued } = sampleLiveJobs();
+  return {
+    environments: environments.filter((env) => env.key !== RUNNERS.build01.key),
+    running: running.filter((job) => job.environment !== RUNNERS.build01.key),
+    queued: queued.filter((job) => !job.labels.includes("gpu")),
   };
 }
 

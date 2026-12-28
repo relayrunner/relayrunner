@@ -1,8 +1,8 @@
 /**
  * Workspace integrations that stopped working and need someone in the workspace to fix them: the
  * App paused (suspended) on GitHub, a provider rejecting its API token, a provider's own price file
- * that can't be read (to the provider's workspace), a telemetry export or log
- * bucket that paused after days of failed sends, or GitHub minutes that can't be read while a
+ * that can't be read (to the provider's workspace), a telemetry export, log bucket or chat that
+ * paused after days of failed sends, or GitHub minutes that can't be read while a
  * GitHub step has a minutes limit. Unreadable minutes alone aren't one: GitHub already asks owners
  * to accept new permissions and the dashboard shows what's missing. With a limit, though, the
  * Router lets every job through (src/routing/minutes-rule.ts), so the limit is quietly off, or a
@@ -13,7 +13,7 @@
  * two reminders over a week, then quiet): to the workspace's owners and admins
  * (src/alerts/workspace-alerts.ts), and to operators in Slack.
  */
-import { and, eq, inArray, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   isUnreadReason,
@@ -21,7 +21,9 @@ import {
   type UnreadGitHubMinutes,
   type WorkspaceProblem,
 } from "@relayrunner/email";
+import { CHAT_NAMES } from "@relayrunner/email/catalog";
 import { providerName } from "@relayrunner/providers";
+import { chatChannels } from "../alerts/chat-channels.ts";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { installationSettingsUrl } from "../github/github.ts";
@@ -44,6 +46,7 @@ const KEYS = {
   prices: "integration:price-file",
   telemetry: "integration:telemetry-paused",
   logs: "integration:log-bucket-paused",
+  chat: "integration:chat-paused",
   minutes: "integration:github-minutes",
 };
 
@@ -56,7 +59,7 @@ export async function findIntegrationProblems(
   workspaceIds?: string[],
 ): Promise<IntegrationProblem[]> {
   const within = (column: AnySQLiteColumn) => workspaceIds && inArray(column, workspaceIds);
-  const [suspended, providers, exports, buckets, unread, priceFiles] = await Promise.all([
+  const [suspended, providers, exports, buckets, chats, unread, priceFiles] = await Promise.all([
     db
       .select({
         workspaceId: w.id,
@@ -89,6 +92,10 @@ export async function findIntegrationProblems(
       .select({ workspaceId: schema.logBucket.workspaceId })
       .from(schema.logBucket)
       .where(and(isNotNull(schema.logBucket.pausedAt), within(schema.logBucket.workspaceId))),
+    chatChannels(
+      db,
+      sql`${and(isNotNull(schema.chatChannel.pausedAt), within(schema.chatChannel.workspaceId))}`,
+    ),
     unreadGitHubMinutes(db, within(w.id)),
     unreadPriceFiles(db, within(schema.providerWorkspace.workspaceId)),
   ]);
@@ -127,6 +134,13 @@ export async function findIntegrationProblems(
       workspaceId,
       kind: "log-bucket-paused" as const,
       summary: "the log archive paused",
+    })),
+    ...chats.map(({ id, workspaceId, kind }) => ({
+      key: `${KEYS.chat}:${workspaceId}:${id}`,
+      workspaceId,
+      kind: "chat-paused" as const,
+      chat: CHAT_NAMES[kind],
+      summary: `alerts to ${CHAT_NAMES[kind]} paused`,
     })),
     ...unread.map(({ workspaceId, ...account }) => ({
       key: `${KEYS.minutes}:${workspaceId}`,

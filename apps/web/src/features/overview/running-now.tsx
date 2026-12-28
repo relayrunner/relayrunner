@@ -1,8 +1,9 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowRightIcon } from "lucide-react";
+import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
+import { useState } from "react";
 import { PublicRepoMark } from "@/components/public-repo";
-import { Clock, JobRow } from "@/components/runners-now";
+import { Clock, JobRow, QueuedRow } from "@/components/runners-now";
 import { Card } from "@/components/ui/card";
 import { authDisabled } from "@/lib/auth-client";
 import { useLiveRefresh } from "@/lib/live-refresh";
@@ -10,11 +11,13 @@ import { getLiveJobs, NO_LIVE_JOBS } from "@/lib/live-jobs";
 import { machinesQuery } from "@/lib/machines";
 import { queryClient } from "@/lib/query";
 import { hasOwnRunner, jobs, runningSummary } from "@/lib/running-now";
+import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { cn } from "@/lib/utils";
 
 // Once a minute, to keep the database load down.
 const REFRESH_MS = 60_000;
 const SHOWN = 3;
+const FOLDED_FLAG = "relayrunner:overview:running-now-folded";
 
 // Its own key: the Runners page's read answers no jobs when it fails, and this one has to say so.
 const runningNowQuery = queryOptions({
@@ -30,12 +33,17 @@ const DOT = {
   unknown: "bg-destructive",
 };
 
-/** Whether any job is running or queued right now, whatever range the rest of the page shows. */
+/**
+ * The jobs running and queued right now, whatever range the rest of the page shows, with what each
+ * queued one waits for. It folds to its first line, which stays as it was left in this browser.
+ */
 export function RunningNow() {
+  const [folded, setFolded] = useState(() => readFlag(FOLDED_FLAG));
   const { data, isError } = useQuery(runningNowQuery);
   // The Runners page lists the jobs only once the workspace has a runner of its own. History lists
   // them for everyone, so it's the link until that's known.
-  const ownRunners = hasOwnRunner(useQuery(machinesQuery).data?.machines);
+  const machines = useQuery(machinesQuery).data?.machines;
+  const ownRunners = hasOwnRunner(machines);
   useLiveRefresh(
     () => queryClient.refetchQueries({ queryKey: runningNowQuery.queryKey, exact: true }),
     { intervalMs: REFRESH_MS, enabled: !authDisabled },
@@ -50,7 +58,8 @@ export function RunningNow() {
     );
   const { tone, title } = runningSummary(data, isError);
   // After a failed read the last answer is old, so none of it is shown.
-  const { running, queued, environments } = isError || !data ? NO_LIVE_JOBS : data;
+  const live = isError || !data ? NO_LIVE_JOBS : data;
+  const { running, queued, environments } = live;
   const envs = new Map(environments.map((env) => [env.key, env]));
   const more = running.length - SHOWN;
   const link =
@@ -62,7 +71,30 @@ export function RunningNow() {
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-4">
         <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", DOT[tone])} />
-        <h2 className="text-base leading-5 font-semibold">{title}</h2>
+        <h2 className="text-base leading-5 font-semibold">
+          {running.length + queued.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={!folded}
+              onClick={() => {
+                saveFlag(FOLDED_FLAG, !folded);
+                setFolded(!folded);
+              }}
+              className="flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              {title}
+              <ChevronRightIcon
+                aria-hidden
+                className={cn(
+                  "size-4 text-muted-foreground transition-transform",
+                  !folded && "rotate-90",
+                )}
+              />
+            </button>
+          ) : (
+            title
+          )}
+        </h2>
         <span className="text-[13px] text-muted-foreground tabular-nums">
           {queued.length > 0 && (
             <>
@@ -92,19 +124,26 @@ export function RunningNow() {
           </Link>
         )}
       </div>
-      {running.slice(0, SHOWN).map((job) => (
-        <JobRow
-          key={job.id}
-          job={job}
-          from={job.startedAt}
-          detail={
-            <span className="truncate">
-              {job.repository}
-              <PublicRepoMark repository={job.repository} /> · {envs.get(job.environment)?.label}
-            </span>
-          }
-        />
-      ))}
+      {!folded &&
+        running.slice(0, SHOWN).map((job) => (
+          <JobRow
+            key={job.id}
+            job={job}
+            from={job.startedAt}
+            detail={
+              <span className="truncate">
+                {job.repository}
+                <PublicRepoMark repository={job.repository} /> · {envs.get(job.environment)?.label}
+              </span>
+            }
+          />
+        ))}
+      {/* Without the machines, a wait for one would read as having none. */}
+      {!folded &&
+        machines &&
+        queued
+          .slice(0, SHOWN)
+          .map((job) => <QueuedRow key={job.id} job={job} live={live} machines={machines} />)}
     </Card>
   );
 }

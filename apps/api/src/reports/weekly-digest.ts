@@ -6,7 +6,7 @@
  * The daily digest cron (src/index.ts) queues one installation task per workspace that finished a
  * job last week, so each workspace's reads run in their own invocation. Everything is read first
  * and the emails go last, so a task that throws and retries hasn't sent anything yet. Nothing is
- * stored. People turn it off in Account settings › Email, for all their workspaces or one, or for one
+ * stored. People turn it off in Settings › Notifications, for all their workspaces or one, or for one
  * workspace from the email's unsubscribe link.
  */
 import type {
