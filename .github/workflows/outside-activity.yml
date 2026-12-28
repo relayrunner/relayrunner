@@ -1,9 +1,12 @@
 name: Outside activity
 
 # Posts to #relayrunner-github in Slack when someone outside the team opens an issue or pull request
-# or comments on one. Kept the same in relayrunner/relayrunner and relayrunner/actions.
+# or comments on one, and starts a Claude review of each new pull request. Kept the same in
+# relayrunner/relayrunner and relayrunner/actions.
 #
 # Needs the org secret OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL, a Slack incoming webhook for the channel.
+# The review needs OUTSIDE_REVIEW_ROUTINE_URL and OUTSIDE_REVIEW_ROUTINE_TOKEN, from the API trigger of
+# the "RelayRunner Contributor Review" scheduled task on claude.ai. Its own GitHub trigger skips forks.
 # Reviews on a fork's pull request aren't covered: GitHub gives those runs no secrets.
 on:
   issues:
@@ -53,3 +56,23 @@ jobs:
             | {text: ., unfurl_links: false, unfurl_media: false}
           ' "$GITHUB_EVENT_PATH" |
             curl --fail-with-body --silent --show-error --retry 3 --json @- "$SLACK_WEBHOOK_URL"
+
+      # Runs after the Slack post because the review replies in that message's thread. It gets only the
+      # pull request's URL, never text a stranger wrote.
+      - name: Start a Claude review
+        if: github.event_name == 'pull_request_target' && github.event.action == 'opened'
+        env:
+          ROUTINE_URL: ${{ secrets.OUTSIDE_REVIEW_ROUTINE_URL }}
+          ROUTINE_TOKEN: ${{ secrets.OUTSIDE_REVIEW_ROUTINE_TOKEN }}
+        run: |
+          if [ -z "$ROUTINE_URL" ] || [ -z "$ROUTINE_TOKEN" ]; then
+            echo "::warning::No Claude review: the OUTSIDE_REVIEW_ROUTINE_URL and OUTSIDE_REVIEW_ROUTINE_TOKEN secrets aren't set."
+            exit 0
+          fi
+          # No --retry: the endpoint can't tell a repeat, so a retry could start a second review.
+          jq '{text: .pull_request.html_url}' "$GITHUB_EVENT_PATH" |
+            curl --fail-with-body --silent --show-error --max-time 60 --json @- \
+              --header "Authorization: Bearer $ROUTINE_TOKEN" \
+              --header "anthropic-version: 2023-06-01" \
+              --header "anthropic-beta: experimental-cc-routine-2026-04-01" \
+              "$ROUTINE_URL"
