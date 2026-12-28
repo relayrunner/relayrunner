@@ -39,6 +39,7 @@ import {
 } from "./job-sql.ts";
 import { PERSON, personOf } from "./run-filters.ts";
 import { d1Source, type JobSource, selectRows } from "./job-source.ts";
+import { savedStepSignals } from "./saved-step-signals.ts";
 import {
   and,
   eq,
@@ -207,7 +208,8 @@ export async function enqueueSignalRollups(env: Env, now = Date.now()) {
  * they were, and D1 bills each row written.
  */
 export async function rollUpSignals(db: Db, installationId: number, now = Date.now()) {
-  const [seen, prices] = await Promise.all([
+  const recent = utcDay(now - LATE_MS);
+  const [seen, prices, savedSteps] = await Promise.all([
     db
       .select({ day: day.day })
       .from(day)
@@ -215,12 +217,13 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
       .limit(1)
       .then(([row]) => row),
     pricing(db, installationId, now),
+    savedStepSignals(db, installationId, recent, utcDay(now)),
   ]);
   // The first run goes back LIVE_DAYS, in whole days.
-  const since = seen ? utcDay(now - LATE_MS) : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
+  const since = seen ? recent : utcDay(now) - (LIVE_DAYS - 1) * DAY_MS;
   const rows = new Rows();
   const source = d1Source(db, installationId);
-  await addAll({ db, source, ...prices, rows, installationId, since, filter: {} });
+  await addAll({ db, source, ...prices, rows, installationId, since, filter: {}, savedSteps });
   const stored = seen
     ? await db
         .select({ ...getTableColumns(day), day: sql<number>`${day.day}` })
@@ -240,6 +243,7 @@ export async function rollUpSignals(db: Db, installationId: number, now = Date.n
   const statements = [
     ...jsonStatements(d1, DELETE_SQL, gone, [installationId]),
     ...jsonStatements(d1, UPSERT_SQL, changed, [installationId]),
+    ...(savedSteps?.statements() ?? []),
   ];
   if (statements.length) await d1.batch(statements);
   return changed.length;
@@ -278,6 +282,8 @@ type Scope = {
   // Only reports have an end. Apply it to the completion that sets the signal's day.
   until?: number;
   filter: SignalFilter;
+  // Only the hourly rollup. Filtered reports and individual runs read their source directly.
+  savedSteps?: Awaited<ReturnType<typeof savedStepSignals>>;
   // For signalRuns: addJobs lists this repo's short, waiting and runner-failed jobs one at a time.
   perJob?: string;
 };
@@ -970,27 +976,32 @@ async function addSlowestJobs(scope: Scope) {
 // Finished jobs and their stored steps (job_timing.steps), for the step signals: serial-setup
 // and service-waits. Jobs that already ran steps at the same time are left out of both.
 async function addStepJobs(scope: Scope) {
-  const { source, installationId, filter } = scope;
+  const { source, installationId, filter, savedSteps } = scope;
   const found = await source.all<
     JobRow & {
       labels: string;
       runnerGroupName: string | null;
       completedAt: number;
       runMs: number;
-      steps: string;
+      stepKey?: string;
+      steps: string | null;
     }
   >(sql`
     select ${JOB_COLUMNS}, r.workflow_path as path, j.completed_at as "completedAt",
-      cast(j.steps as text) as steps
+      ${savedSteps?.columns ?? sql`cast(j.steps as text) as steps`}
     from job_timing j
     left join workflow_run r on r.id = j.run_id and r.run_attempt = j.run_attempt
       and r.installation_id = j.installation_id
     where j.installation_id = ${installationId} and ${jobInRange(scope)}
-      and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}`);
+      and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}
+      ${savedSteps?.exclude ?? sql``}`);
   for (const job of found) {
-    const signals = stepSignals(JSON.parse(job.steps) as StepTime[], job.runMs);
-    if (!signals.length) continue;
     const at = utcDay(job.completedAt);
+    const cached = job.stepKey ? savedSteps?.hits.get(job.stepKey) : undefined;
+    // Only a key in hits comes back without steps.
+    const signals = cached ?? stepSignals(JSON.parse(job.steps!) as StepTime[], job.runMs);
+    if (!cached && job.stepKey) savedSteps?.remember(at, job.stepKey, signals);
+    if (!signals.length) continue;
     const labels = JSON.parse(job.labels) as string[];
     const perMinute = rate(scope, labels, job.runnerGroupName, job.repositoryId, at);
     for (const [signal, seconds] of signals)
@@ -1007,6 +1018,7 @@ const PARALLEL_SETUP = new Set<Part>(["packages", "system", "images"]);
  * The step signals one job's stored steps show, each with the seconds it could save. A job whose
  * steps ran at the same time shows none: it already uses `background` or `parallel`. Older rows
  * don't mark those steps, so steps adding up to more than the job took count as that too.
+ * Bump VERSION in saved-step-signals.ts when changing these rules.
  */
 export function stepSignals(steps: StepTime[], jobMs: number): [SignalId, number][] {
   const total = steps.reduce((sum, [, seconds]) => sum + seconds, 0);
