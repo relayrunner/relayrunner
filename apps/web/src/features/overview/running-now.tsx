@@ -64,13 +64,13 @@ export function RunningNow() {
   const envs = new Map(environments.map((env) => [env.key, env]));
   const more = running.length - SHOWN;
   const link =
-    "ml-auto flex shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground";
+    "relative z-10 ml-auto flex shrink-0 items-center gap-1.5 text-[13px] text-muted-foreground hover:text-foreground";
   return (
     <Card
       aria-label="Right now"
       className="mb-4 gap-0 divide-y divide-line-soft overflow-hidden py-0"
     >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-4">
+      <div className="relative flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-4">
         <span aria-hidden className={cn("size-2.5 shrink-0 rounded-full", DOT[tone])} />
         <h2 className="text-base leading-5 font-semibold">
           {running.length + queued.length > 0 ? (
@@ -81,7 +81,11 @@ export function RunningNow() {
                 saveFlag(OPEN_FLAG, !open);
                 setOpen(!open);
               }}
-              className="flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              className={cn(
+                "flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
+                // Folded, the whole card opens it. The link sits above this.
+                !open && "after:absolute after:inset-0",
+              )}
             >
               {title}
               <ChevronRightIcon
