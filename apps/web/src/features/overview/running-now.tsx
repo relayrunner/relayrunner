@@ -81,11 +81,8 @@ export function RunningNow() {
                 saveFlag(OPEN_FLAG, !open);
                 setOpen(!open);
               }}
-              className={cn(
-                "flex items-center gap-1 rounded-md outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                // Folded, the whole card opens it. The link sits above this.
-                !open && "after:absolute after:inset-0",
-              )}
+              // A click anywhere on this line counts, except on the link, which sits above it.
+              className="flex items-center gap-1 rounded-md outline-none after:absolute after:inset-0 focus-visible:ring-[3px] focus-visible:ring-ring/50"
             >
               {title}
               <ChevronRightIcon
