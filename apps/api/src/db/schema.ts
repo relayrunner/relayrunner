@@ -1013,7 +1013,7 @@ export const jobReportDay = sqliteTable(
 );
 
 // How many jobs finished, by result, for Admin › Jobs (src/ingest/job-counts.ts). The hourly cron
-// rebuilds the last few hours of job_count (each installation per hour) from job_timing, so no
+// rebuilds the last few hours of job_count from job_rollup_hour and job_timing, so no
 // read grows with jobs. Kept as long as job_timing_daily. job_count_hour and job_count_day are no
 // longer written (a third of the writes for the same numbers); they purge empty by March 2027.
 // TODO: drop them then.

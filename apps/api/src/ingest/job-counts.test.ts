@@ -2,10 +2,12 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "../app.ts";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { jobCountReport, rebuildJobCounts } from "./job-counts.ts";
+import { finishedJobs, jobCountReport, rebuildJobCounts } from "./job-counts.ts";
 import { sql } from "drizzle-orm";
+import { rebuildJobRollup } from "./job-rollup.ts";
 import { recordJobTiming } from "./job-timings.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import * as testing from "../testing.ts";
 import { accessEnv, accessJwt } from "../testing-access.ts";
 
@@ -18,7 +20,6 @@ async function recordTiming(db: Db, message: Parameters<typeof recordJobTiming>[
   );
 }
 
-const HOUR_MS = 3_600_000;
 const MIGRATION = "20261113221716_job_count.sql";
 
 let env: Env;
@@ -103,6 +104,37 @@ describe("job counts", () => {
       { hour: new Date(hour), installationId, success: 1, failed: 2, cancelled: 0 },
       { hour: new Date(hour + HOUR_MS), installationId, success: 0, failed: 0, cancelled: 1 },
     ]);
+  });
+
+  test("includes late completions across midnight and jobs outside the rollup scheduler", async () => {
+    const db = createDb(env.DB);
+    const { installationId } = await workspace();
+    const other = await workspace();
+    const midnight = utcDay(Date.now()) - DAY_MS;
+    const from = midnight - HOUR_MS;
+    const to = from + 6 * HOUR_MS;
+    await deliver(installationId, { completedAt: from });
+    await deliver(installationId, { completedAt: midnight });
+    await deliver(other.installationId, { completedAt: from, conclusion: "failure" });
+    await rebuildJobRollup(db, installationId, from, to - HOUR_MS);
+    await db.insert(schema.jobRollupState).values({
+      installationId,
+      builtThrough: new Date(to - HOUR_MS),
+    });
+    await rebuildJobCounts(db, to);
+    expect(await finishedJobs(db, installationId, new Date(from), new Date(to))).toBe(2);
+    expect(await countsFor(other.installationId)).toMatchObject([
+      { hour: new Date(from), failed: 1 },
+    ]);
+
+    // The webhook marks the new UTC day dirty. The cap must see it before the rollup repairs it.
+    await deliver(installationId, { completedAt: midnight + 1, conclusion: "timed_out" });
+    await rebuildJobCounts(db, to);
+    expect(await countsFor(installationId)).toEqual([
+      { installationId, hour: new Date(from), success: 1, failed: 0, cancelled: 0 },
+      { installationId, hour: new Date(midnight), success: 1, failed: 1, cancelled: 0 },
+    ]);
+    expect(await finishedJobs(db, installationId, new Date(from), new Date(to))).toBe(3);
   });
 
   test("the report reads the range from the rollup and leaves out excluded installations", async () => {
@@ -202,6 +234,48 @@ describe("/api/admin/jobs", () => {
     const headers = new Headers({ cookie, "Cf-Access-Jwt-Assertion": await accessJwt() });
     return app.request(`/api/admin/jobs${query}`, { headers }, env);
   }
+
+  test("adds settled counts for both runner states to jobs in the unsettled hours", async () => {
+    const op = await testing.signInOperator(env);
+    const { installationId } = await workspace();
+    const db = createDb(env.DB);
+    const to = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
+    const from = to - 6 * HOUR_MS;
+    await deliver(installationId, { completedAt: from + HOUR_MS, conclusion: "failure" });
+    await deliver(installationId, { completedAt: from + 2 * HOUR_MS });
+    await deliver(installationId, { completedAt: to });
+    // Only the first hour is settled. The second has a stale success count.
+    await db.insert(schema.jobRollupState).values({
+      installationId,
+      builtThrough: new Date(from + 4 * HOUR_MS),
+      dirtyDays: [utcDay(from) - DAY_MS],
+    });
+    const row = {
+      installationId,
+      hour: new Date(from),
+      runner: "github:linux",
+      provider: "github",
+      labels: "[]",
+      runnerGroupName: "",
+      usageType: 0,
+      public: 0,
+      step: "",
+    };
+    await db.insert(schema.jobRollupHour).values([
+      { ...row, ran: 1, jobs: 4, succeeded: 3, failed: 1 },
+      { ...row, ran: 0, jobs: 2, cancelled: 2 },
+      { ...row, hour: new Date(from + HOUR_MS), ran: 1, jobs: 5, succeeded: 5 },
+    ]);
+    await rebuildJobCounts(db, to);
+    const res = await get("?days=1", op.cookie);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      installations: expect.arrayContaining([
+        expect.objectContaining({ installationId, success: 4, failed: 2, cancelled: 2 }),
+      ]),
+    });
+    expect((await get("?days=1", (await testing.signIn(env)).cookie)).status).toBe(403);
+  });
 
   test("leaves our own workspaces out unless asked", async () => {
     const op = await testing.signInOperator(env);
