@@ -16,6 +16,7 @@ import { DAY_MS } from "@/lib/job-times";
 import { providerColors } from "@/lib/provider-colors";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
+import { isOperator } from "@/lib/roles";
 import { minutes } from "@/lib/usage";
 import { SetupChip } from "@/features/provider/connection-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
@@ -99,7 +100,7 @@ function ProvidersPage() {
   const per = perOf(search);
   const setSearch = useSetSearch<ProvidersSearch>();
   const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
-  const { current } = Route.useRouteContext();
+  const { current, user } = Route.useRouteContext();
   const installed = useProviderApps(current.workspace.id);
   const { setup } = useProviderSetup(current.workspace.id);
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
@@ -191,6 +192,7 @@ function ProvidersPage() {
               connected={connected}
               extra={modalOn ? MODAL_ROW : undefined}
               methods={methods}
+              operator={isOperator(user)}
               status={
                 setup &&
                 ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
