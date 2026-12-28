@@ -61,7 +61,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { Fragment, type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
 import { limitSuggestion, planLimit } from "@/lib/running-limit";
 import { RunningLimitDialog } from "@/components/running-limit-dialog";
@@ -872,13 +872,7 @@ function StepRow({
             ) : null}
           </div>
         </div>
-        <div
-          className={cn(
-            "flex min-w-0 items-center gap-2 @max-[34rem]/order:col-start-2 @max-[34rem]/order:row-start-2",
-            // Keep machine slots under the runner. Only the usage bars need the full row.
-            step.key !== "machine" && "@max-[34rem]/order:col-end-[-1]",
-          )}
-        >
+        <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
           <UsageCell
             step={step}
             account={account}
@@ -1153,7 +1147,7 @@ const MONO = "font-mono text-[11px] whitespace-nowrap text-muted-foreground tabu
 /** A bar turns amber once usage reaches this share of what bounds it. */
 const WARN_AT = 0.8;
 
-/** A thin bar of usage against what bounds it: included minutes, or a dollar cap. */
+/** Usage against available slots, included minutes or a spend cap. */
 function Track({
   used,
   of,
@@ -1171,7 +1165,7 @@ function Track({
     <div
       role="img"
       aria-label={label}
-      className="relative h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-border"
+      className="relative h-1 min-w-4 flex-1 overflow-hidden rounded-full bg-border"
     >
       <div
         className={cn(
@@ -1342,10 +1336,7 @@ function UsageCell({
   return <Spent spent={hasSpendLimit(step.key) ? spent : null} />;
 }
 
-/**
- * Self-hosted capacity: one square per job slot, grouped by machine, filled while it runs a job.
- * Only online, unpaused machines count; a step narrowed to one kind counts only that kind.
- */
+/** Show current slot usage for the online, unpaused machines this step can use. */
 function Slots({ machines, runners }: { machines: Machine[] | null; runners?: MachineRunners }) {
   if (!machines) return <span className={MONO}>—</span>;
   const ready = machines.filter(
@@ -1356,45 +1347,49 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
       (!runners || machineRunnersOf(machine) === runners),
   );
   if (ready.length === 0) return <span className={MONO}>None online</span>;
-  const each = ready.map((machine) => ({
-    machine,
-    ...capacity(machine.status),
-  }));
+  const each = ready.map((machine) => {
+    const { slots, running } = capacity(machine.status);
+    return { machine, slots, busy: Math.min(running, slots) };
+  });
   const total = each.reduce((sum, m) => sum + m.slots, 0);
-  const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
+  const busy = each.reduce((sum, m) => sum + m.busy, 0);
+  const unit = total === 1 ? "slot" : "slots";
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-      {/* Up to twelve slots per line leave room for the count beside them in a full usage cell. */}
-      <div
-        role="img"
-        aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 max-w-[8.25rem] flex-wrap gap-[3px]"
-      >
-        {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
-        {each
-          .flatMap(({ machine, slots, running }) =>
-            Array.from({ length: slots }, (_, i) => ({
-              machine,
-              i,
-              busy: i < running,
-            })),
-          )
-          .sort((x, y) => Number(y.busy) - Number(x.busy))
-          .map(({ machine, i, busy }) => (
-            <span
-              key={`${machine.id}-${i}`}
-              title={machine.name}
-              className={cn(
-                "size-2 shrink-0 rounded-[2px]",
-                busy ? "bg-go" : "border border-muted-foreground/50",
-              )}
-            />
-          ))}
-      </div>
-      <span className={MONO}>
-        {total - busy} of {total} free
-      </span>
-    </div>
+    <>
+      <Track used={busy} of={total} tone="go" label={`${busy} of ${total} job ${unit} in use`} />
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              MONO,
+              "-my-1 py-1 underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+            )}
+          >
+            {n(busy)} / {n(total)} {unit} used
+            <span className="sr-only">, show slots by machine</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          collisionPadding={12}
+          aria-label="Slots by machine"
+          className="max-h-[var(--radix-popover-content-available-height)] overflow-y-auto text-xs"
+        >
+          <TipHead title={`${n(total - busy)} of ${n(total)} ${unit} free`} />
+          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
+            {each.map(({ machine, slots, busy }) => (
+              <Fragment key={machine.id}>
+                <dt className="text-muted-foreground wrap-anywhere">{machine.name}</dt>
+                <dd className="text-right tabular-nums">
+                  {n(slots - busy)} of {n(slots)} free
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }
 
