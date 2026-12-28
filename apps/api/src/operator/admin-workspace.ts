@@ -194,7 +194,7 @@ export async function workspaceJobs(
     // The providers that took jobs in the range, most jobs first.
     providers: [...byProvider]
       .map(([provider, jobs]) => ({ provider, jobs }))
-      .sort((a, b) => b.jobs - a.jobs),
+      .sort((a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider)),
   };
 }
 

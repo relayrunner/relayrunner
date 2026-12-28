@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { buildRouteDecisionHours } from "../ingest/route-decision-hours.ts";
@@ -8,7 +8,7 @@ import { DAY_MS, HOUR_MS } from "../time.ts";
 
 let env: Env;
 
-beforeAll(async () => {
+beforeEach(async () => {
   env = await testing.createTestEnv();
 });
 
@@ -61,6 +61,49 @@ describe("workspace jobs", () => {
     expect(await workspaceJobs(db, id, query, now)).toEqual(raw);
     expect(counts).toHaveBeenCalledTimes(1);
     counts.mockRestore();
+  });
+
+  test("keeps workspace and bar boundaries as coverage grows, including ties", async () => {
+    const { cookie } = await testing.signIn(env);
+    const {
+      workspace: { id },
+    } = await testing.createWorkspace(env, cookie, "Chart", "chart");
+    const { workspace: other } = await testing.createWorkspace(env, cookie, "Other", "other");
+    const db = createDb(env.DB);
+    const now = Date.UTC(2026, 11, 20, 12, 45);
+    const start = now - 7 * DAY_MS;
+    await db
+      .insert(schema.routeDecision)
+      .values([
+        decision(id, start - 1, "outside"),
+        decision(id, start, "machine"),
+        decision(id, now - 6 * HOUR_MS - 1, "github"),
+        decision(id, now - 6 * HOUR_MS, null),
+        decision(id, now - 2 * HOUR_MS, "blacksmith"),
+      ]);
+    await db
+      .insert(schema.routeDecision)
+      .values([
+        decision(id, now, "outside"),
+        decision(other.id, now - 2 * HOUR_MS, "other"),
+        decision(other.id, now - 1, "other"),
+      ]);
+    const query = { range: "7d", origin: start } as const;
+    const raw = await workspaceJobs(db, id, query, now);
+    expect(raw.providers.map(({ provider }) => provider)).toEqual([
+      "blacksmith",
+      "github",
+      "machine",
+    ]);
+    expect(raw.totals).toEqual({ routed: 3, notRouted: 1 });
+    expect(raw.buckets.slice(-3)).toMatchObject([
+      { providers: { github: 1 } },
+      { notRouted: 1 },
+      { providers: { blacksmith: 1 } },
+    ]);
+    await buildRouteDecisionHours(db, now);
+    expect(await workspaceJobs(db, id, query, now)).toEqual(raw);
+    expect((await workspaceJobs(db, "", query, now)).totals).toEqual({ routed: 0, notRouted: 0 });
   });
 
   test("splits routed jobs by provider, a bar at a time", async () => {

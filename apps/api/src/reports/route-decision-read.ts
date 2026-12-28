@@ -66,7 +66,7 @@ export function stretchesQuery(
 ) {
   const start = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
   const end = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
-  const own = workspaceId ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
+  const own = workspaceId !== undefined ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
   const walk =
     groupBy === "step"
       ? sql``
@@ -88,7 +88,7 @@ export function hoursQuery(
   workspaceId?: string,
   groupBy: "step" | "outcome" = "outcome",
 ) {
-  const own = workspaceId ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
+  const own = workspaceId !== undefined ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
   const outcome =
     groupBy === "step" ? sql`` : sql`${hours.outcome} as outcome, ${hours.reason} as reason,`;
   const since = sql`(${hours.hour} - ${buckets.origin})`;
