@@ -129,6 +129,10 @@ pub async fn run(
                 .current_dir(dir);
         }
         Launcher::Vm(isolation) => {
+            if let Err(e) = isolated::ensure_image(isolation).await {
+                report(update(JobState::Failed, Some(e.message), None));
+                return;
+            }
             let saves = run.job.as_ref().is_some_and(|j| j.saves_cache);
             lease = isolation
                 .cache
