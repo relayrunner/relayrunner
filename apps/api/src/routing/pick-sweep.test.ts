@@ -1,7 +1,12 @@
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { reportWaitingRelays, sweepTargets, UNCLAIMED_RELAYS_KEY } from "./pick-sweep.ts";
+import {
+  reportWaitingRelays,
+  sweepPicks,
+  sweepTargets,
+  UNCLAIMED_RELAYS_KEY,
+} from "./pick-sweep.ts";
 import { alertLine, takeHealthAlerts } from "../operator/health-issues.ts";
 import * as testing from "../testing.ts";
 
@@ -12,6 +17,30 @@ beforeAll(async () => {
 });
 
 const DAY = 24 * 60 * 60_000;
+
+test.skipIf(testing.onPostgres)("both rescue sweeps search only queued jobs", async () => {
+  const empty = await testing.createTestEnv();
+  const prepare = vi.spyOn(empty.DB, "prepare");
+  const calls = prepare.mock.calls;
+  try {
+    await sweepPicks(empty);
+  } finally {
+    prepare.mockRestore();
+  }
+
+  const queries = calls
+    .map(([query]) => query)
+    .filter((query) => query.includes("workflow_job") && query.includes("status"));
+  expect(queries).toHaveLength(2);
+  for (const query of queries) {
+    const plan = await empty.DB.prepare(`explain query plan ${query}`)
+      .bind(...(query.match(/\?/g) ?? []).map(() => 1))
+      .all<{ detail: string }>();
+    expect(plan.results.map(({ detail }) => detail)).toContainEqual(
+      expect.stringContaining("workflow_job_queued_idx"),
+    );
+  }
+});
 
 describe("sweepTargets", () => {
   test("sweeps each org, and only repos with a relay in the last day", async () => {

@@ -569,6 +569,10 @@ export const workflowJob = sqliteTable(
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The pick sweep's recent picks (src/routing/pick-sweep.ts).
     index("workflow_job_kind_created_idx").on(table.kind, table.githubCreatedAt),
+    // Rescue sweeps need only queued jobs. Runner cleanup still needs every recent pick.
+    index("workflow_job_queued_idx")
+      .on(table.kind, table.githubCreatedAt)
+      .where(sql`${table.status} = 'queued'`),
     // The jobs each machine is running, and clearing machine_id when a machine is deleted.
     index("workflow_job_machine_idx")
       .on(table.machineId, table.status)
