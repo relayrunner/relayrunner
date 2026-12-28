@@ -1,16 +1,17 @@
 /**
  * Admin › Jobs: how many jobs finished across every installation, by result, in one rollup per
- * installation and hour (src/db/schema.ts). The hourly cron rebuilds the last few hours from the
- * shared rollup and individual jobs. The report, the monthly job cap and the outsized-workspace
- * ping add up those counts.
+ * installation and hour (src/db/schema.ts). The hourly cron rebuilds the last few hours from
+ * job_timing's finished jobs, so the count costs a write per installation and hour rather than per
+ * job. The report, the monthly job cap and the outsized-workspace ping add those up, so they never
+ * read single jobs.
  */
-import { and, eq, gte, lt, notInArray, type SQL, sql } from "drizzle-orm";
+import { and, eq, gte, lt, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { countIf, FAILED, OK, PICK } from "../reports/job-sql.ts";
-import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
-import { ROLLUP_REBUILD_HOURS } from "./job-rollup-dirty.ts";
 
 const { jobCount } = schema;
+const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
 
 const RESULTS = ["success", "failed", "cancelled"] as const;
 type Result = (typeof RESULTS)[number];
@@ -24,49 +25,23 @@ export const FAILED_CONCLUSIONS = ["failure", "timed_out"];
 const REBUILD_HOURS = 6;
 
 /**
- * Rebuilds job_count for the last REBUILD_HOURS whole hours, with the same split as
+ * Rebuilds job_count for the last REBUILD_HOURS whole hours from job_timing, with the same split as
  * History: success, failed (failure or timed out), and anything else that ended as cancelled.
  * Skipped jobs and picks don't count. Rows that didn't change aren't written.
  */
 export async function rebuildJobCounts(db: Db, now = Date.now()) {
   const to = Math.floor(now / HOUR_MS) * HOUR_MS;
   const from = to - REBUILD_HOURS * HOUR_MS;
-  const lag = ROLLUP_REBUILD_HOURS * HOUR_MS;
   const t = schema.jobTiming;
-  // This cron also queues the rollups, so normally they're one hour behind. Their last
-  // ROLLUP_REBUILD_HOURS can still receive late jobs without a dirty mark. Read that whole
-  // tail once through job_timing_completed_idx, instead of one scan per installation.
-  const recent = to - HOUR_MS - lag;
-  const raw = (source: SQL, range: SQL) => sql`
-    select ${t.installationId}, ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(HOUR_MS))},
-      ${countIf(OK)}, ${countIf(FAILED)}, ${countIf(sql`not ${OK} and not ${FAILED}`)}
-    from ${source}
-    where ${range} and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
-    group by 1, 2`;
-  // Split the older hours at each installation's first unsettled hour. Missing state or a
-  // dirty day in that range sends both hours to job_timing. Keep the split and both reads
-  // in one statement so they see the same marks and jobs.
+  // A late completion can miss a shared rollup that is still building. Read the jobs
+  // directly and use native counts to avoid the per-row Postgres sum(boolean) function.
   await db.run(sql`
     insert into ${jobCount} (installation_id, hour, success, failed, cancelled)
-    with windows as materialized (
-      select i.id, case when s.built_through > ${from + lag}
-        and not exists (select 1 from json_each(s.dirty_days)
-          where cast(value as bigint) >= ${utcDay(from)} and cast(value as bigint) < ${recent})
-        then min(s.built_through - ${lag}, ${recent}) else ${from} end as raw_from
-      from github_installation i left join job_rollup_state s on s.installation_id = i.id
-    )
-    ${raw(sql`${t}`, sql`${t.completedAt} >= ${recent} and ${t.completedAt} < ${to}`)}
-    union all
-    ${raw(
-      sql`windows w cross join ${t}`,
-      sql`w.raw_from < ${recent} and ${t.installationId} = w.id
-        and ${t.completedAt} >= w.raw_from and ${t.completedAt} < ${recent}`,
-    )}
-    union all
-    select r.installation_id, r.hour, sum(r.succeeded), sum(r.failed), sum(r.cancelled)
-    from windows w cross join job_rollup_hour r
-    where w.raw_from > ${from} and r.installation_id = w.id
-      and r.hour >= ${from} and r.hour < w.raw_from
+    select ${t.installationId}, ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(HOUR_MS))},
+      ${countIf(OK)}, ${countIf(FAILED)}, ${countIf(sql`not ${OK} and not ${FAILED}`)}
+    from ${t}
+    where ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
+      and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
     group by 1, 2
     on conflict (installation_id, hour) do update set success = excluded.success,
       failed = excluded.failed, cancelled = excluded.cancelled

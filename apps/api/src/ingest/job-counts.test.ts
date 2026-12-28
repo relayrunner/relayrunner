@@ -46,6 +46,7 @@ type Job = {
 async function deliver(installationId: number, job: Job = {}) {
   const id = job.id ?? (jobIds += 1);
   const status = job.status ?? "completed";
+  const { conclusion = "success" } = job;
   const completedAt = job.completedAt ?? Date.now();
   await recordTiming(createDb(env.DB), {
     event: "workflow_job",
@@ -61,7 +62,7 @@ async function deliver(installationId: number, job: Job = {}) {
       name: "test",
       workflowName: "CI",
       status,
-      conclusion: status === "completed" ? (job.conclusion ?? "success") : null,
+      conclusion: status === "completed" ? conclusion : null,
       labels: job.labels ?? ["ubuntu-latest"],
       headBranch: "main",
       headSha: "abc",
@@ -106,35 +107,66 @@ describe("job counts", () => {
     ]);
   });
 
-  test("includes late completions across midnight and jobs outside the rollup scheduler", async () => {
+  test("keeps a completion that arrives while the shared rollup is catching up", async () => {
     const db = createDb(env.DB);
     const { installationId } = await workspace();
-    const other = await workspace();
-    const midnight = utcDay(Date.now()) - DAY_MS;
-    const from = midnight - HOUR_MS;
-    const to = from + 6 * HOUR_MS;
+    const from = utcDay(Date.now()) - DAY_MS;
+    const built = from + 5 * HOUR_MS;
+    await db.insert(schema.jobRollupState).values({ installationId, builtThrough: new Date(from) });
     await deliver(installationId, { completedAt: from });
-    await deliver(installationId, { completedAt: midnight });
-    await deliver(other.installationId, { completedAt: from, conclusion: "failure" });
-    await rebuildJobRollup(db, installationId, from, to - HOUR_MS);
-    await db.insert(schema.jobRollupState).values({
-      installationId,
-      builtThrough: new Date(to - HOUR_MS),
-    });
-    await rebuildJobCounts(db, to);
-    expect(await finishedJobs(db, installationId, new Date(from), new Date(to))).toBe(2);
-    expect(await countsFor(other.installationId)).toMatchObject([
-      { hour: new Date(from), failed: 1 },
-    ]);
+    await rebuildJobRollup(db, installationId, from, built);
 
-    // The webhook marks the new UTC day dirty. The cap must see it before the rollup repairs it.
-    await deliver(installationId, { completedAt: midnight + 1, conclusion: "timed_out" });
-    await rebuildJobCounts(db, to);
+    // The rollup has read this hour but hasn't advanced built_through yet. The delivery
+    // falls after the old watermark, so it doesn't mark the day dirty.
+    await deliver(installationId, { completedAt: from + 1, conclusion: "failure" });
+    await rebuildJobCounts(db, built);
+    const expected = [
+      { installationId, hour: new Date(from), success: 1, failed: 1, cancelled: 0 },
+    ];
+    expect(await countsFor(installationId)).toEqual(expected);
+    await db
+      .update(schema.jobRollupState)
+      .set({ builtThrough: new Date(built) })
+      .where(sql`installation_id = ${installationId}`);
+
+    // This is the last rebuild that can correct the hour.
+    await rebuildJobCounts(db, built + HOUR_MS);
+    expect(await countsFor(installationId)).toEqual(expected);
+  });
+
+  test("rebuilds exactly six whole hours across a UTC month boundary", async () => {
+    const db = createDb(env.DB);
+    const { installationId } = await workspace();
+    const midnight = Date.UTC(2026, 0, 1);
+    const from = midnight - 3 * HOUR_MS;
+    const to = midnight + 3 * HOUR_MS;
+    const older = {
+      installationId,
+      hour: new Date(from - HOUR_MS),
+      success: 7,
+      failed: 0,
+      cancelled: 0,
+    };
+    await db.insert(schema.jobCount).values(older);
+    await deliver(installationId, { completedAt: from - 1 });
+    await deliver(installationId, { completedAt: from });
+    await deliver(installationId, { completedAt: midnight - 1, conclusion: "timed_out" });
+    await deliver(installationId, { completedAt: midnight, conclusion: null });
+    await deliver(installationId, { completedAt: to - 1, conclusion: "neutral" });
+    await deliver(installationId, { completedAt: to });
+
+    await rebuildJobCounts(db, to + 1);
     expect(await countsFor(installationId)).toEqual([
+      older,
       { installationId, hour: new Date(from), success: 1, failed: 0, cancelled: 0 },
-      { installationId, hour: new Date(midnight), success: 1, failed: 1, cancelled: 0 },
+      { installationId, hour: new Date(midnight - HOUR_MS), success: 0, failed: 1, cancelled: 0 },
+      { installationId, hour: new Date(midnight), success: 0, failed: 0, cancelled: 1 },
+      { installationId, hour: new Date(to - HOUR_MS), success: 0, failed: 0, cancelled: 1 },
     ]);
-    expect(await finishedJobs(db, installationId, new Date(from), new Date(to))).toBe(3);
+    expect(
+      await finishedJobs(db, installationId, new Date(Date.UTC(2025, 11, 1)), new Date(midnight)),
+    ).toBe(9);
+    expect(await finishedJobs(db, installationId, new Date(midnight))).toBe(2);
   });
 
   test("the report reads the range from the rollup and leaves out excluded installations", async () => {
@@ -235,48 +267,6 @@ describe("/api/admin/jobs", () => {
     return app.request(`/api/admin/jobs${query}`, { headers }, env);
   }
 
-  test("adds settled counts for both runner states to jobs in the unsettled hours", async () => {
-    const op = await testing.signInOperator(env);
-    const { installationId } = await workspace();
-    const db = createDb(env.DB);
-    const to = Math.floor(Date.now() / HOUR_MS) * HOUR_MS;
-    const from = to - 6 * HOUR_MS;
-    await deliver(installationId, { completedAt: from + HOUR_MS, conclusion: "failure" });
-    await deliver(installationId, { completedAt: from + 2 * HOUR_MS });
-    await deliver(installationId, { completedAt: to });
-    // Only the first hour is settled. The second has a stale success count.
-    await db.insert(schema.jobRollupState).values({
-      installationId,
-      builtThrough: new Date(from + 4 * HOUR_MS),
-      dirtyDays: [utcDay(from) - DAY_MS],
-    });
-    const row = {
-      installationId,
-      hour: new Date(from),
-      runner: "github:linux",
-      provider: "github",
-      labels: "[]",
-      runnerGroupName: "",
-      usageType: 0,
-      public: 0,
-      step: "",
-    };
-    await db.insert(schema.jobRollupHour).values([
-      { ...row, ran: 1, jobs: 4, succeeded: 3, failed: 1 },
-      { ...row, ran: 0, jobs: 2, cancelled: 2 },
-      { ...row, hour: new Date(from + HOUR_MS), ran: 1, jobs: 5, succeeded: 5 },
-    ]);
-    await rebuildJobCounts(db, to);
-    const res = await get("?days=1", op.cookie);
-    expect(res.status).toBe(200);
-    expect(await res.json()).toMatchObject({
-      installations: expect.arrayContaining([
-        expect.objectContaining({ installationId, success: 4, failed: 2, cancelled: 2 }),
-      ]),
-    });
-    expect((await get("?days=1", (await testing.signIn(env)).cookie)).status).toBe(403);
-  });
-
   test("leaves our own workspaces out unless asked", async () => {
     const op = await testing.signInOperator(env);
     const theirs = await workspace();
@@ -295,7 +285,9 @@ describe("/api/admin/jobs", () => {
     expect(shown.days).toBe(1);
     expect(shown.internalWorkspaces).toBeGreaterThan(0);
     const ids = shown.installations.map((row) => row.installationId);
-    expect(ids).toContain(theirs.installationId);
+    expect(
+      shown.installations.find((row) => row.installationId === theirs.installationId),
+    ).toMatchObject({ success: 0, failed: 1, cancelled: 0 });
     expect(ids).not.toContain(ours.installationId);
 
     const all = (await (await get("?days=1&internal=1", op.cookie)).json()) as Body;
