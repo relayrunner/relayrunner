@@ -129,7 +129,7 @@ pub async fn run(
                 .current_dir(dir);
         }
         Launcher::Vm(isolation) => {
-            if let Err(e) = isolated::ensure_image(isolation).await {
+            if let Err(e) = isolated::ensure_image(isolation, &run.ended).await {
                 report(update(JobState::Failed, Some(e.message), None));
                 return;
             }
