@@ -423,28 +423,52 @@ async function addJobs(scope: Scope) {
   const { source, rows, installationId, perJob } = scope;
   const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
   const waited = sql`(${WAIT_MS} >= ${QUEUE_WAIT_MS} and not ${PICK})`;
-  // A run counts once, on its first counted job (job_timing_run_idx), even across midnight.
-  const first = sql`${timing.id} = (select min(k.id) from job_timing k
-    where k.run_id = ${timing.runId} and k.run_attempt = ${timing.runAttempt}
-      and k.started_at is not null and k.runner_name is not null
-      and coalesce(k.conclusion, '') <> 'skipped')`;
+  // Only the lowest job id in each attempt needs to check job_timing_run_idx for a lower one
+  // outside the window. CASE keeps that lookup to once per attempt even for a wide matrix.
+  // A drilldown lists jobs without counting runs.
+  const first = perJob
+    ? sql`false`
+    : sql`case when row_number() over (
+        partition by ${timing.runId}, ${timing.runAttempt} order by ${timing.id}
+      ) = 1 then not exists (
+        select 1 from job_timing k
+        where k.run_id = ${timing.runId} and k.run_attempt = ${timing.runAttempt} and k.id < ${timing.id}
+          and k.started_at is not null and k.runner_name is not null
+          and coalesce(k.conclusion, '') <> 'skipped'
+      ) end`;
   const sumIf = (condition: SQL, value: SQL) =>
     sql`sum(case when ${condition} then ${value} else 0 end)`;
   // Re-runs count as their own trigger. The workflow's file comes from the run, since job_timing
   // doesn't know it, and the machine is the one every job ran on, if there was one. The job and run
   // ids are for `perJob`.
   // The run's installation keeps Postgres from reading every workspace's runs for the join.
+  const jobs = sql`
+    select ${timing.id}, ${timing.runId}, ${timing.runAttempt}, ${timing.repositoryId},
+      ${timing.repositoryFullName}, ${timing.workflowName}, ${timing.name}, ${timing.labels},
+      ${timing.runnerGroupName}, ${timing.machineId}, ${timing.queuedAt}, ${timing.startedAt},
+      ${timing.completedAt}, ${timing.conclusion}, ${timing.ranSteps}, ${first} as first_job,
+      ${PERSON} as person, ${run.headBranch} as branch, ${run.workflowPath}, ${run.pullRequestNumber},
+      case when ${run.runAttempt} > 1 then 'rerun' else ${run.event} end as trigger
+    from ${timing}
+    left join ${run} on ${run.id} = ${timing.runId} and ${run.runAttempt} = ${timing.runAttempt}
+      and ${run.installationId} = ${timing.installationId}
+    where ${timing.installationId} = ${installationId} and ${jobInRange(scope, sql`${timing.completedAt}`)}
+      and ${RAN_ON_RUNNER} and ${matching(scope.filter, '"workflow_run"')}
+      ${
+        perJob
+          ? sql`and ${timing.repositoryFullName} = ${perJob}
+              and (${isShort} or ${waited} or ${RUNNER_FAILED})`
+          : sql``
+      }`;
   const found = await source.all<JobGroup>(sql`
     select ${timing.completedAt} - ${timing.completedAt} % ${sql.raw(String(DAY_MS))} as day,
       ${timing.repositoryId} as "repositoryId", ${timing.workflowName} as workflow,
       ${timing.name} as job, ${LABELS_TEXT} as labels,
       ${timing.runnerGroupName} as "runnerGroupName",
-      ${PERSON} as person, ${run.headBranch} as branch,
-      case when ${run.runAttempt} > 1 then 'rerun' else ${run.event} end as trigger,
-      ${run.pullRequestNumber} as "pullRequestNumber",
+      person, branch, trigger, pull_request_number as "pullRequestNumber",
       max(${timing.repositoryFullName}) as repository,
-      max(${run.workflowPath}) as "workflowPath",
-      count(*) as jobs, ${countIf(first)} as runs, sum(${DURATION_MS}) as "runMs",
+      max(workflow_path) as "workflowPath",
+      count(*) as jobs, ${countIf(sql`first_job`)} as runs, sum(${DURATION_MS}) as "runMs",
       sum(${BILLED_MINUTES}) as billed,
       ${countIf(isShort)} as "shortJobs", ${sumIf(isShort, DURATION_MS)} as "shortRunMs",
       ${sumIf(isShort, BILLED_MINUTES)} as "shortBilled",
@@ -457,17 +481,7 @@ async function addJobs(scope: Scope) {
         then min(${timing.machineId}) end as "machineId",
       min(${timing.id}) as "jobId", min(${timing.runId}) as "runId",
       min(${timing.runAttempt}) as "runAttempt"
-    from ${timing}
-    left join ${run} on ${run.id} = ${timing.runId} and ${run.runAttempt} = ${timing.runAttempt}
-      and ${run.installationId} = ${timing.installationId}
-    where ${timing.installationId} = ${installationId} and ${jobInRange(scope, sql`${timing.completedAt}`)}
-      and ${RAN_ON_RUNNER} and ${matching(scope.filter, '"workflow_run"')}
-      ${
-        perJob
-          ? sql`and ${timing.repositoryFullName} = ${perJob}
-              and (${isShort} or ${waited} or ${RUNNER_FAILED})`
-          : sql``
-      }
+    from (${jobs}) as job_timing
     group by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10${perJob ? sql`, ${timing.id}` : sql``}`);
   // The folders each run's pull request changed, when we read them. Only the Breakdown shows them.
   const pullRequests: PullRequests = perJob ? new Map() : await readPullRequests(scope, found);

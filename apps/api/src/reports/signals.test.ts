@@ -771,6 +771,36 @@ describe("GET /api/signals", () => {
     });
   });
 
+  test("counts each attempt on the day of its lowest eligible job id across rollups", async () => {
+    const ctx = await connectedWorkspace();
+    const { start, end } = lastUtcDays(1, NOW - 86_400_000);
+    const midnight = (NOW - start) / MINUTE;
+    const runId = await runWithJob(ctx, { start: midnight + 10, minutes: 5 });
+    await job(ctx, { runId, start: midnight, minutes: 6 });
+    await job(ctx, { runId, start: midnight, minutes: 7 });
+    await rerun(ctx, runId, 2, midnight - 10);
+    const retry = { runId, runAttempt: 2, start: midnight - 10, minutes: 4 };
+    await job(ctx, { ...retry, conclusion: "skipped" });
+    await job(ctx, { ...retry, runnerName: null });
+    await job(ctx, retry);
+    await job(ctx, retry);
+
+    // The hourly refresh no longer sees the first job in its window.
+    const db = createDb(env.DB);
+    await rollUpSignals(db, ctx.installationId, end - MINUTE);
+    await rollUpSignals(db, ctx.installationId, end - MINUTE);
+    const range = `/signals?from=${start}&to=${end}`;
+    for (const path of [range, `${range}&repo=acme/app`]) {
+      const res = await testing.call(env, path, ctx.cookie);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        totals: { jobs: 4, minutes: 21 },
+        breakdown: { workflow: { rows: [{ name: "CI", runs: 1, minutes: 21 }] } },
+      });
+    }
+    expect((await testing.call(env, range, "")).status).toBe(401);
+  });
+
   test("leaves the breakdown out with breakdown=0, keeping the signals", async () => {
     const ctx = await connectedWorkspace();
     await runWithJob(ctx, { start: 60, minutes: 30, startedByLogin: "ana" });
