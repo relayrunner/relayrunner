@@ -544,6 +544,18 @@ describe("webhook queue consumer", () => {
       log.mockRestore();
     });
 
+    test("a job queued again after its runner started isn't ended or sent twice", async () => {
+      claim.mockReset().mockResolvedValueOnce("already_sent");
+      reroute.mockClear();
+      run.mockClear();
+      endJob.mockClear();
+      const outcome = await consumer.processWebhook(routeEnv(), workflowJob(["rr-abcdefabcdef"]));
+      expect(outcome).toMatchObject({ handler: "route_job", result: "already_sent" });
+      expect(reroute).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      expect(endJob).not.toHaveBeenCalled();
+    });
+
     test("the machine hears that its job is over, so a runner that hangs can be stopped", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
       const send = (action: string, runnerId: number | null) => {
