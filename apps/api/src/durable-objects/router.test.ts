@@ -396,6 +396,12 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.route(hosted(5, []))).toMatchObject({ step: "beam" });
     });
 
+    test("remembers the jobs it sent when the object is evicted", async () => {
+      await Promise.all([1, 2].map((id) => router.route(hosted(id))));
+      const woken = new Router(state.ctx as never, env);
+      expect(await woken.route(hosted(3))).toMatchObject({ runner: "ubuntu-latest" });
+    });
+
     test("passes jobs on while Beam is paused or out of credit", async () => {
       beam.readBeamAccount.mockResolvedValue({ ...account, outOfCredit: true });
       expect(await router.route(hosted(1))).toMatchObject({

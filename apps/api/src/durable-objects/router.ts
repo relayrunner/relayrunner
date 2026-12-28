@@ -922,6 +922,7 @@ export class Router extends AppObject {
       async (key, label) => {
         const reading = key === "beam" ? await beamAccount() : null;
         if (!reading) return null;
+        await this.runningRoom.load();
         return this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
           beamFull(reading, held, label),
         );

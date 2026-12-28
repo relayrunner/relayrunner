@@ -185,7 +185,8 @@ export class RunningRoom {
   /**
    * Holds a place for a pick's job on `label`, unless `limitOn` says what stops it. It's given the
    * labels of the jobs other picks sent somewhere that aren't among the `seen` ones yet. Nothing in
-   * here waits, so no other pick can count the same room before this one holds it.
+   * here waits, so no other pick can count the same room before this one holds it. `load` the stored
+   * holds first.
    */
   place(
     pick: string,
@@ -216,7 +217,8 @@ export class RunningRoom {
     if (this.loaded) await this.storage.put(HOLDS_KEY, this.holds);
   }
 
-  private load() {
+  /** Reads the holds stored before the Router was last evicted, and has `settle` store new ones. */
+  load(): Promise<void> {
     this.loaded ??= this.storage.get<Map<string, RunningHold>>(HOLDS_KEY).then(
       (stored) => {
         for (const [id, hold] of stored ?? []) if (!this.holds.has(id)) this.holds.set(id, hold);
