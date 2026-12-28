@@ -102,6 +102,11 @@ function machineLink(machine: Machine, io: () => Promise<void>) {
       await io();
       machine.holds.delete(routeId);
     },
+    // A sent job's runner is always there in this model.
+    stillSent: async () => {
+      await io();
+      return true;
+    },
     setWaiting: async () => io(),
     spilled: async () => io(),
   };

@@ -525,10 +525,9 @@ async function dispatchRoute(
       installationId: message.installationId,
       repo: message.repository.fullName,
     }));
-  // Waiting for a machine slot: the Router sends it once a machine has room.
-  if (route === "waiting") return { ...handled, result: "waiting" };
-  // Its machine is already starting it.
-  if (route === "taken") return { ...handled, result: "already_sent" };
+  // The Router has it in hand. "waiting": it sends the job once a machine has room. "already_sent":
+  // GitHub queued the job again after its machine started a runner for it.
+  if (typeof route === "string") return { ...handled, result: route };
   if (!route) {
     // Nothing will ever take a job on a label our relay made for this very run (a re-run the
     // Router can't route again, #661): end it with the reason instead of leaving it queued for

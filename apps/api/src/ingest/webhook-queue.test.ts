@@ -624,7 +624,7 @@ describe("webhook queue consumer", () => {
 
     test("a queued webhook that comes again once the machine has the job doesn't end it", async () => {
       const log = vi.spyOn(console, "log").mockImplementation(() => {});
-      claim.mockReset().mockResolvedValueOnce("taken");
+      claim.mockReset().mockResolvedValueOnce("already_sent");
       reroute.mockReset().mockResolvedValue(null);
       endJob.mockClear();
       run.mockClear();

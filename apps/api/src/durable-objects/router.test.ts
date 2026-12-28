@@ -15,11 +15,16 @@ const github = vi.hoisted(() => ({
   listRunners: vi.fn(),
   addRunnerLabels: vi.fn(),
   orgAppSlugs: vi.fn(),
+  jobStatus: vi.fn(),
 }));
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/github-app.ts")>()),
   appInstallationToken: async () => "ghs_test",
   orgAppSlugs: github.orgAppSlugs,
+}));
+vi.mock("../github/actions-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
+  workflowJobStatus: github.jobStatus,
 }));
 vi.mock("../github/repos-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/repos-api.ts")>()),
@@ -60,6 +65,8 @@ describe("Router: jobs wait for a full machine", () => {
   );
   const spilled = vi.fn(async (_at: number) => {});
   const dropHold = vi.fn(async (_routeId: string) => {});
+  const forgetSent = vi.fn(async (_routeId: string) => {});
+  const stillSent = vi.fn(async (_routeId: string, _jobId: number) => true);
   // How many jobs the machine was told wait on it, in order.
   const counts = () => setWaiting.mock.calls.map(([workspace, jobs]) => [workspace, jobs.length]);
 
@@ -95,6 +102,8 @@ describe("Router: jobs wait for a full machine", () => {
           setWaiting,
           spilled,
           dropHold,
+          stillSent,
+          forgetSent,
         }),
       },
     } as unknown as Env;
@@ -509,12 +518,12 @@ describe("Router: jobs wait for a full machine", () => {
     expect(await router.usage()).toMatchObject({ dayCount: 2, monthCount: 2, monthRouted: 2 });
   });
 
-  test("a job its machine started is taken when its queued webhook comes again", async () => {
+  test("a job its machine started is already sent when its queued webhook comes again", async () => {
     running = 0;
     const routeId = (await router.route(job(1))).runner!.slice(3);
     expect(await router.claim(routeId, queued(1, 41))).toMatchObject({ id: routeId });
     await router.release(routeId);
-    expect(await router.claim(routeId, queued(1, 41))).toBe("taken");
+    expect(await router.claim(routeId, queued(1, 41))).toBe("already_sent");
     // A re-run is another job, which reroute handles.
     expect(await router.claim(routeId, queued(1, 42))).toBeNull();
   });
@@ -788,6 +797,98 @@ describe("Router: jobs wait for a full machine", () => {
     running = 0;
     await router.alarm();
     expect(run).not.toHaveBeenCalled();
+  });
+
+  test("a skipped job on the label doesn't lose the place of the job that runs", async () => {
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    // GitHub reports the skipped one first.
+    await router.dropWaiting(routeId, queued(1, 41));
+    // Its own late `queued` doesn't get it a machine either.
+    expect(await router.claim(routeId, queued(1, 41))).toBeNull();
+    // It may have been the only one, so a free machine isn't held for it.
+    running = 0;
+    await router.alarm();
+    expect((await router.line()).jobs).toEqual([]);
+    expect([...state.data.keys()]).not.toContain(`route:${routeId}`);
+    expect(await router.claim(routeId, queued(1, 42))).toBe("waiting");
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0]![0].route).toMatchObject({ id: routeId, jobId: 42 });
+  });
+
+  describe("a job GitHub queues again once its environment lets it go", () => {
+    let routeId: string;
+
+    beforeEach(async () => {
+      github.jobStatus.mockReset().mockResolvedValue("queued");
+      stillSent.mockReset().mockResolvedValue(true);
+      running = 0;
+      routeId = (await router.route(job(1))).runner!.slice(3);
+      await router.claim(routeId, queued(1, 42));
+      await router.release(routeId);
+    });
+
+    test("is left to the runner its machine started", async () => {
+      expect(await router.claim(routeId, queued(1, 42))).toBe("already_sent");
+      expect(stillSent).toHaveBeenCalledWith(routeId, 42);
+      expect(run).not.toHaveBeenCalled();
+      // Another job on the label still gets nothing.
+      expect(await router.claim(routeId, queued(1, 43))).toBeNull();
+    });
+
+    test("gets another runner when that one is over", async () => {
+      stillSent.mockResolvedValue(false);
+      expect(await router.claim(routeId, queued(1, 42))).toBe("waiting");
+      expect(forgetSent).toHaveBeenCalledWith(routeId);
+      expect(run).toHaveBeenCalledOnce();
+      expect(run.mock.calls[0]![0].route).toMatchObject({ id: routeId, jobId: 42 });
+    });
+
+    test("gets one runner when the webhook comes twice at once", async () => {
+      stillSent.mockResolvedValue(false);
+      // Both ask GitHub before either puts the job back in line.
+      let asked = 0;
+      let both!: () => void;
+      const done = new Promise<void>((resolve) => (both = resolve));
+      github.jobStatus.mockImplementation(async () => {
+        if (++asked === 2) both();
+        await done;
+        return "queued";
+      });
+      // One at a time, as a Durable Object runs them.
+      let last: Promise<unknown> = Promise.resolve();
+      const blockConcurrencyWhile = <T>(fn: () => Promise<T>) => {
+        const next = last.then(fn);
+        last = next;
+        return next;
+      };
+      const locked = new Router({ ...state.ctx, blockConcurrencyWhile } as never, env);
+      const claims = [1, 2].map(() => locked.claim(routeId, queued(1, 42)));
+      expect((await Promise.all(claims)).toSorted()).toEqual(["already_sent", "waiting"]);
+      expect(run).toHaveBeenCalledOnce();
+    });
+
+    test("waits its full day in line after a long approval", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      try {
+        stillSent.mockResolvedValue(false);
+        running = 1;
+        vi.advanceTimersByTime(23.5 * 60 * 60_000);
+        expect(await router.claim(routeId, queued(1, 42))).toBe("waiting");
+        vi.advanceTimersByTime(60 * 60_000);
+        await router.alarm();
+        expect(state.data.has(`wait:${routeId}`)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    test("gets no runner when GitHub says it already ran", async () => {
+      stillSent.mockResolvedValue(false);
+      github.jobStatus.mockResolvedValue("completed");
+      expect(await router.claim(routeId, queued(1, 42))).toBe("already_sent");
+      expect(run).not.toHaveBeenCalled();
+      expect(state.data.has(`wait:${routeId}`)).toBe(false);
+    });
   });
 
   test("a re-run of failed jobs on its old label waits for a full machine too", async () => {
