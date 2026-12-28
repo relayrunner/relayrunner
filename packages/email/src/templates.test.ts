@@ -11,6 +11,7 @@ import {
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
+  weeklyDigestText,
   type WeeklyDigestInput,
 } from "./index.ts";
 import { compact, limitText, usd } from "./weekly-digest.ts";
@@ -639,6 +640,20 @@ describe("templates", () => {
         "List-Unsubscribe": "<https://app.example/api/unsubscribe/t>",
         "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       });
+    });
+
+    it("says the same to a chat, under the workspace's name and without an unsubscribe link", () => {
+      const { text } = renderWeeklyDigestEmail(digest);
+      const chat = weeklyDigestText(digest);
+      const [first, ...rest] = chat.split("\n");
+      expect(first).toBe("[Acme <&> Co] Your CI last week, Nov 23 – 29");
+      expect(rest.join("\n")).toBe(
+        text.slice(text.indexOf("\n") + 1, text.indexOf("\n\nUnsubscribe")),
+      );
+      expect(rest.at(-1)).toBe("Open usage: https://app.example/usage?workspace=acme");
+      expect(chat).toContain("12.4K CI minutes, 1,284 runs, 94% passed, $35 spend at list prices.");
+      // Short enough for Discord, which takes the least.
+      expect(chat.length).toBeLessThan(1_000);
     });
 
     it("hides empty sections and leaves the headers off a local http link", () => {

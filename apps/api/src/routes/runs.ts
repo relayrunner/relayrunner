@@ -6,6 +6,7 @@ import { requireWorkspace } from "../middleware/workspace.ts";
 import { recentJobs } from "../reports/job-times.ts";
 import { workflowJobSteps } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
+import { cached } from "../report-cache.ts";
 import { withJobSource } from "../reports/job-source.ts";
 import { jobSource, listRuns, liveJobs, runJobs } from "../reports/runs.ts";
 import { runFilterOptions } from "../reports/run-filters.ts";
@@ -18,6 +19,8 @@ import { AppError } from "@relayrunner/errors";
 
 const Id = z.coerce.number().int().positive();
 const FILTER_WINDOW = { maxDays: JOB_TIMING_RETENTION_DAYS, defaultDays: 14 };
+// Less than a running job's panel waits between reads, so what it shows is never two reads old.
+const STEPS_MS = 4_000;
 const RunParams = z.object({ repositoryId: Id, runId: Id, runAttempt: Id });
 
 // The History page: the workspace's workflow runs in a window (?from=&to=, or the last ?days=N,
@@ -62,8 +65,16 @@ export const runRoutes = new Hono<AppEnv>()
     if (!jobId.success) throw new AppError("INVALID_REQUEST");
     const source = await jobSource(c.var.db, c.var.workspace.id, jobId.data);
     if (!source) throw new AppError("NOT_FOUND");
-    const token = await appInstallationToken(c.env, source.installationId);
-    return c.json({ steps: await workflowJobSteps(token, source.repository, jobId.data) });
+    const read = async () => {
+      const token = await appInstallationToken(c.env, source.installationId);
+      return workflowJobSteps(token, source.repository, jobId.data);
+    };
+    // Everyone watching a running job shares one read of it. A finished one is read again: the
+    // dashboard keeps that answer, so it can't be one from while the job ran.
+    const steps = source.completedAt
+      ? await read()
+      : await cached(`job-steps:${c.var.workspace.id}:${jobId.data}`, STEPS_MS, read);
+    return c.json({ steps });
   })
   .get("/jobs/:jobId/failure", requireUser, requireWorkspace, async (c) => {
     const jobId = Id.safeParse(c.req.param("jobId"));

@@ -246,6 +246,8 @@ function settingsSentence(item: ActivityItem) {
       return {
         added: `started posting alerts to ${name}`,
         alerts: `changed which alerts go to ${name}`,
+        paused: `paused alerts to ${name}`,
+        resumed: `resumed alerts to ${name}`,
         removed: `stopped posting alerts to ${name}`,
       }[item.data.change];
     }

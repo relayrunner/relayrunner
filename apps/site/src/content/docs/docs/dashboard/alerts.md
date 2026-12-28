@@ -41,12 +41,18 @@ Check the provider's status page first, then your plan limits and billing there.
 
 Your workspace can also post its alerts to Telegram, Slack or Discord. An owner or admin adds a chat in **Settings → Notifications → Chat** and picks which alerts go there:
 
-- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. Then paste the bot's token and the chat's ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`. To get the messages yourself, start a chat with the bot first and use your own chat ID.
+- **Telegram**: make a bot with [@BotFather](https://t.me/BotFather) and add it to the group or channel. To get the messages yourself, start a chat with the bot instead. Then paste the bot's token. The chats the bot heard from in the last day show up in a menu, and you pick one. If yours isn't there, press **Enter a chat ID** and type its ID, such as `-1001234567890`, or a public channel's name, such as `@your_channel`.
 - **Slack or Discord**: make an incoming webhook for the channel and paste its URL. To post to a Discord thread, add `?thread_id=` and the thread's ID to the end.
 
 Adding a chat posts a first message there, and saves the chat once that message arrives. The token or webhook is stored encrypted and never shown again. A workspace can post to up to 5 chats.
 
-A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Send a test** to start it again. If the token or webhook URL changed, remove the chat and add it again.
+Each chat shows how many alerts it gets, and whether it's failing or paused. Open that menu to see or change which ones. **Pause** stops its alerts until you press **Resume**. Emails still go out.
+
+A chat gets an alert when its email goes out, with the same reminders, whatever each person chose for their own email. When a message can't be delivered, the Chat card says why. After three days or more without one getting through, the chat pauses and owners and admins get an email. Fix the bot or webhook, then press **Resume**, which posts a test message and starts the chat again once it arrives. If the token or webhook URL changed, remove the chat and add it again.
+
+A chat can also get the **weekly CI digest**: on Mondays, last week's CI minutes, runs, spend and what changed, as the email says them. Tick **Weekly CI digest** when you add the chat, or later in its alerts menu.
+
+**Failed jobs** only go to chats, and they're off until you turn them on. Every 15 minutes, a chat that asks for them gets one message with the jobs that failed on a repo's default branch, with links to the first 5. Runs for pull requests aren't included.
 
 ## Ask an agent or the CLI
 

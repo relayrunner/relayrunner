@@ -72,7 +72,13 @@ fn colored() -> bool {
 }
 
 pub(crate) fn write(text: &str) {
-    if to_stderr() {
+    write_to(to_stderr(), text);
+}
+
+/// `connect` prints with this, never println! or eprintln!. Those panic when a write fails, which
+/// ends every job: on a full disk when the output goes to a file, or once whatever read it closed.
+pub(crate) fn write_to(stderr: bool, text: &str) {
+    if stderr {
         let mut err = std::io::stderr().lock();
         let _ = err.write_all(text.as_bytes());
         let _ = err.flush();

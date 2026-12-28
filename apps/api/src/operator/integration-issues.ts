@@ -13,7 +13,7 @@
  * two reminders over a week, then quiet): to the workspace's owners and admins
  * (src/alerts/workspace-alerts.ts), and to operators in Slack.
  */
-import { and, eq, inArray, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
 import type { AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 import {
   isUnreadReason,
@@ -92,9 +92,10 @@ export async function findIntegrationProblems(
       .select({ workspaceId: schema.logBucket.workspaceId })
       .from(schema.logBucket)
       .where(and(isNotNull(schema.logBucket.pausedAt), within(schema.logBucket.workspaceId))),
+    // One that someone paused has no failures from before it.
     chatChannels(
       db,
-      sql`${and(isNotNull(schema.chatChannel.pausedAt), within(schema.chatChannel.workspaceId))}`,
+      sql`${and(lt(schema.chatChannel.failingSince, schema.chatChannel.pausedAt), within(schema.chatChannel.workspaceId))}`,
     ),
     unreadGitHubMinutes(db, within(w.id)),
     unreadPriceFiles(db, within(schema.providerWorkspace.workspaceId)),

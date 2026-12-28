@@ -1,5 +1,18 @@
 # relayrunner
 
+## 0.44.2
+
+### Patch Changes
+
+- e2a9c79: After a restart, a Mac that runs jobs in VMs starts Apple's container tool by itself when `connect` or the Mac app opens. Before, the app ran jobs on the Mac itself, and Linux jobs skipped it, until you ran `container system start`.
+
+## 0.44.1
+
+### Patch Changes
+
+- 432ad4a: `relayrunner init` recognises Beam labels, such as `beam-4vcpu-ubuntu-2404`, and keeps them as a job's fallback.
+- b49ed4e: `relayrunner connect` keeps running when its output can't be written, such as to a log file on a full disk. It also deletes what it no longer needs from `~/.relayrunner`: older versions of GitHub's runner, unfinished downloads, unused job slots, files and stopped VMs left by jobs that were cut short, and the runner's logs after 7 days or 50 MB a slot. `isolated.log` starts over at 5 MB.
+
 ## 0.44.0
 
 ### Minor Changes

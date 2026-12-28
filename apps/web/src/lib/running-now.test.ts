@@ -1,6 +1,7 @@
 import { describe, expect, test } from "vitest";
 import { type LiveJob, NO_LIVE_JOBS } from "@/lib/live-jobs";
 import { busyText, hasOwnRunner, runningSummary } from "@/lib/running-now";
+import { currentStep } from "@/lib/runs";
 
 const job = {} as LiveJob;
 
@@ -52,4 +53,25 @@ describe("busyText", () => {
     expect(busyText(jobs, MIN)).toBe(", next slot in about 3:00");
     expect(busyText([on("a", 0, null), on("b", 0, null)], MIN)).toBe("");
   });
+});
+
+test("a job's current step goes by its place, not GitHub's number", () => {
+  const step = (number: number, name: string, status: string) => ({
+    number,
+    name,
+    status,
+    conclusion: null,
+    startedAt: null,
+    completedAt: null,
+  });
+  const steps = [step(1, "Set up job", "completed"), step(2, "Run tests", "completed")];
+  // As GitHub answers: every step from the start, with a gap before the ones that clean up.
+  expect(currentStep([...steps, step(40, "Post Run actions/checkout@v6", "in_progress")])).toEqual({
+    name: "Post Run actions/checkout@v6",
+    at: 3,
+    of: 3,
+  });
+  expect(currentStep([...steps, step(3, "Deploy", "pending")])).toBeNull();
+  expect(currentStep([])).toBeNull();
+  expect(currentStep(null)).toBeNull();
 });

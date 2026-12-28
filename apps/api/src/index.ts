@@ -32,6 +32,7 @@ import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issu
 import { checkIntegrations } from "./operator/integration-issues.ts";
 import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
+import { postFailedJobs } from "./alerts/failed-jobs.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
@@ -179,6 +180,7 @@ export default {
             ...healthAlertTasks(env, db, at),
             pollActionsUsage: () => pollActionsUsage(env, at),
             sweepPicks: () => sweepPicks(env),
+            postFailedJobs: () => postFailedJobs(env, db, at),
             settleUnfinishedJobs: () => settleUnfinishedJobs(env, at.getTime()),
             sendOperatorPings: () => sendOperatorPings(env, at),
             pingOutsizedWorkspaces: () => pingOutsizedWorkspaces(env, createReplicaDb(env.DB), at),

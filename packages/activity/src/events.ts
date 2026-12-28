@@ -625,7 +625,7 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     data: z.object({
       ...changeData,
       chat: z.enum(["telegram", "slack", "discord"]),
-      change: z.enum(["added", "alerts", "removed"]),
+      change: z.enum(["added", "alerts", "paused", "resumed", "removed"]),
     }),
   }),
   // An owner or admin of a provider's own workspace changed its listing on the Provider page: its

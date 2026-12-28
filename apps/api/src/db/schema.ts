@@ -2515,7 +2515,7 @@ export const chatChannel = sqliteTable(
     // "v<key version>.<iv>.<ciphertext>" of a JSON ChatTarget: the webhook URL, or the bot's token
     // and the chat.
     target: text("target").notNull(),
-    // What the dashboard shows of it: the Telegram chat, or the webhook URL's last four characters.
+    // What the dashboard shows of it: the Telegram chat's name (or its ID), or the webhook URL's last four characters.
     hint: text("hint").notNull(),
     alerts: text("alerts", { mode: "json" }).$type<ChatAlert[]>().notNull(),
     createdBy: text("created_by").references(() => user.id, { onDelete: "set null" }),
@@ -2527,6 +2527,21 @@ export const chatChannel = sqliteTable(
     ...timestamps,
   },
   (table) => [index("chat_channel_workspace_idx").on(table.workspaceId)],
+);
+
+// The failed jobs each chat was sent (src/alerts/failed-job-claims.ts), for as long as they could be
+// found again.
+export const chatFailedJob = sqliteTable(
+  "chat_failed_job",
+  {
+    channelId: text("channel_id")
+      .notNull()
+      .references(() => chatChannel.id, { onDelete: "cascade" }),
+    // GitHub's job id.
+    jobId: integer("job_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.channelId, table.jobId] })],
 );
 
 // A third-party runner provider account a workspace connected for real usage and billing

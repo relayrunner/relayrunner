@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { evaluationWorkflows } from "../reports/evaluations.ts";
+import { rollUpSignals } from "../reports/signals.ts";
 import {
   importRunHistory,
   queueRunHistory,
@@ -74,14 +75,15 @@ function job(id: number, runId: number) {
   };
 }
 
-function github(runs: unknown[]) {
+function github(runs: unknown[], steps: unknown[] = []) {
   const calls: string[] = [];
   const fetch = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input);
     calls.push(url);
     if (url.includes("/actions/runs?")) return Response.json({ workflow_runs: runs });
     const jobs = url.match(/\/actions\/runs\/(\d+)\/attempts\/1\/jobs/);
-    if (jobs) return Response.json({ jobs: [job(Number(jobs[1]) * 10, Number(jobs[1]))] });
+    if (jobs)
+      return Response.json({ jobs: [{ ...job(Number(jobs[1]) * 10, Number(jobs[1])), steps }] });
     if (url.endsWith("/repos/acme/web")) return Response.json({ default_branch: "main" });
     return new Response("not found", { status: 404 });
   });
@@ -130,6 +132,35 @@ test("imports runs, and the jobs of each workflow's baseline runs", async () => 
     baselineRuns: 2,
     medianMs: 8 * 60_000,
   });
+});
+
+test("the hourly signals task picks up an import into a day it already checked", async () => {
+  await db.insert(schema.jobTiming).values({
+    id: 11,
+    runId: 1,
+    runAttempt: 1,
+    installationId: 8,
+    repositoryId: 5,
+    repositoryFullName: "acme/web",
+    name: "build",
+    labels: ["ubuntu-latest"],
+    runnerName: "runner",
+    startedAt: new Date(at(1)),
+    completedAt: new Date(at(1, 8)),
+    steps: [],
+  });
+  await rollUpSignals(db, 8, NOW);
+  await db.insert(schema.runHistoryImport).values({ installationId: 8, state: "queued" });
+  github(
+    [run(1)],
+    [{ name: "Wait for Redis", started_at: at(1), completed_at: at(1, 2), conclusion: "success" }],
+  );
+  await importRunHistory(env, 8, NOW);
+  await rollUpSignals(db, 8, NOW);
+  expect(await rollUpSignals(db, 8, NOW)).toBe(0);
+  expect(await db.select().from(schema.signalDay)).toContainEqual(
+    expect.objectContaining({ signal: "service-waits", count: 1, runMs: 120_000 }),
+  );
 });
 
 test("leaves rows a webhook already wrote", async () => {
