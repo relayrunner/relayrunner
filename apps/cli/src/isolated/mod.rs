@@ -24,6 +24,8 @@ const DOCKER_DISK: &str = "/relayrunner/docker.img";
 const GH_KEYRING: &str = "/usr/share/keyrings/githubcli-archive-keyring.gpg";
 const TOOLS: &str = "build-essential pkg-config cmake python3-pip python3-venv python-is-python3 zip xz-utils zstd bzip2 wget rsync file gettext-base bc time git-lfs sqlite3 docker-compose-v2 netcat-openbsd iputils-ping dnsutils iproute2 libssl-dev gh";
 const NO_DNS: i32 = 3;
+/// The images `prepare` got, under ~/.relayrunner.
+const IMAGES_FILE: &str = "isolated-images.json";
 /// What `relayrunner firewall on` installs.
 pub const RULES_FILE: &str = "/etc/pf.anchors/app.relayrunner";
 pub const DAEMON_FILE: &str = "/Library/LaunchDaemons/app.relayrunner.firewall.plist";
@@ -119,6 +121,21 @@ pub async fn state() -> State {
         None => State::Missing,
         Some(0) => State::Ready,
         Some(_) => State::Stopped,
+    }
+}
+
+/// Starts Apple's container tool without asking on a Mac that has run jobs in VMs before. It's
+/// stopped after a restart, and the Mac app has no terminal to ask in.
+pub async fn start_again() {
+    let home = crate::credentials::home();
+    if cfg!(target_os = "macos")
+        && !crate::ui::can_ask()
+        && home.join(IMAGES_FILE).exists()
+        && !home.join("isolation-declined").exists()
+        && state().await == State::Stopped
+    {
+        crate::events::log("Starting Apple's container tool, so jobs run in VMs…");
+        call(&["system", "start"], None, true).await;
     }
 }
 
@@ -525,7 +542,7 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
     let mut in_use = vec![base.clone(), image.clone()];
     in_use.extend(options.keep.iter().cloned());
     prune(
-        &options.home.join("isolated-images.json"),
+        &options.home.join(IMAGES_FILE),
         &in_use,
         &mine,
         debug,

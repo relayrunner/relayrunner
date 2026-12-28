@@ -246,6 +246,9 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     if args.macos && host_os != "macos" {
         return Err(Error::new("USAGE", "--macos only works on a Mac."));
     }
+    if args.isolated != Some(false) {
+        isolated::start_again().await;
+    }
     let state = if asked || args.isolated == Some(false) {
         None
     } else {
