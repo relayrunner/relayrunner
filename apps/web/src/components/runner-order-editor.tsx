@@ -61,7 +61,7 @@ import {
   PlusIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type ReactNode, useState, useSyncExternalStore } from "react";
+import { Fragment, type ReactNode, useState, useSyncExternalStore } from "react";
 import { ProviderMark } from "@/components/providers";
 import { limitSuggestion, planLimit } from "@/lib/running-limit";
 import { RunningLimitDialog } from "@/components/running-limit-dialog";
@@ -111,6 +111,7 @@ import {
 } from "@/lib/spend-caps";
 import {
   allFreeMinutesQuery,
+  freeMinutesUnit,
   counted,
   type DirectMinutes,
   type FreeMinutes,
@@ -125,7 +126,8 @@ import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
 import { type ProviderSpend, resetProviderSpend, setResetDay } from "@/lib/provider-spend";
-import { utcShortDate } from "@/lib/time-zone";
+import { runsOutAt } from "@/lib/minutes-pace";
+import { shortDate, utcShortDate } from "@/lib/time-zone";
 import { cn } from "@/lib/utils";
 
 type SaveStatus =
@@ -317,7 +319,7 @@ export function RunnerOrderEditor({
               <div
                 aria-busy={switching}
                 className={cn(
-                  "overflow-hidden rounded-lg border bg-card transition-opacity",
+                  "@container/order overflow-hidden rounded-lg border bg-card transition-opacity",
                   switching && "pointer-events-none opacity-60",
                 )}
               >
@@ -688,22 +690,21 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
-/** The order's columns: drag grip, runner, usage this month, spend cap, options. */
-const GRID = "grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(9rem,14rem)_5.5rem_1.5rem]";
+// The order's columns: drag grip, runner, usage this month, spend cap, options.
+// The aside can leave as little room as a phone. Move usage below the runner in that case.
+const GRID =
+  "grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_1.5rem] gap-x-2 @min-[34rem]/order:grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(0,14rem)_5.5rem_1.5rem] @min-[34rem]/order:gap-x-3";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
   return (
     <div
       aria-hidden
-      className={cn(
-        "grid items-center gap-3 border-b px-3 py-2 text-xs text-muted-foreground",
-        GRID,
-      )}
+      className={cn("grid items-center border-b px-3 py-2 text-xs text-muted-foreground", GRID)}
     >
       <span />
       <span>Runner</span>
-      <span>Usage</span>
+      <span className="@max-[34rem]/order:hidden">Usage</span>
       <span>Cap</span>
       <span />
     </div>
@@ -827,18 +828,17 @@ function StepRow({
       ref={setNodeRef}
       style={{ transform: CSS.Translate.toString(transform), transition }}
       className={cn(
-        // One column that can shrink, so the notes wrap on a phone where the row above is wider.
         "relative grid grid-cols-[minmax(0,1fr)] bg-card",
         isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
       )}
     >
       {handoff && (
-        <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pl-[3.25rem] text-[11.5px] text-muted-foreground">
-          <ArrowDownIcon aria-hidden className="size-3" />
+        <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pr-3 pl-10 @min-[34rem]/order:pl-[3.25rem] text-[11.5px] text-muted-foreground">
+          <ArrowDownIcon aria-hidden className="size-3 shrink-0" />
           {handoff}
         </div>
       )}
-      <div className={cn("grid items-center gap-3 px-3 py-2.5", GRID)}>
+      <div className={cn("grid items-center gap-y-1.5 px-3 py-2.5", GRID)}>
         {editable ? (
           <button
             ref={setActivatorNodeRef}
@@ -856,8 +856,8 @@ function StepRow({
         <div className={cn("flex min-w-0 items-center gap-2.5", step.skipped && "opacity-60")}>
           <ProviderMark provider={step.key} />
           <div className="grid min-w-0">
-            <div className="flex min-w-0 items-baseline gap-2">
-              <h2 className="truncate text-sm font-medium">{label}</h2>
+            <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+              <h2 className="text-sm font-medium wrap-anywhere">{label}</h2>
               {method && <StepMethod method={method} />}
             </div>
             {verdict?.state === "next" ? (
@@ -872,7 +872,7 @@ function StepRow({
             ) : null}
           </div>
         </div>
-        <div className="flex min-w-0 items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
           <UsageCell
             step={step}
             account={account}
@@ -959,7 +959,7 @@ function StepRow({
         )}
       </div>
       {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
-        <div className="grid gap-1 pr-3 pb-2.5 pl-[4.5rem] text-xs text-muted-foreground">
+        <div className="grid gap-1 pr-3 pb-2.5 pl-10 @min-[34rem]/order:pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
@@ -1147,7 +1147,7 @@ const MONO = "font-mono text-[11px] whitespace-nowrap text-muted-foreground tabu
 /** A bar turns amber once usage reaches this share of what bounds it. */
 const WARN_AT = 0.8;
 
-/** A thin bar of usage against what bounds it: included minutes, or a dollar cap. */
+/** Usage against available slots, included minutes or a spend cap. */
 function Track({
   used,
   of,
@@ -1165,7 +1165,7 @@ function Track({
     <div
       role="img"
       aria-label={label}
-      className="relative h-1 min-w-8 flex-1 overflow-hidden rounded-full bg-border"
+      className="relative h-1 min-w-4 flex-1 overflow-hidden rounded-full bg-border"
     >
       <div
         className={cn(
@@ -1186,20 +1186,39 @@ function MinutesBar({
   used,
   quota,
   direct,
+  unit,
+  outAt,
 }: {
   used: number;
   quota: number;
   /** Minutes from jobs that skipped the router, named on hover. */
   direct?: DirectMinutes | null;
+  /** Named under the bar when the provider doesn't count plain minutes. */
+  unit?: string;
+  /** When the bar fills at this pace, from `runsOutAt`. */
+  outAt: number | null;
 }) {
   const text = `${n(used)} / ${n(quota)} min`;
+  const note = [
+    unit && unit !== "min" ? unit : null,
+    outAt === null ? null : `runs out around ${shortDate(outAt)}`,
+  ].filter((part) => part !== null);
   return (
-    <>
-      <Track used={used} of={quota} label={`${n(used)} of ${n(quota)} included minutes used`} />
-      <span className={MONO}>
-        {direct && direct.minutes >= 0.5 ? <DirectHover direct={direct}>{text}</DirectHover> : text}
-      </span>
-    </>
+    <div className="grid min-w-0 flex-1 gap-0.5">
+      <div className="flex min-w-0 items-center gap-2">
+        <Track used={used} of={quota} label={`${n(used)} of ${n(quota)} included minutes used`} />
+        <span className={MONO}>
+          {direct && direct.minutes >= 0.5 ? (
+            <DirectHover direct={direct}>{text}</DirectHover>
+          ) : (
+            text
+          )}
+        </span>
+      </div>
+      {note.length > 0 && (
+        <span className="text-[11.5px] text-muted-foreground">{note.join(" · ")}</span>
+      )}
+    </div>
   );
 }
 
@@ -1252,8 +1271,25 @@ function UsageCell({
     const quota = hasQuota(account) ? account.quotaMinutes! : null;
     const billed = account.netAmount;
     if (cap.kind === "usd") return <DollarBar spent={billed} cap={cap.usd} />;
-    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0))
-      return <MinutesBar used={account.usedMinutes} quota={barQuota(cap, quota)} />;
+    if (quota !== null && (isMinutesCap(cap) || account.overageAmount === 0)) {
+      const shown = barQuota(cap, quota);
+      const { projection } = account;
+      return (
+        <MinutesBar
+          used={account.usedMinutes}
+          quota={shown}
+          outAt={runsOutAt(
+            account.usedMinutes,
+            shown,
+            account.cycleStart,
+            projection?.resetsAt ?? null,
+            Date.now(),
+            // GitHub's own forecast is for the included minutes, not for a smaller cap.
+            projection && shown === quota ? projection.runsOutAt : undefined,
+          )}
+        />
+      );
+    }
     return <Spent spent={billed} included={quota} />;
   }
   const spent =
@@ -1271,6 +1307,14 @@ function UsageCell({
             used={free.usedMinutes}
             quota={barQuota(cap, free.quotaMinutes)}
             direct={free.direct}
+            unit={freeMinutesUnit(step.key)}
+            outAt={runsOutAt(
+              free.usedMinutes,
+              barQuota(cap, free.quotaMinutes),
+              free.cycleStart,
+              free.resetsAt,
+              Date.now(),
+            )}
           />
         );
       return <Spent spent={spent} included={free.quotaMinutes} />;
@@ -1292,10 +1336,7 @@ function UsageCell({
   return <Spent spent={hasSpendLimit(step.key) ? spent : null} />;
 }
 
-/**
- * Self-hosted capacity: one square per job slot, grouped by machine, filled while it runs a job.
- * Only online, unpaused machines count; a step narrowed to one kind counts only that kind.
- */
+/** Show current slot usage for the online, unpaused machines this step can use. */
 function Slots({ machines, runners }: { machines: Machine[] | null; runners?: MachineRunners }) {
   if (!machines) return <span className={MONO}>—</span>;
   const ready = machines.filter(
@@ -1306,45 +1347,49 @@ function Slots({ machines, runners }: { machines: Machine[] | null; runners?: Ma
       (!runners || machineRunnersOf(machine) === runners),
   );
   if (ready.length === 0) return <span className={MONO}>None online</span>;
-  const each = ready.map((machine) => ({
-    machine,
-    ...capacity(machine.status),
-  }));
+  const each = ready.map((machine) => {
+    const { slots, running } = capacity(machine.status);
+    return { machine, slots, busy: Math.min(running, slots) };
+  });
   const total = each.reduce((sum, m) => sum + m.slots, 0);
-  const busy = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
+  const busy = each.reduce((sum, m) => sum + m.busy, 0);
+  const unit = total === 1 ? "slot" : "slots";
   return (
-    // On a phone the count goes under the squares, so the squares get the cell's full width.
-    <div className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center">
-      <div
-        role="img"
-        aria-label={`${busy} of ${total} job slots running`}
-        className="flex min-w-0 flex-1 flex-wrap gap-[3px]"
-      >
-        {/* One run of slots for the whole pool, busy first, wrapping onto more rows when full. */}
-        {each
-          .flatMap(({ machine, slots, running }) =>
-            Array.from({ length: slots }, (_, i) => ({
-              machine,
-              i,
-              busy: i < running,
-            })),
-          )
-          .sort((x, y) => Number(y.busy) - Number(x.busy))
-          .map(({ machine, i, busy }) => (
-            <span
-              key={`${machine.id}-${i}`}
-              title={machine.name}
-              className={cn(
-                "size-2 shrink-0 rounded-[2px]",
-                busy ? "bg-go" : "border border-muted-foreground/50",
-              )}
-            />
-          ))}
-      </div>
-      <span className={cn(MONO, "shrink-0 sm:ml-auto sm:pl-3")}>
-        {total - busy} of {total} free
-      </span>
-    </div>
+    <>
+      <Track used={busy} of={total} tone="go" label={`${busy} of ${total} job ${unit} in use`} />
+      <Popover>
+        <PopoverTrigger asChild>
+          <button
+            type="button"
+            className={cn(
+              MONO,
+              "-my-1 py-1 underline decoration-dotted underline-offset-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring",
+            )}
+          >
+            {n(busy)} / {n(total)} {unit} used
+            <span className="sr-only">, show slots by machine</span>
+          </button>
+        </PopoverTrigger>
+        <PopoverContent
+          align="end"
+          collisionPadding={12}
+          aria-label="Slots by machine"
+          className="max-h-[var(--radix-popover-content-available-height)] overflow-y-auto text-xs"
+        >
+          <TipHead title={`${n(total - busy)} of ${n(total)} ${unit} free`} />
+          <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1.5">
+            {each.map(({ machine, slots, busy }) => (
+              <Fragment key={machine.id}>
+                <dt className="text-muted-foreground wrap-anywhere">{machine.name}</dt>
+                <dd className="text-right tabular-nums">
+                  {n(slots - busy)} of {n(slots)} free
+                </dd>
+              </Fragment>
+            ))}
+          </dl>
+        </PopoverContent>
+      </Popover>
+    </>
   );
 }
 
@@ -1453,10 +1498,10 @@ function CapCell({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[13px] whitespace-nowrap text-muted-foreground hover:bg-accent hover:text-foreground"
+          className="inline-flex min-h-7 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[13px] wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground"
         >
           {capLabel(cap)}
-          <ChevronDownIcon aria-hidden className="size-3.5 opacity-60" />
+          <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-3">

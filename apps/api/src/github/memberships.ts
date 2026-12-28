@@ -66,9 +66,11 @@ export async function recheckMemberships(
   auth: Auth,
   db: Db,
   userId: string,
-  now = Date.now(),
+  syncedAt?: Date | null,
 ): Promise<"fresh" | "synced" | "unverified" | "unavailable"> {
-  const syncedAt = await lastSynced(db, userId);
+  // The workspace lookup can supply this, including null for a user who has never synced.
+  if (syncedAt === undefined) syncedAt = await lastSynced(db, userId);
+  const now = Date.now();
   if (syncedAt && now - syncedAt.getTime() < RECHECK_AFTER_MS) return "fresh";
   if ((unavailableUntil.get(userId) ?? 0) > now) return "unavailable";
   const installations = await readInstallations(auth, db, userId);

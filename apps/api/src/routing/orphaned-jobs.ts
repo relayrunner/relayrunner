@@ -49,7 +49,8 @@ export async function sweepOrphanedJobs(env: Env, now = Date.now()) {
     .where(
       and(
         eq(schema.workflowJob.kind, "job"),
-        eq(schema.workflowJob.status, "queued"),
+        // Keep the predicate literal so a prepared plan can use workflow_job_queued_idx.
+        sql`${schema.workflowJob.status} = 'queued'`,
         lt(schema.workflowJob.githubCreatedAt, new Date(now - ORPHANED_AFTER_MS)),
         gt(schema.workflowJob.githubCreatedAt, new Date(now - ORPHANED_WINDOW_MS)),
         // Only jobs on a route label, so jobs waiting on GitHub's or a provider's runners don't

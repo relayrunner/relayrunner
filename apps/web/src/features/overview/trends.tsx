@@ -35,12 +35,15 @@ const share = (part: number, whole: number) =>
 
 // The range's numbers in one strip: how many jobs passed, how fast they ran and started, what they
 // cost and what that saved. Each has its change from the range before, green when it got better.
+const headlineGrid =
+  "grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[920px]:grid-flow-col @min-[920px]:auto-cols-fr @min-[920px]:grid-cols-none";
+
 export function Headlines({ report }: { report: OverviewReport }) {
   const { totals, prior } = report;
   const passed = totals.jobs - totals.failed;
   const saved = savedOf(totals);
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[920px]:grid-cols-5">
+    <div className={headlineGrid}>
       <Headline
         label="Jobs"
         value={<Count value={totals.jobs} />}
@@ -79,7 +82,7 @@ export function Headlines({ report }: { report: OverviewReport }) {
           detail={`${share(saved, totals.githubCost!)} less than GitHub-hosted`}
           change={changeOf(saved, prior && savedOf(prior))}
           better="up"
-          className="max-[919px]:col-span-2"
+          className="@max-[920px]:col-span-2"
         />
       )}
     </div>
@@ -90,11 +93,7 @@ export function Headlines({ report }: { report: OverviewReport }) {
 export function HeadlinesPending() {
   const labels = ["Jobs", "Median job time", "Median queue wait", "CI spend*", "Saved by routing"];
   return (
-    <div
-      aria-busy
-      aria-label="Loading"
-      className="grid grid-cols-2 gap-px overflow-hidden rounded-xl border bg-border @min-[920px]:grid-cols-5"
-    >
+    <div aria-busy aria-label="Loading" className={headlineGrid}>
       {labels.map((label) => (
         <Headline
           key={label}
@@ -102,7 +101,7 @@ export function HeadlinesPending() {
           value={<Bar className="h-6 w-20" />}
           detail={<Bar className="h-3.5 w-32" />}
           change={null}
-          className="last:max-[919px]:col-span-2"
+          className="last:@max-[920px]:col-span-2"
         />
       ))}
     </div>
@@ -137,23 +136,28 @@ function Headline({
   const bad = change !== null && change !== 0 && better && !good;
   const Icon = change !== null && change > 0 ? ArrowUpIcon : ArrowDownIcon;
   return (
-    <div className={cn("grid content-start gap-0.5 bg-card px-4 py-3.5", className)}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="truncate text-sm text-muted-foreground">{label}</span>
-        {change !== null && (
-          <span
-            className={cn(
-              "inline-flex shrink-0 items-center gap-0.5 text-xs font-medium tabular-nums",
-              good ? "text-primary" : bad ? "text-run" : "text-muted-foreground",
-            )}
-          >
-            {change !== 0 && <Icon aria-label={change > 0 ? "Up" : "Down"} className="size-3.5" />}
-            {Math.abs(change)}%
-          </span>
-        )}
+    <div
+      className={cn(
+        "grid min-w-0 grid-cols-[minmax(0,1fr)_auto] content-start items-center gap-x-1 gap-y-0.5 bg-card px-4 py-3.5 @max-[26rem]:px-3",
+        className,
+      )}
+    >
+      <span className="text-sm text-muted-foreground @max-[26rem]:col-span-2">{label}</span>
+      {change !== null && (
+        <span
+          className={cn(
+            "col-start-2 row-start-1 inline-flex items-center gap-0.5 text-xs font-medium tabular-nums @max-[26rem]:row-start-2",
+            good ? "text-primary" : bad ? "text-run" : "text-muted-foreground",
+          )}
+        >
+          {change !== 0 && <Icon aria-label={change > 0 ? "Up" : "Down"} className="size-3.5" />}
+          {Math.abs(change)}%
+        </span>
+      )}
+      <div className="col-span-2 row-start-2 text-2xl font-bold tabular-nums @max-[26rem]:col-span-1 @max-[26rem]:text-xl">
+        {value}
       </div>
-      <div className="text-2xl font-bold tabular-nums">{value}</div>
-      <div className="truncate text-sm text-muted-foreground">{detail}</div>
+      <div className="col-span-2 text-sm text-muted-foreground">{detail}</div>
     </div>
   );
 }

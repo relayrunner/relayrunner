@@ -4,6 +4,30 @@ import { count, exact } from "./utils";
 
 // Apart from actions-usage.ts, which every page's first load includes: only the minutes card says this.
 
+// A cycle younger than this has too little usage to date anything from.
+const PACE_AFTER_MS = 3 * 86_400_000;
+
+/**
+ * When `used` reaches `quota` at the cycle's average pace, in epoch ms. Null when the minutes last
+ * until the reset or are already used up, and in the first few days of a cycle. `known` is a
+ * date already projected for this quota (GitHub's), used instead of the average.
+ */
+export function runsOutAt(
+  used: number,
+  quota: number,
+  cycleStart: string,
+  resetsAt: string | null,
+  now: number,
+  known?: string | null,
+) {
+  const start = Date.parse(cycleStart);
+  if (now - start < PACE_AFTER_MS || used >= quota) return null;
+  if (known !== undefined) return known === null ? null : Date.parse(known);
+  if (used <= 0 || resetsAt === null) return null;
+  const at = start + ((now - start) * quota) / used;
+  return at < Date.parse(resetsAt) ? at : null;
+}
+
 /**
  * Where the cycle is headed at the recent pace: when the included minutes run out, or how many will
  * go unused by the reset. Null without a projection.

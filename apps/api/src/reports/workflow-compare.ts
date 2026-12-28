@@ -102,6 +102,7 @@ export async function workflowCosts(
 ): Promise<Map<string, WorkflowCost>> {
   // A run whose jobs finished on both sides of a split has parts from each, added up below.
   const parts = finished.filter((part) => part.ran && !part.pick);
+  if (!parts.length) return new Map();
   const book = await loadWorkspacePriceBook(db, { workspaceId });
   const privacy = await repoPrivacy(
     db,
@@ -110,19 +111,33 @@ export async function workflowCosts(
 
   const runs = new Map<string, WholeRun & { first: number; last: number; runMs: number }>();
   const billedOn = billedMinutesReader();
+  // Within a report, runs on the same runner share a rate until a price changes.
+  // Public repos can be free, and each machine has its own environment.
+  const runners = new Map<string, { env: string; rate: number | null }>();
   for (const part of parts) {
-    const labels = JSON.parse(part.labels) as string[];
     const first = part.ran_from ?? part.first_queued!;
     const last = part.ran_to ?? part.last_completed;
-    const env = environmentFor(labels, part.runner_group_name, part.machine_id).key;
-    const rate = jobRate(
-      book,
-      { labels, runnerGroupName: part.runner_group_name },
-      privacy.get(part.repository_id),
-      last,
-    );
+    const isPrivate = privacy.get(part.repository_id);
+    const period = book.changes.findLastIndex((change) => change <= last);
+    const runnerKey = JSON.stringify([
+      part.labels,
+      part.runner_group_name,
+      part.machine_id,
+      isPrivate,
+      period,
+    ]);
+    let runner = runners.get(runnerKey);
+    if (!runner) {
+      const labels = JSON.parse(part.labels) as string[];
+      runner = {
+        env: environmentFor(labels, part.runner_group_name, part.machine_id).key,
+        rate: jobRate(book, { labels, runnerGroupName: part.runner_group_name }, isPrivate, last),
+      };
+      runners.set(runnerKey, runner);
+    }
+    const { env, rate } = runner;
     const billed = billedOn(
-      labels,
+      part.labels,
       part.runner_group_name,
       Number(part.run_ms),
       Number(part.billed),

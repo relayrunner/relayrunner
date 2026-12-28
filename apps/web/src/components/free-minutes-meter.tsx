@@ -1,7 +1,7 @@
 import { type FreeMinutesProvider, RUNNER_LABELS } from "@relayrunner/runner-order";
 import { QuotaMeter } from "@/components/quota-meter";
 import { utcShortDate } from "@/lib/time-zone";
-import type { FreeMinutes } from "@/lib/free-minutes";
+import { type FreeMinutes, freeMinutesUnit } from "@/lib/free-minutes";
 import { cn } from "@/lib/utils";
 
 // Blacksmith's and Groundbox's free minutes this month as a bar, like GitHub's included minutes:
@@ -19,8 +19,7 @@ export function FreeMinutesMeter({
 }) {
   const { usedMinutes: used, quotaMinutes: quota, burnRatePerHour } = minutes;
   const full = used >= quota;
-  // Blacksmith, Checklane and Jog count free minutes as 2-vCPU minutes, so a 4-vCPU minute uses two.
-  const unit = provider === "groundbox" ? "min" : "2-vCPU min";
+  const unit = freeMinutesUnit(provider);
   const pace = full
     ? `${count(used - quota)} ${unit} past free`
     : burnRatePerHour

@@ -52,7 +52,6 @@ import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { rejectedTokensQuery } from "@/lib/provider-connections";
-import { lowBalanceQuery } from "@/lib/balance";
 import { useFlag } from "@/lib/use-flag";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
@@ -126,10 +125,11 @@ function RouterPage() {
   const { current } = Route.useRouteContext();
   // Owners and admins change the order (#134); members read it. The API refuses a member's save.
   const editable = canManage(current.role);
-  // Partner providers the balance can't cover, so their steps warn. Only owners and admins can
-  // read the balance.
+  // The rail and the steps' low-balance warnings share the same read.
   const apiOn = useFlag("provider-api");
-  const lowBalance = useQuery({ ...lowBalanceQuery, enabled: apiOn && editable }).data;
+  const canReadBalance = apiOn && editable;
+  const { data: funds } = useQuery({ ...balanceQuery, enabled: canReadBalance });
+  const balance = canReadBalance ? funds : undefined;
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
@@ -235,7 +235,7 @@ function RouterPage() {
             accounts={loaded.accounts}
             freeMinutes={freeMinutes}
             rejectedTokens={rejectedTokens}
-            lowBalance={lowBalance}
+            lowBalance={balance?.lowFor}
             installedApps={installedApps}
             spend={loaded.spend}
             waits={health.health?.waits}
@@ -293,7 +293,7 @@ function RouterPage() {
                   <UnroutableCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
                 <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
-                {apiOn && editable && <BalanceCard />}
+                {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
               </div>
             }
           />
@@ -339,14 +339,12 @@ function RouterPage() {
 }
 
 /** In the rail: the balance that pays for Balance steps, and where to add to it. */
-function BalanceCard() {
-  const { data: balance } = useQuery(balanceQuery);
-  if (!balance) return null;
+function BalanceCard({ balanceMicros }: { balanceMicros: number }) {
   return (
     <section aria-label="Balance" className="grid gap-1.5">
       <h2 className={RAIL_HEADING}>Balance</h2>
       <p className={RAIL_LINE}>
-        <span className="truncate">{balanceText(balance.balanceMicros)}</span>
+        <span className="truncate">{balanceText(balanceMicros)}</span>
         <Link to="/billing" className="text-sm text-go hover:text-go-hover">
           Add funds
         </Link>

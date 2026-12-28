@@ -228,6 +228,35 @@ describe("membership from GitHub (#317)", () => {
       expect(reads).toBe(0);
     });
 
+    test("checks the active workspace and membership age in one read", async () => {
+      const signedIn = await testing.signIn(env);
+      const { cookie } = await testing.createWorkspace(env, signedIn.cookie, "Fresh", "fresh");
+      const session = env.DB.withSession();
+      const prepare = vi.spyOn(session, "prepare");
+      const withSession = vi.spyOn(env.DB, "withSession").mockReturnValue(session);
+      try {
+        const res = await testing.call(env, "/flags", cookie);
+        expect(res.status).toBe(200);
+        expect(prepare).toHaveBeenCalledTimes(1);
+        expect(reads).toBe(0);
+      } finally {
+        withSession.mockRestore();
+        prepare.mockRestore();
+      }
+    });
+
+    test("a GitHub recheck can revoke the active workspace during the request", async () => {
+      const signedIn = await testing.signIn(env);
+      const { cookie } = await testing.createWorkspace(env, signedIn.cookie, "Lost", "lost");
+      await env.DB.prepare('update "user" set installations_synced_at = null where id = ?')
+        .bind(signedIn.user.id)
+        .run();
+      const res = await testing.call(env, "/workspaces/current", cookie);
+      expect(reads).toBe(1);
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ error: { code: "NO_ACTIVE_WORKSPACE" } });
+    });
+
     test("access lost on GitHub ends at the next request, without listing workspaces", async () => {
       const { user, githubToken, read, age } = await setUp();
       visibleTo.set(githubToken, []);

@@ -578,6 +578,10 @@ export const workflowJob = sqliteTable(
     index("workflow_job_run_idx").on(table.runId, table.kind),
     // The pick sweep's recent picks (src/routing/pick-sweep.ts).
     index("workflow_job_kind_created_idx").on(table.kind, table.githubCreatedAt),
+    // Rescue sweeps need only queued jobs. Runner cleanup still needs every recent pick.
+    index("workflow_job_queued_idx")
+      .on(table.kind, table.githubCreatedAt)
+      .where(sql`${table.status} = 'queued'`),
     // The jobs each machine is running, and clearing machine_id when a machine is deleted.
     index("workflow_job_machine_idx")
       .on(table.machineId, table.status)
@@ -616,7 +620,8 @@ export const jobTiming = sqliteTable(
     // since the job's `rr-<route id>` label stops naming a machine once the route goes. Job times
     // (src/reports/environments.ts) report it as its own environment.
     machineId: text("machine_id"),
-    // When GitHub queued the job, for the wait before a runner took it.
+    // When GitHub queued the job, for the wait before a runner took it: its `queued` webhook's time,
+    // or when GitHub created it if that webhook wasn't stored (src/ingest/live-rows.ts).
     queuedAt: integer("queued_at", { mode: "timestamp_ms" }),
     startedAt: integer("started_at", { mode: "timestamp_ms" }),
     completedAt: integer("completed_at", { mode: "timestamp_ms" }),

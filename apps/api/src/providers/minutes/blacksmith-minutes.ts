@@ -163,7 +163,7 @@ export async function blacksmithDirectMinutes(
     top as (
       select *, sum(seconds) over () as total from direct order by seconds desc limit ${DIRECT_JOBS})
     select top.repository, ${timing.workflowName} as workflow, top.job, top.seconds, top.total
-    from top left join ${timing} on ${timing.id} = cast(top.job_id as integer)
+    from top left join ${timing} on ${timing.id} = cast(top.job_id as bigint)
     order by top.seconds desc`);
   return {
     minutes: freeMinutes(rows[0]?.total ?? 0),

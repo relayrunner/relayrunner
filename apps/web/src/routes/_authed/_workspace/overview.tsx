@@ -3,6 +3,7 @@ import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { TimeRangePicker } from "@/components/range-picker";
 import { BreakdownPending, Providers, Signals, TopJobs } from "@/features/overview/breakdowns";
+import { RunningNow } from "@/features/overview/running-now";
 import { Headlines, HeadlinesPending, Trends, TrendsPending } from "@/features/overview/trends";
 import { UnroutableWarning } from "@/features/overview/unroutable-warning";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
@@ -66,9 +67,9 @@ function OverviewPage() {
         title="Overview"
         className="mb-6"
         action={
-          <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 @min-[40rem]:justify-end">
             {(!report || report.prior) && (
-              <span className="text-sm text-muted-foreground max-[520px]:order-last max-[520px]:w-full max-[520px]:text-right">
+              <span className="text-sm text-muted-foreground @max-[40rem]:order-last @max-[40rem]:w-full">
                 Changes compare with {trendPhrase(range)}
               </span>
             )}
@@ -93,6 +94,11 @@ function OverviewPage() {
         </p>
       )}
       {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
+      {!workspace && (
+        <SectionBoundary>
+          <RunningNow />
+        </SectionBoundary>
+      )}
       {report?.totals.jobs === 0 ? (
         <p className="rounded-xl border bg-card p-5 text-sm text-muted-foreground">
           No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees them

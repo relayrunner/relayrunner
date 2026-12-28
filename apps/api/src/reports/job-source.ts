@@ -43,15 +43,15 @@ export async function selectRows<C extends Record<string, SQLiteColumn>>(
   const list = sql.join(Object.values(columns), sql`, `);
   const rows = await source.all<Record<string, unknown>>(sql`select ${list} ${from}`);
   const entries = Object.entries(columns);
-  return rows.map(
-    (row) =>
-      Object.fromEntries(
-        entries.map(([key, column]) => {
-          const value = row[column.name];
-          return [key, value === null ? null : column.mapFromDriverValue(value)];
-        }),
-      ) as { [K in keyof C]: GetColumnData<C[K]> },
-  );
+  // A workflow report can decode thousands of rows. Avoid an entry array per field.
+  return rows.map((row) => {
+    const decoded: Record<string, unknown> = {};
+    for (const [key, column] of entries) {
+      const value = row[column.name];
+      decoded[key] = value === null ? null : column.mapFromDriverValue(value);
+    }
+    return decoded as { [K in keyof C]: GetColumnData<C[K]> };
+  });
 }
 
 // How long after a report starts it stops asking Postgres. A person is waiting, and D1 has the

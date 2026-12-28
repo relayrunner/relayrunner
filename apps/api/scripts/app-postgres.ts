@@ -25,7 +25,7 @@ import { copyingTo } from "../src/postgres-copy/state.ts";
 import { parseJsonc } from "./container-images.ts";
 import { postgresMigrations } from "./postgres-migrations.ts";
 import { createDatabase, migrationNames, postgresSchema } from "./postgres-schema.ts";
-import { BRANCHES, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
+import { BRANCHES, endClient, isBranch, serverClient, serverUrl } from "./postgres-server.ts";
 
 const DATABASE = "app";
 const HYPERDRIVE = { staging: "relayrunner-staging-app", production: "relayrunner-app" };
@@ -63,7 +63,7 @@ const { rows, ...schema } = postgresSchema();
 try {
   await prepare();
 } finally {
-  await server.end();
+  await endClient(server);
 }
 
 async function prepare() {
@@ -116,7 +116,7 @@ async function inApp<T>(work: (client: Client) => Promise<T>) {
     await client.query("set statement_timeout = 0; set lock_timeout = '10s'");
     return await work(client);
   } finally {
-    await client.end();
+    await endClient(client);
   }
 }
 

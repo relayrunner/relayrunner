@@ -14,13 +14,9 @@
 // Savings are orderAlternatives' (@relayrunner/api-types), over the runs that went to the runner a step's estimate is for: a run on
 // one the job no longer asks for has another price.
 //
-// Database cost: a job_report_day row per finished day (saved-days.ts). A day that isn't saved is a
-// range of job_timing_installation_idx, each job looking up its pick by route_decision_pick_idx (as
-// router-flow.ts), one day per statement so that none holds up D1 for long, and is kept for DAY_MS
-// once it's over. Then each job's recent picks by primary key. What they add up to is kept for
-// HISTORY_MS. A workspace that routed nothing reads a row per repo. Measured on D1 for a workspace
-// with 230,000 routed jobs in the window, none of its days saved: 6.5 seconds over the 30 days, 0.7
-// for the longest.
+// Read saved days from job_report_day. For the rest, readJobsByDay groups quiet days together
+// and reads busy days separately so one query doesn't hold up D1. Each job looks up its pick by
+// route_decision_pick_idx. Cache each closed day for DAY_MS and the estimates for HISTORY_MS.
 import {
   type AutoJobRow,
   type JobEstimate,
@@ -70,6 +66,7 @@ import { isBatchPick } from "../routing/retries.ts";
 import { relayNameOf } from "../routing/route-decisions.ts";
 import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
+import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor } from "./environments.ts";
 import {
   ESTIMATE_DAYS,
@@ -78,6 +75,7 @@ import {
   MACHINE_LABELS,
   savedEstimates,
 } from "./job-estimate-days.ts";
+import { d1Source } from "./job-source.ts";
 import { inWorkspace, matrixName } from "./job-sql.ts";
 import {
   addBucket,
@@ -86,6 +84,7 @@ import {
   type Buckets,
   FEW_RUNS,
   MIN_SHARED_JOBS,
+  newestSamples,
   quantile,
   statOf,
   statsOf,
@@ -94,6 +93,7 @@ import {
 import { jobPerMinute } from "./minute-rates.ts";
 import { jobBilledMinutes } from "./billed-minutes.ts";
 import { freeInPublicRepos, GITHUB_HOSTED_GROUP } from "./runner-rates.ts";
+import type { Window } from "./report-window.ts";
 import { readSavedDays } from "./saved-days.ts";
 
 const decision = schema.routeDecision;
@@ -235,31 +235,61 @@ export async function routedRepositories(db: Db, workspaceId: string) {
   return new Map(rows.map((row) => [row.id, !row.private]));
 }
 
-/** The rows of one UTC day, kept for a day once it's over (and its last jobs are in). */
-const readDay = (db: Db, workspaceId: string, repositoryIds: number[], day: number, now: number) =>
-  cached(
-    JSON.stringify(["job-estimates-day", workspaceId, repositoryIds, day]),
-    now > day + DAY_MS + HOUR_MS ? DAY_MS : HISTORY_MS,
-    () =>
-      db.all<EstimateRow>(
-        historyQuery(workspaceId, { from: day, to: day + DAY_MS }, repositoryIds),
-      ),
-  );
+/**
+ * Check closed days first. A miss reads the whole batch once, including today. When all closed
+ * days are cached, the first miss on a day still changing reads only those days. Each day keeps
+ * its own cache key even if a later load groups it with different neighbours.
+ */
+async function readEstimateDays(
+  db: Db,
+  workspaceId: string,
+  repositoryIds: number[],
+  { from, to }: Window,
+  now: number,
+) {
+  const read = async (start: number) => {
+    const rows = await db.all<EstimateRow & { utc_day: number }>(
+      historyQuery(workspaceId, { from: start, to }, repositoryIds),
+    );
+    // As for a saved day, only its newest samples can contribute to the monthly estimates.
+    for (const row of rows) row.samples = newestSamples(row.samples);
+    return Map.groupBy(rows, (row) => Number(row.utc_day) * DAY_MS);
+  };
+  let batch: ReturnType<typeof read> | undefined;
+  const days = (start: number, end: number, ttl: number) => {
+    const reads: Promise<EstimateRow[]>[] = [];
+    for (let day = start; day < end; day += DAY_MS) {
+      const key = JSON.stringify(["job-estimates-day", workspaceId, repositoryIds, day]);
+      reads.push(
+        cached(key, ttl, async () => {
+          const rows = await (batch ??= read(start));
+          return rows.get(day) ?? [];
+        }),
+      );
+    }
+    return Promise.all(reads);
+  };
+  // Allow an hour after midnight for the previous day's last jobs to arrive.
+  const open = Math.max(from, Math.min(to, utcDay(now - HOUR_MS - 1)));
+  const closed = await days(from, open, DAY_MS);
+  const current = await days(open, to, HISTORY_MS);
+  return [...closed, ...current].flat();
+}
 
 async function readHistory(db: Db, workspaceId: string, now: number): Promise<History> {
   const today = utcDay(now);
   const since = today - (ESTIMATE_DAYS - 1) * DAY_MS;
   const repositories = await routedRepositories(db, workspaceId);
   if (repositories.size === 0) return { lanes: {}, ratios: {}, jobs: [] };
+  const repositoryIds = [...repositories.keys()];
   const window = { from: since, to: today + DAY_MS };
+  const source = d1Source(db, workspaceId);
   const days = await readSavedDays(db, workspaceId, savedEstimates, window, {
     ofDay: (rows) => rows.filter((row) => repositories.has(row.repository_id)),
-    read: async ({ from, to }) => {
-      const parts: EstimateRow[][] = [];
-      for (let day = from; day < to; day += DAY_MS)
-        parts.push(await readDay(db, workspaceId, [...repositories.keys()], day, now));
-      return parts;
-    },
+    read: (stretch) =>
+      readJobsByDay(source, stretch, (part) =>
+        readEstimateDays(db, workspaceId, repositoryIds, part, now),
+      ),
   });
 
   const lanes: Record<string, Lane> = {};

@@ -11,6 +11,7 @@
 import { redirect } from "@tanstack/react-router";
 import type { FlagKey, Flags } from "@relayrunner/api-types";
 import { FLAG_KEYS } from "@relayrunner/api-types";
+import type { DashboardRead } from "@/lib/workspace";
 import { api } from "@/lib/api";
 import { noteChange, savedPart, savePart } from "@/lib/saved-shell";
 
@@ -37,17 +38,18 @@ export function restoreFlags() {
  * sign-in (VITE_AUTH_DISABLED) turns every flag on, to show what's behind them, and the public demo
  * only the released ones (DEMO_FLAGS in lib/demo.ts).
  */
-export function loadFlags(workspaceId: string): Promise<Flags> {
+export function loadFlags(workspaceId: string, initial?: DashboardRead): Promise<Flags> {
   if (cached?.workspaceId === workspaceId) {
-    if (Date.now() - cached.at >= REVALIDATE_MS) void read(workspaceId);
+    if (Date.now() - cached.at >= REVALIDATE_MS) void read(workspaceId, initial);
     return Promise.resolve(cached.flags);
   }
-  return read(workspaceId);
+  return read(workspaceId, initial);
 }
 
-function read(workspaceId: string): Promise<Flags> {
+function read(workspaceId: string, initial?: DashboardRead): Promise<Flags> {
   if (loading?.workspaceId === workspaceId) return loading.promise;
-  const promise = api<Flags>("/flags")
+  const fetchFlags = () => api<Flags>("/flags");
+  const promise = (initial ? initial.then((data) => data?.flags ?? fetchFlags()) : fetchFlags())
     .then(
       (flags) => {
         const before = cached?.workspaceId === workspaceId ? cached.flags : undefined;

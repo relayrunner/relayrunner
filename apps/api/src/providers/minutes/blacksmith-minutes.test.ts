@@ -173,7 +173,7 @@ describe("blacksmithDirectMinutes", () => {
       // Routed: its run has a pick that answered Blacksmith.
       job("1", "100", 400),
       // Direct: a run with no pick, and one whose pick went elsewhere.
-      job("2", "200", 300, "migrate"),
+      job("148579453036", "200", 300, "migrate"),
       job("3", "300", 100),
       // No run to check, so it's left out.
       job("4", null, 50),

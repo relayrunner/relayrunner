@@ -54,6 +54,7 @@ import {
 } from "@/lib/usage";
 import { ExportMenu } from "@/components/export-menu";
 import { JobLengths } from "@/components/job-lengths";
+import { MinutesLeftPanel } from "@/components/minutes-left";
 import { RouterFlowChart } from "@/components/router-flow";
 import { ShareUsage } from "@/components/share-usage";
 import { RunnerLink } from "@/components/runner-link";
@@ -213,6 +214,7 @@ function PullRequests({ loaded }: { loaded: InfiniteData<PullRequestReport, numb
 }
 
 function Overview({ loaded }: { loaded: UsageData }) {
+  const { current } = Route.useRouteContext();
   const search = Route.useSearch();
   const range = ranges.rangeOf(search);
   const filters = useMemo(() => parseRunFilters(search), [search]);
@@ -244,6 +246,10 @@ function Overview({ loaded }: { loaded: UsageData }) {
       )}
 
       <Routed report={report} range={range} />
+
+      <SectionBoundary>
+        <MinutesLeftPanel workspaceId={current.workspace.id} />
+      </SectionBoundary>
 
       {checks && checks.checks > 0 && (
         <SectionBoundary>

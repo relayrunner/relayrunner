@@ -24,11 +24,12 @@ export const requireWorkspace = createMiddleware<AppEnv>(async (c, next) => {
   annotate({ "relayrunner.workspace_id": workspaceId });
 
   const userId = c.var.user!.id;
-  await requireCurrentMemberships(c, userId);
+  let row = await membership(c.var.db, workspaceId, userId);
+  const recheck = await requireCurrentMemberships(c, userId, row?.syncedAt);
+  // A sync can remove this membership or add one that was missing.
+  if (recheck !== "fresh") row = await membership(c.var.db, workspaceId, userId);
   // A workspace an install made a moment ago may not be on a replica yet, so a miss asks the primary.
-  const row =
-    (await membership(c.var.db, workspaceId, userId)) ??
-    (await membership(createDb(c.env.DB), workspaceId, userId));
+  row ??= await membership(createDb(c.env.DB), workspaceId, userId);
   // A stale active id (workspace deleted, or membership removed) reads as no workspace.
   if (!row) throw new AppError("NO_ACTIVE_WORKSPACE");
 
@@ -40,8 +41,13 @@ export const requireWorkspace = createMiddleware<AppEnv>(async (c, next) => {
 /** The workspace and the user's role in it, or null when they aren't a member (or it's gone). */
 export async function membership(db: Db, workspaceId: string, userId: string) {
   const [row] = await db
-    .select({ workspace: schema.workspace, role: schema.workspaceMember.role })
+    .select({
+      workspace: schema.workspace,
+      role: schema.workspaceMember.role,
+      syncedAt: schema.user.installationsSyncedAt,
+    })
     .from(schema.workspaceMember)
+    .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId))
     .innerJoin(schema.workspace, eq(schema.workspace.id, schema.workspaceMember.workspaceId))
     .where(
       and(
@@ -58,9 +64,13 @@ export async function membership(db: Db, workspaceId: string, userId: string) {
  * on GitHub ends here too (src/github/memberships.ts). When GitHub can't vouch for them any more
  * (its token was revoked or lapsed), the session ends and they sign in again, which syncs.
  */
-export async function requireCurrentMemberships(c: Context<AppEnv>, userId: string) {
-  const recheck = await recheckMemberships(c.var.auth, c.var.db, userId);
-  if (recheck !== "unverified") return;
+export async function requireCurrentMemberships(
+  c: Context<AppEnv>,
+  userId: string,
+  syncedAt?: Date | null,
+) {
+  const recheck = await recheckMemberships(c.var.auth, c.var.db, userId, syncedAt);
+  if (recheck !== "unverified") return recheck;
   if (c.var.session) {
     // Sign out, clearing the cookies too, so the dashboard goes straight to its sign-in page.
     const response = await c.var.auth.api
