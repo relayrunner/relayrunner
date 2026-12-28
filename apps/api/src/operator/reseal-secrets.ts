@@ -4,6 +4,7 @@
  * with the newest, and GitHub user tokens still in plain text from before they were encrypted get
  * encrypted. Each pass handles at most BATCH rows per column, so a big backlog takes a few runs.
  */
+import { CHAT_PURPOSE } from "../alerts/chat-channels.ts";
 import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { isSealedGitHubToken, sealGitHubToken } from "../github/user-tokens.ts";
@@ -28,6 +29,7 @@ const SEALED_COLUMNS = [
   { table: "telemetry_export", column: "headers", purpose: `'${HEADERS_PURPOSE}'` },
   { table: "telemetry_export", column: "log_headers", purpose: `'${LOG_HEADERS_PURPOSE}'` },
   { table: "log_bucket", column: "credentials", purpose: `'${CREDENTIALS_PURPOSE}'` },
+  { table: "chat_channel", column: "target", purpose: `'${CHAT_PURPOSE}'` },
   { table: "modal_connection", column: "token_secret", purpose: `'${MODAL_PURPOSE}'` },
 ] as const;
 

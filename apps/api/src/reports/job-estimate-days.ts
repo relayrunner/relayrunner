@@ -4,6 +4,7 @@
 import { sql } from "drizzle-orm";
 import { numbersIn } from "../db/values.ts";
 import { schema } from "../db/index.ts";
+import { DAY_MS } from "../time.ts";
 import { type JobOwner, jobRoutingPick, OK, windowWhere } from "./job-sql.ts";
 import { newestSamples } from "./job-times.ts";
 import type { Window } from "./report-window.ts";
@@ -36,7 +37,8 @@ export interface EstimateRow {
 
 /**
  * The owner's jobs in the window, by where they ran and how the Router placed them: those of
- * `repositoryIds`, or of every repo.
+ * `repositoryIds`, or of every repo. When several quiet days are read together, keep their groups
+ * separate. readAsked uses the last pick of each day to find a job's relay.
  */
 export const historyQuery = (
   owner: JobOwner,
@@ -44,7 +46,8 @@ export const historyQuery = (
   repositoryIds?: number[],
 ) => sql`
   with jobs as (
-    select ${timing.repositoryId} as repository_id, ${timing.repositoryFullName} as repository,
+    select cast(${timing.completedAt} / ${DAY_MS} as bigint) as utc_day,
+      ${timing.repositoryId} as repository_id, ${timing.repositoryFullName} as repository,
       ${timing.workflowName} as workflow_name, ${timing.name} as name, ${timing.labels} as labels,
       ${timing.runnerGroupName} as runner_group_name,
       ${timing.machineId} as machine_id, ${OK} as ok, ${timing.completedAt} as completed_at,
@@ -62,13 +65,13 @@ export const historyQuery = (
       jobs.machine_id is not null or coalesce(${decision.step} = 'machine', false) as on_machine
     from jobs left join ${decision} on ${decision.id} = jobs.pick
   )
-  select repository_id, min(repository) as repository, workflow_name, name,
+  select ${repositoryIds ? sql`utc_day,` : sql``} repository_id, min(repository) as repository, workflow_name, name,
     case when on_machine then ${JSON.stringify(MACHINE_LABELS)} else labels end as lane_labels,
     case when on_machine then null else runner_group_name end as lane_group,
     step, passed, max(pick_id) as pick, count(*) as runs, sum(ok) as successes,
     group_concat(case when ok then completed_at || ':' || run_ms || ':' end) as samples
   from placed
-  group by repository_id, workflow_name, name, lane_labels, lane_group, step, passed`;
+  group by utc_day, repository_id, workflow_name, name, lane_labels, lane_group, step, passed`;
 
 /**
  * A finished day, of every repo: one the Router first places a job in later has its earlier jobs

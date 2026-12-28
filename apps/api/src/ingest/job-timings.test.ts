@@ -403,6 +403,68 @@ describe("usage report", () => {
     expect((await usage(cookie)).totals).toMatchObject({ jobs: 1, shortJobs: 1 });
   });
 
+  describe("a job held by a concurrency group or an approval", () => {
+    // Made at 10:00:00, let go at 10:01:41, started at 10:01:47.
+    const at = (time: string) => `2026-11-20T${time}.000Z`;
+    const CREATED = at("10:00:00");
+    const LET_GO = at("10:01:41");
+    const STARTED = at("10:01:47");
+
+    /** Sends the job's deliveries in order, each received at its own time, and answers when it queued. */
+    async function queuedAt(...deliveries: [action: string, receivedAt: string][]) {
+      const { installationId } = await connectedWorkspace();
+      const done = finished(installationId, 10, {
+        createdAt: CREATED,
+        startedAt: STARTED,
+        completedAt: at("10:03:00"),
+      });
+      if (done.event !== "workflow_job") throw new Error("expected a job");
+      await routeRun(done);
+      for (const [i, [action, receivedAt]] of deliveries.entries()) {
+        const started = action === "in_progress" || action === "completed";
+        await processWebhook(env, {
+          ...done,
+          deliveryId: `held-${done.job.id}-${i}`,
+          action,
+          receivedAt,
+          job: {
+            ...done.job,
+            status: action,
+            ...(!started && { runnerName: null, runnerGroupName: null, startedAt: null }),
+            ...(action !== "completed" && { conclusion: null, completedAt: null }),
+          },
+        });
+      }
+      const [row] = await createDb(env.DB)
+        .select()
+        .from(schema.jobTiming)
+        .where(eq(schema.jobTiming.id, done.job.id));
+      return row?.queuedAt?.toISOString();
+    }
+    const RUNNING = ["in_progress", at("10:01:48")] as [string, string];
+    const DONE = ["completed", at("10:03:01")] as [string, string];
+
+    test("queues when its queued webhook comes", async () => {
+      expect(await queuedAt(["queued", LET_GO], RUNNING, DONE)).toBe(LET_GO);
+      expect(await queuedAt(["waiting", at("10:00:01")], ["queued", LET_GO], RUNNING, DONE)).toBe(
+        LET_GO,
+      );
+    });
+
+    test("keeps that time when the webhook is processed late or sent again", async () => {
+      expect(await queuedAt(RUNNING, ["queued", LET_GO], DONE)).toBe(LET_GO);
+      expect(await queuedAt(["queued", LET_GO], ["queued", at("10:01:45")], RUNNING, DONE)).toBe(
+        LET_GO,
+      );
+    });
+
+    test("goes by when GitHub made the job without a queued webhook from before it started", async () => {
+      expect(await queuedAt(RUNNING, DONE)).toBe(CREATED);
+      expect(await queuedAt(["queued", at("10:01:50")], RUNNING, DONE)).toBe(CREATED);
+      expect(await queuedAt(RUNNING, ["queued", at("10:01:50")], DONE)).toBe(CREATED);
+    });
+  });
+
   test("stores a job in a run with no relay once it finishes", async () => {
     const { installationId } = await connectedWorkspace();
     const done = finished(installationId, 10);

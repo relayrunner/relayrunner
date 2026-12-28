@@ -685,8 +685,10 @@ describe("operator pings", () => {
   test("posts each ping to the Slack webhook, and does nothing without one", async () => {
     const fetcher = vi.fn(async () => new Response("ok"));
     const { workspace: ws } = await workspace("Posted");
-    await unroutable(ws.id, new Date(), "nope");
-    const at = new Date(Date.now() + 1_000);
+    // Midday, so the next window below is on the same UTC day whenever the test runs.
+    const failedAt = new Date("2026-01-15T12:00:00Z");
+    await unroutable(ws.id, failedAt, "nope");
+    const at = new Date(failedAt.getTime() + 1_000);
 
     expect(await sendOperatorPings(env, at, fetcher)).toBe(0);
     expect(fetcher).not.toHaveBeenCalled();

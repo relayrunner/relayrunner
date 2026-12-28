@@ -55,7 +55,7 @@ export function usePageReport<T>(options: ReturnType<typeof pageQuery<T>>, first
   const query = useQuery({ ...options, placeholderData: keepPreviousData });
   const last = useRef(first);
   if (query.data !== undefined) last.current = query.data;
-  return { report: last.current, refetch: query.refetch };
+  return { report: last.current, refetch: query.refetch, error: query.error };
 }
 
 /**

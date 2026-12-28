@@ -2,7 +2,15 @@ import type { Client } from "pg";
 import { withPgClient } from "../db/pg-client.ts";
 import type { Bindings } from "../env.ts";
 import { log } from "../log.ts";
-import { IS_USED, PACE, sleep, STATE, Superseded, TURN } from "./run.ts";
+import {
+  FINISH_LEASE_MS,
+  FINISH_PACE,
+  finishHolder,
+  IS_USED,
+  OLD_WORKERS_MS,
+  STATE,
+  Superseded,
+} from "./run.ts";
 import { copyingTo } from "./state.ts";
 import { ToPostgres } from "./to-postgres.ts";
 import {
@@ -14,11 +22,6 @@ import {
   WATCH_POSTGRES,
   watchInPostgres,
 } from "./tables.ts";
-
-/** Workers from before the switch can go on this long, and D1 refuses their writes until then. */
-const OLD_WORKERS_MS = 15 * 60_000;
-/** How long to wait for another request that's finishing the copy. */
-const WAIT_MS = 25_000;
 
 /**
  * Finishes the copy to Postgres and turns it around, for the app to wait for before its first query
@@ -34,33 +37,31 @@ export async function finishCopy(bindings: Bindings) {
 }
 
 class Finish extends ToPostgres {
-  readonly holder = `finish ${crypto.randomUUID()}`;
-  /** Short, because the app waits for it when a request stopped halfway. */
-  protected readonly leaseMs = 20_000;
+  readonly holder = finishHolder();
+  protected readonly leaseMs = FINISH_LEASE_MS;
 
   constructor(d1: D1Database, client: Client) {
-    // Nothing else can use D1's time, because the app is waiting.
-    super(d1, client, { ...PACE, restFactor: 0, slowMs: Infinity }, true);
+    super(d1, client, FINISH_PACE, true);
   }
 
   async finishOrWait() {
-    const until = Date.now() + WAIT_MS;
-    for (;;) {
-      const to = await copyingTo(this.client);
-      if (to === "d1") return true;
-      if (!to) await this.startState();
-      // D1 is left to the request that's finishing, which reads the last changes from it.
-      if (!(await this.isFinishing())) {
-        // After a reset there's nothing to copy.
-        const isEmpty = !(await this.read(IS_USED)).rows[0]!.used;
-        // Asked before taking the lease, so the copier can go on until it's ready.
-        const problem = await this.unready(isEmpty);
-        if (problem) return this.refuse(problem);
-        if (await this.takeOver()) return this.finishNow(isEmpty);
-      }
-      if (Date.now() > until) return false;
-      await sleep(250);
-    }
+    if (!(await copyingTo(this.client))) await this.startState();
+    // After a reset there's nothing to copy.
+    let isEmpty = false;
+    return this.oneFinishes({
+      unready: async () => {
+        isEmpty = !(await this.read(IS_USED)).rows[0]!.used;
+        return this.unready(isEmpty);
+      },
+      finish: async () => {
+        if (!isEmpty) {
+          await this.ask(() => this.d1.prepare(stopD1(crypto.randomUUID())).run());
+          await this.copyRest(() => this.unready(isEmpty));
+        }
+        await this.turn(isEmpty);
+      },
+      letGo: (reason) => this.letD1Go(reason),
+    });
   }
 
   /** Nothing was ever copied. One request at a time, because two can't make the same schema at once. */
@@ -71,65 +72,17 @@ class Finish extends ToPostgres {
     );
   }
 
-  /** Whether another request holds the lease. */
-  private async isFinishing() {
-    const { rowCount } = await this.client.query(
-      "select 1 from d1_copy.state where holder like 'finish %' and held_until >= $1",
-      [Date.now()],
-    );
-    return rowCount === 1;
-  }
-
-  /** Takes the lease from the copier, which stops at its next step, but not from another request. */
-  private async takeOver() {
-    const now = Date.now();
-    const { rowCount } = await this.client.query(
-      `update d1_copy.state set holder = $1, held_until = $2
-        where copying_to = 'postgres' and (held_until < $3 or holder is null or holder not like 'finish %')`,
-      [this.holder, now + this.leaseMs, now],
-    );
-    return rowCount === 1;
-  }
-
-  private async finishNow(isEmpty: boolean) {
-    const started = Date.now();
-    try {
-      if (!isEmpty) {
-        await this.ask(() => this.d1.prepare(stopD1(crypto.randomUUID())).run());
-        while (await this.copyChanges());
-        // Rows that swapped a unique value can need another try.
-        for (let tries = 0; tries < 3; tries += 1) await this.retryLeftovers();
-        // Again, now that nothing can change: the old copier may have found something since.
-        const problem = await this.unready(isEmpty);
-        if (problem) throw new Error(`The copy to Postgres can't be finished: ${problem}`);
-        await this.moveSequences();
-      }
-      await this.turn(isEmpty);
-    } catch (error) {
-      await this.letD1Go(error);
-      throw error;
-    } finally {
-      await this.release();
-    }
-    log.info("postgres_copy.finished", "the app goes on in Postgres", {
-      ...this.total,
-      durationMs: Date.now() - started,
-    });
-    return true;
-  }
-
-  /** Why the copy can't be finished within seconds, if it can't. */
   private async unready(isEmpty: boolean) {
     const { rows } = await this.client.query(
-      "select to_regclass('app_migrations.foreign_key') as keys, closing from d1_copy.state",
+      "select to_regclass('app_migrations.foreign_key') as keys, closing, paused_until > $1 as paused from d1_copy.state",
+      [Date.now()],
     );
     if (!rows[0].keys) return "app_migrations.foreign_key is missing";
-    if (isEmpty) return undefined;
+    // Right after going back to D1, this can be a Worker from before.
+    if (isEmpty) return rows[0].paused ? "copying waits" : undefined;
     if (!rows[0].closing) return "not every table's changes are listed yet";
-    const { tablesLeft, leftovers, missed } = await this.status();
-    if (tablesLeft.length || leftovers.length || missed.length)
-      return JSON.stringify({ tablesLeft, leftovers, missed });
-    if (await this.countOldColumns()) return "a table got a new column";
+    const unfinished = await this.unfinished();
+    if (unfinished) return unfinished;
     const { rows: triggers } = await this.read(
       "select name from sqlite_master where type = 'trigger' and name glob 'postgres_copy_*'",
     );
@@ -137,11 +90,6 @@ class Finish extends ToPostgres {
     if (!TABLES.every((table) => [...triggersOf(table).keys()].every((name) => made.has(name))))
       return "not every change to D1 was listed";
     return undefined;
-  }
-
-  private refuse(reason: string) {
-    log.warn("postgres_copy.unready", "the app can't go on in Postgres yet", { reason });
-    return false;
   }
 
   /** All at once, so the app's first write to Postgres is already listed for D1. */
@@ -155,12 +103,8 @@ class Finish extends ToPostgres {
           .concat(TABLES.map(watchInPostgres))
           .join(";\n"),
       );
-      await this.client.query(TURN, ["d1"]);
       // Copying back starts by letting D1 take writes again, so it waits for the old Workers.
-      await this.client.query(
-        "update d1_copy.state set holder = null, held_until = 0, paused_until = $1",
-        [isEmpty ? 0 : Date.now() + OLD_WORKERS_MS],
-      );
+      await this.handOver(isEmpty ? 0 : Date.now() + OLD_WORKERS_MS);
     });
   }
 

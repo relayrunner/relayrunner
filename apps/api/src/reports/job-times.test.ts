@@ -1,5 +1,5 @@
 import { environmentFor } from "./environments.ts";
-import { sql } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -384,6 +384,31 @@ describe("job times report", () => {
     });
   });
 
+  test("times a member's shared machine, and no other workspace's", async () => {
+    const { cookie, installationId, workspaceId } = await connectedWorkspace();
+    const other = await connectedWorkspace();
+    const db = createDb(env.DB);
+    const [member] = await db
+      .select({ userId: schema.workspaceMember.userId })
+      .from(schema.workspaceMember)
+      .where(eq(schema.workspaceMember.workspaceId, workspaceId));
+    const shared = `shared-${installationId}`;
+    const theirs = `theirs-${installationId}`;
+    await db.insert(schema.machine).values([
+      { id: shared, userId: member!.userId, name: "Shared" },
+      { id: theirs, workspaceId: other.workspaceId, name: "Theirs" },
+    ]);
+    await db.insert(schema.machineWorkspace).values({ machineId: shared, workspaceId });
+    await insert([
+      timing(installationId, 10, { machineId: shared }),
+      timing(installationId, 10, { machineId: theirs }),
+    ]);
+
+    const response = await testing.call(env, "/job-times/machines", cookie);
+    const { machines } = (await response.json()) as { machines: Record<string, Stat> };
+    expect(Object.keys(machines)).toEqual([shared]);
+  });
+
   test("counts jobs no runner picked up against where they were sent", async () => {
     const { cookie, installationId } = await connectedWorkspace();
     const missed = (minutes: number, job: Partial<Timing> = {}) => {
@@ -763,6 +788,8 @@ describe("typical job times", () => {
     }
     // Under FEW_RUNS on Linux: no typical time.
     for (let i = 0; i < 3; i += 1) rows.push(timing(installationId, 90, { name: "build" }));
+    // A job whose workflow isn't known is another job.
+    for (let i = 0; i < 5; i += 1) rows.push(timing(installationId, 70, { workflowName: null }));
     // Failures and old runs don't count.
     rows.push(timing(installationId, 999, { conclusion: "failure" }));
     rows.push(timing(installationId, 999, { hoursAgo: 15 * 24 }));
@@ -773,9 +800,11 @@ describe("typical job times", () => {
     const linux = { ...lint, environment: "github:linux-2-core" };
     const mac = { ...lint, environment: `machine:${machine.id}` };
     const build = { ...lint, name: "build", environment: "github:linux-2-core" };
-    const times = await typicalJobTimes(db, workspaceId, [linux, mac, build]);
+    const unnamed = { ...linux, workflow: null };
+    const times = await typicalJobTimes(db, workspaceId, [linux, mac, build, unnamed]);
     expect(times.get(typicalKey(linux))).toEqual({ medianMs: 42_500, p90Ms: 44_500, samples: 6 });
     expect(times.get(typicalKey(mac))).toEqual({ medianMs: 10_000, p90Ms: 10_000, samples: 6 });
+    expect(times.get(typicalKey(unnamed))).toEqual({ medianMs: 70_000, p90Ms: 70_000, samples: 5 });
     expect(times.has(typicalKey(build))).toBe(false);
 
     expect(await typicalJobTime(db, workspaceId, { ...lint, machineId: machine.id })).toEqual({
@@ -808,7 +837,7 @@ describe("typical job times", () => {
     ]);
 
     const plan = await db.all<{ detail: string }>(
-      sql`explain query plan ${typicalQuery(workspaceId, JSON.stringify([[1, "CI", "lint"]]), 0)}`,
+      sql`explain query plan ${typicalQuery(workspaceId, [lint], 0, "known")}`,
     );
     const steps = plan.map((row) => row.detail).join("\n");
     expect(steps).toContain(

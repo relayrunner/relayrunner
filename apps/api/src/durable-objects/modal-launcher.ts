@@ -19,7 +19,7 @@ import {
 import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
-import { withTimeout } from "./blacksmith-syncer.ts";
+import { withTimeLimit } from "../time-limit.ts";
 
 // Modal's SDK and gRPC need more memory than `lite` has.
 const INSTANCE = "basic";
@@ -50,7 +50,7 @@ export class ModalLauncher extends AppObject {
       }
       const port = container.getTcpPort(MODAL_PORT);
       await waitForHealth(port);
-      const body = await withTimeout(RUN_TIMEOUT_MS, "the Modal launcher", async (signal) => {
+      const body = await withTimeLimit(RUN_TIMEOUT_MS, "the Modal launcher", async (signal) => {
         const response = await port.fetch("http://modal/run", {
           method: "POST",
           headers: { "content-type": "application/json" },
@@ -73,7 +73,7 @@ async function waitForHealth(port: Fetcher) {
   const deadline = Date.now() + BOOT_TIMEOUT_MS;
   for (;;) {
     try {
-      const ok = await withTimeout(HEALTH_TIMEOUT_MS, "the health check", async (signal) => {
+      const ok = await withTimeLimit(HEALTH_TIMEOUT_MS, "the health check", async (signal) => {
         const response = await port.fetch("http://modal/health", { signal });
         await response.body?.cancel();
         return response.ok;
@@ -114,7 +114,7 @@ export function modalLauncher(env: Env, workspaceId: string): ModalCalls | undef
   const namespace = env.MODAL_LAUNCHER;
   if (!namespace) return undefined;
   const run = (request: LauncherRequest): Promise<LauncherResponse> =>
-    withTimeout(
+    withTimeLimit(
       CALL_TIMEOUT_MS,
       "the Modal launcher",
       async () => (await namespace.getByName(workspaceId).run(request)) as LauncherResponse,

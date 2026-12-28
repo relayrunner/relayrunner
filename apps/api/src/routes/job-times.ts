@@ -75,7 +75,12 @@ export const jobTimesRoutes = new Hono<AppEnv>()
     const window = jobWindow(query);
     const { db, workspace } = c.var;
     return c.json(
-      await withJobSource(c, (source) => read(db, workspace.id, window, filters, { source })),
+      await withJobSource(c, (source) =>
+        read(db, workspace.id, window, filters, {
+          source,
+          parallel: c.env.APP_DATABASE === "postgres",
+        }),
+      ),
     );
   })
   .get("/runs", requireUser, requireWorkspace, async (c) => {

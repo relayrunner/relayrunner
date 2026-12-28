@@ -7,6 +7,7 @@ The API stores the secrets workspaces give it encrypted in D1, so a copy of the 
 | Provider tokens and sign-in grants | `provider_connection.token`                                | `PROVIDER_TOKEN_KEY` ring          |
 | Telemetry headers                  | `telemetry_export.headers`, `telemetry_export.log_headers` | `PROVIDER_TOKEN_KEY` ring          |
 | Log bucket credentials             | `log_bucket.credentials`                                   | `PROVIDER_TOKEN_KEY` ring          |
+| Chat bot tokens and webhooks       | `chat_channel.target`                                      | `PROVIDER_TOKEN_KEY` ring          |
 | Modal token secret                 | `modal_connection.token_secret`                            | `PROVIDER_TOKEN_KEY` ring          |
 | GitHub sign-in tokens              | `account.access_token`, `account.refresh_token`            | `BETTER_AUTH_SECRET` (Better Auth) |
 

@@ -114,6 +114,60 @@ describe("Activity log", () => {
     expect((await activity(cookie, "?filter=job")).items).toEqual([]);
   });
 
+  test("a routed job takes its walk only from a pick that answered its label", async () => {
+    const { cookie, workspaceId } = await workspaceWithMachine();
+    const db = createDb(env.DB);
+    const installationId = 7000 + ids;
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: installationId,
+      accountLogin: `walks-${ids}`,
+      accountType: "Organization",
+    });
+    await testing.useInstallation(env, workspaceId, installationId);
+    // The run's one pick answered `ubuntu-latest`; the second job ran on another relay's label.
+    await db.insert(schema.routeDecision).values({
+      workspaceId,
+      repositoryId: 70,
+      runId: 700,
+      runAttempt: 1,
+      pickJobId: "relay-guard",
+      step: "github",
+      runner: "ubuntu-latest",
+      skipped: [],
+      notInOrder: [],
+      machine: [],
+      github: ["ubuntu-latest"],
+      hosted: {},
+    });
+    for (const [id, label] of [
+      [701, "ubuntu-latest"],
+      [702, "rr-aaaaaaaaaaaa"],
+    ] as const) {
+      await db.insert(schema.workflowJob).values({
+        id,
+        installationId,
+        repositoryId: 70,
+        repositoryFullName: "acme/app",
+        runId: 700,
+        runAttempt: 1,
+        kind: "job",
+        name: `job ${id}`,
+        labels: [label],
+        headSha: "abc",
+        status: "completed",
+        conclusion: "success",
+        githubCreatedAt: new Date(id * 1000),
+      });
+    }
+    const { items } = await activity(cookie, "?filter=job");
+    expect(items.map((item) => [item.job?.name, item.job?.walk?.step ?? null])).toEqual([
+      ["job 702", null],
+      ["job 701", "github"],
+    ]);
+    expect((await testing.call(env, "/activity", "")).status).toBe(401);
+  });
+
   test("narrows by date, repo, result and machine on the server", async () => {
     const { cookie, workspaceId, machineId } = await workspaceWithMachine();
     const db = createDb(env.DB);

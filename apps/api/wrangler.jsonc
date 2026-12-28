@@ -45,9 +45,19 @@
     "issues": { "enabled": true },
   },
   "upload_source_maps": true,
+  // Requests run near Postgres, because one makes several queries in a row. Queues and crons don't
+  // use this, so webhooks are sent from their queue to this Worker as requests, over SELF
+  // (src/ingest/webhook-handoff.ts).
+  "placement": { "region": "aws:us-east-1" },
+  "services": [{ "binding": "SELF", "service": "relayrunner-api" }],
   // The deployed version's id, which every log line carries as `version` (src/log.ts).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
+    // The app runs on Postgres. To go back to D1, follow docs/postgres.md: only removing this line
+    // loses rows.
+    "APP_DATABASE": "postgres",
+    // Copies what changes there back to D1, so the app can go back. Remove it to stop copying.
+    "APP_DATABASE_COPY": "closing",
     // The dashboard origin (apps/web forwards /api/* here over a service binding): GitHub's OAuth
     // callback and the link `relayrunner connect` opens. Switch to https://app.relayrunner.dev once
     // that domain moves to this account. Local dev overrides this in .dev.vars.
@@ -152,8 +162,9 @@
   ],
   // Hourly, every 15 minutes, the daily price check, and the daily digests at 13:20 UTC, 8:20 AM US
   // Eastern in winter and 9:20 AM in summer. Minute 20 keeps them clear of the hourly and 15-minute
-  // crons' D1 work. src/index.ts tells them apart by the cron string and lists what each one runs.
-  "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *"] },
+  // crons' D1 work. The one every minute checks the webhook queue and copies the database
+  // (docs/postgres.md). src/index.ts tells them apart by the cron string and lists what each one runs.
+  "triggers": { "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"] },
   // From the account's Secrets Store (default_secrets_store), not a Worker secret.
   // GITHUB_APP_PRIVATE_KEY is the App's private key converted to PKCS#8 PEM, which is what
   // WebCrypto imports (GitHub downloads PKCS#1):
@@ -226,6 +237,12 @@
       "binding": "HISTORY",
       "id": "e78696a4bb2b48d89940c212bc2d5aa1",
       "localConnectionString": "postgres://postgres:postgres@localhost:5432/relayrunner",
+    },
+    // The database the app is moving to, on the same server (docs/postgres.md).
+    {
+      "binding": "APP_DB",
+      "id": "51b05a62786946138a456ed85df9ded9",
+      "localConnectionString": "postgres://postgres:postgres@localhost:5432/app",
     },
   ],
   "durable_objects": {
@@ -407,6 +424,7 @@
       // Requests run near the databases, because one makes several queries in a row. This is
       // Postgres's region, and D1 is in the same part of the world. Queues and crons don't use it.
       "placement": { "region": "aws:us-east-1" },
+      "services": [{ "binding": "SELF", "service": "relayrunner-api-staging" }],
       // Cloudflare's own logs only: staging stays out of Grafana.
       "observability": {
         "enabled": true,
@@ -438,12 +456,11 @@
         // Coding agents sign in as an admin of this org's workspace (src/routes/staging.ts).
         // Staging only: anyone holding the agents' Access token could sign in where it's set.
         "STAGING_AGENT_ORG": "relayrunner",
-        // The app runs on Postgres here, ahead of production (docs/postgres.md).
+        // The app runs on Postgres (docs/postgres.md).
         "APP_DATABASE": "postgres",
         // Copies what changes there back to D1, so staging can go back.
         "APP_DATABASE_COPY": "closing",
       },
-      // The same as production's, and one a minute that copies between D1 and Postgres.
       "triggers": {
         "crons": ["0 * * * *", "*/15 * * * *", "30 6 * * *", "20 13 * * *", "* * * * *"],
       },

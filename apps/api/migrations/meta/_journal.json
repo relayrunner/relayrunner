@@ -1177,6 +1177,34 @@
       "when": 1799539200000,
       "tag": "20270110000000_feedback_email",
       "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "6",
+      "when": 1799625600000,
+      "tag": "20270111000000_runner_wait_half_vcpus",
+      "breakpoints": true
+    },
+    {
+      "idx": 169,
+      "version": "6",
+      "when": 1799712000000,
+      "tag": "20270112000000_queued_jobs",
+      "breakpoints": true
+    },
+    {
+      "idx": 170,
+      "version": "6",
+      "when": 1799798400000,
+      "tag": "20270113000000_chat_channel",
+      "breakpoints": true
+    },
+    {
+      "idx": 171,
+      "version": "6",
+      "when": 1799884800000,
+      "tag": "20270114000000_chat_failed_job",
+      "breakpoints": true
     }
   ]
 }

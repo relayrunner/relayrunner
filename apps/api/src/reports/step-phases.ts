@@ -2,7 +2,8 @@
 // (what gets the machine ready every run) or the job's own work. GitHub names a `uses:` step after
 // its action ("Run actions/cache@v4") and its post-run half "Post " plus that, unless the
 // workflow names the step, so rules on names cover most steps. Steps are stored as they came
-// (job_timing.steps), so a rule added here also sorts older jobs.
+// (job_timing.steps), so a rule added here also sorts older jobs. When changing partOf,
+// SERVICE_CONTAINERS or SERVICE_WAIT, bump VERSION in saved-step-signals.ts.
 import type { JobType, Part, SetupItem } from "@relayrunner/api-types";
 import type { JobStep } from "@relayrunner/github-webhooks";
 import { parseDate } from "../ingest/jobs.ts";

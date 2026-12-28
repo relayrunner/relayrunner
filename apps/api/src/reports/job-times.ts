@@ -56,7 +56,7 @@ import {
   windowDays,
   withPrior,
 } from "./report-window.ts";
-import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
+import { idsInWorkspace as machineIdsInWorkspace } from "../machines/machines.ts";
 import { readJobTypes } from "../ai/job-type.ts";
 
 // The report's shapes live in @relayrunner/api-types, shared with the dashboard.
@@ -757,8 +757,6 @@ export async function machineJobTimes(
   now = Date.now(),
 ): Promise<{ days: number; machines: Record<string, Stat> }> {
   const since = new Date(now - days * DAY_MS);
-  const machines = sql`select ${schema.machine.id} from ${schema.machine}
-    where ${machineInWorkspace(db, workspaceId)}`;
   const rows = await db.all<{
     machine_id: string;
     runs: number;
@@ -768,7 +766,7 @@ export async function machineJobTimes(
     select ${table.machineId} as machine_id, count(*) as runs, sum(${OK}) as successes,
       ${SAMPLES} as samples
     from ${table}
-    where ${machineWindowWhere(workspaceId, machines, since)}
+    where ${machineWindowWhere(workspaceId, machineIdsInWorkspace(db, workspaceId), since)}
     group by ${table.machineId}`);
   return {
     days,
@@ -797,12 +795,22 @@ export const typicalKey = (job: TypicalJobKey) =>
  */
 export const TYPICAL_RUNS = 200;
 
-/** typicalJobTimes' statement. `asked` is JSON: `[repositoryId, workflow, name]` of each job. */
-export function typicalQuery(workspaceId: string, asked: string, since: number) {
-  // `is not distinct from`, since a job's workflow can be unknown.
+/**
+ * typicalJobTimes' statement for jobs that all have a known workflow, or all an unknown one. Postgres
+ * takes the newest runs straight from job_timing_job_idx only for `=`: with `is not distinct from`,
+ * which would cover both, it reads and sorts every run of the job.
+ */
+export function typicalQuery(
+  workspaceId: string,
+  jobs: Omit<TypicalJobKey, "environment">[],
+  since: number,
+  workflow: "known" | "unknown",
+) {
+  // One bound value however many jobs there are, as D1 takes 100 per statement.
+  const asked = JSON.stringify(jobs.map((job) => [job.repositoryId, job.workflow, job.name]));
   const newest = sql`select ${table.id} from ${table}
     where ${table.repositoryId} = cast(asked.value ->> 0 as bigint)
-      and ${table.workflowName} is not distinct from asked.value ->> 1
+      and ${workflow === "known" ? sql`${table.workflowName} = asked.value ->> 1` : isNull(table.workflowName)}
       and ${table.name} = asked.value ->> 2 and ${table.completedAt} >= ${since}
       and ${inWorkspace(workspaceId)} and ${RAN} and ${OK}
     order by ${table.completedAt} desc limit ${TYPICAL_RUNS}`;
@@ -835,11 +843,15 @@ export async function typicalJobTimes(
   ];
   if (!distinct.length) return typical;
   const since = now - DEFAULT_DAYS * DAY_MS;
-  // One bound value however many jobs there are, as D1 takes 100 per statement.
-  const asked = JSON.stringify(
-    distinct.map((job) => [job.repositoryId, job.workflow, job.name] as const),
-  );
-  const rows = await db.all<Omit<WindowRow, "repository">>(typicalQuery(workspaceId, asked, since));
+  const known = distinct.filter((job) => job.workflow !== null);
+  const unknown = distinct.filter((job) => job.workflow === null);
+  const read = (query: SQL) => db.all<Omit<WindowRow, "repository">>(query);
+  const rows = (
+    await Promise.all([
+      known.length ? read(typicalQuery(workspaceId, known, since, "known")) : [],
+      unknown.length ? read(typicalQuery(workspaceId, unknown, since, "unknown")) : [],
+    ])
+  ).flat();
   const buckets: Buckets = new Map();
   for (const row of rows) {
     const environment = environmentFor(

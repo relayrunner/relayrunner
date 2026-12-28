@@ -41,7 +41,7 @@ import {
 } from "./evaluations";
 import { sampleJobTimes } from "./job-times";
 import { sampleJobTypeTimes, setSampleJobType } from "./job-types";
-import { sampleLiveJobs } from "./live-jobs";
+import { sampleLiveJobs, sampleSiteLiveJobs } from "./live-jobs";
 import {
   addSampleRunners,
   removeSampleMachine,
@@ -88,6 +88,7 @@ import {
   setSampleSkipping,
 } from "./settings";
 import { sampleSignalRuns, sampleSignals } from "./signals";
+import { sampleChatChannels } from "./chat-channels";
 import { sampleLogBucket, sampleTelemetry } from "./telemetry";
 import { sampleActivityOptions, sampleActivityPage } from "./activity";
 import { sampleJobRuns } from "./job-runs";
@@ -164,6 +165,11 @@ const daysOf = (query: URLSearchParams) => {
 
 // The jobs of the last run the sample listed, so a job's steps can follow its times.
 const listedJobs = new Map<number, RunJob>();
+// A job running now, which only the Overview and Runners pages list.
+const runningJob = (id: number) => {
+  const job = sampleLiveJobs().running.find((each) => each.id === id);
+  return job && { startedAt: job.startedAt, completedAt: null, conclusion: null };
+};
 
 // The dev switcher's enterprise. The id has no enterprise, so GitHub serves a generated avatar.
 const ACME_ENTERPRISE = {
@@ -395,7 +401,7 @@ const ANSWERS: [RegExp, Answer][] = [
     },
   ],
   [/^\/runs\/filters$/, () => sampleFilterOptions()],
-  [/^\/runs\/live$/, () => sampleLiveJobs()],
+  [/^\/runs\/live$/, () => (sampleParam() === "site" ? sampleSiteLiveJobs() : sampleLiveJobs())],
   [
     /^\/runs\/jobs$/,
     (_, q) => {
@@ -407,7 +413,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [
     /^\/runs\/jobs\/(\d+)\/steps$/,
     ([, id]) => {
-      const job = listedJobs.get(Number(id));
+      const job = listedJobs.get(Number(id)) ?? runningJob(Number(id));
       return { steps: job ? sampleJobSteps(job) : null };
     },
   ],
@@ -441,6 +447,7 @@ const ANSWERS: [RegExp, Answer][] = [
       ),
   ],
   [/^\/telemetry$/, () => sampleTelemetry()],
+  [/^\/chat-channels$/, () => ({ channels: sampleChatChannels() })],
   [
     /^\/modal$/,
     // `?sample=modal-connect`: no token saved yet.
@@ -558,7 +565,7 @@ const CHANGES: [RegExp, Change][] = [
   // Changes that reach something outside the sample: a provider or service's own account, or an
   // agent platform. The page shows why nothing happened.
   [
-    /^\/(providers\/[^/]+\/connection|workspaces\/[^/]+\/providers\/[^/]+\/disconnect|telemetry|log-bucket|agents\/platforms|usage\/actions\/refresh)(\/|$)/,
+    /^\/(providers\/[^/]+\/connection|workspaces\/[^/]+\/providers\/[^/]+\/disconnect|telemetry|chat-channels|log-bucket|agents\/platforms|usage\/actions\/refresh)(\/|$)/,
     () => {
       throw new Error("This workspace is made up. Set up your own to do this.");
     },

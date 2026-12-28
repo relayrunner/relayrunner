@@ -58,3 +58,7 @@ The app and the CLI share their sign-in, so a Mac you already connected with `np
 ## Updates
 
 The app checks for updates about once a day and offers to install them. With Homebrew, `brew upgrade --cask relayrunner` works too. To check now, open Settings › About and click **Check for Updates…**. **Show Log** is there too.
+
+## After a crash
+
+If the part of the app that runs jobs crashes, the app starts it again and your Mac goes back online. If a job is still running, the app waits for it to finish first. After a fourth crash in an hour, it stays off until you turn it on again.

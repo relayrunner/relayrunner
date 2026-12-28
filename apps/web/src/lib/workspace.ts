@@ -1,4 +1,4 @@
-import type { PlanTrial } from "@relayrunner/api-types";
+import type { Flags, PlanTrial } from "@relayrunner/api-types";
 import { api } from "@/lib/api";
 
 /** A GitHub App installation: the org or personal account it's on and what it can see. */
@@ -37,7 +37,28 @@ export type CurrentWorkspace = {
   trial: PlanTrial | null;
 };
 
-export function getCurrentWorkspace() {
+export type DashboardRead = Promise<{ current: CurrentWorkspace; flags: Flags } | null>;
+
+/** Consume the document's preload once. Fall back to the usual reads if another tab
+ * switched accounts or workspaces, or an older API didn't include the flags. */
+export function takeDashboard(userId: string, workspaceId: string): DashboardRead | undefined {
+  const link = document.getElementById("dashboard-preload");
+  if (!link) return;
+  link.removeAttribute("id");
+  return fetch("/api/workspaces/current?dashboard=1", { credentials: "include" })
+    .then(async (response) => {
+      if (!response.ok) return null;
+      const { dashboard, ...current } = (await response.json()) as CurrentWorkspace & {
+        dashboard?: { userId: string; flags: Flags };
+      };
+      if (dashboard?.userId !== userId || current.workspace.id !== workspaceId) return null;
+      return { current, flags: dashboard.flags };
+    })
+    .catch(() => null);
+}
+
+export function getCurrentWorkspace(initial?: DashboardRead): Promise<CurrentWorkspace> {
+  if (initial) return initial.then((data) => data?.current ?? getCurrentWorkspace());
   return api<CurrentWorkspace>("/workspaces/current");
 }
 

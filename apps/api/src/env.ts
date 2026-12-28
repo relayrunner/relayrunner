@@ -26,7 +26,7 @@ export interface Env extends AccessEnv {
   // The app's database: D1, or Postgres behind D1's API (src/db/connect.ts).
   DB: D1Database;
   // The Postgres database the app is moving to (docs/postgres.md), used in DB's place once
-  // APP_DATABASE is "postgres".
+  // APP_DATABASE is "postgres". "d1" is for going back: DB then waits for the last rows from there.
   APP_DB?: Hyperdrive;
   APP_DATABASE?: string;
   // The Postgres database job history is moving to (docs/history-database.md). Optional, so
@@ -40,6 +40,9 @@ export interface Env extends AccessEnv {
   // Webhook dead letters (src/ingest/dead-letters.ts), and the queue a replay sends them back to.
   DEAD_LETTERS: R2Bucket;
   WEBHOOK_QUEUE: Queue<WebhookMessage>;
+  // This Worker itself, to process webhooks near the database (src/ingest/webhook-handoff.ts).
+  // Optional: without it they're processed wherever the queue's consumer runs.
+  SELF?: Fetcher;
   // Per-installation work the 15-minute cron hands out (src/github/installation-tasks.ts).
   INSTALLATION_TASKS: Queue<InstallationTask>;
   // Finished runs and jobs as spans, on their way to each workspace's OTLP endpoint

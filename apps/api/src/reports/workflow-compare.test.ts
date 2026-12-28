@@ -1,5 +1,7 @@
 import type { PerformanceReport, WorkflowReport } from "@relayrunner/api-types";
-import { beforeAll, describe, expect, test } from "vitest";
+import { BASE_BOOK } from "@relayrunner/providers";
+import * as prices from "../providers/prices/prices.ts";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import * as testing from "../testing.ts";
@@ -132,6 +134,52 @@ describe("workflow costs on the Performance page", () => {
     // Every run counts toward the totals, failures too.
     expect(ci.runMs).toBe(5 * 120_000 + 6 * 70_000 + 2 * 40_000);
     expect(ci.spentUsd).toBeCloseTo(5 * 0.018 + 6 * 0.024 + 2 * 2 * 0.006);
+  });
+
+  test("keeps rates separate by price period and repo visibility, and machines distinct", async () => {
+    const { cookie, installationId, repositoryId } = await connectedWorkspace();
+    const changed = Date.now() - 2 * HOUR;
+    await createDb(env.DB)
+      .insert(schema.githubRepository)
+      .values({
+        id: repositoryId + 1,
+        installationId,
+        fullName: "acme/oss",
+        private: false,
+        githubStateAt: new Date(),
+      });
+    await insert([
+      ...run(installationId, [30, 30], { hoursAgo: 3 }),
+      ...run(installationId, [30, 90]),
+      ...run(installationId, [30, 30]).map((row) => ({
+        ...row,
+        repositoryId: repositoryId + 1,
+        repositoryFullName: "acme/oss",
+      })),
+      ...run(installationId, [30, 30], { labels: ["self-hosted"] }).map((row, i) => ({
+        ...row,
+        machineId: "runner-" + i,
+        runnerGroupName: "Default",
+      })),
+    ]);
+    const book = vi.spyOn(prices, "loadWorkspacePriceBook").mockResolvedValueOnce({
+      ...BASE_BOOK,
+      changes: [changed],
+      usd: (_provider, _rate, at) => (at < changed ? 0.01 : 0.02),
+    });
+    try {
+      const res = await testing.call(env, "/job-times?days=14", cookie);
+      expect(res.status).toBe(200);
+      const { workflows } = (await res.json()) as PerformanceReport;
+      const app = workflows.find((row) => row.repository === "acme/app")!;
+      expect(app.spentUsd).toBeCloseTo(2 * 0.01 + 3 * 0.02);
+      expect(app.environments).toEqual(
+        expect.arrayContaining(["machine:runner-0", "machine:runner-1"]),
+      );
+      expect(workflows.find((row) => row.repository === "acme/oss")?.spentUsd).toBe(0);
+    } finally {
+      book.mockRestore();
+    }
   });
 
   test("needs enough whole runs on GitHub and the other runner", () => {

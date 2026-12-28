@@ -5,17 +5,18 @@
  * (src/operator/health-issues.ts), so it's told once, then reminded at most twice over the next week while it lasts, then quiet.
  *
  * Everything due for a workspace in one sweep goes out together: one email per person per kind
- * of email (PROBLEM_TYPES), each of which they can turn off for the workspace in Settings › Email
- * or from the email's unsubscribe link. Email is the only channel today; a channel like a Slack
- * or Discord webhook would take the same batches in sendWorkspaceAlerts.
+ * of email (PROBLEM_TYPES), each of which they can turn off for the workspace in Settings › Notifications
+ * or from the email's unsubscribe link. The workspace's chats get the same alerts
+ * (chat-channels.ts), whatever its people chose for their email.
  */
-import type { WorkspaceProblem } from "@relayrunner/email";
+import { describeProblem, type WorkspaceProblem } from "@relayrunner/email";
 import { inArray } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { valuesOf } from "../db/values.ts";
-import { sendEmail } from "../email.ts";
+import { dashboardUrl, sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
 import type { NotificationType } from "@relayrunner/email/catalog";
+import { log } from "../log.ts";
 import { workspaceRecipients } from "../notifications.ts";
 import {
   type HealthAlert,
@@ -25,6 +26,7 @@ import {
 import { integrationAlerts } from "../operator/integration-issues.ts";
 import { machineAlerts } from "../operator/machine-issues.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
+import { type ChatItem, postAlerts } from "./chat-channels.ts";
 import { longWaitAlerts } from "./long-waits.ts";
 import { stallAlerts } from "./provider-stalls.ts";
 import { unroutableAlerts } from "./routing-issues.ts";
@@ -38,6 +40,7 @@ const PROBLEM_TYPES = {
   "price-file": "integration-problem",
   "telemetry-paused": "integration-problem",
   "log-bucket-paused": "integration-problem",
+  "chat-paused": "integration-problem",
   "github-minutes-unread": "integration-problem",
   "runner-offline": "runner-offline",
   "runner-low-disk": "runner-problem",
@@ -63,8 +66,8 @@ export async function alertWorkspaces(env: Env, db: Db, alerts: HealthAlert[], n
   await sendWorkspaceAlerts(env, db, due.flat());
 }
 
-/** Sends each workspace its problems, one email per person per kind of email. */
-async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
+/** Sends each workspace its problems, one email per person per kind of email, and to its chats. */
+export async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
   if (!due.length) return;
   const batches = new Map<
     string,
@@ -90,8 +93,28 @@ async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
         .where(inArray(schema.workspace.id, valuesOf(ids)))
     ).map((workspace) => [workspace.id, workspace]),
   );
-  await Promise.all(
-    [...batches.values()].map(async ({ workspaceId, type, alerts }) => {
+  const chats = new Map<string, { name: string; items: ChatItem[] }>();
+  for (const { workspaceId, problem, reminder } of due) {
+    const workspace = workspaces.get(workspaceId);
+    if (!workspace) continue;
+    const copy = describeProblem(problem, {
+      dashboardUrl: dashboardUrl(env),
+      slug: workspace.slug,
+    });
+    const chat = chats.get(workspaceId) ?? { name: workspace.name, items: [] };
+    chat.items.push({
+      ...copy,
+      alert: PROBLEM_TYPES[problem.kind],
+      title: `${reminder === "last" ? "Last reminder: " : reminder ? "Reminder: " : ""}${copy.title}`,
+    });
+    chats.set(workspaceId, chat);
+  }
+  const toChats = postAlerts(env, db, chats).catch((error: unknown) =>
+    log.error("chat.alerts_failed", "couldn't post alerts to workspaces' chats", { error }),
+  );
+  await Promise.all([
+    toChats,
+    ...[...batches.values()].map(async ({ workspaceId, type, alerts }) => {
       const workspace = workspaces.get(workspaceId);
       if (!workspace) return;
       const recipients = await workspaceRecipients(db, workspaceId, type);
@@ -111,5 +134,5 @@ async function sendWorkspaceAlerts(env: Env, db: Db, due: WorkspaceAlert[]) {
         ),
       );
     }),
-  );
+  ]);
 }

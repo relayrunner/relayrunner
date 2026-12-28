@@ -30,7 +30,7 @@ function MembersPage() {
         Everyone here shares {workspace.name}'s machines. Owners and admins manage the runner order
         and roles.
       </PageHeader>
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <Card className="py-4">
           <CardHeader className="px-4">
             <CardTitle className="text-sm">
@@ -44,7 +44,7 @@ function MembersPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="px-4">
-            <ul className="grid divide-y">
+            <ul className="grid grid-cols-1 divide-y">
               {data.members.map((member) => (
                 <MemberRow
                   key={member.id}
@@ -100,24 +100,27 @@ function MemberRow({
   }
 
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-2 py-3 first:pt-0 last:pb-0">
+    <li className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 py-3 first:pt-0 last:pb-0">
       <Avatar name={name} image={member.user.image} />
-      <div className="grid min-w-0 flex-1 basis-40 gap-0.5">
+      <div className="contents sm:grid sm:gap-0.5">
         <span className="truncate text-sm font-medium">
           {name}
           {isMe && <span className="font-normal text-muted-foreground"> (you)</span>}
         </span>
-        <span className="truncate text-xs text-muted-foreground">
+        <span className="col-span-2 col-start-2 row-start-2 text-xs wrap-anywhere text-muted-foreground sm:col-auto sm:row-auto">
           {member.user.name ? `${member.user.email} · ` : ""}
           {machines} {machines === 1 ? "machine" : "machines"}
         </span>
         {error && (
-          <span role="alert" className="text-xs text-destructive">
+          <span
+            role="alert"
+            className="col-span-2 col-start-2 text-xs text-destructive sm:col-auto"
+          >
             {error}
           </span>
         )}
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1">
+      <div className="col-start-3 row-start-1 flex items-center">
         {editable ? (
           <Select value={member.role} onValueChange={(role) => void changeRole(role)}>
             <SelectTrigger
@@ -137,7 +140,7 @@ function MemberRow({
             </SelectContent>
           </Select>
         ) : (
-          <span className="text-muted-foreground">{roleLabel}</span>
+          <span className="w-28 px-3 text-sm text-muted-foreground">{roleLabel}</span>
         )}
       </div>
     </li>

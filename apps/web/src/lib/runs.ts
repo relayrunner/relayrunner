@@ -53,6 +53,15 @@ export type JobStep = {
   completedAt: number | null;
 };
 
+/**
+ * The step a running job is on, and how many it has: "Run tests" (4 of 7). Null between two steps. It
+ * goes by place, since GitHub skips numbers before the steps that clean up.
+ */
+export function currentStep(steps: JobStep[] | null) {
+  const index = steps?.findIndex((step) => step.status === "in_progress") ?? -1;
+  return index < 0 ? null : { name: steps![index]!.name, at: index + 1, of: steps!.length };
+}
+
 /** A run attempt as History's `?run=` names it: `repositoryId-runId-runAttempt`. */
 export type RunIds = Pick<Run, "repositoryId" | "runId" | "runAttempt">;
 export const runParam = (run: RunIds) => `${run.repositoryId}-${run.runId}-${run.runAttempt}`;

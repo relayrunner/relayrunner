@@ -67,8 +67,7 @@ export const retryObjectCall = <T>(call: () => Promise<T>, object: string) => {
 /**
  * `d1` with its reads retried when D1 says it's overloaded or answers one of its transient errors
  * (isRetryable). A write retries only when the database certainly didn't keep it: Postgres says so
- * (postgres.ts), D1 never does. Statements stay D1's own objects,
- * with `bind` and the methods that run them replaced on each one, so `batch` still accepts them.
+ * (postgres.ts), D1 never does.
  * Every query, write or batch that's slow or turned away is logged (watch.ts).
  */
 export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
@@ -76,21 +75,22 @@ export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
   const watch = <T>(sql: string, run: () => Promise<T>, statements?: number) =>
     watchQuery(sql, run, { session: "getBookmark" in d1, statements });
 
-  const wrap = (statement: D1PreparedStatement, sql: string, isRead: boolean) => {
+  const wrap = (
+    statement: D1PreparedStatement,
+    sql: string,
+    isRead: boolean,
+  ): D1PreparedStatement => {
     sqlOf.set(statement, sql);
-    const bind = statement.bind.bind(statement);
-    statement.bind = (...values) => wrap(bind(...values), sql, isRead);
-    for (const method of ["all", "raw", "first", "run"] as const) {
-      const call = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
-      (statement[method] as unknown) = (...args: unknown[]) => {
-        return retry(
-          () => watch(sql, () => call(...args)),
+    return aroundRuns(
+      statement,
+      (run) =>
+        retry(
+          () => watch(sql, run),
           isRead ? isRetryable : isRetryableWrite,
           queryRetried(() => tableOf(sql)),
-        );
-      };
-    }
-    return statement;
+        ),
+      (bound) => wrap(bound, sql, isRead),
+    );
   };
 
   // Drizzle and `prepare()` in index.ts only call these two.
@@ -106,6 +106,24 @@ export function retryOverloadedReads(d1: D1Database | D1DatabaseSession) {
       );
     },
   } as D1Database;
+}
+
+/**
+ * Puts `around` on each method that runs `statement`, and `wrap` on the statements `bind` makes from
+ * it. It stays D1's own object, so `batch` still accepts it.
+ */
+export function aroundRuns(
+  statement: D1PreparedStatement,
+  around: (run: () => Promise<unknown>) => Promise<unknown>,
+  wrap: (bound: D1PreparedStatement) => D1PreparedStatement,
+) {
+  const bind = statement.bind.bind(statement);
+  statement.bind = (...values) => wrap(bind(...values));
+  for (const method of ["all", "raw", "first", "run"] as const) {
+    const run = (statement[method] as (...args: unknown[]) => Promise<unknown>).bind(statement);
+    (statement[method] as unknown) = (...args: unknown[]) => around(() => run(...args));
+  }
+  return statement;
 }
 
 // No error object in either log line: one with a stack would raise a Workers Issue for work that may

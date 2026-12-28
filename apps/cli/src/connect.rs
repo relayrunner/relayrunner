@@ -246,6 +246,9 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     if args.macos && host_os != "macos" {
         return Err(Error::new("USAGE", "--macos only works on a Mac."));
     }
+    if args.isolated != Some(false) {
+        isolated::start_again().await;
+    }
     let state = if asked || args.isolated == Some(false) {
         None
     } else {
@@ -371,6 +374,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             cache,
         })
         .await?;
+        isolated::remove_stopped(&isolation).await;
         log(&format!(
             "Each job runs in its own {} with {} CPUs and {} GB of memory.",
             isolated::noun(&isolation),
@@ -419,6 +423,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
     if on_host {
         let r = runners.clone();
         let runner = blocking(move || install::ensure(&r, &events::log)).await?;
+        crate::tidy::at_start(&runners, Some(&runner.version), slots).await;
         use_runner(&current, &runner, slots).await?;
         let reason = isolated::unsupported_reason().await;
         if let Some(hint) = state
@@ -436,6 +441,8 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
                 "Jobs run on this machine itself, where they can read your files. Only take jobs from repos you trust.",
             );
         }
+    } else {
+        crate::tidy::at_start(&runners, None, slots).await;
     }
     log(&if slots == 1 {
         "Running 1 job at a time. Change with --concurrency.".to_string()
@@ -913,6 +920,11 @@ async fn keep_runner_updated(ctx: UpdateContext) {
             continue;
         }
         let r = ctx.runners.clone();
+        // Not right after an update, when a job may be about to start on the version before.
+        if ctx.on_host {
+            let version = ctx.current.lock().unwrap().runner_version.clone();
+            crate::tidy::after_update(&r, &version).await;
+        }
         let latest = blocking(move || install::latest_version(&r, &|_| {})).await;
         let current = ctx.current.lock().unwrap().runner_version.clone();
         if let Ok(version) = latest

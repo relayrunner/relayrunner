@@ -7,6 +7,7 @@ import {
   preferFirst,
   queuesJobs,
   type RelayInputs,
+  relayInputs,
   type RunnerKey,
   unknownRouterText,
   usualFreeMinutes,
@@ -120,6 +121,7 @@ import {
   MAX_REQUEUES,
   NO_MACHINE_GIVE_UP_MS,
   NOT_STARTED_MS,
+  jobStillQueued,
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
@@ -314,6 +316,9 @@ interface WaitingJob extends Waiting {
   passed?: SkippedStep[];
   // Since when no machine that could take it has been online (drain).
   noMachineSince?: number;
+  // Jobs on the label that ended before any queued on it, so there may be nothing to run
+  // (dropWaiting). It takes no machine until another job queues on it.
+  parked?: number[];
   // The job's name and workflow once its `queued` webhook said which job it is, for the queue its
   // machines show (tellWaiting).
   name?: string;
@@ -578,13 +583,16 @@ export class Router extends AppObject {
    *
    * Asked again with the same `routeId`, by a caller whose call failed, it routes the job once,
    * whether the first call never arrived, is still being answered, or was answered and lost.
+   *
+   * During a deploy, a caller still on the version before may ask. Its job has no entry for a
+   * provider added since, so relayInputs fills it in as one the relay left out.
    */
   async route(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
     const routeId = job.routeId ?? newRouteId();
     return this.answering.get(
       routeId,
       Infinity,
-      () => this.answerOnce({ ...job, routeId }, routeId, retryUntil),
+      () => this.answerOnce({ ...job, ...relayInputs(job), routeId }, routeId, retryUntil),
       () => false,
     );
   }
@@ -1095,12 +1103,13 @@ export class Router extends AppObject {
     const now = Date.now();
     const stored = await this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY });
     if (stored.size === 0) return this.tellWaiting(new Map());
-    const line = waitingLine([...stored.values()], now);
-    if (line.length < stored.size) {
-      const live = new Set(line.map((entry) => WAIT_KEY + entry.id));
+    const kept = waitingLine([...stored.values()], now);
+    if (kept.length < stored.size) {
+      const live = new Set(kept.map((entry) => WAIT_KEY + entry.id));
       const expired = [...stored.keys()].filter((key) => !live.has(key));
       await this.deleteKeys(expired);
     }
+    const line = kept.filter((entry) => !entry.parked);
     // Per set of machines a job wants that took none: true when none of them is online (the job
     // ends after a while), false when they're only busy (it waits).
     const stuck = new Map<string, boolean>();
@@ -1482,14 +1491,23 @@ export class Router extends AppObject {
 
   /**
    * Drops a waiting job that ended before any machine took it, such as a cancelled run. Its
-   * `completed` webhook calls this.
+   * `completed` webhook calls this. When no job has queued on the label yet, the one that ended may
+   * only share it: GitHub reports a skipped job on the label its `runs-on` names, often before it
+   * queues the job that runs. The label then keeps its place for that job, but takes no machine.
    */
   async dropWaiting(routeId: string, job: QueuedJob): Promise<void> {
     const waiting = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId);
     if (!waiting || !canClaim(waiting, job)) return;
-    await this.ctx.storage.delete(WAIT_KEY + routeId);
+    const parked = waiting.parked ?? [];
+    if (parked.includes(job.jobId)) return;
+    if (waiting.jobId === undefined)
+      await this.ctx.storage.put(WAIT_KEY + routeId, {
+        ...waiting,
+        parked: [...parked, job.jobId],
+      });
+    else await this.ctx.storage.delete(WAIT_KEY + routeId);
     // Drain counts the jobs left, so the machines it waited on hear one fewer.
-    await this.wakeIn(0);
+    if (parked.length === 0) await this.wakeIn(0);
   }
 
   // Null when the runner type may take the job, marking it as the trial when it's due one (never on
@@ -1870,7 +1888,9 @@ export class Router extends AppObject {
       this.ctx.storage.list<WaitingJob>({ prefix: WAIT_KEY }),
       this.ctx.storage.get<WaitingTold>(WAITING_TOLD_KEY),
     ]);
-    const jobs = waitingLine([...stored.values()], Date.now()).toReversed();
+    const jobs = waitingLine([...stored.values()], Date.now())
+      .filter((entry) => !entry.parked)
+      .toReversed();
     return {
       machineIds: jobs.length > 0 ? Object.keys(told?.machines ?? {}) : [],
       jobs: jobs.slice(0, LINE_MAX).map(({ job, passed }) => ({ repo: job.repo, passed })),
@@ -2243,7 +2263,7 @@ export class Router extends AppObject {
       const waitingNow = waiting
         ? await this.ctx.storage.get<WaitingJob>(WAIT_KEY + waiting.id)
         : undefined;
-      if (waiting && !waitingNow) return null;
+      if (waiting && (!waitingNow || waitingNow.parked)) return null;
       const held = heldSlots(routes, now);
       const picked = lastPicked(routes);
       const routeId = rerun?.routeId ?? waiting?.id ?? job.routeId ?? newRouteId();
@@ -2468,10 +2488,11 @@ export class Router extends AppObject {
 
   /**
    * The route a queued `rr-<id>` job may run on, or null when the label is unknown, expired, or
-   * belongs to another repo, run or job, or once the machine has taken the job. Claiming again with the same job returns the route again,
-   * so a redelivered webhook can retry the hand-off.
+   * belongs to another repo, run or job. Claiming again with the same job returns the route again,
+   * so a redelivered webhook can retry the hand-off. Once its machine has reported on the job, there
+   * is nothing to hand off (queuedAgain).
    */
-  async claim(routeId: string, job: QueuedJob): Promise<Route | "waiting" | null> {
+  async claim(routeId: string, job: QueuedJob): Promise<Route | "waiting" | "already_sent" | null> {
     // A job still waiting for a machine: drain sends it once a machine takes it.
     const waited = await this.claimWaiting(routeId, job);
     if (waited === null) return null;
@@ -2480,10 +2501,11 @@ export class Router extends AppObject {
       return waited;
     }
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
-    if (!route || route.state === "done" || Date.now() - route.createdAt > ROUTE_TTL_MS)
-      return null;
+    if (!route || Date.now() - route.createdAt > ROUTE_TTL_MS) return null;
     // A route to an added GitHub runner is claimed by the runner's own label (claimRunner).
     if (route.routingLabel || !canClaim(route, job)) return null;
+    if (route.state === "done")
+      return route.jobId === job.jobId ? this.queuedAgain(route, job.jobId) : null;
     const claimed: Route = {
       ...route,
       jobId: job.jobId,
@@ -2491,6 +2513,41 @@ export class Router extends AppObject {
     };
     await this.ctx.storage.put(ROUTE_KEY + routeId, claimed);
     return claimed;
+  }
+
+  // GitHub queues a job with an `environment:` twice: once when it's created, and again once the
+  // environment's rules let it go, by when its machine may have started its runner. That runner takes
+  // the job. If it's over, such as after a long approval, the job goes back in line for another.
+  private async queuedAgain(route: Route, jobId: number): Promise<"waiting" | "already_sent"> {
+    const link = this.env.MACHINE_LINK.getByName(route.machineId);
+    if (await link.stillSent(route.id, jobId)) return "already_sent";
+    // A redelivered webhook's job may have run since, so GitHub is asked before it gets a runner.
+    const token = () => appInstallationToken(this.env, route.installationId);
+    if (!(await jobStillQueued(createDb(this.env.DB), token, route.repo, jobId)))
+      return "already_sent";
+    const queued = await this.ctx.blockConcurrencyWhile(async () => {
+      const current = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + route.id);
+      // Another delivery put it back in line first, and it may have a new runner already.
+      if (!current?.job || current.state !== "done" || current.createdAt !== route.createdAt)
+        return false;
+      await link.forgetSent(route.id);
+      // Its place in line starts now: an approval can take most of ROUTE_TTL_MS.
+      await this.backInLine(current, {
+        ...waitingFrom(current, current.job),
+        queuedAt: Date.now(),
+      });
+      return true;
+    });
+    if (!queued) return "already_sent";
+    await clearJobMachine(createDb(this.env.DB), jobId, route.machineId);
+    this.log.info("router.requeued", "job back in line: queued again after its runner was over", {
+      routeId: route.id,
+      machineId: route.machineId,
+      jobId,
+      reason: "queued_again",
+    });
+    await this.drain();
+    return "waiting";
   }
 
   // Notes which job a waiting route's label went to, so drain sends it once a machine takes it.
@@ -2504,8 +2561,14 @@ export class Router extends AppObject {
     return this.ctx.blockConcurrencyWhile(async () => {
       const waiting = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId);
       if (!waiting) return undefined;
-      if (!canClaim(waiting, job)) return null;
-      await this.ctx.storage.put(WAIT_KEY + routeId, { ...waiting, ...named, jobId: job.jobId });
+      // Its `completed` webhook can come before its `queued` one.
+      if (!canClaim(waiting, job) || waiting.parked?.includes(job.jobId)) return null;
+      await this.ctx.storage.put(WAIT_KEY + routeId, {
+        ...waiting,
+        ...named,
+        jobId: job.jobId,
+        parked: undefined,
+      });
       return "waiting" as const;
     });
   }

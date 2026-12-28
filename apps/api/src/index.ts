@@ -2,7 +2,7 @@ import { pollActionsUsage } from "./providers/minutes/actions-billing.ts";
 import { syncAppInstallations } from "./github/enterprise.ts";
 import { syncSpendInstallations } from "./github/spend-app.ts";
 import { app } from "./app.ts";
-import { queueName, type WebhookMessage } from "@relayrunner/github-webhooks";
+import { queueName, WEBHOOK_QUEUE, type WebhookMessage } from "@relayrunner/github-webhooks";
 import { checkDeadLetterGrowth } from "./ingest/dead-letter-alert.ts";
 import { copiesAppDatabase, withAppDatabase } from "./db/connect.ts";
 import { createDb, createReplicaDb, type Db } from "./db/index.ts";
@@ -32,6 +32,7 @@ import { cronWork, runCronTasks, sendHealthAlerts } from "./operator/health-issu
 import { checkIntegrations } from "./operator/integration-issues.ts";
 import { checkProviderSyncs } from "./operator/provider-sync-issues.ts";
 import { sweepLongWaits } from "./alerts/long-waits.ts";
+import { postFailedJobs } from "./alerts/failed-jobs.ts";
 import { sweepUnroutable } from "./alerts/routing-issues.ts";
 import { sweepRunners } from "./alerts/runner-issues.ts";
 import { alertWorkspaces } from "./alerts/workspace-alerts.ts";
@@ -52,6 +53,8 @@ import {
   type TelemetryMessage,
 } from "./telemetry/export.ts";
 import { handleJobLogBatch, JOB_LOG_QUEUE, type JobLogMessage } from "./telemetry/logs.ts";
+import { checkWebhookQueue } from "./ingest/webhook-queue-check.ts";
+import { handOffWebhooks } from "./ingest/webhook-handoff.ts";
 import { handleWebhookBatch } from "./ingest/webhook-queue.ts";
 import { wellKnown } from "./auth/well-known.ts";
 import { sweepHolds } from "./holds.ts";
@@ -76,8 +79,7 @@ export { EvaluationWorkflow } from "./workflows/evaluation.ts";
 const USAGE_CRON = "*/15 * * * *";
 const PRICE_CRON = "30 6 * * *";
 const DIGEST_CRON = "20 13 * * *";
-// Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
-const POSTGRES_COPY_CRON = "* * * * *";
+const MINUTE_CRON = "* * * * *";
 
 // The 15-minute cron's workspace checks, then the health alerts that are due. The checks finish
 // first, so a runner that came back online stays quiet.
@@ -118,6 +120,8 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
       batch as MessageBatch<HistoryMessage>,
       env,
     );
+  const isWebhooks = queue === WEBHOOK_QUEUE;
+  if (isWebhooks && (await handOffWebhooks(batch as MessageBatch<WebhookMessage>, env))) return;
   // Webhooks, signal rollups and trace exports work out jobs' providers (environmentFor), so
   // operator-added providers have to be loaded here too, not only for dashboard routes.
   await loadCatalog(createDb(env.DB));
@@ -128,7 +132,8 @@ async function consume(batch: MessageBatch<QueueMessage>, env: Env) {
   if (queue === JOB_LOG_QUEUE) return handleJobLogBatch(batch as MessageBatch<JobLogMessage>, env);
   if (queue === OPERATOR_PINGS_QUEUE)
     return handleOperatorPingBatch(batch as MessageBatch<OperatorPingMessage>, env);
-  return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env);
+  // Dead letters, and webhooks that couldn't be handed off, which may have been processed all the same.
+  return handleWebhookBatch(batch as MessageBatch<WebhookMessage>, env, { repeated: isWebhooks });
 }
 
 export default {
@@ -156,11 +161,15 @@ export default {
     const env = withAppDatabase(bindings);
     const at = new Date(controller.scheduledTime);
     const db = createDb(env.DB);
-    if (controller.cron === POSTGRES_COPY_CRON) {
+    if (controller.cron === MINUTE_CRON) {
       // Imported here so that Workers without it don't load the Postgres driver.
       const copyDatabase = async () =>
         (await import("./postgres-copy/index.ts")).copyAppDatabase(bindings);
-      return runCronTasks(db, copiesAppDatabase(bindings) ? { copyDatabase } : {});
+      return runCronTasks(db, {
+        checkWebhookQueue: () => checkWebhookQueue(env, at.getTime()),
+        // Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
+        ...(copiesAppDatabase(bindings) && { copyDatabase }),
+      });
     }
     const archive = { jobs: env.CI_JOBS_ARCHIVE, runs: env.CI_RUNS_ARCHIVE };
     await loadCatalog(db);
@@ -171,6 +180,7 @@ export default {
             ...healthAlertTasks(env, db, at),
             pollActionsUsage: () => pollActionsUsage(env, at),
             sweepPicks: () => sweepPicks(env),
+            postFailedJobs: () => postFailedJobs(env, db, at),
             settleUnfinishedJobs: () => settleUnfinishedJobs(env, at.getTime()),
             sendOperatorPings: () => sendOperatorPings(env, at),
             pingOutsizedWorkspaces: () => pingOutsizedWorkspaces(env, createReplicaDb(env.DB), at),

@@ -91,6 +91,20 @@ describe("attentionItems", () => {
     ]);
   });
 
+  test("a job in line for any machine names the ones that are offline", () => {
+    const inLine = queued(job({ labels: ["rr-0123456789ab"] }));
+    const laptop = machine({ id: "a", name: "laptop", status: offline, mine: true });
+    expect(attentionItems([laptop], inLine)).toEqual([
+      {
+        key: "offline:a",
+        text: "laptop is offline with 1 job waiting",
+        fix: { kind: "connect" },
+      },
+    ]);
+    // Another machine can still take it.
+    expect(attentionItems([laptop, machine({ id: "b", name: "server" })], inLine)).toEqual([]);
+  });
+
   test("jobs no runner has the labels for, one row per set of labels", () => {
     const items = attentionItems(
       [machine({ id: "a", name: "server" })],

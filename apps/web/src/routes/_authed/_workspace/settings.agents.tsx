@@ -25,7 +25,7 @@ import {
 } from "@/lib/agents";
 import { errorText } from "@/lib/api";
 import { canManage } from "@/lib/roles";
-import { cn } from "@/lib/utils";
+import { OptionPicker } from "@/components/range-picker";
 import { formatDate } from "@/lib/time-zone";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/agents")({
@@ -49,7 +49,7 @@ function AgentSettingsPage() {
         </a>
         .
       </PageHeader>
-      <div className="grid gap-4">
+      <div className="grid grid-cols-1 gap-4">
         <ConnectGuide mcpUrl={mcpUrl} />
         <SectionBoundary>
           <SkillsCard />
@@ -144,36 +144,21 @@ function Step({ children }: { children: ReactNode }) {
 }
 
 function ConnectGuide({ mcpUrl }: { mcpUrl: string }) {
-  const [picked, setPicked] = useState(CLIENTS[0]!);
+  const [picked, setPicked] = useState(0);
   return (
     <Card className="py-4">
       <CardHeader className="px-4">
         <CardTitle className="text-sm">Connect an agent</CardTitle>
         <CardDescription>Pick your agent and follow the step.</CardDescription>
       </CardHeader>
-      <CardContent className="grid gap-3 px-4">
-        <div role="tablist" aria-label="Agent" className="flex flex-wrap gap-1 border-b">
-          {CLIENTS.map((client) => (
-            <button
-              key={client.name}
-              type="button"
-              role="tab"
-              aria-selected={client === picked}
-              onClick={() => setPicked(client)}
-              className={cn(
-                "-mb-px border-b-2 px-2.5 py-1.5 text-sm transition-colors",
-                client === picked
-                  ? "border-foreground text-foreground"
-                  : "border-transparent text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {client.name}
-            </button>
-          ))}
-        </div>
-        <div role="tabpanel" className="grid gap-2">
-          {picked.steps(mcpUrl)}
-        </div>
+      <CardContent className="grid grid-cols-1 gap-3 px-4">
+        <OptionPicker
+          label="Agent"
+          options={CLIENTS.map(({ name }, value) => ({ label: name, value }))}
+          value={picked}
+          onChange={setPicked}
+        />
+        <div className="grid grid-cols-1 gap-2">{CLIENTS[picked]!.steps(mcpUrl)}</div>
       </CardContent>
     </Card>
   );
@@ -308,8 +293,10 @@ function AgentCard({ agent }: { agent: ConnectedAgent }) {
   return (
     <Card className="py-4">
       <CardHeader className="px-4">
-        <CardTitle className="text-sm">{agent.clientName || "Unnamed agent"}</CardTitle>
-        <CardDescription>
+        <CardTitle className="text-sm wrap-anywhere">
+          {agent.clientName || "Unnamed agent"}
+        </CardTitle>
+        <CardDescription className="wrap-anywhere">
           {agent.platform ? "Added" : "Connected"} {formatDate(agent.connectedAt)}
           {agent.clientUri && <> · {agent.clientUri}</>}
           {agent.platform && (

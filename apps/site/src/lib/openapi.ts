@@ -69,7 +69,7 @@ const providerPath = {
   name: "provider",
   in: "path",
   required: true,
-  description: "A provider's id, such as github, machine or blacksmith.",
+  description: "A provider's id, such as github or blacksmith.",
   schema: { type: "string" },
 };
 

@@ -9,7 +9,7 @@
 //
 // Database cost: the days that aren't saved are one range of job_timing_installation_idx, read a day
 // at a time when busy (day-reads.ts), grouped by run and runner.
-import type { RunFilters } from "@relayrunner/api-types";
+import { hasRunFilters, type RunFilters } from "@relayrunner/api-types";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
@@ -136,12 +136,18 @@ const COLUMNS = [
 const toColumns = (parts: RunPart[]) =>
   Object.fromEntries(COLUMNS.map((name) => [name, parts.map((part) => part[name])])) as Columns;
 
-/** The parts at these places. */
-const fromColumns = (columns: Columns, places: number[]) =>
-  places.map(
-    (i) =>
-      Object.fromEntries(COLUMNS.map((name) => [name, columns[name][i]])) as unknown as RunPart,
-  );
+/** Unpack the selected runs without allocating an array for every field. */
+function fromColumns(columns: Columns, places?: number[]): RunPart[] {
+  const parts: RunPart[] = [];
+  const size = places?.length ?? columns.run_id.length;
+  for (let i = 0; i < size; i++) {
+    const at = places?.[i] ?? i;
+    const part: Partial<Record<keyof RunPart, RunPart[keyof RunPart]>> = {};
+    for (const name of COLUMNS) part[name] = columns[name][at];
+    parts.push(part as RunPart);
+  }
+  return parts;
+}
 
 /** A finished day. */
 export const savedRunParts: SavedReport<Columns> = {
@@ -177,11 +183,17 @@ export async function readRunParts(
   filters: RunFilters,
   source: JobSource,
 ): Promise<RunPart[]> {
+  const read = (stretch: Window) =>
+    readJobsByDay(source, stretch, (part) => readParts(source, part));
+  // For the default view every run matches. Only saved days need unpacking.
+  if (!hasRunFilters(filters)) {
+    const days = await readSavedDays<Columns | RunPart[]>(db, workspaceId, savedRunParts, window, {
+      read,
+    });
+    return days.flatMap((day) => (Array.isArray(day) ? day : fromColumns(day)));
+  }
   const days = await readSavedDays(db, workspaceId, savedRunParts, window, {
-    read: async (stretch) => {
-      const parts = await readJobsByDay(source, stretch, (part) => readParts(source, part));
-      return parts.map(toColumns);
-    },
+    read: async (stretch) => (await read(stretch)).map(toColumns),
   });
   const ofWorkflow = (day: Columns, takes: (workflow: string | null) => boolean) =>
     [...day.workflow_name.keys()].filter((i) => takes(day.workflow_name[i]!));

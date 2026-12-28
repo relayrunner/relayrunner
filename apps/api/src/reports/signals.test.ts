@@ -771,6 +771,36 @@ describe("GET /api/signals", () => {
     });
   });
 
+  test("counts each attempt on the day of its lowest eligible job id across rollups", async () => {
+    const ctx = await connectedWorkspace();
+    const { start, end } = lastUtcDays(1, NOW - 86_400_000);
+    const midnight = (NOW - start) / MINUTE;
+    const runId = await runWithJob(ctx, { start: midnight + 10, minutes: 5 });
+    await job(ctx, { runId, start: midnight, minutes: 6 });
+    await job(ctx, { runId, start: midnight, minutes: 7 });
+    await rerun(ctx, runId, 2, midnight - 10);
+    const retry = { runId, runAttempt: 2, start: midnight - 10, minutes: 4 };
+    await job(ctx, { ...retry, conclusion: "skipped" });
+    await job(ctx, { ...retry, runnerName: null });
+    await job(ctx, retry);
+    await job(ctx, retry);
+
+    // The hourly refresh no longer sees the first job in its window.
+    const db = createDb(env.DB);
+    await rollUpSignals(db, ctx.installationId, end - MINUTE);
+    await rollUpSignals(db, ctx.installationId, end - MINUTE);
+    const range = `/signals?from=${start}&to=${end}`;
+    for (const path of [range, `${range}&repo=acme/app`]) {
+      const res = await testing.call(env, path, ctx.cookie);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        totals: { jobs: 4, minutes: 21 },
+        breakdown: { workflow: { rows: [{ name: "CI", runs: 1, minutes: 21 }] } },
+      });
+    }
+    expect((await testing.call(env, range, "")).status).toBe(401);
+  });
+
   test("leaves the breakdown out with breakdown=0, keeping the signals", async () => {
     const ctx = await connectedWorkspace();
     await runWithJob(ctx, { start: 60, minutes: 30, startedByLogin: "ana" });
@@ -922,6 +952,36 @@ describe("GET /api/signals", () => {
     expect(docs).toMatchObject({ count: COUNT, minutes: COUNT });
   });
 
+  test("counts jobs before midnight but ranks the entire run across midnight", async () => {
+    const ctx = await connectedWorkspace();
+    const { start, end } = lastUtcDays(1, NOW - 86_400_000);
+    const startAgo = (NOW - end) / MINUTE + 10;
+    // The run updated after the requested day. Its last job prevents either earlier job
+    // from being the slowest job of the run, even though that last job isn't in the report.
+    const runId = await runWithJob(ctx, {
+      start: startAgo,
+      minutes: 8,
+      githubUpdatedAt: new Date(end + MINUTE),
+    });
+    await job(ctx, { start: startAgo, minutes: 2, name: "lint", runId });
+    await job(ctx, { start: startAgo, minutes: 10, name: "build", runId });
+    const range = `from=${start}&to=${end}`;
+    const res = await testing.call(env, `/signals?${range}&repo=acme/app`, ctx.cookie);
+    expect(res.status).toBe(200);
+    const page = (await res.json()) as SignalsReport;
+    expect(page.totals.jobs).toBe(2);
+    expect(page.signals.some((row) => row.id === "slowest-job")).toBe(false);
+    const runs = await testing.call(
+      env,
+      `/signals/runs?${range}&in=acme/app&signal=slowest-job&subject=${encodeURIComponent("CI › test")}`,
+      ctx.cookie,
+    );
+    expect(await runs.json()).toMatchObject({ total: 0, runs: [] });
+    expect(
+      (await testing.call(env, `/signals?from=${end}&to=${end}&repo=acme/app`, ctx.cookie)).status,
+    ).toBe(400);
+  });
+
   test("keeps a filtered page to the days single jobs cover", async () => {
     const ctx = await connectedWorkspace();
     const res = await testing.call(env, "/signals?days=90&repo=acme/app", ctx.cookie);
@@ -985,6 +1045,38 @@ describe("GET /api/signals/runs", () => {
     // Another subject, or a filter that leaves the run out, lists nothing.
     expect((await runs(ctx.cookie, "signal=no-concurrency&subject=Deploy")).total).toBe(0);
     expect((await runs(ctx.cookie, "signal=no-concurrency&subject=CI&person=sam")).total).toBe(0);
+  });
+
+  test("lists one push with all its counted jobs when multiple pull requests match", async () => {
+    const ctx = await connectedWorkspace();
+    const start = (NOW - lastUtcDays(1, NOW).start) / MINUTE + 120;
+    const commit = { headSha: "shared", workflowId: null };
+    const runId = await runWithJob(ctx, {
+      ...commit,
+      start,
+      minutes: 30,
+      event: "push",
+      startedByLogin: "ana",
+    });
+    await job(ctx, { runId, start, minutes: 10 });
+    await job(ctx, { runId, start, minutes: 10, conclusion: "skipped" });
+    await runWithJob(ctx, { ...commit, start, minutes: 5, event: "push", startedByLogin: "sam" });
+    // Only the push has to match the filter and time window.
+    const pull = { ...commit, start: start + 8 * 1440, minutes: 5, startedByLogin: "sam" };
+    await runWithJob(ctx, pull);
+    await runWithJob(ctx, pull);
+
+    const page = await report(ctx.cookie, "&person=ana");
+    expect(page.signals.find((row) => row.id === "same-commit")).toMatchObject({
+      count: 1,
+      minutes: 40,
+    });
+    const query = "signal=same-commit&subject=CI&person=ana";
+    expect(await runs(ctx.cookie, query)).toMatchObject({
+      total: 1,
+      runs: [{ runId, runAttempt: 1, event: "push", runMs: 40 * MINUTE }],
+    });
+    expect((await testing.call(env, `/signals/runs?in=acme/app&${query}`, "")).status).toBe(401);
   });
 
   test("names the job behind a job signal's row", async () => {

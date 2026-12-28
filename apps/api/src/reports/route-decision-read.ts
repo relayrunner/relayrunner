@@ -61,7 +61,7 @@ export function rawStretches(window: Window, buckets: Buckets, built: Window | n
 export function stretchesQuery(stretches: Stretch[], buckets: Buckets, workspaceId?: string) {
   const start = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
   const end = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
-  const own = workspaceId ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
+  const own = workspaceId !== undefined ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
   // cross join: each stretch looks its decisions up in an index, in that order.
   return sql`
     select ${decision.workspaceId} as "workspaceId",
@@ -73,19 +73,37 @@ export function stretchesQuery(stretches: Stretch[], buckets: Buckets, workspace
     group by 1, 2, 3, 4, 5`;
 }
 
+/** The admin chart needs only the count by step. Keep both bounds in the workspace index lookup. */
+export function stepCountsQuery({ from, to }: Window, buckets: Buckets, workspaceId: string) {
+  return sql`
+    select ${decision.workspaceId} as "workspaceId",
+      cast((${decision.createdAt} - ${buckets.origin}) / ${buckets.bucketMs} as integer) as bucket,
+      ${decision.step} as step, count(*) as jobs
+    from ${decision}
+    where ${decision.workspaceId} = ${workspaceId}
+      and ${decision.createdAt} >= ${from} and ${decision.createdAt} < ${to}
+    group by 1, 2, 3`;
+}
+
 /** The built hours of [from, to) that fall whole inside one bar, summed per bar. */
-export function hoursQuery({ from, to }: Window, buckets: Buckets, workspaceId?: string) {
-  const own = workspaceId ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
+export function hoursQuery(
+  { from, to }: Window,
+  buckets: Buckets,
+  workspaceId?: string,
+  groupBy: "step" | "outcome" = "outcome",
+) {
+  const own = workspaceId !== undefined ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
+  const outcome =
+    groupBy === "step" ? sql`` : sql`${hours.outcome} as outcome, ${hours.reason} as reason,`;
   const since = sql`(${hours.hour} - ${buckets.origin})`;
   return sql`
     select ${hours.workspaceId} as "workspaceId",
       cast(${since} / ${buckets.bucketMs} as integer) as bucket,
-      nullif(${hours.step}, '') as step, ${hours.outcome} as outcome, ${hours.reason} as reason,
-      sum(${hours.decisions}) as jobs
+      nullif(${hours.step}, '') as step, ${outcome} sum(${hours.decisions}) as jobs
     from ${hours}
     where ${own} ${hours.hour} >= ${from} and ${hours.hour} <= ${to - HOUR_MS}
       and ${since} % ${buckets.bucketMs} <= ${buckets.bucketMs - HOUR_MS}
-    group by 1, 2, 3, 4, 5`;
+    group by 1, 2, 3 ${groupBy === "step" ? sql`` : sql`, 4, 5`}`;
 }
 
 // The hours the summary holds, or null before the first.
@@ -98,6 +116,36 @@ async function builtHours(db: Db): Promise<Window | null> {
     if (isMissingTable(error)) return null;
     throw error;
   }
+}
+
+/**
+ * Count one workspace's decisions in the same query as its saved hours. The admin chart's bars
+ * span whole numbers of hours. When they start between UTC hours, each bar splits a saved hour,
+ * so keep the original range scan instead of looking up dozens of partial hours.
+ */
+export async function readDecisionSteps(
+  db: Db,
+  window: Window,
+  buckets: Buckets,
+  workspaceId: string,
+) {
+  const built = buckets.origin % HOUR_MS === 0 ? await builtHours(db) : null;
+  const counts = [];
+  if (built) {
+    const from = Math.max(Math.ceil(window.from / HOUR_MS) * HOUR_MS, built.from);
+    const to = Math.min(hourOf(window.to), built.to);
+    if (from < to) {
+      counts.push(hoursQuery({ from, to }, buckets, workspaceId, "step"));
+      if (window.from < from)
+        counts.push(stepCountsQuery({ from: window.from, to: from }, buckets, workspaceId));
+      if (to < window.to)
+        counts.push(stepCountsQuery({ from: to, to: window.to }, buckets, workspaceId));
+    }
+  }
+  if (!counts.length) counts.push(stepCountsQuery(window, buckets, workspaceId));
+  return db.all<Pick<DecisionCount, "bucket" | "step" | "jobs">>(
+    sql.join(counts, sql` union all `),
+  );
 }
 
 /**
