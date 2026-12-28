@@ -39,6 +39,23 @@ A new handler or Workflow gets its `env` from `withAppDatabase`. The one from `c
 
 A staging deploy with a reset builds the database again, and the sync script (`scripts/staging-sync.ts`) then writes there and not to D1. Production's is made once, with `--create`, and can't be reset.
 
+## Compare PlanetScale utilization across releases
+
+Use the [comparison script](../scripts/planetscale-reads.mjs) with a [service token](https://planetscale.com/docs/api/service-tokens) scoped to `read_branch` for the database. Load `PLANETSCALE_SERVICE_TOKEN_ID` and `PLANETSCALE_SERVICE_TOKEN` into your shell from your secret manager. The script makes two read-only [branch metrics requests](https://planetscale.com/docs/api/reference/get_branch_metrics). It runs no SQL and needs no data collection before the deploy.
+
+Choose the same hours on comparable traffic days. Start the second window after the migration, Worker rollout and cache warmup. The two UTC start times below are examples. Pass the PlanetScale organization and database names from the dashboard. The Postgres database named `app` shares a PlanetScale branch with history.
+
+```sh
+node scripts/planetscale-reads.mjs --org "$ORG" --database "$DATABASE" --branch main \
+  --before 2026-12-14T12:00:00Z --after 2026-12-21T12:00:00Z --hours 24
+```
+
+Start with one completed hour to catch regressions, then repeat with 24 hours to include the daily rebuild. Use `--json` to save a comparison alongside the deployed revision. The script compares sample means in the API's units for each set of labels. The samples column shows before/after counts. A dash means the baseline was zero or coverage differed or was incomplete. A missing series has a null mean. The latency row averages interval p95s. It cannot give the p95 of the entire day.
+
+- Compare primary CPU and IOPS alongside query volume, blocks read, cache hits, latency and errors. A drop in cache hits can mean the database touched fewer pages. Compare job throughput from the hourly `history.compared` logs too. A quieter workload can lower all these numbers.
+- In [Insights](https://planetscale.com/changelog/postgres-cpu-io-timing), compare the same windows by query pattern and database. Check calls, CPU time per call and total CPU time. Track the old and new SQL together. For the queue sweeps look for `workflow_job` and queued status. For reports check the job detail join, filtered Signals, hourly routing counts and workflow-run summaries. Use `history.report_read` to check calls per Performance request.
+- If branch utilization falls while errors rise or processed jobs fall, investigate routing, queue backlog and history copy lag before claiming savings. A changed instance size, failover or overlapping deployment also complicates attribution.
+
 ## When Postgres goes away
 
 A restart, a failover or a dropped connection lasts seconds, and `isRetryable` in [`src/db/errors.ts`](../apps/api/src/db/errors.ts) knows Postgres's and Hyperdrive's words for them. The layer opens a new connection, and the same retries as on D1 apply ([`src/db/retry.ts`](../apps/api/src/db/retry.ts)), for up to 8 minutes inside a pick.
