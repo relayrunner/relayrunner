@@ -142,6 +142,9 @@ describe("/api/admin", () => {
       totals: { notRouted: number };
     };
     expect(week).toMatchObject({ range: "7d", totals: { notRouted: 2 } });
+    expect(
+      (await call(`/workspaces/${workspace.id}/jobs?range=7d`, op.cookie, {}, false)).status,
+    ).toBe(403);
     expect((await call(`/workspaces/${workspace.id}/jobs?range=1y`, op.cookie)).status).toBe(400);
     expect((await call("/workspaces/nope", op.cookie)).status).toBe(404);
     expect((await call("/workspaces/nope/rate-limit", op.cookie)).status).toBe(404);

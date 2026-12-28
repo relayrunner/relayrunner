@@ -101,7 +101,13 @@ describe("workspace jobs", () => {
       { notRouted: 1 },
       { providers: { blacksmith: 1 } },
     ]);
-    await buildRouteDecisionHours(db, now);
+    // The aligned chart has partial hours at both ends and a growing range of whole hours.
+    const aligned = { range: "7d" } as const;
+    const expected = await workspaceJobs(db, id, aligned, now);
+    for (let pass = 0; pass < 8; pass++) {
+      await buildRouteDecisionHours(db, now);
+      expect(await workspaceJobs(db, id, aligned, now)).toEqual(expected);
+    }
     expect(await workspaceJobs(db, id, query, now)).toEqual(raw);
     expect((await workspaceJobs(db, "", query, now)).totals).toEqual({ routed: 0, notRouted: 0 });
   });
