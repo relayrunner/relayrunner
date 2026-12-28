@@ -2448,10 +2448,11 @@ export class Router extends AppObject {
 
   /**
    * The route a queued `rr-<id>` job may run on, or null when the label is unknown, expired, or
-   * belongs to another repo, run or job, or once the machine has taken the job. Claiming again with the same job returns the route again,
-   * so a redelivered webhook can retry the hand-off.
+   * belongs to another repo, run or job. Claiming again with the same job returns the route again,
+   * so a redelivered webhook can retry the hand-off, or "taken" once the machine has started it:
+   * GitHub still says `queued` until the runner connects.
    */
-  async claim(routeId: string, job: QueuedJob): Promise<Route | "waiting" | null> {
+  async claim(routeId: string, job: QueuedJob): Promise<Route | "waiting" | "taken" | null> {
     // A job still waiting for a machine: drain sends it once a machine takes it.
     const waited = await this.claimWaiting(routeId, job);
     if (waited === null) return null;
@@ -2460,10 +2461,10 @@ export class Router extends AppObject {
       return waited;
     }
     const route = await this.ctx.storage.get<Route>(ROUTE_KEY + routeId);
-    if (!route || route.state === "done" || Date.now() - route.createdAt > ROUTE_TTL_MS)
-      return null;
+    if (!route || Date.now() - route.createdAt > ROUTE_TTL_MS) return null;
     // A route to an added GitHub runner is claimed by the runner's own label (claimRunner).
     if (route.routingLabel || !canClaim(route, job)) return null;
+    if (route.state === "done") return route.jobId === job.jobId ? "taken" : null;
     const claimed: Route = {
       ...route,
       jobId: job.jobId,

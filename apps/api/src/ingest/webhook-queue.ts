@@ -527,6 +527,8 @@ async function dispatchRoute(
     }));
   // Waiting for a machine slot: the Router sends it once a machine has room.
   if (route === "waiting") return { ...handled, result: "waiting" };
+  // Its machine is already starting it.
+  if (route === "taken") return { ...handled, result: "already_sent" };
   if (!route) {
     // Nothing will ever take a job on a label our relay made for this very run (a re-run the
     // Router can't route again, #661): end it with the reason instead of leaving it queued for

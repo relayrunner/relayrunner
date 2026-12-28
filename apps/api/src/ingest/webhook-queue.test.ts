@@ -622,6 +622,20 @@ describe("webhook queue consumer", () => {
       warn.mockRestore();
     });
 
+    test("a queued webhook that comes again once the machine has the job doesn't end it", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      claim.mockReset().mockResolvedValueOnce("taken");
+      reroute.mockReset().mockResolvedValue(null);
+      endJob.mockClear();
+      run.mockClear();
+      expect(
+        await consumer.processWebhook(routeEnv(), workflowJob(["rr-abcdefabcdef"])),
+      ).toMatchObject({ result: "already_sent" });
+      expect(run).not.toHaveBeenCalled();
+      expect(endJob).not.toHaveBeenCalled();
+      log.mockRestore();
+    });
+
     test("a job on another run's label, or not queued, is never ended", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       const log = vi.spyOn(console, "log").mockImplementation(() => {});

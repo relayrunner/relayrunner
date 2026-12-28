@@ -123,7 +123,7 @@ async function act(app: App, a: Act): Promise<Reply> {
       runId: a.runId,
     });
     // A route a machine already holds: the webhook sends the job to it (src/ingest).
-    if (claimed && claimed !== "waiting") await app.link.run({ route: claimed });
+    if (claimed && typeof claimed !== "string") await app.link.run({ route: claimed });
     return null;
   }
   // The machine says a sent job started (MachineLink), which ends its route's hold.

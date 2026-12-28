@@ -509,6 +509,16 @@ describe("Router: jobs wait for a full machine", () => {
     expect(await router.usage()).toMatchObject({ dayCount: 2, monthCount: 2, monthRouted: 2 });
   });
 
+  test("a job its machine started is taken when its queued webhook comes again", async () => {
+    running = 0;
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    expect(await router.claim(routeId, queued(1, 41))).toMatchObject({ id: routeId });
+    await router.release(routeId);
+    expect(await router.claim(routeId, queued(1, 41))).toBe("taken");
+    // A re-run is another job, which reroute handles.
+    expect(await router.claim(routeId, queued(1, 42))).toBeNull();
+  });
+
   test("a waiting job one drain sent to its machine doesn't wait again in another", async () => {
     const waiting = (await router.route(job(1))).runner!.slice(3);
     expect(await router.claim(waiting, queued(1, 41))).toBe("waiting");
