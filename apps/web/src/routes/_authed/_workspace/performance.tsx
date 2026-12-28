@@ -1,3 +1,4 @@
+import { TabPending } from "@/components/page-pending";
 import { createFileRoute } from "@tanstack/react-router";
 import { LayersIcon } from "lucide-react";
 import { Fragment, useEffect, useMemo, useState } from "react";
@@ -6,7 +7,13 @@ import { PageHeader } from "@/components/page-header";
 import { PublicRepoMark } from "@/components/public-repo";
 import { PageTabs, PERFORMANCE_TABS as TABS, viewOf } from "@/components/page-tabs";
 import { RunFilterBar } from "@/components/run-filters";
-import { parseRunFilters, type RunFilterKey, type RunFilters } from "@relayrunner/api-types";
+import {
+  parseRunFilters,
+  type RunFilterKey,
+  type RunFilters,
+  type JobTimesReport,
+  type WorkflowRow,
+} from "@relayrunner/api-types";
 import { JobTypes } from "@/components/job-type-time";
 import { PerformanceWorkflows } from "@/components/performance-workflows";
 import { RunnerLink } from "@/components/runner-link";
@@ -31,16 +38,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { loadPage, pageQuery, usePageReport } from "@/lib/query";
+import { loadPage, usePageReport } from "@/lib/query";
 import {
   clock,
   environmentColor,
   type EnvironmentSummary,
   getJobRuns,
-  getJobTimes,
+  jobTimesQuery,
   type JobRow,
   type JobRun,
-  type JobTimesReport,
   medianText,
   niceStep,
   plural,
@@ -50,7 +56,6 @@ import {
   JOB_RANGES,
   p90Text,
   versusLabel,
-  type WorkflowRow,
 } from "@/lib/job-times";
 import { rangeSearch, textParam, unlessDefault, useSetSearch } from "@/lib/search-params";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
@@ -96,15 +101,16 @@ const validateSearch = (search: Record<string, unknown>): Search => {
 
 const filtersOf = (search: Search) => parseRunFilters(search, FILTER_KEYS);
 
-const jobTimesQuery = (range: TimeRange, filters: RunFilters) =>
-  pageQuery(["job-times", range, filters], () => getJobTimes(range, filters));
+const jobsOnly = (view: unknown) => view === "runners" || view === "types";
 
 export const Route = createFileRoute("/_authed/_workspace/performance")({
   validateSearch,
-  loader: ({ location }) =>
-    loadPage(jobTimesQuery(ranges.rangeOf(location.search), filtersOf(location.search))),
-  // Every tab reads the same report, so switching tabs doesn't load it again, and a new range
-  // loads in the page, keeping the last one up meanwhile.
+  loader: ({ location }) => {
+    const search = location.search as Search;
+    return loadPage(
+      jobTimesQuery(ranges.rangeOf(search), filtersOf(search), jobsOnly(search.view)),
+    );
+  },
   shouldReload: ({ cause }) => cause !== "stay",
   component: PerformancePage,
 });
@@ -131,7 +137,10 @@ function PerformancePage() {
   const repository = search.repos ?? "all";
   const setSearch = useSetSearch<Search>();
   const filterValue = useMemo(() => filtersOf(search), [search]);
-  const { report } = usePageReport(jobTimesQuery(range, filterValue), Route.useLoaderData());
+  const { report, error } = usePageReport(
+    jobTimesQuery(range, filterValue, jobsOnly(view)),
+    Route.useLoaderData(),
+  );
   const [grouped, setGrouped] = useState(() => readFlag(GROUPED_KEY));
   const detail = useMemo(() => linkedDetail(report.workflows, search), [report, search]);
   function closeDetail() {
@@ -143,13 +152,15 @@ function PerformancePage() {
     [report],
   );
   // Filtered here, from the rows already loaded, so switching repos reads nothing more.
-  const workflows = useMemo(
-    () =>
-      repository === "all"
-        ? report.workflows
-        : report.workflows.filter((workflow) => workflow.repository === repository),
-    [report, repository],
-  );
+  const comparisons = report.jobsOnly ? null : report;
+  const workflows = useMemo(() => {
+    if (!comparisons) return [];
+    return repository === "all"
+      ? comparisons.workflows
+      : comparisons.workflows.filter((workflow) => workflow.repository === repository);
+  }, [comparisons, repository]);
+  // A previous job report can keep the filters visible while Workflows loads.
+  if (view === "workflows" && !comparisons && error) throw error;
   const showRepository = repository === "all" && repositories.length > 1;
 
   const filters = (
@@ -208,7 +219,9 @@ function PerformancePage() {
         <PageTabs tabs={TABS} value={view} />
         <div className="grid gap-6">
           {filters}
-          {report.environments.length === 0 ? (
+          {view === "workflows" && !comparisons ? (
+            <TabPending />
+          ) : report.environments.length === 0 ? (
             <p className="rounded-xl border bg-card px-4 py-6 text-sm text-muted-foreground">
               No finished jobs in {rangePhrase(range)}. Jobs show up here once the GitHub App sees
               them run in a connected repo.
@@ -220,12 +233,14 @@ function PerformancePage() {
               ) : view === "runners" ? (
                 <Environments report={report} grouped={grouped} />
               ) : (
-                <PerformanceWorkflows
-                  report={report}
-                  workflows={workflows}
-                  showRepository={showRepository}
-                  range={range}
-                />
+                comparisons && (
+                  <PerformanceWorkflows
+                    report={comparisons}
+                    workflows={workflows}
+                    showRepository={showRepository}
+                    range={range}
+                  />
+                )
               )}
             </SectionBoundary>
           )}

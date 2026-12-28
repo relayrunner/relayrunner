@@ -618,6 +618,16 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       name: z.string(),
     }),
   }),
+  // A chat the workspace posts its alerts to (Settings → Notifications). Its bot token or webhook is
+  // never recorded.
+  z.object({
+    type: z.literal("settings.chat_channel"),
+    data: z.object({
+      ...changeData,
+      chat: z.enum(["telegram", "slack", "discord"]),
+      change: z.enum(["added", "alerts", "removed"]),
+    }),
+  }),
   // An owner or admin of a provider's own workspace changed its listing on the Provider page: its
   // text and links, its compliance details, its price file (set or removed), or took it off the
   // Providers page.

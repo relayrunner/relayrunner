@@ -1,5 +1,6 @@
 // One row per kind of Activity event: jobs, checks, retries, routing failures and settings changes.
 import { Link } from "@tanstack/react-router";
+import { CHAT_NAMES } from "@relayrunner/email/catalog";
 import { providerName } from "@relayrunner/providers";
 import { RUNNER_LABELS, stepText } from "@relayrunner/runner-order";
 import {
@@ -14,6 +15,7 @@ import {
   Hourglass,
   Laptop,
   Lock,
+  MessageSquare,
   Pause,
   Play,
   Plug,
@@ -239,6 +241,14 @@ function settingsSentence(item: ActivityItem) {
         removed: `disconnected ${name}`,
       }[item.data.change];
     }
+    case "settings.chat_channel": {
+      const name = CHAT_NAMES[item.data.chat];
+      return {
+        added: `started posting alerts to ${name}`,
+        alerts: `changed which alerts go to ${name}`,
+        removed: `stopped posting alerts to ${name}`,
+      }[item.data.change];
+    }
     case "settings.log_destination": {
       const { target, change, name } = item.data;
       if (target === "bucket")
@@ -301,6 +311,7 @@ const EVENT_ICONS = {
   "settings.job_logs": ScrollText,
   "settings.log_bucket": Archive,
   "settings.log_destination": Archive,
+  "settings.chat_channel": MessageSquare,
   "settings.provider_listing": Store,
   "settings.provider_connection": KeyRound,
 } as const;

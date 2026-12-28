@@ -275,6 +275,8 @@ type Scope = {
   privacy: Privacy;
   installationId: number;
   since: number;
+  // Only reports have an end. Apply it to the completion that sets the signal's day.
+  until?: number;
   filter: SignalFilter;
   // For signalRuns: addJobs lists this repo's short, waiting and runner-failed jobs one at a time.
   perJob?: string;
@@ -405,6 +407,12 @@ type JobGroup = {
   number
 >;
 
+// Runs may update after the range and still have jobs in it. Keep the other attempts and
+// siblings that determine a signal, even when their own completions fall outside the range.
+function jobInRange({ since, until }: Scope, at = sql`j.completed_at`) {
+  return sql`${at} >= ${since}${until === undefined ? sql`` : sql` and ${at} < ${until}`}`;
+}
+
 // Every counted job (the usage report's filter) into the totals and the Breakdown; the short ones
 // on a billed runner into short-jobs, with the unused part of their last minute as its time and
 // cost; and the ones that waited for a runner into queue-waits, with the wait as its time. Picks
@@ -412,7 +420,7 @@ type JobGroup = {
 // `perJob`, only that repo's jobs for those three signals, one at a time with their runs. Answers what
 // it read about the jobs' pull requests.
 async function addJobs(scope: Scope) {
-  const { source, rows, installationId, since, perJob } = scope;
+  const { source, rows, installationId, perJob } = scope;
   const isShort = sql`(${DURATION_MS} < ${SHORT_JOB_SECONDS * 1000})`;
   const waited = sql`(${WAIT_MS} >= ${QUEUE_WAIT_MS} and not ${PICK})`;
   // A run counts once, on its first counted job (job_timing_run_idx), even across midnight.
@@ -452,7 +460,7 @@ async function addJobs(scope: Scope) {
     from ${timing}
     left join ${run} on ${run.id} = ${timing.runId} and ${run.runAttempt} = ${timing.runAttempt}
       and ${run.installationId} = ${timing.installationId}
-    where ${timing.installationId} = ${installationId} and ${timing.completedAt} >= ${since}
+    where ${timing.installationId} = ${installationId} and ${jobInRange(scope, sql`${timing.completedAt}`)}
       and ${RAN_ON_RUNNER} and ${matching(scope.filter, '"workflow_run"')}
       ${
         perJob
@@ -701,7 +709,7 @@ async function addSupersededRuns(scope: Scope) {
         - case when o.newer_at > j.started_at then o.newer_at else j.started_at end as "runMs"
     from older o
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
-    where o.newer_at is not null and j.completed_at > o.newer_at and j.completed_at >= ${since}
+    where o.newer_at is not null and j.completed_at > o.newer_at and ${jobInRange(scope)}
       and ${COUNTED_JOB}`);
   addRunJobs(scope, "no-concurrency", found, false);
 }
@@ -715,7 +723,7 @@ async function addSameCommitRuns(scope: Scope) {
     from workflow_run o
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
     where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
-      and o.event = 'push' and o.run_attempt = 1 and j.completed_at >= ${since} and ${COUNTED_JOB}
+      and o.event = 'push' and o.run_attempt = 1 and ${jobInRange(scope)} and ${COUNTED_JOB}
       and ${matching(filter, "o")}
       and exists (
         select 1 from workflow_run q
@@ -743,7 +751,7 @@ const LISTED_PULL_REQUESTS = 2_000;
 // Conventional Commits type for documentation. Workflows with "doc" in their name are left out,
 // since building docs is their job.
 async function addDocsRuns(scope: Scope, pullRequests?: PullRequests) {
-  const { source, since } = scope;
+  const { source } = scope;
   pullRequests ??= await firstRunPullRequests(scope);
   const jobsWhere = (matches: SQL) =>
     source.all<RunJobRow & { pullRequestNumber: number | null }>(sql`
@@ -751,7 +759,7 @@ async function addDocsRuns(scope: Scope, pullRequests?: PullRequests) {
         o.pull_request_number as "pullRequestNumber"
       from workflow_run o
       join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
-      where ${FIRST_RUNS(scope)} and j.completed_at >= ${since} and ${COUNTED_JOB}
+      where ${FIRST_RUNS(scope)} and ${jobInRange(scope)} and ${COUNTED_JOB}
         and lower(coalesce(o.workflow_name, '')) not like '%doc%' and (${matches})`);
   const titled = await jobsWhere(
     sql`lower(o.display_title) like 'docs:%' or lower(o.display_title) like 'docs(%'`,
@@ -783,7 +791,7 @@ async function firstRunPullRequests(scope: Scope) {
 // Runs on a branch other than the default that started FANOUT_JOBS jobs or more, usually a full
 // matrix. All their jobs count, since a smaller matrix before merge is what would save time.
 async function addWideRuns(scope: Scope) {
-  const { source, since } = scope;
+  const { source } = scope;
   const found = await source.all<RunJobRow>(sql`
     with wide as materialized (
       select o.id, o.run_attempt from workflow_run o
@@ -796,7 +804,7 @@ async function addWideRuns(scope: Scope) {
     from wide w
     join workflow_run o on o.id = w.id and o.run_attempt = w.run_attempt
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
-    where j.completed_at >= ${since} and ${COUNTED_JOB}`);
+    where ${jobInRange(scope)} and ${COUNTED_JOB}`);
   addRunJobs(scope, "wide-fanout", found, true);
 }
 
@@ -952,6 +960,7 @@ async function addSlowestJobs(scope: Scope) {
     left join workflow_run r on r.id = k."runId" and r.run_attempt = k."runAttempt"
       and r.installation_id = ${installationId}
     where k."rank" = 1 and k."startedAt" < k."nextAt"
+      ${scope.until === undefined ? sql`` : sql`and k."completedAt" < ${scope.until}`}
       and k."completedAt" - k."nextAt" >= ${SLOWEST_JOB_MS}
       and ${matching(filter, "r")}`);
   for (const job of found)
@@ -961,7 +970,7 @@ async function addSlowestJobs(scope: Scope) {
 // Finished jobs and their stored steps (job_timing.steps), for the step signals: serial-setup
 // and service-waits. Jobs that already ran steps at the same time are left out of both.
 async function addStepJobs(scope: Scope) {
-  const { source, installationId, since, filter } = scope;
+  const { source, installationId, filter } = scope;
   const found = await source.all<
     JobRow & {
       labels: string;
@@ -976,7 +985,7 @@ async function addStepJobs(scope: Scope) {
     from job_timing j
     left join workflow_run r on r.id = j.run_id and r.run_attempt = j.run_attempt
       and r.installation_id = j.installation_id
-    where j.installation_id = ${installationId} and j.completed_at >= ${since}
+    where j.installation_id = ${installationId} and ${jobInRange(scope)}
       and j.steps is not null and ${COUNTED_JOB} and ${matching(filter, "r")}`);
   for (const job of found) {
     const signals = stepSignals(JSON.parse(job.steps) as StepTime[], job.runMs);
@@ -1034,7 +1043,7 @@ async function addFlakyJobs(scope: Scope) {
     select ${JOB_COLUMNS}, o.workflow_path as path, p.completed_at as "passedAt"
     from workflow_run o
     join job_timing p on p.run_id = o.id and p.run_attempt = o.run_attempt
-      and p.conclusion = 'success' and p.completed_at >= ${since}
+      and p.conclusion = 'success' and ${jobInRange(scope, sql`p.completed_at`)}
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt - 1 and j.name = p.name
       and j.conclusion in ('failure', 'timed_out') and coalesce(j.ran_steps, true)
     where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
@@ -1138,7 +1147,7 @@ export async function signalsReport(
     filterTrend(db, installationId, filter, range),
   ]);
   source ??= d1Source(db, installationId);
-  await addAll({ db, source, ...prices, rows, installationId, since, filter });
+  await addAll({ db, source, ...prices, rows, installationId, since, until: range.end, filter });
   const found = rows.values().map((row) => ({
     ...row,
     repository: row.repositoryFullName,
@@ -1373,6 +1382,7 @@ export async function signalRuns(
     rows: hits,
     installationId,
     since: range.start,
+    until: range.end,
     // Narrowed to the row's repo: run signals by its runs, job signals by their jobs.
     filter: FINDERS[row.signal] === addJobs ? filter : { ...filter, repository: row.repository },
     perJob: row.repository,

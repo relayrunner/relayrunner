@@ -22,6 +22,7 @@ import { authRoutes } from "./routes/auth.ts";
 import { feedbackRoutes } from "./routes/feedback.ts";
 import { flagRoutes } from "./routes/flags.ts";
 import { modalRoutes } from "./routes/modal.ts";
+import { chatChannelRoutes } from "./routes/chat-channels.ts";
 import { telemetryRoutes } from "./routes/telemetry.ts";
 import { logBucketRoutes } from "./routes/log-bucket.ts";
 import { githubRoutes } from "./routes/github.ts";
@@ -135,6 +136,7 @@ app.route("/machines", machineRoutes);
 app.route("/agents", agentRoutes);
 app.route("/feedback", feedbackRoutes);
 app.route("/telemetry", telemetryRoutes);
+app.route("/chat-channels", chatChannelRoutes);
 app.route("/modal", modalRoutes);
 app.route("/log-bucket", logBucketRoutes);
 // Operator admin over D1 (users, workspaces, runner prices): Access (above) and an operator

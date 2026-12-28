@@ -17,6 +17,7 @@ const INTEGRATIONS: Record<string, (provider?: string) => string> = {
   "price-file": (provider) => `The ${provider ?? "provider"} price file`,
   "telemetry-paused": () => "The telemetry export",
   "log-bucket-paused": () => "The log archive",
+  "chat-paused": () => "A chat for alerts",
   "github-minutes": () => "Reading GitHub minutes",
 };
 

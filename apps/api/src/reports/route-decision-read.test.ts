@@ -14,6 +14,7 @@ import {
   hoursQuery,
   rawStretches,
   readDecisions,
+  stepCountsQuery,
   stretchesQuery,
 } from "./route-decision-read.ts";
 import { routeOutcomes } from "./route-outcomes.ts";
@@ -212,6 +213,9 @@ describe("readDecisions", () => {
           "route_decision USING INDEX route_decision_created_idx (created_at>? AND created_at<?)",
         );
         expect(await plan(stretchesQuery(stretches, bars, workspaceId))).toContain(
+          "route_decision USING INDEX route_decision_workspace_idx (workspace_id=? AND created_at>? AND created_at<?)",
+        );
+        expect(await plan(stepCountsQuery(window, bars, workspaceId))).toContain(
           "route_decision USING INDEX route_decision_workspace_idx (workspace_id=? AND created_at>? AND created_at<?)",
         );
         expect(await plan(hoursQuery(window, bars))).toContain(
