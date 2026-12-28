@@ -60,6 +60,11 @@ final class Connection {
   private enum Raise { case draining, restarting, starting }
   @ObservationIgnored private var raise: Raise?
 
+  @ObservationIgnored private var reconnects = Reconnects()
+  /// Set while waiting to start `connect` again after a crash.
+  @ObservationIgnored private var reconnectTimer: Timer?
+  @ObservationIgnored private var logTimer: Timer?
+
   var isOn: Bool { phase != .off }
 
   /// Reads the jobs `connect` has written down, for the menu.
@@ -75,7 +80,9 @@ final class Connection {
 
   func turnOn(share: LaunchOptions.Share? = nil) {
     guard process == nil else { return }
+    cancelReconnect()
     guard let executable = CLI.executable else {
+      phase = .off
       problem = "The relayrunner command isn't in this app. Reinstall it."
       return
     }
@@ -96,8 +103,17 @@ final class Connection {
       )
       phase = .starting
       AppSettings.wantsOnline = true
+      trimLogWhileRunning()
     } catch {
+      phase = .off
       problem = "Couldn't start: \(error.localizedDescription)"
+    }
+  }
+
+  private func trimLogWhileRunning() {
+    logTimer?.invalidate()
+    logTimer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in
+      DispatchQueue.global(qos: .utility).async { LogFile.trim(CLI.log) }
     }
   }
 
@@ -105,6 +121,11 @@ final class Connection {
     AppSettings.wantsOnline = false
     allowingSlots = nil
     raise = nil
+    reconnects.reset()
+    if reconnectTimer != nil {
+      cancelReconnect()
+      phase = .off
+    }
     stop()
   }
 
@@ -244,8 +265,33 @@ final class Connection {
     }
   }
 
+  /// Starts `connect` again after a crash. A job's runner can outlive the crash, and the next job
+  /// would take over its folder, so this waits for it to finish, for up to six hours.
+  private func reconnect(after crashed: CLIProcess, in delay: TimeInterval) {
+    phase = .reconnecting
+    let giveUp = Date() + 6 * 60 * 60
+    scheduleReconnect(in: delay) { !crashed.leftRunnersGoing || Date() > giveUp }
+  }
+
+  private func scheduleReconnect(in delay: TimeInterval, once ready: @escaping () -> Bool) {
+    reconnectTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+      MainActor.assumeIsolated {
+        guard let self else { return }
+        if ready() { self.turnOn() } else { self.scheduleReconnect(in: 10, once: ready) }
+      }
+    }
+  }
+
+  private func cancelReconnect() {
+    reconnectTimer?.invalidate()
+    reconnectTimer = nil
+  }
+
   private func exited(_ code: Int32) {
     let stopping = phase == .stopping
+    let ended = process
+    logTimer?.invalidate()
+    logTimer = nil
     process = nil
     phase = .off
     paused = false
@@ -272,8 +318,16 @@ final class Connection {
       problem = "Couldn't take \(count) jobs at once, so it's back to the earlier setting.\(reason)"
       return
     }
+    let wasDraining = raise == .draining
     raise = nil
     if stopping { return }
+    if let ended, !quitsWhenIdle, Reconnects.isCrash(code), let delay = reconnects.afterCrash() {
+      // Paused to take more jobs at once: it takes them, and jobs again, once it's back.
+      if wasDraining { raise = .starting }
+      reconnect(after: ended, in: delay)
+      return
+    }
+    allowingSlots = nil
     AppSettings.wantsOnline = false
     switch offlineReason {
     case "revoked":

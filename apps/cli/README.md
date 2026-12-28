@@ -120,7 +120,12 @@ approved the machine also gets an email, since someone else may have its token.
     VMs keep your image when a newer runner comes out.
   - `~/.relayrunner/isolated.log` records each `container` command and its
     result, never a job's output or credentials. Send it along when you report
-    a problem.
+    a problem. It starts over at 5 MB and each time you connect, and
+    `isolated.1.log` keeps the one before.
+- `connect` clears up after itself. When it starts, it deletes older versions
+  of GitHub's runner, unfinished downloads, job slots you no longer use, and
+  files or VMs from jobs that were cut short. Each slot keeps its runner's own
+  logs for 7 days, up to 50 MB.
 - If the machine is removed in the dashboard, `connect` deletes the saved token.
   A running `connect` exits and asks you to run it again; a new one signs in
   straight away.

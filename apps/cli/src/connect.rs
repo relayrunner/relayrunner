@@ -416,9 +416,13 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         }
         now.vm = Some(Arc::new(isolation));
     }
+    if !on_host {
+        crate::tidy::at_start(&runners, None, slots).await;
+    }
     if on_host {
         let r = runners.clone();
         let runner = blocking(move || install::ensure(&r, &events::log)).await?;
+        crate::tidy::at_start(&runners, Some(&runner.version), slots).await;
         use_runner(&current, &runner, slots).await?;
         let reason = isolated::unsupported_reason().await;
         if let Some(hint) = state
@@ -913,6 +917,11 @@ async fn keep_runner_updated(ctx: UpdateContext) {
             continue;
         }
         let r = ctx.runners.clone();
+        // Not right after an update, when a job may be about to start on the version before.
+        if ctx.on_host {
+            let version = ctx.current.lock().unwrap().runner_version.clone();
+            crate::tidy::after_update(&r, &version).await;
+        }
         let latest = blocking(move || install::latest_version(&r, &|_| {})).await;
         let current = ctx.current.lock().unwrap().runner_version.clone();
         if let Ok(version) = latest

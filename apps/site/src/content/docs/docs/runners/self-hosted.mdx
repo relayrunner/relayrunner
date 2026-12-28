@@ -137,7 +137,17 @@ npx relayrunner connect --no-isolated
 
 ### When something goes wrong
 
-`~/.relayrunner/isolated.log` has the details. It records the VM commands and their results, never a job's output or credentials, so it's safe to share. `connect` removes the images it downloaded for older runner versions, so they don't fill your disk.
+`~/.relayrunner/isolated.log` has the details. It records the VM commands and their results, never a job's output or credentials, so it's safe to share. It starts over at 5 MB and each time you connect, and `isolated.1.log` keeps the one before.
+
+## Disk space
+
+Tool caches and Docker images take the most space, up to 30 GB in all unless you [change the limit](#tool-caches). `connect` deletes the rest once it's no longer needed:
+
+- When it starts, it deletes older versions of GitHub's runner, the VM images it downloaded for them, unfinished downloads, copies of the runner for job slots you no longer use, and files or stopped VMs left by jobs that were cut short. A runner that's still finishing a job keeps its files.
+- After each job on the machine itself, it deletes the job's checkout and build output. The runner's own logs stay for 7 days, up to 50 MB for each job slot.
+- `isolated.log` and the Mac app's `app.log` start over at 5 MB, and one earlier file of each is kept.
+
+Jobs that run on the machine itself can also write outside their checkout, such as to Xcode's DerivedData or a package manager's cache in your home folder. `connect` never deletes those.
 
 ## Isolated jobs on Linux
 

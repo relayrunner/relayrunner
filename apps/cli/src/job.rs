@@ -8,6 +8,7 @@ use crate::isolated::{self, Isolation};
 use crate::jit_config;
 use crate::protocol::{JobState, JobUpdate, JobUsage};
 use crate::usage::{self, Source};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -22,7 +23,8 @@ const ENDED_GRACE: Duration = Duration::from_secs(60);
 /// How long to wait for what should end at once: a killed runner, its output, its last sample.
 const WIND_DOWN: Duration = Duration::from_secs(10);
 
-const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
+/// What a job leaves in its slot.
+pub const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
 // Only what the runner needs, so the CLI's own secrets don't reach workflow steps.
 #[cfg(unix)]
 const RUNNER_ENV: &[&str] = &[
@@ -378,11 +380,14 @@ fn forward<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                     result: result.to_string(),
                 });
             }
-            if is_err || events::on() {
-                eprintln!("{prefix}{line}");
+            // Not println!, which panics when a write fails: on a full disk when the output goes
+            // to a file, or once whatever read it has closed.
+            let line = format!("{prefix}{line}\n");
+            let _ = if is_err || events::on() {
+                std::io::stderr().write_all(line.as_bytes())
             } else {
-                println!("{prefix}{line}");
-            }
+                std::io::stdout().write_all(line.as_bytes())
+            };
         }
     })
 }
@@ -404,6 +409,7 @@ async fn clean(dir: &Path) {
             let path = dir.join(name);
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
+        crate::tidy::trim_runner_logs(&dir);
     })
     .await;
 }
@@ -434,7 +440,6 @@ fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
-    use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -488,6 +493,39 @@ mod tests {
         );
         assert_eq!(job_result("2026-11-18 01:02:03Z: Running job: test"), None);
         assert_eq!(job_result("Step completed with result: Failed"), None);
+    }
+
+    /// The Mac app sends stderr to a file, and a full disk fails every write to it. `/dev/full`
+    /// does the same. The test runs itself again to get a stderr of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn keeps_going_when_output_cant_be_written() {
+        const CHILD: &str = "RELAYRUNNER_TEST_FULL_DISK";
+        if std::env::var_os(CHILD).is_some() {
+            let out: &[u8] = b"one\n2026-11-18 01:02:03Z: Job test completed with result: Failed\n";
+            let kept = RunnerResult::default();
+            let watch = Some(("r1".to_string(), kept.clone()));
+            for (is_err, watch) in [(true, None), (false, watch)] {
+                forward(out, String::new(), is_err, watch).await.unwrap();
+            }
+            assert!(kept.lock().unwrap().is_some());
+            return;
+        }
+        let full = || {
+            std::fs::File::options()
+                .write(true)
+                .open("/dev/full")
+                .unwrap()
+        };
+        let name = "job::tests::keeps_going_when_output_cant_be_written";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::null())
+            .stderr(full())
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     #[cfg(unix)]
