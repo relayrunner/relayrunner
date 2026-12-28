@@ -8,7 +8,6 @@ use crate::isolated::{self, Isolation};
 use crate::jit_config;
 use crate::protocol::{JobState, JobUpdate, JobUsage};
 use crate::usage::{self, Source};
-use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
@@ -248,6 +247,7 @@ pub async fn run(
     match &launcher {
         Launcher::Host(dir) => {
             clean(dir).await;
+            crate::tidy::trim_runner_logs(dir);
             let _ = std::fs::remove_file(dir.join("job.lock"));
         }
         // `--rm` deletes the VM after a clean exit. Anything else may have left it behind.
@@ -380,14 +380,7 @@ fn forward<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                     result: result.to_string(),
                 });
             }
-            // Not println!, which panics when a write fails: on a full disk when the output goes
-            // to a file, or once whatever read it has closed.
-            let line = format!("{prefix}{line}\n");
-            let _ = if is_err || events::on() {
-                std::io::stderr().write_all(line.as_bytes())
-            } else {
-                std::io::stdout().write_all(line.as_bytes())
-            };
+            crate::ui::write_to(is_err || events::on(), &format!("{prefix}{line}\n"));
         }
     })
 }
@@ -409,7 +402,6 @@ async fn clean(dir: &Path) {
             let path = dir.join(name);
             let _ = std::fs::remove_dir_all(&path).or_else(|_| std::fs::remove_file(&path));
         }
-        crate::tidy::trim_runner_logs(&dir);
     })
     .await;
 }
@@ -440,6 +432,7 @@ fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
 
 #[cfg(not(unix))]
 fn create_lock(lock: &Path, pid: &str) -> std::io::Result<()> {
+    use std::io::Write;
     let mut file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

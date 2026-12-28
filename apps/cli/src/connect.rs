@@ -371,6 +371,7 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             cache,
         })
         .await?;
+        isolated::remove_stopped(&isolation).await;
         log(&format!(
             "Each job runs in its own {} with {} CPUs and {} GB of memory.",
             isolated::noun(&isolation),
@@ -416,9 +417,6 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
         }
         now.vm = Some(Arc::new(isolation));
     }
-    if !on_host {
-        crate::tidy::at_start(&runners, None, slots).await;
-    }
     if on_host {
         let r = runners.clone();
         let runner = blocking(move || install::ensure(&r, &events::log)).await?;
@@ -440,6 +438,8 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
                 "Jobs run on this machine itself, where they can read your files. Only take jobs from repos you trust.",
             );
         }
+    } else {
+        crate::tidy::at_start(&runners, None, slots).await;
     }
     log(&if slots == 1 {
         "Running 1 job at a time. Change with --concurrency.".to_string()

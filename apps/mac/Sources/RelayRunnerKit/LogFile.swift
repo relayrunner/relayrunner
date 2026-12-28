@@ -17,6 +17,12 @@ public enum LogFile {
     guard size(log) > 0 else { return }
     try? FileManager.default.removeItem(at: previous(log))
     try? FileManager.default.moveItem(at: log, to: previous(log))
+    // `connect` can't start without its log, and a full disk may have no room for a new file. The
+    // last one, emptied, has its space already.
+    if !FileManager.default.createFile(atPath: log.path, contents: nil, attributes: [.posixPermissions: 0o600]) {
+      try? FileManager.default.moveItem(at: previous(log), to: log)
+      try? FileHandle(forWritingTo: log).truncate(atOffset: 0)
+    }
   }
 
   /// While `connect` writes to it: past the limit, the end of the log is copied to app.1.log and the

@@ -61,8 +61,12 @@ final class Connection {
   @ObservationIgnored private var raise: Raise?
 
   @ObservationIgnored private var reconnects = Reconnects()
-  /// Set while waiting to start `connect` again after a crash.
+  /// The `connect` that crashed, while a job's runner it started may still be going, and when to stop
+  /// waiting for it.
+  @ObservationIgnored private var crashed: (process: CLIProcess, giveUp: Date)?
   @ObservationIgnored private var reconnectTimer: Timer?
+  /// Who can run jobs here, from the welcome window, until the Mac is signed in.
+  @ObservationIgnored private var shareWhenSignedIn: LaunchOptions.Share?
   @ObservationIgnored private var logTimer: Timer?
 
   var isOn: Bool { phase != .off }
@@ -80,14 +84,23 @@ final class Connection {
 
   func turnOn(share: LaunchOptions.Share? = nil) {
     guard process == nil else { return }
+    shareWhenSignedIn = share ?? shareWhenSignedIn
     cancelReconnect()
+    // The next job would take over the folder of one that's still running.
+    if let crashed, crashed.process.leftRunnersGoing, crashed.giveUp > Date() {
+      problem = nil
+      AppSettings.wantsOnline = true
+      reconnect(in: 5)
+      return
+    }
+    crashed = nil
     guard let executable = CLI.executable else {
       phase = .off
       problem = "The relayrunner command isn't in this app. Reinstall it."
       return
     }
     var options = AppSettings.launchOptions
-    options.share = share
+    options.share = shareWhenSignedIn
     problem = nil
     lastError = nil
     offlineReason = nil
@@ -122,6 +135,7 @@ final class Connection {
     allowingSlots = nil
     raise = nil
     reconnects.reset()
+    shareWhenSignedIn = nil
     if reconnectTimer != nil {
       cancelReconnect()
       phase = .off
@@ -154,12 +168,16 @@ final class Connection {
     guard raise == .starting, state.link == .online else { return }
     raise = nil
     allowingSlots = nil
-    if state.paused { process?.send("resume") }
+    // The first state comes before the gateway says the Mac is paused.
+    process?.send("resume")
   }
 
   /// Goes offline the way Ctrl-C does. A job that's running stops with it.
   func stop() {
-    guard let process else { return }
+    guard let process else {
+      if let crashed, crashed.process.leftRunnersGoing { crashed.process.interrupt() }
+      return
+    }
     phase = .stopping
     process.interrupt()
   }
@@ -192,9 +210,11 @@ final class Connection {
 
   /// Takes jobs again once a timed pause is over, including one that ended while the app was closed.
   private func resumeIfPauseEnded() {
-    guard let pausedUntil, pausedUntil <= Date() else { return }
+    // Offline, it stays set until `connect` is back to send this. The gateway may not have said the
+    // Mac is paused yet, so it's sent either way.
+    guard phase == .online, let pausedUntil, pausedUntil <= Date() else { return }
     setPausedUntil(nil)
-    if paused { process?.send("resume") }
+    process?.send("resume")
   }
 
   /// Takes no new jobs, and quits the app once the running ones finish.
@@ -223,6 +243,7 @@ final class Connection {
       machineName = name
       self.server = server
       signIn = nil
+      shareWhenSignedIn = nil
     case .state(let state):
       if phase != .stopping {
         switch state.link {
@@ -231,6 +252,7 @@ final class Connection {
         case .reconnecting: phase = .reconnecting
         }
       }
+      let resumed = paused && !state.paused
       paused = state.paused
       jobs = state.jobs
       waiting = state.waiting
@@ -240,7 +262,7 @@ final class Connection {
       repos = repos.filter { state.jobs.contains($0.key) }
       running = running.filter { state.jobs.contains($0.key) }
       // Resumed from the dashboard or the CLI: the timed pause is over too.
-      if !state.paused && pausedUntil != nil && !quitsWhenIdle { setPausedUntil(nil) }
+      if resumed && pausedUntil != nil && !quitsWhenIdle { setPausedUntil(nil) }
       if state.link == .online { resumeIfPauseEnded() }
       quitIfIdle()
       restartIfIdle()
@@ -265,20 +287,11 @@ final class Connection {
     }
   }
 
-  /// Starts `connect` again after a crash. A job's runner can outlive the crash, and the next job
-  /// would take over its folder, so this waits for it to finish, for up to six hours.
-  private func reconnect(after crashed: CLIProcess, in delay: TimeInterval) {
+  /// Starts `connect` again after a crash, or after waiting for what a crash left running.
+  private func reconnect(in delay: TimeInterval) {
     phase = .reconnecting
-    let giveUp = Date() + 6 * 60 * 60
-    scheduleReconnect(in: delay) { !crashed.leftRunnersGoing || Date() > giveUp }
-  }
-
-  private func scheduleReconnect(in delay: TimeInterval, once ready: @escaping () -> Bool) {
     reconnectTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        if ready() { self.turnOn() } else { self.scheduleReconnect(in: 10, once: ready) }
-      }
+      MainActor.assumeIsolated { self?.turnOn() }
     }
   }
 
@@ -318,15 +331,18 @@ final class Connection {
       problem = "Couldn't take \(count) jobs at once, so it's back to the earlier setting.\(reason)"
       return
     }
-    let wasDraining = raise == .draining
-    raise = nil
-    if stopping { return }
-    if let ended, !quitsWhenIdle, Reconnects.isCrash(code), let delay = reconnects.afterCrash() {
-      // Paused to take more jobs at once: it takes them, and jobs again, once it's back.
-      if wasDraining { raise = .starting }
-      reconnect(after: ended, in: delay)
+    if stopping {
+      raise = nil
       return
     }
+    if let ended, !quitsWhenIdle, Reconnects.isCrash(code), let delay = reconnects.afterCrash() {
+      // Paused to take more jobs at once: it takes them, and jobs again, once it's back.
+      if raise == .draining { raise = .starting }
+      crashed = (ended, Date() + 6 * 60 * 60)
+      reconnect(in: delay)
+      return
+    }
+    raise = nil
     allowingSlots = nil
     AppSettings.wantsOnline = false
     switch offlineReason {

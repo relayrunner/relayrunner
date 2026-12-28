@@ -57,7 +57,7 @@ async fn commands() -> Option<String> {
     crate::sys::run("ps", &["-A", "-ww", "-o", "command="]).await
 }
 
-/// Windows refuses to move a folder with a running program in it.
+/// Windows refuses to move a folder with a running program in it, so there's no need to look.
 #[cfg(not(unix))]
 async fn commands() -> Option<String> {
     Some(String::new())
@@ -72,11 +72,12 @@ fn runs_from(dir: &Path, commands: &str) -> bool {
     })
 }
 
+fn locked(slot: &Path) -> bool {
+    job::lock_holder(&slot.join("job.lock")).is_some()
+}
+
 fn in_use(runner: &Path, commands: &str) -> bool {
-    runs_from(runner, commands)
-        || slot_dirs(runner)
-            .iter()
-            .any(|(_, slot)| job::lock_holder(&slot.join("job.lock")).is_some())
+    runs_from(runner, commands) || slot_dirs(runner).iter().any(|(_, slot)| locked(slot))
 }
 
 fn old_versions(root: &Path, current: Option<&str>, commands: &str) {
@@ -105,17 +106,20 @@ fn leftovers(root: &Path, runner: &Path, slots: u32, commands: &str) {
         }
     }
     for (n, slot) in slot_dirs(runner) {
-        if runs_from(&slot, commands) || job::lock_holder(&slot.join("job.lock")).is_some() {
+        if runs_from(&slot, commands) || locked(&slot) {
             continue;
         }
         if n > slots {
             set_aside(root, &slot);
             continue;
         }
-        for name in job::JOB_STATE {
-            set_aside(root, &slot.join(name));
+        // Windows only protects the folder as a whole. The slot's next job deletes these there.
+        if cfg!(unix) {
+            for name in job::JOB_STATE {
+                set_aside(root, &slot.join(name));
+            }
         }
-        trim_logs(&slot.join("_diag"), LOG_AGE, LOG_BYTES);
+        trim_runner_logs(&slot);
     }
 }
 

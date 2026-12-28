@@ -532,7 +532,6 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         options.log,
     )
     .await;
-    remove_stopped(sandbox.is_some(), debug).await;
     let networks = slot_networks(options.slots, sandbox.is_some(), debug, options.log).await;
     let cores = crate::sys::cpu_count();
     let (cpus, memory_gb) = vm_size(
@@ -561,20 +560,33 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
 }
 
 /// Deletes job VMs that have stopped but are still there, disk and all, which a `connect` or a
-/// computer that crashed can leave. Without --force, one that's still running a job stays.
-async fn remove_stopped(docker: bool, debug: Option<&DebugLog>) {
+/// computer that crashed can leave. Without --force, one that's still running a job stays. Call it
+/// before going online, since one just made for a job hasn't started yet either. It returns once it
+/// knows which to delete, and deletes them in the background.
+pub async fn remove_stopped(isolation: &Isolation) {
+    let docker = isolation.sandbox.is_some();
     let (list, delete): (&[&str], _) = if docker {
         (&["ps", "--all", "--format", "{{.Names}}"], "rm")
     } else {
         (&["list", "--all", "--quiet"], "delete")
     };
-    let (code, listed) = call(list, None, false).await;
-    if code != Some(0) {
+    let listed = tokio::time::timeout(DELETE_LIMIT, call(list, None, false)).await;
+    let Ok((Some(0), listed)) = listed else {
         return;
-    }
-    for name in listed.lines().map(str::trim).filter(|n| is_job_vm(n)) {
-        call(&[delete, name], debug, false).await;
-    }
+    };
+    let names: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|n| is_job_vm(n))
+        .map(str::to_owned)
+        .collect();
+    let debug = isolation.debug.clone();
+    tokio::spawn(async move {
+        for name in names {
+            let args = [delete, name.as_str()];
+            let _ = tokio::time::timeout(DELETE_LIMIT, call(&args, Some(&debug), false)).await;
+        }
+    });
 }
 
 /// Whether `container_name` made this name, from a route id.

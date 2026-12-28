@@ -20,7 +20,7 @@ final class LogFileTests: XCTestCase {
     for run in ["first", "second"] {
       try Data(run.utf8).write(to: log)
       LogFile.startOver(log)
-      XCTAssertFalse(FileManager.default.fileExists(atPath: log.path))
+      XCTAssertEqual(try Data(contentsOf: log), Data())
       XCTAssertEqual(try String(contentsOf: previous, encoding: .utf8), run)
     }
     // Starting twice with nothing logged between doesn't lose it.
