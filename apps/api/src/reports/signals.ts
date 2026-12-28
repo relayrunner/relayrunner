@@ -718,18 +718,27 @@ async function addSupersededRuns(scope: Scope) {
 // extra one, so its jobs are the time and cost; the count is commits.
 async function addSameCommitRuns(scope: Scope) {
   const { source, installationId, since, filter } = scope;
+  // Materialize the matches so Postgres checks the SHA once per push before joining its jobs.
+  // Keep SELECT first so the Postgres adapter sends the statement as a read.
   const found = await source.all<RunJobRow>(sql`
     select ${RUN_JOB_COLUMNS}, ${RAN_MS} as "runMs"
-    from workflow_run o
+    from (
+      with pushes as materialized (
+        select o.id, o.run_attempt, o.repository_id, o.repository_full_name,
+          o.workflow_name, o.workflow_path
+        from workflow_run o
+        where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
+          and o.event = 'push' and o.run_attempt = 1 and ${matching(filter, "o")}
+          and exists (
+            select 1 from workflow_run q
+            where q.repository_id = o.repository_id and q.head_sha = o.head_sha
+              and q.event = 'pull_request' and ${SAME_WORKFLOW("o", "q")}
+          )
+      )
+      select * from pushes
+    ) o
     join job_timing j on j.run_id = o.id and j.run_attempt = o.run_attempt
-    where o.installation_id = ${installationId} and o.github_updated_at >= ${since}
-      and o.event = 'push' and o.run_attempt = 1 and ${jobInRange(scope)} and ${COUNTED_JOB}
-      and ${matching(filter, "o")}
-      and exists (
-        select 1 from workflow_run q
-        where q.repository_id = o.repository_id and q.head_sha = o.head_sha
-          and q.event = 'pull_request' and ${SAME_WORKFLOW("o", "q")}
-      )`);
+    where ${jobInRange(scope)} and ${COUNTED_JOB}`);
   addRunJobs(scope, "same-commit", found, true);
 }
 
