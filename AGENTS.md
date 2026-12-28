@@ -45,7 +45,7 @@ To try a branch end to end before it merges (webhooks, Durable Objects, containe
 
 ## Releasing the CLI
 
-A PR that changes what the `relayrunner` CLI (`apps/cli`), the Mac app (`apps/mac`) or the Provider API check (`providers/provider-check`) does for people who install it adds a changeset (`pnpm changeset`). Don't bump a `package.json` version by hand. Run `pnpm release:mac` only on a maintainer's explicit go, because it publishes the Mac app. See [.changeset/README.md](.changeset/README.md).
+A PR that changes what the `relayrunner` CLI (`apps/cli`), the Mac app (`apps/mac`) or the Provider API check (`providers/provider-check`) does for people who install it adds a changeset (`pnpm changeset`). Don't bump a `package.json` version by hand. Run `pnpm release:mac` only on a maintainer's explicit go, because it publishes the Mac app. The same goes for `pnpm release:cli:mac`, which builds the CLI's Mac binaries on a maintainer's Mac and restarts a CLI release that's stuck waiting for one of GitHub's. See [.changeset/README.md](.changeset/README.md).
 
 ## Cloudflare CLI
 
