@@ -57,35 +57,49 @@ export function rawStretches(window: Window, buckets: Buckets, built: Window | n
   return stretches;
 }
 
-/** The decisions made in `stretches`, a group per workspace, bar, step and walk. */
-export function stretchesQuery(stretches: Stretch[], buckets: Buckets, workspaceId?: string) {
+/** The decisions made in `stretches`, counted by workspace, bar and step, optionally split by walk. */
+export function stretchesQuery(
+  stretches: Stretch[],
+  buckets: Buckets,
+  workspaceId?: string,
+  groupBy: "step" | "outcome" = "outcome",
+) {
   const start = sql`cast(json_extract(stretch.value, '$[0]') as bigint)`;
   const end = sql`cast(json_extract(stretch.value, '$[1]') as bigint)`;
   const own = workspaceId ? sql`${decision.workspaceId} = ${workspaceId} and` : sql``;
+  const walk =
+    groupBy === "step"
+      ? sql``
+      : sql`${decision.waitedAt} is not null as waited, ${decision.skipped} as skipped,`;
   // cross join: each stretch looks its decisions up in an index, in that order.
   return sql`
     select ${decision.workspaceId} as "workspaceId",
       cast((${decision.createdAt} - ${buckets.origin}) / ${buckets.bucketMs} as integer) as bucket,
-      ${decision.step} as step, ${decision.waitedAt} is not null as waited,
-      ${decision.skipped} as skipped, count(*) as jobs
+      ${decision.step} as step, ${walk} count(*) as jobs
     from json_each(${JSON.stringify(stretches)}) as stretch cross join ${decision}
     where ${own} ${decision.createdAt} >= ${start} and ${decision.createdAt} < ${end}
-    group by 1, 2, 3, 4, 5`;
+    group by 1, 2, 3 ${groupBy === "step" ? sql`` : sql`, 4, 5`}`;
 }
 
 /** The built hours of [from, to) that fall whole inside one bar, summed per bar. */
-export function hoursQuery({ from, to }: Window, buckets: Buckets, workspaceId?: string) {
+export function hoursQuery(
+  { from, to }: Window,
+  buckets: Buckets,
+  workspaceId?: string,
+  groupBy: "step" | "outcome" = "outcome",
+) {
   const own = workspaceId ? sql`${hours.workspaceId} = ${workspaceId} and` : sql``;
+  const outcome =
+    groupBy === "step" ? sql`` : sql`${hours.outcome} as outcome, ${hours.reason} as reason,`;
   const since = sql`(${hours.hour} - ${buckets.origin})`;
   return sql`
     select ${hours.workspaceId} as "workspaceId",
       cast(${since} / ${buckets.bucketMs} as integer) as bucket,
-      nullif(${hours.step}, '') as step, ${hours.outcome} as outcome, ${hours.reason} as reason,
-      sum(${hours.decisions}) as jobs
+      nullif(${hours.step}, '') as step, ${outcome} sum(${hours.decisions}) as jobs
     from ${hours}
     where ${own} ${hours.hour} >= ${from} and ${hours.hour} <= ${to - HOUR_MS}
       and ${since} % ${buckets.bucketMs} <= ${buckets.bucketMs - HOUR_MS}
-    group by 1, 2, 3, 4, 5`;
+    group by 1, 2, 3 ${groupBy === "step" ? sql`` : sql`, 4, 5`}`;
 }
 
 // The hours the summary holds, or null before the first.
@@ -100,6 +114,42 @@ async function builtHours(db: Db): Promise<Window | null> {
   }
 }
 
+// Keep both readers on the same boundary between saved and live counts.
+async function decisionParts(db: Db, window: Window, buckets: Buckets) {
+  const built = await builtHours(db);
+  const part = built && {
+    from: Math.max(window.from, built.from),
+    to: Math.min(window.to, built.to),
+  };
+  return {
+    saved: part && part.from < part.to ? part : null,
+    raw: rawStretches(window, buckets, built),
+  };
+}
+
+/**
+ * The admin chart needs only a step per bar. Read one workspace's counts together, even while
+ * history fills, without grouping by skipped runners or fetching the walks to parse them.
+ */
+export async function readDecisionSteps(
+  db: Db,
+  window: Window,
+  buckets: Buckets,
+  workspaceId: string,
+) {
+  const { saved, raw } = await decisionParts(db, window, buckets);
+  const counts = [];
+  if (saved) counts.push(hoursQuery(saved, buckets, workspaceId, "step"));
+  if (raw.length) {
+    const stretches: Stretch[] = saved ? raw : [[window.from, window.to]];
+    counts.push(stretchesQuery(stretches, buckets, workspaceId, "step"));
+  }
+  if (!counts.length) return [];
+  return db.all<Pick<DecisionCount, "bucket" | "step" | "jobs">>(
+    sql.join(counts, sql` union all `),
+  );
+}
+
 /**
  * The decisions made in `window` by one workspace, or by every one, counted per bar of `buckets`
  * (whose origin is at or before the window's start). Several rows can share a bar, step and outcome.
@@ -110,18 +160,14 @@ export async function readDecisions(
   buckets: Buckets,
   workspaceId?: string,
 ): Promise<DecisionCount[]> {
-  const built = await builtHours(db);
+  const { saved, raw } = await decisionParts(db, window, buckets);
   const rows: DecisionCount[] = [];
-  if (built) {
-    const part = { from: Math.max(window.from, built.from), to: Math.min(window.to, built.to) };
-    if (part.from < part.to)
-      rows.push(...(await db.all<DecisionCount>(hoursQuery(part, buckets, workspaceId))));
-  }
+  if (saved) rows.push(...(await db.all<DecisionCount>(hoursQuery(saved, buckets, workspaceId))));
   // At most a day of decisions a read, one after another, so D1 answers other queries in between.
   let batch: Stretch[] = [];
   let length = 0;
   const batches = [batch];
-  for (const stretch of rawStretches(window, buckets, built)) {
+  for (const stretch of raw) {
     const ms = stretch[1] - stretch[0];
     if (length + ms > DAY_MS && batch.length) {
       batches.push((batch = []));

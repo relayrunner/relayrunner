@@ -1,4 +1,4 @@
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { buildRouteDecisionHours } from "../ingest/route-decision-hours.ts";
@@ -48,14 +48,19 @@ describe("workspace jobs", () => {
         decision(id, now - 1, "machine"),
       ]);
     const query = { range: "7d" } as const;
+    const counts = vi.spyOn(db, "all");
     const raw = await workspaceJobs(db, id, query, now);
+    expect(counts).toHaveBeenCalledTimes(1);
     expect(raw.buckets.at(-1)).toMatchObject({
       routed: 3,
       notRouted: 1,
       providers: { machine: 3 },
     });
     await buildRouteDecisionHours(db, now);
+    counts.mockClear();
     expect(await workspaceJobs(db, id, query, now)).toEqual(raw);
+    expect(counts).toHaveBeenCalledTimes(1);
+    counts.mockRestore();
   });
 
   test("splits routed jobs by provider, a bar at a time", async () => {

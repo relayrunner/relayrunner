@@ -15,7 +15,7 @@ import { rateLimits } from "../github/github-app.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { bucketStarts, Epoch } from "../reports/report-window.ts";
-import { readDecisions } from "../reports/route-decision-read.ts";
+import { readDecisionSteps } from "../reports/route-decision-read.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 
 /** The chart's ranges, each with its window and bar length. */
@@ -162,7 +162,7 @@ export async function workspaceJobs(
     bucketMs,
     origin: fits ? origin : Math.floor(window.from / bucketMs) * bucketMs,
   };
-  const rows = await readDecisions(db, window, buckets, id);
+  const rows = await readDecisionSteps(db, window, buckets, id);
 
   const bars = bucketStarts(window, buckets).map((start) => ({
     start,
@@ -172,9 +172,9 @@ export async function workspaceJobs(
   }));
   const totals = { routed: 0, notRouted: 0 };
   const byProvider = new Map<string, number>();
-  // Several outcomes and reasons can share a bar and step.
+  // Saved and live counts can share a bar and step.
   for (const row of rows) {
-    const jobs = row.jobs;
+    const jobs = Number(row.jobs);
     const bar = bars[Math.min(bars.length - 1, Math.max(0, Number(row.bucket)))]!;
     if (row.step === null) {
       bar.notRouted += jobs;
