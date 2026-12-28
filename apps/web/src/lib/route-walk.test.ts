@@ -90,6 +90,21 @@ describe("walkSummary", () => {
     );
   });
 
+  test("says what the provider had no room in", () => {
+    const moved = (room: NonNullable<RouteWalk["skipped"][number]["room"]>) =>
+      walk({
+        step: "github",
+        skipped: [{ key: "bead", reason: "provider_full", room }],
+        bead: ["bead"],
+      });
+    const credit = moved({ cause: "credit", needsUsd: 0.75, freeUsd: 0.3, totalUsd: 1.05 });
+    expect(walkSummary(credit)).toEqual({ text: "not enough bead credit free", tone: "fallback" });
+    expect(walkLines(credit, "ubuntu-latest")[0]?.text).toBe(
+      "bead sets aside $0.75 of credit to start this job and your account had $0.30 free, so the job went to the next runner",
+    );
+    expect(walkSummary(moved({ cause: "size" }))?.text).toBe("no bead machine free");
+  });
+
   test("names the paused machines", () => {
     const paused = (names: string[]) =>
       walk({

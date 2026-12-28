@@ -136,6 +136,10 @@ export const SKIP_REASONS = [
   // A step with a `maxRunning`: with this job, the account's unfinished jobs on the provider would
   // pass it (in the step's `running`). When no later step can take the job, this one does.
   "running_limit",
+  // The provider said it couldn't start the job yet (in the step's `room`): its credit didn't cover
+  // the job, or it had no machine of its size free. When no later step can take the job, this one
+  // does, unless the account's whole credit wouldn't cover it.
+  "provider_full",
 ] as const;
 export type SkipReason = (typeof SKIP_REASONS)[number];
 
@@ -176,6 +180,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   method_disabled: null,
   backed_up: "backlog",
   running_limit: "limit",
+  provider_full: "limit",
 };
 
 // Why RelayRunner retried a job: its runner failed it, not its own steps.
@@ -236,6 +241,19 @@ export const RunningLimit = z.object({
 });
 export type RunningLimit = z.infer<typeof RunningLimit>;
 
+// provider_full: what the provider had no room in. For credit, what it sets aside to start the job,
+// what was free, and that with what's set aside for running jobs.
+export const ProviderRoom = z.discriminatedUnion("cause", [
+  z.object({
+    cause: z.literal("credit"),
+    needsUsd: z.number(),
+    freeUsd: z.number(),
+    totalUsd: z.number(),
+  }),
+  z.object({ cause: z.literal("size") }),
+]);
+export type ProviderRoom = z.infer<typeof ProviderRoom>;
+
 // start_limit: the window of the provider's plan that ran out of job starts, and its size.
 export const StartWindow = z.enum(["minute", "hour", "day"]);
 export type StartWindow = z.infer<typeof StartWindow>;
@@ -257,6 +275,7 @@ export type UsageOver = z.infer<typeof UsageOver>;
 // - out_of_credit: on a free plan, with no free minutes or credit left.
 // - no_credit: no credit left, on a provider without free minutes.
 // - paused: someone paused the account's runners in the provider itself.
+// - app_suspended: GitHub suspended the provider's app on the account.
 export const HeldReason = z.enum([
   "account_held",
   "account_suspended",
@@ -264,6 +283,7 @@ export const HeldReason = z.enum([
   "out_of_credit",
   "no_credit",
   "paused",
+  "app_suspended",
 ]);
 export type HeldReason = z.infer<typeof HeldReason>;
 export const ProviderHeld = z.object({ reason: HeldReason });
@@ -404,6 +424,8 @@ export const RouteWalk = z.object({
       backlog: Backlog.optional(),
       // running_limit: what was in use on the provider, and the limit it reached.
       running: RunningLimit.optional(),
+      // provider_full: what the provider had no room in.
+      room: ProviderRoom.optional(),
       // machine_unhealthy: the machines that fit but keep failing jobs in setup.
       unhealthyMachines: z.array(MachineUnhealthy).optional(),
       // no_size: the job's size, in vCPUs, and the platform its relay's `os` and `arch` asked

@@ -193,6 +193,14 @@ When no later step can take the job, it waits in Beam's queue. A job that needs 
 
 Beam has no read-only API keys, so the key you connect has full access to your Beam workspace. RelayRunner only reads with it. Without a connection, or if Beam can't be reached or stops accepting the key, a Beam step takes every job it can. To hold jobs back without connecting it, [limit running jobs](#limit-running-jobs) on the step.
 
+## When bead can't start a job
+
+bead runs jobs on prepaid credit. To start a job, it sets aside the cost of 6 hours and 15 minutes on that runner, and returns what the job doesn't use. That's about $0.38 for `bead-small`, $0.75 for `bead`, $1.50 for `bead-large` and $3 for `bead-xlarge`. Without that much free, bead leaves the job queued, and gives up on it after 30 minutes. The free trial's credit doesn't pay for runners until your top-ups unlock it.
+
+Connect bead on its Connection tab (**Providers › bead › Connection**) with a bead API key that has only the `organization:read` and `billing:read` scopes. The Router then sends a job to the next step when your credit doesn't cover it, bead has no machine of its size free, or bead has left another job on the same label waiting for more than a minute. It also skips bead while its GitHub App is suspended on your account.
+
+When no later step can take the job, it waits in bead's queue. If all your credit together wouldn't cover the job, it fails with that reason instead. Without a connection, or if bead can't be reached or stops accepting the key, a bead step takes every job it can.
+
 ## Groundbox usage
 
 Connect Groundbox on its Connection tab (**Providers › Groundbox › Connection**) with a Groundbox API key that has only the `account:read` and `billing:read` scopes. RelayRunner then tracks your Groundbox usage from Groundbox's own numbers: minutes used this month (the Free plan includes 3,000, plus $5 of credit), what each job cost, and your spend.

@@ -188,13 +188,13 @@ export class RunningRoom {
    * here waits, so no other pick can count the same room before this one holds it. `load` the stored
    * holds first.
    */
-  place(
+  place<T>(
     pick: string,
     runId: number,
     label: string,
     seen: SeenJob[],
-    limitOn: (held: string[]) => RunningLimit | null,
-  ): RunningLimit | null {
+    limitOn: (held: string[]) => T | null,
+  ): T | null {
     const now = Date.now();
     const others = [...this.holds].flatMap(([id, hold]) => (id === pick ? [] : [hold]));
     const full = limitOn(openHolds(others, seen, now).map((hold) => hold.label));

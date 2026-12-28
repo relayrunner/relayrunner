@@ -725,7 +725,9 @@ import {
   accessText,
   backedUpText,
   type Backlog,
+  type ProviderRoom,
   type RunningLimit,
+  providerFullText,
   runningLimitText,
   fullText,
   heldText,
@@ -798,6 +800,8 @@ export interface SkippedStep {
   backlog?: Backlog;
   // running_limit: what was in use on the provider, and the limit it reached.
   running?: RunningLimit;
+  // provider_full: what the provider had no room in.
+  room?: ProviderRoom;
   // no_size: the job's size, in vCPUs.
   vcpus?: number;
   // usage_limit: the workspace's relay limit it passed.
@@ -846,10 +850,13 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
-// What stops a job on this label from fitting under the provider's own limit on the account
-// (src/providers/connections/beam-account.ts): null when it fits or can't be read. Only providers
-// whose connection says how full they are ever say no.
-export type PlanRoomCheck = (key: HostedProviderId, label: string) => Promise<RunningLimit | null>;
+// What stops the provider from starting a job on this label yet, as its own account says
+// (src/providers/connections/beam-account.ts, bead-account.ts): null when it would start it or can't
+// be read. Only providers whose connection says how full they are ever say no.
+export type PlanRoomCheck = (
+  key: HostedProviderId,
+  label: string,
+) => Promise<Omit<SkippedStep, "key"> | null>;
 
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
@@ -1120,7 +1127,7 @@ export async function decideRoute(
     return freeMinutes.get(key)!;
   };
   // Why a step passes new jobs on while the provider is busy: jobs waiting past its `maxWait`, or no
-  // room left under its `maxRunning` or the provider's own limit. Null when it isn't.
+  // room left under its `maxRunning` or in the provider's own account. Null when it isn't.
   const busyAt = async (
     step: WalkOrder["steps"][number],
     label: string,
@@ -1130,10 +1137,10 @@ export async function decideRoute(
     const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
     if (waiting) return { key, reason: "backed_up", backlog: waiting };
     const max = maxRunningOf(step);
-    const full =
-      (max && (await running(key, label, max))) ||
-      (key === "github" ? null : await planRoom(key, label));
-    return full ? { key, reason: "running_limit", running: full } : null;
+    const full = max && (await running(key, label, max));
+    if (full) return { key, reason: "running_limit", running: full };
+    const cannot = key === "github" ? null : await planRoom(key, label);
+    return cannot ? { key, ...cannot } : null;
   };
   // The first sandbox step that was full, to wait on when no later step takes the job.
   let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
@@ -1317,10 +1324,12 @@ export async function decideRoute(
   }
   // Nothing else took a job a backed-up or full step passed on: it waits in that provider's queue,
   // as it would without the step's `maxWait` or `maxRunning`. Not a job bigger than all the provider
-  // allows the account, which would never start there.
+  // allows the account or its credit covers, which would never start there.
   const queued = skipped.findIndex(
-    ({ reason, running: full }) =>
+    ({ reason, running: full, room }) =>
       reason === "backed_up" ||
+      (reason === "provider_full" &&
+        !(room?.cause === "credit" && room.needsUsd > room.totalUsd)) ||
       (reason === "running_limit" && !(full?.plan && full.needs > full.limit)),
   );
   if (queued >= 0) {
@@ -1418,6 +1427,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       refused,
       backlog,
       running,
+      room,
     }) => {
       switch (reason) {
         case "not_configured":
@@ -1491,6 +1501,9 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
         // Nor a full one, unless the job is bigger than the provider allows.
         case "running_limit":
           return runningLimitText(RUNNER_LABELS[key], running);
+        // Nor this, unless the account's whole credit wouldn't cover the job.
+        case "provider_full":
+          return providerFullText(RUNNER_LABELS[key], room);
       }
     },
   );

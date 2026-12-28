@@ -13,5 +13,17 @@
     "labelPrefixes": ["bead-"],
     "appSlug": "bead-run-ci",
     "skipsPublicRepos": true
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://docs.bead.run/api-key#organization-keys",
+    "tokenHelp": "With the bead CLI, run `bead key create --scope organization:read --scope billing:read --key-file relayrunner.key`, then paste the key from that file. It starts with `bead_`.",
+    "scopes": [
+      { "scope": "organization:read", "for": "your GitHub connection and the jobs waiting on it" },
+      { "scope": "billing:read", "for": "your credit" }
+    ],
+    "reads": "Your bead credit and which machine sizes are free, so jobs go to the next step in your runner order when bead can't start them yet.",
+    "limitsOnly": true,
+    "githubOrganization": true
   }
 }

@@ -42,6 +42,12 @@ vi.mock("../providers/connections/beam-account.ts", async (importOriginal) => ({
   readBeamAccount: beam.readBeamAccount,
 }));
 
+const bead = vi.hoisted(() => ({ readBeadAccount: vi.fn() }));
+vi.mock("../providers/connections/bead-account.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../providers/connections/bead-account.ts")>()),
+  readBeadAccount: bead.readBeadAccount,
+}));
+
 const { Router } = await import("./router.ts");
 const { GitHubRateLimitError } = await import("../github/github-api.ts");
 
@@ -416,6 +422,81 @@ describe("Router: jobs wait for a full machine", () => {
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(
         new Set(["beam-8vcpu-ubuntu-2404"]),
       );
+    });
+  });
+
+  describe("a bead step", () => {
+    const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
+      ...job(runId),
+      ...relayInputs({ bead: ["bead"], github }),
+    });
+    const account = {
+      suspended: false,
+      labels: [{ label: "bead", size: "medium", usdPerMinute: 0.002 }],
+      balance: { freeUsd: 1.6, reservedUsd: 0 },
+      fullSizes: [],
+      jobs: [],
+    };
+    beforeEach(async () => {
+      bead.readBeadAccount.mockReset().mockResolvedValue(account);
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "bead" }, { key: "github" }] }))
+        .run();
+    });
+
+    test("relays that ask at once share the credit, from one reading", async () => {
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      const passedOn = sent.filter(({ runner }) => runner === "ubuntu-latest");
+      expect(passedOn).toHaveLength(1);
+      expect(passedOn[0]).toMatchObject({
+        skipped: [{ key: "bead", reason: "provider_full", room: { cause: "credit" } }],
+      });
+      expect(bead.readBeadAccount).toHaveBeenCalledTimes(1);
+      // The credit covers the job once another ends, so with nowhere else to go it waits at bead.
+      expect(await router.route(hosted(4, []))).toMatchObject({ step: "bead" });
+      const woken = new Router(state.ctx as never, env);
+      expect(await woken.route(hosted(5))).toMatchObject({ runner: "ubuntu-latest" });
+    });
+
+    test("fails a job all the credit wouldn't cover when nothing else takes it", async () => {
+      bead.readBeadAccount.mockResolvedValue({
+        ...account,
+        balance: { freeUsd: 0.3, reservedUsd: 0 },
+      });
+      expect(await router.route(hosted(1, []))).toMatchObject({
+        runner: null,
+        reason: expect.stringContaining(
+          "bead sets aside $0.75 of credit to start this job and your account had $0.30 free",
+        ),
+      });
+    });
+
+    test("passes jobs on while bead has no machine free, leaves jobs waiting or is suspended", async () => {
+      const waiting = {
+        runId: 9,
+        label: "bead",
+        createdAt: new Date(Date.now() - 120_000),
+        waiting: true,
+        reason: "capacity",
+      };
+      for (const [change, skip] of [
+        [{ fullSizes: ["medium"] }, { reason: "provider_full", room: { cause: "size" } }],
+        [{ jobs: [waiting] }, { reason: "backed_up", backlog: { jobs: 1, minutes: 1 } }],
+        [{ suspended: true }, { reason: "provider_held", held: { reason: "app_suspended" } }],
+      ] as const) {
+        bead.readBeadAccount.mockResolvedValue({ ...account, ...change });
+        const fresh = new Router(state.ctx as never, env);
+        expect(await fresh.route(hosted(1))).toMatchObject({
+          step: "github",
+          skipped: [{ key: "bead", ...skip }],
+        });
+      }
+    });
+
+    test("takes every job when bead can't be read", async () => {
+      bead.readBeadAccount.mockResolvedValue(null);
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["bead"]));
     });
   });
 

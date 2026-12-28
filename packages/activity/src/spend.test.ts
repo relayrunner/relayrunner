@@ -1,5 +1,12 @@
 import { expect, test } from "vitest";
-import { heldText, parseUnhealthyCause, runningLimitText, unhealthyCauseText } from "./spend.ts";
+import {
+  backedUpText,
+  heldText,
+  parseUnhealthyCause,
+  providerFullText,
+  runningLimitText,
+  unhealthyCauseText,
+} from "./spend.ts";
 
 test("reads a machine's cause back from its words", () => {
   for (const health of [
@@ -25,4 +32,15 @@ test("tells a provider's own limit from the one a step sets", () => {
 test("says why a provider would hold a job", () => {
   expect(heldText("Beam", { reason: "no_credit" })).toBe("Beam is out of credit");
   expect(heldText("Beam", { reason: "paused" })).toBe("Beam is paused in its dashboard");
+});
+
+test("says what a provider had no room in", () => {
+  const room = { cause: "credit" as const, needsUsd: 0.375, freeUsd: 0.374, totalUsd: 1 };
+  expect(providerFullText("bead", room)).toBe(
+    "bead sets aside $0.38 of credit to start this job and your account had $0.37 free",
+  );
+  expect(providerFullText("bead", { cause: "size" })).toBe("bead had no machine of this size free");
+  expect(backedUpText("bead", { jobs: 1, minutes: 1 })).toBe(
+    "1 job on bead had waited over 1 minute for a runner",
+  );
 });

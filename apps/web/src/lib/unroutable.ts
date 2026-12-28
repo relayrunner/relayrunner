@@ -37,6 +37,7 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   method_disabled: "not available through RelayRunner right now",
   backed_up: "jobs waiting too long for a runner",
   running_limit: "no room left under its limit",
+  provider_full: "not enough credit or no machine free",
   not_in_order: "not in the runner order",
 };
 

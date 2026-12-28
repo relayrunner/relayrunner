@@ -135,6 +135,10 @@ function skipCause(skips: SkippedStep[], repos: string): string | null {
       return `${name} was running all its sandboxes`;
     case "backed_up":
       return `Jobs on ${name} were waiting too long for a runner`;
+    case "provider_full":
+      return shared(skips.map((skip) => skip.room?.cause)) === "credit"
+        ? `${name} didn't have enough credit to start the job`
+        : `${name} had no room to start the job`;
     case "running_limit":
       return skips.every((skip) => skip.running?.plan)
         ? `${name} had no room for the job under its limit on your account`
@@ -167,6 +171,7 @@ const HELD = {
   out_of_credit: "was out of free minutes and credit",
   no_credit: "was out of credit",
   paused: "was paused in its dashboard",
+  app_suspended: "had its GitHub App suspended on this account",
 } as const;
 
 function noSizeCause(name: string, skips: SkippedStep[]) {

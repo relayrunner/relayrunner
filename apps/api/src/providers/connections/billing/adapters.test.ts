@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
 import { blacksmith } from "./blacksmith.ts";
+import { bead, beadBalance, beadConnections, beadFullSizes, beadJobs } from "./bead.ts";
 import {
   beam,
   beamContainers,
@@ -533,6 +534,116 @@ describe("Blacksmith", () => {
     expect(noOrg.requests).toEqual([]);
     const noCli = { ...ctx(fetch, { organization: "relayrunner" }) };
     await expect(blacksmith.verify(noCli)).rejects.toBeInstanceOf(ProviderApiError);
+  });
+});
+
+describe("bead", () => {
+  const connections = (...accounts: string[]) => ({
+    connections: accounts.map((account_login, i) => ({
+      installation_id: 7 + i,
+      account_login,
+      account_type: "Organization",
+      connected_at: "2026-12-28T00:00:00Z",
+      suspended: false,
+    })),
+    labels: [
+      { label: "bead", size: "medium", vcpus: 4, memory_mib: 8192, usd_per_minute: "0.002" },
+    ],
+  });
+  const balance = {
+    tier: "funded",
+    paid_available_usd: "4.5",
+    promotional_available_usd: "1",
+    reserved_usd: "0.75",
+    debt_usd: "0",
+  };
+  const acme = { organization: "acme" };
+
+  test("verify reads both scopes and names the workspace's own GitHub account", async () => {
+    const { fetcher, calls } = fakeFetch([json(connections("other", "Acme")), json(balance)]);
+    expect(await bead.verify(ctx(fetcher, acme))).toEqual({ accountName: "Acme" });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.bead.run/ci/github/connections",
+      "https://api.bead.run/billing/balance",
+    ]);
+    expect(calls[0]!.headers.get("x-api-key")).toBe("tok_secret");
+    expect(calls[0]!.headers.has("authorization")).toBe(false);
+  });
+
+  test("verify names another account when bead only has that one, or none before GitHub is connected", async () => {
+    const other = fakeFetch([json(connections("other")), json(balance)]);
+    expect(await bead.verify(ctx(other.fetcher, acme))).toEqual({ accountName: "other" });
+    const none = fakeFetch([json(connections()), json(balance)]);
+    expect(await bead.verify(ctx(none.fetcher, acme))).toEqual({ accountName: null });
+  });
+
+  test("a key without the billing scope is refused, and a sync stores nothing", async () => {
+    const refused = { code: 403, message: "Billing read scope is not granted" };
+    const { fetcher } = fakeFetch([json(connections("acme")), json(refused, 403)]);
+    await expect(bead.verify(ctx(fetcher, acme))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await bead.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the credit runners can use, which a locked trial's isn't", async () => {
+    const { fetcher } = fakeFetch([
+      json(balance),
+      json({ ...balance, tier: "trial", paid_available_usd: "0", promotional_available_usd: "20" }),
+    ]);
+    expect(await beadBalance(ctx(fetcher))).toEqual({ freeUsd: 5.5, reservedUsd: 0.75 });
+    expect(await beadBalance(ctx(fetcher))).toEqual({ freeUsd: 0, reservedUsd: 0 });
+  });
+
+  test("reads the labels, the sizes with no machine free and the latest jobs", async () => {
+    const job = { repository: "acme/web", job_id: 1, run_attempt: 1, size: "medium" };
+    const { fetcher, calls } = fakeFetch([
+      json(connections("acme")),
+      json({
+        sizes: [
+          { id: "small", admission_available: true },
+          { id: "xlarge", admission_available: false },
+        ],
+      }),
+      json({
+        jobs: [
+          {
+            ...job,
+            label: "bead",
+            state: "queued",
+            reason: "capacity",
+            created_at: "2026-12-28T00:00:10Z",
+            html_url: "https://github.com/acme/web/actions/runs/9002/job/1",
+          },
+          {
+            ...job,
+            label: "bead",
+            state: "queued",
+            machine_id: "m1",
+            created_at: "2026-12-28T00:00:00Z",
+          },
+        ],
+      }),
+    ]);
+    expect((await beadConnections(ctx(fetcher))).labels).toEqual([
+      { label: "bead", size: "medium", usdPerMinute: 0.002 },
+    ]);
+    expect(await beadFullSizes(ctx(fetcher))).toEqual(["xlarge"]);
+    expect(await beadJobs(ctx(fetcher), 7)).toEqual([
+      {
+        runId: 9002,
+        label: "bead",
+        createdAt: new Date("2026-12-28T00:00:10Z"),
+        waiting: true,
+        reason: "capacity",
+      },
+      {
+        runId: null,
+        label: "bead",
+        createdAt: new Date("2026-12-28T00:00:00Z"),
+        waiting: false,
+        reason: null,
+      },
+    ]);
+    expect(calls[2]!.url).toBe("https://api.bead.run/ci/github/jobs?installation_id=7");
   });
 });
 

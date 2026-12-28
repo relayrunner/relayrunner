@@ -169,7 +169,7 @@ Beam runs Linux x64 on Ubuntu 24.04 with Docker in five sizes: `beam-2vcpu-ubunt
 
 <Provider id="bead" />
 
-bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare `bead` (4), `bead-large` (8) and `bead-xlarge` (16), at one price per vCPU-minute with memory and disk included, billed per second from prepaid credit. There's no free tier, and a job starts once the organization's credit covers its full time limit. Organizations and personal accounts. Pull requests from forks of public repos never run on bead, so the Router skips it for public repos.
+bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare `bead` (4), `bead-large` (8) and `bead-xlarge` (16), at one price per vCPU-minute with memory and disk included, billed per second from prepaid credit. There's no free tier, and a job starts once the organization's credit covers its full time limit. [Connect bead](/docs/concepts/runner-order#when-bead-cant-start-a-job) and the Router sends those jobs to the next runner instead. Organizations and personal accounts. Pull requests from forks of public repos never run on bead, so the Router skips it for public repos.
 
 ## Good to know
 

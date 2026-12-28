@@ -22,6 +22,16 @@ import {
 } from "../providers/minutes/blacksmith-minutes.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
 import {
+  BEAD_TTL_MS,
+  beadCredit,
+  beadHeld,
+  type BeadReading,
+  beadSeen,
+  beadSizeFull,
+  beadStuck,
+  readBeadAccount,
+} from "../providers/connections/bead-account.ts";
+import {
   BEAM_TTL_MS,
   beamFull,
   beamHeld,
@@ -443,6 +453,7 @@ export class Router extends AppObject {
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private jog = new Recent<string, JogReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
+  private bead = new Recent<string, BeadReading | null>(1);
   private beam = new Recent<string, BeamReading | null>(1);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
@@ -749,6 +760,11 @@ export class Router extends AppObject {
       this.beam.get(job.workspaceId, BEAM_TTL_MS, () =>
         readBeamAccount(this.env, db, job.workspaceId),
       );
+    // The same for bead's credit and machines.
+    const beadAccount = () =>
+      this.bead.get(job.workspaceId, BEAD_TTL_MS, () =>
+        readBeadAccount(this.env, db, job.workspaceId),
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -868,7 +884,9 @@ export class Router extends AppObject {
             ? jogHeld(await jogBalance())
             : key === "beam"
               ? beamHeld(await beamAccount())
-              : null,
+              : key === "bead"
+                ? beadHeld(await beadAccount())
+                : null,
       (key, peek) =>
         this.checkAccess(
           key,
@@ -918,14 +936,28 @@ export class Router extends AppObject {
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
-      // Only Beam's connection says how much of the account's limit is in use.
+      // Only Beam's and bead's connections say whether the account has room for the job.
       async (key, label) => {
-        const reading = key === "beam" ? await beamAccount() : null;
+        if (key === "beam") {
+          const reading = await beamAccount();
+          if (!reading) return null;
+          await this.runningRoom.load();
+          const running = this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
+            beamFull(reading, held, label),
+          );
+          return running && { reason: "running_limit", running };
+        }
+        const reading = key === "bead" ? await beadAccount() : null;
         if (!reading) return null;
+        const full = beadSizeFull(reading, label);
+        if (full) return { reason: "provider_full", room: full };
+        const backlog = beadStuck(reading, label);
+        if (backlog) return { reason: "backed_up", backlog };
         await this.runningRoom.load();
-        return this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
-          beamFull(reading, held, label),
+        const room = this.runningRoom.place(pick, job.runId, label, beadSeen(reading), (held) =>
+          beadCredit(reading, held, label),
         );
+        return room && { reason: "provider_full", room };
       },
     );
     const decision: RouteDecision =

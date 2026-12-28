@@ -1,5 +1,6 @@
 import type { BillingProviderId } from "@relayrunner/providers";
 import { avrea } from "./avrea.ts";
+import { bead } from "./bead.ts";
 import { beam } from "./beam.ts";
 import { blacksmith } from "./blacksmith.ts";
 import { boat } from "./boat.ts";
@@ -13,6 +14,7 @@ import { warpbuild } from "./warpbuild.ts";
 
 export const ADAPTERS: Record<BillingProviderId, BillingAdapter> = {
   avrea,
+  bead,
   beam,
   blacksmith,
   boat,

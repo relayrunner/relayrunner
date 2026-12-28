@@ -1421,7 +1421,7 @@ describe("decideRoute", () => {
             request,
             free,
             ...(rest as []),
-            async () => ({ ...planFull, ...plan }) as never,
+            async () => ({ reason: "running_limit", running: { ...planFull, ...plan } }) as never,
           );
         };
 

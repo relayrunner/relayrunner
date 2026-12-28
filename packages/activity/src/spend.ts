@@ -4,6 +4,7 @@ import type {
   MachineUnhealthy,
   ProviderAccess,
   ProviderHeld,
+  ProviderRoom,
   RunningLimit,
   SpendUsage,
   StartLimit,
@@ -41,6 +42,7 @@ const HELD = {
   out_of_credit: "is out of free minutes and credit",
   no_credit: "is out of credit",
   paused: "is paused in its dashboard",
+  app_suspended: "has its GitHub App suspended on this account",
 } as const;
 
 /** "Groundbox is at the spend cap set in its dashboard", for a provider_held skip. */
@@ -65,7 +67,7 @@ export function accessText(provider: string, access: ProviderAccess | undefined)
 export function backedUpText(provider: string, backlog: Backlog | undefined): string {
   if (!backlog) return `jobs on ${provider} were waiting too long for a runner`;
   const { jobs, minutes } = backlog;
-  return `${jobs} jobs on ${provider} had waited over ${minutes} ${minutes === 1 ? "minute" : "minutes"} for a runner`;
+  return `${jobs} ${jobs === 1 ? "job" : "jobs"} on ${provider} had waited over ${minutes} ${minutes === 1 ? "minute" : "minutes"} for a runner`;
 }
 
 /**
@@ -84,6 +86,19 @@ export function runningLimitText(provider: string, running: RunningLimit | undef
     return `${provider} already had ${used} of the ${runningText(limit, unit)} this step allows`;
   const text = `your jobs on ${provider} were using ${used} of the ${runningText(limit, unit)} this step allows`;
   return used >= limit ? text : `${text} and this one needs ${needs}`;
+}
+
+/** "$0.75", and never more than there is of `free` credit. */
+const cents = (usd: number, round: "ceil" | "floor") =>
+  `$${(Math[round](Math.round(usd * 1e6) / 1e4) / 100).toFixed(2)}`;
+
+/**
+ * "bead sets aside $0.75 of credit to start this job and your account had $0.30 free", or "bead had
+ * no machine of this size free", for a provider_full skip.
+ */
+export function providerFullText(provider: string, room: ProviderRoom | undefined): string {
+  if (room?.cause !== "credit") return `${provider} had no machine of this size free`;
+  return `${provider} sets aside ${cents(room.needsUsd, "ceil")} of credit to start this job and your account had ${cents(room.freeUsd, "floor")} free`;
 }
 
 /**
