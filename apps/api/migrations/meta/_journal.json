@@ -1202,8 +1202,15 @@
     {
       "idx": 171,
       "version": "6",
-      "when": 1799798400001,
-      "tag": "20270113010000_rollup_usage_sent",
+      "when": 1799884800000,
+      "tag": "20270114000000_chat_failed_job",
+      "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "6",
+      "when": 1799884800001,
+      "tag": "20270114010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

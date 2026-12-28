@@ -1,13 +1,15 @@
 /**
  * The weekly CI digest: on Mondays, each workspace's owners and admins get an email about its CI
  * last week (Monday to Sunday, UTC): minutes, runs, how many jobs passed and spend at list prices
- * against the week before, minutes a day by provider, and up to four things that changed.
+ * against the week before, minutes a day by provider, and up to four things that changed. Its chats
+ * that ask for the digest get the same as text (src/alerts/chat-channels.ts).
  *
  * The daily digest cron (src/index.ts) queues one installation task per workspace that finished a
  * job last week, so each workspace's reads run in their own invocation. Everything is read first
- * and the emails go last, so a task that throws and retries hasn't sent anything yet. Nothing is
- * stored. People turn it off in Settings › Notifications, for all their workspaces or one, or for one
- * workspace from the email's unsubscribe link.
+ * and the emails and chat messages go last, so a task that throws and retries hasn't sent anything
+ * yet. Nothing is stored. People turn the email off in Settings › Notifications, for all their
+ * workspaces or one, or for one workspace from the email's unsubscribe link. An owner or admin
+ * picks it for each chat there too.
  */
 import type {
   DigestAllowance,
@@ -17,13 +19,14 @@ import type {
   UnreadGitHubMinutes,
   WeeklyDigestInput,
 } from "@relayrunner/email";
-import { isUnreadReason } from "@relayrunner/email";
+import { dashboardPage, isUnreadReason, weeklyDigestText } from "@relayrunner/email";
 import { billsPastQuota } from "@relayrunner/api-types";
 import { providerName, providerOfEnvironment } from "@relayrunner/providers";
 import { and, eq, gte, isNull, lt, sql } from "drizzle-orm";
 import { type Db, createDb, createReplicaDb, schema } from "../db/index.ts";
+import { chatChannels, sendToChannel } from "../alerts/chat-channels.ts";
 import { workspaceRecipients } from "../notifications.ts";
-import { sendEmail } from "../email.ts";
+import { dashboardUrl, sendEmail } from "../email.ts";
 import type { Env } from "../env.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { workspaceActionsUsage } from "../providers/minutes/actions-billing.ts";
@@ -105,7 +108,7 @@ export async function enqueueWeeklyDigests(env: Env, at: Date) {
   );
 }
 
-/** Reads one workspace's week and emails it to the owners and admins who want it. */
+/** Reads one workspace's week and sends it to the owners and admins, and the chats, that want it. */
 export async function sendWeeklyDigest(env: Env, workspaceId: string, from: number) {
   const db = createReplicaDb(env.DB);
   const [workspace] = await db
@@ -113,8 +116,13 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
     .from(schema.workspace)
     .where(eq(schema.workspace.id, workspaceId));
   if (!workspace) return;
-  const recipients = await workspaceRecipients(db, workspaceId, "weekly-digest");
-  if (!recipients.length) return;
+  const channel = schema.chatChannel;
+  const [recipients, open] = await Promise.all([
+    workspaceRecipients(db, workspaceId, "weekly-digest"),
+    chatChannels(db, sql`${channel.workspaceId} = ${workspaceId} and ${channel.pausedAt} is null`),
+  ]);
+  const chats = open.filter(({ alerts }) => alerts.includes("weekly-digest"));
+  if (!recipients.length && !chats.length) return;
   const digest = await collectWeeklyDigest(
     db,
     workspaceId,
@@ -124,21 +132,26 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
     () => readGroundboxAccount(env, db, workspaceId),
   );
   if (!digest) return;
-  // Everything that can throw happens before the first email goes out, so a retried task never
-  // emails anyone twice: sendEmail logs its own failures rather than throwing.
+  // Everything that can throw happens before the first one goes out, so a retried task never tells
+  // anyone twice: sendEmail and sendToChannel log their own failures rather than throwing.
   const unsubscribeUrls = await Promise.all(
     recipients.map(({ userId }) => unsubscribeUrl(env, userId, workspaceId, "weekly-digest")),
   );
+  const text = weeklyDigestText({
+    ...digest,
+    usageUrl: dashboardPage({ dashboardUrl: dashboardUrl(env), slug: workspace.slug }, "/usage"),
+  });
   // The recipients already left out anyone who turned it off, so sendEmail needn't check again.
-  await Promise.all(
-    recipients.map(({ email }, i) =>
+  await Promise.all([
+    ...recipients.map(({ email }, i) =>
       sendEmail(env, {
         to: email,
         template: "weekly-digest",
         context: { ...digest, slug: workspace.slug, unsubscribeUrl: unsubscribeUrls[i] },
       }),
     ),
-  );
+    ...chats.map((chat) => sendToChannel(env, db, chat, text)),
+  ]);
 }
 
 const passedShare = ({ jobs, failures }: { jobs: number; failures: number }) =>

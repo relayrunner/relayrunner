@@ -93,8 +93,10 @@ approved the machine also gets an email, since someone else may have its token.
 - On a Mac with Apple silicon, each job runs in its own Linux VM, so a job
   can't read your files or the machine token. This needs macOS 26 and Apple's
   [container](https://github.com/apple/container/releases) tool, started with
-  `container system start`. Without the tool, jobs run on the Mac itself and
-  `connect` says so when it starts. Each VM starts from GitHub's runner image
+  `container system start`. After a restart, `connect` starts it again when it
+  can't ask, as in the Mac app, if this Mac has run jobs in VMs before.
+  Without the tool, jobs run on the Mac itself and `connect` says so when it
+  starts. Each VM starts from GitHub's runner image
   plus the everyday tools, with nothing mounted, and is deleted when the job
   ends. Jobs run on Linux arm64, and Docker works in them. `connect` builds
   the job image once per runner version.
@@ -120,7 +122,12 @@ approved the machine also gets an email, since someone else may have its token.
     VMs keep your image when a newer runner comes out.
   - `~/.relayrunner/isolated.log` records each `container` command and its
     result, never a job's output or credentials. Send it along when you report
-    a problem.
+    a problem. It starts over at 5 MB and each time you connect, and
+    `isolated.1.log` keeps the one before.
+- `connect` clears up after itself. When it starts, it deletes older versions
+  of GitHub's runner, unfinished downloads, job slots you no longer use, and
+  files or VMs from jobs that were cut short. Each slot keeps its runner's own
+  logs for 7 days, up to 50 MB.
 - If the machine is removed in the dashboard, `connect` deletes the saved token.
   A running `connect` exits and asks you to run it again; a new one signs in
   straight away.

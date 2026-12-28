@@ -165,6 +165,11 @@ const daysOf = (query: URLSearchParams) => {
 
 // The jobs of the last run the sample listed, so a job's steps can follow its times.
 const listedJobs = new Map<number, RunJob>();
+// A job running now, which only the Overview and Runners pages list.
+const runningJob = (id: number) => {
+  const job = sampleLiveJobs().running.find((each) => each.id === id);
+  return job && { startedAt: job.startedAt, completedAt: null, conclusion: null };
+};
 
 // The dev switcher's enterprise. The id has no enterprise, so GitHub serves a generated avatar.
 const ACME_ENTERPRISE = {
@@ -408,7 +413,7 @@ const ANSWERS: [RegExp, Answer][] = [
   [
     /^\/runs\/jobs\/(\d+)\/steps$/,
     ([, id]) => {
-      const job = listedJobs.get(Number(id));
+      const job = listedJobs.get(Number(id)) ?? runningJob(Number(id));
       return { steps: job ? sampleJobSteps(job) : null };
     },
   ],

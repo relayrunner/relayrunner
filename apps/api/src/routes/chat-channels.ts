@@ -5,10 +5,12 @@ import { z } from "zod";
 import {
   addChatChannel,
   listChatChannels,
+  pauseChatChannel,
   removeChatChannel,
   setChatAlerts,
   testChatChannel,
 } from "../alerts/chat-channels.ts";
+import { findTelegramChats } from "../alerts/telegram-chats.ts";
 import type { AppEnv } from "../app.ts";
 import { recordChange } from "../auth/changes.ts";
 import { requireManager } from "../auth/roles.ts";
@@ -26,6 +28,7 @@ const AddBody = z.object({
   alerts: Alerts,
 });
 const AlertsBody = z.object({ alerts: Alerts });
+const TokenBody = z.object({ token: Secret });
 
 async function bodyOf<T>(schema: z.ZodType<T>, json: Promise<unknown>) {
   const parsed = schema.safeParse(await json.catch(() => null));
@@ -52,6 +55,11 @@ export const chatChannelRoutes = new Hono<AppEnv>()
     });
     return c.json(channel);
   })
+  // Which chats a bot could post to, before one is added. The token isn't kept.
+  .post("/telegram-chats", async (c) => {
+    const { token } = await bodyOf(TokenBody, c.req.json());
+    return c.json(await findTelegramChats(token));
+  })
   .put("/:id", async (c) => {
     const { alerts } = await bodyOf(AlertsBody, c.req.json());
     const { workspace, db } = c.var;
@@ -72,6 +80,28 @@ export const chatChannelRoutes = new Hono<AppEnv>()
     });
     return c.json({ removed: true });
   })
-  .post("/:id/test", async (c) =>
-    c.json(await testChatChannel(c.env, c.var.db, c.var.workspace, c.req.param("id"))),
-  );
+  .post("/:id/pause", async (c) => {
+    const { workspace, db } = c.var;
+    const { channel, changed } = await pauseChatChannel(db, workspace.id, c.req.param("id"));
+    if (changed)
+      await recordChange(c, workspace.id, {
+        type: "settings.chat_channel",
+        data: { chat: channel.kind, change: "paused" },
+      });
+    return c.json(channel);
+  })
+  .post("/:id/test", async (c) => {
+    const { workspace, db } = c.var;
+    const { sent, channel, resumed } = await testChatChannel(
+      c.env,
+      db,
+      workspace,
+      c.req.param("id"),
+    );
+    if (resumed)
+      await recordChange(c, workspace.id, {
+        type: "settings.chat_channel",
+        data: { chat: channel.kind, change: "resumed" },
+      });
+    return c.json({ sent, channel });
+  });

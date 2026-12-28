@@ -33,7 +33,7 @@ export interface SavedReport<T> {
 /** A day's rows as text: gzipped JSON in base64, since D1 answers a blob as a list of numbers. */
 export const pack = (rows: unknown) => gzipSync(JSON.stringify(rows)).toString("base64");
 
-const unpack = (text: string): unknown =>
+export const unpack = (text: string): unknown =>
   JSON.parse(gunzipSync(Buffer.from(text, "base64")).toString());
 
 interface DayReads<T> {

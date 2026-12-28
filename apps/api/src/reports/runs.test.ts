@@ -446,6 +446,27 @@ describe("runs list", () => {
       { name: "e2e", status: "queued", environment: `machine:${machine.id}`, startedAt: null },
     ]);
 
+    // Everyone watching a running job shares one read of its steps, and a finished job gets its own.
+    const kept = new Map<string, Response>();
+    vi.stubGlobal("caches", {
+      default: {
+        match: async (request: Request) => kept.get(request.url)?.clone(),
+        put: async (request: Request, response: Response) => void kept.set(request.url, response),
+      },
+    });
+    const { id: running } = liveJobs.jobs[0]!;
+    requested.length = 0;
+    const readSteps = () => testing.call(env, `/runs/jobs/${running}/steps`, cookie);
+    await readSteps();
+    expect((await readSteps()).status).toBe(200);
+    expect(requested).toHaveLength(1);
+    await db
+      .update(schema.jobTiming)
+      .set({ completedAt: new Date(), conclusion: "success" })
+      .where(sql`${schema.jobTiming.id} = ${running}`);
+    await readSteps();
+    expect(requested).toHaveLength(2);
+
     // The other workspace's run isn't reachable by id.
     const theirs = await testing.call(env, `/runs/${other.installationId * 10}/999/1/jobs`, cookie);
     expect(await theirs.json()).toMatchObject({ run: null, jobs: [] });

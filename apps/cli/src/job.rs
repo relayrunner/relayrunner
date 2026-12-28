@@ -22,7 +22,8 @@ const ENDED_GRACE: Duration = Duration::from_secs(60);
 /// How long to wait for what should end at once: a killed runner, its output, its last sample.
 const WIND_DOWN: Duration = Duration::from_secs(10);
 
-const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
+/// What a job leaves in its slot.
+pub const JOB_STATE: [&str; 4] = ["_work", ".runner", ".credentials", ".credentials_rsaparams"];
 // Only what the runner needs, so the CLI's own secrets don't reach workflow steps.
 #[cfg(unix)]
 const RUNNER_ENV: &[&str] = &[
@@ -246,6 +247,7 @@ pub async fn run(
     match &launcher {
         Launcher::Host(dir) => {
             clean(dir).await;
+            crate::tidy::trim_runner_logs(dir);
             let _ = std::fs::remove_file(dir.join("job.lock"));
         }
         // `--rm` deletes the VM after a clean exit. Anything else may have left it behind.
@@ -378,11 +380,7 @@ fn forward<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
                     result: result.to_string(),
                 });
             }
-            if is_err || events::on() {
-                eprintln!("{prefix}{line}");
-            } else {
-                println!("{prefix}{line}");
-            }
+            crate::ui::write_to(is_err || events::on(), &format!("{prefix}{line}\n"));
         }
     })
 }
@@ -488,6 +486,39 @@ mod tests {
         );
         assert_eq!(job_result("2026-11-18 01:02:03Z: Running job: test"), None);
         assert_eq!(job_result("Step completed with result: Failed"), None);
+    }
+
+    /// The Mac app sends stderr to a file, and a full disk fails every write to it. `/dev/full`
+    /// does the same. The test runs itself again to get a stderr of its own.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn keeps_going_when_output_cant_be_written() {
+        const CHILD: &str = "RELAYRUNNER_TEST_FULL_DISK";
+        if std::env::var_os(CHILD).is_some() {
+            let out: &[u8] = b"one\n2026-11-18 01:02:03Z: Job test completed with result: Failed\n";
+            let kept = RunnerResult::default();
+            let watch = Some(("r1".to_string(), kept.clone()));
+            for (is_err, watch) in [(true, None), (false, watch)] {
+                forward(out, String::new(), is_err, watch).await.unwrap();
+            }
+            assert!(kept.lock().unwrap().is_some());
+            return;
+        }
+        let full = || {
+            std::fs::File::options()
+                .write(true)
+                .open("/dev/full")
+                .unwrap()
+        };
+        let name = "job::tests::keeps_going_when_output_cant_be_written";
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([name, "--exact", "--nocapture"])
+            .env(CHILD, "1")
+            .stdout(Stdio::null())
+            .stderr(full())
+            .status()
+            .unwrap();
+        assert!(status.success());
     }
 
     #[cfg(unix)]

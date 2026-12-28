@@ -923,10 +923,17 @@ export async function liveJobs(db: Db, workspaceId: string, now = Date.now()): P
   return { environments: [...envs.values()], running, queued };
 }
 
-/** Where one of the workspace's jobs lives on GitHub, or null when it isn't the workspace's. */
+/**
+ * Where one of the workspace's jobs lives on GitHub, and when it finished. Null when it isn't the
+ * workspace's.
+ */
 export async function jobSource(db: Db, workspaceId: string, jobId: number) {
   const [row] = await db
-    .select({ installationId: timing.installationId, repository: timing.repositoryFullName })
+    .select({
+      installationId: timing.installationId,
+      repository: timing.repositoryFullName,
+      completedAt: timing.completedAt,
+    })
     .from(timing)
     .where(and(eq(timing.id, jobId), inWorkspace(workspaceId)))
     .limit(1);

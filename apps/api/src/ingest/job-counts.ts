@@ -7,7 +7,7 @@
  */
 import { and, eq, gte, lt, notInArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
-import { FAILED, OK, PICK } from "../reports/job-sql.ts";
+import { countIf, FAILED, OK, PICK } from "../reports/job-sql.ts";
 
 const { jobCount } = schema;
 const HOUR_MS = 3_600_000;
@@ -33,10 +33,12 @@ export async function rebuildJobCounts(db: Db, now = Date.now()) {
   const to = Math.floor(now / HOUR_MS) * HOUR_MS;
   const from = to - REBUILD_HOURS * HOUR_MS;
   const t = schema.jobTiming;
+  // A late completion can miss a shared rollup that is still building. Read the jobs
+  // directly and use native counts to avoid the per-row Postgres sum(boolean) function.
   await db.run(sql`
     insert into ${jobCount} (installation_id, hour, success, failed, cancelled)
     select ${t.installationId}, ${t.completedAt} - ${t.completedAt} % ${sql.raw(String(HOUR_MS))},
-      sum(${OK}), sum(${FAILED}), sum(not ${OK} and not ${FAILED})
+      ${countIf(OK)}, ${countIf(FAILED)}, ${countIf(sql`not ${OK} and not ${FAILED}`)}
     from ${t}
     where ${t.completedAt} >= ${from} and ${t.completedAt} < ${to}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}

@@ -53,5 +53,25 @@ other name.
    `chore(mac): release RelayRunner for Mac <version>` PR with the new appcast.
 5. Merge the appcast PR. Installed apps offer the update once the site deploys.
 
+### When a CLI release waits for a Mac
+
+The Release workflow builds the CLI for Linux and Windows on GitHub's runners,
+and for both kinds of Mac in one job on a GitHub Mac runner. Those can be hard
+to get. If the **Build for macOS** job stays queued, an admin or maintainer
+with an Apple silicon Mac can build the Mac binaries there instead:
+
+```sh
+pnpm release:cli:mac:dry-run   # only build and check the commit you're on
+pnpm release:cli:mac           # and finish the release with them
+```
+
+It needs rustup (`brew install rustup`; Homebrew's `rust` can't build for Intel)
+and a signed-in `gh`. It builds the commit that's being
+released in a temporary worktree, uploads the binaries to a draft GitHub
+release, then cancels the waiting run and starts it again. The workflow uses
+them only if an admin or maintainer uploaded them and the CLI's source matches,
+and publishes to npm the same way as always. npm's provenance then covers the
+publish, but GitHub didn't build those two binaries.
+
 Don't edit the `version` in `apps/cli/package.json` or `apps/mac/package.json`
 by hand; changesets owns them.

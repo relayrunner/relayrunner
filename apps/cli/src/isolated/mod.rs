@@ -27,6 +27,10 @@ const NO_DNS: i32 = 3;
 /// What `relayrunner firewall on` installs.
 pub const RULES_FILE: &str = "/etc/pf.anchors/app.relayrunner";
 pub const DAEMON_FILE: &str = "/Library/LaunchDaemons/app.relayrunner.firewall.plist";
+/// The images `prepare` got, under ~/.relayrunner.
+const IMAGES_FILE: &str = "isolated-images.json";
+/// Left by a "no" to `offer_setup`, under ~/.relayrunner.
+const DECLINED_FILE: &str = "isolation-declined";
 /// Each slot's VMs get a network of their own, and Apple's tool keeps networks apart, so a job
 /// can't reach another job running at the same time. Slot n gets 192.168.(64 + n).0/24 and
 /// fd72:656c:6179:n::/64, so every job network sits in `JOB_NETWORKS` and `JOB_NETWORKS_V6`, and
@@ -122,11 +126,35 @@ pub async fn state() -> State {
     }
 }
 
+/// Starts Apple's container tool without asking on a Mac that has run jobs in VMs before. It's
+/// stopped after a restart, and the Mac app has no terminal to ask in.
+pub async fn start_again() {
+    let home = crate::credentials::home();
+    if !cfg!(target_os = "macos")
+        || crate::ui::can_ask()
+        || !should_start_again(&home, state().await)
+    {
+        return;
+    }
+    crate::events::log("Starting Apple's container tool, so jobs run in VMs…");
+    let (code, output) = call(&["system", "start"], None, false).await;
+    if code != Some(0) {
+        crate::ui::warn(&format!(
+            "Could not start Apple's container tool: {}",
+            output.trim()
+        ));
+    }
+}
+
+fn should_start_again(home: &Path, state: State) -> bool {
+    state == State::Stopped && home.join(IMAGES_FILE).exists() && !home.join(DECLINED_FILE).exists()
+}
+
 /// When `connect` finds isolation not set up and someone is at the terminal, offers to set it up
 /// there and then. A "no" is remembered, so later runs only warn; `relayrunner sandbox setup` on
 /// Linux, or starting Apple's container tool on a Mac, still sets it up any time.
 pub async fn offer_setup(state: State) -> State {
-    let declined = crate::credentials::home().join("isolation-declined");
+    let declined = crate::credentials::home().join(DECLINED_FILE);
     let linux = cfg!(target_os = "linux");
     if !crate::ui::can_ask() || declined.exists() || unsupported_reason().await.is_some() {
         return state;
@@ -205,6 +233,9 @@ pub fn firewall_installed() -> bool {
         .all(|f| Path::new(f).exists())
 }
 
+/// How big `isolated.log` gets before it's rotated.
+const LOG_BYTES: u64 = 5 << 20;
+
 /// A file recording what the VMs did, to share when something goes wrong. Never a job's output or
 /// its JIT config. The home folder becomes `~`.
 #[derive(Debug, Clone)]
@@ -217,7 +248,8 @@ impl DebugLog {
         let log = DebugLog {
             path: home.join("isolated.log"),
         };
-        let _ = std::fs::remove_file(&log.path);
+        // The last run's is kept, for when it's why someone started this one.
+        crate::tidy::rotate(&log.path, 0);
         log.write(&format!(
             "relayrunner {} (rust), {} {}",
             crate::VERSION,
@@ -227,7 +259,12 @@ impl DebugLog {
         log
     }
 
+    /// Keeps the last LOG_BYTES or so, in this file and `isolated.1.log`.
     pub fn write(&self, text: &str) {
+        // One job at a time, so two can't both rotate it.
+        static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _writing = WRITING.lock();
+        crate::tidy::rotate(&self.path, LOG_BYTES);
         let home = std::env::var("HOME").unwrap_or_default();
         let mut text = text.trim_end().to_string();
         if !home.is_empty() {
@@ -516,13 +553,15 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
     let mut in_use = vec![base.clone(), image.clone()];
     in_use.extend(options.keep.iter().cloned());
     prune(
-        &options.home.join("isolated-images.json"),
+        &options.home.join(IMAGES_FILE),
         &in_use,
         &mine,
         debug,
         options.log,
     )
     .await;
+    // Jobs run in VMs now, so an earlier "no" to them is out of date.
+    let _ = std::fs::remove_file(options.home.join(DECLINED_FILE));
     let networks = slot_networks(options.slots, sandbox.is_some(), debug, options.log).await;
     let cores = crate::sys::cpu_count();
     let (cpus, memory_gb) = vm_size(
@@ -548,6 +587,42 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         networks,
         cache: options.cache,
     })
+}
+
+/// Deletes job VMs that have stopped but are still there, disk and all, which a `connect` or a
+/// computer that crashed can leave. Without --force, one that's still running a job stays. Call it
+/// before going online, since one just made for a job hasn't started yet either. It returns once it
+/// knows which to delete, and deletes them in the background.
+pub async fn remove_stopped(isolation: &Isolation) {
+    let docker = isolation.sandbox.is_some();
+    let (list, delete): (&[&str], _) = if docker {
+        (&["ps", "--all", "--format", "{{.Names}}"], "rm")
+    } else {
+        (&["list", "--all", "--quiet"], "delete")
+    };
+    let listed = tokio::time::timeout(DELETE_LIMIT, call(list, None, false)).await;
+    let Ok((Some(0), listed)) = listed else {
+        return;
+    };
+    let names: Vec<String> = listed
+        .lines()
+        .map(str::trim)
+        .filter(|n| is_job_vm(n))
+        .map(str::to_owned)
+        .collect();
+    let debug = isolation.debug.clone();
+    tokio::spawn(async move {
+        for name in names {
+            let args = [delete, name.as_str()];
+            let _ = tokio::time::timeout(DELETE_LIMIT, call(&args, Some(&debug), false)).await;
+        }
+    });
+}
+
+/// Whether `container_name` made this name, from a route id.
+fn is_job_vm(name: &str) -> bool {
+    name.strip_prefix("relayrunner-")
+        .is_some_and(|id| id.len() == 12 && id.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
 fn network_name(slot: u32) -> String {
@@ -857,11 +932,38 @@ mod tests {
     use super::*;
 
     #[test]
+    fn knows_its_own_vms() {
+        assert!(is_job_vm(&container_name("66c487264dc8")));
+        for other in [
+            "relayrunner-db",
+            "relayrunner-1",
+            "postgres",
+            "66c487264dc8",
+        ] {
+            assert!(!is_job_vm(other));
+        }
+    }
+
+    #[test]
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
         assert_eq!(job_image(base, true), "relayrunner-runner:7813bfa64410");
         assert_eq!(job_image(base, false), "relayrunner-runner:54801f160fea");
+    }
+
+    #[test]
+    fn starts_the_tool_again_only_where_jobs_ran_in_vms() {
+        let home = std::env::temp_dir().join(format!("rr-start-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&home).unwrap();
+        // Never used VMs.
+        assert!(!should_start_again(&home, State::Stopped));
+        std::fs::write(home.join(IMAGES_FILE), "[]").unwrap();
+        assert!(should_start_again(&home, State::Stopped));
+        assert!(!should_start_again(&home, State::Ready));
+        std::fs::write(home.join(DECLINED_FILE), "").unwrap();
+        assert!(!should_start_again(&home, State::Stopped));
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
     #[test]

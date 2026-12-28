@@ -36,6 +36,7 @@ export {
 export { renderWelcomeEmail } from "./welcome.ts";
 export {
   renderWeeklyDigestEmail,
+  weeklyDigestText,
   type DigestAllowance,
   type DigestChange,
   type DigestLimit,
