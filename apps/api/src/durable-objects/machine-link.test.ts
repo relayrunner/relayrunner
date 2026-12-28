@@ -128,6 +128,19 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect([...state.data.keys()]).toEqual(["gone:r1"]);
   });
 
+  test("a runner counts as connecting until checkClaim had time to send its job elsewhere", async () => {
+    const connecting = (rest: object) => {
+      state.data.set("sent:r1", sent(rest));
+      return link.connecting("r1", 42);
+    };
+    const ago = (ms: number) => ({ sentAt: Date.now() - ms });
+    expect(await connecting(ago(CONNECT_WITHIN_MS + CLAIM_CHECK_MS))).toBe(true);
+    expect(await connecting(ago(CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS))).toBe(false);
+    expect(await connecting({ jobId: 43 })).toBe(false);
+    expect(await connecting({ ended: true })).toBe(false);
+    expect(await connecting({ runnerGone: true })).toBe(false);
+  });
+
   test("a runner still connected to GitHub keeps the job", async () => {
     github.runnerOnline.mockResolvedValue(true);
     state.data.set("sent:r1", sent());

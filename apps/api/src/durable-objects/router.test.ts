@@ -67,6 +67,7 @@ describe("Router: jobs wait for a full machine", () => {
   const dropHold = vi.fn(async (_routeId: string) => {});
   const forgetSent = vi.fn(async (_routeId: string) => {});
   const stillSent = vi.fn(async (_routeId: string, _jobId: number) => true);
+  const connecting = vi.fn(async (_routeId: string, _jobId: number) => false);
   // How many jobs the machine was told wait on it, in order.
   const counts = () => setWaiting.mock.calls.map(([workspace, jobs]) => [workspace, jobs.length]);
 
@@ -103,6 +104,7 @@ describe("Router: jobs wait for a full machine", () => {
           spilled,
           dropHold,
           stillSent,
+          connecting,
           forgetSent,
         }),
       },
@@ -966,11 +968,14 @@ describe("Router: jobs wait for a full machine", () => {
     }
   });
 
-  test("doesn't hold a job whose route is done or unknown", async () => {
+  test("holds a job its machine started only while its runner may be connecting", async () => {
     running = 0;
     const routeId = (await router.route(job(1))).runner!.slice(3);
     await router.claim(routeId, queued(1, 42));
     await router.release(routeId);
+    connecting.mockResolvedValueOnce(true);
+    expect(await router.holds(routeId, queued(1, 42))).toBe(true);
+    expect(connecting).toHaveBeenCalledWith(routeId, 42);
     expect(await router.holds(routeId, queued(1, 42))).toBe(false);
     expect(await router.holds("0123456789ab", queued(1, 42))).toBe(false);
   });

@@ -407,6 +407,17 @@ export class MachineLink extends AppObject {
     return true;
   }
 
+  /**
+   * Whether the runner the machine started for a job may still be connecting to GitHub, so the
+   * orphaned job sweep leaves the job alone (Router.holds). Two more checks than it gets to connect,
+   * so checkClaim can send the job elsewhere first.
+   */
+  async connecting(routeId: string, jobId: number): Promise<boolean> {
+    const sent = await this.ctx.storage.get<SentRoute>(SENT_KEY + routeId);
+    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone) return false;
+    return Date.now() - (sent.sentAt ?? 0) < CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS;
+  }
+
   // Sets when to check that a job came to its runner (checkClaim).
   private async watchClaim(key: string, sent: SentRoute) {
     const claimAt = Date.now() + CLAIM_CHECK_MS;

@@ -2685,7 +2685,8 @@ export class Router extends AppObject {
   /**
    * Whether the Router still has `job` in hand on its `rr-<routeId>` label, for the orphaned job
    * sweep (src/routing/orphaned-jobs.ts): it waits in line for a machine slot (full machines are not stuck),
-   * or a live route was claimed by it or can still be. Reads storage only.
+   * a live route was claimed by it or can still be, or its machine started a runner that may still
+   * be connecting to GitHub.
    */
   async holds(routeId: string, job: QueuedJob): Promise<boolean> {
     const now = Date.now();
@@ -2694,11 +2695,10 @@ export class Router extends AppObject {
       this.ctx.storage.get<Route>(ROUTE_KEY + routeId),
     ]);
     if (waiting && now - waiting.queuedAt <= ROUTE_TTL_MS && canClaim(waiting, job)) return true;
+    if (!route || now - route.createdAt > ROUTE_TTL_MS || !canClaim(route, job)) return false;
     return (
-      !!route &&
-      route.state !== "done" &&
-      now - route.createdAt <= ROUTE_TTL_MS &&
-      canClaim(route, job)
+      route.state !== "done" ||
+      this.env.MACHINE_LINK.getByName(route.machineId).connecting(routeId, job.jobId)
     );
   }
 
