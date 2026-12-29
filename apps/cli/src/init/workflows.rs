@@ -1313,6 +1313,11 @@ mod tests {
         assert_eq!(hosted_provider_of("beam-4vcpu-ubuntu-2404"), Some("beam"));
         assert_eq!(hosted_provider_of("bead"), Some("bead"));
         assert_eq!(hosted_provider_of("bead-xlarge"), Some("bead"));
+        assert_eq!(hosted_provider_of("quietrobot"), Some("quietrobot"));
+        assert_eq!(
+            hosted_provider_of("quietrobot-performance-4cpu"),
+            Some("quietrobot")
+        );
         assert_eq!(hosted_provider_of("zipline"), Some("zipline"));
         assert_eq!(hosted_provider_of("zipline-4vcpu"), Some("zipline"));
         assert_eq!(hosted_provider_of("boathouse"), None);

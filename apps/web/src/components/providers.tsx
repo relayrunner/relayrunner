@@ -62,6 +62,7 @@ const LOGO_PROVIDERS = [
   "tuist",
   "beam",
   "bead",
+  "quietrobot",
   "zipline",
 ] as const satisfies readonly ProviderId[];
 

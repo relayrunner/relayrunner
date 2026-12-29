@@ -28,6 +28,7 @@
     "tuist": ["tuist-"],
     "beam": ["beam-"],
     "bead": ["bead-"],
+    "quietrobot": ["quietrobot-"],
     "zipline": ["zipline-"]
   }
 }

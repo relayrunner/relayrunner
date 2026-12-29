@@ -71,6 +71,14 @@ describe("labelRate", () => {
     ["bead", "bead-xlarge", "linux", 16],
     ["bead", "bead-small-snapshot-ci-compiler", "linux", 2],
     ["bead", "bead-snapshot-ci-tools", "linux", 4],
+    ["quietrobot", "quietrobot", "eco-2cpu", 2],
+    ["quietrobot", "quietrobot-8cpu", "eco-8cpu", 8],
+    ["quietrobot", "quietrobot-full-4cpu", "eco-4cpu", 4],
+    ["quietrobot", "quietrobot-performance-4cpu-disk32gb", "performance-4cpu", 4],
+    ["quietrobot", "quietrobot-full-performance-4cpu", "performance-4cpu", 4],
+    ["quietrobot", "quietrobot-kvm-8cpu", "performance-8cpu", 8],
+    ["quietrobot", "quietrobot-ultra", "ultra-4cpu", 4],
+    ["quietrobot", "quietrobot-ultra-disk32gb", "ultra-4cpu", 4],
     ["zipline", "zipline", "linux", 2],
     ["zipline", "zipline-28vcpu", "linux", 28],
     ["zipline", "zipline-64vcpu-ubuntu-2204", "linux", 64],
@@ -90,6 +98,10 @@ describe("labelRate", () => {
     expect(labelRate("bead", "bead-medium")).toBeNull();
     expect(labelRate("zipline", "zipline-6vcpu")).toBeNull();
     expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
+    // Past the sizes it lists, and a class it lists no price for.
+    expect(labelRate("quietrobot", "quietrobot-16cpu")).toBeNull();
+    expect(labelRate("quietrobot", "quietrobot-ultra-8cpu")).toBeNull();
+    expect(labelRate("quietrobot", "quietrobot-highmem-4cpu")).toBeNull();
   });
 });
 

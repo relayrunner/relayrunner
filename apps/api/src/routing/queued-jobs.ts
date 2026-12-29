@@ -5,10 +5,11 @@
 // those jobs against the idle runners first (claimedByQueued), so it only picks a runner nothing
 // queued on GitHub is about to take.
 
-import { and, eq, gte, isNull } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { type GroupAccess, matchLabels, routingLabelFromLabels } from "../github/github-runners.ts";
 import { type Candidate, hasLabels } from "./routing.ts";
+import { OCCUPYING_STATUSES } from "./running-limits.ts";
 
 // GitHub gives up on a queued job after a day.
 const QUEUED_FOR_MS = 24 * 60 * 60_000;
@@ -21,12 +22,15 @@ export interface WaitingOnGitHub {
 
 const waitingOnGitHub = (installationId: number, now: number) => {
   const t = schema.jobTiming;
+  const j = schema.workflowJob;
   return and(
     eq(t.installationId, installationId),
     isNull(t.completedAt),
     isNull(t.startedAt),
     isNull(t.runnerName),
     gte(t.queuedAt, new Date(now - QUEUED_FOR_MS)),
+    // One held back by an approval or a concurrency group isn't queued yet. Needs workflow_job joined.
+    or(isNull(j.status), inArray(j.status, OCCUPYING_STATUSES)),
   );
 };
 
@@ -40,6 +44,7 @@ export async function queuedJobs(db: Db, installationId: number, now: number) {
   const rows = await db
     .select({ repositoryId: t.repositoryId, labels: t.labels })
     .from(t)
+    .leftJoin(schema.workflowJob, eq(schema.workflowJob.id, t.id))
     .where(waitingOnGitHub(installationId, now))
     .orderBy(t.queuedAt);
   return rows.filter((row) => matchLabels(row.labels).length === row.labels.length);
@@ -56,6 +61,7 @@ export async function othersQueuedOn(
   const rows = await db
     .select({ id: schema.jobTiming.id, labels: schema.jobTiming.labels })
     .from(schema.jobTiming)
+    .leftJoin(schema.workflowJob, eq(schema.workflowJob.id, schema.jobTiming.id))
     .where(waitingOnGitHub(installationId, now));
   return rows.some((row) => row.id !== jobId && routingLabelFromLabels(row.labels) === label);
 }

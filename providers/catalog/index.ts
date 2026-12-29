@@ -166,6 +166,12 @@ import beadPrices from "./bead/prices.json" with { type: "json" };
 import beadPlans from "./bead/plans.json" with { type: "json" };
 import beadLabels from "./bead/labels.ts";
 
+import quietrobot from "./quietrobot/provider.json" with { type: "json" };
+import quietrobotRunners from "./quietrobot/runners.json" with { type: "json" };
+import quietrobotPrices from "./quietrobot/prices.json" with { type: "json" };
+import quietrobotPlans from "./quietrobot/plans.json" with { type: "json" };
+import quietrobotLabels from "./quietrobot/labels.ts";
+
 import zipline from "./zipline/provider.json" with { type: "json" };
 import ziplineRunners from "./zipline/runners.json" with { type: "json" };
 import ziplinePrices from "./zipline/prices.json" with { type: "json" };
@@ -213,6 +219,7 @@ export const CATALOG_IDS = [
   "tuist",
   "beam",
   "bead",
+  "quietrobot",
   "zipline",
 ] as const;
 export type CatalogId = (typeof CATALOG_IDS)[number];
@@ -425,6 +432,13 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
     prices: beadPrices as PricesManifest,
     plans: beadPlans as PlansManifest,
     labels: beadLabels,
+  },
+  quietrobot: {
+    provider: quietrobot as ProviderManifest,
+    runners: quietrobotRunners as RunnersManifest,
+    prices: quietrobotPrices as PricesManifest,
+    plans: quietrobotPlans as PlansManifest,
+    labels: quietrobotLabels,
   },
   zipline: {
     provider: zipline as ProviderManifest,

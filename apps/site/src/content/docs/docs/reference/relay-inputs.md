@@ -77,6 +77,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `tuist`      | none    | One Tuist profile label, such as `tuist-macos` or `tuist-linux`. Organizations' repos only.                                                                                                                  |
 | `beam`       | none    | One Beam label, such as `beam-4vcpu-ubuntu-2404`: 2, 4, 8, 16 or 32 vCPU.                                                                                                                                    |
 | `bead`       | none    | One bead label, such as `bead` or `bead-large`. Skipped for public repos.                                                                                                                                    |
+| `quietrobot` | none    | One Quiet Robot label, such as `quietrobot-4cpu`, `quietrobot-performance-4cpu` or `quietrobot-ultra`.                                                                                                       |
 | `zipline`    | none    | One Zipline label, such as `zipline-4vcpu`: 2 to 64 vCPU. Organizations' repos only.                                                                                                                         |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 

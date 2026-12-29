@@ -205,9 +205,10 @@ export const ErrorMessage = z.object({
   message: z.string(),
 });
 
-// The machine was paused or resumed. Sent when it happens and, for a paused machine, after hello.
-// A paused machine stays connected but gets no new jobs; one already running carries on. `by` is
-// the name of the user who did it, or null when this machine's own CLI did.
+// The machine was paused or resumed. Sent when it happens and after hello: for a paused machine,
+// and once for one resumed since, in case the CLI missed it. A paused machine stays connected but
+// gets no new jobs; one already running carries on. `by` is the name of the user who did it, or
+// null when this machine's own CLI did or the resume is told after hello.
 export const PausedMessage = z.object({
   v: version,
   type: z.literal("paused"),

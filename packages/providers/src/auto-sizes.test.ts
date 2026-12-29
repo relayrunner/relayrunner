@@ -67,6 +67,9 @@ describe("labelForSize", () => {
     ["bead", 6, "bead-large"],
     ["bead", 16, "bead-xlarge"],
     ["bead", 32, null],
+    ["quietrobot", 2, "quietrobot-full-2cpu"],
+    ["quietrobot", 6, "quietrobot-full-8cpu"],
+    ["quietrobot", 16, null],
     ["zipline", 2, "zipline-2vcpu-ubuntu-2404"],
     ["zipline", 20, "zipline-24vcpu-ubuntu-2404"],
     ["zipline", 64, "zipline-64vcpu-ubuntu-2404"],
@@ -210,6 +213,7 @@ describe("labelForShape", () => {
       "tuist",
       "beam",
       "bead",
+      "quietrobot",
       "zipline",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {
