@@ -46,11 +46,21 @@ function github({ failOpen = "", failFinishes = 0, hang = false } = {}) {
   return { runs, calls, reading: reading.promise };
 }
 
-async function lintRunner(env: Parameters<typeof createTestEnv>[0] = {}) {
+// A lint container that answers with these results.
+const lintContainer = (results: object[]) => ({
+  running: true,
+  getTcpPort: () => ({ fetch: async () => Response.json({ results }) }),
+  destroy: async () => undefined,
+});
+
+async function lintRunner(
+  env: Parameters<typeof createTestEnv>[0] = {},
+  // Enough of a container for a lint to get as far as reading the commit.
+  container: object = { running: false },
+) {
   keepInstallationToken(7, { token: "t", expiresAt: Date.now() + 3_600_000 });
   const state = memoryState();
-  // Enough of a container for a lint to get as far as reading the commit.
-  const ctx = { ...state.ctx, container: { running: false } };
+  const ctx = { ...state.ctx, container };
   const testEnv = await createTestEnv(env);
   // Each call is a new instance over the same storage, as after a reset.
   const runner = () => new LintRunner(ctx as never, testEnv);
@@ -86,6 +96,23 @@ describe("LintRunner check runs", () => {
     expect(runs).toHaveLength(2);
     expect(unfinished(runs)).toEqual([]);
     expect(calls).toEqual({ finishes: 3, downloads: 1 });
+  });
+
+  test("reports what lint found when it finishes one later", async () => {
+    const { runs, calls } = github({ failFinishes: 2 });
+    const result = { problems: [], durationMs: 1 };
+    const container = lintContainer([
+      { ...result, tool: "oxlint", status: "failed", total: { error: 1, warning: 0, notice: 0 } },
+      { ...result, tool: "typos", status: "passed", total: { error: 0, warning: 0, notice: 0 } },
+    ]);
+    const { runner, fireAlarms } = await lintRunner({}, container);
+    await runner().start(work);
+    await fireAlarms();
+    expect(calls.finishes).toBe(4);
+    expect(Object.fromEntries(runs.map((run) => [run.name, run.conclusion]))).toEqual({
+      "Lint / oxlint": "failure",
+      "Lint / typos": "success",
+    });
   });
 
   test("gives up finishing after a few tries", async () => {
