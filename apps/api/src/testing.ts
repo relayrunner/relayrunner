@@ -7,6 +7,7 @@ import { createAuth } from "./auth/auth.ts";
 import type { LeasePrice } from "@relayrunner/providers";
 import { type Db, createDb, schema } from "./db/index.ts";
 import type { Env } from "./env.ts";
+import { forgetKnownInstallationIds } from "./github/installation-ids.ts";
 import { forgetRecentInstallations } from "./github/installations.ts";
 import { createTestD1 } from "./testing-d1.ts";
 import { createTestPostgres, testPostgresUrl } from "./testing-postgres.ts";
@@ -40,6 +41,7 @@ export async function createTestEnv({
   };
   // Test files share modules, so another file's installation could have the same id.
   forgetRecentInstallations();
+  forgetKnownInstallationIds();
   return env;
 }
 

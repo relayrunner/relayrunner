@@ -1,3 +1,4 @@
+import { deleteWorkspace } from "../account-deletion.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { openAlerts } from "../alerts/open-alerts.ts";
 import { clearStall } from "../alerts/provider-stalls.ts";
@@ -63,6 +64,7 @@ import {
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
+import { githubIdOf } from "../github/installation-ids.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -123,12 +125,13 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider, trial, flags] = await Promise.all([
+    const [installations, githubId, provider, trial, flags] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
         .where(eq(schema.githubInstallation.id, workspace.installationId))
         .orderBy(asc(schema.githubInstallation.accountLogin)),
+      githubIdOf(db, workspace.installationId),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
       workspaceTrial(db, workspace.id),
@@ -149,7 +152,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ownerPending,
       provider,
       trial,
-      installations: installations.map(present),
+      installations: installations.map((row) => present({ ...row, githubId })),
     });
   })
   // The enterprise each of the user's workspaces is in (null when none RelayRunner reads), for
@@ -837,6 +840,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.retries", data: next },
     });
     return c.json({ ...next, previous });
+  })
+  // Deletes the workspace and everything in it (Settings › General). Only an owner signed in to the
+  // dashboard, and the body's `confirm` keeps a stray DELETE from doing it.
+  .delete("/:id", requireUser, requireMember, async (c) => {
+    if (c.var.agent || c.var.role !== "owner")
+      throw new AppError("FORBIDDEN", { message: "Only an owner can delete the workspace." });
+    const body = z
+      .object({ confirm: z.literal(true) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new AppError("INVALID_REQUEST");
+    const workspaceId = c.req.param("id");
+    await deleteWorkspace(c.env, createDb(c.env.DB), workspaceId);
+    log.info("workspace.deleted", "workspace deleted", { workspaceId, userId: c.var.user!.id });
+    return c.json({ deleted: true });
   })
   // "Try again now": jobs go to the runner type again. Owners and admins, like the order.
   .delete(

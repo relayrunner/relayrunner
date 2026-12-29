@@ -2,7 +2,12 @@ import { LEGAL_VERSIONS } from "@relayrunner/activity";
 import { eq } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
-import { accountDeletionPlan, canDeleteAccount, deleteAccount } from "../account-deletion.ts";
+import {
+  accountDeletionPlan,
+  canDeleteAccount,
+  deleteAccount,
+  hasCredits,
+} from "../account-deletion.ts";
 import type { AppEnv } from "../app.ts";
 import { agentMayChooseEmail } from "../auth/agent-auth.ts";
 import { createDb, schema } from "../db/index.ts";
@@ -168,6 +173,8 @@ export const meRoutes = new Hono<AppEnv>()
     const plan = await accountDeletionPlan(db, userId);
     if (!canDeleteAccount(plan, ids)) throw new AppError("ACCOUNT_LAST_MEMBER");
     if (plan.renewing.length) throw new AppError("ACCOUNT_PLAN_RENEWS");
+    const alone = [...plan.deleted, ...plan.lastMember].map((workspace) => workspace.id);
+    if (await hasCredits(db, alone)) throw new AppError("ACCOUNT_HAS_CREDITS");
     const { headers } = await c.var.auth.api.signOut({
       headers: c.req.raw.headers,
       returnHeaders: true,

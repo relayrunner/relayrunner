@@ -1216,8 +1216,15 @@
     {
       "idx": 173,
       "version": "6",
-      "when": 1799971200001,
-      "tag": "20270115010000_rollup_usage_sent",
+      "when": 1800057600000,
+      "tag": "20270116000000_installation_github_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 174,
+      "version": "6",
+      "when": 1800057600001,
+      "tag": "20270116010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

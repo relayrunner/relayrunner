@@ -18,6 +18,7 @@ import { deleteInBatches } from "../ingest/purge.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation as uninstallApp } from "../github/github-app.ts";
 import { installationIssueKeys } from "../github/installation-queue.ts";
+import { withGithubIds } from "../github/installation-ids.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
@@ -66,7 +67,8 @@ export async function deleteWorkspaces(
   }
   if (options.uninstallGitHubApp) {
     // The uninstall webhook that follows finds nothing left to delete.
-    for (const installation of installations) await uninstallApp(env, installation.id);
+    for (const { githubId } of await withGithubIds(db, installations))
+      await uninstallApp(env, githubId);
   }
   await forgetWorkspaces(
     env,
@@ -90,11 +92,11 @@ export async function deleteWorkspaces(
 }
 
 /**
- * The App was uninstalled (the `installation.deleted` webhook): delete the installation's
- * workspace and everything under it, then the installation, whose last jobs and runs may go a few
- * minutes later (forgetInstallationTask). GitHub has already removed the runners, so there's no
- * label to take off. Members' connected machines stay (#318): they just stop showing up in, and
- * taking jobs for, this workspace.
+ * Deletes an installation the App is no longer on: its workspace, if it has one, and everything
+ * under it, then the installation, whose last jobs and runs may go a few minutes later
+ * (forgetInstallationTask). An uninstall alone keeps the workspace (markUninstalled), so this is for
+ * an enterprise's installation. GitHub has already removed the runners, so there's no label to take
+ * off.
  */
 export async function forgetInstallation(env: Env, db: Db, installationId: number) {
   const [workspace] = await db

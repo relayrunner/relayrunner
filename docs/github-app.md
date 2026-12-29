@@ -6,7 +6,7 @@ The App can be installed on an **organization** or a **personal account**. Both 
 
 ## Visibility
 
-The App must be **public** (App settings → Advanced → Make public). A private GitHub App can only be installed on the account that owns it, here the `relayrunner` org, so every other org and personal account gets nowhere: "Add an organization" in the dashboard fails for them. Found in the personal account live test (#210), where `atticoos` couldn't install the App until it was made public. Public only means anyone can install it. Each installation is its own workspace (#315): the install makes it, the installer is its owner, and uninstalling deletes it.
+The App must be **public** (App settings → Advanced → Make public). A private GitHub App can only be installed on the account that owns it, here the `relayrunner` org, so every other org and personal account gets nowhere: "Add an organization" in the dashboard fails for them. Found in the personal account live test (#210), where `atticoos` couldn't install the App until it was made public. Public only means anyone can install it. Each installation is its own workspace (#315): the install makes it, and the installer is its owner. Uninstalling makes it inactive, and installing the App on the same account again brings it back. GitHub gives the new installation another id, but we keep storing everything under the first one: [`installation-ids.ts`](../apps/api/src/github/installation-ids.ts) turns one into the other wherever we talk to GitHub.
 
 ## Permissions
 

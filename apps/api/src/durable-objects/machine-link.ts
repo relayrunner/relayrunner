@@ -13,7 +13,7 @@ import {
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner, runnerBusy, runnerOnline, type RunnerScope } from "../github/runners-api.ts";
 import { workflowJobRunner } from "../github/actions-api.ts";
-import { findInstallation, installationRunnerScope } from "../github/installations.ts";
+import { isUninstalled, installationRunnerScope } from "../github/installations.ts";
 import { setJobUsage } from "../ingest/jobs.ts";
 import { runJob } from "../reports/run-job.ts";
 import { mintMachineRunner } from "../routing/machine-runner.ts";
@@ -449,13 +449,10 @@ export class MachineLink extends AppObject {
   }
 
   // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
-  // Only our own missing row says so: GitHub's errors can pass. A reinstall sends its own jobs.
+  // Only our own record says so: GitHub's errors can pass.
   private async uninstalled({ runner }: SentRoute) {
     if (!runner) return false;
-    return findInstallation(createDb(this.env.DB), runner.installationId).then(
-      (installation) => installation === null,
-      () => false,
-    );
+    return isUninstalled(createDb(this.env.DB), runner.installationId).catch(() => false);
   }
 
   /**

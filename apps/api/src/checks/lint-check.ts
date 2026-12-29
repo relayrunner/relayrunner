@@ -60,6 +60,7 @@ export function checksAppToken(env: Env, installationId: number) {
     {
       GITHUB_APP_ID: env.GITHUB_CHECKS_APP_ID,
       GITHUB_APP_PRIVATE_KEY: env.GITHUB_CHECKS_APP_PRIVATE_KEY,
+      DB: null,
     },
     installationId,
   );

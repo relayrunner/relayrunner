@@ -183,7 +183,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
     // Still installed: GitHub may answer next time.
     expect(state.data.get("sent:r1")).toHaveProperty("checkAt", expect.any(Number));
 
-    await createDb(env.DB).delete(schema.githubInstallation);
+    await createDb(env.DB).update(schema.githubInstallation).set({ uninstalledAt: new Date() });
     state.data.set("sent:r1", sent());
     await link.alarm();
     expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, checkAt: undefined });
@@ -333,7 +333,7 @@ describe("MachineLink: runners whose job went elsewhere", () => {
 
   test("a check GitHub can't answer stops once the org uninstalled", async () => {
     github.jobRunner.mockRejectedValue(new Error("access_tokens failed with 404"));
-    await createDb(env.DB).delete(schema.githubInstallation);
+    await createDb(env.DB).update(schema.githubInstallation).set({ uninstalledAt: new Date() });
     state.data.set("sent:r1", watching());
     await link.alarm();
     expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, claimAt: undefined });

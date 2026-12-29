@@ -27,7 +27,12 @@ describe("workspaceInstallationToken", () => {
   afterEach(() => vi.clearAllMocks());
 
   test("asks the workspace's Router once, then reuses its token", async () => {
-    const answer = vi.fn(async () => ({ token: "ghs_shared", expiresAt: Date.now() + 3_600_000 }));
+    const answer = vi.fn(async () => ({
+      token: "ghs_shared",
+      githubId: 7,
+      checkedAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+    }));
     const { env, asked } = envWith(answer);
     expect(await workspaceInstallationToken(env, "ws_1", 7)).toBe("ghs_shared");
     expect(await workspaceInstallationToken(env, "ws_1", 7)).toBe("ghs_shared");
@@ -36,7 +41,12 @@ describe("workspaceInstallationToken", () => {
   });
 
   test("uses a token already in this isolate without asking", async () => {
-    keepInstallationToken(7, { token: "ghs_held", expiresAt: Date.now() + 3_600_000 });
+    keepInstallationToken(7, {
+      token: "ghs_held",
+      githubId: 7,
+      checkedAt: Date.now(),
+      expiresAt: Date.now() + 3_600_000,
+    });
     const { env, asked } = envWith(async () => {
       throw new Error("not asked");
     });

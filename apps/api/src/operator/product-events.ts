@@ -362,8 +362,8 @@ async function optedOut(db: Db): Promise<Set<string>> {
 }
 
 /**
- * `github_app_uninstalled`, sent as the uninstall webhook lands, since the workspace is deleted
- * with it and leaves nothing for the cron: how long it was installed, and on what kind of account.
+ * `github_app_uninstalled`, sent as the uninstall webhook lands: how long it was installed, and on
+ * what kind of account.
  * readUninstall already left out our own and test workspaces. Never throws.
  */
 export async function sendUninstallEvent(

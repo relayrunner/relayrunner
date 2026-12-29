@@ -19,7 +19,7 @@ import type { Env } from "../env.ts";
 import { removeLeftoverRunnersIn } from "../routing/pick-sweep.ts";
 import { syncConnection } from "../providers/connections/provider-sync.ts";
 import type { InstallationTask } from "./installation-queue.ts";
-import { findInstallation } from "./installations.ts";
+import { isUninstalled } from "./installations.ts";
 import { createDb, createReplicaDb } from "../db/index.ts";
 import { syncPullRequestPaths } from "../checks/pull-request-paths.ts";
 import { rollUpSignals } from "../reports/signals.ts";
@@ -144,9 +144,10 @@ export async function handleInstallationTaskBatch(
 
 // Whether a failed task's installation is gone. If that can't be read, the failure counts as usual.
 async function uninstalled(env: Env, task: InstallationTask) {
-  if (!("installationId" in task)) return false;
+  // Deleting what an uninstalled one left is the point of forget-installation, so it tries again.
+  if (!("installationId" in task) || task.kind === "forget-installation") return false;
   try {
-    return (await findInstallation(createDb(env.DB), task.installationId)) === null;
+    return await isUninstalled(createDb(env.DB), task.installationId);
   } catch {
     return false;
   }

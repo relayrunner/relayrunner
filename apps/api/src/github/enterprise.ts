@@ -19,6 +19,7 @@ import {
   listAppInstallations,
   mainAppJwt,
 } from "./github-app.ts";
+import { installationIdsByGithubId } from "./installation-ids.ts";
 import { enterpriseAvatarUrl, recordPermissions, upsertInstallation } from "./installations.ts";
 import { log } from "../log.ts";
 
@@ -46,12 +47,20 @@ const BATCH = 50;
  */
 export async function syncAppInstallations(env: Env, db: Db, now = new Date()) {
   const installations = await listAppInstallations(await mainAppJwt(env));
+  const ours = await installationIdsByGithubId(db);
   const writes = [];
   for (const installation of installations) {
     const enterprise = enterpriseInstallation(installation);
     if (enterprise) await upsertInstallation(db, enterprise, now);
     else if (installation.permissions)
-      writes.push(recordPermissions(db, installation.id, installation.permissions, now));
+      writes.push(
+        recordPermissions(
+          db,
+          ours.get(installation.id) ?? installation.id,
+          installation.permissions,
+          now,
+        ),
+      );
   }
   for (let i = 0; i < writes.length; i += BATCH) {
     const [first, ...rest] = writes.slice(i, i + BATCH);

@@ -71,7 +71,7 @@ export async function requireCurrentMemberships(
   userId: string,
   syncedAt?: Date | null,
 ) {
-  const recheck = await recheckMemberships(c.var.auth, c.var.db, userId, syncedAt);
+  const recheck = await recheckMemberships(c.env, c.var.auth, c.var.db, userId, syncedAt);
   if (recheck === "rate_limited") throw new AppError("GITHUB_RATE_LIMITED");
   if (recheck === "unavailable") throw new AppError("GITHUB_UNAVAILABLE");
   if (recheck !== "unverified") return recheck;

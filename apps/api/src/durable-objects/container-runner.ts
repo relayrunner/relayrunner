@@ -37,18 +37,12 @@ interface Launched extends ContainerWork {
   scope?: RunnerScope;
 }
 
-// Installation tokens last an hour. One is reused across checks for a bit less than that.
-const TOKEN_REUSE_MS = 50 * 60_000;
-
 // One per queued `runs-on: relayrunner-container` job, addressed by job id. Mints a one-job JIT
 // runner on that label and boots a container that runs it (container/Dockerfile). GitHub hands
 // the runner any queued job with the label in the org, which is fine: every such job gets its own
 // container. An alarm checks on the container every minute, stops one that never got a job or ran
 // too long, and deletes the runner if it's still registered.
 export class ContainerRunner extends AppObject {
-  // The installation token, kept in memory while the object is awake.
-  private cachedToken?: { value: string; at: number };
-
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
     // The inactivity timeout doesn't survive a restart (a deploy), so set it again.
@@ -77,7 +71,7 @@ export class ContainerRunner extends AppObject {
     await this.ctx.storage.delete("work");
     if (!container) return logStep("error", work, { error: "no container is configured" });
     try {
-      const token = await this.token(work.installationId);
+      const token = await appInstallationToken(this.env, work.installationId);
       const scope = await installationRunnerScope(
         createDb(this.env.DB),
         work.installationId,
@@ -129,13 +123,6 @@ export class ContainerRunner extends AppObject {
     }
   }
 
-  private async token(installationId: number) {
-    const now = Date.now();
-    if (!this.cachedToken || now - this.cachedToken.at > TOKEN_REUSE_MS)
-      this.cachedToken = { value: await appInstallationToken(this.env, installationId), at: now };
-    return this.cachedToken.value;
-  }
-
   private async watch(launched: Launched) {
     const container = this.ctx.container;
     const scope = launched.scope ?? runnerScope("Organization", launched.repo);
@@ -145,7 +132,7 @@ export class ContainerRunner extends AppObject {
     let token: string | undefined;
     let runner: RunnerState = "unknown";
     try {
-      token = await this.token(launched.installationId);
+      token = await appInstallationToken(this.env, launched.installationId);
       // An exited container needs no status, only the runner's cleanup.
       if (running) {
         const busy = await runnerBusy(token, scope, launched.runnerId);

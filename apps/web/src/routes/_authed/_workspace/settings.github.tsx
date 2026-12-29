@@ -13,7 +13,12 @@ import { type AccountUsage, type ActionsUsage } from "@/lib/actions-usage";
 import { authDisabled, signIn } from "@/lib/auth-client";
 import { canManage } from "@/lib/roles";
 import { cn } from "@/lib/utils";
-import { githubOutcomes as outcomes, isGitHubOutcome, type GitHubOutcome } from "@/lib/github";
+import {
+  githubInstallHref,
+  githubOutcomes as outcomes,
+  isGitHubOutcome,
+  type GitHubOutcome,
+} from "@/lib/github";
 import {
   checkLabels,
   getRepoChecks,
@@ -66,8 +71,8 @@ function GitHubSettingsPage() {
           <CardHeader className="px-4">
             <CardTitle className="text-sm">Installation</CardTitle>
             <CardDescription>
-              Choose which repos RelayRunner sees, or uninstall it, on GitHub. Uninstalling deletes
-              this workspace.
+              Choose which repos RelayRunner sees, or uninstall it, on GitHub. Uninstalling stops
+              routing and keeps this workspace's settings and history.
             </CardDescription>
           </CardHeader>
           <CardContent className="px-4">
@@ -150,7 +155,8 @@ function ConnectedOrg({
   /** How many minutes the account's plan includes, under what it used. */
   minutesSettings?: ReactNode;
 }) {
-  const { accountLogin, repositorySelection, suspendedAt, settingsUrl } = installation;
+  const { accountLogin, repositorySelection, suspendedAt, uninstalledAt, settingsUrl } =
+    installation;
   const features = (installation.missingPermissions ?? []).map((m) => m.feature);
   const action = suspendedAt ? "Fix" : features.length ? "Review" : "Manage";
   return (
@@ -165,19 +171,23 @@ function ConnectedOrg({
           {suspendedAt && (
             <span className="flex items-center gap-1.5 text-run">
               <TriangleAlert aria-hidden className="size-3.5 shrink-0" />
-              Suspended
+              {uninstalledAt ? "Uninstalled" : "Suspended"}
             </span>
           )}
           <Button asChild variant="outline" size="xs">
-            <a
-              href={settingsUrl}
-              target="_blank"
-              rel="noreferrer"
-              aria-label={`${action} ${accountLogin} on GitHub`}
-            >
-              {action} on GitHub
-              <ExternalLink aria-hidden />
-            </a>
+            {uninstalledAt ? (
+              <a href={githubInstallHref("/settings/github")}>Install again</a>
+            ) : (
+              <a
+                href={settingsUrl}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`${action} ${accountLogin} on GitHub`}
+              >
+                {action} on GitHub
+                <ExternalLink aria-hidden />
+              </a>
+            )}
           </Button>
         </div>
       </div>
