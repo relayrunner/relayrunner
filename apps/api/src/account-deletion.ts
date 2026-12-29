@@ -19,6 +19,9 @@
  */
 import type { AccountDeletionPlan } from "@relayrunner/api-types";
 import { keepsPlan } from "@relayrunner/billing";
+import { AppError } from "@relayrunner/errors";
+import { balanceMicros } from "./balance.ts";
+import { billingState } from "./stripe-customer.ts";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { canManage } from "./auth/roles.ts";
 import { type Db, schema } from "./db/index.ts";
@@ -82,6 +85,23 @@ export async function accountDeletionPlan(db: Db, userId: string): Promise<Accou
       plan.renewing.push({ id, name });
   }
   return plan;
+}
+
+/**
+ * Deletes a workspace for its owner and uninstalls the App from its account. Refused while a plan
+ * would go on charging, or with credits left: those are rare enough to refund by hand.
+ */
+export async function deleteWorkspace(env: Env, db: Db, workspaceId: string) {
+  const { subscribed, cancelsAt } = await billingState(db, workspaceId);
+  if (subscribed && !cancelsAt) throw new AppError("WORKSPACE_PLAN_RENEWS");
+  if (await hasCredits(db, [workspaceId])) throw new AppError("WORKSPACE_HAS_CREDITS");
+  await deleteWorkspaces(env, db, [workspaceId], { uninstallGitHubApp: true });
+}
+
+/** Whether any of the workspaces has money left on its balance. */
+export async function hasCredits(db: Db, workspaceIds: string[]) {
+  const balances = await Promise.all(workspaceIds.map((id) => balanceMicros(db, id)));
+  return balances.some((balance) => balance > 0);
 }
 
 /** Whether the plan lets the account go, deleting the last-member workspaces in `ids` with it. */

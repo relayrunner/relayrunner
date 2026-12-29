@@ -1,4 +1,4 @@
-import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lt, lte, ne, or, sql } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
@@ -32,11 +32,120 @@ export async function upsertInstallation(
     .onConflictDoUpdate({
       target: schema.githubInstallation.id,
       set: { ...fields, updatedAt: new Date() },
-      setWhere: or(
-        isNull(schema.githubInstallation.githubStateAt),
-        lte(schema.githubInstallation.githubStateAt, observedAt),
+      // GitHub never reuses an installation's id, so an uninstalled one stays uninstalled.
+      setWhere: and(
+        isNull(schema.githubInstallation.uninstalledAt),
+        or(
+          isNull(schema.githubInstallation.githubStateAt),
+          lte(schema.githubInstallation.githubStateAt, observedAt),
+        ),
       ),
     });
+}
+
+/** Marks an installation uninstalled, which leaves its workspace inactive with everything in it. */
+export function markUninstalled(db: Db, installationId: number, at: Date) {
+  const table = schema.githubInstallation;
+  return db
+    .update(table)
+    .set({ uninstalledAt: at, suspendedAt: at, updatedAt: new Date() })
+    .where(and(eq(table.id, installationId), isNull(table.uninstalledAt)));
+}
+
+type Installed = { id: number; accountId: number };
+
+// The account's installations. Enterprises have ids of their own, which can match an account's.
+const ofAccounts = (accountIds: number[]) =>
+  and(
+    inArray(schema.githubInstallation.accountId, accountIds),
+    ne(schema.githubInstallation.accountType, "Enterprise"),
+  );
+
+/** The uninstalled installations of GitHub accounts, which hold what was under each until then. */
+export async function uninstalledInstallations(db: Db, accountIds: number[]) {
+  const rows = await db
+    .select({ id: schema.githubInstallation.id })
+    .from(schema.githubInstallation)
+    .where(and(ofAccounts(accountIds), isNotNull(schema.githubInstallation.uninstalledAt)));
+  return rows.map((row) => row.id);
+}
+
+// The small tables keyed by installation that a workspace takes along to a new one.
+const MOVED_WITH_WORKSPACE = [
+  schema.includedMinutes,
+  schema.enterpriseTrial,
+  schema.providerResetDay,
+  schema.providerSpendMonth,
+  schema.providerSpendTotal,
+  // The month's stored jobs, which plans count.
+  schema.jobCount,
+] as const;
+
+/**
+ * Points the workspace of the account's previous installation at `installation`, when the App was
+ * uninstalled and installed again. An account has one installation at a time and GitHub's ids only
+ * go up, so any older one is gone even if its `deleted` webhook hasn't landed yet.
+ */
+async function moveWorkspace(db: Db, installation: Installed) {
+  const table = schema.githubInstallation;
+  const [previous] = await db
+    .select({ id: table.id, workspaceId: schema.workspace.id })
+    .from(table)
+    .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.id))
+    .where(and(ofAccounts([installation.accountId]), lt(table.id, installation.id)))
+    .orderBy(desc(table.id))
+    .limit(1);
+  if (!previous) return;
+  await db.batch([
+    // Only from where it was read, so two calls racing move it once.
+    db
+      .update(schema.workspace)
+      .set({ installationId: installation.id })
+      .where(
+        and(
+          eq(schema.workspace.id, previous.workspaceId),
+          eq(schema.workspace.installationId, previous.id),
+        ),
+      ),
+    // Its settings and the spend its caps count. Runs and jobs stay under the old installation.
+    ...MOVED_WITH_WORKSPACE.map((moved) =>
+      db
+        .update(moved)
+        .set({ installationId: installation.id })
+        .where(
+          and(
+            eq(moved.installationId, previous.id),
+            sql`not exists (select 1 from ${moved} as already where already.installation_id = ${installation.id})`,
+          ),
+        ),
+    ),
+    // Runners added from GitHub.
+    db
+      .update(schema.machine)
+      .set({ installationId: installation.id })
+      .where(eq(schema.machine.installationId, previous.id)),
+    // Together with the move, or the old installation's late `deleted` webhook would find it with
+    // neither a workspace nor the mark, and delete the history.
+    markUninstalled(db, previous.id, new Date()),
+  ]);
+  forgetRecentInstallations(previous.id);
+}
+
+/** Whether the App is gone from an installation: marked uninstalled, or deleted since. */
+export async function isUninstalled(db: Db, installationId: number) {
+  const installation = await findInstallation(db, installationId);
+  return !installation || installation.uninstalledAt !== null;
+}
+
+/** Whether the account has a newer installation, which makes this one long gone. */
+async function wasReplaced(db: Db, installation: Installed) {
+  const table = schema.githubInstallation;
+  const [newer] = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(and(ofAccounts([installation.accountId]), gt(table.id, installation.id)))
+    .limit(1);
+  return Boolean(newer);
 }
 
 /**
@@ -76,8 +185,10 @@ export function enterpriseAvatarUrl(enterpriseId: number) {
 /**
  * The installation's workspace (#316), made the first time we hear of the installation (the Setup
  * URL or the `installation.created` webhook, whichever lands first) and renamed after the account
- * on every later call. One upsert on installation_id, so the two racing can't make two. Returns
- * the workspace id, or null if the installation hasn't been recorded (upsertInstallation first).
+ * on every later call. One upsert on installation_id, so the two racing can't make two. When the
+ * account had the App before, its workspace comes back instead (moveWorkspace). Returns the
+ * workspace id, or null if the installation hasn't been recorded (upsertInstallation first) or is
+ * gone from GitHub.
  * `actor` is who installed it, when the `created` webhook says.
  */
 export async function ensureWorkspace(
@@ -85,9 +196,11 @@ export async function ensureWorkspace(
   installationId: number,
   actor: InstallActor = { sender: null, enterprise: null },
 ) {
-  const installation = await findInstallation(db, installationId);
+  const { installation, workspaceId } = await findInstallationAndWorkspace(db, installationId);
   // An enterprise install only reads its enterprise's billing (src/github/enterprise.ts): no workspace.
   if (!installation || installation.accountType === "Enterprise") return null;
+  if (installation.uninstalledAt || (await wasReplaced(db, installation))) return null;
+  if (!workspaceId) await moveWorkspace(db, installation);
   const fields = {
     name: installation.accountLogin,
     slug: installation.accountLogin.toLowerCase(),
@@ -163,9 +276,9 @@ const recentLookups = new Recent<number, InstallationLookup>(10_000);
 /**
  * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
  * thousands at once, all from one installation, and D1 runs one query at a time. An installation
- * never changes workspace, so only an uninstall makes a reused answer wrong: once the installation
- * is deleted too, writing a job fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
- * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
+ * loses its workspace only once the App is gone from it, when its last jobs still belong with its
+ * history. Once the installation is deleted too, writing a job fails on its foreign key, and the
+ * retry passes `fresh`. The rest of the row (permissions, account name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
  * to arrive.
  */
 export function recentInstallationAndWorkspace(

@@ -1,3 +1,4 @@
+import { deleteWorkspace } from "../account-deletion.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { openAlerts } from "../alerts/open-alerts.ts";
 import { clearStall } from "../alerts/provider-stalls.ts";
@@ -837,6 +838,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
       event: { type: "settings.retries", data: next },
     });
     return c.json({ ...next, previous });
+  })
+  // Deletes the workspace and everything in it (Settings › General). Only an owner signed in to the
+  // dashboard, and the body's `confirm` keeps a stray DELETE from doing it.
+  .delete("/:id", requireUser, requireMember, async (c) => {
+    if (c.var.agent || c.var.role !== "owner")
+      throw new AppError("FORBIDDEN", { message: "Only an owner can delete the workspace." });
+    const body = z
+      .object({ confirm: z.literal(true) })
+      .safeParse(await c.req.json().catch(() => null));
+    if (!body.success) throw new AppError("INVALID_REQUEST");
+    const workspaceId = c.req.param("id");
+    await deleteWorkspace(c.env, createDb(c.env.DB), workspaceId);
+    log.info("workspace.deleted", "workspace deleted", { workspaceId, userId: c.var.user!.id });
+    return c.json({ deleted: true });
   })
   // "Try again now": jobs go to the runner type again. Owners and admins, like the order.
   .delete(

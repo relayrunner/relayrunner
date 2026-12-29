@@ -59,48 +59,59 @@ export async function findIntegrationProblems(
   workspaceIds?: string[],
 ): Promise<IntegrationProblem[]> {
   const within = (column: AnySQLiteColumn) => workspaceIds && inArray(column, workspaceIds);
-  const [suspended, providers, exports, buckets, chats, unread, priceFiles] = await Promise.all([
-    db
-      .select({
-        workspaceId: w.id,
-        id: schema.githubInstallation.id,
-        accountLogin: schema.githubInstallation.accountLogin,
-        accountType: schema.githubInstallation.accountType,
-      })
-      .from(schema.githubInstallation)
-      .innerJoin(w, eq(w.installationId, schema.githubInstallation.id))
-      .where(and(isNotNull(schema.githubInstallation.suspendedAt), within(w.id))),
-    db
-      .select({
-        workspaceId: schema.providerConnection.workspaceId,
-        provider: schema.providerConnection.provider,
-      })
-      .from(schema.providerConnection)
-      .where(
-        and(
-          eq(schema.providerConnection.failure, "token_rejected"),
-          within(schema.providerConnection.workspaceId),
+  const [inactive, suspended, providers, exports, buckets, chats, unread, priceFiles] =
+    await Promise.all([
+      db
+        .select({ id: w.id })
+        .from(w)
+        .innerJoin(schema.githubInstallation, eq(schema.githubInstallation.id, w.installationId))
+        .where(and(isNotNull(schema.githubInstallation.uninstalledAt), within(w.id))),
+      db
+        .select({
+          workspaceId: w.id,
+          id: schema.githubInstallation.id,
+          accountLogin: schema.githubInstallation.accountLogin,
+          accountType: schema.githubInstallation.accountType,
+        })
+        .from(schema.githubInstallation)
+        .innerJoin(w, eq(w.installationId, schema.githubInstallation.id))
+        .where(and(isNotNull(schema.githubInstallation.suspendedAt), within(w.id))),
+      db
+        .select({
+          workspaceId: schema.providerConnection.workspaceId,
+          provider: schema.providerConnection.provider,
+        })
+        .from(schema.providerConnection)
+        .where(
+          and(
+            eq(schema.providerConnection.failure, "token_rejected"),
+            within(schema.providerConnection.workspaceId),
+          ),
         ),
+      db
+        .select({ workspaceId: schema.telemetryExport.workspaceId })
+        .from(schema.telemetryExport)
+        .where(
+          and(
+            isNotNull(schema.telemetryExport.pausedAt),
+            within(schema.telemetryExport.workspaceId),
+          ),
+        ),
+      db
+        .select({ workspaceId: schema.logBucket.workspaceId })
+        .from(schema.logBucket)
+        .where(and(isNotNull(schema.logBucket.pausedAt), within(schema.logBucket.workspaceId))),
+      // One that someone paused has no failures from before it.
+      chatChannels(
+        db,
+        sql`${and(lt(schema.chatChannel.failingSince, schema.chatChannel.pausedAt), within(schema.chatChannel.workspaceId))}`,
       ),
-    db
-      .select({ workspaceId: schema.telemetryExport.workspaceId })
-      .from(schema.telemetryExport)
-      .where(
-        and(isNotNull(schema.telemetryExport.pausedAt), within(schema.telemetryExport.workspaceId)),
-      ),
-    db
-      .select({ workspaceId: schema.logBucket.workspaceId })
-      .from(schema.logBucket)
-      .where(and(isNotNull(schema.logBucket.pausedAt), within(schema.logBucket.workspaceId))),
-    // One that someone paused has no failures from before it.
-    chatChannels(
-      db,
-      sql`${and(lt(schema.chatChannel.failingSince, schema.chatChannel.pausedAt), within(schema.chatChannel.workspaceId))}`,
-    ),
-    unreadGitHubMinutes(db, within(w.id)),
-    unreadPriceFiles(db, within(schema.providerWorkspace.workspaceId)),
-  ]);
-  return [
+      unreadGitHubMinutes(db, within(w.id)),
+      unreadPriceFiles(db, within(schema.providerWorkspace.workspaceId)),
+    ]);
+  // Nobody is waiting on an integration while the App is uninstalled.
+  const skipped = new Set(inactive.map((workspace) => workspace.id));
+  const problems: IntegrationProblem[] = [
     ...suspended.map(({ workspaceId, ...installation }) => ({
       key: `${KEYS.suspended}:${workspaceId}`,
       workspaceId,
@@ -151,6 +162,7 @@ export async function findIntegrationProblems(
       summary: `the GitHub minutes limit can't be checked: ${account.account}'s minutes can't be read (${account.reason})`,
     })),
   ];
+  return problems.filter((problem) => !skipped.has(problem.workspaceId));
 }
 
 /**

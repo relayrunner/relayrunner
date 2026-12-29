@@ -225,6 +225,7 @@ describe("installing the GitHub App makes a workspace (#316)", () => {
           accountType: "Organization",
           repositorySelection: "selected",
           suspendedAt: null,
+          uninstalledAt: null,
           settingsUrl: `https://github.com/organizations/${login}/settings/installations/${github.id}`,
           missingPermissions: [],
         },
@@ -844,25 +845,111 @@ describe("installation webhooks (queue consumer)", () => {
     expect(await row(github.id)).toMatchObject({ suspended_at: null });
   });
 
-  test("deleted deletes the workspace and everything under it", async () => {
+  test("deleted keeps the workspace, inactive, for its owner", async () => {
+    const { githubToken, cookie } = await testing.signIn(env);
+    const github = installation();
+    visibleTo.set(githubToken, [github]);
+    const { cookie: jar } = await setupWith(cookie, github.id);
+    await webhook("installation", { action: "created", installation: github });
+    const { workspace_id } = (await row(github.id))!;
+    await env.DB.prepare("update workspace_member set role = 'owner' where workspace_id = ?")
+      .bind(workspace_id)
+      .run();
+
+    await webhook("installation", { action: "deleted", installation: github });
+    visibleTo.set(githubToken, []);
+    await env.DB.prepare("update user set installations_synced_at = null").run();
+
+    const after = (await row(github.id))!;
+    expect(after.workspace_id).toBe(workspace_id);
+    // Suspended too, so nothing routes or reads GitHub for it.
+    expect(after.suspended_at).not.toBeNull();
+    expect(await members(workspace_id!)).toHaveLength(1);
+    expect((await call("/workspaces/current", jar)).status).toBe(200);
+  });
+
+  test("a plain member of an uninstalled workspace leaves at their next sync", async () => {
     const { githubToken, cookie } = await testing.signIn(env);
     const github = installation();
     visibleTo.set(githubToken, [github]);
     const { cookie: jar } = await setupWith(cookie, github.id);
     const { workspace_id } = (await row(github.id))!;
+    await env.DB.prepare("update workspace_member set role = 'member' where workspace_id = ?")
+      .bind(workspace_id)
+      .run();
 
     await webhook("installation", { action: "deleted", installation: github });
+    visibleTo.set(githubToken, []);
+    await env.DB.prepare("update user set installations_synced_at = null").run();
 
-    expect(await row(github.id)).toBeNull();
-    expect(
-      await env.DB.prepare("select id from workspace where id = ?").bind(workspace_id).first(),
-    ).toBeNull();
-    expect(await members(workspace_id!)).toEqual([]);
-    expect(purgedRouters).toContain(workspace_id);
     expect((await call("/workspaces/current", jar)).status).toBe(409);
+    expect(await members(workspace_id!)).toEqual([]);
   });
 
-  test("deleted from an ingress without the installation summary still removes the org", async () => {
+  test("installing again brings back the same workspace", async () => {
+    const before = installation();
+    await webhook("installation", { action: "created", installation: before });
+    const { workspace_id } = (await row(before.id))!;
+    await webhook("installation", { action: "deleted", installation: before });
+
+    const now = Date.now();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into included_minutes (installation_id, minutes, plan, created_at, updated_at) values (?1, 5000, 'team', ?2, ?2)",
+      ).bind(before.id, now),
+      env.DB.prepare(
+        "insert into provider_spend_total (installation_id, provider, usd_micros) values (?, 'depot', 7)",
+      ).bind(before.id),
+    ]);
+
+    const again = { ...before, id: installation().id };
+    await webhook("installation", { action: "created", installation: again });
+
+    expect(await row(again.id)).toMatchObject({ workspace_id, suspended_at: null });
+    // With its settings and what its spend caps count.
+    for (const table of ["included_minutes", "provider_spend_total"]) {
+      const { results } = await env.DB.prepare(
+        `select installation_id from ${table} where installation_id in (?, ?)`,
+      )
+        .bind(before.id, again.id)
+        .all();
+      expect(results).toEqual([{ installation_id: again.id }]);
+    }
+  });
+
+  test("installing again before the uninstall lands still keeps one workspace", async () => {
+    const before = installation();
+    await webhook("installation", { action: "created", installation: before });
+    const { workspace_id } = (await row(before.id))!;
+    const again = { ...before, id: installation().id };
+
+    await webhook("installation", { action: "created", installation: again });
+    await webhook("installation", { action: "deleted", installation: before });
+    await webhook("installation", { action: "suspend", installation: before });
+
+    expect(await row(again.id)).toMatchObject({ workspace_id, suspended_at: null });
+    // The late uninstall leaves the older history, which is under the old installation.
+    expect(await row(before.id)).not.toBeNull();
+    const { results } = await env.DB.prepare("select id from workspace where name = ?")
+      .bind(before.account!.login)
+      .all();
+    expect(results).toEqual([{ id: workspace_id }]);
+  });
+
+  test("an enterprise with the same id as an account is no reinstall of it", async () => {
+    const github = installation();
+    const enterprise = installation({ account: { ...github.account!, type: "Enterprise" } });
+    await webhook("installation", { action: "created", installation: enterprise });
+    await webhook("installation", { action: "created", installation: github });
+    expect((await row(github.id))!.workspace_id).toBeTruthy();
+    const again = { ...github, id: installation().id };
+    const newer = installation({ account: { ...github.account!, type: "Enterprise" } });
+    await webhook("installation", { action: "created", installation: newer });
+    await webhook("installation", { action: "created", installation: { ...again, id: again.id } });
+    expect((await row(again.id))!.workspace_id).toBeTruthy();
+  });
+
+  test("deleted from an ingress without the installation summary still uninstalls the org", async () => {
     const github = installation();
     await webhook("installation", { action: "created", installation: github });
 
@@ -872,26 +959,22 @@ describe("installation webhooks (queue consumer)", () => {
     });
     await processWebhook(env, { ...message!, installation: null } as NonNullable<typeof message>);
 
-    expect(await row(github.id)).toBeNull();
+    expect((await row(github.id))!.suspended_at).not.toBeNull();
   });
 
-  test("a stale event after deleted makes a fresh, empty workspace", async () => {
-    const { githubToken, cookie } = await testing.signIn(env);
+  test("a stale event after deleted changes nothing", async () => {
     const github = installation();
-    visibleTo.set(githubToken, [github]);
-    await setup(cookie, github.id);
-    const before = (await row(github.id))!.workspace_id;
+    await webhook("installation", { action: "created", installation: github });
     await webhook("installation", { action: "deleted", installation: github });
+    const before = await row(github.id);
 
     await webhook(
       "installation",
-      { action: "suspend", installation: github },
-      new Date(Date.now() - 60_000).toISOString(),
+      { action: "unsuspend", installation: github },
+      new Date(Date.now() + 60_000).toISOString(),
     );
 
-    const after = (await row(github.id))!.workspace_id;
-    expect(after).not.toBe(before);
-    expect(await members(after!)).toEqual([]);
+    expect(await row(github.id)).toEqual(before);
   });
 
   test("installation_repositories updates the repository selection", async () => {
@@ -1177,17 +1260,6 @@ describe("repository webhooks (queue consumer)", () => {
       .bind(a.id)
       .first();
     expect(stored).toBeNull();
-  });
-
-  test("uninstalling removes the installation's repos", async () => {
-    const github = installation();
-    await webhook(
-      "installation",
-      { action: "created", installation: github, repositories: [repo(github.account!.login)] },
-      later(1),
-    );
-    await webhook("installation", { action: "deleted", installation: github }, later(2));
-    expect(await repos(github.id)).toEqual([]);
   });
 });
 

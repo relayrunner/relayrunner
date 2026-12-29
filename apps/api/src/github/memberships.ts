@@ -1,7 +1,10 @@
 import { recordEvent } from "../ingest/activity-log.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
+import { canManage } from "../auth/roles.ts";
 import { type Db, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
+import { getAppInstallation, mainAppJwt } from "./github-app.ts";
 import { GitHubError, GitHubRateLimitError } from "./github-api.ts";
 import { type GitHubInstallation, listUserInstallations } from "./github.ts";
 import {
@@ -53,6 +56,7 @@ export interface SyncResult {
  * an expired one, or GitHub down): then nothing changes, so an outage never removes anyone.
  */
 export async function syncMembershipsFromGitHub(
+  env: Env,
   auth: Auth,
   db: Db,
   userId: string,
@@ -63,7 +67,7 @@ export async function syncMembershipsFromGitHub(
     if (syncedAt && Date.now() - syncedAt.getTime() < SYNC_INTERVAL_MS) return null;
   }
   const installations = await readInstallations(auth, db, userId);
-  return Array.isArray(installations) ? syncMemberships(db, userId, installations) : null;
+  return Array.isArray(installations) ? syncMemberships(env, db, userId, installations) : null;
 }
 
 /**
@@ -75,6 +79,7 @@ export async function syncMembershipsFromGitHub(
  * read, and the caller refuses the request.
  */
 export async function recheckMemberships(
+  env: Env,
   auth: Auth,
   db: Db,
   userId: string,
@@ -92,7 +97,7 @@ export async function recheckMemberships(
   const installations = await readInstallations(auth, db, userId);
   if (Array.isArray(installations)) {
     lastUnreadable.delete(userId);
-    await syncMemberships(db, userId, installations);
+    await syncMemberships(env, db, userId, installations);
     return "synced";
   }
   if (installations === "unverified") return "unverified";
@@ -147,6 +152,7 @@ async function readInstallations(
  * user's own token vouches for it.
  */
 export async function syncMemberships(
+  env: Env,
   db: Db,
   userId: string,
   installations: GitHubInstallation[],
@@ -164,8 +170,19 @@ export async function syncMemberships(
   }
 
   const current = await db
-    .select({ id: schema.workspaceMember.id, workspaceId: schema.workspaceMember.workspaceId })
+    .select({
+      id: schema.workspaceMember.id,
+      workspaceId: schema.workspaceMember.workspaceId,
+      role: schema.workspaceMember.role,
+      installationId: schema.githubInstallation.id,
+      uninstalledAt: schema.githubInstallation.uninstalledAt,
+    })
     .from(schema.workspaceMember)
+    .innerJoin(schema.workspace, eq(schema.workspace.id, schema.workspaceMember.workspaceId))
+    .innerJoin(
+      schema.githubInstallation,
+      eq(schema.githubInstallation.id, schema.workspace.installationId),
+    )
     .where(eq(schema.workspaceMember.userId, userId));
   const have = new Set(current.map((row) => row.workspaceId));
 
@@ -202,6 +219,10 @@ export async function syncMemberships(
   const removed: string[] = [];
   for (const row of current) {
     if (wanted.has(row.workspaceId)) continue;
+    // Nobody sees an uninstalled App's installation. Its owners and admins stay, to cancel the plan,
+    // install again or delete the workspace.
+    if (canManage(row.role) && (row.uninstalledAt || (await leftGitHub(env, row.installationId))))
+      continue;
     await db.delete(schema.workspaceMember).where(eq(schema.workspaceMember.id, row.id));
     await removeUserMachinesFromWorkspace(db, userId, row.workspaceId);
     removed.push(row.workspaceId);
@@ -219,6 +240,20 @@ export async function syncMemberships(
     .set({ installationsSyncedAt: new Date() })
     .where(eq(schema.user.id, userId));
   return { joined, removed };
+}
+
+// Whether the App was uninstalled and its webhook hasn't landed yet. When GitHub can't say, yes: the
+// next sync asks again, while someone taken out can't come back.
+async function leftGitHub(env: Env, installationId: number) {
+  try {
+    return (await getAppInstallation(await mainAppJwt(env), installationId)) === null;
+  } catch (error) {
+    log.warn("github.membership_sync_skipped", "kept a manager: installation unreadable", {
+      installationId,
+      error,
+    });
+    return true;
+  }
 }
 
 /**

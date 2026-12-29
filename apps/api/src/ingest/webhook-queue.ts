@@ -34,7 +34,9 @@ import {
   ensureWorkspace,
   forgetRecentInstallations,
   recentInstallationAndWorkspace,
+  markUninstalled,
   upsertInstallation,
+  findInstallationAndWorkspace,
 } from "../github/installations.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
@@ -669,9 +671,8 @@ async function trackPoolJob(
 // dashboard shows each org's real status. Every action carries the installation's current state,
 // so a repeat is harmless, and upsertInstallation drops anything older than what the row holds
 // (the queue is unordered and retries). Any action other than `deleted` makes the installation's
-// workspace if the Setup URL hasn't yet (#316). `deleted` deletes the workspace and everything
-// under it, then the row; its repos go with it (ON DELETE CASCADE). A stale event landing after
-// that recreates both, empty, which the next `deleted` or an operator delete clears.
+// workspace if the Setup URL hasn't yet (#316). `deleted` keeps the workspace, inactive, and a stale
+// event landing after that changes nothing.
 async function recordInstallation(
   env: Env,
   message: Extract<WebhookMessage, { event: "installation" | "installation_repositories" }>,
@@ -692,7 +693,16 @@ async function recordInstallation(
           sendUninstallEvent(env, uninstall),
         ]);
       }
-      await forgetInstallation(env, db, message.installationId);
+      // An enterprise's installation has no workspace to keep. One already marked has none because
+      // a reinstall took it, and still holds the workspace's older history.
+      const { installation, workspaceId } = await findInstallationAndWorkspace(
+        db,
+        message.installationId,
+      );
+      if (workspaceId)
+        await markUninstalled(db, message.installationId, new Date(message.receivedAt));
+      else if (installation && !installation.uninstalledAt)
+        await forgetInstallation(env, db, message.installationId);
       forgetRecentInstallations(message.installationId);
     }
     return;

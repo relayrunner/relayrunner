@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { AiSwitchCard } from "@/components/ai-switch";
+import { DeleteWorkspaceCard } from "@/components/delete-workspace";
 import { SettingsDetail } from "@/components/settings-detail";
 import { PageHeader } from "@/components/page-header";
 import { WorkspaceMark } from "@/components/workspace-menu";
@@ -49,6 +50,7 @@ function GeneralSettingsPage() {
           </CardContent>
         </Card>
         <AiSwitchCard {...ai} workspaceId={workspace.id} manager={canManage(role)} />
+        {role === "owner" && <DeleteWorkspaceCard workspace={workspace} />}
       </div>
     </section>
   );

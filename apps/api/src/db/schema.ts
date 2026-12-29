@@ -128,8 +128,8 @@ export const verification = sqliteTable(
 );
 
 // A workspace is Better Auth's organization, and one GitHub App installation (#315): installing the
-// App on an account or org makes its workspace, and uninstalling deletes it with everything under
-// it. Name, slug and logo follow the account's login and avatar (src/github/installations.ts
+// App on an account or org makes its workspace. Uninstalling leaves it inactive, and installing again
+// moves it to the new installation. Name, slug and logo follow the account's login and avatar (src/github/installations.ts
 // ensureWorkspace). Users can't create one.
 export const workspace = sqliteTable(
   "workspace",
@@ -233,6 +233,10 @@ export const githubInstallation = sqliteTable("github_installation", {
   // 'all' or 'selected': whether the App sees every repo in the account or a chosen list.
   repositorySelection: text("repository_selection").notNull().default("all"),
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
+  // When the App was uninstalled. The row stays with its workspace, which is inactive until the App
+  // is installed again (ensureWorkspace) or an owner deletes it. suspendedAt is set too, so whatever
+  // skips a suspended installation skips this one.
+  uninstalledAt: integer("uninstalled_at", { mode: "timestamp_ms" }),
   // The permissions the account granted, by GitHub's name ("pull_requests": "write"), from
   // installation webhooks and the hourly GET /app/installations. Null until one says. Compared
   // with what the App asks for (src/github/app-permissions.ts) to tell owners to accept new ones.
@@ -468,7 +472,7 @@ export const operatorPingSent = sqliteTable("operator_ping_sent", {
 
 // App installs and uninstalls held a couple of minutes before their operator ping, so related ones
 // post together (src/operator/install-pings.ts). Rows go once posted. An uninstall's row carries what
-// the ping says, since its workspace is deleted, so there's no foreign key.
+// the ping says, since its workspace may be deleted by then, so there's no foreign key.
 export const operatorInstallPing = sqliteTable("operator_install_ping", {
   // `install:<workspace id>` or `uninstall:<workspace id>`, its operator_ping_sent key once posted.
   key: text("key").primaryKey(),

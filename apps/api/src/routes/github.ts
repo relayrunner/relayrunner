@@ -185,7 +185,7 @@ export const githubRoutes = new Hono<AppEnv>()
     if (!workspaceId) return done("not_found");
     // The list is fresh from GitHub anyway: sync every membership it implies (#317). Signing in
     // on the way here may have synced already, so a fresh install says connected either way.
-    const { joined } = await syncMemberships(db, user.id, visible);
+    const { joined } = await syncMemberships(c.env, db, user.id, visible);
     await setActiveWorkspace(c, workspaceId);
     return done(installed || joined.includes(workspaceId) ? "connected" : "updated");
   })
@@ -333,6 +333,7 @@ export function present(row: typeof schema.githubInstallation.$inferSelect) {
     accountType: row.accountType,
     repositorySelection: row.repositorySelection,
     suspendedAt: row.suspendedAt,
+    uninstalledAt: row.uninstalledAt,
     settingsUrl: installationSettingsUrl(row),
     missingPermissions: missingPermissions(row),
   };

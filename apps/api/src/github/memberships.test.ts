@@ -22,6 +22,18 @@ const visibleTo = new Map<string, GitHubInstallation[]>();
 const failing = new Map<string, number>();
 let reads = 0;
 
+// What GitHub says about one installation when the App itself asks: still there, unless a test says.
+const getAppInstallation = vi.hoisted(() => vi.fn());
+vi.mock("./github-app.ts", async (original) => ({
+  ...(await original<typeof import("./github-app.ts")>()),
+  mainAppJwt: async () => "jwt",
+  getAppInstallation,
+}));
+
+beforeEach(() => {
+  getAppInstallation.mockReset().mockImplementation(async (_jwt, id: number) => ({ id }));
+});
+
 beforeEach(() => {
   visibleTo.clear();
   failing.clear();
@@ -73,7 +85,7 @@ const installed = (github: GitHubInstallation, installerId?: number) =>
   });
 
 const sync = (userId: string, force = true) =>
-  syncMembershipsFromGitHub(createAuth(env), createDb(env.DB), userId, { force });
+  syncMembershipsFromGitHub(env, createAuth(env), createDb(env.DB), userId, { force });
 
 const workspaceOf = async (installationId: number) =>
   (await env.DB.prepare("select id from workspace where installation_id = ?")
@@ -176,6 +188,22 @@ describe("membership from GitHub (#317)", () => {
       data: { memberName: user.name, left: true },
       actor_user_id: user.id,
     });
+  });
+
+  test("an owner stays when a sync runs before the uninstall's webhook lands, or GitHub can't say", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { user, githubId, githubToken } = await testing.signIn(env);
+    const github = installation();
+    visibleTo.set(githubToken, [github]);
+    await installed(github, githubId);
+    visibleTo.set(githubToken, []);
+
+    getAppInstallation.mockResolvedValueOnce(null);
+    expect(await sync(user.id)).toEqual({ joined: [], removed: [] });
+    getAppInstallation.mockRejectedValueOnce(new Error("GitHub is down"));
+    expect(await sync(user.id)).toEqual({ joined: [], removed: [] });
+    // Still installed, so it's this person who left.
+    expect((await sync(user.id))!.removed).toHaveLength(1);
   });
 
   test("an install we never heard of gets its workspace from the user's own list", async () => {
