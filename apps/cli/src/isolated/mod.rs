@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 const RUNNER_IMAGE: &str = "ghcr.io/actions/actions-runner";
 const RELEASES: &str = "https://github.com/apple/container/releases";
@@ -24,6 +25,9 @@ const DOCKER_DISK: &str = "/relayrunner/docker.img";
 const GH_KEYRING: &str = "/usr/share/keyrings/githubcli-archive-keyring.gpg";
 const TOOLS: &str = "build-essential pkg-config cmake python3-pip python3-venv python-is-python3 zip xz-utils zstd bzip2 wget rsync file gettext-base bc time git-lfs sqlite3 docker-compose-v2 netcat-openbsd iputils-ping dnsutils iproute2 libssl-dev gh";
 const NO_DNS: i32 = 3;
+/// How long a job waits to hear whether its image is there, and for the image to be built.
+const INSPECT_LIMIT: Duration = Duration::from_secs(30);
+const BUILD_LIMIT: Duration = Duration::from_secs(10 * 60);
 /// What `relayrunner firewall on` installs.
 pub const RULES_FILE: &str = "/etc/pf.anchors/app.relayrunner";
 pub const DAEMON_FILE: &str = "/Library/LaunchDaemons/app.relayrunner.firewall.plist";
@@ -409,15 +413,131 @@ pub struct Prepare<'a> {
     pub cache: Option<Arc<cache::Cache>>,
 }
 
+fn failure(code: &'static str, message: String, debug: &DebugLog) -> Error {
+    Error::new(
+        code,
+        format!("{message} Details are in {}.", debug.path.display()),
+    )
+}
+
+async fn has_image(image: &str, debug: Option<&DebugLog>) -> bool {
+    call(&["image", "inspect", image], debug, true).await.0 == Some(0)
+}
+
+/// A build's folder, deleted even when the build is cut short.
+struct Context(PathBuf);
+
+impl Drop for Context {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Builds the job image unless it's there. One build at a time: on a Mac, each ends by deleting
+/// the builder VM they share.
+async fn build_image(
+    base: &str,
+    image: &str,
+    docker: bool,
+    log_file: &DebugLog,
+    log: &(dyn Fn(&str) + Sync),
+) -> Result<(), Error> {
+    static BUILDING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _building = BUILDING.lock().await;
+    let debug = Some(log_file);
+    if tokio::time::timeout(INSPECT_LIMIT, has_image(image, debug)).await == Ok(true) {
+        return Ok(());
+    }
+    let tools = image == job_image(base, true);
+    log(&format!(
+        "Building the job image from {base}. This happens once per runner version…"
+    ));
+    let context = Context(std::env::temp_dir().join(format!(
+        "relayrunner-image-{}-{}",
+        std::process::id(),
+        fastrand::u32(..)
+    )));
+    let written = std::fs::create_dir_all(&context.0)
+        .and_then(|()| std::fs::write(context.0.join("Dockerfile"), dockerfile(base, tools)))
+        .and_then(|()| std::fs::write(context.0.join("start.sh"), START_SCRIPT));
+    let build = match written {
+        Ok(()) => {
+            let folder = context.0.to_string_lossy();
+            call(
+                &["build", "--progress", "plain", "--tag", image, &folder],
+                debug,
+                false,
+            )
+            .await
+        }
+        Err(e) => (None, e.to_string()),
+    };
+    drop(context);
+    // The build leaves Apple's builder VM behind; it comes back by itself when needed.
+    if !docker {
+        for action in ["stop", "delete"] {
+            let args = ["builder", action];
+            let _ = tokio::time::timeout(DELETE_LIMIT, call(&args, debug, false)).await;
+        }
+    }
+    if build.0 == Some(0) {
+        return Ok(());
+    }
+    let dns = [
+        "Temporary failure resolving",
+        "Could not resolve host",
+        "Name or service not known",
+    ];
+    if !docker && dns.iter().any(|d| build.1.contains(d)) {
+        return Err(failure("ISOLATED_DNS", dns_message(base), log_file));
+    }
+    Err(failure(
+        "ISOLATED_IMAGE",
+        format!("Could not build the job image from {base}."),
+        log_file,
+    ))
+}
+
+/// Builds the job image again when something deleted it since `prepare`, such as a scheduled
+/// `docker image prune -a`. Gives up once GitHub ended the job.
+pub async fn ensure_image(isolation: &Isolation, ended: &Notify) -> Result<(), Error> {
+    let debug = &isolation.debug;
+    let ready = async {
+        let there = has_image(&isolation.image, Some(debug));
+        // No answer: the job tries to start anyway.
+        if tokio::time::timeout(INSPECT_LIMIT, there).await != Ok(false) {
+            return Ok(());
+        }
+        let build = build_image(
+            &isolation.base,
+            &isolation.image,
+            isolation.sandbox.is_some(),
+            debug,
+            &|line: &str| crate::events::log(line),
+        );
+        let late = |_| {
+            Err(Error::new(
+                "ISOLATED_IMAGE",
+                "Building the job image took over 10 minutes.",
+            ))
+        };
+        tokio::time::timeout(BUILD_LIMIT, build)
+            .await
+            .unwrap_or_else(late)
+    };
+    tokio::select! {
+        result = ready => result,
+        () = ended.notified() => Err(Error::new(
+            "ISOLATED_IMAGE",
+            "The job ended before its image was ready.",
+        )),
+    }
+}
+
 /// Checks Apple's container tool runs and gets the job image ready, so the first job doesn't wait.
 pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
     let debug = Some(&options.debug);
-    let fail = |code: &'static str, message: String| {
-        Error::new(
-            code,
-            format!("{message} Details are in {}.", options.debug.path.display()),
-        )
-    };
+    let fail = |code, message| failure(code, message, &options.debug);
     let sandbox = if cfg!(target_os = "linux") {
         call(&["--version"], debug, false).await;
         match linux::detect().await {
@@ -465,11 +585,8 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         .image
         .clone()
         .unwrap_or_else(|| format!("{RUNNER_IMAGE}:{}", options.runner_version));
-    let has_image = |image: String| async move {
-        call(&["image", "inspect", &image], debug, true).await.0 == Some(0)
-    };
     let mut mine = Vec::new();
-    if !has_image(base.clone()).await {
+    if !has_image(&base, debug).await {
         (options.log)(&format!(
             "Downloading {base}. This happens once per runner version…"
         ));
@@ -502,54 +619,16 @@ pub async fn prepare(options: Prepare<'_>) -> Result<Isolation, Error> {
         };
         return Err(fail("ISOLATED_DNS", message));
     }
-    let tools = options.image.is_none();
-    let image = job_image(&base, tools);
+    let image = job_image(&base, options.image.is_none());
     mine.push(image.clone());
-    if !has_image(image.clone()).await {
-        (options.log)(&format!(
-            "Building the job image from {base}. This happens once per runner version…"
-        ));
-        let context = std::env::temp_dir().join(format!(
-            "relayrunner-image-{}-{}",
-            std::process::id(),
-            fastrand::u32(..)
-        ));
-        let written = std::fs::create_dir_all(&context)
-            .and_then(|()| std::fs::write(context.join("Dockerfile"), dockerfile(&base, tools)))
-            .and_then(|()| std::fs::write(context.join("start.sh"), START_SCRIPT));
-        let build = match written {
-            Ok(()) => {
-                let context = context.to_string_lossy().to_string();
-                call(
-                    &["build", "--progress", "plain", "--tag", &image, &context],
-                    debug,
-                    false,
-                )
-                .await
-            }
-            Err(e) => (None, e.to_string()),
-        };
-        let _ = std::fs::remove_dir_all(&context);
-        // The build leaves Apple's builder VM behind; it comes back by itself when needed.
-        if sandbox.is_none() {
-            call(&["builder", "stop"], debug, false).await;
-            call(&["builder", "delete"], debug, false).await;
-        }
-        if build.0 != Some(0) {
-            let dns = [
-                "Temporary failure resolving",
-                "Could not resolve host",
-                "Name or service not known",
-            ];
-            if sandbox.is_none() && dns.iter().any(|d| build.1.contains(d)) {
-                return Err(fail("ISOLATED_DNS", dns_message(&base)));
-            }
-            return Err(fail(
-                "ISOLATED_IMAGE",
-                format!("Could not build the job image from {base}."),
-            ));
-        }
-    }
+    build_image(
+        &base,
+        &image,
+        sandbox.is_some(),
+        &options.debug,
+        options.log,
+    )
+    .await?;
     let mut in_use = vec![base.clone(), image.clone()];
     in_use.extend(options.keep.iter().cloned());
     prune(
@@ -901,6 +980,7 @@ async fn call(args: &[&str], debug: Option<&DebugLog>, quiet: bool) -> (Option<i
     let result = tokio::process::Command::new(&command)
         .args(args)
         .stdin(Stdio::null())
+        .kill_on_drop(true)
         .output()
         .await;
     let (code, output) = match result {
@@ -1015,6 +1095,53 @@ mod tests {
                 memory_gb: Some(4)
             }
         );
+    }
+
+    // `docker image prune -a` or a cleanup job can delete the image while `connect` stays open.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn builds_a_deleted_job_image_again_once() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("rr-image-{}", fastrand::u64(..)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (tool, built, calls) = (dir.join("docker"), dir.join("built"), dir.join("calls"));
+        std::fs::write(
+            &tool,
+            format!(
+                "#!/bin/sh\necho \"$1\" >> {calls}\ncase \"$1\" in\n  image) [ -f {built} ] ;;\n  build) sleep 0.2; touch {built} ;;\nesac\n",
+                calls = calls.display(),
+                built = built.display(),
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // SAFETY: no other test runs a container command.
+        unsafe { std::env::set_var("RELAYRUNNER_CONTAINER", &tool) };
+        let isolation = Isolation {
+            sandbox: Some(linux::Sandbox::Gvisor),
+            dns: Vec::new(),
+            base: "b".into(),
+            image: job_image("b", true),
+            local_network: false,
+            debug: DebugLog {
+                path: "/dev/null".into(),
+            },
+            runner_version: "2.330.0".into(),
+            cpus: 1,
+            memory_gb: 1,
+            networks: Vec::new(),
+            cache: None,
+        };
+        let ended = Notify::new();
+        // Two jobs that start together share one build.
+        let (one, two) = tokio::join!(
+            ensure_image(&isolation, &ended),
+            ensure_image(&isolation, &ended)
+        );
+        assert!(one.is_ok() && two.is_ok());
+        let calls = std::fs::read_to_string(&calls).unwrap();
+        assert_eq!(calls.lines().filter(|c| *c == "build").count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     // VMs run only on macOS and Linux; Windows refuses isolation before any of this runs.
