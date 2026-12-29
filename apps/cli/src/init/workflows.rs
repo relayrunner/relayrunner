@@ -1313,6 +1313,8 @@ mod tests {
         assert_eq!(hosted_provider_of("beam-4vcpu-ubuntu-2404"), Some("beam"));
         assert_eq!(hosted_provider_of("bead"), Some("bead"));
         assert_eq!(hosted_provider_of("bead-xlarge"), Some("bead"));
+        assert_eq!(hosted_provider_of("zipline"), Some("zipline"));
+        assert_eq!(hosted_provider_of("zipline-4vcpu"), Some("zipline"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1731,6 +1733,7 @@ jobs:
                 ("windows", None, Some(16)),
             ),
             ("bead-large", "bead", ("linux", None, None)),
+            ("zipline-8vcpu", "zipline", ("linux", None, Some(8))),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

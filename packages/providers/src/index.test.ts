@@ -47,6 +47,8 @@ describe("hosted provider labels", () => {
     ["beam-4vcpu-ubuntu-2404", "beam"],
     ["bead", "bead"],
     ["bead-xlarge", "bead"],
+    ["zipline", "zipline"],
+    ["zipline-4vcpu-ubuntu-2604", "zipline"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

@@ -359,4 +359,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
   bead: "Needs prepaid credit",
+  zipline: "Needs a GitHub organization",
 };

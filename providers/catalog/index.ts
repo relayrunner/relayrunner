@@ -166,6 +166,13 @@ import beadPrices from "./bead/prices.json" with { type: "json" };
 import beadPlans from "./bead/plans.json" with { type: "json" };
 import beadLabels from "./bead/labels.ts";
 
+import zipline from "./zipline/provider.json" with { type: "json" };
+import ziplineRunners from "./zipline/runners.json" with { type: "json" };
+import ziplinePrices from "./zipline/prices.json" with { type: "json" };
+import ziplinePlans from "./zipline/plans.json" with { type: "json" };
+import ziplineLabels from "./zipline/labels.ts";
+import ziplinePricePage from "./zipline/price-page.ts";
+
 import githubPrices from "./github/prices.json" with { type: "json" };
 
 export interface CatalogProvider {
@@ -206,6 +213,7 @@ export const CATALOG_IDS = [
   "tuist",
   "beam",
   "bead",
+  "zipline",
 ] as const;
 export type CatalogId = (typeof CATALOG_IDS)[number];
 
@@ -417,6 +425,14 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
     prices: beadPrices as PricesManifest,
     plans: beadPlans as PlansManifest,
     labels: beadLabels,
+  },
+  zipline: {
+    provider: zipline as ProviderManifest,
+    runners: ziplineRunners as RunnersManifest,
+    prices: ziplinePrices as PricesManifest,
+    plans: ziplinePlans as PlansManifest,
+    labels: ziplineLabels,
+    pricePage: ziplinePricePage,
   },
 };
 

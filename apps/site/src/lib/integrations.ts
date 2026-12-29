@@ -65,6 +65,8 @@ const INTROS: Record<IntegrationId, string> = {
     "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
   beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
+  zipline:
+    "Zipline runs GitHub Actions jobs on Linux machines from 2 to 64 vCPU, with 12,000 free vCPU-minutes a month.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -280,6 +282,26 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does bead have?",
         a: "Linux x64 only, with 2 GB of memory a vCPU: bead-small (2 vCPU), bead (4), bead-large (8) and bead-xlarge (16). The image is Debian with Node.js, Python, Rust, git and build tools, plus Docker with Buildx and Compose, and steps can use sudo.",
+      },
+    ],
+  },
+  zipline: {
+    priceNote:
+      "One price per vCPU-minute at every size, billed by the millisecond with no minimum.",
+    publicRepos:
+      "Yes, once your organization allows public repositories in its Default runner group. Until then GitHub leaves their jobs queued.",
+    faqs: [
+      {
+        q: "How far do Zipline's free minutes go?",
+        a: "Zipline gives 12,000 free vCPU-minutes a month, which are 6,000 minutes on 2 vCPU, 3,000 on 4 and 1,500 on 8. They need no card. Once they're used, new jobs wait until your organization adds one.",
+      },
+      {
+        q: "Which runners does Zipline have?",
+        a: "Linux x64 only: zipline-2vcpu, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. They run Ubuntu 24.04. Add -ubuntu-2204 or -ubuntu-2604 after the size for another version. A bare zipline label is the 2 vCPU size.",
+      },
+      {
+        q: "Can I use Zipline with a personal GitHub account?",
+        a: "Not yet. Zipline's runners only take jobs from organizations' repositories, so the Router sends a personal account's jobs to the next runner in your order.",
       },
     ],
   },

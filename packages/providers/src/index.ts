@@ -165,7 +165,8 @@ export const SKIPS_PUBLIC_REPOS = skips("skipsPublicRepos");
  * https://latchkey.dev/documentation/install-the-github-app,
  * https://docs.berrybox.io/docs/getting-started/availability, https://lizard.build/ci,
  * https://flamewill.com/docs/, https://docs.homemade.dev/ci-runners,
- * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions
+ * https://tuist.dev/en/docs/guides/features/runners/ci-providers/github-actions,
+ * https://github.com/zipline-ci/support/issues/4 (Zipline says personal accounts are coming)
  */
 export const SKIPS_PERSONAL_ACCOUNTS = skips("skipsPersonalAccounts");
 

@@ -71,6 +71,9 @@ describe("labelRate", () => {
     ["bead", "bead-xlarge", "linux", 16],
     ["bead", "bead-small-snapshot-ci-compiler", "linux", 2],
     ["bead", "bead-snapshot-ci-tools", "linux", 4],
+    ["zipline", "zipline", "linux", 2],
+    ["zipline", "zipline-28vcpu", "linux", 28],
+    ["zipline", "zipline-64vcpu-ubuntu-2204", "linux", 64],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -85,6 +88,7 @@ describe("labelRate", () => {
     // A profile the account made can be any size.
     expect(labelRate("tuist", "tuist-linux-large")).toBeNull();
     expect(labelRate("bead", "bead-medium")).toBeNull();
+    expect(labelRate("zipline", "zipline-6vcpu")).toBeNull();
     expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
   });
 });
