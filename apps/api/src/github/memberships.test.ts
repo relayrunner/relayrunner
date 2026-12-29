@@ -33,7 +33,10 @@ beforeEach(() => {
     reads += 1;
     const token = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "") ?? "";
     const status = failing.get(token);
-    if (status) return Promise.resolve(new Response("{}", { status }));
+    if (status) {
+      const headers = new Headers(status === 403 ? { "x-ratelimit-remaining": "0" } : {});
+      return Promise.resolve(new Response("{}", { status, headers }));
+    }
     const installations = visibleTo.get(token) ?? [];
     return Promise.resolve(Response.json({ total_count: installations.length, installations }));
   });
@@ -290,6 +293,54 @@ describe("membership from GitHub (#317)", () => {
       expect((await read()).status).toBe(200);
       expect((await read()).status).toBe(200);
       expect(reads).toBe(1);
+    });
+
+    // Someone removed on GitHub could use up their own rate limit so the check never succeeds.
+    test.each([
+      ["rate-limits (403)", 403, 23, 25, 503, "GITHUB_RATE_LIMITED"],
+      ["rate-limits (429)", 429, 23, 25, 503, "GITHUB_RATE_LIMITED"],
+      ["is down (502)", 502, 6 * 24, 8 * 24, 502, "GITHUB_UNAVAILABLE"],
+    ])(
+      "access lost while GitHub %s ends at a limit",
+      async (_, answer, keptHours, endedHours, status, code) => {
+        const { user, githubToken, read, age } = await setUp();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        visibleTo.set(githubToken, []);
+        failing.set(githubToken, answer);
+        await age(keptHours * 60 * 60 * 1000);
+        expect((await read()).status).toBe(200);
+
+        // The second read answers from the first's result, without asking GitHub again.
+        await age(endedHours * 60 * 60 * 1000);
+        reads = 0;
+        for (const response of [await read(), await read()]) {
+          expect(response.status).toBe(status);
+          expect(await response.json()).toMatchObject({ error: { code } });
+          // Still signed in, so it works again once GitHub answers.
+          expect(response.headers.getSetCookie().join()).not.toContain("session_token");
+        }
+        expect(reads).toBe(0);
+
+        // Nobody is taken out until GitHub answers.
+        expect(await roles(user.id)).toHaveLength(1);
+      },
+    );
+
+    test("never synced and GitHub down refuses access, until GitHub answers", async () => {
+      const { user, githubToken, read } = await setUp();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await env.DB.prepare('update "user" set installations_synced_at = null where id = ?')
+        .bind(user.id)
+        .run();
+      failing.set(githubToken, 502);
+      expect((await read()).status).toBe(502);
+      failing.delete(githubToken);
+      vi.useFakeTimers({ now: Date.now() + 6 * 60 * 1000, toFake: ["Date"] });
+      try {
+        expect((await read()).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     // Eight hours on, the user token has run out and `answer` is what renewing it gets.
