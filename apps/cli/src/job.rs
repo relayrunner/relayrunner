@@ -1,7 +1,7 @@
 //! Runs the job a `run` message hands the machine: on this machine in a slot's copy of
 //! actions/runner, or in a VM.
 
-use crate::connection::{Report, Run};
+use crate::connection::{Report, Run, Signals};
 use crate::events;
 use crate::history;
 use crate::isolated::{self, Isolation};
@@ -14,11 +14,20 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
-use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+/// Carries the runner's one-job config, which holds the runner's credentials. Never an argument:
+/// every user on the machine can read a process's arguments, but not its environment. GitHub's
+/// runner reads this as `--jitconfig` and clears it before any step runs.
+pub const JIT_CONFIG_ENV: &str = "ACTIONS_RUNNER_INPUT_JITCONFIG";
 /// How long a runner gets to exit once GitHub says its job is over. It usually takes seconds.
 const ENDED_GRACE: Duration = Duration::from_secs(60);
+/// How long an interrupted runner gets to stop its steps and tell GitHub the job is over. It kills a
+/// step that ignores it after 10 seconds.
+const STOP_GRACE: Duration = Duration::from_secs(20);
+/// How often to look for what an interrupted runner started, until it exits.
+#[cfg(unix)]
+const FOLLOW_EVERY: Duration = Duration::from_millis(500);
 /// How long to wait for what should end at once: a killed runner, its output, its last sample.
 const WIND_DOWN: Duration = Duration::from_secs(10);
 
@@ -124,12 +133,10 @@ pub async fn run(
             }
             clean(dir).await;
             command = Command::new(dir.join(crate::install::RUN_SCRIPT));
-            command
-                .args(["--jitconfig", &run.jit_config])
-                .current_dir(dir);
+            command.current_dir(dir);
         }
         Launcher::Vm(isolation) => {
-            if let Err(e) = isolated::ensure_image(isolation, &run.ended).await {
+            if let Err(e) = isolated::ensure_image(isolation, &run.signals).await {
                 report(update(JobState::Failed, Some(e.message), None));
                 return;
             }
@@ -157,9 +164,7 @@ pub async fn run(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    if let Launcher::Vm(_) = &launcher {
-        command.env("RUNNER_JIT_CONFIG", &run.jit_config);
-    }
+    command.env(JIT_CONFIG_ENV, &run.jit_config);
 
     let runner_result: RunnerResult = Arc::default();
     let mut started = None;
@@ -202,12 +207,21 @@ pub async fn run(
             });
             let err = child.stderr.take().map(|s| forward(s, prefix, true, None));
             let mut output: Vec<_> = [out, err].into_iter().flatten().collect();
-            let status = wait(&mut child, &mut output, &run.ended, ENDED_GRACE).await;
-            if status.is_none() {
-                events::log(&format!(
-                    "Job {route_id}{slot_note} is over on GitHub, but its runner didn't exit. Stopping it."
-                ));
-                stop(&mut child, &output).await;
+            let end = wait(&mut child, &mut output, &run.signals, ENDED_GRACE).await;
+            match end {
+                RunnerEnd::Exited(_) => {}
+                RunnerEnd::Overdue => {
+                    events::log(&format!(
+                        "Job {route_id}{slot_note} is over on GitHub, but its runner didn't exit. Stopping it."
+                    ));
+                    stop(&mut child, &output).await;
+                }
+                RunnerEnd::Stopped => {
+                    events::log(&format!(
+                        "Stopping job {route_id}{slot_note}: this machine is signed out."
+                    ));
+                    interrupt(&mut child, &mut output, STOP_GRACE).await;
+                }
             }
             let usage = match sampler {
                 // A sample of a VM that hangs can hang too.
@@ -219,13 +233,11 @@ pub async fn run(
                 None => None,
             };
             if let Launcher::Vm(i) = &launcher {
-                i.debug.write(&format!(
-                    "{}: exit {status:?}",
-                    isolated::container_name(&route_id)
-                ));
+                i.debug
+                    .write(&format!("{}: {end:?}", isolated::container_name(&route_id)));
             }
-            match status {
-                None => (
+            match end {
+                RunnerEnd::Overdue => (
                     update(
                         JobState::Failed,
                         Some(
@@ -235,15 +247,27 @@ pub async fn run(
                     ),
                     false,
                 ),
-                Some(Ok(s)) if s.success() => (update(JobState::Finished, None, usage), true),
-                Some(Ok(s)) => {
+                RunnerEnd::Stopped => (
+                    update(
+                        JobState::Failed,
+                        Some("The job was stopped because this machine was signed out".into()),
+                        usage,
+                    ),
+                    false,
+                ),
+                RunnerEnd::Exited(Ok(s)) if s.success() => {
+                    (update(JobState::Finished, None, usage), true)
+                }
+                RunnerEnd::Exited(Ok(s)) => {
                     let message = match stop_signal(&s) {
                         Some(sig) => format!("The runner was stopped by {}", signal_name(sig)),
                         None => format!("The runner exited with {}", s.code().unwrap_or(-1)),
                     };
                     (update(JobState::Failed, Some(message), usage), false)
                 }
-                Some(Err(e)) => (update(JobState::Failed, Some(e.to_string()), usage), false),
+                RunnerEnd::Exited(Err(e)) => {
+                    (update(JobState::Failed, Some(e.to_string()), usage), false)
+                }
             }
         }
     };
@@ -281,29 +305,73 @@ pub async fn run(
     report(result);
 }
 
+/// How a wait for the runner ended.
+#[derive(Debug)]
+enum RunnerEnd {
+    Exited(std::io::Result<ExitStatus>),
+    /// It's still going `grace` after GitHub ended the job.
+    Overdue,
+    /// It's still going, and this machine was removed or replaced.
+    Stopped,
+}
+
 /// Waits for the runner to exit and its output to end, which something a job left running can hold
-/// open. None when it's still going `grace` after GitHub ended the job.
+/// open, or for a reason to stop it.
 async fn wait(
     child: &mut Child,
     output: &mut [JoinHandle<()>],
-    ended: &Notify,
+    signals: &Signals,
     grace: Duration,
-) -> Option<std::io::Result<ExitStatus>> {
-    let exit = async {
-        let status = child.wait().await;
-        for task in output {
-            let _ = task.await;
-        }
-        status
-    };
+) -> RunnerEnd {
     let overdue = async {
-        ended.notified().await;
+        signals.ended.notified().await;
         tokio::time::sleep(grace).await;
     };
     tokio::select! {
-        status = exit => Some(status),
-        () = overdue => None,
+        status = exit(child, output) => RunnerEnd::Exited(status),
+        () = overdue => RunnerEnd::Overdue,
+        () = signals.stop.notified() => RunnerEnd::Stopped,
     }
+}
+
+async fn exit(child: &mut Child, output: &mut [JoinHandle<()>]) -> std::io::Result<ExitStatus> {
+    let status = child.wait().await;
+    for task in output {
+        // Polled again after it finished, a task would panic.
+        if !task.is_finished() {
+            let _ = task.await;
+        }
+    }
+    status
+}
+
+/// Interrupts the runner and its steps as Ctrl-C does, so the runner cancels the job on GitHub, then
+/// kills what's left once it exits or `grace` is up. Windows can't interrupt them, so there they're
+/// killed at once.
+async fn interrupt(child: &mut Child, output: &mut [JoinHandle<()>], grace: Duration) {
+    #[cfg(unix)]
+    if let Some(pid) = child.id() {
+        // Followed until the runner exits: what a step leaves in the background ignores the
+        // interrupt, and is no longer under the runner once the step is gone. What an earlier step
+        // already left is the runner's own to clean up as it cancels.
+        let mut family = vec![pid];
+        follow(&mut family).await;
+        signal(&family, libc::SIGINT);
+        let deadline = tokio::time::Instant::now() + grace;
+        while tokio::time::timeout(FOLLOW_EVERY, child.wait())
+            .await
+            .is_err()
+            && tokio::time::Instant::now() < deadline
+        {
+            follow(&mut family).await;
+        }
+        follow(&mut family).await;
+        signal(&family, libc::SIGKILL);
+        let _ = tokio::time::timeout(WIND_DOWN, exit(child, output)).await;
+    }
+    #[cfg(not(unix))]
+    let _ = grace;
+    stop(child, output).await;
 }
 
 /// Kills the runner with everything it started, and stops reading its output. A VM's runner is only
@@ -322,11 +390,25 @@ async fn stop(child: &mut Child, output: &[JoinHandle<()>]) {
 
 #[cfg(unix)]
 async fn kill_tree(root: u32) {
-    let processes = crate::sys::run("ps", &["-A", "-o", "pid=,ppid="]).await;
-    for pid in crate::usage::tree(&processes.unwrap_or_default(), root) {
-        // SAFETY: kill only sends a signal. `root` is our child and not reaped yet, so its pid
-        // can't be another process's.
-        unsafe { libc::kill(pid as i32, libc::SIGKILL) };
+    let mut family = vec![root];
+    follow(&mut family).await;
+    signal(&family, libc::SIGKILL);
+}
+
+/// Adds what the processes in `family` started, and drops the ones that are gone, so a pid given to
+/// another process later isn't taken for one of them.
+#[cfg(unix)]
+async fn follow(family: &mut Vec<u32>) {
+    if let Some(processes) = crate::sys::run("ps", &["-A", "-o", "pid=,ppid="]).await {
+        *family = crate::usage::tree(&processes, family);
+    }
+}
+
+#[cfg(unix)]
+fn signal(pids: &[u32], signal: i32) {
+    for pid in pids {
+        // SAFETY: kill only sends a signal, and `follow` just saw these pids running.
+        unsafe { libc::kill(*pid as i32, signal) };
     }
 }
 
@@ -542,10 +624,11 @@ mod tests {
         let pid_file = std::env::temp_dir().join(format!("rr-hung-{}", fastrand::u32(..)));
         let script = format!("sleep 600 & echo $! > {}; wait", pid_file.display());
         let (mut child, mut output) = runner(&script);
-        let ended = Notify::new();
-        ended.notify_one();
+        let signals = Signals::default();
+        signals.ended.notify_one();
         let grace = Duration::from_millis(300);
-        assert!(wait(&mut child, &mut output, &ended, grace).await.is_none());
+        let end = wait(&mut child, &mut output, &signals, grace).await;
+        assert!(matches!(end, RunnerEnd::Overdue));
         stop(&mut child, &output).await;
         assert!(child.try_wait().unwrap().is_some());
         // What it started is gone too. A killed process whose parent died waits for init to reap it.
@@ -560,10 +643,11 @@ mod tests {
     async fn gives_up_on_output_a_job_left_open() {
         // The runner exits, and what it left behind keeps its output open.
         let (mut child, mut output) = runner("sleep 5 & exit 0");
-        let ended = Notify::new();
-        ended.notify_one();
+        let signals = Signals::default();
+        signals.ended.notify_one();
         let grace = Duration::from_millis(300);
-        assert!(wait(&mut child, &mut output, &ended, grace).await.is_none());
+        let end = wait(&mut child, &mut output, &signals, grace).await;
+        assert!(matches!(end, RunnerEnd::Overdue));
         stop(&mut child, &output).await;
     }
 
@@ -571,18 +655,71 @@ mod tests {
     #[tokio::test]
     async fn leaves_a_runner_that_exits_in_time_alone() {
         let (mut child, mut output) = runner("sleep 0.2; exit 3");
-        let ended = Notify::new();
-        ended.notify_one();
-        let status = wait(&mut child, &mut output, &ended, Duration::from_secs(30)).await;
-        assert_eq!(status.unwrap().unwrap().code(), Some(3));
+        let signals = Signals::default();
+        signals.ended.notify_one();
+        let end = wait(&mut child, &mut output, &signals, Duration::from_secs(30)).await;
+        assert!(matches!(end, RunnerEnd::Exited(Ok(s)) if s.code() == Some(3)));
     }
 
     #[cfg(unix)]
     #[tokio::test]
     async fn a_runner_whose_job_goes_on_is_never_stopped() {
         let (mut child, mut output) = runner("sleep 0.5");
-        let status = wait(&mut child, &mut output, &Notify::new(), Duration::ZERO).await;
-        assert!(status.unwrap().unwrap().success());
+        let end = wait(&mut child, &mut output, &Signals::default(), Duration::ZERO).await;
+        assert!(matches!(end, RunnerEnd::Exited(Ok(s)) if s.success()));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_stopped_runner_gets_to_say_so() {
+        let said = std::env::temp_dir().join(format!("rr-said-{}", fastrand::u32(..)));
+        let script = format!(
+            "trap 'echo cancelled > {}; exit 0' INT; while :; do sleep 0.1; done",
+            said.display()
+        );
+        let (mut child, mut output) = runner(&script);
+        // Long enough for the shell to set its trap.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let signals = Signals::default();
+        signals.stop.notify_one();
+        let end = wait(&mut child, &mut output, &signals, Duration::ZERO).await;
+        assert!(matches!(end, RunnerEnd::Stopped));
+        interrupt(&mut child, &mut output, Duration::from_secs(10)).await;
+        assert!(child.try_wait().unwrap().is_some_and(|s| s.success()));
+        assert_eq!(std::fs::read_to_string(&said).unwrap(), "cancelled\n");
+        std::fs::remove_file(&said).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn what_a_stopped_job_left_running_is_killed() {
+        // A background process of a shell ignores the interrupt. Its step ends at once, and the
+        // runner either exits then or outlives the grace period.
+        for trap in ["exit 0", ":"] {
+            let pid_file = std::env::temp_dir().join(format!("rr-left-{}", fastrand::u32(..)));
+            let step = format!(
+                "sleep 600 & echo $! > {}; exec sleep 601",
+                pid_file.display()
+            );
+            let script = format!("trap '{trap}' INT; sh -c '{step}'; while :; do sleep 0.1; done");
+            let (mut child, mut output) = runner(&script);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            interrupt(&mut child, &mut output, Duration::from_secs(1)).await;
+            let left = std::fs::read_to_string(&pid_file).unwrap();
+            let state = crate::sys::run("ps", &["-o", "stat=", "-p", left.trim()]).await;
+            assert!(state.is_none_or(|s| s.starts_with('Z')), "{trap}");
+            std::fs::remove_file(&pid_file).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_runner_that_ignores_the_interrupt_is_killed() {
+        let (mut child, mut output) = runner("trap '' INT; while :; do sleep 0.1; done");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        interrupt(&mut child, &mut output, Duration::from_millis(300)).await;
+        let status = child.try_wait().unwrap().unwrap();
+        assert_eq!(stop_signal(&status), Some(libc::SIGKILL));
     }
 
     #[test]

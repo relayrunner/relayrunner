@@ -187,7 +187,7 @@ The firewall that `sandbox setup` adds stays on after a restart. `relayrunner fi
 
 ## Remove a machine
 
-Remove it from the Runners page. You can remove your own machines; owners and admins can remove any. When someone leaves a workspace, their machines stay theirs and stop taking its jobs.
+Remove it from the Runners page. A job it's running is cancelled, and a job that hasn't started yet goes to another runner. CLI 0.45.0 and earlier finish the running job instead, so update with `npx relayrunner@latest connect`. You can remove your own machines; owners and admins can remove any. When someone leaves a workspace, their machines stay theirs and stop taking its jobs.
 
 ## Runners your org already has
 

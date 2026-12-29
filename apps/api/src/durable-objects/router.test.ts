@@ -1996,6 +1996,14 @@ describe("Router: a machine that goes offline after the pick", () => {
     );
   });
 
+  test("losing machines because they were removed doesn't end a job", async () => {
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(routeId, queued(1, 42));
+    for (let i = 0; i < 4; i++) await router.requeueSent(routeId, 42, "m1", { removed: true });
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(endJob).not.toHaveBeenCalled();
+  });
+
   test("a job with no machine online ends after 5 minutes", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     try {

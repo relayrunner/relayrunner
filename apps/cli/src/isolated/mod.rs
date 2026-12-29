@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod linux;
 
+use crate::connection::Signals;
 use crate::error::Error;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -12,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Notify;
 
 const RUNNER_IMAGE: &str = "ghcr.io/actions/actions-runner";
 const RELEASES: &str = "https://github.com/apple/container/releases";
@@ -499,8 +499,9 @@ async fn build_image(
 }
 
 /// Builds the job image again when something deleted it since `prepare`, such as a scheduled
-/// `docker image prune -a`. Gives up once GitHub ended the job.
-pub async fn ensure_image(isolation: &Isolation, ended: &Notify) -> Result<(), Error> {
+/// `docker image prune -a`. Gives up once GitHub ended the job, or this
+/// machine was removed.
+pub async fn ensure_image(isolation: &Isolation, signals: &Signals) -> Result<(), Error> {
     let debug = &isolation.debug;
     let ready = async {
         let there = has_image(&isolation.image, Some(debug));
@@ -525,9 +526,15 @@ pub async fn ensure_image(isolation: &Isolation, ended: &Notify) -> Result<(), E
             .await
             .unwrap_or_else(late)
     };
+    let over = async {
+        tokio::select! {
+            () = signals.ended.notified() => {}
+            () = signals.stop.notified() => {}
+        }
+    };
     tokio::select! {
         result = ready => result,
-        () = ended.notified() => Err(Error::new(
+        () = over => Err(Error::new(
             "ISOLATED_IMAGE",
             "The job ended before its image was ready.",
         )),
@@ -872,7 +879,7 @@ pub fn run_args(
         "--memory",
         &format!("{}g", isolation.memory_gb),
         "-e",
-        "RUNNER_JIT_CONFIG",
+        crate::job::JIT_CONFIG_ENV,
         "-e",
         "ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false",
     ]
@@ -1028,8 +1035,8 @@ mod tests {
     fn tags_job_images_by_what_builds_them() {
         // A change to the Dockerfile or start script changes the tag, so the image is built again.
         let base = "ghcr.io/actions/actions-runner:2.330.0";
-        assert_eq!(job_image(base, true), "relayrunner-runner:7813bfa64410");
-        assert_eq!(job_image(base, false), "relayrunner-runner:54801f160fea");
+        assert_eq!(job_image(base, true), "relayrunner-runner:74f0dabb48c3");
+        assert_eq!(job_image(base, false), "relayrunner-runner:17c67530192d");
     }
 
     #[test]
@@ -1132,11 +1139,11 @@ mod tests {
             networks: Vec::new(),
             cache: None,
         };
-        let ended = Notify::new();
+        let signals = Signals::default();
         // Two jobs that start together share one build.
         let (one, two) = tokio::join!(
-            ensure_image(&isolation, &ended),
-            ensure_image(&isolation, &ended)
+            ensure_image(&isolation, &signals),
+            ensure_image(&isolation, &signals)
         );
         assert!(one.is_ok() && two.is_ok());
         let calls = std::fs::read_to_string(&calls).unwrap();
@@ -1167,7 +1174,7 @@ mod tests {
         let args = run_args("rt_1", 1, &isolation, None).join(" ");
         assert_eq!(
             args,
-            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --progress none --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e ACTIONS_RUNNER_INPUT_JITCONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --progress none --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
         // On Linux, Docker runs the job under the sandbox's runtime.
         let sandboxed = Isolation {
@@ -1177,7 +1184,7 @@ mod tests {
         };
         assert_eq!(
             run_args("rt_1", 1, &sandboxed, None).join(" "),
-            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e RUNNER_JIT_CONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --runtime relayrunner-gvisor --security-opt seccomp=unconfined --shm-size 2g -e RELAYRUNNER_DNS=10.0.0.2 1.1.1.1 --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
+            "run --rm --name relayrunner-rt-1 --cpus 4 --memory 8g -e ACTIONS_RUNNER_INPUT_JITCONFIG -e ACTIONS_RUNNER_PRINT_LOG_TO_STDOUT=false --runtime relayrunner-gvisor --security-opt seccomp=unconfined --shm-size 2g -e RELAYRUNNER_DNS=10.0.0.2 1.1.1.1 --network relayrunner-slot-1 -e RELAYRUNNER_LOCAL_NETWORK=1 --user 0 --cap-add ALL relayrunner-runner:x /usr/local/bin/relayrunner-start"
         );
         // A slot without a network of its own runs on Apple's default network.
         assert!(!run_args("rt_1", 2, &isolation, None).contains(&"--network".to_string()));

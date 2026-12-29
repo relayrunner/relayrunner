@@ -37,6 +37,17 @@ pub enum End {
     Rejected(String),
 }
 
+impl End {
+    /// Whether running jobs stop at once instead of finishing: the machine lost its right to run
+    /// them, and nothing can reach this CLI to stop them later. A rejected CLI is only out of date.
+    fn stops_jobs(&self) -> bool {
+        match self {
+            End::Revoked { .. } | End::Replaced => true,
+            End::Stopped | End::Rejected(_) => false,
+        }
+    }
+}
+
 /// What job tasks tell the connection.
 enum FromJob {
     Update(JobUpdate, u32),
@@ -52,8 +63,16 @@ pub struct Run {
     pub isolated: bool,
     /// Which job it is, when the gateway said.
     pub job: Option<JobInfo>,
-    /// Notified when the gateway says GitHub ended the job.
-    pub ended: Arc<Notify>,
+    pub signals: Arc<Signals>,
+}
+
+/// What a running job hears from the connection.
+#[derive(Debug, Default)]
+pub struct Signals {
+    /// The gateway says GitHub ended the job.
+    pub ended: Notify,
+    /// This machine was removed or replaced, so the job has to stop now.
+    pub stop: Notify,
 }
 
 pub type Report = Arc<dyn Fn(JobUpdate) + Send + Sync>;
@@ -93,8 +112,8 @@ struct Live {
 struct Conn {
     options: Options,
     token: String,
-    /// The slots running a job, with its route and what to notify when GitHub ends it.
-    busy: BTreeMap<u32, (String, Arc<Notify>)>,
+    /// The slots running a job, with its route and how to reach it.
+    busy: BTreeMap<u32, (String, Arc<Signals>)>,
     pending: Vec<MachineMessage>,
     live: Live,
     jobs_tx: mpsc::UnboundedSender<FromJob>,
@@ -215,7 +234,7 @@ impl Conn {
         );
         self.live.jobs.push(route_id.clone());
         self.emit_state();
-        self.busy.insert(slot, (route_id, run.ended.clone()));
+        self.busy.insert(slot, (route_id, run.signals.clone()));
         let tx = self.jobs_tx.clone();
         let report_tx = tx.clone();
         let report: Report = Arc::new(move |u| {
@@ -232,10 +251,17 @@ impl Conn {
     /// GitHub ended a job: its runner gets a moment to exit before it's stopped (job.rs). A route
     /// that isn't running here has nothing to stop.
     fn job_ended(&self, route_id: &str) {
-        for (running, ended) in self.busy.values() {
+        for (running, signals) in self.busy.values() {
             if running == route_id {
-                ended.notify_one();
+                signals.ended.notify_one();
             }
+        }
+    }
+
+    /// Stops every running job (job.rs).
+    fn stop_jobs(&self) {
+        for (_, signals) in self.busy.values() {
+            signals.stop.notify_one();
         }
     }
 
@@ -409,7 +435,9 @@ pub async fn run(options: Options) -> End {
 
     // A running job's runner finishes (or, after Ctrl-C, exits and cleans up) before this returns,
     // so its VM goes away and its end still shows. A second Ctrl-C exits on the spot.
-    if !conn.busy.is_empty() {
+    if end.stops_jobs() {
+        conn.stop_jobs();
+    } else if !conn.busy.is_empty() {
         events::log(if conn.busy.len() == 1 {
             "Waiting for the running job to finish. Press Ctrl-C again to stop it now."
         } else {
@@ -549,7 +577,7 @@ async fn session(
                     }
                     Ok(GatewayMessage::Run { route_id, jit_config, isolated, job }) => {
                         let job = JobInfo::read(job);
-                        Some(conn.start_job(Run { route_id, jit_config, isolated, job, ended: Arc::default() }))
+                        Some(conn.start_job(Run { route_id, jit_config, isolated, job, signals: Arc::default() }))
                     }
                     Ok(GatewayMessage::Waiting { jobs, queue, spilled }) => {
                         conn.emit(Event::Waiting { jobs, queue, spilled });

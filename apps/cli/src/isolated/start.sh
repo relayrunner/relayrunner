@@ -147,12 +147,23 @@ if [ -n "$cache" ]; then
 fi
 cd /home/runner
 # With arguments, runs them in place of the runner, to check the VM by hand.
-[ $# -gt 0 ] || set -- ./run.sh --jitconfig "$RUNNER_JIT_CONFIG"
+[ $# -gt 0 ] || set -- ./run.sh
+# Stopping the job only signals this VM's first process. RUNNER_MANUALLY_TRAP_SIG has run.sh pass that
+# on to the runner, so it can cancel the job on GitHub before the VM goes.
 set -- setpriv --reuid runner --regid runner --init-groups $drop \
-  env HOME=/home/runner USER=runner LOGNAME=runner ${cache:+RUNNER_TOOL_CACHE=$cache/tool} "$@"
+  env HOME=/home/runner USER=runner LOGNAME=runner RUNNER_MANUALLY_TRAP_SIG=1 ${cache:+RUNNER_TOOL_CACHE=$cache/tool} "$@"
 [ -n "$docker_disk" ] || exec "$@"
-status=0
-"$@" || status=$?
+# Here this script is the first process. A shell starts what it runs in the background with INT
+# ignored, so env undoes that.
+env --default-signal=INT "$@" <&0 &
+job=$!
+trap 'kill -INT "$job" 2>/dev/null || true' INT TERM
+while :; do
+  status=0
+  wait "$job" || status=$?
+  # A signal ends the wait before the job.
+  kill -0 "$job" 2>/dev/null || break
+done
 # With Docker on the Mac's disk, Docker stops cleanly before the VM goes, so the disk is whole and
 # gives back the space of what was deleted. (A VM that's killed instead relies on ext4's journal.)
 kill "$dockerd" 2>/dev/null || true
