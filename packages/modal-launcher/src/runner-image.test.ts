@@ -72,4 +72,15 @@ describe("runnerImage", () => {
       false,
     ]);
   });
+
+  it("lets root use sudo on every image", async () => {
+    const { modal, layers } = fakeModal();
+    const env = { environment: "sudo-test" };
+    await runnerImage(modal, {} as App, null, env);
+    await runnerImage(modal, {} as App, "team-ci", env);
+    expect(layers.map((layer) => layer.includes("root ALL=(ALL:ALL) NOPASSWD:ALL"))).toEqual([
+      true,
+      true,
+    ]);
+  });
 });

@@ -293,7 +293,7 @@ const DAY_FIELDS = [
 const DAY_COLUMNS = DAY_FIELDS.map((field) => daily[field]);
 const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).join(", ")})
   select ${DAY_COLUMNS.map((c, i) => jsonColumn(`json_extract(value, '$[${i}]')`, c)).join(", ")}
-  from json_each(?1) where true
+  from json_each(?1) where exists (select 1 from workspace where installation_id = ?2)
   on conflict (${[daily.installationId, daily.day, ...KEYS.map((key) => daily[key])]
     .map((c) => c.name)
     .join(", ")})
@@ -308,10 +308,11 @@ const FLUSH_SQL = `insert into job_rollup_day (${DAY_COLUMNS.map((c) => c.name).
 
 /**
  * Statements that write everything the installation's rollup would hold into job_rollup_day, for
- * the batch that deletes the installation (src/operator/admin-delete.ts), so its spend history
+ * the batch that deletes its workspace (src/operator/admin-delete.ts), so its spend history
  * outlives it like cost_day's. Days job_timing still holds and the rollup hasn't built, or has
  * marked dirty, are read from job_timing; the other days from job_rollup_hour. Each day's rows are
- * set, never added to, so the flush can run again.
+ * set, never added to, so the flush can run again. It writes nothing once the workspace is gone:
+ * another delete saved them, and what this one read may already be missing jobs.
  */
 export async function jobRollupFlush(
   db: Db,
@@ -362,7 +363,9 @@ async function flushStatements(db: Db, installationId: number, now: number) {
   const statements: D1PreparedStatement[] = [];
   for (let start = 0; start < days.length; start += FLUSH_ROWS)
     statements.push(
-      db.$client.prepare(FLUSH_SQL).bind(JSON.stringify(days.slice(start, start + FLUSH_ROWS))),
+      db.$client
+        .prepare(FLUSH_SQL)
+        .bind(JSON.stringify(days.slice(start, start + FLUSH_ROWS)), installationId),
     );
   return statements;
 }

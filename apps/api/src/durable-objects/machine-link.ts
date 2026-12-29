@@ -119,6 +119,8 @@ const SPILLED_KEY = "spilled";
 const SPILLED_FOR_MS = 60 * 60_000;
 // Each workspace whose Router skips this machine (setSkipped), by workspace id.
 const SKIPPED_KEY = "skipped:";
+// The last pause or resume (notifyPaused), for a CLI that was offline for a resume.
+const PAUSED_KEY = "paused";
 // How many waiting jobs the CLI hears about by name (WaitingMessage.queue).
 const QUEUE_SHOWN = 5;
 
@@ -188,6 +190,13 @@ export class MachineLink extends AppObject {
       });
       const machine = await saveHello(db, session.machineId, outcome.state.hello);
       if (machine?.pausedAt) ws.send(pausedFrame(true, await pausedByName(db, machine)));
+      else if (
+        (await this.ctx.storage.get(PAUSED_KEY)) === false &&
+        ws.readyState === WebSocket.OPEN
+      ) {
+        ws.send(pausedFrame(false, null));
+        await this.ctx.storage.delete(PAUSED_KEY);
+      }
       if (outcome.state.hello.hearsSkipped) {
         const skipped = await this.skipped(session.machineId);
         if (skipped.length > 0 && ws.readyState === WebSocket.OPEN) ws.send(skippedFrame(skipped));
@@ -405,6 +414,17 @@ export class MachineLink extends AppObject {
     if (sent.runner && sent.claimAt === undefined && sent.checkAt === undefined)
       await this.watchClaim(key, sent);
     return true;
+  }
+
+  /**
+   * Whether the runner the machine started for a job may still be connecting to GitHub, so the
+   * orphaned job sweep leaves the job alone (Router.holds). Two more checks than it gets to connect,
+   * so checkClaim can send the job elsewhere first.
+   */
+  async connecting(routeId: string, jobId: number): Promise<boolean> {
+    const sent = await this.ctx.storage.get<SentRoute>(SENT_KEY + routeId);
+    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone) return false;
+    return Date.now() - (sent.sentAt ?? 0) < CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS;
   }
 
   // Sets when to check that a job came to its runner (checkClaim).
@@ -697,9 +717,11 @@ export class MachineLink extends AppObject {
 
   /**
    * Tells the machine's CLI it was paused or resumed, if it's online. Routing reads the pause from
-   * D1, so this is only so `relayrunner connect` can say so.
+   * D1, so this is only so `relayrunner connect` can say so. A CLI that missed a resume hears it
+   * after its next hello.
    */
   async notifyPaused(paused: boolean, by: string | null): Promise<void> {
+    await this.ctx.storage.put(PAUSED_KEY, paused);
     this.onlineSocket()?.send(pausedFrame(paused, by));
   }
 

@@ -356,8 +356,9 @@
         "dead_letter_queue": "relayrunner-github-webhooks-dlq",
       },
       // Most tasks record their own failure and the next cron run repeats them, so the handler drops
-      // them after two tries. A weekly digest or run history import runs once, so it gets six
-      // (ONE_OFF_ATTEMPTS in src/github/installation-tasks.ts) and opens a health issue if all fail.
+      // them after two tries. A weekly digest, a run history import and an uninstall's deletes run
+      // once, so they get six (ONE_OFF_ATTEMPTS in src/github/installation-tasks.ts) and open a health
+      // issue if all fail.
       {
         "queue": "relayrunner-installation-tasks",
         "max_batch_size": 10,

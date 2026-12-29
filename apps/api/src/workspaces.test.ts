@@ -3,6 +3,7 @@ import { app } from "./app.ts";
 import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
 import { createDb, schema } from "./db/index.ts";
+import { forgetCatalog } from "./providers/catalog/provider-catalog.ts";
 
 let env: Env;
 
@@ -169,6 +170,24 @@ describe("runner order", () => {
       .bind(workspace.id)
       .first<{ runner_order: string }>();
     expect(JSON.parse(row!.runner_order)).toEqual(order);
+  });
+
+  test("a Hidden provider can be saved, so operators can try one before it's Live", async () => {
+    const { cookie } = await signIn();
+    const { workspace, cookie: jar } = await createWorkspace(cookie, "Order", "order-hidden");
+    await env.DB.prepare(
+      "insert into provider (id, name, summary, labels, prefixes, status, updated_by, updated_at) values ('depot', 'Depot', '', '', '[]', 'hidden', 'ops', 0)",
+    ).run();
+    forgetCatalog();
+    try {
+      const order = { steps: [{ key: "github" }, { key: "depot" }] };
+      expect((await put(workspace.id, jar, order)).status).toBe(200);
+      const read = await call(`/workspaces/${workspace.id}/runner-order`, jar);
+      expect(await read.json()).toMatchObject({ order });
+    } finally {
+      await env.DB.prepare("delete from provider where id = 'depot'").run();
+      forgetCatalog();
+    }
   });
 
   test("an empty order or a repeated provider is rejected with a reason", async () => {

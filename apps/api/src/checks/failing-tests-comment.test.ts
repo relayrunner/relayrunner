@@ -223,6 +223,57 @@ describe("updateFailingTestsComment", () => {
     ]);
   });
 
+  for (const conclusion of [
+    "cancelled",
+    "skipped",
+    "action_required",
+    "startup_failure",
+    "neutral",
+    // Here it names no test, as when the build breaks.
+    "failure",
+  ]) {
+    test(`keeps the failing test listed after a ${conclusion} run, until one succeeds`, async () => {
+      stubGitHub({ tests: ["test/a.spec.ts > one"] });
+      await updateFailingTestsComment(
+        env,
+        runMessage({ id: 1, sha: "aaa1111", conclusion: "failure" }),
+      );
+
+      let calls = stubGitHub();
+      await updateFailingTestsComment(env, runMessage({ id: 3, sha: "ccc3333", conclusion }));
+      expect(commentCalls(calls)).toEqual([]);
+
+      // The run in between finished late, and still counts: the silent one didn't replace run 1.
+      calls = stubGitHub();
+      await updateFailingTestsComment(
+        env,
+        runMessage({ id: 2, sha: "bbb2222", conclusion: "success" }),
+      );
+      expect(JSON.parse(commentCalls(calls)[0]!.body).body).toContain(
+        "**All tests pass** as of bbb2222",
+      );
+    });
+  }
+
+  test("doesn't move the passing commit to another workflow's broken run", async () => {
+    stubGitHub({ tests: ["test/a.spec.ts > one"] });
+    await updateFailingTestsComment(
+      env,
+      runMessage({ id: 1, sha: "aaa1111", conclusion: "failure" }),
+    );
+    stubGitHub();
+    await updateFailingTestsComment(
+      env,
+      runMessage({ id: 2, sha: "bbb2222", conclusion: "success" }),
+    );
+
+    const calls = stubGitHub();
+    const build = runMessage({ id: 3, sha: "ccc3333", conclusion: "failure" });
+    build.run.workflowId = 200;
+    await updateFailingTestsComment(env, build);
+    expect(commentCalls(calls)).toEqual([]);
+  });
+
   test("stops asking an installation that hasn't granted the permission", async () => {
     let calls = stubGitHub({ tests: ["test/a.spec.ts > one"], commentStatus: 403 });
     await updateFailingTestsComment(env, runMessage({ id: 1, sha: "aaa", conclusion: "failure" }));

@@ -50,6 +50,9 @@ function parse(key: string, providerName: (id: string) => string): Parsed {
       installationId: Number(second),
       name: "The 14-day run history import",
     };
+  // Its workspace is gone already, so there's no name to read.
+  if (prefix === "lost" && first === "forget-installation" && second)
+    return { kind: "plain", name: `Deleting the data of uninstalled installation ${second}` };
   if (prefix === "task" && first && Number(second))
     return { kind: "installation", installationId: Number(second), name: `The ${first} task` };
   return { kind: "plain", name: key };

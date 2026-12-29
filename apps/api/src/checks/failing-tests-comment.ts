@@ -123,6 +123,8 @@ async function update(
   // A delivery that arrives after a newer run of the same workflow says nothing new.
   if (previous && !isNewerRun({ runId: run.id, runAttempt: run.runAttempt }, previous)) return;
   const failed = FAILED_CONCLUSIONS.includes(run.conclusion ?? "");
+  // A cancelled or skipped run, say, tells nothing about which tests pass.
+  if (!failed && run.conclusion !== "success") return;
   // Nothing has failed on this pull request yet, and this run didn't either.
   if (!rows.length && !failed) return;
 
@@ -138,8 +140,8 @@ async function update(
     if (core && core.remaining < core.limit * RESERVE) return;
     failing = await readFailingTests(token, repo, run);
   }
-  // A failure that names no test (a build or lint step) doesn't start a comment.
-  if (!rows.length && !failing.length) return;
+  // Nor does a failure that names no test (a build or lint step, or a log that can't be read).
+  if (failed && !failing.length) return;
 
   const row = {
     installationId,

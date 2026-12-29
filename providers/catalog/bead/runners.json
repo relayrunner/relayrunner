@@ -1,0 +1,30 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.bead.run/use-cases/ci-cd",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        { "label": "bead-small" },
+        { "label": "bead" },
+        { "label": "bead-large" },
+        { "label": "bead-xlarge" }
+      ]
+    }
+  ],
+  "sizes": {
+    "bead-small": { "vcpus": 2, "memoryGb": 4 },
+    "bead": { "vcpus": 4, "memoryGb": 8 },
+    "bead-large": { "vcpus": 8, "memoryGb": 16 },
+    "bead-xlarge": { "vcpus": 16, "memoryGb": 32 }
+  },
+  "auto": {
+    "linux": {
+      "2": "bead-small",
+      "4": "bead",
+      "8": "bead-large",
+      "16": "bead-xlarge"
+    }
+  },
+  "quote": "bead-small"
+}

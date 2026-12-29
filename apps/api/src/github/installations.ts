@@ -163,8 +163,8 @@ const recentLookups = new Recent<number, InstallationLookup>(10_000);
 /**
  * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
  * thousands at once, all from one installation, and D1 runs one query at a time. An installation
- * never changes workspace, so only an uninstall makes a reused answer wrong: writing a job then
- * fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
+ * never changes workspace, so only an uninstall makes a reused answer wrong: once the installation
+ * is deleted too, writing a job fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
  * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
  * to arrive.
  */
@@ -198,16 +198,22 @@ export async function findInstallation(db: Db, installationId: number) {
 
 // The user's GitHub user-to-server token from their sign-in, refreshed by Better Auth if the
 // GitHub App issues expiring tokens. Null when there's no GitHub account or the refresh fails, in
-// which case the user needs to sign in again.
-export async function userGitHubToken(auth: Auth, db: Db, userId: string) {
+// which case the user needs to sign in again. `onUnavailable` is called with that null when it was
+// GitHub being unreachable or busy that stopped the renewal.
+export async function userGitHubToken(
+  auth: Auth,
+  db: Db,
+  userId: string,
+  onUnavailable?: () => void,
+) {
   const [account] = await db
     .select({ id: schema.account.id, refreshToken: schema.account.refreshToken })
     .from(schema.account)
     .where(and(eq(schema.account.userId, userId), eq(schema.account.providerId, "github")))
     .limit(1);
   if (!account) return null;
-  const token = await currentGitHubToken(auth, account.id, userId);
-  if (token || !account.refreshToken) return token;
+  let renewal = await currentGitHubToken(auth, account.id, userId);
+  if (renewal.token || !account.refreshToken) return renewal.token;
   // A refresh token works once. When a dashboard page sends several requests at once after the
   // token ran out (or the installation-tasks queue renews it too), GitHub renews it for the first
   // and answers the rest bad_refresh_token. Those wait for the first one's tokens to reach D1 and
@@ -220,26 +226,33 @@ export async function userGitHubToken(auth: Auth, db: Db, userId: string) {
       .from(schema.account)
       .where(eq(schema.account.id, account.id))
       .limit(1);
-    if (row?.refreshToken !== account.refreshToken)
-      return row?.refreshToken ? currentGitHubToken(auth, account.id, userId) : null;
+    if (row?.refreshToken !== account.refreshToken) {
+      if (!row?.refreshToken) return null;
+      renewal = await currentGitHubToken(auth, account.id, userId);
+      break;
+    }
   }
-  return null;
+  if (renewal.unavailable) onUnavailable?.();
+  return renewal.token;
 }
 
 // How long, in steps, a refused renewal waits for another request's renewal to land.
 const RENEWED_ELSEWHERE_WAIT_MS = [250, 750, 1500];
 
 async function currentGitHubToken(auth: Auth, accountId: string, userId: string) {
+  let unavailable = false;
   try {
-    const { accessToken, accessTokenExpiresAt } = await renewingAccount(accountId, () =>
-      auth.api.getAccessToken({ body: { accountId, userId } }),
+    const { accessToken, accessTokenExpiresAt } = await renewingAccount(
+      accountId,
+      () => auth.api.getAccessToken({ body: { accountId, userId } }),
+      () => (unavailable = true),
     );
     // Still expired means the renewal didn't happen (src/github/user-tokens.ts): GitHub would
     // only answer 401. A forgotten token comes back empty.
-    if (!accessToken || isExpired(accessTokenExpiresAt)) return null;
-    return accessToken;
+    if (!accessToken || isExpired(accessTokenExpiresAt)) return { token: null, unavailable };
+    return { token: accessToken, unavailable };
   } catch {
-    return null;
+    return { token: null, unavailable };
   }
 }
 

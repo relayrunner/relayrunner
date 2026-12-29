@@ -2,10 +2,12 @@ import { toWebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import { createAuth } from "../auth/auth.ts";
-import { createDb } from "../db/index.ts";
+import { eq } from "drizzle-orm";
+import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { GitHubInstallation } from "./github.ts";
 import { syncMembershipsFromGitHub } from "./memberships.ts";
+import { sealGitHubToken } from "./user-tokens.ts";
 import * as testing from "../testing.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
 
@@ -31,7 +33,10 @@ beforeEach(() => {
     reads += 1;
     const token = new Headers(init?.headers).get("authorization")?.replace("Bearer ", "") ?? "";
     const status = failing.get(token);
-    if (status) return Promise.resolve(new Response("{}", { status }));
+    if (status) {
+      const headers = new Headers(status === 403 ? { "x-ratelimit-remaining": "0" } : {});
+      return Promise.resolve(new Response("{}", { status, headers }));
+    }
     const installations = visibleTo.get(token) ?? [];
     return Promise.resolve(Response.json({ total_count: installations.length, installations }));
   });
@@ -288,6 +293,109 @@ describe("membership from GitHub (#317)", () => {
       expect((await read()).status).toBe(200);
       expect((await read()).status).toBe(200);
       expect(reads).toBe(1);
+    });
+
+    // Someone removed on GitHub could use up their own rate limit so the check never succeeds.
+    test.each([
+      ["rate-limits (403)", 403, 23, 25, 503, "GITHUB_RATE_LIMITED"],
+      ["rate-limits (429)", 429, 23, 25, 503, "GITHUB_RATE_LIMITED"],
+      ["is down (502)", 502, 6 * 24, 8 * 24, 502, "GITHUB_UNAVAILABLE"],
+    ])(
+      "access lost while GitHub %s ends at a limit",
+      async (_, answer, keptHours, endedHours, status, code) => {
+        const { user, githubToken, read, age } = await setUp();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        visibleTo.set(githubToken, []);
+        failing.set(githubToken, answer);
+        await age(keptHours * 60 * 60 * 1000);
+        expect((await read()).status).toBe(200);
+
+        // The second read answers from the first's result, without asking GitHub again.
+        await age(endedHours * 60 * 60 * 1000);
+        reads = 0;
+        for (const response of [await read(), await read()]) {
+          expect(response.status).toBe(status);
+          expect(await response.json()).toMatchObject({ error: { code } });
+          // Still signed in, so it works again once GitHub answers.
+          expect(response.headers.getSetCookie().join()).not.toContain("session_token");
+        }
+        expect(reads).toBe(0);
+
+        // Nobody is taken out until GitHub answers.
+        expect(await roles(user.id)).toHaveLength(1);
+      },
+    );
+
+    test("never synced and GitHub down refuses access, until GitHub answers", async () => {
+      const { user, githubToken, read } = await setUp();
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await env.DB.prepare('update "user" set installations_synced_at = null where id = ?')
+        .bind(user.id)
+        .run();
+      failing.set(githubToken, 502);
+      expect((await read()).status).toBe(502);
+      failing.delete(githubToken);
+      vi.useFakeTimers({ now: Date.now() + 6 * 60 * 1000, toFake: ["Date"] });
+      try {
+        expect((await read()).status).toBe(200);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    // Eight hours on, the user token has run out and `answer` is what renewing it gets.
+    const expireToken = async (userId: string, answer: () => Response) => {
+      await createDb(env.DB)
+        .update(schema.account)
+        .set({
+          accessTokenExpiresAt: new Date(Date.now() - 60_000),
+          refreshToken: await sealGitHubToken(env.BETTER_AUTH_SECRET, "ghr_good"),
+        })
+        .where(eq(schema.account.userId, userId));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const otherFetch = globalThis.fetch;
+      vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        return url === "https://github.com/login/oauth/access_token"
+          ? answer()
+          : otherFetch(input, init);
+      });
+    };
+
+    test.each([
+      ["answers 429", () => new Response("restricted", { status: 429 })],
+      ["answers 502", () => new Response("bad gateway", { status: 502 })],
+      [
+        "can't be reached",
+        () => {
+          throw new TypeError("Network connection lost.");
+        },
+      ],
+    ])("a token renewal GitHub %s keeps access", async (_, answer) => {
+      const { user, read, age } = await setUp();
+      await age(2 * 60 * 60 * 1000);
+      await expireToken(user.id, answer);
+      const syncedAt = () =>
+        env.DB.prepare('select installations_synced_at as at from "user" where id = ?')
+          .bind(user.id)
+          .first<{ at: number }>();
+      const before = await syncedAt();
+      expect((await read()).status).toBe(200);
+      // Not counted as a check, so GitHub is asked again once it's back.
+      expect(await syncedAt()).toEqual(before);
+    });
+
+    test.each([
+      ["refused", () => Response.json({ error: "bad_refresh_token" })],
+      ["refused with a 500", () => Response.json({ error: "bad_refresh_token" }, { status: 500 })],
+      ["answered 403", () => new Response("forbidden", { status: 403 })],
+    ])("a token renewal GitHub %s ends the session", async (_, answer) => {
+      const { user, read, age } = await setUp();
+      await age(2 * 60 * 60 * 1000);
+      await expireToken(user.id, answer);
+      const response = await read();
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({ error: { code: "GITHUB_ACCESS_UNVERIFIED" } });
     });
   });
 

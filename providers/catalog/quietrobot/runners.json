@@ -1,0 +1,54 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://www.quietrobot.ai/docs/sandboxes/github-runners",
+  "note": "Auto always picks a sized label (a bare quietrobot is whatever default the account set), on the quietrobot-full image, which is Ubuntu 24.04 where the others are 26.04.",
+  "grid": [
+    {
+      "platform": "linux",
+      "variant": "Eco",
+      "runners": [
+        {
+          "label": "quietrobot-2cpu"
+        },
+        {
+          "label": "quietrobot-4cpu"
+        },
+        {
+          "label": "quietrobot-8cpu"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Performance",
+      "runners": [
+        {
+          "label": "quietrobot-performance-2cpu"
+        },
+        {
+          "label": "quietrobot-performance-4cpu"
+        },
+        {
+          "label": "quietrobot-performance-8cpu"
+        }
+      ]
+    },
+    {
+      "platform": "linux",
+      "variant": "Ultra",
+      "runners": [
+        {
+          "label": "quietrobot-ultra"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "quietrobot-full-2cpu",
+      "4": "quietrobot-full-4cpu",
+      "8": "quietrobot-full-8cpu"
+    }
+  },
+  "quote": "quietrobot-2cpu"
+}

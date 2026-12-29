@@ -74,6 +74,8 @@ An org that hasn't accepted the main App's Organization Administration (Read) ge
 
 Better Auth uses the App's OAuth client as its GitHub provider (`GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`), so signing in to RelayRunner is authorizing the App. The callback URL is `<BETTER_AUTH_URL>/api/auth/callback/github`. The user token from sign-in lists the user's installations (`GET /user/installations`), which decides which workspaces they're a member of (`apps/api/src/github/memberships.ts`), and reads a personal account's billing (above).
 
+A workspace request checks that list again once it's over an hour old. While GitHub can't be read, people keep the access they had for up to 7 days after the last successful check, or 24 hours when GitHub refuses the check because of its rate limit. After that, requests answer `GITHUB_UNAVAILABLE` or `GITHUB_RATE_LIMITED` until GitHub answers, without signing anyone out.
+
 ## URLs
 
 - Webhook URL: `https://webhooks.relayrunner.app/api/webhooks/github` (the `apps/webhooks` Worker, see its [README](../apps/webhooks/README.md)).

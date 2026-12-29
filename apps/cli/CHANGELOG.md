@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.45.0
+
+### Minor Changes
+
+- 8419d87: Add bead as a runner cloud.
+
 ## 0.44.2
 
 ### Patch Changes

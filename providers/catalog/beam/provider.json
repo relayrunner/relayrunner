@@ -5,7 +5,7 @@
   "summary": "Linux x64 runners for GitHub Actions on AMD Ryzen, each job on a fresh VM, billed per second.",
   "labels": "beam-<n>vcpu-ubuntu-2404",
   "example": "beam-4vcpu-ubuntu-2404",
-  "setup": "In Beam's dashboard, open Virtual Machines, then GitHub Runners, and select Connect GitHub to install its GitHub App on an organization or a personal account.",
+  "setup": "In Beam's dashboard, open Virtual Machines, then GitHub Runners, and select Connect GitHub to install its GitHub App.",
   "dashboardUrl": "https://platform.beam.cloud/vms?tab=runners",
   "docsUrl": "https://docs.beam.cloud/v2/vm/github-runners",
   "hidden": true,
@@ -15,5 +15,13 @@
   "routing": {
     "labelPrefixes": ["beam-"],
     "appSlug": "^beam-runners$"
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://platform.beam.cloud/settings/api-keys",
+    "tokenHelp": "Create an API key in Beam and paste it. Beam's keys all have full access to your workspace. RelayRunner only reads with it.",
+    "reads": "How full your Beam workspace is, so jobs go to the next step in your runner order when Beam is full, paused or out of credit.",
+    "limitsOnly": true,
+    "githubOrganization": true
   }
 }

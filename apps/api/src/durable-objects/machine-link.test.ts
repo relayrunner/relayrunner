@@ -58,6 +58,7 @@ vi.mock("../reports/run-job.ts", () => ({ runJob: async () => undefined }));
 const { ROUTE_TTL_MS } = await import("../routing/routing.ts");
 const { MachineLink, CLAIM_CHECK_MS, CONNECT_WITHIN_MS, STOP_WAIT_MS } =
   await import("./machine-link.ts");
+const { setMachinePaused } = await import("../machines/machines.ts");
 
 function memoryCtx() {
   const data = new Map<string, unknown>();
@@ -126,6 +127,19 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
     // Kept to tell the CLI to stop the runner, since it's offline.
     expect([...state.data.keys()]).toEqual(["gone:r1"]);
+  });
+
+  test("a runner counts as connecting until checkClaim had time to send its job elsewhere", async () => {
+    const connecting = (rest: object) => {
+      state.data.set("sent:r1", sent(rest));
+      return link.connecting("r1", 42);
+    };
+    const ago = (ms: number) => ({ sentAt: Date.now() - ms });
+    expect(await connecting(ago(CONNECT_WITHIN_MS + CLAIM_CHECK_MS))).toBe(true);
+    expect(await connecting(ago(CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS))).toBe(false);
+    expect(await connecting({ jobId: 43 })).toBe(false);
+    expect(await connecting({ ended: true })).toBe(false);
+    expect(await connecting({ runnerGone: true })).toBe(false);
   });
 
   test("a runner still connected to GitHub keeps the job", async () => {
@@ -523,6 +537,51 @@ describe("MachineLink: sockets the gateway closed", () => {
     );
     expect(ws.deserializeAttachment()).toEqual(before);
     expect(activity.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("MachineLink: pausing a machine", () => {
+  const socket = () => {
+    let session: object = { machineId: "m1", connectedAt: Date.now(), lastHeardAt: Date.now() };
+    return {
+      readyState: WebSocket.OPEN,
+      send: vi.fn(),
+      deserializeAttachment: () => structuredClone(session),
+      serializeAttachment: (next: object) => {
+        session = structuredClone(next);
+      },
+    };
+  };
+  const hello = JSON.stringify({
+    v: 1,
+    type: "hello",
+    machineId: "m1",
+    os: "macos",
+    arch: "arm64",
+    runnerVersion: "2.330.0",
+  });
+
+  test("a CLI that was offline for the resume hears of it on its next connect", async () => {
+    const env = await createTestEnv();
+    const db = createDb(env.DB);
+    await db.insert(schema.machine).values({ id: "m1", name: "Mac", pausedAt: new Date() });
+    const sockets: ReturnType<typeof socket>[] = [];
+    const ctx = { ...memoryCtx().ctx, getWebSockets: () => sockets };
+    const link = new MachineLink(ctx as never, env as never);
+    const connect = async () => {
+      const ws = socket();
+      sockets.splice(0, 1, ws);
+      await link.webSocketMessage(ws as never, hello);
+      return ws.send.mock.calls.map(([frame]) => JSON.parse(frame as string));
+    };
+    expect(await connect()).toEqual([{ v: 1, type: "paused", paused: true, by: null }]);
+
+    sockets.length = 0;
+    await setMachinePaused(db, "m1", false, { userId: null, via: "cli" });
+    await link.notifyPaused(false, null);
+
+    expect(await connect()).toEqual([{ v: 1, type: "paused", paused: false, by: null }]);
+    expect(await connect()).toEqual([]);
   });
 });
 

@@ -41,7 +41,12 @@ Each install is its own workspace, so installing the App on another org adds one
 
 ## Emails
 
-A few service emails come from `noreply@send.relayrunner.app`. Occasional product emails come separately, and each has an unsubscribe link.
+RelayRunner sends email from two domains:
+
+- **`send.relayrunner.app`**: service emails, such as [alerts](/docs/dashboard/alerts) and the ones below.
+- **`send.relayrunner.dev`**: occasional product emails. Each has an unsubscribe link.
+
+If your company filters incoming email, allow both.
 
 | Email                       | Sent to                    | When                                                                                                              |
 | --------------------------- | -------------------------- | ----------------------------------------------------------------------------------------------------------------- |

@@ -93,6 +93,26 @@ async function job(
   });
 }
 
+/** A routed job: its timing row, and the workflow_job row with GitHub's status. */
+async function routedJob(queuedAt: number, status: string, row: Parameters<typeof job>[1] = {}) {
+  const id = (ids += 1);
+  await job(queuedAt, { id, ...row });
+  await db.insert(schema.workflowJob).values({
+    id,
+    installationId: workspace.installationId,
+    repositoryId: 1,
+    repositoryFullName: "acme/api",
+    runId: id,
+    runAttempt: 1,
+    kind: "job",
+    headSha: "abc",
+    name: "test",
+    labels: [row.label ?? DEPOT],
+    status,
+    githubCreatedAt: new Date(queuedAt),
+  });
+}
+
 /** One 15-minute check and the emails it sends. */
 async function sweep(now: number) {
   send.mockClear();
@@ -131,6 +151,14 @@ test("emails once when a provider stops starting jobs, one email for all its run
       url: expect.stringMatching(/\/router\?workspace=acme$/),
     },
   ]);
+});
+
+test("names a low balance as the likely cause on Runloft", async () => {
+  for (const waited of [25, 20, 12])
+    await job(start - waited * MIN, { label: "runloft-ubuntu-24.04-4cpu" });
+  const [email] = await sweep(start);
+  expect(email!.subject).toBe("Runloft isn't starting your jobs (Acme)");
+  expect(email!.text).toContain("A low Runloft balance is a likely cause");
 });
 
 test("clears once a job starts, and stays open while the Router can't be asked", async () => {
@@ -172,6 +200,23 @@ test("reads one row for all the jobs that got going, and every job that didn't",
   ]);
   expect(asked.filter((signal) => signal.missed)).toHaveLength(3);
   expect([...states.values()]).toMatchObject([{ misses: 3 }]);
+});
+
+test("a job held by an approval or a concurrency group didn't miss", async () => {
+  await routedJob(start - 25 * MIN, "waiting");
+  await routedJob(start - 20 * MIN, "waiting");
+  await routedJob(start - 12 * MIN, "pending");
+  expect(await sweep(start)).toEqual([]);
+  expect(states.size).toBe(0);
+});
+
+test("routed jobs that finished without a runner still miss", async () => {
+  for (const waited of [25, 24, 23])
+    await routedJob(start - waited * MIN, "completed", {
+      conclusion: "cancelled",
+      completedAt: new Date(start - MIN),
+    });
+  expect(await sweep(start)).toHaveLength(1);
 });
 
 test("a job that ran its steps and failed got going", async () => {

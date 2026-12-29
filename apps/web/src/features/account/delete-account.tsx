@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useRouter } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { Trash2Icon } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -51,7 +51,9 @@ function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
   const [typed, setTyped] = useState("");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const blocked = plan.data?.lastMember.some((workspace) => !workspace.canDelete) ?? false;
+  const blocked =
+    plan.isSuccess &&
+    (plan.data.renewing.length > 0 || plan.data.lastMember.some((w) => !w.canDelete));
   const ready = plan.isSuccess && !blocked && typed.trim().toLowerCase() === CONFIRM_TEXT;
 
   function toggle(id: string, deleteIt: boolean) {
@@ -168,11 +170,48 @@ const names = (list: { name: string }[]) =>
     list.map((workspace) => workspace.name),
   );
 
-/** The last member of workspaces they don't manage on GitHub: someone else has to act first. */
+/** What has to happen before the account can go. */
 function Blocked({ plan }: { plan: AccountDeletionPlan }) {
   const stuck = plan.lastMember.filter((workspace) => !workspace.canDelete);
+  const renewing = plan.renewing.filter((workspace) => !stuck.some((w) => w.id === workspace.id));
   return (
-    <p className="text-sm">
+    <div className="grid gap-4 text-sm">
+      {stuck.length > 0 && <Unmanaged stuck={stuck} />}
+      {renewing.length > 0 && <Renewing workspaces={renewing} />}
+    </div>
+  );
+}
+
+/** Paid plans that would keep charging with nobody left to cancel them. */
+function Renewing({ workspaces }: { workspaces: AccountDeletionPlan["renewing"] }) {
+  return (
+    <div className="grid gap-2">
+      <p>
+        Cancel the paid plan first, so your card isn't charged again. Open the Plan page, choose{" "}
+        <span className="font-medium">Manage billing</span> and cancel there. You can delete your
+        account right after.
+      </p>
+      <ul className="grid list-disc gap-1 pl-5">
+        {workspaces.map((workspace) => (
+          <li key={workspace.id}>
+            <Link
+              to="/settings/plan"
+              search={{ workspace: workspace.id }}
+              className="underline underline-offset-4"
+            >
+              Plan page for {workspace.name}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** The last member of workspaces they don't manage on GitHub: someone else has to act first. */
+function Unmanaged({ stuck }: { stuck: AccountDeletionPlan["lastMember"] }) {
+  return (
+    <p>
       You're the only member of {names(stuck)}, and only an owner of the GitHub organization can
       remove {stuck.length === 1 ? "it" : "them"}. Ask an owner to uninstall the RelayRunner GitHub
       App, or have someone else from the organization sign in first. Then you can delete your

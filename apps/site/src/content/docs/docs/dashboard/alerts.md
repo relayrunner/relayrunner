@@ -21,6 +21,8 @@ A machine that's skipped because its jobs keep failing in setup, such as one wit
 
 When many more jobs can't be routed after the first email, the first reminder comes early and says how many. That takes 25 more jobs, or 5 times as many as the first email said if that's higher.
 
+If an email you expected never arrived, check your spam folder and [allow our sending domains](/docs/dashboard/workspaces#emails).
+
 ## When jobs wait a long time
 
 The email's subject says what the jobs wait for and how long the longest has waited, such as "build-mac is busy, so 12 jobs have waited up to 2 hours". The email gives the likely reason and what to do about it:

@@ -13,7 +13,9 @@ import {
   waitForJob,
 } from "../routing/runner-protocol.ts";
 import {
+  endReason,
   jobStillQueued,
+  MAX_END_TRIES,
   STRANDED_MESSAGES,
   strandedRunnerName,
   type StrandedReason,
@@ -34,6 +36,8 @@ export interface StrandedWork {
 
 // How long the runner waits for GitHub to offer it the job.
 const WAIT_FOR_JOB_MS = 2 * 60_000;
+// How long after a try that didn't end the job the next one goes.
+const RETRY_MS = 60_000;
 
 // One per route whose job no machine can take (src/routing/stranded-jobs.ts), addressed by route id. Acts
 // as a one-job runner on the route's label: claims the job and fails it with the reason, so the
@@ -50,10 +54,18 @@ export class StrandedJob extends AppObject {
   async alarm() {
     const work = await this.ctx.storage.get<StrandedWork>("work");
     if (!work) return;
-    await this.ctx.storage.delete("work");
-    let result: string;
+    // The Router tries an added runner's job again itself (Router.checkAddedJob).
+    const limit = work.label && work.reason !== "paused" ? 1 : MAX_END_TRIES;
+    // Counted before trying, so a try cut off by a reset counts too.
+    const tries = ((await this.ctx.storage.get<number>("tries")) ?? 0) + 1;
+    if (tries > limit) {
+      await this.ctx.storage.delete("work");
+      return;
+    }
+    await this.ctx.storage.put("tries", tries);
+    let outcome: Outcome;
     try {
-      result = await traced(
+      outcome = await traced(
         "stranded.end",
         {
           "relayrunner.route_id": work.routeId,
@@ -63,23 +75,33 @@ export class StrandedJob extends AppObject {
         () => endJob(this.env, work),
       );
     } catch (error) {
-      result = "error";
+      outcome = { result: "error" };
       log.error("stranded.not_ended", "stranded job not ended", { ...work, error });
     }
-    log.info("stranded.ended", "stranded job", { ...work, result });
+    const { result } = outcome;
+    if ((result === "error" || result === "no_job") && tries < limit)
+      await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+    else await this.ctx.storage.delete("work");
+    log.info("stranded.ended", "stranded job", { ...work, ...outcome, tries });
   }
 }
 
-async function endJob(env: Env, work: StrandedWork) {
+// How a try went, and for an ended job the reason its message gave.
+type Outcome = { result: string; reason?: StrandedReason };
+
+async function endJob(env: Env, work: StrandedWork): Promise<Outcome> {
   const db = createDb(env.DB);
   const token = await appInstallationToken(env, work.installationId);
-  if (!(await jobStillQueued(db, async () => token, work.repo, work.jobId))) return "not_queued";
+  if (!(await jobStillQueued(db, async () => token, work.repo, work.jobId)))
+    return { result: "not_queued" };
   const [{ jit, scope }, version] = await Promise.all([
     mintRepoFirst(
       token,
       work.repo,
       {
-        name: strandedRunnerName(work.routeId),
+        // A try cut off by a reset leaves its runner registered, and GitHub refuses a second
+        // one with the same name.
+        name: `${strandedRunnerName(work.routeId)}-${Date.now().toString(36)}`,
         labels: [work.label ?? routeLabel(work.routeId)],
       },
       {
@@ -95,11 +117,13 @@ async function endJob(env: Env, work: StrandedWork) {
   try {
     await client.openSession();
     const request = await waitForJob(client, WAIT_FOR_JOB_MS);
-    if (!request) return "no_job";
+    if (!request) return { result: "no_job" };
     const job = await client.claim(request);
     registered = false;
-    await client.complete(job, "failed", { error: STRANDED_MESSAGES[work.reason] });
-    return "ended";
+    // The job is claimed, so it has to end even when its run can't be read.
+    const reason = await endReason(db, work).catch(() => work.reason);
+    await client.complete(job, "failed", { error: STRANDED_MESSAGES[reason] });
+    return { result: "ended", reason };
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));
     // A runner left registered could take a job nobody answers, so try twice.

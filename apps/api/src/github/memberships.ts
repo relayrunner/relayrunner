@@ -2,7 +2,7 @@ import { recordEvent } from "../ingest/activity-log.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
-import { GitHubError } from "./github-api.ts";
+import { GitHubError, GitHubRateLimitError } from "./github-api.ts";
 import { type GitHubInstallation, listUserInstallations } from "./github.ts";
 import {
   ensureWorkspace,
@@ -29,6 +29,16 @@ import { log } from "../log.ts";
 export const SYNC_INTERVAL_MS = 5 * 60 * 1000;
 /** How old memberships can get before a workspace request has GitHub confirm them first. */
 export const RECHECK_AFTER_MS = 60 * 60 * 1000;
+/**
+ * How long after their last sync memberships still count while GitHub can't be read. Shorter when
+ * GitHub refuses the read for its rate limit, which people share with their own tokens and so can
+ * use up themselves.
+ */
+const KEEP_FOR_MS = {
+  unavailable: 7 * 24 * 60 * 60 * 1000,
+  rate_limited: 24 * 60 * 60 * 1000,
+};
+type Unreadable = keyof typeof KEEP_FOR_MS;
 
 export interface SyncResult {
   /** Workspaces the user was added to. */
@@ -59,35 +69,39 @@ export async function syncMembershipsFromGitHub(
 /**
  * Before a workspace request: once memberships are older than RECHECK_AFTER_MS, sync them from
  * GitHub first. "unverified" when GitHub can't vouch for the user any more (no token, or GitHub
- * refused it): the caller refuses the request until they sign in again, which syncs. A GitHub
- * outage ("unavailable") keeps the memberships as they are, and is retried after a few minutes.
+ * refused it): the caller refuses the request until they sign in again, which syncs. When GitHub
+ * can't be read, the memberships are "kept" as they are and GitHub is asked again after a few
+ * minutes, until the last sync is older than KEEP_FOR_MS: then the answer is why it couldn't be
+ * read, and the caller refuses the request.
  */
 export async function recheckMemberships(
   auth: Auth,
   db: Db,
   userId: string,
   syncedAt?: Date | null,
-): Promise<"fresh" | "synced" | "unverified" | "unavailable"> {
+): Promise<"fresh" | "synced" | "kept" | "unverified" | Unreadable> {
   // The workspace lookup can supply this, including null for a user who has never synced.
   if (syncedAt === undefined) syncedAt = await lastSynced(db, userId);
   const now = Date.now();
   if (syncedAt && now - syncedAt.getTime() < RECHECK_AFTER_MS) return "fresh";
-  if ((unavailableUntil.get(userId) ?? 0) > now) return "unavailable";
+  // Someone who never synced has no memberships GitHub ever confirmed, so there are none to keep.
+  const keepOr = (reason: Unreadable) =>
+    syncedAt && now - syncedAt.getTime() < KEEP_FOR_MS[reason] ? "kept" : reason;
+  const last = lastUnreadable.get(userId);
+  if (last && last.until > now) return keepOr(last.reason);
   const installations = await readInstallations(auth, db, userId);
   if (Array.isArray(installations)) {
-    unavailableUntil.delete(userId);
+    lastUnreadable.delete(userId);
     await syncMemberships(db, userId, installations);
     return "synced";
   }
-  if (installations === "unavailable") {
-    unavailableUntil.set(userId, now + SYNC_INTERVAL_MS);
-    return "unavailable";
-  }
-  return "unverified";
+  if (installations === "unverified") return "unverified";
+  lastUnreadable.set(userId, { reason: installations, until: now + SYNC_INTERVAL_MS });
+  return keepOr(installations);
 }
 
-// Users whose last recheck found GitHub down, until when to leave them be. Per isolate.
-const unavailableUntil = new Map<string, number>();
+// Users whose last recheck couldn't read GitHub, why, and until when to leave them be. Per isolate.
+const lastUnreadable = new Map<string, { reason: Unreadable; until: number }>();
 
 async function lastSynced(db: Db, userId: string) {
   const [row] = await db
@@ -100,15 +114,17 @@ async function lastSynced(db: Db, userId: string) {
 
 /**
  * The installations the user's GitHub token can see. "unverified" without a usable token or when
- * GitHub refuses it (revoked or expired), "unavailable" when GitHub doesn't answer.
+ * GitHub refuses it (revoked or expired), "rate_limited" when GitHub answers 403 or 429,
+ * and "unavailable" when GitHub doesn't answer, here or when renewing the token.
  */
 async function readInstallations(
   auth: Auth,
   db: Db,
   userId: string,
-): Promise<GitHubInstallation[] | "unverified" | "unavailable"> {
-  const token = await userGitHubToken(auth, db, userId);
-  if (!token) return "unverified";
+): Promise<GitHubInstallation[] | "unverified" | Unreadable> {
+  let unavailable = false;
+  const token = await userGitHubToken(auth, db, userId, () => (unavailable = true));
+  if (!token) return unavailable ? "unavailable" : "unverified";
   try {
     return await listUserInstallations(token);
   } catch (error) {
@@ -119,7 +135,9 @@ async function readInstallations(
       "membership sync skipped: GitHub installations unreadable",
       { userId, status, error },
     );
-    return status === 401 ? "unverified" : "unavailable";
+    if (status === 401) return "unverified";
+    // A 403 that isn't marked as the rate limit is still GitHub refusing this person.
+    return error instanceof GitHubRateLimitError || status === 403 ? "rate_limited" : "unavailable";
   }
 }
 

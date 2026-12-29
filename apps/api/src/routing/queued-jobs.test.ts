@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { claimedByQueued, type IdleAdded } from "./queued-jobs.ts";
+import { createDb, schema } from "../db/index.ts";
+import * as testing from "../testing.ts";
+import { claimedByQueued, type IdleAdded, othersQueuedOn, queuedJobs } from "./queued-jobs.ts";
 
 const runner = (id: string, labels: string[], more: Partial<IdleAdded> = {}): IdleAdded => ({
   machine: { id, name: id, online: true, state: "idle", labels },
@@ -51,4 +53,49 @@ describe("claimedByQueued", () => {
       new Set(["org"]),
     );
   });
+});
+
+// One job per status on `labels`. A null status is a job with no workflow_job row.
+async function storedJobs(labels: string[], statuses: (string | null)[]) {
+  const env = await testing.createTestEnv();
+  const db = createDb(env.DB);
+  const { cookie } = await testing.signIn(env);
+  const { workspace } = await testing.createWorkspace(env, cookie, "Acme", "acme");
+  const { installationId } = workspace;
+  const now = Date.now();
+  for (const [index, status] of statuses.entries()) {
+    const id = index + 1;
+    const row = {
+      id,
+      installationId,
+      repositoryId: id,
+      repositoryFullName: "acme/api",
+      runId: id,
+      runAttempt: 1,
+      name: "deploy",
+      labels,
+    };
+    await db.insert(schema.jobTiming).values({ ...row, queuedAt: new Date(now - 1000 + id) });
+    if (status)
+      await db
+        .insert(schema.workflowJob)
+        .values({ ...row, kind: "job", headSha: "abc", status, githubCreatedAt: new Date(now) });
+  }
+  return { db, installationId, now };
+}
+
+test("a job held by an approval or a concurrency group takes no idle runner", async () => {
+  const { db, installationId, now } = await storedJobs(
+    ["self-hosted", "linux"],
+    ["waiting", "pending", "queued", null],
+  );
+  const queued = await queuedJobs(db, installationId, now);
+  expect(queued.map((job) => job.repositoryId)).toEqual([3, 4]);
+});
+
+test("a held job on an added runner's own label isn't another queued job", async () => {
+  const label = "rr-runner-0a1b2c3d";
+  const { db, installationId, now } = await storedJobs([label], ["waiting", "pending", "queued"]);
+  expect(await othersQueuedOn(db, installationId, label, 3, now)).toBe(false);
+  expect(await othersQueuedOn(db, installationId, label, 1, now)).toBe(true);
 });
