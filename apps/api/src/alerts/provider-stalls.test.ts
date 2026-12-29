@@ -93,6 +93,26 @@ async function job(
   });
 }
 
+/** A routed job: its timing row, and the workflow_job row with GitHub's status. */
+async function routedJob(queuedAt: number, status: string, row: Parameters<typeof job>[1] = {}) {
+  const id = (ids += 1);
+  await job(queuedAt, { id, ...row });
+  await db.insert(schema.workflowJob).values({
+    id,
+    installationId: workspace.installationId,
+    repositoryId: 1,
+    repositoryFullName: "acme/api",
+    runId: id,
+    runAttempt: 1,
+    kind: "job",
+    headSha: "abc",
+    name: "test",
+    labels: [row.label ?? DEPOT],
+    status,
+    githubCreatedAt: new Date(queuedAt),
+  });
+}
+
 /** One 15-minute check and the emails it sends. */
 async function sweep(now: number) {
   send.mockClear();
@@ -172,6 +192,23 @@ test("reads one row for all the jobs that got going, and every job that didn't",
   ]);
   expect(asked.filter((signal) => signal.missed)).toHaveLength(3);
   expect([...states.values()]).toMatchObject([{ misses: 3 }]);
+});
+
+test("a job held by an approval or a concurrency group didn't miss", async () => {
+  await routedJob(start - 25 * MIN, "waiting");
+  await routedJob(start - 20 * MIN, "waiting");
+  await routedJob(start - 12 * MIN, "pending");
+  expect(await sweep(start)).toEqual([]);
+  expect(states.size).toBe(0);
+});
+
+test("routed jobs that finished without a runner still miss", async () => {
+  for (const waited of [25, 24, 23])
+    await routedJob(start - waited * MIN, "completed", {
+      conclusion: "cancelled",
+      completedAt: new Date(start - MIN),
+    });
+  expect(await sweep(start)).toHaveLength(1);
 });
 
 test("a job that ran its steps and failed got going", async () => {

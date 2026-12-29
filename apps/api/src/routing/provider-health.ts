@@ -14,7 +14,7 @@
 import { MISSED_AFTER_MS, RUNNER_FAILED } from "../reports/job-sql.ts";
 import { isOtherTakeoverRunner, isTakeoverRunner, TAKEOVER_RUNNER_PREFIX } from "./labels.ts";
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
-import { and, eq, gte, isNull, max, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNull, max, or, sql } from "drizzle-orm";
 import { createDb, createReplicaDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { Unhealthy } from "./routing.ts";
@@ -22,6 +22,7 @@ import { log } from "../log.ts";
 import { DAY_MS } from "../time.ts";
 import { openStalls, recordStalls } from "../alerts/provider-stalls.ts";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
+import { OCCUPYING_STATUSES } from "./running-limits.ts";
 
 const table = schema.jobTiming;
 
@@ -236,6 +237,11 @@ const recentJobs = (env: Env, since: Date): Promise<SweepRow[]> =>
     })
     .from(table)
     .innerJoin(schema.workspace, eq(schema.workspace.installationId, table.installationId))
+    // Only unfinished jobs: a finished one's status is "completed", and it counts whatever it was.
+    .leftJoin(
+      schema.workflowJob,
+      and(eq(schema.workflowJob.id, table.id), isNull(table.completedAt)),
+    )
     .where(
       and(
         // Implied by queuedAt, but lets D1 use the completed_at index and the unfinished-jobs one.
@@ -243,6 +249,11 @@ const recentJobs = (env: Env, since: Date): Promise<SweepRow[]> =>
         gte(table.queuedAt, since),
         sql`json_array_length(${table.labels}) = 1`,
         sql`coalesce(${table.conclusion}, '') <> 'skipped'`,
+        // One held back by an approval or a concurrency group isn't waiting for a runner.
+        or(
+          isNull(schema.workflowJob.status),
+          inArray(schema.workflowJob.status, OCCUPYING_STATUSES),
+        ),
       ),
     )
     .groupBy(
