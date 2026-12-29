@@ -1,11 +1,13 @@
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { clearRepoFiles } from "../github/github-api.ts";
 import { clearInstallationTokens, keepInstallationToken } from "../github/github-app.ts";
 import { createTestEnv } from "../testing.ts";
 import { LintRunner } from "./lint-runner.ts";
 import { memoryState } from "./test-state.ts";
 
+// Test files share modules, so another one may have left "acme/app has no config" behind.
+beforeEach(clearRepoFiles);
 afterEach(() => {
   vi.unstubAllGlobals();
   clearInstallationTokens();
