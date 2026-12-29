@@ -18,6 +18,7 @@ import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
+import { runloft, runloftBalance, runloftJobs } from "./runloft.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
 
@@ -644,6 +645,73 @@ describe("bead", () => {
       },
     ]);
     expect(calls[2]!.url).toBe("https://api.bead.run/ci/github/jobs?installation_id=7");
+  });
+});
+
+describe("Runloft", () => {
+  const overview = {
+    month: "2026-12",
+    creditCents: 450,
+    freeMinutesLeft: 20,
+    freeMinutesTotal: 3000,
+    heldCents: 216,
+    activeJobs: 1,
+    queuedJobs: 3,
+    waitingJobs2: 1,
+    waitingJobs4: 2,
+    blockedReason: "insufficient_balance",
+  };
+  const job = {
+    id: 1,
+    repo: "Acme/web",
+    label: "runloft-ubuntu-24.04",
+    status: "queued",
+    blockedReason: null,
+    queuedAt: "2026-12-29T00:00:00Z",
+    htmlUrl: "https://github.com/Acme/web/actions/runs/9002/job/1",
+  };
+  const account = { account: "42" };
+
+  test("verify reads the jobs and the balance, and names the account its jobs are in", async () => {
+    const { fetcher, calls } = fakeFetch([json({ items: [job] }), json(overview)]);
+    expect(await runloft.verify(ctx(fetcher, account))).toEqual({ accountName: "Acme" });
+    expect(calls[0]!.url).toBe("https://runloft.dev/api/accounts/42/jobs?cursor=&status=");
+    expect(calls[1]!.url).toMatch(/\/api\/accounts\/42\/overview\?month=\d{4}-\d{2}$/);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    const none = fakeFetch([json({ items: [] }), json(overview)]);
+    expect(await runloft.verify(ctx(none.fetcher, account))).toEqual({ accountName: null });
+  });
+
+  test("refuses a bad token, and a sync stores nothing", async () => {
+    const { fetcher } = fakeFetch([json({ error: "unauthorized" }, 401), json(overview)]);
+    await expect(runloft.verify(ctx(fetcher, account))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await runloft.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the balance and which queued jobs it doesn't count yet", async () => {
+    const { fetcher } = fakeFetch([
+      json(overview),
+      json({
+        items: [
+          job,
+          { ...job, blockedReason: "insufficient_balance" },
+          { ...job, status: "claimed" },
+        ],
+      }),
+    ]);
+    expect(await runloftBalance(ctx(fetcher, account))).toEqual({
+      creditUsd: 4.5,
+      freeMinutes: 20,
+      heldUsd: 2.16,
+      waiting: [
+        { vcpus: 2, jobs: 1 },
+        { vcpus: 4, jobs: 2 },
+      ],
+      blocked: "insufficient_balance",
+    });
+    const jobs = await runloftJobs(ctx(fetcher, account));
+    expect(jobs.map(({ unread }) => unread)).toEqual([true, false, false]);
+    expect(jobs[0]).toMatchObject({ owner: "Acme", runId: 9002, label: "runloft-ubuntu-24.04" });
   });
 });
 

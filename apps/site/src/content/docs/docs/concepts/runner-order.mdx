@@ -201,6 +201,14 @@ Connect bead on its Connection tab (**Providers › bead › Connection**) with 
 
 When no later step can take the job, it waits in bead's queue. If all your credit together wouldn't cover the job, it fails with that reason instead. Without a connection, or if bead can't be reached or stops accepting the key, a bead step takes every job it can.
 
+## When your Runloft balance is low
+
+Runloft pays for jobs from your 3,000 free minutes a month, then from prepaid credit. To start a job, it sets aside the cost of 6 hours on that runner, and returns what the job doesn't use when it ends. That's $1.08 on 2 vCPU and $2.16 on 4 vCPU, so $5 of credit runs four 2 vCPU jobs at once, or two 4 vCPU jobs. Runloft leaves a job queued while the balance doesn't cover it.
+
+Connect Runloft on its Connection tab (**Providers › Runloft › Connection**) with a read-only API token and your Runloft account ID. An owner of the account finds both on Runloft's API tokens page: the ID is the number after `/accounts/` in the example command. The Router then sends a job to the next step when your balance doesn't cover it, counting the jobs that are running, waiting for credit or just sent there. It also skips Runloft while you're out of free minutes and credit, or at the monthly spend limit you set there.
+
+When no later step can take the job, it waits in Runloft's queue. Without a connection, or if Runloft can't be reached or stops accepting the token, a Runloft step takes every job it can.
+
 ## Groundbox usage
 
 Connect Groundbox on its Connection tab (**Providers › Groundbox › Connection**) with a Groundbox API key that has only the `account:read` and `billing:read` scopes. RelayRunner then tracks your Groundbox usage from Groundbox's own numbers: minutes used this month (the Free plan includes 3,000, plus $5 of credit), what each job cost, and your spend.

@@ -851,7 +851,7 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // What stops the provider from starting a job on this label yet, as its own account says
-// (src/providers/connections/beam-account.ts, bead-account.ts): null when it would start it or can't
+// (src/providers/connections/beam-account.ts, bead-account.ts, runloft-account.ts): null when it would start it or can't
 // be read. Only providers whose connection says how full they are ever say no.
 export type PlanRoomCheck = (
   key: HostedProviderId,
@@ -1329,7 +1329,7 @@ export async function decideRoute(
     ({ reason, running: full, room }) =>
       reason === "backed_up" ||
       (reason === "provider_full" &&
-        !(room?.cause === "credit" && room.needsUsd > room.totalUsd)) ||
+        !(room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity))) ||
       (reason === "running_limit" && !(full?.plan && full.needs > full.limit)),
   );
   if (queued >= 0) {

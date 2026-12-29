@@ -2067,7 +2067,7 @@ function freeMinutesWarning(
 function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const label = RUNNER_LABELS[key];
   const lost =
-    key === "boat" || key === "beam" || key === "bead"
+    key === "boat" || key === "beam" || key === "bead" || key === "runloft"
       ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
       : isFreeMinutesProvider(key)
         ? "so its free minutes aren't counted."

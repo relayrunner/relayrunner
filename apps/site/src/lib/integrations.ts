@@ -235,7 +235,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "Which runners does Runloft have?",
-        a: "Every account runs Linux x64 and Arm runners from 2 to 32 vCPU. Windows and macOS runners are turned on per account when you ask Runloft.",
+        a: "Linux x64 with 2 or 4 vCPU. Runloft lists prices for larger sizes, Arm, Windows and macOS, but doesn't run them yet.",
       },
     ],
   },

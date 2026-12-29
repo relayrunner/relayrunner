@@ -20,6 +20,14 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
+import {
+  readRunloftAccount,
+  RUNLOFT_TTL_MS,
+  runloftCredit,
+  runloftHeld,
+  type RunloftReading,
+  runloftSeen,
+} from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
 import {
   BEAD_TTL_MS,
@@ -455,6 +463,7 @@ export class Router extends AppObject {
   private avrea = new Recent<string, AvreaReading>(1_000);
   private bead = new Recent<string, BeadReading | null>(1);
   private beam = new Recent<string, BeamReading | null>(1);
+  private runloft = new Recent<string, RunloftReading | null>(1);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -765,6 +774,11 @@ export class Router extends AppObject {
       this.bead.get(job.workspaceId, BEAD_TTL_MS, () =>
         readBeadAccount(this.env, db, job.workspaceId),
       );
+    // The same for Runloft's balance.
+    const runloftAccount = () =>
+      this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
+        readRunloftAccount(this.env, db, job.workspaceId),
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -886,7 +900,9 @@ export class Router extends AppObject {
               ? beamHeld(await beamAccount())
               : key === "bead"
                 ? beadHeld(await beadAccount())
-                : null,
+                : key === "runloft"
+                  ? runloftHeld(await runloftAccount())
+                  : null,
       (key, peek) =>
         this.checkAccess(
           key,
@@ -936,7 +952,7 @@ export class Router extends AppObject {
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
-      // Only Beam's and bead's connections say whether the account has room for the job.
+      // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
       async (key, label) => {
         if (key === "beam") {
           const reading = await beamAccount();
@@ -946,6 +962,19 @@ export class Router extends AppObject {
             beamFull(reading, held, label),
           );
           return running && { reason: "running_limit", running };
+        }
+        if (key === "runloft") {
+          const reading = await runloftAccount();
+          if (!reading) return null;
+          await this.runningRoom.load();
+          const room = this.runningRoom.place(
+            pick,
+            job.runId,
+            label,
+            runloftSeen(reading),
+            (held) => runloftCredit(reading, held, label),
+          );
+          return room && { reason: "provider_full", room };
         }
         const reading = key === "bead" ? await beadAccount() : null;
         if (!reading) return null;

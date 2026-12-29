@@ -242,13 +242,14 @@ export const RunningLimit = z.object({
 export type RunningLimit = z.infer<typeof RunningLimit>;
 
 // provider_full: what the provider had no room in. For credit, what it sets aside to start the job,
-// what was free, and that with what's set aside for running jobs.
+// what was free, and that with what's set aside for running jobs, which is left out when the
+// provider may start the job without it.
 export const ProviderRoom = z.discriminatedUnion("cause", [
   z.object({
     cause: z.literal("credit"),
     needsUsd: z.number(),
     freeUsd: z.number(),
-    totalUsd: z.number(),
+    totalUsd: z.number().optional(),
   }),
   z.object({ cause: z.literal("size") }),
 ]);

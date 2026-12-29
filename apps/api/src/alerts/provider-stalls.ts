@@ -21,6 +21,12 @@ import type { StalledRunner } from "../routing/provider-health.ts";
 const KIND = "provider-stalled";
 const PREFIX = `${KIND}:`;
 
+// Providers whose jobs often wait for a reason the account can fix.
+const HINTS: Record<string, string> = {
+  runloft:
+    "A low Runloft balance is a likely cause: before Runloft starts a job, your free minutes and credit have to cover 6 hours of it ($1.08 on 2 vCPU, $2.16 on 4 vCPU) on top of what running jobs set aside. Add credit there, or connect Runloft on its provider page so the Router sends those jobs to the next runner.",
+};
+
 const stallKey = (workspaceId: string, { key, label }: { key: string; label: string }) =>
   `${PREFIX}${workspaceId}:${key}:${label.toLowerCase()}`;
 
@@ -98,6 +104,7 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
           labels: stalls.map((stall) => stall.label).toSorted(),
           misses: Math.max(...stalls.map((stall) => Number(stall.error) || 0)),
           skipping,
+          ...(HINTS[provider] && { hint: HINTS[provider] }),
         },
       },
     ];

@@ -48,6 +48,12 @@ vi.mock("../providers/connections/bead-account.ts", async (importOriginal) => ({
   readBeadAccount: bead.readBeadAccount,
 }));
 
+const runloft = vi.hoisted(() => ({ readRunloftAccount: vi.fn() }));
+vi.mock("../providers/connections/runloft-account.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../providers/connections/runloft-account.ts")>()),
+  readRunloftAccount: runloft.readRunloftAccount,
+}));
+
 const { Router } = await import("./router.ts");
 const { GitHubRateLimitError } = await import("../github/github-api.ts");
 
@@ -499,6 +505,61 @@ describe("Router: jobs wait for a full machine", () => {
       bead.readBeadAccount.mockResolvedValue(null);
       const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["bead"]));
+    });
+  });
+
+  describe("a Runloft step", () => {
+    const label = "runloft-ubuntu-24.04-4cpu";
+    const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
+      ...job(runId),
+      ...relayInputs({ runloft: [label], github }),
+    });
+    const account = (changes = {}) => ({
+      balance: {
+        creditUsd: 5,
+        freeMinutes: 0,
+        heldUsd: 0,
+        waiting: [],
+        blocked: null,
+        ...changes,
+      },
+      jobs: [],
+    });
+    beforeEach(async () => {
+      runloft.readRunloftAccount.mockReset().mockResolvedValue(account());
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "runloft" }, { key: "github" }] }))
+        .run();
+    });
+
+    test("relays that ask at once share the balance, from one reading", async () => {
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      const passedOn = sent.filter(({ runner }) => runner === "ubuntu-latest");
+      expect(passedOn).toHaveLength(1);
+      expect(passedOn[0]).toMatchObject({
+        skipped: [{ key: "runloft", reason: "provider_full", room: { cause: "credit" } }],
+      });
+      expect(runloft.readRunloftAccount).toHaveBeenCalledTimes(1);
+      const woken = new Router(state.ctx as never, env);
+      expect(await woken.route(hosted(4))).toMatchObject({ runner: "ubuntu-latest" });
+    });
+
+    test("a job nothing else takes waits there while any balance is left", async () => {
+      runloft.readRunloftAccount.mockResolvedValue(account({ creditUsd: 0.5 }));
+      expect(await router.route(hosted(1))).toMatchObject({ step: "github" });
+      expect(await router.route(hosted(2, []))).toMatchObject({ step: "runloft" });
+    });
+
+    test("is skipped out of credit, and takes every job when Runloft can't be read", async () => {
+      runloft.readRunloftAccount.mockResolvedValue(account({ creditUsd: 0 }));
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "runloft", reason: "provider_held", held: { reason: "out_of_credit" } }],
+      });
+      runloft.readRunloftAccount.mockResolvedValue(null);
+      const fresh = new Router(state.ctx as never, env);
+      const sent = await Promise.all([2, 3, 4].map((id) => fresh.route(hosted(id))));
+      expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set([label]));
     });
   });
 

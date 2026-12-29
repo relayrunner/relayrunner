@@ -133,6 +133,14 @@ test("emails once when a provider stops starting jobs, one email for all its run
   ]);
 });
 
+test("names a low balance as the likely cause on Runloft", async () => {
+  for (const waited of [25, 20, 12])
+    await job(start - waited * MIN, { label: "runloft-ubuntu-24.04-4cpu" });
+  const [email] = await sweep(start);
+  expect(email!.subject).toBe("Runloft isn't starting your jobs (Acme)");
+  expect(email!.text).toContain("A low Runloft balance is a likely cause");
+});
+
 test("clears once a job starts, and stays open while the Router can't be asked", async () => {
   for (const waited of [25, 20, 12]) await job(start - waited * MIN);
   await sweep(start);

@@ -14,5 +14,21 @@
   "routing": {
     "labelPrefixes": ["runloft-"],
     "appSlug": "runloft"
+  },
+  "billing": {
+    "token": "API token",
+    "tokenUrl": "https://runloft.dev/app/tokens",
+    "tokenHelp": "As an owner of this workspace's account on Runloft, open its API tokens page, create a token, and paste it. It starts with `rl_` and only reads. For the account ID, paste the web address in the example command on that page.",
+    "reads": "Your Runloft credit, free minutes left and what running jobs set aside, so jobs go to the next step in your runner order when the balance can't cover them yet.",
+    "options": [
+      {
+        "key": "account",
+        "label": "Account ID",
+        "pattern": "(?:^|\\/accounts\\/)(\\d+)(?:$|[/?#])",
+        "placeholder": "12345"
+      }
+    ],
+    "limitsOnly": true,
+    "githubOrganization": true
   }
 }
