@@ -954,6 +954,22 @@ describe("installation webhooks (queue consumer)", () => {
     expect(results).toEqual([{ full_name: listed[1]!.full_name }]);
   });
 
+  test("late news of an installation whose workspace was deleted makes no second one", async () => {
+    const old = installation();
+    await webhook("installation", { action: "created", installation: old });
+    // Its row stays while its jobs are deleted (src/operator/admin-delete.ts).
+    await env.DB.prepare("delete from workspace where installation_id = ?").bind(old.id).run();
+    const again = { ...old, id: installation().id };
+    await webhook("installation", { action: "created", installation: again });
+    await webhook("installation", { action: "new_permissions_accepted", installation: old });
+    const { results } = await env.DB.prepare(
+      "select w.installation_id from workspace w join github_installation i on i.id = w.installation_id where i.account_id = ?",
+    )
+      .bind(old.account!.id)
+      .all();
+    expect(results).toEqual([{ installation_id: again.id }]);
+  });
+
   test("someone who sees the new installation is in the same workspace, linked to its settings", async () => {
     const { githubToken, cookie } = await testing.signIn(env);
     const before = installation();

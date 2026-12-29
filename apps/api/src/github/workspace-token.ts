@@ -44,6 +44,5 @@ export async function workspaceInstallationToken(
   // Rebuilt here, since a rate limit decides how callers retry.
   if ("rateLimited" in answer)
     throw new GitHubRateLimitError(answer.message, undefined, answer.retryAfter);
-  keepInstallationToken(installationId, answer);
-  return answer.token;
+  return keepInstallationToken(installationId, answer).token;
 }

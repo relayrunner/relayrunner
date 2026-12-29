@@ -6,7 +6,7 @@ import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { getAppInstallation, mainAppJwt } from "./github-app.ts";
 import { GitHubError, GitHubRateLimitError } from "./github-api.ts";
-import { githubIdOf, installationIdOf } from "./installation-ids.ts";
+import { githubIdOf, installationIdsByGithubId } from "./installation-ids.ts";
 import { type GitHubInstallation, listUserInstallations } from "./github.ts";
 import {
   ensureWorkspace,
@@ -159,10 +159,11 @@ export async function syncMemberships(
   installations: GitHubInstallation[],
 ): Promise<SyncResult> {
   const wanted = new Map<string, number>();
+  const ours = await installationIdsByGithubId(db);
   for (const installation of installations) {
     // An enterprise install has no workspace to join (src/github/enterprise.ts).
     if (!installation.account?.login || installation.account.type === "Enterprise") continue;
-    let id: number | null = await installationIdOf(db, installation.id);
+    let id: number | null = ours.get(installation.id) ?? installation.id;
     let workspaceId: string | null = await workspaceIdForInstallation(db, id);
     if (!workspaceId) {
       id = await upsertInstallation(db, installation);

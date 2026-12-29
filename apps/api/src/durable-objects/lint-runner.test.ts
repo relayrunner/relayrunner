@@ -64,7 +64,12 @@ async function lintRunner(
   // Enough of a container for a lint to get as far as reading the commit.
   container: object = { running: false },
 ) {
-  keepInstallationToken(7, { token: "t", expiresAt: Date.now() + 3_600_000 });
+  keepInstallationToken(7, {
+    token: "t",
+    githubId: 7,
+    checkedAt: Date.now(),
+    expiresAt: Date.now() + 3_600_000,
+  });
   const state = memoryState();
   const ctx = { ...state.ctx, container };
   const testEnv = await createTestEnv(env);

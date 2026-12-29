@@ -38,6 +38,7 @@ import {
   upsertInstallation,
   findInstallationAndWorkspace,
 } from "../github/installations.ts";
+import { TOKEN_CHECK_S } from "../github/github-app.ts";
 import { githubIdOf, installationIdOf } from "../github/installation-ids.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
@@ -738,15 +739,15 @@ async function recordInstallation(
   const created = message.event === "installation" && message.action === "created";
   await ensureWorkspace(db, id, created ? installActor(message) : undefined);
   // Whoever installed the App owns its workspace (#317).
-  if (message.event === "installation" && message.action === "created" && message.senderId)
-    await recordInstaller(db, id, message.senderId);
+  if (created && message.senderId) await recordInstaller(db, id, message.senderId);
   // `created` lists every repo the installation can see; other actions carry none.
   if (message.event === "installation") {
     await upsertRepositories(db, id, message.repositories, observedAt);
-    if (message.action === "created") {
-      await removeUnlistedRepositories(db, id, observedAt);
-      // A new workspace's recent runs, so it has history to evaluate providers against.
-      await queueRunHistory(env, db, id);
+    if (created) {
+      if (message.repositories.length) await removeUnlistedRepositories(db, id, observedAt);
+      // A new workspace's recent runs, so it has history to evaluate providers against. Installed
+      // again, it waits until nobody still uses a token from before.
+      await queueRunHistory(env, db, id, id === installation.id ? 0 : TOKEN_CHECK_S);
     }
     return;
   }

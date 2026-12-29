@@ -129,8 +129,8 @@ export const verification = sqliteTable(
 
 // A workspace is Better Auth's organization, and one GitHub App installation (#315): installing the
 // App on an account or org makes its workspace. Uninstalling leaves it inactive, and installing again
-// moves it to the new installation. Name, slug and logo follow the account's login and avatar (src/github/installations.ts
-// ensureWorkspace). Users can't create one.
+// brings it back (src/github/installation-ids.ts). Name, slug and logo follow the account's login and
+// avatar (src/github/installations.ts ensureWorkspace). Users can't create one.
 export const workspace = sqliteTable(
   "workspace",
   {
@@ -908,7 +908,7 @@ export const jobRollupHour = sqliteTable(
 // what workspaces spent (REL-50): cost_micros and included_micros are job_timing's, so on Credits
 // the sale price charged, never what RelayRunner paid. Never purged, and no foreign key: before an
 // installation is deleted, everything its rollup would hold is written here in the same batch
-// (jobRollupFlush), and a reinstall finds it again by github_account_id, like cost_day and receipt.
+// (jobRollupFlush), and it can still be found by github_account_id, like cost_day and receipt.
 export const jobRollupDay = sqliteTable(
   "job_rollup_day",
   {
@@ -933,7 +933,7 @@ export const jobRollupDay = sqliteTable(
         table.ran,
       ],
     }),
-    // An account's spend history, across reinstalls.
+    // An account's spend history, also after its workspace was deleted.
     index("job_rollup_day_account_idx").on(table.githubAccountId, table.day),
   ],
 );

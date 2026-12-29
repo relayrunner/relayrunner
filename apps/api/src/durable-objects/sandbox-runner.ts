@@ -56,9 +56,6 @@ interface Launched extends SandboxWork {
   busyAt?: number;
 }
 
-// Installation tokens last an hour. One is reused across checks for a bit less than that.
-const TOKEN_REUSE_MS = 50 * 60_000;
-
 // One per queued sandbox-provider job, addressed by job id. Mints a one-job JIT runner on the
 // job's labels and has the provider's adapter (src/sandboxes) start a sandbox with it, in the
 // workspace's own account. While the workspace's pool is full it tries again every 30 seconds.
@@ -71,8 +68,6 @@ const TOKEN_REUSE_MS = 50 * 60_000;
 // The class is exported as ModalRunner too (src/index.ts): that's the name its Durable Object
 // binding has had since Modal was the only provider, and renaming it would need a migration.
 export class SandboxRunner extends AppObject {
-  private cachedToken?: { value: string; at: number };
-
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
   async start(work: SandboxWork): Promise<void> {
     if (await this.ctx.storage.get("started")) return;
@@ -100,7 +95,7 @@ export class SandboxRunner extends AppObject {
     let token: string | undefined;
     let scope: RunnerScope | undefined;
     try {
-      token = await this.token(work.installationId);
+      token = await appInstallationToken(this.env, work.installationId);
       // On the job's repo like machine runners, so the org's runner groups never keep GitHub from
       // handing it the job. Falls back to the org's default group.
       const [minted, saves] = await Promise.all([
@@ -227,13 +222,6 @@ export class SandboxRunner extends AppObject {
       );
   }
 
-  private async token(installationId: number) {
-    const now = Date.now();
-    if (!this.cachedToken || now - this.cachedToken.at > TOKEN_REUSE_MS)
-      this.cachedToken = { value: await appInstallationToken(this.env, installationId), at: now };
-    return this.cachedToken.value;
-  }
-
   private async watch(launched: Launched) {
     const now = Date.now();
     const lifetimeMs = now - launched.startedAt;
@@ -256,7 +244,7 @@ export class SandboxRunner extends AppObject {
     let token: string | undefined;
     let runner: RunnerState = "unknown";
     try {
-      token = await this.token(launched.installationId);
+      token = await appInstallationToken(this.env, launched.installationId);
       if (running) {
         const busy = await runnerBusy(token, launched.scope, launched.runnerId);
         runner = busy === null ? "gone" : busy ? "busy" : "idle";

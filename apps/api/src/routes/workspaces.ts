@@ -64,7 +64,7 @@ import {
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
-import { withGithubIds } from "../github/installation-ids.ts";
+import { githubIdOf } from "../github/installation-ids.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -125,12 +125,13 @@ const requireMember = createMiddleware<AppEnv>(async (c, next) => {
 export const workspaceRoutes = new Hono<AppEnv>()
   .get("/current", requireUser, requireWorkspace, async (c) => {
     const { workspace, role, db } = c.var;
-    const [installations, provider, trial, flags] = await Promise.all([
+    const [installations, githubId, provider, trial, flags] = await Promise.all([
       db
         .select()
         .from(schema.githubInstallation)
         .where(eq(schema.githubInstallation.id, workspace.installationId))
         .orderBy(asc(schema.githubInstallation.accountLogin)),
+      githubIdOf(db, workspace.installationId),
       // The runner provider this workspace speaks for, which gives it a Provider page.
       linkedProvider(db, workspace.id),
       workspaceTrial(db, workspace.id),
@@ -151,7 +152,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ownerPending,
       provider,
       trial,
-      installations: (await withGithubIds(db, installations)).map(present),
+      installations: installations.map((row) => present({ ...row, githubId })),
     });
   })
   // The enterprise each of the user's workspaces is in (null when none RelayRunner reads), for
