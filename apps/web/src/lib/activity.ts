@@ -4,6 +4,7 @@ import type {
   ActivityPage,
   ActivityQuery,
 } from "@relayrunner/activity";
+import { parseActivityCursor } from "@relayrunner/activity";
 import { api } from "@/lib/api";
 import { elapsed } from "@/lib/utils";
 
@@ -49,4 +50,45 @@ export function duration(job: Pick<ActivityJob, "startedAt" | "completedAt">, no
   if (!job.startedAt) return null;
   const end = job.completedAt ? Date.parse(job.completedAt) : now;
   return elapsed(end - Date.parse(job.startedAt));
+}
+
+/**
+ * The list the Activity page shows. `nextBefore` is where the next older page starts, and
+ * `extended` is set once older entries are wanted, so a refresh keeps the rows on screen.
+ */
+export type ActivityLog = ActivityPage & { filters: string; extended: boolean };
+
+/** The list after a refresh brings `page`, the newest page for `filters`. */
+export function refreshActivityLog(
+  log: ActivityLog,
+  page: ActivityPage,
+  filters: string,
+): ActivityLog {
+  const fresh = { ...page, filters, extended: false };
+  const end = page.nextBefore === null ? null : parseActivityCursor(page.nextBefore);
+  if (!log.extended || log.filters !== filters || !end) return fresh;
+  const kept = log.items.filter((item) => {
+    const at = Date.parse(item.occurredAt);
+    return at < end.at || (at === end.at && item.id < end.id);
+  });
+  // The page stops short of every loaded row: there may be entries in between, so start over.
+  if (kept.length === log.items.length) return fresh;
+  return { ...log, items: [...page.items, ...kept] };
+}
+
+/** The list with `page` added, the answer to asking for `filters`' entries before `before`. */
+export function appendOlderActivity(
+  log: ActivityLog,
+  page: ActivityPage,
+  filters: string,
+  before: string,
+): ActivityLog {
+  // The filters changed or the list started over while the page was on its way.
+  if (log.filters !== filters || log.nextBefore !== before) return log;
+  const seen = new Set(log.items.map((item) => item.id));
+  return {
+    ...log,
+    items: [...log.items, ...page.items.filter((item) => !seen.has(item.id))],
+    nextBefore: page.nextBefore,
+  };
 }
