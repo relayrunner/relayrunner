@@ -120,8 +120,8 @@ export type OperatorPingMessage =
   // D1 turned queries away as overloaded (src/db/watch.ts), at `at` in Unix milliseconds: pinged at
   // most once an hour.
   | { kind: "d1_overload"; at: number }
-  // Already written, for an uninstall that couldn't be held: its workspace is gone by the time the
-  // consumer runs.
+  // Already written, for an uninstall that couldn't be held: its workspace may be gone by the
+  // time the consumer runs.
   | { kind: "text"; text: string };
 
 /**

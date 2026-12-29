@@ -72,14 +72,25 @@ export function byConnection(
 
 /**
  * The hourly cron: queue a sync of every connection. One whose token the provider refused waits
- * until someone replaces or tests it, rather than asking again every hour.
+ * until someone replaces or tests it, rather than asking again every hour. An inactive workspace's
+ * wait until the App is installed again.
  */
 export async function syncProviderConnections(env: Env) {
   const { workspaceId, provider, failure } = schema.providerConnection;
   const connections = await createDb(env.DB)
     .select({ workspaceId, provider })
     .from(schema.providerConnection)
-    .where(or(isNull(failure), ne(failure, "token_rejected")));
+    .innerJoin(schema.workspace, eq(schema.workspace.id, workspaceId))
+    .innerJoin(
+      schema.githubInstallation,
+      eq(schema.githubInstallation.id, schema.workspace.installationId),
+    )
+    .where(
+      and(
+        or(isNull(failure), ne(failure, "token_rejected")),
+        isNull(schema.githubInstallation.uninstalledAt),
+      ),
+    );
   await enqueueInstallationTasks(
     env,
     connections.map((row) => syncTask(row.workspaceId, row.provider)),

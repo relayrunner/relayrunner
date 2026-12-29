@@ -122,6 +122,17 @@ describe("handleInstallationTaskBatch", () => {
       expect(await openIssues(env)).toEqual([]);
     });
 
+    test("drops it too when the workspace stayed, inactive", async () => {
+      const env = await createTestEnv();
+      await install(env, 74);
+      await env.DB.prepare("update github_installation set uninstalled_at = 1 where id = 74").run();
+      await env.DB.prepare("drop table job_rollup_state").run();
+      const { ack, retry } = await run(env, rollup(74), 1);
+      expect(ack).toHaveBeenCalledOnce();
+      expect(retry).not.toHaveBeenCalled();
+      expect(await openIssues(env)).toEqual([]);
+    });
+
     test("an installed org's failing task is still retried and counted", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       const env = await createTestEnv();

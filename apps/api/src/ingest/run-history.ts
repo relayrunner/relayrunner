@@ -27,7 +27,6 @@ import type { Env } from "../env.ts";
 import { errorMessage } from "../errors.ts";
 import { attemptJobs, recentRuns, repoWorkflows } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
-import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { repoDefaultBranch } from "../github/repos-api.ts";
 import { byLastPush } from "../github/repositories.ts";
 import { trySyncRepositories } from "../github/repo-sync.ts";
@@ -57,14 +56,15 @@ export type RunHistoryState = "queued" | "running" | "done" | "failed";
 type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 type JobMessage = Extract<WebhookMessage, { event: "workflow_job" }>;
 
-/** Queues the import for a new installation, once. */
-export async function queueRunHistory(env: Env, db: Db, installationId: number) {
+/** Queues the import for a new installation, once, to start in `delaySeconds`. */
+export async function queueRunHistory(env: Env, db: Db, installationId: number, delaySeconds = 0) {
   const [queued] = await db
     .insert(table)
     .values({ installationId, state: "queued" })
     .onConflictDoNothing()
     .returning({ installationId: table.installationId });
-  if (queued) await enqueueInstallationTasks(env, [{ kind: "run-history", installationId }]);
+  if (queued)
+    await env.INSTALLATION_TASKS.send({ kind: "run-history", installationId }, { delaySeconds });
 }
 
 /** Where an installation's import is, or null when it never had one (installed before imports). */

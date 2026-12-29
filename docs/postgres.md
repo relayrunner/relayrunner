@@ -58,9 +58,11 @@ Both ways work alike:
 What differs:
 
 - **To Postgres**, only big tables have triggers, the ones in `TRACKED` in [`tables.ts`](../apps/api/src/postgres-copy/tables.ts). Small ones are read whole every five minutes, which costs D1 less. The copier leaves room for everything else on D1: it waits four times as long as each read took, and makes pages smaller when they're slow. When two reads in a row take over a second, or D1 turns one away, it stops for five minutes and logs `postgres_copy.paused`.
-- **To D1**, every table has triggers, which write to `d1_changes.list` in Postgres. Nothing else uses D1 by then, so the copier goes faster.
+- **To D1**, every table has triggers, which write to `d1_changes.list` in Postgres. Nothing else uses D1 by then, so the copier goes faster. When a row is gone that others point at, such as an installation, the copier first deletes those others a page at a time, because D1 would take too long to delete them all at once.
 
 The Postgres database needs the tables, their primary keys and the C collation. While D1 is copied to it, it can't have foreign keys, because rows arrive in any order.
+
+A run that pauses six times in a row without copying anything logs the error `postgres_copy.stuck`, with `since` for when it started. The other database is behind from then on, so don't switch until `postgres_copy.ran` is logged again.
 
 Each run logs `postgres_copy.ran`. These should all be empty: `tablesLeft` (not copied yet, or not compared again yet), `leftovers` (rows the other database refused, with why, tried again each run) and `missed`. Progress is in Postgres, in the `d1_copy` schema:
 

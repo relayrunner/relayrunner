@@ -5,8 +5,8 @@
 // job_timing rows it sums, so no job is ever counted twice or lost:
 //
 // - costDayRollup: a whole day, as rollUpJobTimings moves it out of job_timing.
-// - costDayFlush: an installation's rows, a day at a time, as an uninstall or an operator's delete
-//   deletes them (src/operator/admin-delete.ts).
+// - costDayFlush: an installation's rows, a day at a time, as its workspace's delete takes them
+//   (src/operator/admin-delete.ts).
 import type { Db } from "../db/index.ts";
 
 const DAY_MS = 86_400_000;

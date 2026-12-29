@@ -17,6 +17,7 @@ import {
 const credentials = (env: Env) => ({
   GITHUB_APP_ID: env.GITHUB_SPEND_APP_ID,
   GITHUB_APP_PRIVATE_KEY: env.GITHUB_SPEND_APP_PRIVATE_KEY,
+  DB: null,
 });
 
 /** An installation token for the Spend App's installation on this account. */

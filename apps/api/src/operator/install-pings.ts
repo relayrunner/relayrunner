@@ -87,8 +87,8 @@ export async function recentUsage(
 }
 
 /**
- * Holds "App uninstalled" before the installation is forgotten, with its last week's usage, since
- * nothing of it is left to read afterwards. Never throws, so the uninstall still goes through.
+ * Holds "App uninstalled" with the last week's usage, read before the installation is marked or
+ * forgotten. Never throws, so the uninstall still goes through.
  */
 export async function pingUninstall(
   env: Env,

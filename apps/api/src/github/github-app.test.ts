@@ -57,6 +57,7 @@ describe("installation tokens", () => {
   const env = {
     GITHUB_APP_ID: "5605512",
     GITHUB_APP_PRIVATE_KEY: { get: async () => pkcs8 },
+    DB: null,
   };
   const now = Date.UTC(2026, 10, 10, 2);
   let mints: number;
@@ -118,8 +119,13 @@ describe("installation tokens", () => {
     expect(await installationTokenWithExpiry(env, 1, now)).toEqual({
       token: "ghs_1",
       expiresAt: now + 60 * 60_000,
+      githubId: 1,
+      checkedAt: now,
     });
-    keepInstallationToken(2, { token: "ghs_router", expiresAt: now + 60 * 60_000 });
+    const shared = { githubId: 2, checkedAt: now };
+    keepInstallationToken(2, { ...shared, token: "ghs_router", expiresAt: now + 60 * 60_000 });
+    // One that ends sooner doesn't replace it.
+    keepInstallationToken(2, { ...shared, token: "ghs_older", expiresAt: now + 2 * 60_000 });
     expect(cachedInstallationToken(2, now)?.token).toBe("ghs_router");
     expect(await appInstallationToken(env, 2, now)).toBe("ghs_router");
     expect(mints).toBe(1);

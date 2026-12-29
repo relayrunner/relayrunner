@@ -714,6 +714,19 @@ describe("syncing", () => {
     const queued = { kind: "provider-sync", workspaceId: workspace.id, provider: "depot" };
     expect(sent).toContainEqual(queued);
 
+    // Nothing is read for an inactive workspace.
+    const uninstalled = (at: number | null) =>
+      env.DB.prepare(
+        "update github_installation set uninstalled_at = ? where id = (select installation_id from workspace where id = ?)",
+      )
+        .bind(at, workspace.id)
+        .run();
+    await uninstalled(Date.now());
+    sent.length = 0;
+    await syncProviderConnections(env);
+    expect(sent).not.toContainEqual(queued);
+    await uninstalled(null);
+
     // Once Depot refuses the token, the cron leaves it alone until someone replaces it.
     await env.DB.prepare(
       "update provider_connection set failure = 'token_rejected' where workspace_id = ?",

@@ -95,11 +95,11 @@ test("a new installation queues one import", async () => {
   const sent: unknown[] = [];
   const queued = {
     ...env,
-    INSTALLATION_TASKS: { sendBatch: async (messages: unknown[]) => void sent.push(...messages) },
+    INSTALLATION_TASKS: { send: async (message: unknown) => void sent.push(message) },
   } as unknown as Env;
   await queueRunHistory(queued, db, 8);
   await queueRunHistory(queued, db, 8);
-  expect(sent).toEqual([{ body: { kind: "run-history", installationId: 8 } }]);
+  expect(sent).toEqual([{ kind: "run-history", installationId: 8 }]);
   expect(await runHistoryState(db, 8)).toEqual({ state: "queued", runs: 0 });
 });
 

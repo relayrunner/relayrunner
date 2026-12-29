@@ -144,6 +144,13 @@ export async function deleteAccount(deleteWorkspaces: string[]) {
   forgetLocalState();
 }
 
+/** Deletes a workspace, as its owner. The caller leaves the page, which still shows it. */
+export async function deleteWorkspace(id: string) {
+  await api(`/workspaces/${id}`, { method: "DELETE", body: JSON.stringify({ confirm: true }) });
+  forgetSession();
+  clearWorkspaceCaches();
+}
+
 const stale = (cached: Cached<unknown>) => Date.now() - cached.at >= REVALIDATE_MS;
 
 /** The session for the guards: the copy when there is one, else read from the API. */

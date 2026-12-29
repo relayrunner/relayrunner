@@ -7,7 +7,9 @@ A workspace is one install of the RelayRunner GitHub App. Install it on an organ
 
 ## GitHub installation
 
-Installing the App makes the workspace, and the person who installed it is its owner. **Settings → GitHub** links to the install on GitHub, where you choose which repos RelayRunner sees. Uninstalling the App deletes the workspace.
+Installing the App makes the workspace, and the person who installed it is its owner. **Settings → GitHub** links to the install on GitHub, where you choose which repos RelayRunner sees. Uninstalling the App stops routing and makes the workspace inactive: its settings, history and plan stay, and owners and admins can still open it. Install the App on the same account again to bring it back with all of that. Members rejoin when they next open the dashboard, and may need to add their own runners again.
+
+To delete a workspace, an owner opens **Settings → General** and chooses **Delete workspace**.
 
 If the App was installed by someone who isn't an org owner, GitHub sends the owners a request. The workspace appears once an owner accepts it.
 

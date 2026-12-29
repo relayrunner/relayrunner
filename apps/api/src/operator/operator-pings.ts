@@ -929,8 +929,8 @@ export async function collectOperatorPings(
 }
 
 /**
- * The installation an `installation.deleted` webhook is about to forget, or null when it stays
- * quiet: our own and test workspaces, and a workspace that's already gone (an operator delete).
+ * The installation an `installation.deleted` webhook is about, or null when it stays quiet: our own
+ * and test workspaces, and a workspace that's already gone (an operator delete) or inactive.
  * The Slack ping (install-pings.ts) and the PostHog event (product-events.ts) both use it.
  */
 export async function readUninstall(
@@ -951,7 +951,13 @@ export async function readUninstall(
       schema.githubInstallation,
       eq(schema.githubInstallation.id, schema.workspace.installationId),
     )
-    .where(eq(schema.workspace.installationId, installationId))
+    // A repeated delivery finds it already uninstalled.
+    .where(
+      and(
+        eq(schema.workspace.installationId, installationId),
+        isNull(schema.githubInstallation.uninstalledAt),
+      ),
+    )
     .limit(1);
   if (!install) return null;
   const { ours } = await loadExclusions(db, parseGithubIds(env.OPERATOR_PINGS_IGNORE_GITHUB_IDS));

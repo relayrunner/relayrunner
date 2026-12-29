@@ -46,11 +46,10 @@ import {
   SHORT_JOB_SECONDS,
   tenths,
 } from "../reports/runner-rates.ts";
-import type { Env } from "../env.ts";
 import { type Window, windowDays } from "../reports/report-window.ts";
 import { stepTimes } from "../reports/step-phases.ts";
 import { jobAnnotations } from "../github/actions-api.ts";
-import { appInstallationToken } from "../github/github-app.ts";
+import { appInstallationToken, type InstallationCredentials } from "../github/github-app.ts";
 import { addProviderSpend } from "../providers/prices/provider-spend.ts";
 import { estimateJobCost, FINAL_BASES } from "./job-cost.ts";
 import { costDayRollup } from "./cost-days.ts";
@@ -146,7 +145,7 @@ const TIMEOUT_ANNOTATION = /exceeded the maximum execution time/i;
  * message comes back unchanged when it isn't one or GitHub can't be read.
  */
 export async function withTimeout(
-  env: Pick<Env, "GITHUB_APP_ID" | "GITHUB_APP_PRIVATE_KEY">,
+  env: InstallationCredentials,
   db: Db,
   message: WorkflowJobMessage,
   lookup: InstallationLookup,

@@ -16,6 +16,7 @@ import { hostedProviderOf } from "@relayrunner/providers";
 import { type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { installationSettingsUrl } from "../github/github.ts";
+import { withGithubIds } from "../github/installation-ids.ts";
 import { DEFAULT_DAYS } from "./job-times.ts";
 import type { LabelUse, RouterSetup, SetupJob } from "@relayrunner/api-types";
 
@@ -57,6 +58,7 @@ export async function routerSetup(
       .get(),
   ]);
 
+  const [onGithub] = await withGithubIds(db, installation ? [installation] : []);
   const workflows = countRuns(days.flatMap(({ runs }) => runs));
   const labels = labelUse(days.flatMap((day) => day.labels));
   const jobsByWorkflow = Map.groupBy(sumJobs(days.flatMap(({ jobs }) => jobs)), workflowKey);
@@ -84,7 +86,7 @@ export async function routerSetup(
     repos: repos
       .sort((a, b) => a.fullName.localeCompare(b.fullName))
       .map((row) => ({ ...row, pushedAt: row.pushedAt?.toISOString() ?? null })),
-    accessUrl: installation ? installationSettingsUrl(installation) : null,
+    accessUrl: onGithub ? installationSettingsUrl(onGithub) : null,
   };
 }
 
