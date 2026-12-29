@@ -35,11 +35,17 @@ const INSTANCE = "standard-1";
 const BOOT_TIMEOUT_MS = 60_000;
 // Longer than the container gives all its tools together, so the container answers first.
 const LINT_TIMEOUT_MS = 12 * 60_000;
+// When to finish the check runs a lint left open: well after any lint has ended.
+const FINISH_AFTER_MS = BOOT_TIMEOUT_MS + LINT_TIMEOUT_MS + 5 * 60_000;
+// How soon to try again when GitHub fails to finish one, doubling, and how often.
+const FINISH_RETRY_MS = 60_000;
+const FINISH_TRIES = 5;
 
 // One per commit to lint (see lintTarget for the name), or per native lint job (`job:<id>`). Reads the repo's `checks.lint`, opens a
 // check run per tool, boots the lint container without internet access, streams the commit's
 // tarball into it, finishes each check run with its tool's result, and stops the container.
-// Everything happens in the alarm, so a redelivered webhook never opens the runs twice.
+// Everything happens in the alarm, so a redelivered webhook never opens the runs twice. A later
+// alarm finishes any check run left open.
 export class LintRunner extends AppObject {
   // Idempotent: a second start for the same commit does nothing.
   async start(work: LintWork): Promise<void> {
@@ -50,7 +56,7 @@ export class LintRunner extends AppObject {
 
   async alarm() {
     const work = await this.ctx.storage.get<LintWork>("work");
-    if (!work) return;
+    if (!work) return this.finishLeftOpen();
     // One attempt: a failed run reports itself on the check runs instead of retrying.
     await this.ctx.storage.delete("work");
     const token = await checksAppToken(this.env, work.installationId);
@@ -140,6 +146,28 @@ export class LintRunner extends AppObject {
     };
   }
 
+  private async finishLeftOpen() {
+    const open = await this.ctx.storage.list<OpenCheckRun>({ prefix: "open:" });
+    await Promise.all(
+      [...open].map(async ([key, run]) => {
+        try {
+          const token = await checksAppToken(this.env, run.installationId);
+          const output = lintUnavailableOutput("it was interrupted");
+          await completeCheckRun(token, run.repo, run.id, output);
+        } catch (error) {
+          logStep("error", run, { error: `check run not finished: ${errorMessage(error)}` });
+          const tries = run.tries + 1;
+          if (tries < FINISH_TRIES) {
+            await this.ctx.storage.put({ [key]: { ...run, tries } });
+            await this.ctx.storage.setAlarm(Date.now() + FINISH_RETRY_MS * 2 ** run.tries);
+            return;
+          }
+        }
+        await this.ctx.storage.delete(key);
+      }),
+    );
+  }
+
   // The lines a pull request changes, to mark the other problems as likely pre-existing. Without
   // them every problem reads as plain, which loses only the hint.
   private async changed(work: LintWork, token: string): Promise<ChangedLines | null> {
@@ -169,30 +197,41 @@ export class LintRunner extends AppObject {
     const codeTokens: CodeToken[] = [];
     if (tokens.job) codeTokens.push({ from: "job", token: tokens.job });
     if (token) codeTokens.push({ from: "checks", token });
-    const checkRuns = new Map(
-      token
-        ? await Promise.all(
-            tools.map(
-              async (tool) =>
-                [
-                  tool,
-                  await startCheckRun(token, work.repo, lintCheckName(tool), work.headSha),
-                ] as const,
-            ),
-          )
-        : [],
-    );
+    const checkRuns = new Map<LintTool, number>();
     const finish = (output: (tool: LintTool) => CheckRunOutput) =>
       Promise.all(
         [...checkRuns].map(([tool, id]) =>
-          completeCheckRun(token!, work.repo, id, output(tool)).catch((error) =>
-            logStep("error", work, {
-              tool,
-              error: `check run not finished: ${errorMessage(error)}`,
+          completeCheckRun(token!, work.repo, id, output(tool))
+            .then(() => this.ctx.storage.delete(`open:${id}`))
+            .catch(async (error) => {
+              logStep("error", work, {
+                tool,
+                error: `check run not finished: ${errorMessage(error)}`,
+              });
+              await this.ctx.storage.setAlarm(Date.now() + FINISH_RETRY_MS);
             }),
-          ),
         ),
       );
+    if (token) {
+      const { repo, headSha, installationId } = work;
+      // Set before any check run opens, so one is finished even if this object is reset.
+      await this.ctx.storage.setAlarm(Date.now() + FINISH_AFTER_MS);
+      // Waits for every one, so none opens after the others are finished below.
+      const opened = await Promise.allSettled(
+        tools.map(async (tool) => {
+          const id = await startCheckRun(token, repo, lintCheckName(tool), headSha);
+          checkRuns.set(tool, id);
+          await this.ctx.storage.put({
+            [`open:${id}`]: { id, repo, headSha, installationId, tries: 0 },
+          });
+        }),
+      );
+      const failed = opened.find((result) => result.status === "rejected");
+      if (failed) {
+        await finish(() => lintUnavailableOutput("GitHub didn't open every check run"));
+        throw failed.reason;
+      }
+    }
     let results: LintResult[];
     try {
       results = await this.lint(work, codeTokens, tools, paths, timing);
@@ -266,6 +305,9 @@ export interface LintTiming {
   readMs?: number;
   bootMs?: number;
 }
+
+// A check run not yet finished, stored as `open:<id>`.
+type OpenCheckRun = LintTarget & { id: number; installationId: number; tries: number };
 
 // Tries each token in order, the next one only when GitHub refuses one.
 async function readCommit(work: LintTarget, tokens: CodeToken[], timing: LintTiming) {
