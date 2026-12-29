@@ -1271,13 +1271,18 @@ export class Router extends AppObject {
    * reported its runner failed, or went offline and its runner isn't connected to GitHub
    * (MachineLink). The machine's runner is already removed, so the next machine with room mints
    * another on the same label. The machine it was sent to goes last. After MAX_REQUEUES the job
-   * ends instead (StrandedJob).
+   * ends instead (StrandedJob). A machine that was `removed` doesn't count towards that.
    */
-  async requeueSent(routeId: string, jobId: number, machineId: string): Promise<void> {
+  async requeueSent(
+    routeId: string,
+    jobId: number,
+    machineId: string,
+    { removed = false }: { removed?: boolean } = {},
+  ): Promise<void> {
     const moved = await this.ctx.blockConcurrencyWhile(async () => {
       const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
       if (!route?.job || route.jobId !== jobId || route.machineId !== machineId) return null;
-      const requeues = (route.requeues ?? 0) + 1;
+      const requeues = (route.requeues ?? 0) + (removed ? 0 : 1);
       const entry: WaitingJob = { ...waitingFrom(route, route.job), requeues, avoid: machineId };
       if (requeues > MAX_REQUEUES) await this.ctx.storage.delete(ROUTE_KEY + route.id);
       else await this.backInLine(route, entry);
@@ -1289,7 +1294,7 @@ export class Router extends AppObject {
       routeId,
       machineId,
       jobId,
-      reason: "not_started",
+      reason: removed ? "machine_removed" : "not_started",
       requeues: moved.requeues,
     });
     if (moved.requeues > MAX_REQUEUES) await this.endWaiting(moved.entry, "runner_failed");

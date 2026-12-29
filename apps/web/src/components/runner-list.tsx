@@ -227,7 +227,7 @@ function RowActions({ row }: { row: RunnerRow }) {
             <DialogDescription>
               {view.isGithub
                 ? "It stays registered on GitHub."
-                : "Its token stops working, so it has to sign in again with relayrunner connect or the Mac app."}
+                : "Its token stops working, so it has to sign in again with relayrunner connect or the Mac app. Jobs it's running stop too, if its CLI is newer than 0.45.0."}
             </DialogDescription>
           </DialogHeader>
           {error && <p className="text-sm text-destructive">{error}</p>}
