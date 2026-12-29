@@ -1,5 +1,19 @@
 # relayrunner
 
+## 0.46.0
+
+### Minor Changes
+
+- 7146cab: Add Quiet Robot as a runner cloud.
+- d0eb569: Removing a machine now stops the jobs it's running, instead of letting them finish. They also stop when another computer signs in with the machine's token.
+
+  Jobs that run on the machine itself no longer show the runner's credentials in the process list, where other users of the machine could read them.
+
+### Patch Changes
+
+- 5964d29: `relayrunner connect` builds the job image again when something deletes it while it's running, such as a scheduled `docker image prune -a`. Before, every isolated job failed with "The runner exited with 125" until you restarted `connect`.
+- e11cfde: On Windows, your sign-in files are now readable only by you and the computer's administrators, even when `RELAYRUNNER_HOME` points outside your user folder. Folders the CLI creates are private too. A sign-in you already have gets this the next time it's saved.
+
 ## 0.45.0
 
 ### Minor Changes
