@@ -45,6 +45,8 @@ export const PAGE_CHARS = 2_000_000;
 const BIG_TABLE = 20_000;
 /** With more rows than this left over, copying stops until someone has looked. */
 const MAX_LEFTOVERS = 1_000;
+/** After this many pauses in a row in which nothing was copied, someone should look. */
+const MOST_PAUSES = 6;
 /** Under the 15 seconds the database lets a transaction sit idle, so a pause can still be saved. */
 const READ_TIMEOUT_MS = 8_000;
 export const NOT_UNIQUE = "another row has one of its unique values";
@@ -80,7 +82,9 @@ export const STATE = `
   create table if not exists d1_copy.leftover (
     table_name text, row_key text, error text not null, tried_at bigint not null,
     primary key (table_name, row_key)
-  );`;
+  );
+  -- The pauses since rows were last copied.
+  create table if not exists d1_copy.pause (paused_at bigint not null);`;
 
 /** Starts copying to the other database from the beginning. */
 const TURN = `with again as (delete from d1_copy.progress)
@@ -180,16 +184,32 @@ export abstract class Run {
       await this.client.query("update d1_copy.state set paused_until = $1", [
         Date.now() + this.pace.pauseMs,
       ]);
-      log.warn("postgres_copy.paused", "D1 is busy, so copying waits", {
-        to: this.to,
-        reason: error.message,
-        ...this.total,
-      });
+      await this.notePause(error.message);
       return null;
     } finally {
       await this.release();
     }
   }
+
+  /** The same rows can fail in every run, and then the copy falls behind for good. */
+  private async notePause(reason: string) {
+    if (this.total.changes || this.total.pages) await this.forgetPauses();
+    await this.client.query("insert into d1_copy.pause values ($1)", [Date.now()]);
+    const { rows } = await this.client.query<{ pauses: number; since: number }>(
+      "select count(*)::int as pauses, min(paused_at) as since from d1_copy.pause",
+    );
+    const { pauses, since } = rows[0]!;
+    const fields = { to: this.to, reason, pauses, ...this.total };
+    log.warn("postgres_copy.paused", "D1 was slow or didn't answer, so copying waits", fields);
+    // Once every so many pauses, so it's said again while it goes on.
+    if (pauses % MOST_PAUSES === 0)
+      log.error("postgres_copy.stuck", "the copy between D1 and Postgres isn't getting on", {
+        ...fields,
+        since: new Date(Number(since)).toISOString(),
+      });
+  }
+
+  private forgetPauses = () => this.client.query("delete from d1_copy.pause");
 
   protected async release() {
     await this.client
@@ -567,6 +587,7 @@ export abstract class Run {
 
   /** Answers what's left to copy. */
   private async finish() {
+    await this.forgetPauses();
     const status = await this.status();
     if (!status.tablesLeft.length) await this.moveSequences();
     log.info("postgres_copy.ran", "copied changes between D1 and Postgres", status);

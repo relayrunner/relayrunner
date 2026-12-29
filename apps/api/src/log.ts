@@ -219,6 +219,7 @@ const API_EVENTS = [
   "postgres_copy.paused",
   "postgres_copy.ran",
   "postgres_copy.still_stopped",
+  "postgres_copy.stuck",
   "postgres_copy.turned",
   "postgres_copy.unready",
   "postgres_copy.not_finished",
