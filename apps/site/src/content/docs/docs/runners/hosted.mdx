@@ -176,6 +176,8 @@ bead runs Linux x64 in four sizes with 2 GB a vCPU: `bead-small` (2 vCPU), bare 
 
 Quiet Robot runs Linux x64 with Docker, each job on a fresh microVM, billed per second. Eco runners share a CPU: `quietrobot-2cpu` (8 GB of memory), `quietrobot-4cpu` (16 GB) and `quietrobot-8cpu` (16 GB). Performance runners are faster, as `quietrobot-performance-2cpu`, `-4cpu` and `-8cpu`, and `quietrobot-ultra` is the fastest, in one 4 vCPU size. These run Ubuntu 26.04. Add `-full` after `quietrobot`, as in `quietrobot-full-4cpu`, for Ubuntu 24.04 with most of the tools on GitHub's image, which `auto` does. A bare `quietrobot` is the default size you set in Quiet Robot (2 vCPU until changed), so `auto` always asks for a size. New accounts get $1 of usage with no card, one job at a time. With a card, up to 125 jobs run at once. Past a limit or out of credit, Quiet Robot leaves new jobs queued. Organizations and personal accounts, public repos included.
 
+On Quiet Robot's Free plan, [limit running jobs](/docs/concepts/runner-order#limit-running-jobs) to 1 job on its step. Otherwise the Router keeps sending jobs there, and they wait in line, often for 10 minutes, before they move on. The limit doesn't cover the Free plan's $1 of usage or its 2 hours a day, so add a card or take the step out once you reach either.
+
 ## Good to know
 
 - Provider-only actions in a job, such as Blacksmith's cache actions, won't work on your machines or GitHub. `init` warns about Blacksmith's.
