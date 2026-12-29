@@ -2220,6 +2220,72 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
+  describe("once the provider's trial for the repo is due", () => {
+    // Misses a job, then waits out the first backoff.
+    const miss = async () => {
+      await router.providerMissed("groundbox", 1, false, Date.now());
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+    };
+    beforeEach(() => {
+      vi.useFakeTimers({ now: Date.now(), toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    test("a step past its limit leaves it for a later step", async () => {
+      const steps = [{ key: "groundbox", spendLimit: { usd: 1 } }, { key: "groundbox" }];
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [...steps, { key: "github" }] }))
+        .run();
+      Object.assign(router, { spend: { get: async () => ({ account: "acme", spentUsd: 5 }) } });
+      await miss();
+      expect(await router.route(groundboxJob)).toMatchObject({
+        runner: "groundbox-2vcpu",
+        skipped: [{ key: "groundbox", reason: "spend_limit" }],
+      });
+    });
+
+    test("a runner type that isn't starting jobs doesn't use it up", async () => {
+      await miss();
+      const now = Date.now();
+      await router.updateHealth(
+        [3, 2, 1].map((minutesAgo) => ({
+          key: "groundbox" as const,
+          label: "groundbox-2vcpu",
+          queuedAt: now - minutesAgo * 60_000,
+          startedAt: null,
+          failedAt: now - minutesAgo * 60_000 + 5_000,
+          missed: true,
+        })),
+        now,
+      );
+      expect(await router.route(groundboxJob)).toMatchObject({
+        skipped: [{ key: "groundbox", reason: "provider_unhealthy" }],
+      });
+      await router.clearHealth("groundbox", "groundbox-2vcpu");
+      expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+    });
+
+    test("only one of two picks at once gets it", async () => {
+      // One at a time, as a Durable Object runs them.
+      let last: Promise<unknown> = Promise.resolve();
+      const blockConcurrencyWhile = <T>(fn: () => Promise<T>) => {
+        const next = last.then(fn);
+        last = next;
+        return next;
+      };
+      const ctx = { ...memoryState().ctx, blockConcurrencyWhile };
+      router = new Router(ctx as never, env as unknown as Env);
+      await miss();
+      const picks = await Promise.all([router.route(groundboxJob), router.route(groundboxJob)]);
+      expect(picks.map((pick) => pick.runner).toSorted()).toEqual([
+        "groundbox-2vcpu",
+        "ubuntu-latest",
+      ]);
+    });
+  });
+
   describe("a re-run whose job got stuck on the only provider that can take it", () => {
     const retry = {
       kind: "provider_missed" as const,

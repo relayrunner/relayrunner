@@ -874,9 +874,13 @@ export type SandboxPick = (
 export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
 
 // Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it
-// can or that can't be told, or why it can't. Asking may let the job through as the repo's trial.
-// With `peek`, it never does: a provider whose trial is due still says why it's skipped.
+// can, that can't be told, or the repo's trial is due, or why it can't. With `peek`, a provider
+// whose trial is due says why it's skipped.
 export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<ProviderAccess | null>;
+
+// Takes the repo's trial on a provider for a job about to go there, if one is due: null when the job
+// may go, or why it can't, such as another pick having taken it since.
+export type TrialClaim = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
 // public repo's job, by its account's setting (src/providers/connections/boat-public-repos.ts).
@@ -1095,6 +1099,8 @@ type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
  * once the walk moves past that step. A backed-up or full step still takes the job
  * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
  * that provider doesn't take it when no other step can, and the relay fails with the reasons.
+ * `claimTrial` is only called once a hosted step is about to take the job, after every check that
+ * can skip it.
  */
 export async function decideRoute(
   order: WalkOrder,
@@ -1117,6 +1123,7 @@ export async function decideRoute(
   releaseRunning: () => void = () => {},
   stuck: StuckCheck = async () => false,
   planRoom: PlanRoomCheck = async () => null,
+  claimTrial: TrialClaim = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
   let usage: Promise<AccountUsage | null> | undefined;
@@ -1269,7 +1276,7 @@ export async function decideRoute(
         // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
         // A provider that only missed the repo lately (or was slow to start its job) is checked
         // against its limits too, so it can still take the job when nothing else can (below).
-        // Read first: a job a busy step passes on mustn't use up the provider's trial.
+        // Read first: while a step is busy, a provider due its trial is still skipped for the miss.
         const busy = await busyAt(step, labels[0]);
         const cannot = await access(key, busy !== null);
         if (cannot && cannot.cause === "not_installed") {
@@ -1318,7 +1325,12 @@ export async function decideRoute(
         const unhealthy = await health(key, labels[0], busy !== null);
         if (unhealthy) skipped.push({ key, reason: "provider_unhealthy", unhealthy });
         else if (busy) skipped.push(busy);
-        else return { runner: labels[0], step: key, skipped, notInOrder };
+        else {
+          // Claimed last, so a step skipped above leaves the repo's trial for a later one.
+          const taken = await claimTrial(key);
+          if (taken) skipped.push({ key, reason: "provider_no_access", access: taken });
+          else return { runner: labels[0], step: key, skipped, notInOrder };
+        }
       }
     }
   }

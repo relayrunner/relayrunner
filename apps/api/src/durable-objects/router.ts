@@ -959,6 +959,7 @@ export class Router extends AppObject {
         );
         return room && { reason: "provider_full", room };
       },
+      (key) => this.claimRepoTrial(key, job.repositoryId),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -1560,8 +1561,8 @@ export class Router extends AppObject {
     return gate;
   }
 
-  // Null when a hosted provider may take the repo's job, marking it as the repo's trial when it's
-  // due one (never on a `peek`); else why it can't. The installed-apps check only covers orgs (GitHub lists an org's
+  // Null when a hosted provider may take the repo's job or is due its trial (not on a `peek`); else
+  // why it can't. The installed-apps check only covers orgs (GitHub lists an org's
   // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
   // skips.
   private async checkAccess(
@@ -1591,20 +1592,27 @@ export class Router extends AppObject {
       );
       if (installed && !installed.includes(key)) return { cause: "not_installed" };
     }
-    const id = MISS_KEY + missId(key, job.repositoryId);
-    const state = await this.ctx.storage.get<RepoMiss>(id);
-    const now = Date.now();
-    const gate = missGate(state, now, peek);
-    if (gate === "ok") return null;
-    if (gate === "trial") {
+    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
+    const gate = missGate(state, Date.now(), peek);
+    return gate === "ok" || gate === "trial" ? null : gate;
+  }
+
+  // Marks a pick as the repo's trial when one is due. Under the lock, so only one pick gets it.
+  private claimRepoTrial(key: HostedProviderId, repositoryId: number) {
+    return this.ctx.blockConcurrencyWhile(async (): Promise<ProviderAccess | null> => {
+      const id = MISS_KEY + missId(key, repositoryId);
+      const state = await this.ctx.storage.get<RepoMiss>(id);
+      const now = Date.now();
+      const gate = missGate(state, now);
+      if (gate === "ok") return null;
+      if (gate !== "trial") return gate;
       await this.ctx.storage.put(id, { ...state, trialAt: now });
       this.log.info("provider.repo_trial", "trial job for a provider that missed the repo", {
         provider: key,
-        repositoryId: job.repositoryId,
+        repositoryId,
       });
       return null;
-    }
-    return gate;
+    });
   }
 
   /**
