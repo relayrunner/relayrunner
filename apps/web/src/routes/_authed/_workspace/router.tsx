@@ -229,6 +229,7 @@ function RouterPage() {
             follows={repoOrder?.scope === "workspace"}
             switching={switching}
             order={shown.order}
+            version={shown.version}
             isDefault={shown.isDefault}
             editable={orderEditable}
             machines={machines}

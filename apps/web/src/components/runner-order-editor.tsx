@@ -134,8 +134,8 @@ import { cn } from "@/lib/utils";
 type SaveStatus =
   | { kind: "idle" }
   | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "error"; message: string };
+  | { kind: "saved"; reloading?: boolean }
+  | { kind: "error"; message: string; outdated?: boolean };
 
 /**
  * The runner order as a chain: each step hands a job to the next when it can't take it. Each step
@@ -148,6 +148,7 @@ export function RunnerOrderEditor({
   follows = false,
   switching = false,
   order,
+  version,
   isDefault,
   editable,
   machines,
@@ -174,6 +175,8 @@ export function RunnerOrderEditor({
   /** Another repo's order is loading: this one stays up, dimmed. */
   switching?: boolean;
   order: { steps: RunnerStep[] };
+  /** The order's version, which a save sends so it can't replace a newer order. */
+  version?: string;
   isDefault: boolean;
   /** Owners and admins change the order (#134); members read it. The API refuses a member's save. */
   editable: boolean;
@@ -212,7 +215,7 @@ export function RunnerOrderEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [saved, setSaved] = useState({ steps: order.steps, isDefault });
+  const [saved, setSaved] = useState({ steps: order.steps, isDefault, version });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
@@ -237,8 +240,12 @@ export function RunnerOrderEditor({
   // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
   // as edited, so the row comes and goes as caps and steps change.
   const spill = nowhereToSpill(steps);
+  // A change made now would be lost when the page remounts the editor with the saved order.
+  const saving = status.kind === "saving" || (status.kind === "saved" && !!status.reloading);
 
   function change(next: StepItem[]) {
+    // A keyboard drag started before the save can still drop.
+    if (saving) return;
     setItems(next);
     setStatus({ kind: "idle" });
   }
@@ -259,17 +266,29 @@ export function RunnerOrderEditor({
   async function save() {
     setStatus({ kind: "saving" });
     try {
-      const result = await saveRunnerOrder(workspaceId, { steps }, { repo, router: name });
-      setSaved({ steps: result.order.steps, isDefault: result.isDefault });
+      const result = await saveRunnerOrder(
+        workspaceId,
+        { steps, version: saved.version },
+        { repo, router: name },
+      );
+      setSaved({
+        steps: result.order.steps,
+        isDefault: result.isDefault,
+        version: result.version,
+      });
+      setStatus({ kind: "saved", reloading: true });
+      // Cached loader data (this page's, the Runners page's) still holds the old order. `sync`
+      // waits for the loaders, which otherwise reload in the background.
+      await router.invalidate({ sync: true });
       setStatus({ kind: "saved" });
-      // Cached loader data (this page's, the Runners page's) still holds the old order.
-      void router.invalidate();
     } catch (error) {
+      const code = error instanceof AppError ? error.code : null;
+      const outdated = code === "RUNNER_ORDER_CHANGED";
       const message =
-        error instanceof AppError && error.code === "RUNNER_ORDER_INVALID"
+        error instanceof AppError && (outdated || code === "RUNNER_ORDER_INVALID")
           ? error.message
           : "Couldn't save the order. Try again.";
-      setStatus({ kind: "error", message });
+      setStatus({ kind: "error", message, outdated });
     }
   }
 
@@ -322,10 +341,12 @@ export function RunnerOrderEditor({
               strategy={verticalListSortingStrategy}
             >
               <div
-                aria-busy={switching}
+                aria-busy={switching || saving}
+                // Unlike pointer-events, this also keeps the keyboard out.
+                inert={saving}
                 className={cn(
                   "@container/order overflow-hidden rounded-lg border bg-card transition-opacity",
-                  switching && "pointer-events-none opacity-60",
+                  (switching || saving) && "pointer-events-none opacity-60",
                 )}
               >
                 <StepHeader />
@@ -419,6 +440,7 @@ export function RunnerOrderEditor({
                   variant="ghost"
                   size="sm"
                   className="mt-1 justify-self-start text-muted-foreground"
+                  disabled={saving}
                 >
                   <PlusIcon aria-hidden />
                   Add runner
@@ -507,15 +529,27 @@ export function RunnerOrderEditor({
               </span>
             )}
           </span>
-          {dirty && (
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => change(withIds(saved.steps))}>
-                Discard
-              </Button>
-              <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
-              </Button>
-            </div>
+          {status.kind === "error" && status.outdated ? (
+            // The newer order's version remounts the editor, dropping these changes.
+            <Button size="sm" onClick={() => void router.invalidate()}>
+              Load newer order
+            </Button>
+          ) : (
+            dirty && (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => change(withIds(saved.steps))}
+                >
+                  Discard
+                </Button>
+                <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
+                  {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
+                </Button>
+              </div>
+            )
           )}
         </div>
       )}
