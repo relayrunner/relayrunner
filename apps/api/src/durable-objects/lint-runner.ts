@@ -152,7 +152,7 @@ export class LintRunner extends AppObject {
       [...open].map(async ([key, run]) => {
         try {
           const token = await checksAppToken(this.env, run.installationId);
-          const output = lintUnavailableOutput("it was interrupted");
+          const output = run.output ?? lintUnavailableOutput("it was interrupted");
           await completeCheckRun(token, run.repo, run.id, output);
         } catch (error) {
           logStep("error", run, { error: `check run not finished: ${errorMessage(error)}` });
@@ -197,33 +197,40 @@ export class LintRunner extends AppObject {
     const codeTokens: CodeToken[] = [];
     if (tokens.job) codeTokens.push({ from: "job", token: tokens.job });
     if (token) codeTokens.push({ from: "checks", token });
-    const checkRuns = new Map<LintTool, number>();
-    const finish = (output: (tool: LintTool) => CheckRunOutput) =>
+    const checkRuns = new Map<LintTool, OpenCheckRun>();
+    const finish = (outputFor: (tool: LintTool) => CheckRunOutput) =>
       Promise.all(
-        [...checkRuns].map(([tool, id]) =>
-          completeCheckRun(token!, work.repo, id, output(tool))
-            .then(() => this.ctx.storage.delete(`open:${id}`))
-            .catch(async (error) => {
-              logStep("error", work, {
-                tool,
-                error: `check run not finished: ${errorMessage(error)}`,
-              });
-              await this.ctx.storage.setAlarm(Date.now() + FINISH_RETRY_MS);
-            }),
-        ),
+        [...checkRuns].map(async ([tool, run]) => {
+          const key = `open:${run.id}`;
+          const output = outputFor(tool);
+          // Kept until GitHub has it, so a retry reports what lint found. Without the annotations,
+          // which may be what GitHub refused.
+          const { annotations: _, ...kept } = output;
+          await this.ctx.storage.put({ [key]: { ...run, output: kept } });
+          try {
+            await completeCheckRun(token!, work.repo, run.id, output);
+            await this.ctx.storage.delete(key);
+          } catch (error) {
+            logStep("error", work, {
+              tool,
+              error: `check run not finished: ${errorMessage(error)}`,
+            });
+            await this.ctx.storage.setAlarm(Date.now() + FINISH_RETRY_MS);
+          }
+        }),
       );
-    if (token) {
-      const { repo, headSha, installationId } = work;
+    const { repo, headSha, installationId } = work;
+    // The Checks App's token always comes from an installation.
+    if (token && installationId) {
       // Set before any check run opens, so one is finished even if this object is reset.
       await this.ctx.storage.setAlarm(Date.now() + FINISH_AFTER_MS);
       // Waits for every one, so none opens after the others are finished below.
       const opened = await Promise.allSettled(
         tools.map(async (tool) => {
           const id = await startCheckRun(token, repo, lintCheckName(tool), headSha);
-          checkRuns.set(tool, id);
-          await this.ctx.storage.put({
-            [`open:${id}`]: { id, repo, headSha, installationId, tries: 0 },
-          });
+          const run = { id, repo, headSha, installationId, tries: 0 };
+          checkRuns.set(tool, run);
+          await this.ctx.storage.put({ [`open:${id}`]: run });
         }),
       );
       const failed = opened.find((result) => result.status === "rejected");
@@ -306,8 +313,13 @@ export interface LintTiming {
   bootMs?: number;
 }
 
-// A check run not yet finished, stored as `open:<id>`.
-type OpenCheckRun = LintTarget & { id: number; installationId: number; tries: number };
+// A check run not yet finished, stored as `open:<id>`, with its result once lint has one.
+type OpenCheckRun = LintTarget & {
+  id: number;
+  installationId: number;
+  tries: number;
+  output?: CheckRunOutput;
+};
 
 // Tries each token in order, the next one only when GitHub refuses one.
 async function readCommit(work: LintTarget, tokens: CodeToken[], timing: LintTiming) {
