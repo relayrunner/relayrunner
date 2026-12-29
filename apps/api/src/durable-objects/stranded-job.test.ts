@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
+import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { STRANDED_MESSAGES } from "../routing/stranded-jobs.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -16,7 +18,7 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   deleteRunner: vi.fn(),
 }));
-const runner = vi.hoisted(() => ({ request: {} as unknown }));
+const runner = vi.hoisted(() => ({ request: {} as unknown, complete: vi.fn() }));
 vi.mock("../routing/repo-runner.ts", () => ({ mintRepoFirst: github.mint }));
 vi.mock("../routing/runner-protocol.ts", () => ({
   decodeJitConfig: () => ({}),
@@ -26,7 +28,7 @@ vi.mock("../routing/runner-protocol.ts", () => ({
     openSession = async () => {};
     closeSession = async () => {};
     claim = async () => ({});
-    complete = async () => {};
+    complete = runner.complete;
   },
 }));
 
@@ -56,6 +58,7 @@ describe("StrandedJob", () => {
     github.mint.mockReset().mockResolvedValue(minted);
     github.jobStatus.mockReset().mockResolvedValue("queued");
     runner.request = {};
+    runner.complete.mockReset();
     env = await createTestEnv();
     state = memoryState();
     stranded = new StrandedJob(state.ctx as never, env);
@@ -129,5 +132,62 @@ describe("StrandedJob", () => {
     github.mint.mockRejectedValueOnce(new Error("GitHub 502"));
     await stranded.start({ ...work, reason: "paused", label: "rr-runner-0a1b2c3d" });
     expect(await run()).toBe(2);
+  });
+
+  describe("the message a job ends with", () => {
+    type JobRow = typeof schema.workflowJob.$inferInsert;
+    // Stores the job being ended and another in its run, then says what the job was told.
+    async function told(
+      other: Partial<JobRow>,
+      reason: "not_routable" | "orphaned" | "no_machine",
+    ) {
+      const db = createDb(env.DB);
+      await db.insert(schema.githubInstallation).values({
+        id: work.installationId,
+        accountId: 1,
+        accountLogin: "acme",
+        accountType: "Organization",
+        repositorySelection: "all",
+      });
+      const row: JobRow = {
+        id: work.jobId,
+        installationId: work.installationId,
+        repositoryId: 100,
+        repositoryFullName: work.repo,
+        runId: 9,
+        runAttempt: 1,
+        kind: "job",
+        name: "test",
+        labels: [`rr-${work.routeId}`],
+        headSha: "0".repeat(40),
+        status: "queued",
+        githubCreatedAt: new Date(),
+      };
+      await db.insert(schema.workflowJob).values([row, { ...row, id: 43, ...other }]);
+      await stranded.start({ ...work, reason });
+      await run();
+      expect(runner.complete).toHaveBeenCalledOnce();
+      return runner.complete.mock.calls[0]![2].error;
+    }
+
+    test.each(["not_routable", "orphaned"] as const)(
+      "names the shared relay when another job of the run is on its label (%s)",
+      async (reason) => {
+        expect(await told({ status: "in_progress" }, reason)).toBe(STRANDED_MESSAGES.shared_relay);
+      },
+    );
+
+    test.each<[string, Partial<JobRow>]>([
+      ["was skipped", { status: "completed", conclusion: "skipped" }],
+      ["is from another attempt", { runAttempt: 2 }],
+      ["is from another run", { runId: 10 }],
+      ["has its own relay", { labels: ["rr-0123456789ab"] }],
+    ])("keeps the reason when the other job %s", async (_, other) => {
+      expect(await told(other, "not_routable")).toBe(STRANDED_MESSAGES.not_routable);
+    });
+
+    test("keeps a reason that sharing a relay doesn't explain", async () => {
+      expect(await told({}, "no_machine")).toBe(STRANDED_MESSAGES.no_machine);
+    });
   });
 });

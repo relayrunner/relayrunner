@@ -5,9 +5,11 @@
 // label (MachineLink notices, Router.requeueSent puts it back), and a job no machine can take ends
 // with the reason (StrandedJob), so the run finishes and automatic retries can pick again.
 
-import type { Db } from "../db/index.ts";
+import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
+import { type Db, schema } from "../db/index.ts";
 import { workflowJobStatus } from "../github/actions-api.ts";
 import { startedJobStatus } from "../ingest/jobs.ts";
+import { routeLabel } from "./labels.ts";
 
 // How long a machine may be gone before a job sent to it and not yet started goes elsewhere. A
 // deploy reconnects every machine within seconds, and a short Wi-Fi drop keeps the runner itself
@@ -37,18 +39,22 @@ export const MAX_END_TRIES = 3;
 // `not_started`: a job sent to a runner added from GitHub that was idle, still queued on its
 // `rr-runner-` label because the runner took another job first or went offline, while a later step
 // could take it (Router.checkAdded).
+// `shared_relay`: a `not_routable` or `orphaned` job that isn't the only one in its run on its label.
+// The label's one runner went to another job (endReason).
 export type StrandedReason =
   | "no_machine"
   | "runner_failed"
   | "not_routable"
   | "orphaned"
   | "paused"
-  | "not_started";
+  | "not_started"
+  | "shared_relay";
 
 // The error the ended job shows on its run. Retries read it back (strandedJob) as a runner failure:
 // a retry re-runs the run's relay, which picks a runner again, so it doesn't hit the same dead end.
-// Every message ends with how to recover: "Re-run failed jobs" reuses the run's old relay pick,
+// Most messages end with how to recover: "Re-run failed jobs" reuses the run's old relay pick,
 // while "Re-run all jobs" runs the relay again so it picks a runner that can take the job now.
+// Jobs that share a relay need a workflow change instead.
 const RECOVER =
   'To recover, use "Re-run all jobs" so the relay picks a new runner. "Re-run failed jobs" can hit the same problem.';
 
@@ -60,6 +66,8 @@ export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
   paused: `The runner this job was sent to was paused before the job started. ${RECOVER}`,
   not_started:
     "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it and is re-running the relay to pick another runner.",
+  shared_relay:
+    "Several jobs in this run share one relay's output, but the runner it picked takes only one job. Give each job its own relay. For a matrix, see https://relayrunner.dev/docs/reference/troubleshooting#only-the-first-job-ran",
 };
 
 // Messages earlier versions wrote, so retries still recognize jobs ended before the wording changed.
@@ -90,6 +98,46 @@ export async function jobStillQueued(
 ): Promise<boolean> {
   if (await startedJobStatus(db, jobId)) return false;
   return (await workflowJobStatus(await token(), repo, jobId)) === "queued";
+}
+
+/**
+ * Why a job really ended, read once its run's other jobs are stored: `shared_relay` when the Router
+ * had no runner for it and another job of the same attempt is on its label. GitHub can hand the
+ * StrandedJob any job on the label, so this has to be true of each of them. A skipped job never
+ * needed a runner.
+ */
+export async function endReason(
+  db: Db,
+  work: { routeId: string; jobId: number; reason: StrandedReason },
+): Promise<StrandedReason> {
+  if (work.reason !== "not_routable" && work.reason !== "orphaned") return work.reason;
+  const table = schema.workflowJob;
+  const [job] = await db
+    .select({
+      repositoryId: table.repositoryId,
+      runId: table.runId,
+      runAttempt: table.runAttempt,
+    })
+    .from(table)
+    .where(eq(table.id, work.jobId))
+    .limit(1);
+  if (!job) return work.reason;
+  const [other] = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.runId, job.runId),
+        eq(table.kind, "job"),
+        eq(table.repositoryId, job.repositoryId),
+        eq(table.runAttempt, job.runAttempt),
+        ne(table.id, work.jobId),
+        or(isNull(table.conclusion), ne(table.conclusion, "skipped")),
+        sql`lower(${table.labels}) like ${`%"${routeLabel(work.routeId)}"%`}`,
+      ),
+    )
+    .limit(1);
+  return other ? "shared_relay" : work.reason;
 }
 
 /**
