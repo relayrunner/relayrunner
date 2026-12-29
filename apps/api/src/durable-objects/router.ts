@@ -149,12 +149,15 @@ import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/provide
 import {
   isLeaseProvider,
   isSandboxProvider,
+  POOL_KEY,
   type SandboxProviderId,
   sandboxLabel,
   sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
+import { balancePoolPick, gatePoolSteps } from "../routing/balance-pool.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
 import { holdFits } from "../holds.ts";
 import {
   claimedByQueued,
@@ -818,9 +821,12 @@ export class Router extends AppObject {
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = methodDisabledOrder(
-      spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
-      catalog,
+    const limited = await gatePoolSteps(
+      methodDisabledOrder(
+        spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
+        catalog,
+      ),
+      () => isWorkspaceFlagOn(this.env, "balance-pool", job.workspaceId),
     );
     const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
     const fallback = hasLaterStep(walk, job);
@@ -2802,6 +2808,18 @@ export class Router extends AppObject {
     if (isLeaseProvider(key)) {
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
+      if (key === POOL_KEY)
+        return balancePoolPick(
+          this.env,
+          db,
+          { ...job, runAttempt: job.runAttempt ?? 1 },
+          cpus,
+          await loadCatalog(db),
+          {
+            route: (picked) => runners.getByName(picked.label).route(picked),
+            fits: (workspace) => holdFits(db, workspace),
+          },
+        );
       return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
         // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
         route: (picked) => runners.getByName(picked.label).route(picked),

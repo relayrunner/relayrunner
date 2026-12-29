@@ -10,6 +10,7 @@ export const FLAG_KEYS = [
   "billing",
   "overview",
   "postgres-reports",
+  "balance-pool",
 ] as const satisfies readonly string[];
 
 export type FlagKey = (typeof FLAG_KEYS)[number];

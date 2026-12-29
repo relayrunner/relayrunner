@@ -12,7 +12,7 @@ import {
   type ProviderInfo,
 } from "./index.ts";
 import { ADAPTER_IDS } from "@relayrunner/provider-catalog";
-import { isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
+import { isApiProvider, isSandboxProvider, POOL_KEY } from "./sandbox-ids.ts";
 
 /**
  * Whether users are offered a provider. Live: listed on the Providers page. Hidden: recognised
@@ -339,6 +339,7 @@ export function prefixProblem(
  */
 export function stepMethod(key: string): UsageMethod | null {
   if (key === "machine" || key === "github") return null;
+  if (key === POOL_KEY) return "balance";
   if (isApiProvider(key)) return "balance";
   if (isSandboxProvider(key)) return "byok";
   return "subscription";

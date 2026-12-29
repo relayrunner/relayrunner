@@ -1,7 +1,7 @@
 // What RelayRunner asked Provider API providers for: runner_request, one row per runner, kept
 // current as it goes. See src/providers/compute/provider-api.ts for the calls themselves.
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import { log } from "../../log.ts";
@@ -96,10 +96,13 @@ export async function requestPrice(db: Db, requestId: string): Promise<LeasePric
   return leasePrice(row);
 }
 
-/** The machine price of the label's latest lease, or null without one. */
-export async function labelPrice(db: Db, label: string): Promise<LeasePrice | null> {
+/** The label's latest lease: its provider and machine price, or null without one. */
+export async function labelLease(
+  db: Db,
+  label: string,
+): Promise<{ provider: string; price: LeasePrice | null } | null> {
   const [row] = await db
-    .select(chargedAt)
+    .select({ provider: schema.runnerRequest.provider, ...chargedAt })
     .from(schema.runnerRequest)
     .innerJoin(
       schema.leasePrice,
@@ -110,9 +113,15 @@ export async function labelPrice(db: Db, label: string): Promise<LeasePrice | nu
     )
     .innerJoin(listed, eq(listed.id, schema.leasePrice.listedPriceId))
     .where(eq(schema.runnerRequest.label, label))
-    .orderBy(desc(schema.runnerRequest.requestedAt))
+    // A pool's job can have been refused by one provider before another ran it.
+    .orderBy(
+      sql`case when ${schema.runnerRequest.state} in ('refused', 'cancelled') then 1 else 0 end`,
+      desc(schema.runnerRequest.requestedAt),
+    )
     .limit(1);
-  return leasePrice(row);
+  if (!row) return null;
+  const { provider, ...price } = row;
+  return { provider, price: leasePrice(price) };
 }
 
 /** Moves a request along. Never fails the caller: the request row is a record, not a lock. */

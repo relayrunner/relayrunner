@@ -12,6 +12,7 @@ import type { ShapePlatform } from "./auto-sizes.ts";
 import {
   isApiProvider,
   isSandboxProvider,
+  POOL_KEY,
   SANDBOX_PROVIDER_IDS,
   type SandboxProviderId,
 } from "./sandbox-ids.ts";
@@ -20,6 +21,7 @@ export {
   type ApiProviderId,
   isApiProvider,
   isSandboxProvider,
+  POOL_KEY,
   SANDBOX_PROVIDER_IDS,
   type SandboxProviderId,
 } from "./sandbox-ids.ts";
@@ -71,17 +73,24 @@ export const leasesHosted = (key: string) => ADAPTER_IDS.includes(key) && !isSan
 
 /**
  * A provider whose jobs the Router leases a machine for, held and settled by the label's
- * ProviderRunner: a Provider API provider, or a hosted runner cloud through its adapter.
+ * ProviderRunner: a Provider API provider, a hosted runner cloud through its adapter, or the
+ * balance pool, whose ProviderRunner chooses among them.
  */
-export const isLeaseProvider = (key: string) => isApiProvider(key) || leasesHosted(key);
+export const isLeaseProvider = (key: string) =>
+  key === POOL_KEY || isApiProvider(key) || leasesHosted(key);
 
 /** The hosted runner clouds with an adapter (leasesHosted). */
 export const LEASED_HOSTED_IDS: readonly string[] = ADAPTER_IDS.filter(
   (id) => !isSandboxProvider(id),
 );
 
-// The providers a per-job label can name: the sandbox providers and the hosted ones with an adapter.
-const LABEL_PROVIDERS: readonly string[] = [...SANDBOX_PROVIDER_IDS, ...LEASED_HOSTED_IDS];
+// The providers a per-job label can name: the sandbox providers, the hosted ones with an adapter, and
+// the balance pool, whose label names none so its job can move between providers while it's queued.
+const LABEL_PROVIDERS: readonly string[] = [
+  ...SANDBOX_PROVIDER_IDS,
+  ...LEASED_HOSTED_IDS,
+  POOL_KEY,
+];
 
 // The label a sandbox provider's job queues on. The Router answers a fresh one per job,
 // `relayrunner-<provider>-<cpus>cpu-<id>`, so the one-job runner minted for it can only take that
@@ -96,7 +105,8 @@ export const sandboxLabel = (provider: string, cpus: number, pickId: string) =>
 
 /**
  * The provider and size of the per-job label the Router answered, if a job's labels hold one: a
- * sandbox provider, or a hosted one leased through its adapter (leasesHosted). Null otherwise.
+ * sandbox provider, a hosted one leased through its adapter (leasesHosted), or POOL_KEY for the
+ * balance pool. Null otherwise.
  */
 export function sandboxOfLabels(
   labels: readonly string[],

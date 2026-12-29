@@ -329,6 +329,7 @@ export {
 export {
   isApiProvider,
   isSandboxProvider,
+  POOL_KEY,
   SANDBOX_PROVIDER_IDS,
   type SandboxProviderId,
 } from "./sandbox-ids.ts";

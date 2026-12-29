@@ -180,12 +180,18 @@ export async function holdFits(db: Db, workspaceId: string) {
 
 /**
  * Links a still-active route hold, placed at the pick, to the request started when its job
- * queues. The hold keeps its id. False when there was no active, unlinked hold to link.
+ * queues. The hold keeps its id, and names `provider`, which a pool's route didn't know yet. False
+ * when there was no active, unlinked hold to link.
  */
-export async function linkHold(db: Db, holdId: string, requestId: string): Promise<boolean> {
+export async function linkHold(
+  db: Db,
+  holdId: string,
+  requestId: string,
+  provider: string,
+): Promise<boolean> {
   const linked = await db
     .update(table)
-    .set({ requestId })
+    .set({ requestId, provider })
     .where(and(eq(table.holdId, holdId), eq(table.state, "active"), isNull(table.requestId)))
     .returning({ holdId: table.holdId });
   return linked.length > 0;

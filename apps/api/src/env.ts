@@ -7,6 +7,7 @@ import type { AgentReports } from "./durable-objects/agent-reports.ts";
 import type { BlacksmithSyncer } from "./durable-objects/blacksmith-syncer.ts";
 import type { ModalLauncher } from "./durable-objects/modal-launcher.ts";
 import type { SandboxRunner } from "./durable-objects/sandbox-runner.ts";
+import type { ProviderPool } from "./durable-objects/provider-pool.ts";
 import type { ProviderRunner } from "./durable-objects/provider-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
@@ -111,6 +112,9 @@ export interface Env extends AccessEnv {
   // One per runner a Provider API provider accepted, by its label: the online deadline, cancel
   // retries and usage reads (src/durable-objects/provider-runner.ts). Optional so tests run without.
   PROVIDER_RUNNER?: DurableObjectNamespace<ProviderRunner>;
+  // One object for the whole balance pool: the machines running on each of its providers, and which
+  // of them are full (src/durable-objects/provider-pool.ts). Optional so tests run without.
+  PROVIDER_POOL?: DurableObjectNamespace<ProviderPool>;
   // The mock Provider API provider (src/providers/compute/provider-api.ts, relayrunner/mock-provider): its
   // HTTPS base URL (a var) and the key it issued RelayRunner (a secret). Unset turns it off.
   MOCK_PROVIDER_API_URL?: string;

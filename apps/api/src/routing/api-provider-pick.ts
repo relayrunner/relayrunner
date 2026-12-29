@@ -20,7 +20,10 @@ import { providerConnection } from "../providers/compute/adapters.ts";
 
 /** The job a label was picked for, and the size picked. */
 export interface LabelJob {
+  // POOL_KEY for the balance pool, whose requests each name the provider they went to.
   provider: string;
+  // The balance pool's providers for this job, cheapest first once its ProviderRunner priced them.
+  pool?: string[];
   label: string;
   cpus: number;
   workspaceId: string;
@@ -96,6 +99,13 @@ const BACKOFF_MAX_MS = 10 * 60_000;
 // it names, or this long when it names none.
 const FULL_WAIT_MS = 30_000;
 
+export interface BackoffState {
+  failures: number;
+  until: number;
+  // The code of the full answer that set `until`, when one did.
+  full?: string;
+}
+
 /**
  * Per provider, in the Router's memory (lost on restart, which is fine): failures in a row, and
  * until when the Router skips it. A full provider (a start or concurrency limit, no ready machine)
@@ -104,8 +114,16 @@ const FULL_WAIT_MS = 30_000;
  * (cannot_serve, payment_required) says nothing about the next job, so it clears the count.
  */
 export class ProviderBackoff {
-  // full: the code of the full answer that set `until`, when one did.
-  private state = new Map<string, { failures: number; until: number; full?: string }>();
+  private state: Map<string, BackoffState>;
+
+  /** `saved`: what entries() gave, for a backoff that outlives the memory it's in. */
+  constructor(saved: [string, BackoffState][] = []) {
+    this.state = new Map(saved);
+  }
+
+  entries() {
+    return [...this.state];
+  }
 
   blocked(provider: string, now = Date.now()) {
     return (this.state.get(provider)?.until ?? 0) > now;
@@ -201,19 +219,21 @@ export async function apiProviderPick(
   // pay for. A check that fails leaves the decision to the ProviderRunner.
   if (deps.fits && !(await deps.fits(provider, job.workspaceId).catch(() => true)))
     return { refused: { outcome: "balance_low" } };
-  const label = sandboxLabel(provider, cpus, routeId);
-  const picked: LabelJob = { ...job, provider, label, cpus };
-  const fields = {
-    provider,
-    label,
-    workspaceId: job.workspaceId,
-    repo: job.repo,
-  };
+  return keepRoute({ ...job, provider, label: sandboxLabel(provider, cpus, routeId), cpus }, deps);
+}
 
+/** Has the label's ProviderRunner keep the route: the label, or why it couldn't. */
+export async function keepRoute(
+  picked: LabelJob,
+  deps: Pick<ApiPickDeps, "route">,
+): Promise<string | { refused: ProviderRefusal }> {
   // No runner and no provider call yet: those wait for GitHub to queue the job.
   const routed = await deps.route(picked).catch((error: unknown): RouteAnswer => {
     log.warn("provider_api.route", "couldn't keep a route", {
-      ...fields,
+      provider: picked.provider,
+      label: picked.label,
+      workspaceId: picked.workspaceId,
+      repo: picked.repo,
       error: errorMessage(error),
     });
     return {
@@ -221,5 +241,5 @@ export async function apiProviderPick(
       refused: { outcome: "failed", code: "route_failed" },
     };
   });
-  return routed.ok ? label : { refused: routed.refused };
+  return routed.ok ? picked.label : { refused: routed.refused };
 }

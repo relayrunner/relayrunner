@@ -8,7 +8,7 @@ import {
   usedPercent,
 } from "@relayrunner/activity";
 import { billsPastQuota } from "@relayrunner/api-types";
-import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
+import { type HostedProviderId, isSandboxProvider, POOL_KEY } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
@@ -179,6 +179,7 @@ export function previewRoute(
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
+    step.key !== POOL_KEY &&
     !isSandboxProvider(step.key) &&
     !!installedApps &&
     !installedApps.includes(step.key) &&

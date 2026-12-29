@@ -257,6 +257,70 @@ describe("Router: jobs wait for a full machine", () => {
     });
   });
 
+  describe("the balance pool", () => {
+    const route = vi.fn();
+    const hosted = { ...job(1), ...relayInputs({ github: ["ubuntu-latest"] }), cpus: 4 };
+    // A Router in a workspace whose `balance-pool` flag is `on`, with the mock provider set up.
+    const poolRouter = (on: boolean) =>
+      new Router(
+        state.ctx as never,
+        {
+          ...env,
+          FLAGS: { getBooleanValue: async (key: string) => on && key === "balance-pool" },
+          MOCK_PROVIDER_API_URL: "https://mock.example.com",
+          MOCK_PROVIDER_API_KEY: "test-key",
+          PROVIDER_RUNNER: { getByName: () => ({ route }) },
+        } as unknown as Env,
+      );
+    beforeEach(async () => {
+      route.mockReset().mockResolvedValue({ ok: true });
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "balance" }, { key: "github" }] }))
+        .run();
+      await env.DB.prepare(
+        "insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, created_at) values ('c1', 'w1', 10, 5000000, 'stripe', 'pi_1', ?1)",
+      )
+        .bind(Date.now())
+        .run();
+    });
+
+    test("takes a job on a label that names no provider, whatever the relay's inputs", async () => {
+      const decision = await poolRouter(true).route(hosted);
+      expect(decision).toMatchObject({ step: "balance", skipped: [] });
+      expect(decision.runner).toMatch(/^relayrunner-balance-4cpu-[0-9a-f]{12}$/);
+      expect(route).toHaveBeenCalledWith(
+        expect.objectContaining({ provider: "balance", pool: ["mock"], cpus: 4 }),
+      );
+    });
+
+    test("is skipped in a workspace without the flag", async () => {
+      expect(await poolRouter(false).route(hosted)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "balance", reason: "method_disabled" }],
+      });
+      expect(route).not.toHaveBeenCalled();
+    });
+
+    test("passes a job on when it's full, and never takes a public repo's or a Mac job", async () => {
+      const refused = { outcome: "full", code: "pool_full" };
+      route.mockResolvedValue({ ok: false, refused });
+      expect(await poolRouter(true).route(hosted)).toMatchObject({
+        step: "github",
+        skipped: [{ key: "balance", reason: "provider_refused", refused }],
+      });
+      route.mockClear();
+      for (const [change, reason] of [
+        [{ private: false }, "public_repo"],
+        [{ platform: "macos" }, "no_size"],
+      ] as const)
+        expect(await poolRouter(true).route({ ...hosted, ...change })).toMatchObject({
+          step: "github",
+          skipped: [{ key: "balance", reason }],
+        });
+      expect(route).not.toHaveBeenCalled();
+    });
+  });
+
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
     const { setUsageLimits } = await import("../routing/usage-limits.ts");
     const { createDb } = await import("../db/index.ts");

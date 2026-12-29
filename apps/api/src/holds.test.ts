@@ -100,9 +100,9 @@ describe("holds", () => {
   test("linking a route hold keeps its id, and settling finds it by the request", async () => {
     const db = await setup(10_000_000);
     await placeHold(db, { ...hold("route:l:1"), requestId: null });
-    expect(await linkHold(db, "route:l:1", "req-1")).toBe(true);
+    expect(await linkHold(db, "route:l:1", "req-1", "mock")).toBe(true);
     // Linked once: a second request can't take the same hold.
-    expect(await linkHold(db, "route:l:1", "req-2")).toBe(false);
+    expect(await linkHold(db, "route:l:1", "req-2", "mock")).toBe(false);
     expect(await holdAmount(db, "req-1")).toBe(amount);
     await closeHold(db, "req-1", "settled", at);
     const [row] = await db.select().from(schema.balanceHold);

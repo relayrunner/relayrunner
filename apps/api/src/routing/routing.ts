@@ -24,6 +24,7 @@ import {
 } from "@relayrunner/providers";
 import {
   isSandboxProvider,
+  POOL_KEY,
   sandboxCpus,
   type SandboxProviderId,
 } from "@relayrunner/providers/sandbox";
@@ -1152,11 +1153,30 @@ export async function decideRoute(
   // The first sandbox step that was full, to wait on when no later step takes the job.
   let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
   const inOrder = new Set(order.steps.map((step) => step.key));
-  const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
+  // No relay input asks for the pool, so leaving it out of the order isn't worth telling.
+  const notInOrder = RUNNER_KEYS.filter(
+    (key) => key !== POOL_KEY && !inOrder.has(key) && job[key].length > 0,
+  );
   for (const step of order.steps) {
     const { key } = step;
     // The step before passed the job on, so it needs no room there.
     releaseRunning();
+    // Through the balance: a machine leased on RelayRunner's account with the provider's adapter,
+    // on a label made for this job, for the balance pool or when the workspace can't use its own
+    // subscription with the provider. Never for public repos, as with sandboxes: a fork's pull
+    // request would spend the balance.
+    const leased = async (): Promise<RouteDecision | null> => {
+      if (!job.private) skipped.push({ key, reason: "public_repo" });
+      else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
+      else {
+        const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
+        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+        if (pick && "refused" in pick)
+          skipped.push({ key, reason: "provider_refused", refused: pick.refused });
+        else skipped.push({ key, reason: "not_configured" });
+      }
+      return null;
+    };
     if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
     else if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (step.methodDisabled) skipped.push({ key, reason: "method_disabled" });
@@ -1213,6 +1233,9 @@ export async function decideRoute(
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
+    } else if (key === POOL_KEY) {
+      const picked = await leased();
+      if (picked) return picked;
     } else if (isSandboxProvider(key)) {
       // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
       // this job. Like machines, never for public repos: a fork's pull request would run in the
@@ -1234,21 +1257,6 @@ export async function decideRoute(
         } else skipped.push({ key, reason: "not_configured" });
       }
     } else {
-      // Through the balance: a machine leased on RelayRunner's account with the provider's adapter,
-      // on a label made for this job, when the workspace can't use its own subscription there.
-      // Never for public repos, as with sandboxes: a fork's pull request would spend the balance.
-      const leased = async (): Promise<RouteDecision | null> => {
-        if (!job.private) skipped.push({ key, reason: "public_repo" });
-        else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
-        else {
-          const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
-          if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-          if (pick && "refused" in pick)
-            skipped.push({ key, reason: "provider_refused", refused: pick.refused });
-          else skipped.push({ key, reason: "not_configured" });
-        }
-        return null;
-      };
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
       const labels = job[key];

@@ -48,6 +48,7 @@ import {
   type HostedProviderId,
   isApiProvider,
   isSandboxProvider,
+  POOL_KEY,
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
@@ -1180,6 +1181,7 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
   if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
+  if (key === POOL_KEY) return false;
   return !installed.includes(key) && !viaBalance(key, installed);
 }
 

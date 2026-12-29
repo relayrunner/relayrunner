@@ -19,3 +19,10 @@ export type ApiProviderId = (typeof API_PROVIDER_IDS)[number];
 
 export const isApiProvider = (key: string): key is ApiProviderId =>
   (API_PROVIDER_IDS as readonly string[]).includes(key);
+
+/**
+ * The step for the balance pool: jobs paid from the workspace's balance, on whichever of
+ * RelayRunner's own provider accounts has room (apps/api/src/routing/balance-pool.ts). It's a step
+ * in the runner order and the name in its jobs' labels, not a provider.
+ */
+export const POOL_KEY = "balance";

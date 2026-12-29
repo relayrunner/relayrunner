@@ -3,6 +3,7 @@ import { AppObject } from "./app-object.ts";
 import { createDb } from "../db/index.ts";
 import { errorMessage } from "../errors.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
+import { workflowJobRunner } from "../github/actions-api.ts";
 import { deleteRunner, runnerBusy, type RunnerScope } from "../github/runners-api.ts";
 import { log } from "../log.ts";
 import {
@@ -14,11 +15,12 @@ import {
   startRefusal,
 } from "../routing/api-provider-pick.ts";
 import type { ProviderRefusal } from "../routing/routing.ts";
+import { poolLimit } from "../routing/balance-pool.ts";
 import { takeoverName } from "../routing/provider-takeover.ts";
 import { memoryFor, SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { leaseCancelled } from "@relayrunner/provider-adapter";
 import type { HostedProviderId } from "@relayrunner/providers";
-import type { SandboxProviderId } from "@relayrunner/providers/sandbox";
+import { POOL_KEY, type SandboxProviderId } from "@relayrunner/providers/sandbox";
 import {
   adapterContext,
   type CancelReason,
@@ -120,6 +122,8 @@ export interface JobTimes {
 // One POST /runners and the runner it asked for.
 interface Request {
   requestId: string;
+  // The provider asked, for the balance pool's jobs, whose label names none.
+  provider?: string;
   runnerId: number;
   scope: RunnerScope;
   runnerName: string;
@@ -184,11 +188,18 @@ interface State {
   // The route (route()): the hold placed at the pick, until the first request takes it.
   routeHold?: string;
   // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
-  // a cancel's `completed` first), so the late `queued` starts nothing. The newest few.
+  // a cancel's `completed` first), so the late `queued` starts nothing. For the balance pool, also
+  // those that started or ended, so they're not offered to another provider. The newest few.
   ended?: number[];
+  // The balance pool's jobs still looking for a provider, and when to resume one the object
+  // restarted in the middle of.
+  seeking?: { job: QueuedOnLabel; at: number }[];
 }
 
 const ENDED_KEPT = 20;
+// A pool job between two providers is picked up again after this long if the object restarted: past
+// a start's dead-man deadline, so the start it was on is settled first.
+const POOL_RESUME_MS = 60_000;
 
 /** When to try a cancel again after `tries` failed tries. */
 export const cancelRetryMs = (tries: number) =>
@@ -230,8 +241,10 @@ export class ProviderRunner extends AppObject {
         : { ok: false, refused: { outcome: "failed", code: "duplicate" } };
     }
     const at = Date.now();
-    const priced = await this.leasePrice(job, at);
+    const pool = job.pool && (await this.poolPrice(job, job.pool, at));
+    const priced = pool ?? (await this.leasePrice(job, at));
     if ("refused" in priced) return { ok: false, refused: priced.refused };
+    if (pool && "order" in pool) job = { ...job, pool: pool.order };
     const routeHold = routeHoldId(job.label, at);
     const hold = await this.placeLeaseHold(
       job,
@@ -285,13 +298,7 @@ export class ProviderRunner extends AppObject {
     if (!state || state.requests.some((r) => r.job?.jobId === queued.jobId)) return;
     // Its job already ended (the cancel's `completed` reached us first): nothing to start.
     if (state.ended?.includes(queued.jobId)) return;
-    if (this.lateStarts.has(queued.jobId)) return;
-    this.lateStarts.add(queued.jobId);
-    try {
-      await this.lateStart(state, queued);
-    } finally {
-      this.lateStarts.delete(queued.jobId);
-    }
+    await this.once(queued.jobId, () => this.lateStart(state, queued));
   }
 
   /** GitHub handed a runner on the label its job. */
@@ -299,6 +306,19 @@ export class ProviderRunner extends AppObject {
     const request = await this.find(jobId, runnerName);
     if (request && (request.phase === "waiting" || request.phase === "starting"))
       await this.online(request, Date.now());
+    const state = await this.read();
+    if (!state?.job.pool || !request) return;
+    // Its runner is found: the job stops looking, and a runner another provider was still starting
+    // for it isn't needed.
+    await this.stopSeeking(jobId);
+    if (!sameName(runnerName, request.runnerName)) return;
+    for (const other of state.requests)
+      if (
+        other.requestId !== request.requestId &&
+        other.job?.jobId === jobId &&
+        (other.phase === "waiting" || other.phase === "starting")
+      )
+        await this.endedFirst(state, other, null, Date.now());
   }
 
   /** A job on the label finished, or was cancelled before it started. */
@@ -334,6 +354,7 @@ export class ProviderRunner extends AppObject {
       }
       return;
     }
+    if (state.job.pool) await this.stopSeeking(jobId);
     if (request.phase === "done") return;
     const now = Date.now();
     const db = createDb(this.env.DB);
@@ -345,7 +366,7 @@ export class ProviderRunner extends AppObject {
         state: "ended",
         endedAt: new Date(now),
       });
-      const release = await this.releaseAfterJob(state.job, now);
+      const release = await this.releaseAfterJob(leaseJob(state.job, request), now);
       return this.patch(request.requestId, () => ({
         phase: "done",
         deadlineAt: undefined,
@@ -371,7 +392,7 @@ export class ProviderRunner extends AppObject {
     });
     await this.releaseHold(request.requestId, now);
     log.info("provider_api.cancel", "job ended before the provider runner took it", {
-      ...ids(state.job, request),
+      ...ids(leaseJob(state.job, request), request),
       reason,
       conclusion,
     });
@@ -390,25 +411,26 @@ export class ProviderRunner extends AppObject {
       const now = Date.now();
       let request = await this.request(requestId);
       if (!request) continue;
+      const job = leaseJob(state.job, request);
       if (request.phase === "starting" && due(request.deadlineAt, now))
-        await this.deadman(state.job, request, now);
+        await this.deadman(job, request, now);
       else if (request.phase === "waiting" && due(request.deadlineAt, now))
-        await this.deadline(state.job, request, now);
+        await this.deadline(job, request, now);
       else if (request.phase === "online" && due(request.checkAt, now))
-        await this.check(state.job, request, now);
+        await this.check(job, request, now);
       request = await this.request(requestId);
       if (request?.cancel && due(request.cancel.nextAt, now))
-        await this.tryCancel(state.job, request, now);
+        await this.tryCancel(job, request, now);
       request = await this.request(requestId);
       if (request?.release && due(request.release.nextAt, now))
-        await this.tryRelease(state.job, request, now);
+        await this.tryRelease(job, request, now);
       request = await this.request(requestId);
-      if (request?.usage && due(request.usage.nextAt, now))
-        await this.readUsage(state.job, request, now);
+      if (request?.usage && due(request.usage.nextAt, now)) await this.readUsage(job, request, now);
       request = await this.request(requestId);
       if (request?.receipt && due(request.receipt.nextAt, now))
-        await this.tryReceipt(state.job, request, now);
+        await this.tryReceipt(job, request, now);
     }
+    await this.resumeSeeking();
     await this.arm();
   }
 
@@ -418,7 +440,8 @@ export class ProviderRunner extends AppObject {
     job: LabelJob,
     runner: MintedRunner,
     queued: QueuedOnLabel,
-    runnerName = job.label,
+    runnerName: string,
+    requestId: string,
   ): Promise<StartAnswer> {
     const db = createDb(this.env.DB);
     const [account, githubAccountId] = await Promise.all([
@@ -431,7 +454,6 @@ export class ProviderRunner extends AppObject {
         ok: false,
         refused: { outcome: "failed", code: "not_configured" },
       };
-    const requestId = newRequestId();
     const startedAt = Date.now();
     const spec: SandboxSpec = {
       jitConfig: runner.jitConfig,
@@ -495,6 +517,7 @@ export class ProviderRunner extends AppObject {
     }
     const request: Request = {
       requestId,
+      ...(job.pool && { provider: job.provider }),
       runnerId: runner.runnerId,
       scope: runner.scope,
       runnerName,
@@ -514,6 +537,12 @@ export class ProviderRunner extends AppObject {
       ...(githubAccountId !== null && { githubAccountId }),
     };
     const state = (await this.read()) ?? { job, requests: [] };
+    // A pool's job that ended or started while this runner was made needs no more of them.
+    if (job.pool && state.ended?.includes(queued.jobId)) {
+      await updateRequest(db, requestId, { state: "cancelled", cancelReason: "job_cancelled" });
+      await this.releaseHold(requestId, Date.now());
+      return { ok: false, refused: JOB_ENDED };
+    }
     await this.write({ ...state, requests: [...state.requests, request] });
 
     const result = await account.adapter.start(
@@ -602,7 +631,12 @@ export class ProviderRunner extends AppObject {
     if (state?.routeHold) {
       const routeHold = state.routeHold;
       await this.write({ ...state, routeHold: undefined });
-      const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
+      const linked = await linkHold(
+        createDb(this.env.DB),
+        routeHold,
+        requestId,
+        job.provider,
+      ).catch(() => false);
       if (linked) return { amountMicros: 0 };
     }
     return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at, late);
@@ -675,24 +709,128 @@ export class ProviderRunner extends AppObject {
   // re-run on the next runner in the order.
   private async lateStart(state: State, queued: QueuedOnLabel) {
     const { job } = state;
+    if (job.pool) return this.seek(queued);
+    const answer = await this.start(job, queued, newRequestId());
+    if (answer.ok) return;
+    await this.takeover(
+      job,
+      queued,
+      `the provider refused a runner for the job (${answer.refused.outcome})`,
+    );
+  }
+
+  // Offers a pool's job to its providers in turn, cheapest first, until one accepts it. It stays
+  // queued on its label throughout, so only when none can take it does the job end and its relay
+  // re-run on the next runner in the order. A provider already asked for the job isn't asked again.
+  private async seek(queued: QueuedOnLabel) {
+    const { jobId } = queued;
+    let refused: ProviderRefusal = { outcome: "full", code: "pool_full" };
+    for (const provider of (await this.read())?.job.pool ?? []) {
+      const state = await this.read();
+      if (!state || state.ended?.includes(jobId)) return this.stopSeeking(jobId);
+      if (state.requests.some((r) => r.job?.jobId === jobId && r.provider === provider)) continue;
+      const others = (state.seeking ?? []).filter((each) => each.job.jobId !== jobId);
+      const at = Date.now() + POOL_RESUME_MS;
+      await this.write({ ...state, seeking: [...others, { job: queued, at }] });
+      const requestId = newRequestId();
+      const full = await this.takeSlot(provider, requestId, state.job.workspaceId, true);
+      if (full) {
+        refused = full;
+        continue;
+      }
+      const answer = await this.start({ ...state.job, provider }, queued, requestId);
+      if (answer.ok) return this.foundRunner(jobId);
+      refused = answer.refused;
+    }
+    const state = await this.read();
+    if (!state || state.ended?.includes(jobId)) return this.stopSeeking(jobId);
+    log.warn("provider_api.pool_exhausted", "no provider in the balance pool took the job", {
+      label: state.job.label,
+      workspaceId: state.job.workspaceId,
+      pool: state.job.pool,
+      jobId,
+      outcome: refused.outcome,
+      code: refused.code,
+    });
+    await this.takeover(
+      state.job,
+      queued,
+      `no provider in the balance pool could run the job (${refused.outcome})`,
+    );
+    await this.foundRunner(jobId);
+  }
+
+  // A provider accepted the pool's job, or a takeover has it: nothing to resume.
+  private async foundRunner(jobId: number) {
+    const state = await this.read();
+    if (!state?.seeking) return;
+    const seeking = state.seeking.filter((each) => each.job.jobId !== jobId);
+    await this.write({ ...state, seeking: seeking.length ? seeking : undefined });
+  }
+
+  // The pool's job started or ended: no other provider is asked for it, now or later.
+  private async stopSeeking(jobId: number) {
+    const state = await this.read();
+    if (!state) return;
+    const seeking = (state.seeking ?? []).filter((each) => each.job.jobId !== jobId);
+    const ended = state.ended?.includes(jobId)
+      ? state.ended
+      : [...(state.ended ?? []), jobId].slice(-ENDED_KEPT);
+    await this.write({ ...state, ended, seeking: seeking.length ? seeking : undefined });
+  }
+
+  // Goes on with the pool's jobs that still have no provider after the object restarted.
+  private async resumeSeeking() {
+    const state = await this.read();
+    const now = Date.now();
+    for (const { job } of state?.seeking?.filter((each) => due(each.at, now)) ?? []) {
+      if (!this.lateStarts.has(job.jobId)) {
+        await this.once(job.jobId, () => this.seek(job));
+        continue;
+      }
+      // Still under way, on a slow call: look again later.
+      const current = await this.read();
+      if (current?.seeking)
+        await this.write({
+          ...current,
+          seeking: current.seeking.map((each) =>
+            each.job.jobId === job.jobId ? { ...each, at: now + POOL_RESUME_MS } : each,
+          ),
+        });
+    }
+  }
+
+  // Runs one start for a job at a time.
+  private async once(jobId: number, start: () => Promise<void>) {
+    if (this.lateStarts.has(jobId)) return;
+    this.lateStarts.add(jobId);
+    try {
+      await start();
+    } finally {
+      this.lateStarts.delete(jobId);
+    }
+  }
+
+  // Mints a runner for the job and asks `job.provider` to start it. A refusal removes the runner.
+  private async start(
+    job: LabelJob,
+    queued: QueuedOnLabel,
+    requestId: string,
+  ): Promise<StartAnswer> {
     const db = createDb(this.env.DB);
-    // A route's first runner takes the label's own name; a re-run's gets a numbered one.
-    const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
+    // A lease outside the pool uses the same account, so it's counted there too, but never refused.
+    if (!job.pool) await this.takeSlot(job.provider, requestId, job.workspaceId, false);
+    // A route's first runner takes the label's own name; a later one gets a numbered one.
+    const asked = (await this.read())?.requests.length ?? 0;
+    const name = asked ? `${job.label}-${asked + 1}` : job.label;
     let token: string | undefined;
     let runner: MintedRunner | undefined;
     let answer: StartAnswer;
     try {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
-      answer = await this.launch(job, runner, queued, name);
-      // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
-      await this.env.ROUTER.getByName(job.workspaceId)
-        .providerAnswered(
-          job.provider,
-          answer.ok ? null : answer.refused,
-          answer.ok ? null : answer.retryAfterSeconds,
-        )
-        .catch(() => undefined);
+      answer = await this.launch(job, runner, queued, name, requestId);
+      await this.tellAnswer(job, answer);
     } catch (error) {
       answer = {
         ok: false,
@@ -705,14 +843,108 @@ export class ProviderRunner extends AppObject {
         error: errorMessage(error),
       });
     }
-    if (answer.ok) return;
+    if (answer.ok) return answer;
     if (token && runner)
       await deleteRunner(token, runner.scope, runner.runnerId).catch(() => undefined);
-    await this.takeover(
-      job,
-      queued,
-      `the provider refused a runner for the job (${answer.refused.outcome})`,
+    // One that was never asked has no request to give its slot back.
+    if (!(await this.request(requestId))) await this.freeSlot(job.provider, requestId);
+    return answer;
+  }
+
+  // Tells the Router's backoff, or the pool's, what the provider answered, so the next pick skips a
+  // failing one. The pool counts a success only once a runner comes online (online()).
+  private async tellAnswer(job: LabelJob, answer: StartAnswer) {
+    if (job.pool) {
+      if (!answer.ok && answer.refused.outcome !== "balance_low" && answer.refused !== JOB_ENDED)
+        await this.poolAnswered(job.provider, answer.refused, answer.retryAfterSeconds);
+      return;
+    }
+    await this.env.ROUTER.getByName(job.workspaceId)
+      .providerAnswered(
+        job.provider,
+        answer.ok ? null : answer.refused,
+        answer.ok ? null : answer.retryAfterSeconds,
+      )
+      .catch(() => undefined);
+  }
+
+  // The pool's count and backoff (src/durable-objects/provider-pool.ts). It can't be reached: the
+  // provider's own limit still holds, and a refusal moves the job on, so nothing waits for it.
+  private pool() {
+    return this.env.PROVIDER_POOL?.getByName(POOL_KEY);
+  }
+
+  private async poolAnswered(
+    provider: string,
+    refused: ProviderRefusal | null,
+    retryAfterSeconds?: number | null,
+  ) {
+    await this.pool()
+      ?.answered(provider, refused, retryAfterSeconds)
+      .catch(() => undefined);
+  }
+
+  // Counts a machine against its provider's limit, or says why it can't have one. Not `limited`:
+  // counts it whatever the limit.
+  private async takeSlot(
+    provider: string,
+    requestId: string,
+    workspaceId: string,
+    limited: boolean,
+  ): Promise<ProviderRefusal | null> {
+    if (poolLimit(provider) === null) return null;
+    try {
+      return (await this.pool()?.take({ provider, requestId, workspaceId, limited })) ?? null;
+    } catch (error) {
+      log.warn("provider_api.pool_unavailable", "couldn't count a machine in the balance pool", {
+        provider,
+        requestId,
+        error: errorMessage(error),
+      });
+      return null;
+    }
+  }
+
+  // Gives a machine's slot back. One that fails is dropped once the machine can't still be running.
+  private async freeSlot(provider: string, requestId: string) {
+    if (poolLimit(provider) === null) return;
+    await this.pool()
+      ?.free(requestId)
+      .catch(() => undefined);
+  }
+
+  // What a pool's job costs at each of its providers that has a machine that fits: the providers,
+  // cheapest first, and the dearest one's price, so the route's hold covers whichever takes it.
+  private async poolPrice(
+    job: LabelJob,
+    pool: string[],
+    at: number,
+  ): Promise<{ order: string[]; price: MachinePrice } | { refused: ProviderRefusal }> {
+    const priced = await Promise.all(
+      pool.map(async (provider) => ({
+        provider,
+        lease: await this.leasePrice({ ...job, provider }, at),
+      })),
     );
+    const fits = priced
+      .flatMap(({ provider, lease }) =>
+        "price" in lease ? [{ provider, price: lease.price, micros: holdMicros(lease.price) }] : [],
+      )
+      .sort((a, b) => a.micros - b.micros);
+    const dearest = fits.at(-1);
+    if (!dearest) {
+      const refusals = priced.flatMap(({ lease }) => ("refused" in lease ? [lease.refused] : []));
+      return {
+        refused: refusals[0] ?? { outcome: "failed", code: "no_price" },
+      };
+    }
+    const order = fits.map(({ provider }) => provider);
+    // With every one full or failing, the job goes to the next step rather than queue to be refused.
+    const closed = await this.pool()
+      ?.closed(order)
+      .catch(() => null);
+    if (closed) return { refused: closed };
+    return { order, price: dearest.price };
   }
 
   // The start call never came back: settle it as unanswered.
@@ -768,11 +1000,14 @@ export class ProviderRunner extends AppObject {
         ...ids(job, current),
         jobId: current.job.jobId,
       });
-      await this.takeover(
-        job,
-        current.job,
-        "the provider's runner didn't come online in 3 minutes",
-      );
+      if (job.pool)
+        await this.poolAnswered(job.provider, { outcome: "failed", code: "not_online" });
+      else
+        await this.takeover(
+          job,
+          current.job,
+          "the provider's runner didn't come online in 3 minutes",
+        );
     } else log.info("provider_api.cancel", "no job queued on the label in time", ids(job, current));
     await this.patch(current.requestId, () => ({
       phase: "done",
@@ -780,6 +1015,17 @@ export class ProviderRunner extends AppObject {
       cancel: { reason, firstAt: now, nextAt: now, tries: 0 },
       usage: { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 },
     }));
+    if (job.pool && current.job) await this.seekAgain(job, current.job);
+  }
+
+  // The runner a pool's job was given never came online: offers it to the next provider, unless
+  // GitHub says the job isn't waiting any more.
+  private async seekAgain(job: LabelJob, queued: QueuedOnLabel) {
+    const found = await this.token(job)
+      .then((token) => workflowJobRunner(token, job.repo, queued.jobId))
+      .catch(() => null);
+    if (found && found.status !== "queued") return this.stopSeeking(queued.jobId);
+    await this.once(queued.jobId, () => this.seek(queued));
   }
 
   // A runner online past its max runtime whose job never reported completed: the provider says
@@ -821,6 +1067,7 @@ export class ProviderRunner extends AppObject {
   }
 
   private async online(request: Request, now: number) {
+    if (request.provider) await this.poolAnswered(request.provider, null);
     await updateRequest(createDb(this.env.DB), request.requestId, {
       state: "online",
       onlineAt: new Date(now),
@@ -1139,8 +1386,8 @@ export class ProviderRunner extends AppObject {
         repositoryId: job.repositoryId,
         runId: job.runId,
         runAttempt: job.runAttempt,
-        // A Provider API provider, or a hosted one leased through the balance.
-        key: job.provider as SandboxProviderId | HostedProviderId,
+        // A Provider API provider, a hosted one leased through the balance, or the pool.
+        key: job.provider as SandboxProviderId | HostedProviderId | typeof POOL_KEY,
         label: job.label,
         queuedAt: queued.queuedAt,
         failed,
@@ -1155,12 +1402,17 @@ export class ProviderRunner extends AppObject {
       );
   }
 
-  // The request a webhook is about: by its job, else by the runner GitHub named.
+  // The request a webhook is about: by its job, else by the runner GitHub named. A pool's job can
+  // have had several: the one GitHub named, else the one still under way, else the last.
   private async find(jobId: number, runnerName: string | null) {
-    const state = await this.read();
+    const requests = (await this.read())?.requests ?? [];
+    const named = (r: Request) => sameName(runnerName, r.runnerName);
+    const asked = requests.filter((r) => r.job?.jobId === jobId);
     return (
-      state?.requests.find((r) => r.job?.jobId === jobId) ??
-      state?.requests.find((r) => sameName(runnerName, r.runnerName)) ??
+      asked.find(named) ??
+      asked.find((r) => r.phase !== "done") ??
+      asked.at(-1) ??
+      requests.find(named) ??
       null
     );
   }
@@ -1190,6 +1442,11 @@ export class ProviderRunner extends AppObject {
       return next as unknown as Request;
     });
     await this.write({ ...state, requests });
+    // The machine is gone, or on its way out with nothing left to ask for: its slot is free.
+    const before = state.requests.find((r) => r.requestId === requestId);
+    const after = requests.find((r) => r.requestId === requestId);
+    if (before && after && !gone(before) && gone(after))
+      await this.freeSlot(after.provider ?? state.job.provider, requestId);
   }
 
   // One alarm, for whichever timer is due first; none once nothing is. The state stays, so a late
@@ -1206,6 +1463,7 @@ export class ProviderRunner extends AppObject {
         r.receipt?.nextAt,
       ].filter((at): at is number => at !== undefined),
     );
+    due.push(...(current?.seeking ?? []).map(({ at }) => at));
     if (due.length > 0) await this.ctx.storage.setAlarm(Math.min(...due));
     else await this.ctx.storage.deleteAlarm();
   }
@@ -1228,6 +1486,16 @@ export class ProviderRunner extends AppObject {
     );
   }
 }
+
+// A pool's job that ended before a runner was asked for: no provider refused it.
+const JOB_ENDED: ProviderRefusal = { outcome: "failed", code: "job_ended" };
+
+// Whether the provider has no machine for the request any more, as far as RelayRunner can tell.
+const gone = (request: Request) => request.phase === "done" && !request.cancel && !request.release;
+
+// The job as its request's provider was asked for it: a pool's label names no provider.
+const leaseJob = (job: LabelJob, request: Pick<Request, "provider">): LabelJob =>
+  request.provider ? { ...job, provider: request.provider } : job;
 
 const due = (at: number | undefined, now: number) => at !== undefined && at <= now;
 

@@ -26,7 +26,11 @@
 
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import type { HostedProviderId } from "@relayrunner/providers";
-import { LEASED_HOSTED_IDS, type SandboxProviderId } from "@relayrunner/providers/sandbox";
+import {
+  LEASED_HOSTED_IDS,
+  POOL_KEY,
+  type SandboxProviderId,
+} from "@relayrunner/providers/sandbox";
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 
@@ -97,8 +101,16 @@ export function takenByMistakeMessage(
 }
 
 /** The error on a job whose sandbox provider couldn't start a sandbox for it. */
-export function sandboxFailedMessage(key: SandboxProviderId, reason: string, rerun = true): string {
-  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), ${nextStep(rerun)}`;
+export function sandboxFailedMessage(
+  key: SandboxProviderId | typeof POOL_KEY,
+  reason: string,
+  rerun = true,
+): string {
+  const what =
+    key === POOL_KEY
+      ? "The balance pool couldn't start a runner"
+      : `${RUNNER_LABELS[key]} couldn't start a sandbox`;
+  return `${what} for this job (${reason}), ${nextStep(rerun)}`;
 }
 
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */

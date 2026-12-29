@@ -41,6 +41,7 @@ import {
 import {
   isLeaseProvider,
   isSandboxProvider,
+  POOL_KEY,
   SANDBOX_PROVIDER_IDS,
   sandboxCpus,
   sandboxLabel,
@@ -699,6 +700,8 @@ function runnerOn(
     const grouped = laneOf(labels, null, isPublic);
     return !times[hosted.key] && times[grouped.key] ? grouped : hosted;
   }
+  // The pool picks its provider once the job queues, so there's no one runner to estimate from.
+  if (key === POOL_KEY) return null;
   const wanted = named && isProviderLabel(key, label) ? laneOf(labels, null, isPublic) : null;
   if (wanted && times[wanted.key]) return wanted;
   // Paid from the balance, whether or not the job names a label there.

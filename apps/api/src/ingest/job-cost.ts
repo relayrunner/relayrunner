@@ -20,7 +20,7 @@ import { minuteRate } from "../reports/minute-rates.ts";
 import { jobBilledMinutes } from "../reports/billed-minutes.ts";
 import { freeInPublicRepos, runnerClass } from "../reports/runner-rates.ts";
 import { usesRelayRunner } from "../routing/labels.ts";
-import { labelPrice } from "../providers/compute/provider-api-store.ts";
+import { labelLease } from "../providers/compute/provider-api-store.ts";
 
 /** How a job was paid for. Stored as an integer; byok is reserved, nothing writes it yet. */
 export const USAGE_TYPE = {
@@ -94,19 +94,21 @@ export async function estimateJobCost(
     // A Credits job: what its receipt charged, when the receipt landed first (receiptJobCost
     // writes it onto the job otherwise). Until then, its lease's listed price, sold, for the
     // seconds it ran, billed as the provider bills them: at least the minimum, in whole increments.
-    const charged = await receiptAmount(db, job.id);
-    if (charged !== null)
+    const charged = await receiptCharge(db, job.id);
+    if (charged)
       return {
         usageType: USAGE_TYPE.credits,
-        provider: sandbox.provider,
-        costMicros: charged,
+        provider: charged.provider,
+        costMicros: charged.amountMicros,
         costBasis: COST_BASIS.receipt,
       };
-    const price = await labelPrice(db, sandbox.label);
+    // The pool's label names no provider: its lease does.
+    const lease = await labelLease(db, sandbox.label);
+    const price = lease?.price ?? null;
     const seconds = price ? billableSeconds(Math.ceil(runMs / 1000), price) : 0;
     return {
       usageType: USAGE_TYPE.credits,
-      provider: sandbox.provider,
+      provider: lease?.provider ?? sandbox.provider,
       costMicros: price ? sellMicros(leaseCostMicros(String(seconds), price)) : null,
       costBasis: COST_BASIS.estimated,
     };
@@ -144,14 +146,14 @@ export async function estimateJobCost(
   };
 }
 
-// What the job's receipt charged, or null when it has none yet.
-async function receiptAmount(db: Db, jobId: number): Promise<number | null> {
+// What the job's receipt charged and for which provider, or null when it has none yet.
+async function receiptCharge(db: Db, jobId: number) {
   const [row] = await db
-    .select({ amountMicros: schema.receipt.amountMicros })
+    .select({ provider: schema.receipt.provider, amountMicros: schema.receipt.amountMicros })
     .from(schema.receipt)
     .where(eq(schema.receipt.jobId, jobId))
     .limit(1);
-  return row?.amountMicros ?? null;
+  return row ?? null;
 }
 
 /**

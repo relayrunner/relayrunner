@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { type HostedProviderId } from "@relayrunner/providers";
 import {
   isSandboxProvider,
+  POOL_KEY,
   sandboxOfLabels,
   type SandboxProviderId,
 } from "@relayrunner/providers/sandbox";
@@ -68,7 +69,7 @@ export interface TakeoverWork {
   runId: number;
   runAttempt: number;
   // "machine" only with `moved`, which never ends a job itself.
-  key: HostedProviderId | SandboxProviderId | "machine";
+  key: HostedProviderId | SandboxProviderId | typeof POOL_KEY | "machine";
   label: string;
   // When GitHub queued the job (epoch ms).
   queuedAt: number;
@@ -496,7 +497,7 @@ async function endJob(env: Env, token: string, work: TakeoverWork, slow: boolean
       return "took_other";
     }
     const error = work.failed
-      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
+      ? sandboxFailedMessage(work.key as SandboxProviderId | typeof POOL_KEY, work.failed, rerun)
       : takeoverMessage(work.key as HostedProviderId, slow, rerun);
     await client.complete(job, "failed", { error });
     return "ended";
