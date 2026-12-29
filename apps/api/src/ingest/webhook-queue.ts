@@ -20,7 +20,7 @@ import { retryDelaySeconds } from "../queue-retry.ts";
 import { withTimeLimit } from "../time-limit.ts";
 import { rateLimitWaitMs } from "../github/rate-limit-wait.ts";
 import { queueName, WEBHOOK_DLQ, type WebhookMessage } from "@relayrunner/github-webhooks";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import { archiveDeadLetter, recordLastError } from "./dead-letters.ts";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -319,7 +319,7 @@ export async function processWebhook(
         runnerName: message.job.runnerName ?? undefined,
         conclusion: message.job.conclusion ?? undefined,
       };
-      const fields = await routeJob(env, message, lookup.workspaceId, isPick, retry);
+      const fields = await routeJob(env, message, lookup.workspaceId, isPick);
       // A finished job on one of the workspace's machines says whether the machine is healthy.
       // A GitHub-hosted job GitHub refused for billing turns GitHub steps off for the account,
       // and a hosted provider's job it refused for its spend limit turns that provider's steps off.
@@ -402,11 +402,17 @@ async function routeJob(
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
   workspaceId: string | null,
   isPick: boolean,
-  retry: boolean,
 ): Promise<Fields> {
+  // A `queued` can be processed after its job ended (unordered, retried or replayed).
+  if (
+    message.action === "queued" &&
+    startsRunner(message.job.labels) &&
+    (await jobEnded(createDb(env.DB), message.job.id))
+  )
+    return { handler: "ignored", result: "job_ended" };
   // A job on a route's `rr-<id>` label: the run's pick chose a machine for it.
   const routeId = routeIdFromLabels(message.job.labels);
-  if (routeId) return dispatchRoute(env, message, routeId, workspaceId, retry);
+  if (routeId) return dispatchRoute(env, message, routeId, workspaceId);
   // A job on an added runner's label: the pick may have chosen that runner for it.
   const routingLabel = routingLabelFromLabels(message.job.labels);
   if (routingLabel) return trackRunnerJob(env, message, routingLabel);
@@ -437,6 +443,32 @@ async function routeJob(
     });
   }
   return { handler: "pick", labels: message.job.labels };
+}
+
+// Whether a `queued` job with these labels gets a machine, container or sandbox from routeJob. A
+// Provider API runner is left out: ProviderRunner notes ended jobs itself, and needs the `queued`.
+function startsRunner(labels: string[]) {
+  if (routeIdFromLabels(labels) || usesContainerRunner(labels)) return true;
+  const provider = sandboxOfLabels(labels)?.provider;
+  return !!provider && !isLeaseProvider(provider) && isSandboxProvider(provider);
+}
+
+// Whether the job's end is stored. job_timing has every `completed`; workflow_job only those of
+// routed runs, plus ends GitHub told us of when a webhook was lost.
+async function jobEnded(db: Db, jobId: number) {
+  const job = schema.workflowJob;
+  const timing = schema.jobTiming;
+  const [jobs, timings] = await db.batch([
+    db
+      .select({ id: job.id })
+      .from(job)
+      .where(and(eq(job.id, jobId), eq(job.status, "completed"))),
+    db
+      .select({ id: timing.id })
+      .from(timing)
+      .where(and(eq(timing.id, jobId), isNotNull(timing.completedAt))),
+  ]);
+  return jobs.length + timings.length > 0;
 }
 
 // A job the run's pick sent to a hosted provider's label: on `queued`, a ProviderTakeover checks a
@@ -484,7 +516,6 @@ async function dispatchRoute(
   message: Extract<WebhookMessage, { event: "workflow_job" }>,
   routeId: string,
   workspaceId: string | null,
-  retry: boolean,
 ): Promise<Fields> {
   const handled = { handler: "route_job", routeId };
   if (!message.installationId) return handled;
@@ -512,9 +543,6 @@ async function dispatchRoute(
       });
     return { ...handled, machineId: machineId ?? undefined };
   }
-  // A retried `queued` whose job has since ended (cancelled while GitHub refused runners, say)
-  // needs no runner.
-  if (retry && (await jobEnded(db, message.job.id))) return { ...handled, result: "job_ended" };
   // A re-run of failed jobs comes back on the earlier attempt's label: the Router routes it again.
   const route =
     (await router.claim(routeId, job)) ??
@@ -561,16 +589,6 @@ async function dispatchRoute(
   // The machine went offline after the pick chose it: the job goes back in line for another.
   if (result === "offline") await router.requeue(route.id);
   return { ...handled, result, machineId: route.machineId };
-}
-
-// Whether a later delivery stored the job as completed. Stored status never moves backwards.
-async function jobEnded(db: Db, jobId: number) {
-  const [row] = await db
-    .select({ status: schema.workflowJob.status })
-    .from(schema.workflowJob)
-    .where(eq(schema.workflowJob.id, jobId))
-    .limit(1);
-  return row?.status === "completed";
 }
 
 // Follows a job on a runner added from GitHub. GitHub delivers it to the runner itself, so there is
