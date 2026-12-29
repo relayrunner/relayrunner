@@ -1205,6 +1205,13 @@
       "when": 1799884800000,
       "tag": "20270114000000_chat_failed_job",
       "breakpoints": true
+    },
+    {
+      "idx": 172,
+      "version": "6",
+      "when": 1799971200000,
+      "tag": "20270115000000_installation_uninstalled",
+      "breakpoints": true
     }
   ]
 }
