@@ -1,13 +1,38 @@
-// Batched deletes for the retention crons.
+// Batched deletes, for the retention crons and for uninstalls.
 import { and, lt, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import type { Db } from "../db/index.ts";
 
-// Rows deleted per statement, so one purge never runs long. The hourly cron catches up on the rest.
-const PURGE_BATCH = 5_000;
+// Rows deleted per statement, so none runs long.
+const BATCH = 5_000;
+
+async function deleteBatch(db: Db, target: SQLiteTable, where?: SQL, order?: SQLiteColumn[]) {
+  const ordered = order && sql`order by ${sql.join(order, sql`, `)}`;
+  const { meta } = await db.run(sql`
+    delete from ${target} where rowid in (
+      select rowid from ${target} where ${where} ${ordered} limit ${BATCH})`);
+  return meta.changes ?? 0;
+}
 
 /**
- * Deletes a table's rows whose `column` is before `cutoff` (and that match `where`), PURGE_BATCH
+ * Deletes all of a table's rows that match, a batch at a time. `order` is what follows the matched
+ * column in an index: without it Postgres may read the whole table for each batch. After a batch
+ * that ends past `until`, it stops and returns false.
+ */
+export async function deleteInBatches(
+  db: Db,
+  target: SQLiteTable,
+  where: SQL,
+  order: SQLiteColumn[],
+  until = Infinity,
+): Promise<boolean> {
+  while ((await deleteBatch(db, target, where, order)) >= BATCH)
+    if (Date.now() >= until) return false;
+  return true;
+}
+
+/**
+ * Deletes a table's rows whose `column` is before `cutoff` (and that match `where`), BATCH
  * at a time and at most 10 batches a call. Returns how many rows went.
  */
 export async function purgeBefore(
@@ -19,12 +44,9 @@ export async function purgeBefore(
 ): Promise<number> {
   let deleted = 0;
   for (let i = 0; i < 10; i += 1) {
-    const result = await db.run(sql`
-      delete from ${target} where rowid in (
-        select rowid from ${target} where ${and(lt(column, cutoff), where)} limit ${PURGE_BATCH})`);
-    const changes = result.meta.changes ?? 0;
+    const changes = await deleteBatch(db, target, and(lt(column, cutoff), where));
     deleted += changes;
-    if (changes < PURGE_BATCH) break;
+    if (changes < BATCH) break;
   }
   return deleted;
 }

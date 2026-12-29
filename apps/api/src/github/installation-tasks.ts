@@ -7,8 +7,8 @@
  * installation after another, that grows with every org that connects.
  *
  * Most kinds record or log their own failures and the next cron run repeats them, so a message
- * that still throws is retried once and then dropped. A weekly digest or a new installation's run
- * history runs only once, so it gets ONE_OFF_ATTEMPTS tries with backoff (max_retries in
+ * that still throws is retried once and then dropped. A weekly digest, a new installation's run
+ * history or deleting an uninstalled one runs only once, so it gets ONE_OFF_ATTEMPTS tries with backoff (max_retries in
  * wrangler.jsonc), and one that uses them all opens a `lost` health issue for operators.
  *
  * A task still queued when its installation is uninstalled has nothing to do: it's dropped, and
@@ -29,6 +29,7 @@ import { type Outcome, recordOutcomes } from "../operator/health-issues.ts";
 import { importRunHistory } from "../ingest/run-history.ts";
 import { jobRollupTask } from "../ingest/job-rollup.ts";
 import { log, withLogContext } from "../log.ts";
+import { forgetInstallationTask } from "../operator/admin-delete.ts";
 import { retryDelaySeconds } from "../queue-retry.ts";
 import { sendWeeklyDigest } from "../reports/weekly-digest.ts";
 import { recordUsageMonth, usageMonthHour } from "../usage-meter.ts";
@@ -47,6 +48,8 @@ export function runInstallationTask(env: Env, task: InstallationTask): Promise<v
       return jobRollupTask(env, task.installationId, task.refillRuns);
     case "run-history":
       return importRunHistory(env, task.installationId);
+    case "forget-installation":
+      return forgetInstallationTask(env, task.installationId);
     case "weekly-digest":
       return sendWeeklyDigest(env, task.workspaceId, task.from);
   }
@@ -161,8 +164,8 @@ export const ONE_OFF_ATTEMPTS = 6;
 function healthIssue(task: InstallationTask): Omit<Outcome, "error"> | null {
   if (task.kind === "weekly-digest")
     return { key: `lost:weekly-digest:${task.workspaceId}`, kind: "lost" };
-  if (task.kind === "run-history")
-    return { key: `lost:run-history:${task.installationId}`, kind: "lost" };
+  if (task.kind === "run-history" || task.kind === "forget-installation")
+    return { key: `lost:${task.kind}:${task.installationId}`, kind: "lost" };
   return "installationId" in task
     ? { key: `task:${task.kind}:${task.installationId}`, kind: "task" }
     : null;

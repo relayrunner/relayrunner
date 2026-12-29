@@ -106,6 +106,7 @@ const API_EVENTS = [
   "github.repo_checks_failed",
   "github.run_history_failed",
   "github.runner_group_check_failed",
+  "installation.delete_failed",
   "installation_task.dropped",
   "installation_task.job_types_failed",
   "installation_task.repo_job_types_failed",

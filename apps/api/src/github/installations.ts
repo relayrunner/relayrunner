@@ -163,8 +163,8 @@ const recentLookups = new Recent<number, InstallationLookup>(10_000);
 /**
  * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
  * thousands at once, all from one installation, and D1 runs one query at a time. An installation
- * never changes workspace, so only an uninstall makes a reused answer wrong: writing a job then
- * fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
+ * never changes workspace, so only an uninstall makes a reused answer wrong: once the installation
+ * is deleted too, writing a job fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
  * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
  * to arrive.
  */
