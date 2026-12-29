@@ -167,6 +167,7 @@ export const meRoutes = new Hono<AppEnv>()
     const ids = [...new Set(parsed.data.deleteWorkspaces)];
     const plan = await accountDeletionPlan(db, userId);
     if (!canDeleteAccount(plan, ids)) throw new AppError("ACCOUNT_LAST_MEMBER");
+    if (plan.renewing.length) throw new AppError("ACCOUNT_PLAN_RENEWS");
     const { headers } = await c.var.auth.api.signOut({
       headers: c.req.raw.headers,
       returnHeaders: true,

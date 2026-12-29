@@ -8,6 +8,7 @@ import {
   notSharedText,
   usedPercent,
   heldText,
+  providerFullText,
   runningLimitText,
   spendText,
   startLimitText,
@@ -135,6 +136,10 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return step.running
         ? `${step.running.used} of ${runningText(step.running.limit, step.running.unit)} in use on ${RUNNER_LABELS[key]}`
         : `${RUNNER_LABELS[key]} running all this step allows`;
+    case "provider_full":
+      return step.room?.cause === "credit"
+        ? `not enough ${RUNNER_LABELS[key]} credit free`
+        : `no ${RUNNER_LABELS[key]} machine free`;
     case "usage_limit":
       return step.usage?.window === "minute"
         ? "past the workspace's relays-a-minute limit"
@@ -216,6 +221,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return `${backedUpText(RUNNER_LABELS[key], step.backlog)}, so the job went to the next runner`;
     case "running_limit":
       return `${runningLimitText(RUNNER_LABELS[key], step.running)}, so the job went to the next runner`;
+    case "provider_full":
+      return `${providerFullText(RUNNER_LABELS[key], step.room)}, so the job went to the next runner`;
     case "not_configured":
       return `the relay doesn't set ${key}`;
   }

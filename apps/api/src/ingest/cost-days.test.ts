@@ -2,7 +2,6 @@ import { RAW_RETENTION_DAYS } from "@relayrunner/api-types";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, test } from "vitest";
 import { createDb, type Db, schema } from "../db/index.ts";
-import type { Env } from "../env.ts";
 import { forgetInstallation } from "../operator/admin-delete.ts";
 import * as testing from "../testing.ts";
 import { COST_BASIS, USAGE_TYPE } from "./job-cost.ts";
@@ -99,7 +98,7 @@ describe("cost_day", () => {
     const recent = now - 2 * DAY_MS;
     await job(recent);
     await job(recent + 60_000, { usageType: USAGE_TYPE.credits, provider: "mock", costMicros: 42 });
-    await forgetInstallation({} as Env, db, INSTALLATION);
+    await forgetInstallation(await testing.createTestEnv(), db, INSTALLATION);
 
     expect(await db.select().from(schema.githubInstallation)).toEqual([]);
     expect(await db.select().from(schema.jobTiming)).toEqual([]);

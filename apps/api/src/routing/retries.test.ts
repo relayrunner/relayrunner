@@ -420,6 +420,14 @@ describe("retryFailedRun", () => {
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
 
+  test("retries a job that shared its relay, since the relay may pick a hosted runner", async () => {
+    const ws = await setup();
+    const runId = await failedRun(ws, { ranSteps: true });
+    stubGithub({ annotations: [STRANDED_MESSAGES.shared_relay] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
+  });
+
   test("still retries a job ended with an earlier version's message", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });

@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { findInstallationAndWorkspace } from "../github/installations.ts";
+import { ensureWorkspace, findInstallationAndWorkspace } from "../github/installations.ts";
 import { environmentFor } from "../reports/environments.ts";
 import { jobRoutingPick } from "../reports/job-sql.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
@@ -550,6 +550,7 @@ describe("job rollup", () => {
       accountLogin: "rollup-uninstall",
       accountType: "Organization",
     });
+    await ensureWorkspace(db, installationId);
     const now = Date.now();
     const today = utcDay(now);
     const job = async (completedAt: number, costMicros: number) => {
@@ -601,7 +602,11 @@ describe("job rollup", () => {
       okRunHist: { 40: 4 },
     });
 
-    await forgetInstallation({} as Env, db, installationId);
+    await forgetInstallation(
+      { ...env, ROUTER: { getByName: () => ({ purge: async () => {} }) } } as unknown as Env,
+      db,
+      installationId,
+    );
     expect(await hours(db, installationId)).toEqual([]);
     expect(await stateOf(db, installationId)).toBeUndefined();
     const days = await db.query.jobRollupDay.findMany({
@@ -645,7 +650,7 @@ describe("job rollup", () => {
       accountLogin: "rollup-early",
       accountType: "Organization",
     });
-    await forgetInstallation({} as Env, db, 9_124);
+    await forgetInstallation(early, db, 9_124);
     expect(
       await db.query.githubInstallation.findFirst({ where: (t, { eq }) => eq(t.id, 9_124) }),
     ).toBeUndefined();

@@ -20,7 +20,32 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
+import {
+  readRunloftAccount,
+  RUNLOFT_TTL_MS,
+  runloftCredit,
+  runloftHeld,
+  type RunloftReading,
+  runloftSeen,
+} from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
+import {
+  BEAD_TTL_MS,
+  beadCredit,
+  beadHeld,
+  type BeadReading,
+  beadSeen,
+  beadSizeFull,
+  beadStuck,
+  readBeadAccount,
+} from "../providers/connections/bead-account.ts";
+import {
+  BEAM_TTL_MS,
+  beamFull,
+  beamHeld,
+  type BeamReading,
+  readBeamAccount,
+} from "../providers/connections/beam-account.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   type BoatPublicRepos,
@@ -436,6 +461,9 @@ export class Router extends AppObject {
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private jog = new Recent<string, JogReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
+  private bead = new Recent<string, BeadReading | null>(1);
+  private beam = new Recent<string, BeamReading | null>(1);
+  private runloft = new Recent<string, RunloftReading | null>(1);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -735,6 +763,22 @@ export class Router extends AppObject {
         () => readAvreaMinutes(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // How full Beam is, when the workspace connected it. A failed read is reused too, so jobs
+    // don't each wait on a Beam that isn't answering.
+    const beamAccount = () =>
+      this.beam.get(job.workspaceId, BEAM_TTL_MS, () =>
+        readBeamAccount(this.env, db, job.workspaceId),
+      );
+    // The same for bead's credit and machines.
+    const beadAccount = () =>
+      this.bead.get(job.workspaceId, BEAD_TTL_MS, () =>
+        readBeadAccount(this.env, db, job.workspaceId),
+      );
+    // The same for Runloft's balance.
+    const runloftAccount = () =>
+      this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
+        readRunloftAccount(this.env, db, job.workspaceId),
+      );
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -846,13 +890,19 @@ export class Router extends AppObject {
         key === "boat"
           ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
           : null,
-      // Only Groundbox's and Jog's connections say when the provider wouldn't run a job.
+      // Only these providers' connections say when the provider wouldn't run a job.
       async (key) =>
         key === "groundbox"
           ? groundboxHeld(await groundboxAccount())
           : key === "jog"
             ? jogHeld(await jogBalance())
-            : null,
+            : key === "beam"
+              ? beamHeld(await beamAccount())
+              : key === "bead"
+                ? beadHeld(await beadAccount())
+                : key === "runloft"
+                  ? runloftHeld(await runloftAccount())
+                  : null,
       (key, peek) =>
         this.checkAccess(
           key,
@@ -902,6 +952,43 @@ export class Router extends AppObject {
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
+      // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
+      async (key, label) => {
+        if (key === "beam") {
+          const reading = await beamAccount();
+          if (!reading) return null;
+          await this.runningRoom.load();
+          const running = this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
+            beamFull(reading, held, label),
+          );
+          return running && { reason: "running_limit", running };
+        }
+        if (key === "runloft") {
+          const reading = await runloftAccount();
+          if (!reading) return null;
+          await this.runningRoom.load();
+          const room = this.runningRoom.place(
+            pick,
+            job.runId,
+            label,
+            runloftSeen(reading),
+            (held) => runloftCredit(reading, held, label),
+          );
+          return room && { reason: "provider_full", room };
+        }
+        const reading = key === "bead" ? await beadAccount() : null;
+        if (!reading) return null;
+        const full = beadSizeFull(reading, label);
+        if (full) return { reason: "provider_full", room: full };
+        const backlog = beadStuck(reading, label);
+        if (backlog) return { reason: "backed_up", backlog };
+        await this.runningRoom.load();
+        const room = this.runningRoom.place(pick, job.runId, label, beadSeen(reading), (held) =>
+          beadCredit(reading, held, label),
+        );
+        return room && { reason: "provider_full", room };
+      },
+      (key) => this.claimRepoTrial(key, job.repositoryId),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -1503,8 +1590,8 @@ export class Router extends AppObject {
     return gate;
   }
 
-  // Null when a hosted provider may take the repo's job, marking it as the repo's trial when it's
-  // due one (never on a `peek`); else why it can't. The installed-apps check only covers orgs (GitHub lists an org's
+  // Null when a hosted provider may take the repo's job or is due its trial (not on a `peek`); else
+  // why it can't. The installed-apps check only covers orgs (GitHub lists an org's
   // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
   // skips.
   private async checkAccess(
@@ -1534,20 +1621,27 @@ export class Router extends AppObject {
       );
       if (installed && !installed.includes(key)) return { cause: "not_installed" };
     }
-    const id = MISS_KEY + missId(key, job.repositoryId);
-    const state = await this.ctx.storage.get<RepoMiss>(id);
-    const now = Date.now();
-    const gate = missGate(state, now, peek);
-    if (gate === "ok") return null;
-    if (gate === "trial") {
+    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
+    const gate = missGate(state, Date.now(), peek);
+    return gate === "ok" || gate === "trial" ? null : gate;
+  }
+
+  // Marks a pick as the repo's trial when one is due. Under the lock, so only one pick gets it.
+  private claimRepoTrial(key: HostedProviderId, repositoryId: number) {
+    return this.ctx.blockConcurrencyWhile(async (): Promise<ProviderAccess | null> => {
+      const id = MISS_KEY + missId(key, repositoryId);
+      const state = await this.ctx.storage.get<RepoMiss>(id);
+      const now = Date.now();
+      const gate = missGate(state, now);
+      if (gate === "ok") return null;
+      if (gate !== "trial") return gate;
       await this.ctx.storage.put(id, { ...state, trialAt: now });
       this.log.info("provider.repo_trial", "trial job for a provider that missed the repo", {
         provider: key,
-        repositoryId: job.repositoryId,
+        repositoryId,
       });
       return null;
-    }
-    return gate;
+    });
   }
 
   /**
@@ -2685,7 +2779,8 @@ export class Router extends AppObject {
   /**
    * Whether the Router still has `job` in hand on its `rr-<routeId>` label, for the orphaned job
    * sweep (src/routing/orphaned-jobs.ts): it waits in line for a machine slot (full machines are not stuck),
-   * or a live route was claimed by it or can still be. Reads storage only.
+   * a live route was claimed by it or can still be, or its machine started a runner that may still
+   * be connecting to GitHub.
    */
   async holds(routeId: string, job: QueuedJob): Promise<boolean> {
     const now = Date.now();
@@ -2694,11 +2789,10 @@ export class Router extends AppObject {
       this.ctx.storage.get<Route>(ROUTE_KEY + routeId),
     ]);
     if (waiting && now - waiting.queuedAt <= ROUTE_TTL_MS && canClaim(waiting, job)) return true;
+    if (!route || now - route.createdAt > ROUTE_TTL_MS || !canClaim(route, job)) return false;
     return (
-      !!route &&
-      route.state !== "done" &&
-      now - route.createdAt <= ROUTE_TTL_MS &&
-      canClaim(route, job)
+      route.state !== "done" ||
+      this.env.MACHINE_LINK.getByName(route.machineId).connecting(routeId, job.jobId)
     );
   }
 

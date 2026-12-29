@@ -19,6 +19,8 @@ export type InstallationTask =
   | { kind: "job-rollup"; installationId: number; refillRuns?: boolean }
   // A new installation's recent runs, read from GitHub once (src/ingest/run-history.ts).
   | { kind: "run-history"; installationId: number }
+  // What's left of an uninstalled installation (src/operator/admin-delete.ts), until it's all gone.
+  | { kind: "forget-installation"; installationId: number }
   // One workspace's weekly CI digest for the week starting at `from` (src/reports/weekly-digest.ts).
   | { kind: "weekly-digest"; workspaceId: string; from: number };
 
@@ -29,7 +31,7 @@ export type InstallationTask =
 export const installationIssueKeys = (installationId: number) =>
   (["pick-sweep", "signals", "job-rollup"] as const)
     .map((kind) => `task:${kind}:${installationId}`)
-    .concat(`lost:run-history:${installationId}`);
+    .concat(`lost:run-history:${installationId}`, `lost:forget-installation:${installationId}`);
 
 // sendBatch takes at most 100 messages.
 const SEND_BATCH = 100;

@@ -4,9 +4,11 @@ import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
 import { Button } from "@/components/ui/button";
 import {
+  appendOlderActivity,
   getActivity,
   getActivityOptions,
-  type ActivityItem,
+  refreshActivityLog,
+  type ActivityLog,
   type ActivityOptions,
   type ActivityPage,
 } from "@/lib/activity";
@@ -123,10 +125,6 @@ function Log({
   onClear: () => void;
 }) {
   const first = Route.useLoaderData();
-  const [latest, setLatest] = useState(first);
-  const [older, setOlder] = useState<ActivityItem[]>([]);
-  // Where the next older page starts, once one has been loaded. Before that it's the newest page's.
-  const [olderCursor, setOlderCursor] = useState<string | null>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [switching, setSwitching] = useState(false);
@@ -135,6 +133,7 @@ function Log({
   const filters = JSON.stringify({ type, days, repo, result, machine });
   const currentFilters = useRef(filters);
   currentFilters.current = filters;
+  const [log, setLog] = useState<ActivityLog>(() => ({ ...first, filters, extended: false }));
   // The newest page for these filters, or null when the filters changed before it came back.
   const fetchLatest = () =>
     getActivity(toQuery({ type, days, repo, result, machine })).then((page) =>
@@ -149,10 +148,7 @@ function Log({
     setSwitching(true);
     fetchLatest()
       .then((page) => {
-        if (!page) return;
-        setLatest(page);
-        setOlder([]);
-        setOlderCursor(null);
+        if (page) setLog({ ...page, filters, extended: false });
       })
       .catch(() => undefined) // Keep the last list; the live refresh below tries again.
       .finally(() => currentFilters.current === filters && setSwitching(false));
@@ -160,35 +156,33 @@ function Log({
   }, [filters]);
 
   // Refresh the newest page while someone is looking (paused while the tab is hidden or idle, see
-  // lib/live-refresh.ts). Older pages don't change much, so they're left as loaded.
+  // lib/live-refresh.ts). Older entries don't change much, so they're left as loaded.
   useLiveRefresh(
     () => {
       setNow(Date.now());
       // Not while new filters' first page loads: that's the newest page already.
       if (switching) return;
       fetchLatest()
-        .then((page) => page && setLatest(page))
+        .then((page) => page && setLog((log) => refreshActivityLog(log, page, filters)))
         .catch(() => undefined); // Keep showing the last good page; the next tick retries.
     },
     { intervalMs: POLL_MS, enabled: !authDisabled },
   );
 
-  const cursor = older.length ? olderCursor : latest.nextBefore;
+  const { items, nextBefore: cursor } = log;
 
   async function loadOlder() {
     if (cursor === null) return;
     setLoadingOlder(true);
+    // From now on a refresh keeps the rows it pushes off the newest page, this request included.
+    setLog((log) => ({ ...log, extended: true }));
     try {
       const page = await getActivity({ ...toQuery(search), before: cursor });
-      setOlder((items) => [...items, ...page.items]);
-      setOlderCursor(page.nextBefore);
+      setLog((log) => appendOlderActivity(log, page, filters, cursor));
     } finally {
       setLoadingOlder(false);
     }
   }
-
-  const seen = new Set(latest.items.map((item) => item.id));
-  const items = [...latest.items, ...older.filter((item) => !seen.has(item.id))];
 
   return (
     <div

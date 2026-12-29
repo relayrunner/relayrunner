@@ -18,7 +18,7 @@ const BUILDX = "0.21.2";
 const FILES = ["start.sh", "dockerd.sh"];
 
 const APT_TOOLS =
-  "build-essential git-lfs python-is-python3 python3-pip python3-venv rsync wget xz-utils zip";
+  "build-essential git-lfs python-is-python3 python3-pip python3-venv rsync skopeo wget xz-utils zip";
 
 // The versions GitHub's ubuntu-24.04 image has. `path` is the binary inside a .tar.gz.
 // https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md
@@ -81,6 +81,8 @@ export function runnerLayer(tools: boolean): string[] {
       'if [ -n "$need" ]; then apt-get update && apt-get install -y --no-install-recommends ca-certificates $need && rm -rf /var/lib/apt/lists/*; fi',
     `RUN command -v dockerd >/dev/null || curl -fsSL https://download.docker.com/linux/static/stable/x86_64/docker-${DOCKER}.tgz | tar -xz --strip-components=1 -C /usr/local/bin`,
     `RUN docker buildx version >/dev/null 2>&1 || { mkdir -p /usr/local/lib/docker/cli-plugins && curl -fsSL -o /usr/local/lib/docker/cli-plugins/docker-buildx https://github.com/docker/buildx/releases/download/v${BUILDX}/buildx-v${BUILDX}.linux-amd64 && chmod +x /usr/local/lib/docker/cli-plugins/docker-buildx; }`,
+    // Jobs run as root here, and GitHub's runner image only lets the sudo group use sudo.
+    "RUN ! command -v sudo >/dev/null || sudo -n true 2>/dev/null || echo 'root ALL=(ALL:ALL) NOPASSWD:ALL' >> /etc/sudoers",
     ...(tools ? toolLayer() : []),
     "RUN mkdir -p /opt/relayrunner",
     ...copy,

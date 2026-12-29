@@ -232,6 +232,7 @@ const ANSWERS: [RegExp, Answer][] = [
       deleted: [{ id: "sample-personal", name: "ada" }],
       lastMember: [{ id: "sample-labs", name: "ada-labs", canDelete: true }],
       kept: [{ id: "sample-acme", name: "Acme" }],
+      renewing: sampleParam() === "renewing" ? [{ id: "sample-labs", name: "ada-labs" }] : [],
       machines: 2,
     }),
   ],

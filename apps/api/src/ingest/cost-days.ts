@@ -5,8 +5,8 @@
 // job_timing rows it sums, so no job is ever counted twice or lost:
 //
 // - costDayRollup: a whole day, as rollUpJobTimings moves it out of job_timing.
-// - costDayFlush: every row an installation still has, just before deleting the installation
-//   (an uninstall, or an operator's delete) cascades to its job_timing rows.
+// - costDayFlush: an installation's rows, a day at a time, as an uninstall or an operator's delete
+//   deletes them (src/operator/admin-delete.ts).
 import type { Db } from "../db/index.ts";
 
 const DAY_MS = 86_400_000;
@@ -32,15 +32,21 @@ const costDaySql = (where: string) => `
     included_micros = cost_day.included_micros + excluded.included_micros`;
 
 const ROLLUP_SQL = costDaySql("t.completed_at >= ?1 and t.completed_at < ?2");
-const FLUSH_SQL = costDaySql("t.installation_id = ?1");
+const FLUSH_SQL = costDaySql(
+  "t.installation_id = ?1 and t.completed_at >= ?2 and t.completed_at < ?3",
+);
 
 /** Sums the jobs that finished in [start, end) into cost_day. Batch it with their delete. */
 export const costDayRollup = (db: Db, start: number, end: number) =>
   db.$client.prepare(ROLLUP_SQL).bind(start, end);
 
 /**
- * Sums every finished job the installation still has in job_timing into cost_day. Batch it with
- * the installation's delete, which cascades to those rows.
+ * Sums the installation's jobs that finished in [start, end) into cost_day, or every finished one.
+ * Batch it with their delete.
  */
-export const costDayFlush = (db: Db, installationId: number) =>
-  db.$client.prepare(FLUSH_SQL).bind(installationId);
+export const costDayFlush = (
+  db: Db,
+  installationId: number,
+  start = 0,
+  end = Number.MAX_SAFE_INTEGER,
+) => db.$client.prepare(FLUSH_SQL).bind(installationId, start, end);

@@ -119,6 +119,8 @@ export async function requestJson<T>(
     method?: string;
     headers?: Record<string, string>;
     body?: string;
+    /** Instead of the token as a bearer. */
+    auth?: Record<string, string>;
     statusError?: (status: number) => Error | undefined;
   } = {},
 ): Promise<T> {
@@ -127,7 +129,11 @@ export async function requestJson<T>(
   const send = ctx.fetch;
   const response = await send(url, {
     method: init.method ?? "GET",
-    headers: { authorization: `Bearer ${ctx.token}`, accept: "application/json", ...init.headers },
+    headers: {
+      ...(init.auth ?? { authorization: `Bearer ${ctx.token}` }),
+      accept: "application/json",
+      ...init.headers,
+    },
     body: init.body,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });

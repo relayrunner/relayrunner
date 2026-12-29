@@ -488,6 +488,65 @@ describe("webhook queue consumer", () => {
       log.mockRestore();
     });
 
+    test("a queued job processed after it ended gets no machine, while its re-run does", async () => {
+      const log = vi.spyOn(console, "log").mockImplementation(() => {});
+      const info = vi.spyOn(console, "info").mockImplementation(() => {});
+      claim.mockReset().mockResolvedValue({ id: "0123456789ab", machineId: "m1" });
+      run.mockClear();
+      const queued = workflowJob(["rr-0123456789ab"]) as Extract<
+        WebhookMessage,
+        { event: "workflow_job" }
+      >;
+      // Job 43 ended (above). Its first delivery comes late, or a dead letter is replayed.
+      queued.job.id = 43;
+      expect(await consumer.processWebhook(routeEnv(), queued)).toMatchObject({
+        result: "job_ended",
+      });
+      expect(claim).not.toHaveBeenCalled();
+      expect(run).not.toHaveBeenCalled();
+      // A re-run is a new job id on the same run and label.
+      queued.job.id = 44;
+      queued.job.runAttempt = 2;
+      expect(await consumer.processWebhook(routeEnv(), queued)).toMatchObject({ result: "sent" });
+      expect(run).toHaveBeenCalledOnce();
+      log.mockRestore();
+      info.mockRestore();
+    });
+
+    test("a queued job processed after it ended boots no container or sandbox", async () => {
+      const now = Date.now();
+      // No pick in the run, so only job_timing has the finished job.
+      await db
+        .prepare(
+          "insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, queued_at, completed_at, created_at, updated_at) values (50, 7, 1, 'relayrunner/relayrunner', 11, 1, 'build', '[]', ?1, ?1, ?1, ?1)",
+        )
+        .bind(now)
+        .run();
+      await db
+        .prepare(
+          "insert into modal_connection (workspace_id, token_id, token_secret, max_sandboxes, created_at, updated_at) values ('w1', 'ak-1', 'v1.a.b', 5, ?1, ?1)",
+        )
+        .bind(now)
+        .run();
+      const boot = vi.fn();
+      const env = {
+        ...routeEnv(),
+        CONTAINER_RUNNER_ORGS: "relayrunner",
+        CONTAINER_RUNNER: { getByName: () => ({ start: boot }) },
+        MODAL_RUNNER: { getByName: () => ({ start: boot }) },
+      } as unknown as Env;
+      for (const label of ["relayrunner-container", "relayrunner-modal-4cpu-a1b2c3d4e5f6"]) {
+        const queued = workflowJob([label]) as Extract<WebhookMessage, { event: "workflow_job" }>;
+        queued.job.id = 50;
+        expect(await consumer.processWebhook(env, queued)).toMatchObject({ result: "job_ended" });
+        expect(boot).not.toHaveBeenCalled();
+        queued.job.id = 51;
+        await consumer.processWebhook(env, queued);
+        expect(boot).toHaveBeenCalledOnce();
+        boot.mockClear();
+      }
+    });
+
     test("a job whose machine went offline after the pick goes back in line", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       claim.mockResolvedValueOnce({ id: "0123456789ab", machineId: "m1" });

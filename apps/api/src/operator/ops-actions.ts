@@ -12,6 +12,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { checkPrices } from "../providers/prices/price-check.ts";
 import { log } from "../log.ts";
@@ -64,6 +65,8 @@ const action = <A, P = undefined>(spec: Action<A, P>) => spec;
 const RerunInstallTask = z.discriminatedUnion("kind", [
   // One installation's last days of signals (reports/signals.ts).
   z.object({ kind: z.literal("signals"), installationId: z.number().int().positive() }),
+  // What's left of an uninstalled installation (operator/admin-delete.ts).
+  z.object({ kind: z.literal("forget-installation"), installationId: z.number().int().positive() }),
   // One provider connection's usage sync (providers/connections/provider-sync.ts).
   z.object({
     kind: z.literal("provider-sync"),
@@ -111,6 +114,18 @@ export const OPS_ACTIONS = {
   rerun_install_task: action({
     args: RerunInstallTask,
     async preview({ db }, task) {
+      if (task.kind === "forget-installation") {
+        const { installation, workspaceId } = await findInstallationAndWorkspace(
+          db,
+          task.installationId,
+        );
+        if (!installation) throw new AppError("NOT_FOUND", { message: "No such installation." });
+        if (workspaceId)
+          throw new AppError("INVALID_REQUEST", {
+            message: "That installation still has a workspace. Delete the workspace instead.",
+          });
+        return `Delete what's left of installation ${task.installationId} (${installation.accountLogin}), whose workspace is already gone.`;
+      }
       if (task.kind === "signals") {
         const [install] = await db
           .select({

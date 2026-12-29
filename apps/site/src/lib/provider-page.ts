@@ -358,4 +358,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   beam: "Needs Beam's $20 plan or higher",
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
+  bead: "Needs prepaid credit",
 };

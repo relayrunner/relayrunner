@@ -1,10 +1,15 @@
+import { eq } from "drizzle-orm";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { jobRollupFlush } from "../ingest/job-rollup.ts";
+import { forgetInstallation, forgetInstallationTask } from "./admin-delete.ts";
 import { recordOutcomes } from "./health-issues.ts";
+import type { InstallationTask } from "../github/installation-queue.ts";
 import * as testing from "../testing.ts";
+import { DAY_MS } from "../time.ts";
 import { accessEnv, accessJwt } from "../testing-access.ts";
 
 const uninstalled = vi.hoisted(() => [] as number[]);
@@ -257,5 +262,126 @@ describe("operator deletes", () => {
     expect(
       (await del("/workspaces/missing", op.cookie, { uninstallGitHubApp: "yes" })).status,
     ).toBe(400);
+  });
+});
+
+describe("an uninstall that takes too long", () => {
+  // Finished jobs on three days, each costing 1,000.
+  async function busy() {
+    const tester = await onboardedUser();
+    const db = createDb(env.DB);
+    const { installationId } = tester;
+    for (const daysAgo of [1, 2, 2, 3])
+      await db.insert(schema.jobTiming).values({
+        id: (jobs += 1),
+        installationId,
+        repositoryId: 1,
+        repositoryFullName: "acme/api",
+        runId: jobs,
+        runAttempt: 1,
+        name: "test",
+        labels: ["ubuntu-latest"],
+        conclusion: "success",
+        runnerName: "runner",
+        startedAt: new Date(Date.now() - daysAgo * DAY_MS - 60_000),
+        completedAt: new Date(Date.now() - daysAgo * DAY_MS),
+        usageType: 1,
+        provider: "mock",
+        costMicros: 1_000,
+      });
+    const queued: InstallationTask[] = [];
+    const INSTALLATION_TASKS = {
+      send: async (task: InstallationTask) => void queued.push(task),
+    } as unknown as Env["INSTALLATION_TASKS"];
+    return { ...tester, db, queued, env: { ...env, INSTALLATION_TASKS } };
+  }
+  let jobs = 880_000;
+  const jobsLeft = async (id: number) =>
+    (
+      await createDb(env.DB)
+        .select({ id: schema.jobTiming.id })
+        .from(schema.jobTiming)
+        .where(eq(schema.jobTiming.installationId, id))
+    ).length;
+
+  test("deletes the workspace at once and queues the rest, counting each cost once", async () => {
+    const { workspace, installationId, db, queued, env } = await busy();
+    // Each look at the clock is half a minute later, so every call stops after a day of jobs.
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 30_000));
+    try {
+      await forgetInstallation(env, db, installationId);
+      const task = { kind: "forget-installation", installationId };
+      expect(queued).toEqual([task]);
+      expect(
+        await db.select().from(schema.workspace).where(eq(schema.workspace.id, workspace.id)),
+      ).toEqual([]);
+      expect(await jobsLeft(installationId)).toBe(3);
+      let tasks = 0;
+      while (queued.pop()) {
+        await forgetInstallationTask(env, installationId);
+        expect((tasks += 1)).toBeLessThan(10);
+      }
+    } finally {
+      clock.mockRestore();
+    }
+    const counts = await leftovers({ workspaceId: workspace.id, installationId });
+    expect(counts).toEqual(none(counts));
+    expect(await jobsLeft(installationId)).toBe(0);
+    const costs = await db
+      .select({ jobs: schema.costDay.jobs, costMicros: schema.costDay.costMicros })
+      .from(schema.costDay)
+      .where(eq(schema.costDay.installationId, installationId))
+      .orderBy(schema.costDay.day);
+    expect(costs).toEqual([
+      { jobs: 1, costMicros: 1_000 },
+      { jobs: 2, costMicros: 2_000 },
+      { jobs: 1, costMicros: 1_000 },
+    ]);
+    const rolledUp = await db
+      .select({ jobs: schema.jobRollupDay.jobs })
+      .from(schema.jobRollupDay)
+      .where(eq(schema.jobRollupDay.installationId, installationId))
+      .orderBy(schema.jobRollupDay.day);
+    expect(rolledUp).toEqual([{ jobs: 1 }, { jobs: 2 }, { jobs: 1 }]);
+  });
+
+  test("an error once the workspace is gone queues the rest instead of failing", async () => {
+    const { workspace, installationId, db, queued, env } = await busy();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const batch = db.$client.batch.bind(db.$client);
+    const failing = vi.spyOn(db.$client, "batch").mockImplementation(async (statements) => {
+      if (failing.mock.calls.length > 1) throw new Error("the database went away");
+      return batch(statements) as never;
+    });
+    await forgetInstallation(env, db, installationId);
+    failing.mockRestore();
+    warn.mockRestore();
+    expect(queued).toEqual([{ kind: "forget-installation", installationId }]);
+    expect(await jobsLeft(installationId)).toBe(4);
+    await forgetInstallationTask(env, installationId);
+    const counts = await leftovers({ workspaceId: workspace.id, installationId });
+    expect(counts).toEqual(none(counts));
+    expect(queued).toHaveLength(1);
+  });
+
+  test("a task leaves an installation that has a workspace again", async () => {
+    const { installationId, queued, env } = await busy();
+    await forgetInstallationTask(env, installationId);
+    expect(await jobsLeft(installationId)).toBe(4);
+    expect(queued).toEqual([]);
+  });
+
+  test("saves no history once another delete has taken the workspace", async () => {
+    const { workspace, installationId, db } = await busy();
+    const late = await jobRollupFlush(db, installationId);
+    await db.delete(schema.workspace).where(eq(schema.workspace.id, workspace.id));
+    await db.$client.batch(late);
+    const days = await db
+      .select()
+      .from(schema.jobRollupDay)
+      .where(eq(schema.jobRollupDay.installationId, installationId));
+    expect(late).not.toEqual([]);
+    expect(days).toEqual([]);
   });
 });

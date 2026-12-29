@@ -37,11 +37,17 @@ export const isSealedGitHubToken = (stored: string) =>
   stored.startsWith("$ba$") || (stored.length % 2 === 0 && /^[0-9a-f]+$/i.test(stored));
 
 /** The account whose tokens are being renewed, so saveRenewedTokens knows which row to write. */
-const renewing = new AsyncLocalStorage<string>();
+const renewing = new AsyncLocalStorage<{ accountId: string; onUnavailable?: () => void }>();
 
-/** Run Better Auth's getAccessToken for `accountId`, so a renewal saves to that row first. */
-export const renewingAccount = <T>(accountId: string, run: () => Promise<T>) =>
-  renewing.run(accountId, run);
+/**
+ * Run Better Auth's getAccessToken for `accountId`, so a renewal saves to that row first.
+ * `onUnavailable` hears that GitHub couldn't answer it: Better Auth drops the error it's thrown.
+ */
+export const renewingAccount = <T>(
+  accountId: string,
+  run: () => Promise<T>,
+  onUnavailable?: () => void,
+) => renewing.run({ accountId, onUnavailable }, run);
 
 /** GitHub refused to renew a user token. `reason` is GitHub's `error`, e.g. bad_refresh_token. */
 export class GitHubRefreshError extends Error {
@@ -72,6 +78,9 @@ export function refreshGitHubToken(
       body,
       headers,
       redirect: "manual",
+    }).catch((error: unknown) => {
+      renewing.getStore()?.onUnavailable?.();
+      throw error;
     });
     const data = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     if (!response.ok || !data || typeof data.error === "string" || !data.access_token) {
@@ -81,10 +90,16 @@ export function refreshGitHubToken(
         reason,
         status: response.status,
       });
+      // Only these say GitHub is down or busy. An `error` in the body is a refusal at any status.
+      if (
+        reason === `http_${response.status}` &&
+        (response.status === 429 || response.status >= 500)
+      )
+        renewing.getStore()?.onUnavailable?.();
       throw new GitHubRefreshError(reason);
     }
     const tokens = getOAuth2Tokens(data);
-    const accountId = renewing.getStore();
+    const accountId = renewing.getStore()?.accountId;
     if (options.db && options.secret && accountId)
       await saveRenewedTokens(options.db, options.secret, accountId, refreshToken, tokens);
     return tokens;

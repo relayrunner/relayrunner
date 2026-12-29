@@ -65,6 +65,7 @@ import { Fragment, type ReactNode, useState, useSyncExternalStore } from "react"
 import { ProviderMark } from "@/components/providers";
 import { limitSuggestion, planLimit } from "@/lib/running-limit";
 import { RunningLimitDialog } from "@/components/running-limit-dialog";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -133,8 +134,8 @@ import { cn } from "@/lib/utils";
 type SaveStatus =
   | { kind: "idle" }
   | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "error"; message: string };
+  | { kind: "saved"; reloading?: boolean }
+  | { kind: "error"; message: string; outdated?: boolean };
 
 /**
  * The runner order as a chain: each step hands a job to the next when it can't take it. Each step
@@ -147,6 +148,7 @@ export function RunnerOrderEditor({
   follows = false,
   switching = false,
   order,
+  version,
   isDefault,
   editable,
   machines,
@@ -158,6 +160,7 @@ export function RunnerOrderEditor({
   spend = null,
   waits = [],
   methods = false,
+  operator = false,
   above = null,
   below = null,
   aside = null,
@@ -172,6 +175,8 @@ export function RunnerOrderEditor({
   /** Another repo's order is loading: this one stays up, dimmed. */
   switching?: boolean;
   order: { steps: RunnerStep[] };
+  /** The order's version, which a save sends so it can't replace a newer order. */
+  version?: string;
   isDefault: boolean;
   /** Owners and admins change the order (#134); members read it. The API refuses a member's save. */
   editable: boolean;
@@ -199,6 +204,8 @@ export function RunnerOrderEditor({
   waits?: LongWait[];
   /** Under each provider step, the usage method it runs through (behind `provider-api`). */
   methods?: boolean;
+  /** A RelayRunner operator is looking: "Add runner" offers Hidden providers too, marked. */
+  operator?: boolean;
   /** Over the order and the aside: which order it is. */
   above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
@@ -208,7 +215,7 @@ export function RunnerOrderEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [saved, setSaved] = useState({ steps: order.steps, isDefault });
+  const [saved, setSaved] = useState({ steps: order.steps, isDefault, version });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
@@ -233,8 +240,12 @@ export function RunnerOrderEditor({
   // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
   // as edited, so the row comes and goes as caps and steps change.
   const spill = nowhereToSpill(steps);
+  // A change made now would be lost when the page remounts the editor with the saved order.
+  const saving = status.kind === "saving" || (status.kind === "saved" && !!status.reloading);
 
   function change(next: StepItem[]) {
+    // A keyboard drag started before the save can still drop.
+    if (saving) return;
     setItems(next);
     setStatus({ kind: "idle" });
   }
@@ -255,17 +266,29 @@ export function RunnerOrderEditor({
   async function save() {
     setStatus({ kind: "saving" });
     try {
-      const result = await saveRunnerOrder(workspaceId, { steps }, { repo, router: name });
-      setSaved({ steps: result.order.steps, isDefault: result.isDefault });
+      const result = await saveRunnerOrder(
+        workspaceId,
+        { steps, version: saved.version },
+        { repo, router: name },
+      );
+      setSaved({
+        steps: result.order.steps,
+        isDefault: result.isDefault,
+        version: result.version,
+      });
+      setStatus({ kind: "saved", reloading: true });
+      // Cached loader data (this page's, the Runners page's) still holds the old order. `sync`
+      // waits for the loaders, which otherwise reload in the background.
+      await router.invalidate({ sync: true });
       setStatus({ kind: "saved" });
-      // Cached loader data (this page's, the Runners page's) still holds the old order.
-      void router.invalidate();
     } catch (error) {
+      const code = error instanceof AppError ? error.code : null;
+      const outdated = code === "RUNNER_ORDER_CHANGED";
       const message =
-        error instanceof AppError && error.code === "RUNNER_ORDER_INVALID"
+        error instanceof AppError && (outdated || code === "RUNNER_ORDER_INVALID")
           ? error.message
           : "Couldn't save the order. Try again.";
-      setStatus({ kind: "error", message });
+      setStatus({ kind: "error", message, outdated });
     }
   }
 
@@ -285,11 +308,12 @@ export function RunnerOrderEditor({
     add(step);
   }
   const add = (step: RunnerStep) => change([...items, ...withIds([step])]);
-  // Only providers operators made Live (Admin › Providers); a Hidden one already in the order keeps
-  // its step. Ones whose GitHub app the org has installed come first; the rest wait in a submenu,
-  // still addable to try out an order. While we can't tell, they all stay at the top.
+  // Only providers operators made Live (Admin › Providers), and for operators the Hidden ones too,
+  // to try in a workspace first. A Hidden one already in the order can be added again by anyone.
+  // Ones whose GitHub app the org has installed come first; the rest wait in a submenu, still
+  // addable to try out an order. While we can't tell, they all stay at the top.
   const clouds = HOSTED_PROVIDER_IDS.filter(
-    (id) => providerInfo(id).status === "live" || steps.some((step) => step.key === id),
+    (id) => operator || providerInfo(id).status === "live" || steps.some((step) => step.key === id),
   );
   // Behind `provider-api`, a cloud the balance pays for is ready to add without its GitHub app.
   const byBalance = (id: HostedProviderId) => methods && viaBalance(id, installedApps);
@@ -317,10 +341,12 @@ export function RunnerOrderEditor({
               strategy={verticalListSortingStrategy}
             >
               <div
-                aria-busy={switching}
+                aria-busy={switching || saving}
+                // Unlike pointer-events, this also keeps the keyboard out.
+                inert={saving}
                 className={cn(
                   "@container/order overflow-hidden rounded-lg border bg-card transition-opacity",
-                  switching && "pointer-events-none opacity-60",
+                  (switching || saving) && "pointer-events-none opacity-60",
                 )}
               >
                 <StepHeader />
@@ -414,6 +440,7 @@ export function RunnerOrderEditor({
                   variant="ghost"
                   size="sm"
                   className="mt-1 justify-self-start text-muted-foreground"
+                  disabled={saving}
                 >
                   <PlusIcon aria-hidden />
                   Add runner
@@ -460,6 +487,7 @@ export function RunnerOrderEditor({
                     key={id}
                     runner={id}
                     method={byBalance(id) ? "balance" : undefined}
+                    hidden={operator && providerInfo(id).status !== "live"}
                     disabled={false}
                     onSelect={() => addStep(id)}
                   />
@@ -467,7 +495,7 @@ export function RunnerOrderEditor({
                 {otherClouds.length > 0 && (
                   <>
                     <DropdownMenuSeparator />
-                    <NotConnected clouds={otherClouds} onAdd={addStep} />
+                    <NotConnected clouds={otherClouds} operator={operator} onAdd={addStep} />
                   </>
                 )}
               </DropdownMenuContent>
@@ -501,15 +529,27 @@ export function RunnerOrderEditor({
               </span>
             )}
           </span>
-          {dirty && (
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => change(withIds(saved.steps))}>
-                Discard
-              </Button>
-              <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
-              </Button>
-            </div>
+          {status.kind === "error" && status.outdated ? (
+            // The newer order's version remounts the editor, dropping these changes.
+            <Button size="sm" onClick={() => void router.invalidate()}>
+              Load newer order
+            </Button>
+          ) : (
+            dirty && (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => change(withIds(saved.steps))}
+                >
+                  Discard
+                </Button>
+                <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
+                  {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
+                </Button>
+              </div>
+            )
           )}
         </div>
       )}
@@ -557,6 +597,7 @@ function AddItem({
   label = RUNNER_LABELS[runner],
   note,
   method,
+  hidden = false,
   disabled,
   onSelect,
 }: {
@@ -565,6 +606,8 @@ function AddItem({
   note?: string;
   /** How the Router would pay for it, when that's worth naming (as on the step). */
   method?: UsageMethod;
+  /** Marks a provider only operators are offered. */
+  hidden?: boolean;
   disabled: boolean;
   onSelect: () => void;
 }) {
@@ -583,6 +626,7 @@ function AddItem({
         {/* A menu has no room for the seal's card; the provider's page has it. */}
         {providerInfo(runner).trust === "verified" && <Seal className="size-3.5" />}
         {method && <StepMethod method={method} />}
+        {hidden && <Badge variant="idle">Hidden</Badge>}
       </span>
       {note && <span className="text-xs text-muted-foreground">{note}</span>}
     </DropdownMenuItem>
@@ -595,9 +639,11 @@ function AddItem({
  */
 function NotConnected({
   clouds,
+  operator,
   onAdd,
 }: {
   clouds: HostedProviderId[];
+  operator: boolean;
   onAdd: (id: HostedProviderId) => void;
 }) {
   const wide = useWide();
@@ -613,6 +659,7 @@ function NotConnected({
       key={id}
       runner={id}
       note={`Needs ${RUNNER_LABELS[id]}'s GitHub app`}
+      hidden={operator && providerInfo(id).status !== "live"}
       disabled={false}
       onSelect={() => onAdd(id)}
     />
@@ -2054,8 +2101,8 @@ function freeMinutesWarning(
 function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const label = RUNNER_LABELS[key];
   const lost =
-    key === "boat"
-      ? `so its start limits aren't read and the Router can't tell when ${label} runs out.`
+    key === "boat" || key === "beam" || key === "bead" || key === "runloft"
+      ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
       : isFreeMinutesProvider(key)
         ? "so its free minutes aren't counted."
         : "so its usage isn't read.";

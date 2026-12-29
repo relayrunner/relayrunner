@@ -4,7 +4,8 @@ import type { Env } from "./env.ts";
 import * as testing from "./testing.ts";
 import { recordPrimaryQueries } from "./testing-d1.ts";
 import { agentFlows } from "./testing-agent.ts";
-import { createDb } from "./db/index.ts";
+import { createDb, schema } from "./db/index.ts";
+import { ensureWorkspace } from "./github/installations.ts";
 import { archiveDeadLetter, getDeadLetter } from "./ingest/dead-letters.ts";
 import { routingOrder, routingPaused } from "./operator/routing-pause.ts";
 import { usageLimits } from "./routing/usage-limits.ts";
@@ -431,6 +432,24 @@ describe("ops actions", () => {
     });
     expect(response.status).toBe(404);
     expect((await act(op.token, "no_such_action", {})).status).toBe(404);
+  });
+
+  test("deletes the rest of an installation only once its workspace is gone", async () => {
+    const op = await operator("Forget Co", "forget-co");
+    const db = createDb(env.DB);
+    const installationId = 987_655;
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: installationId,
+      accountLogin: "forget-me",
+      accountType: "Organization",
+    });
+    const task = { kind: "forget-installation", installationId };
+    const preview = await act(op.token, "rerun_install_task", task);
+    expect(preview.status).toBe(200);
+    expect(await preview.text()).toContain("forget-me");
+    await ensureWorkspace(db, installationId);
+    expect((await act(op.token, "rerun_install_task", task)).status).toBe(400);
   });
 });
 

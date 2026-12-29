@@ -48,6 +48,8 @@ export type WorkspaceProblem =
       misses: number;
       /** False when the workspace turned off skipping runners that aren't working. */
       skipping: boolean;
+      /** A likely cause at this provider and what fixes it, in full sentences. */
+      hint?: string;
     }
   | ({ kind: "jobs-waiting" } & WaitingJobsProblem);
 
@@ -363,8 +365,11 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
           ctx.skipping
             ? `RelayRunner sends new jobs to the next runner in your order and tries ${name} again with one job at a time. A job that nothing else can take still goes to ${name}.`
             : `Skipping runners that aren't working is turned off, so jobs keep going to ${name}.`,
+          ctx.hint ?? "",
           `Check ${name}'s status page, and your plan limits and billing there. If it goes on, turn its step off on the Router page or add another provider after it.`,
-        ].join(" "),
+        ]
+          .filter(Boolean)
+          .join(" "),
         url: dashboardPage(ctx, "/router"),
         label: "Open the Router",
       };

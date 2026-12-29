@@ -173,6 +173,8 @@ export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> 
       await onSaveCardSession(await stripeClient(env), db, session);
     else await sync(idOf(session.subscription));
   };
+  const onDisputeOpened = async (event: StripeEvent) =>
+    onDisputeCreated(await stripeClient(env), db, (event.data.object as Stripe.Dispute).id);
   return {
     "checkout.session.completed": onCheckout,
     "checkout.session.async_payment_succeeded": onCheckout,
@@ -183,8 +185,9 @@ export function stripeHandlers(env: Env, db: Db): Record<string, StripeHandler> 
     "customer.subscription.deleted": onSubscription,
     "charge.refunded": async (event) =>
       onChargeRefunded(await stripeClient(env), db, event.data.object as Stripe.Charge),
-    "charge.dispute.created": async (event) =>
-      onDisputeCreated(await stripeClient(env), db, (event.data.object as Stripe.Dispute).id),
+    "charge.dispute.created": onDisputeOpened,
+    // An inquiry that escalates gets no second `created`.
+    "charge.dispute.funds_withdrawn": onDisputeOpened,
     "charge.dispute.closed": async (event) =>
       onDisputeClosed(await stripeClient(env), db, (event.data.object as Stripe.Dispute).id),
   };

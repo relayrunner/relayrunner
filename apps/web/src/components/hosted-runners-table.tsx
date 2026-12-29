@@ -22,6 +22,7 @@ import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { TrustSeal } from "@/components/provider-trust";
 import { OptionPicker } from "@/components/range-picker";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   PHONE_HIDDEN,
@@ -44,8 +45,7 @@ const SORT_OPTIONS = [
   { value: "price", label: "Price" },
 ] as const;
 
-// An operator can take a provider off the list in the admin.
-const listed = (id: string) => isKnownProvider(id) && providerInfo(id).status === "live";
+const isLive = (id: string) => providerInfo(id).status === "live";
 
 /** How a workspace can use a provider: the methods switched on for it, and the ones it has set up. */
 export type ProviderMethodsState = { on: UsageMethod[]; set: UsageMethod[] };
@@ -55,6 +55,7 @@ export function HostedRunnersTable({
   status,
   extra = [],
   methods,
+  operator = false,
 }: {
   connected: ReadonlySet<string>;
   /** More unpriced rows, such as Modal while it's behind its flag. */
@@ -66,11 +67,15 @@ export function HostedRunnersTable({
    * and methods, with the plan and what it includes in the Subscription hover.
    */
   methods?: (id: string) => ProviderMethodsState;
+  /** A RelayRunner operator is looking: lists Hidden providers too, marked. */
+  operator?: boolean;
 }) {
   const [platform, setPlatform] = useState<TablePlatform>("linux");
   const [size, setSize] = useState<TableSize>(2);
   const [sort, setSort] = useState<"name" | "price">("name");
   const mac = platform === "macos";
+  // An operator can take a provider off everyone else's list in the admin.
+  const listed = (id: string) => isKnownProvider(id) && (operator || isLive(id));
   const rows = rowsFor(
     RUNNER_TABLE_ROWS.filter((row) => listed(row.id)),
     platform,
@@ -259,6 +264,7 @@ function ProviderName({ id, label, plain }: { id: string; label?: string; plain?
         <span className="flex items-center gap-1.5">
           <span className="font-medium group-hover:underline">{info.name}</span>
           <TrustSeal provider={info} />
+          {!isLive(id) && <Badge variant="idle">Hidden</Badge>}
         </span>
         {label &&
           (plain ? (

@@ -1,0 +1,29 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "bead",
+  "name": "bead",
+  "summary": "Linux x64 runners for GitHub Actions, a fresh VM per job that's deleted when the job ends, billed per second from prepaid credit.",
+  "labels": "bead-small, bead, bead-large, bead-xlarge",
+  "example": "bead",
+  "setup": "Create a bead organization, add credit (a job starts once the organization's credit covers its full time limit), then run `bead ci connect` and install the bead GitHub App on your organization or personal account.",
+  "dashboardUrl": "https://bead.run/dashboard",
+  "docsUrl": "https://docs.bead.run/use-cases/ci-cd",
+  "hidden": true,
+  "routing": {
+    "labelPrefixes": ["bead-"],
+    "appSlug": "bead-run-ci",
+    "skipsPublicRepos": true
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://docs.bead.run/api-key#organization-keys",
+    "tokenHelp": "With the bead CLI, run `bead key create --scope organization:read --scope billing:read --key-file relayrunner.key`, then paste the key from that file. It starts with `bead_`.",
+    "scopes": [
+      { "scope": "organization:read", "for": "your GitHub connection and the jobs waiting on it" },
+      { "scope": "billing:read", "for": "your credit" }
+    ],
+    "reads": "Your bead credit and which machine sizes are free, so jobs go to the next step in your runner order when bead can't start them yet.",
+    "limitsOnly": true,
+    "githubOrganization": true
+  }
+}

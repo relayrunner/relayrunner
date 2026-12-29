@@ -140,9 +140,22 @@ export async function onChargeRefunded(stripe: Stripe, db: Db, charge: Stripe.Ch
   }
 }
 
+/** Takes a disputed top-up off the balance, once per dispute, however many events ask. */
+async function takeDispute(db: Db, credit: Credit, dispute: Stripe.Dispute, chargeId: string) {
+  const wrote = await writeAdjustment(db, credit, {
+    reason: "dispute",
+    amountCents: dispute.amount,
+    key: `dispute:${dispute.id}`,
+    chargeId,
+    objectId: dispute.id,
+  });
+  if (wrote) await stopAutoTopUp(db, credit.workspaceId, "A top-up was disputed.");
+}
+
 /**
- * charge.dispute.created: Stripe takes a disputed payment's money as the dispute opens. An inquiry
- * (a `warning_` status) takes nothing yet, so it only pings.
+ * charge.dispute.created and charge.dispute.funds_withdrawn: Stripe takes a disputed payment's money
+ * as the dispute opens. An inquiry (a `warning_` status) takes nothing unless it escalates, so it
+ * only pings.
  */
 export async function onDisputeCreated(stripe: Stripe, db: Db, disputeId: string) {
   const dispute = await stripe.disputes.retrieve(disputeId);
@@ -151,16 +164,7 @@ export async function onDisputeCreated(stripe: Stripe, db: Db, disputeId: string
   const inquiry = dispute.status.startsWith("warning_");
   const customerId = await chargeCustomer(stripe, chargeId);
   const workspaceId = credit?.workspaceId ?? (await customerWorkspace(db, customerId));
-  if (credit && !inquiry) {
-    const wrote = await writeAdjustment(db, credit, {
-      reason: "dispute",
-      amountCents: dispute.amount,
-      key: `dispute:${dispute.id}`,
-      chargeId,
-      objectId: dispute.id,
-    });
-    if (wrote) await stopAutoTopUp(db, credit.workspaceId, "A top-up was disputed.");
-  }
+  if (credit && !inquiry) await takeDispute(db, credit, dispute, chargeId);
   await ping({
     reason: inquiry ? "inquiry" : "dispute",
     objectId: dispute.id,
@@ -173,8 +177,8 @@ export async function onDisputeCreated(stripe: Stripe, db: Db, disputeId: string
 }
 
 /**
- * charge.dispute.closed: a won dispute gets its money back from Stripe, so the balance does too,
- * once, and only if the dispute took it off. A lost one stays off.
+ * charge.dispute.closed: a lost dispute stays off, and a won one goes back on. Either takes the money
+ * off first if no earlier event did, so the balance ends up right in any order.
  */
 export async function onDisputeClosed(stripe: Stripe, db: Db, disputeId: string) {
   const dispute = await stripe.disputes.retrieve(disputeId);
@@ -183,13 +187,9 @@ export async function onDisputeClosed(stripe: Stripe, db: Db, disputeId: string)
   const credit = await topUpCredit(db, idOf(dispute.payment_intent));
   const customerId = await chargeCustomer(stripe, chargeId);
   const workspaceId = credit?.workspaceId ?? (await customerWorkspace(db, customerId));
-  if (credit && dispute.status === "won") {
-    const [taken] = await db
-      .select({ id: schema.balanceAdjustment.id })
-      .from(schema.balanceAdjustment)
-      .where(eq(schema.balanceAdjustment.idempotencyKey, `dispute:${dispute.id}`))
-      .limit(1);
-    if (taken)
+  if (credit) {
+    await takeDispute(db, credit, dispute, chargeId);
+    if (dispute.status === "won")
       await writeAdjustment(db, credit, {
         reason: "dispute_won",
         amountCents: dispute.amount,

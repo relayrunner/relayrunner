@@ -2,6 +2,15 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "vitest";
 import type { CliRequest, CliResponse } from "@relayrunner/blacksmith-cli/protocol";
 import { blacksmith } from "./blacksmith.ts";
+import { bead, beadBalance, beadConnections, beadFullSizes, beadJobs } from "./bead.ts";
+import {
+  beam,
+  beamContainers,
+  beamJobs,
+  beamOutOfCredit,
+  beamRunners,
+  beamVcpuLimit,
+} from "./beam.ts";
 import { boat, boatLimits } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
@@ -9,6 +18,7 @@ import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
+import { runloft, runloftBalance, runloftJobs } from "./runloft.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
 
@@ -525,6 +535,255 @@ describe("Blacksmith", () => {
     expect(noOrg.requests).toEqual([]);
     const noCli = { ...ctx(fetch, { organization: "relayrunner" }) };
     await expect(blacksmith.verify(noCli)).rejects.toBeInstanceOf(ProviderApiError);
+  });
+});
+
+describe("bead", () => {
+  const connections = (...accounts: string[]) => ({
+    connections: accounts.map((account_login, i) => ({
+      installation_id: 7 + i,
+      account_login,
+      account_type: "Organization",
+      connected_at: "2026-12-28T00:00:00Z",
+      suspended: false,
+    })),
+    labels: [
+      { label: "bead", size: "medium", vcpus: 4, memory_mib: 8192, usd_per_minute: "0.002" },
+    ],
+  });
+  const balance = {
+    tier: "funded",
+    paid_available_usd: "4.5",
+    promotional_available_usd: "1",
+    reserved_usd: "0.75",
+    debt_usd: "0",
+  };
+  const acme = { organization: "acme" };
+
+  test("verify reads both scopes and names the workspace's own GitHub account", async () => {
+    const { fetcher, calls } = fakeFetch([json(connections("other", "Acme")), json(balance)]);
+    expect(await bead.verify(ctx(fetcher, acme))).toEqual({ accountName: "Acme" });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://api.bead.run/ci/github/connections",
+      "https://api.bead.run/billing/balance",
+    ]);
+    expect(calls[0]!.headers.get("x-api-key")).toBe("tok_secret");
+    expect(calls[0]!.headers.has("authorization")).toBe(false);
+  });
+
+  test("verify names another account when bead only has that one, or none before GitHub is connected", async () => {
+    const other = fakeFetch([json(connections("other")), json(balance)]);
+    expect(await bead.verify(ctx(other.fetcher, acme))).toEqual({ accountName: "other" });
+    const none = fakeFetch([json(connections()), json(balance)]);
+    expect(await bead.verify(ctx(none.fetcher, acme))).toEqual({ accountName: null });
+  });
+
+  test("a key without the billing scope is refused, and a sync stores nothing", async () => {
+    const refused = { code: 403, message: "Billing read scope is not granted" };
+    const { fetcher } = fakeFetch([json(connections("acme")), json(refused, 403)]);
+    await expect(bead.verify(ctx(fetcher, acme))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await bead.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the credit runners can use, which a locked trial's isn't", async () => {
+    const { fetcher } = fakeFetch([
+      json(balance),
+      json({ ...balance, tier: "trial", paid_available_usd: "0", promotional_available_usd: "20" }),
+    ]);
+    expect(await beadBalance(ctx(fetcher))).toEqual({ freeUsd: 5.5, reservedUsd: 0.75 });
+    expect(await beadBalance(ctx(fetcher))).toEqual({ freeUsd: 0, reservedUsd: 0 });
+  });
+
+  test("reads the labels, the sizes with no machine free and the latest jobs", async () => {
+    const job = { repository: "acme/web", job_id: 1, run_attempt: 1, size: "medium" };
+    const { fetcher, calls } = fakeFetch([
+      json(connections("acme")),
+      json({
+        sizes: [
+          { id: "small", admission_available: true },
+          { id: "xlarge", admission_available: false },
+        ],
+      }),
+      json({
+        jobs: [
+          {
+            ...job,
+            label: "bead",
+            state: "queued",
+            reason: "capacity",
+            created_at: "2026-12-28T00:00:10Z",
+            html_url: "https://github.com/acme/web/actions/runs/9002/job/1",
+          },
+          {
+            ...job,
+            label: "bead",
+            state: "queued",
+            machine_id: "m1",
+            created_at: "2026-12-28T00:00:00Z",
+          },
+        ],
+      }),
+    ]);
+    expect((await beadConnections(ctx(fetcher))).labels).toEqual([
+      { label: "bead", size: "medium", usdPerMinute: 0.002 },
+    ]);
+    expect(await beadFullSizes(ctx(fetcher))).toEqual(["xlarge"]);
+    expect(await beadJobs(ctx(fetcher), 7)).toEqual([
+      {
+        runId: 9002,
+        label: "bead",
+        createdAt: new Date("2026-12-28T00:00:10Z"),
+        waiting: true,
+        reason: "capacity",
+      },
+      {
+        runId: null,
+        label: "bead",
+        createdAt: new Date("2026-12-28T00:00:00Z"),
+        waiting: false,
+        reason: null,
+      },
+    ]);
+    expect(calls[2]!.url).toBe("https://api.bead.run/ci/github/jobs?installation_id=7");
+  });
+});
+
+describe("Runloft", () => {
+  const overview = {
+    month: "2026-12",
+    creditCents: 450,
+    freeMinutesLeft: 20,
+    freeMinutesTotal: 3000,
+    heldCents: 216,
+    activeJobs: 1,
+    queuedJobs: 3,
+    waitingJobs2: 1,
+    waitingJobs4: 2,
+    blockedReason: "insufficient_balance",
+  };
+  const job = {
+    id: 1,
+    repo: "Acme/web",
+    label: "runloft-ubuntu-24.04",
+    status: "queued",
+    blockedReason: null,
+    queuedAt: "2026-12-29T00:00:00Z",
+    htmlUrl: "https://github.com/Acme/web/actions/runs/9002/job/1",
+  };
+  const account = { account: "42" };
+
+  test("verify reads the jobs and the balance, and names the account its jobs are in", async () => {
+    const { fetcher, calls } = fakeFetch([json({ items: [job] }), json(overview)]);
+    expect(await runloft.verify(ctx(fetcher, account))).toEqual({ accountName: "Acme" });
+    expect(calls[0]!.url).toBe("https://runloft.dev/api/accounts/42/jobs?cursor=&status=");
+    expect(calls[1]!.url).toMatch(/\/api\/accounts\/42\/overview\?month=\d{4}-\d{2}$/);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    const none = fakeFetch([json({ items: [] }), json(overview)]);
+    expect(await runloft.verify(ctx(none.fetcher, account))).toEqual({ accountName: null });
+  });
+
+  test("refuses a bad token, and a sync stores nothing", async () => {
+    const { fetcher } = fakeFetch([json({ error: "unauthorized" }, 401), json(overview)]);
+    await expect(runloft.verify(ctx(fetcher, account))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await runloft.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the balance and which queued jobs it doesn't count yet", async () => {
+    const { fetcher } = fakeFetch([
+      json(overview),
+      json({
+        items: [
+          job,
+          { ...job, blockedReason: "insufficient_balance" },
+          { ...job, status: "claimed" },
+        ],
+      }),
+    ]);
+    expect(await runloftBalance(ctx(fetcher, account))).toEqual({
+      creditUsd: 4.5,
+      freeMinutes: 20,
+      heldUsd: 2.16,
+      waiting: [
+        { vcpus: 2, jobs: 1 },
+        { vcpus: 4, jobs: 2 },
+      ],
+      blocked: "insufficient_balance",
+    });
+    const jobs = await runloftJobs(ctx(fetcher, account));
+    expect(jobs.map(({ unread }) => unread)).toEqual([true, false, false]);
+    expect(jobs[0]).toMatchObject({ owner: "Acme", runId: 9002, label: "runloft-ubuntu-24.04" });
+  });
+});
+
+describe("Beam", () => {
+  const workspace = { external_id: "ws-1", name: "acme" };
+
+  test("verify names the GitHub account the workspace's runners are for", async () => {
+    const { fetcher, calls } = fakeFetch([json(workspace), json(fixture("beam-runners.json"))]);
+    expect(await beam.verify(ctx(fetcher))).toEqual({ accountName: "acme" });
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://app.beam.cloud/api/v1/workspace/current",
+      "https://app.beam.cloud/api/v1/vm/github-runners/ws-1",
+    ]);
+    expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
+    // GitHub isn't connected in Beam yet: still a working key.
+    const unlinked = fakeFetch([json(workspace), json({ enabled: true, installation: null })]);
+    expect(await beam.verify(ctx(unlinked.fetcher))).toEqual({ accountName: null });
+  });
+
+  test("a refused key is a ProviderAuthError, and a sync stores nothing", async () => {
+    const { fetcher } = fakeFetch([json({ message: "Unauthorized" }, 401)]);
+    await expect(beam.verify(ctx(fetcher))).rejects.toBeInstanceOf(ProviderAuthError);
+    expect(await beam.usage(ctx(fetch), window)).toEqual({ jobs: [], days: [] });
+  });
+
+  test("reads the runners in use, their limit and whether they're paused", async () => {
+    const { fetcher } = fakeFetch([json(fixture("beam-runners.json"))]);
+    expect(await beamRunners(ctx(fetcher), "ws-1")).toEqual({
+      account: "acme",
+      paused: false,
+      running: 3,
+      limit: 100,
+    });
+  });
+
+  test("reads the latest jobs, and which are finished", async () => {
+    const { fetcher } = fakeFetch([json(fixture("beam-jobs.json"))]);
+    const jobs = await beamJobs(ctx(fetcher), "ws-1");
+    expect(jobs.map(({ label, done }) => [label, done])).toEqual([
+      ["beam-16vcpu-ubuntu-2404", false],
+      ["beam-4vcpu-ubuntu-2404", false],
+      ["beam-16vcpu-ubuntu-2404", false],
+      ["beam-2vcpu-ubuntu-2404", true],
+    ]);
+    expect(jobs[0]).toMatchObject({ runId: 9002, createdAt: new Date("2026-12-27T00:00:45Z") });
+  });
+
+  test("reads the vCPU limit and what the running containers reserve", async () => {
+    const { fetcher } = fakeFetch([
+      json({ cpu_millicore_limit: 30_000, gpu_limit: 2 }),
+      json([
+        { status: "RUNNING", cpu: 16_000, reserved_cpu: 16_000 },
+        { status: "RUNNING", cpu: 500 },
+        { status: "STOPPING", cpu: 8_000, reserved_cpu: 8_000 },
+      ]),
+    ]);
+    expect(await beamVcpuLimit(ctx(fetcher), "ws-1")).toBe(30);
+    expect(await beamContainers(ctx(fetcher), "ws-1")).toEqual([16, 0.5]);
+  });
+
+  test("asks the MCP server's whoami for credit", async () => {
+    const credit = (ok?: boolean) => json({ result: { structuredContent: { credit: { ok } } } });
+    const { fetcher, calls } = fakeFetch([credit(true), credit(false), credit()]);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBe(false);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBe(true);
+    expect(await beamOutOfCredit(ctx(fetcher))).toBeNull();
+    expect(calls[0]).toMatchObject({
+      url: "https://app.beam.cloud/api/v1/mcp?readonly=true",
+      method: "POST",
+      body: { method: "tools/call", params: { name: "whoami" } },
+    });
+    expect(calls[0]!.headers.get("accept")).toBe("application/json, text/event-stream");
   });
 });
 

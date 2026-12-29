@@ -62,7 +62,9 @@ export async function membership(db: Db, workspaceId: string, userId: string) {
 /**
  * Has GitHub confirm the user's memberships first once they're over an hour old, so access lost
  * on GitHub ends here too (src/github/memberships.ts). When GitHub can't vouch for them any more
- * (its token was revoked or lapsed), the session ends and they sign in again, which syncs.
+ * (its token was revoked or lapsed), the session ends and they sign in again, which syncs. When
+ * GitHub couldn't be read for too long, the request is refused but the session stays, so it works
+ * again once GitHub answers.
  */
 export async function requireCurrentMemberships(
   c: Context<AppEnv>,
@@ -70,6 +72,8 @@ export async function requireCurrentMemberships(
   syncedAt?: Date | null,
 ) {
   const recheck = await recheckMemberships(c.var.auth, c.var.db, userId, syncedAt);
+  if (recheck === "rate_limited") throw new AppError("GITHUB_RATE_LIMITED");
+  if (recheck === "unavailable") throw new AppError("GITHUB_UNAVAILABLE");
   if (recheck !== "unverified") return recheck;
   if (c.var.session) {
     // Sign out, clearing the cookies too, so the dashboard goes straight to its sign-in page.

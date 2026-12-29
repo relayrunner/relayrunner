@@ -179,8 +179,10 @@ async function requeueHalves(message: Message<HistoryMessage>, env: Env) {
 /** Makes the rows the messages name the same as in D1. Returns how many were saved and deleted. */
 async function copyMessages(env: Env, messages: HistoryMessage[]) {
   const db = createDb(env.DB);
-  return withHistoryDb(env.HISTORY!, (connection) =>
-    connection.transaction(async (tx) => {
+  return withHistoryDb(env.HISTORY!, async (connection) => {
+    for (const message of messages)
+      if (message.kind === "installations_deleted") await deleteInBatches(connection, message);
+    return connection.transaction(async (tx) => {
       // D1 is read only once this holds the lock, so whichever copy commits last read D1 last, and
       // an older read never overwrites a newer one.
       await tx.execute(sql`select pg_advisory_xact_lock(${COPY_LOCK})`);
@@ -191,8 +193,8 @@ async function copyMessages(env: Env, messages: HistoryMessage[]) {
         else changed.push(await forgetUsers(tx, message));
       }
       return copyRows(db, tx, changed);
-    }),
-  );
+    });
+  });
 }
 
 async function copyRows(db: Db, tx: Transaction, changed: ChangedRows[]) {
@@ -260,6 +262,41 @@ async function copyTable(
     saved += rows.length;
   }
   return { saved, deleted };
+}
+
+// Rows deleted per statement, so a large installation's don't reach the 30-second query timeout.
+const DELETE_BATCH = 5_000;
+
+// Most of what deleteInstallations deletes, before the transaction, so other copies don't wait for
+// it and a retry goes on from there. Each `order` is the next column in the id's index, or Postgres
+// may read the whole table for each batch.
+async function deleteInBatches(
+  db: HistoryDb,
+  gone: Extract<HistoryMessage, { kind: "installations_deleted" }>,
+) {
+  const { workflowJob, jobTiming, workflowRun, routeDecision, activityEvent } = history;
+  const deleteAll = async (table: PgTable, where: SQL | undefined, order: PgColumn) => {
+    let deleted: number;
+    do {
+      const result = await db.execute(sql`
+        delete from ${table} where ctid in (
+          select ctid from ${table} where ${where} order by ${order} limit ${DELETE_BATCH})`);
+      deleted = result.rowCount ?? 0;
+    } while (deleted >= DELETE_BATCH);
+  };
+  const madeBefore = (column: PgColumn) => lte(column, new Date(gone.at));
+  for (const id of gone.installationIds) {
+    const jobs = and(eq(workflowJob.installationId, id), madeBefore(workflowJob.createdAt));
+    await deleteAll(workflowJob, jobs, workflowJob.kind);
+    const timings = and(eq(jobTiming.installationId, id), madeBefore(jobTiming.createdAt));
+    await deleteAll(jobTiming, timings, jobTiming.completedAt);
+    const runs = and(eq(workflowRun.installationId, id), madeBefore(workflowRun.createdAt));
+    await deleteAll(workflowRun, runs, workflowRun.githubUpdatedAt);
+  }
+  for (const id of gone.workspaceIds) {
+    await deleteAll(routeDecision, eq(routeDecision.workspaceId, id), routeDecision.createdAt);
+    await deleteAll(activityEvent, eq(activityEvent.workspaceId, id), activityEvent.occurredAt);
+  }
 }
 
 // D1's foreign keys take an installation's rows with it. Rows made since then stay: an installation

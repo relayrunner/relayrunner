@@ -1,0 +1,22 @@
+{
+  "enabled": true,
+  "installation": {
+    "id": 1,
+    "account": "acme",
+    "account_type": "Organization",
+    "paused": false,
+    "created_at": "2026-12-26T21:00:00Z"
+  },
+  "sizes": [
+    {
+      "label": "beam-2vcpu-ubuntu-2404",
+      "cpu": 2000,
+      "memory": 8192,
+      "disk_size": "50Gi"
+    }
+  ],
+  "runners": {
+    "running": 3,
+    "limit": 100
+  }
+}
