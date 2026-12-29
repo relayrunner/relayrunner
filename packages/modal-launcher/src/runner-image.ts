@@ -18,7 +18,7 @@ const BUILDX = "0.21.2";
 const FILES = ["start.sh", "dockerd.sh"];
 
 const APT_TOOLS =
-  "build-essential git-lfs python-is-python3 python3-pip python3-venv rsync wget xz-utils zip";
+  "build-essential git-lfs python-is-python3 python3-pip python3-venv rsync skopeo wget xz-utils zip";
 
 // The versions GitHub's ubuntu-24.04 image has. `path` is the binary inside a .tar.gz.
 // https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md
