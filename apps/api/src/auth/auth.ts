@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
-import { createAuthMiddleware, getSessionFromCtx } from "better-auth/api";
+import { createAuthMiddleware, getOAuthState, getSessionFromCtx } from "better-auth/api";
 import { bearer, jwt, oAuthProxy, organization } from "better-auth/plugins";
 import { oauthDeviceAuthorization } from "@better-auth/oauth-provider";
 import { agentGrantClaim, agentOAuth } from "./agent-auth.ts";
@@ -19,6 +19,7 @@ import { syncMembershipsFromGitHub } from "../github/memberships.ts";
 import { refreshGitHubToken } from "../github/user-tokens.ts";
 import type { Env } from "../env.ts";
 import { log } from "../log.ts";
+import { saveSignupSource } from "../signup-source.ts";
 import { addLoopsContact } from "../loops.ts";
 import { enqueueOperatorPing } from "../operator/ping-queue.ts";
 
@@ -144,6 +145,12 @@ async function startedCleanly(env: Env, auth: Auth, troubled: () => boolean) {
   }
 }
 
+/** The source a sign-up carried, from GitHub's callback or an install (github/install-sign-in.ts). */
+async function sourceOf(ctx: { path?: string; body?: unknown } | null | undefined) {
+  if (ctx?.path === "/github/install-sign-in") return (ctx.body as { source?: unknown }).source;
+  return (await getOAuthState().catch(() => null))?.source;
+}
+
 function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => void) {
   const auth = betterAuth({
     // Always the production dashboard origin, so GitHub only ever sees one OAuth callback URL.
@@ -200,9 +207,11 @@ function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => 
     databaseHooks: {
       user: {
         create: {
-          // First GitHub sign-in creates the user: send the welcome email, tell operators and add
-          // them to Loops for campaign email.
-          after: async (user) => {
+          // First GitHub sign-in creates the user: save where they came from (before the ping, which
+          // says it), send the welcome email, tell operators and add them to Loops for campaign
+          // email.
+          after: async (user, ctx) => {
+            await saveSignupSource(createDb(env.DB), user.id, await sourceOf(ctx));
             await enqueueOperatorPing({ kind: "signup", userId: user.id });
             await background(
               sendEmail(env, { to: user.email, template: "welcome", context: { name: user.name } }),

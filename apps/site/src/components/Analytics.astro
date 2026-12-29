@@ -1,12 +1,17 @@
 ---
 /*
- * Starts PostHog (src/lib/analytics.ts). Goes in every page's <head>: the landing pages (PageMeta),
+ * Starts PostHog (src/lib/analytics.ts), and passes on where the visitor came from to the sign-up
+ * (@relayrunner/signup-source). Goes in every page's <head>: the landing pages (PageMeta),
  * the legal pages, and the docs (Head.astro). Astro bundles the script once per page.
  */
 ---
 
 <script>
+  import { carrySource, takeSource } from "@relayrunner/signup-source/browser";
   import { startAnalytics } from "../lib/analytics";
 
+  // Before analytics, so page views don't record the parameter it takes out of the URL.
+  const source = takeSource();
+  if (source) carrySource(source);
   startAnalytics();
 </script>

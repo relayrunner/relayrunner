@@ -22,7 +22,8 @@ export function installSignIn(options: { setupURL: string }) {
         "/github/install-sign-in",
         {
           method: "POST",
-          body: z.object({ code: z.string().min(1) }),
+          // `source`: where they came from, for a new user (src/signup-source.ts).
+          body: z.object({ code: z.string().min(1), source: z.string().optional() }),
           metadata: { SERVER_ONLY: true },
         },
         async (ctx) => {

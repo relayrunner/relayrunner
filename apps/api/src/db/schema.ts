@@ -72,6 +72,15 @@ export const user = sqliteTable("user", {
   ...timestamps,
 });
 
+/** Where a user came from when they signed up, for those whose sign-up carried it (src/signup-source.ts). */
+export const userSignupSource = sqliteTable("user_signup_source", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  // As @relayrunner/signup-source formats it.
+  source: text("source").notNull(),
+});
+
 export const session = sqliteTable(
   "session",
   {

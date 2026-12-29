@@ -2,6 +2,8 @@
 // onAPIError). These helpers turn that code into words and keep the page's own query (redirect,
 // an agent's signed request) so trying again picks up where the first try left off.
 
+import { withSignupSource } from "./signup-source.ts";
+
 const ERROR_PARAMS = ["error", "error_description"];
 
 /** Where a failed sign-in started from this page should come back to: here, minus the error. */
@@ -9,7 +11,9 @@ export function signInErrorURL() {
   const params = new URLSearchParams(window.location.search);
   for (const name of ERROR_PARAMS) params.delete(name);
   const query = params.toString();
-  return `/login${query ? `?${query}` : ""}`;
+  const url = `/login${query ? `?${query}` : ""}`;
+  // An agent's request is signed, so its query can't gain a parameter.
+  return params.has("sig") ? url : withSignupSource(url);
 }
 
 /** Plain words for a sign-in error code, or null when there's no error. */

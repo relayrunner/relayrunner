@@ -37,6 +37,7 @@
     "@relayrunner/provider-catalog": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
+    "@relayrunner/signup-source": "workspace:*",
     "aws4fetch": "^1.0.20",
     "better-auth": "catalog:",
     "drizzle-orm": "^0.45.4",

@@ -113,6 +113,18 @@ describe("product events", () => {
     const events = await collectProductEvents(db, since, until);
     const signup = events.find((e) => e.event === "signed_up" && e.distinct_id === user.id);
     expect(signup?.properties).toEqual({ app: "api" });
+    await db
+      .insert(schema.userSignupSource)
+      .values({ userId: user.id, source: "referrer=t.co&page=relayrunner.dev/" });
+    const sourced = (await collectProductEvents(db, since, until)).find(
+      (e) => e.event === "signed_up" && e.distinct_id === user.id,
+    );
+    const from = {
+      signup_source: "t.co",
+      signup_referrer: "t.co",
+      signup_page: "relayrunner.dev/",
+    };
+    expect(sourced?.properties).toEqual({ app: "api", ...from, $set_once: from });
     const install = forWorkspace(events, ws.id);
     expect(install.map((e) => e.event)).toEqual(["$groupidentify", "github_app_installed"]);
     expect(install[0]?.properties).toMatchObject({

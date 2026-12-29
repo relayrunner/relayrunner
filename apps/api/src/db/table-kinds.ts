@@ -39,6 +39,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
 
   // Sign-in, sessions and keys. Staging makes its own; production's must never leave it.
   user: "own",
+  user_signup_source: "own",
   session: "own",
   account: "own",
   verification: "own",

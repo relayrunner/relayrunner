@@ -13,6 +13,7 @@ import {
   markAutoRetry,
   signInErrorURL,
 } from "@/lib/sign-in";
+import { signupSourceData } from "@/lib/signup-source";
 
 // `error`: why the last sign-in failed, when GitHub's callback sends the browser back here.
 type LoginSearch = { redirect?: string; error?: string };
@@ -50,6 +51,7 @@ function LoginPage() {
       provider: "github",
       callbackURL: next ?? "/overview",
       errorCallbackURL: signInErrorURL(),
+      additionalData: signupSourceData(),
     });
     if (error) {
       setRetrying(false);

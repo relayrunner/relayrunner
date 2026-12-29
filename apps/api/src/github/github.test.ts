@@ -1,7 +1,9 @@
 import { generateKeyPairSync } from "node:crypto";
 import { toWebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
+import { signupSources } from "../signup-source.ts";
 import { app } from "../app.ts";
+import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import {
   dashboardPath,
@@ -652,7 +654,25 @@ describe("coming back to a dashboard page after the install (next)", () => {
     // GitHub's webhook for the install usually beats the new user's sign-in: it names them as
     // the installer before they have an account.
     await installed(github, 424242);
-    const state = encodeURIComponent(await signupState("browser-1"));
+    // /signup puts the source in the state it sends to GitHub.
+    const source = "referrer=t.co&page=relayrunner.dev%2F";
+    const signup = await app.request(
+      `${env.BETTER_AUTH_URL}/api/github/signup?rr_from=${encodeURIComponent(source)}`,
+      {},
+      env,
+    );
+    const sent = await verifyInstallState(
+      env.BETTER_AUTH_SECRET,
+      new URL(signup.headers.get("location")!).searchParams.get("state")!,
+    );
+    expect(sent?.source).toBe(source);
+    const state = encodeURIComponent(
+      await signInstallState(env.BETTER_AUTH_SECRET, null, {
+        next: device,
+        signup: "browser-1",
+        source: sent!.source,
+      }),
+    );
     const response = await app.request(
       `${env.BETTER_AUTH_URL}/api/github/setup?code=abc&installation_id=${github.id}&setup_action=install&state=${state}`,
       { headers: { cookie: signupCookies("browser-1") } },
@@ -670,9 +690,12 @@ describe("coming back to a dashboard page after the install (next)", () => {
     expect(session).toBeTruthy();
     const cookie = session!.split(";")[0]!;
     const me = await app.request("/api/auth/get-session", { headers: { cookie } }, env);
-    expect(((await me.json()) as { user: { email: string } }).user.email).toBe(
-      "newbie@example.com",
-    );
+    const { user } = (await me.json()) as { user: { id: string; email: string } };
+    expect(user.email).toBe("newbie@example.com");
+    expect((await signupSources(createDb(env.DB), [user.id])).get(user.id)).toEqual({
+      referrer: "t.co",
+      page: "relayrunner.dev/",
+    });
 
     // Back at setup, signed in now: the installation's workspace is made, with them as owner.
     const done = await app.request(back, { headers: { cookie } }, env);

@@ -20,6 +20,7 @@ import { authDisabled, getSession, organization, signIn } from "@/lib/auth-clien
 import { EVALUATION_RUNS, evaluationSizes } from "@/lib/evaluations";
 import { sampleEvaluation } from "@/lib/sample/evaluations";
 import { githubInstallHref, githubOutcomes } from "@/lib/github";
+import { signupSourceData, withSignupSource } from "@/lib/signup-source";
 import { usePageTitle } from "@/lib/page-title";
 import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
@@ -152,7 +153,8 @@ function GitHubStep({
     const { error } = await signIn.social({
       provider: "github",
       callbackURL: back,
-      errorCallbackURL: `/login?redirect=${encodeURIComponent(back)}`,
+      errorCallbackURL: withSignupSource(`/login?redirect=${encodeURIComponent(back)}`),
+      additionalData: signupSourceData(),
     });
     if (error) {
       setError(error.message ?? "Sign-in failed");
@@ -197,7 +199,7 @@ function GitHubStep({
               href={
                 signedIn
                   ? githubInstallHref(next)
-                  : `/api/github/signup?next=${encodeURIComponent(next)}`
+                  : withSignupSource(`/api/github/signup?next=${encodeURIComponent(next)}`)
               }
             >
               <GithubIcon className="size-[18px]" />

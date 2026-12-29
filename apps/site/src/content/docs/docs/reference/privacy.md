@@ -27,7 +27,7 @@ AI is on by default, and an owner or admin can turn it off. It reads job names a
 
 ## Who sees it
 
-Members of a workspace see its machines, runners, activity and usage. The maintainers who run the service can see accounts and workspaces when they need to, to support you or keep it running. Nothing is sold. Product analytics go to PostHog by account ID, with IDs and counts but never repo, runner or people names. Turn them off in **Settings → Profile**.
+Members of a workspace see its machines, runners, activity and usage. The maintainers who run the service can see accounts and workspaces when they need to, to support you or keep it running. Nothing is sold. Product analytics go to PostHog by account ID, with IDs and counts but never repo, runner or people names. Turn them off in **Settings → Profile**. When you sign up, the site that linked to us, the link's campaign and the page you arrived on are saved with your account and sent too.
 
 ## Where it lives
 

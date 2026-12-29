@@ -1,0 +1,14 @@
+{
+  "name": "@relayrunner/signup-source",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": "./src/index.ts",
+    "./browser": "./src/browser.ts"
+  },
+  "dependencies": {
+    "@relayrunner/posthog-proxy": "workspace:*"
+  }
+}

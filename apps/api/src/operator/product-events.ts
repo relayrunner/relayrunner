@@ -12,10 +12,11 @@
  * POSTHOG_TOKEN.
  *
  * Events carry ids, enums and counts, never names: no person, workspace, repo, workflow or machine
- * names. Someone who turned analytics off (user.analytics_off_at) never appears under their own id:
+ * names. A signup also carries where the person came from (src/signup-source.ts). Someone who turned analytics off (user.analytics_off_at) never appears under their own id:
  * their part in a workspace's event goes to the workspace instead, and their signup isn't sent.
  */
 import type { ActivityEvent } from "@relayrunner/activity";
+import { type SignupSource, sourceName } from "@relayrunner/signup-source";
 import { and, eq, gte, inArray, isNotNull, like, lt, or, sql } from "drizzle-orm";
 import { type Db, createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -23,6 +24,7 @@ import { accountTypeOf, type Uninstall } from "./install-ping-queue.ts";
 import { loadExclusions, PING_WINDOW_MS } from "./operator-pings.ts";
 import { parseGithubIds } from "./test-accounts.ts";
 import { log } from "../log.ts";
+import { signupSources } from "../signup-source.ts";
 
 const POSTHOG_BATCH_URL = "https://us.i.posthog.com/batch/";
 const MACHINE_ARRIVALS = ["machine.enrolled", "machine.connected"];
@@ -53,6 +55,19 @@ function base(workspaceId: string | null) {
   };
 }
 
+/** Where a signup came from, on the event and on the person, so any insight can break down by it. */
+function sourceProperties(source: SignupSource | undefined) {
+  if (!source) return {};
+  const properties = {
+    signup_source: sourceName(source),
+    ...(source.utm_medium && { signup_medium: source.utm_medium }),
+    ...(source.utm_campaign && { signup_campaign: source.utm_campaign }),
+    ...(source.referrer && { signup_referrer: source.referrer }),
+    ...(source.page && { signup_page: source.page }),
+  };
+  return { ...properties, $set_once: properties };
+}
+
 /** The product events for what happened in [since, until), oldest first. */
 export async function collectProductEvents(
   db: Db,
@@ -73,13 +88,17 @@ export async function collectProductEvents(
     .select({ id: schema.user.id, createdAt: schema.user.createdAt })
     .from(schema.user)
     .where(and(gte(schema.user.createdAt, since), lt(schema.user.createdAt, until)));
+  const sources = await signupSources(
+    db,
+    signups.map((user) => user.id),
+  );
   for (const user of signups) {
     if (!person(user.id)) continue;
     events.push({
       event: "signed_up",
       distinct_id: user.id,
       timestamp: user.createdAt.toISOString(),
-      properties: base(null),
+      properties: { ...base(null), ...sourceProperties(sources.get(user.id)) },
     });
   }
 

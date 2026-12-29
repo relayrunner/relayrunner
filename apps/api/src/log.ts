@@ -182,6 +182,8 @@ const API_EVENTS = [
   "runner.poll_message_dropped",
   "runner.saved_release_unreadable",
   "runner.version_lookup_failed",
+  "signup.source_not_saved",
+  "signup.sources_not_read",
   "staging.agent_sign_in",
   "status.read_failed",
   "stranded.cleanup_failed",

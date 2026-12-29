@@ -22,6 +22,7 @@ import { syncMemberships } from "../github/memberships.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireWorkspace } from "../middleware/workspace.ts";
 import { AppError } from "@relayrunner/errors";
+import { formatSource, parseSource, SOURCE_PARAM } from "@relayrunner/signup-source";
 import { log } from "../log.ts";
 
 // GitHub App installations, each of which is a workspace (#316).
@@ -99,7 +100,12 @@ export const githubRoutes = new Hono<AppEnv>()
     // will sign anyone in with the code that comes with it.
     const signup = crypto.randomUUID();
     setCookie(c, SIGNUP_COOKIE, signup, cookieOptions(c));
-    const state = await signInstallState(c.env.BETTER_AUTH_SECRET, null, { next, signup });
+    const from = parseSource(c.req.query(SOURCE_PARAM));
+    const state = await signInstallState(c.env.BETTER_AUTH_SECRET, null, {
+      next,
+      signup,
+      ...(from && { source: formatSource(from) }),
+    });
     return c.redirect(installUrl(c.env.GITHUB_APP_SLUG, state));
   })
 
@@ -147,8 +153,9 @@ export const githubRoutes = new Hono<AppEnv>()
       // code in someone else's link would sign this browser in to their account.
       const code = c.req.query("code");
       const ownSignup = !!state?.signup && state.signup === signupCookie;
-      if (code && ownSignup && (await signInFromInstall(c, code))) return c.redirect(after);
-      return signInWithGitHub(c, after);
+      if (code && ownSignup && (await signInFromInstall(c, code, state.source)))
+        return c.redirect(after);
+      return signInWithGitHub(c, after, state?.source);
     }
 
     // An org member without admin asked an owner to approve the install. Nothing to join yet; the
@@ -277,9 +284,9 @@ async function setActiveWorkspace(c: Context<AppEnv>, workspaceId: string) {
 
 // Creates the session from the code GitHub sent after the install (install-sign-in.ts). False
 // if GitHub won't take the code, and the caller falls back to a normal sign-in.
-async function signInFromInstall(c: Context<AppEnv>, code: string) {
+async function signInFromInstall(c: Context<AppEnv>, code: string, source?: string) {
   const response = await c.var.auth.api
-    .signInFromInstall({ body: { code }, headers: c.req.raw.headers, asResponse: true })
+    .signInFromInstall({ body: { code, source }, headers: c.req.raw.headers, asResponse: true })
     .catch(() => null);
   if (!response?.ok) return false;
   for (const cookie of response.headers.getSetCookie())
@@ -289,7 +296,7 @@ async function signInFromInstall(c: Context<AppEnv>, code: string) {
 
 // Starts Better Auth's GitHub sign-in, as the dashboard's sign-in button would, and lands on
 // `callbackURL` (a dashboard path) once signed in.
-async function signInWithGitHub(c: Context<AppEnv>, callbackURL: string) {
+async function signInWithGitHub(c: Context<AppEnv>, callbackURL: string, source?: string) {
   const response = await c.var.auth.api.signInSocial({
     body: {
       provider: "github",
@@ -297,6 +304,7 @@ async function signInWithGitHub(c: Context<AppEnv>, callbackURL: string) {
       // A failed sign-in shows on the sign-in page, which then returns here (auth.ts onAPIError).
       errorCallbackURL: `/login?redirect=${encodeURIComponent(callbackURL)}`,
       disableRedirect: true,
+      ...(source && { additionalData: { source } }),
     },
     headers: c.req.raw.headers,
     asResponse: true,

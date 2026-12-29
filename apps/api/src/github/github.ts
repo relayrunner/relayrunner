@@ -55,6 +55,8 @@ export interface InstallState {
   origin?: string;
   /** For a signup: matches the browser's signup cookie, so GitHub's code signs in only that browser. */
   signup?: string;
+  /** For a signup: where they came from, as @relayrunner/signup-source formats it. */
+  source?: string;
 }
 
 // A dashboard path to send the browser back to: same-origin and path-absolute only, so `next`
@@ -95,14 +97,22 @@ export async function signInstallState(
     next,
     origin,
     signup,
+    source,
     now = Date.now(),
-  }: { next?: string | null; origin?: string | null; signup?: string; now?: number } = {},
+  }: {
+    next?: string | null;
+    origin?: string | null;
+    signup?: string;
+    source?: string;
+    now?: number;
+  } = {},
 ) {
   const fields: Record<string, unknown> = { e: now + STATE_TTL_MS };
   if (userId) fields.u = userId;
   if (next) fields.n = next;
   if (origin) fields.o = origin;
   if (signup) fields.s = signup;
+  if (source) fields.f = source;
   const payload = base64url(new TextEncoder().encode(JSON.stringify(fields)));
   return `${payload}.${base64url(await hmac(secret, payload))}`;
 }
@@ -117,7 +127,7 @@ export async function verifyInstallState(
   const expected = base64url(await hmac(secret, payload));
   if (!timingSafeEqual(expected, signature)) return null;
   try {
-    const { u, e, n, o, s } = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
+    const { u, e, n, o, s, f } = JSON.parse(new TextDecoder().decode(fromBase64url(payload)));
     if (typeof e !== "number" || e < now) return null;
     const next = dashboardPath(n);
     const origin = httpOrigin(o);
@@ -127,6 +137,7 @@ export async function verifyInstallState(
       ...(next ? { next } : {}),
       ...(origin ? { origin } : {}),
       ...(typeof s === "string" && s ? { signup: s } : {}),
+      ...(typeof f === "string" && f ? { source: f } : {}),
     };
   } catch {
     return null;

@@ -4,9 +4,11 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { startAnalytics } from "./lib/analytics";
 import { queryClient } from "./lib/query";
+import { startSignupSource } from "./lib/signup-source";
 import { getRouter } from "./router";
 import "./styles.css";
 
+startSignupSource();
 startAnalytics();
 const router = getRouter();
 

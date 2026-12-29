@@ -25,6 +25,7 @@
 import { relaysPerWindow } from "@relayrunner/activity";
 import { PLANS } from "@relayrunner/billing";
 import { HOSTED_PROVIDER_IDS, providerName } from "@relayrunner/providers";
+import { type SignupSource, sourceName } from "@relayrunner/signup-source";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, sql } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -53,6 +54,7 @@ import { leadReason, setupReason } from "../reports/unroutable.ts";
 import { noRunnerLead } from "../routing/routing.ts";
 import { dashboardUrl } from "../email.ts";
 import { log } from "../log.ts";
+import { signupSources } from "../signup-source.ts";
 import { DAY_MS, HOUR_MS, utcDayKey } from "../time.ts";
 
 export const PING_WINDOW_MS = 15 * 60 * 1000;
@@ -190,6 +192,14 @@ export function pingKey(message: OperatorPingMessage): string | null {
     case "install_group":
       return null;
   }
+}
+
+/** How a signup ping says where someone came from. The values come from links anyone can write. */
+function sourceText(source: SignupSource) {
+  const from = sourceName(source);
+  const campaign = source.utm_campaign ? ` (campaign ${esc(source.utm_campaign)})` : "";
+  const page = source.page ? `, arrived on ${esc(source.page)}` : "";
+  return from === "direct" ? `, source unknown${page}` : `, from ${esc(from)}${campaign}${page}`;
 }
 
 /** What jobs on a runner order step wait for, such as "self-hosted machines". */
@@ -395,7 +405,8 @@ export async function renderOperatorPing(
         .limit(1);
       if (!user || user.role === "operator" || (await exclusions()).testUsers.has(user.id))
         return null;
-      return `:wave: New signup: *${esc(user.name)}* (${esc(user.email)})`;
+      const source = (await signupSources(db, [user.id])).get(user.id);
+      return `:wave: New signup: *${esc(user.name)}* (${esc(user.email)})${source ? sourceText(source) : ""}`;
     }
 
     // An install that couldn't be held for its group (install-ping-queue.ts).

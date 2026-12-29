@@ -28,6 +28,7 @@ import { agreedSession } from "@/lib/legal";
 import { onboardingStep, shouldOpenInstall } from "@/lib/onboarding";
 import { cn } from "@/lib/utils";
 import { usePageTitle } from "@/lib/page-title";
+import { signupSourceData, withSignupSource } from "@/lib/signup-source";
 
 // Where `relayrunner connect` sends the browser: /device?user_code=ABCDEFGH&name=<hostname>.
 // It doubles as onboarding for someone who has never used RelayRunner, so the CLI's one link
@@ -350,7 +351,8 @@ function SignInStep() {
       provider: "github",
       callbackURL: back,
       // A failed sign-in shows on the sign-in page, which then returns here.
-      errorCallbackURL: `/login?redirect=${encodeURIComponent(back)}`,
+      errorCallbackURL: withSignupSource(`/login?redirect=${encodeURIComponent(back)}`),
+      additionalData: signupSourceData(),
     });
     if (error) {
       setError(error.message ?? "Sign-in failed");
@@ -367,7 +369,9 @@ function SignInStep() {
       <CardContent className="flex flex-col gap-3">
         <Button asChild size="lg" className="w-full font-bold">
           {/* A full page load: one trip to GitHub installs the App and signs up. */}
-          <a href={`/api/github/signup?next=${encodeURIComponent(back)}`}>Continue with GitHub</a>
+          <a href={withSignupSource(`/api/github/signup?next=${encodeURIComponent(back)}`)}>
+            Continue with GitHub
+          </a>
         </Button>
         <p className="text-center text-sm text-muted-foreground">
           Already have an account?{" "}

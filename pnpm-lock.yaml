@@ -182,6 +182,9 @@ importers:
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
+      '@relayrunner/signup-source':
+        specifier: workspace:*
+        version: link:../../packages/signup-source
       aws4fetch:
         specifier: ^1.0.20
         version: 1.0.20
@@ -308,6 +311,9 @@ importers:
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
+      '@relayrunner/signup-source':
+        specifier: workspace:*
+        version: link:../../packages/signup-source
       '@resvg/resvg-js':
         specifier: ^2.6.2
         version: 2.6.2
@@ -375,6 +381,9 @@ importers:
       '@relayrunner/runner-order':
         specifier: workspace:*
         version: link:../../packages/runner-order
+      '@relayrunner/signup-source':
+        specifier: workspace:*
+        version: link:../../packages/signup-source
       '@tanstack/react-query':
         specifier: ^5.108.2
         version: 5.108.2(@types/react@19.3.0)(react@19.3.1)
@@ -565,6 +574,12 @@ importers:
       zod:
         specifier: 'catalog:'
         version: 4.6.7
+
+  packages/signup-source:
+    dependencies:
+      '@relayrunner/posthog-proxy':
+        specifier: workspace:*
+        version: link:../posthog-proxy
 
   providers/adapter: {}
 

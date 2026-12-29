@@ -204,6 +204,17 @@ describe("operator pings", () => {
     ).toBeNull();
   });
 
+  test("says where a signup came from, when we know", async () => {
+    const { user } = await workspace("Source Ping");
+    await createDb(env.DB).insert(schema.userSignupSource).values({
+      userId: user.id,
+      source: "utm_source=chatgpt.com&utm_campaign=<!channel>&page=relayrunner.dev/integrations",
+    });
+    expect(await render({ kind: "signup", userId: user.id })).toBe(
+      `:wave: New signup: *${user.name}* (${user.email}), from chatgpt.com (campaign &lt;!channel&gt;), arrived on relayrunner.dev/integrations`,
+    );
+  });
+
   test("pings a workspace's first machine, not one that arrived long ago", async () => {
     const { workspace: ws } = await workspace("First Machine");
     const now = Date.now();

@@ -33,6 +33,7 @@
     "@relayrunner/provider-api": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
+    "@relayrunner/signup-source": "workspace:*",
     "@resvg/resvg-js": "^2.6.2",
     "astro": "^7.4.10",
     "posthog-js": "catalog:",

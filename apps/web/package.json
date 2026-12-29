@@ -29,6 +29,7 @@
     "@relayrunner/posthog-proxy": "workspace:*",
     "@relayrunner/providers": "workspace:*",
     "@relayrunner/runner-order": "workspace:*",
+    "@relayrunner/signup-source": "workspace:*",
     "@tanstack/react-query": "^5.108.2",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-table": "^9.3.1",
