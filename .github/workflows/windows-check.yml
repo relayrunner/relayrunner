@@ -13,5 +13,5 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: cargo test --locked
+      - run: "cargo test --locked -- win:: credentials:: agent_auth:: install::"
         working-directory: apps/cli

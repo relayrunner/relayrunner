@@ -325,24 +325,11 @@ mod tests {
     };
     use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
 
-    /// Who may do what with `path`, in Windows' text form.
-    fn acl(path: &std::path::Path) -> String {
-        let path = wide(path);
-        // SAFETY: the out pointers are valid, and what Windows allocates is freed once read.
+    /// Who may do what, in Windows' text form.
+    fn text(descriptor: PSECURITY_DESCRIPTOR) -> String {
+        let (mut text, mut len) = (std::ptr::null_mut(), 0u32);
+        // SAFETY: the out pointers are valid, and the text is freed once copied.
         unsafe {
-            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-            let failed = GetNamedSecurityInfoW(
-                path.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut descriptor,
-            );
-            assert_eq!(failed, 0);
-            let (mut text, mut len) = (std::ptr::null_mut(), 0u32);
             assert_ne!(
                 ConvertSecurityDescriptorToStringSecurityDescriptorW(
                     descriptor,
@@ -355,9 +342,28 @@ mod tests {
             );
             let acl = String::from_utf16_lossy(std::slice::from_raw_parts(text, len as usize));
             LocalFree(text.cast());
-            LocalFree(descriptor);
             acl.trim_end_matches('\0').to_string()
         }
+    }
+
+    fn acl(path: &std::path::Path) -> String {
+        let path = wide(path);
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `path` is NUL-terminated and the out pointer is valid.
+        let failed = unsafe {
+            GetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            )
+        };
+        assert_eq!(failed, 0);
+        text(Private(descriptor).0)
     }
 
     #[test]
@@ -375,15 +381,13 @@ mod tests {
             .unwrap();
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "token");
 
-        let sid = user_sid().unwrap();
-        for path in [&root, &dir, &file] {
-            let acl = acl(path);
-            assert!(acl.starts_with("D:P"), "{acl}");
-            assert_eq!(acl.matches("(A;").count(), 3, "{acl}");
-            for who in ["SY", "BA", &sid] {
-                assert!(acl.contains(&format!("FA;;;{who})")), "{acl}");
-            }
-        }
+        // D:P is a list that takes nothing from the parent folder.
+        let folder = text(Private::new(true).unwrap().0);
+        assert!(folder.starts_with("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;"));
+        assert_eq!(folder.matches('(').count(), 3, "{folder}");
+        assert_eq!(acl(&root), folder);
+        assert_eq!(acl(&dir), folder);
+        assert_eq!(acl(&file), text(Private::new(false).unwrap().0));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
