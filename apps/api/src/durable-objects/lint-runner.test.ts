@@ -1,16 +1,22 @@
 import { generateKeyPairSync } from "node:crypto";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { clearRepoFiles } from "../github/github-api.ts";
 import { clearInstallationTokens, keepInstallationToken } from "../github/github-app.ts";
 import { createTestEnv } from "../testing.ts";
 import { LintRunner } from "./lint-runner.ts";
 import { memoryState } from "./test-state.ts";
 
+// Before each one too: test files share a process, and another file may have cached this repo's.
+beforeEach(clearCaches);
 afterEach(() => {
   vi.unstubAllGlobals();
+  clearCaches();
+});
+
+function clearCaches() {
   clearInstallationTokens();
   clearRepoFiles();
-});
+}
 
 const work = { installationId: 7, repo: "acme/app", headSha: "abc" };
 
