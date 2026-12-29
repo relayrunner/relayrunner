@@ -65,6 +65,8 @@ const INTROS: Record<IntegrationId, string> = {
     "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
   beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
+  quietrobot:
+    "Quiet Robot runs each GitHub Actions job in a fresh microVM that's destroyed when the job ends, under your Quiet Robot account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -280,6 +282,20 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Which runners does bead have?",
         a: "Linux x64 only, with 2 GB of memory a vCPU: bead-small (2 vCPU), bead (4), bead-large (8) and bead-xlarge (16). The image is Debian with Node.js, Python, Rust, git and build tools, plus Docker with Buildx and Compose, and steps can use sudo.",
+      },
+    ],
+  },
+  quietrobot: {
+    priceNote:
+      "List prices, billed per second. Quiet Robot's $20 Pro plan takes 25% off Eco and Performance runners. Ultra costs the same on every plan, and when no Ultra machine is free the job runs on Performance at Performance's price.",
+    faqs: [
+      {
+        q: "Is there a free tier?",
+        a: "New Quiet Robot accounts get $1 of usage once, with no card, for one job at a time and up to 2 hours a day. That's about 500 minutes on the 2 vCPU Eco runner. After that you add a card and pay for what runs, with no monthly fee.",
+      },
+      {
+        q: "Which runners does Quiet Robot have?",
+        a: "Linux x64 only. Eco and Performance come in 2, 4 and 8 vCPU, such as quietrobot-4cpu and quietrobot-performance-4cpu, and quietrobot-ultra is 4 vCPU. They run Ubuntu 26.04 with Docker. For Ubuntu 24.04, use a quietrobot-full label, such as quietrobot-full-4cpu. For jobs that start virtual machines, such as the Android emulator, use quietrobot-kvm, which needs a card on file.",
       },
     ],
   },

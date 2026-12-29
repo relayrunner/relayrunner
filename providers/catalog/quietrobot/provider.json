@@ -1,0 +1,19 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "quietrobot",
+  "name": "Quiet Robot",
+  "summary": "Linux x64 runners for GitHub Actions, each job on a fresh single-use microVM, billed per second.",
+  "labels": "quietrobot-2cpu, -4cpu, -8cpu, quietrobot-performance-*, quietrobot-ultra, quietrobot-full-*, quietrobot-kvm-*",
+  "example": "quietrobot-4cpu",
+  "setup": "Sign up for Quiet Robot, open GitHub runners in its dashboard and install its GitHub App on your organization or personal account. Add a card to run more than one job at a time.",
+  "dashboardUrl": "https://www.quietrobot.ai/app/dashboard/runners",
+  "docsUrl": "https://www.quietrobot.ai/docs/sandboxes/github-runners",
+  "hidden": true,
+  "billedBySecond": {
+    "source": "https://www.quietrobot.ai/pricing"
+  },
+  "routing": {
+    "labelPrefixes": ["quietrobot-"],
+    "appSlug": "^quiet-robot-runners$"
+  }
+}

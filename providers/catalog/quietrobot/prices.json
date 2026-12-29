@@ -1,0 +1,129 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "eco-2cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "labels": ["quietrobot-2cpu", "quietrobot-full-2cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "eco-4cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.004",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "labels": ["quietrobot-4cpu", "quietrobot-full-4cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "eco-8cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.006",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["quietrobot-8cpu", "quietrobot-full-8cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "performance-2cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0036",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "tier": "performance",
+      "labels": ["quietrobot-kvm-2cpu", "quietrobot-performance-2cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "performance-4cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0072",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "performance",
+      "labels": ["quietrobot-kvm-4cpu", "quietrobot-performance-4cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "performance-8cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0144",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "tier": "performance",
+      "labels": ["quietrobot-kvm-8cpu", "quietrobot-performance-8cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "List price. The Pro plan takes 25% off."
+    },
+    {
+      "rate": "ultra-4cpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "tier": "ultra",
+      "labels": ["quietrobot-ultra", "quietrobot-ultra-4cpu"],
+      "from": "2026-12-26",
+      "source": "https://www.quietrobot.ai/pricing",
+      "note": "The same on every plan. With no Ultra machine free, the job runs on 4 Performance vCPUs at that price."
+    }
+  ]
+}

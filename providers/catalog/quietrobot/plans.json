@@ -1,0 +1,29 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Free",
+      "feeUsd": 0,
+      "included": "$1 of usage, once",
+      "limits": "1 job at once, up to 2 hours a day, no card"
+    },
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "None",
+      "limits": "125 jobs at once"
+    },
+    {
+      "name": "Pro",
+      "feeUsd": 20,
+      "included": "$20 of usage a month",
+      "limits": "125 jobs at once"
+    }
+  ],
+  "note": "Billed per second. Pro takes 25% off Eco and Performance runners; Ultra costs the same on every plan. Until an organization has paid $20 in total, up to 10 jobs at once can be on Performance, Ultra or more than 2 vCPUs. Quiet Robot sandboxes count toward the same limits. Jobs past a limit or out of credit wait in the queue. Linux x64 only, for organizations and personal accounts.",
+  "platforms": ["x64"],
+  "connectUrl": "https://www.quietrobot.ai/docs/sandboxes/github-runners",
+  "free": "$1 once",
+  "source": "https://www.quietrobot.ai/pricing",
+  "checked": "2026-12-29"
+}
