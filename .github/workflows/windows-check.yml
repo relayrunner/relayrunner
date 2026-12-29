@@ -1,0 +1,17 @@
+# Temporary: runs the CLI's tests on Windows once for this branch. Removed before merging.
+name: Windows check
+on:
+  push:
+    branches: [claude/project-thread-fudxuy]
+permissions:
+  contents: read
+jobs:
+  cli:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: cargo test --locked
+        working-directory: apps/cli
