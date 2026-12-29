@@ -58,6 +58,7 @@ vi.mock("../reports/run-job.ts", () => ({ runJob: async () => undefined }));
 const { ROUTE_TTL_MS } = await import("../routing/routing.ts");
 const { MachineLink, CLAIM_CHECK_MS, CONNECT_WITHIN_MS, STOP_WAIT_MS } =
   await import("./machine-link.ts");
+const { setMachinePaused } = await import("../machines/machines.ts");
 
 function memoryCtx() {
   const data = new Map<string, unknown>();
@@ -523,6 +524,51 @@ describe("MachineLink: sockets the gateway closed", () => {
     );
     expect(ws.deserializeAttachment()).toEqual(before);
     expect(activity.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("MachineLink: pausing a machine", () => {
+  const socket = () => {
+    let session: object = { machineId: "m1", connectedAt: Date.now(), lastHeardAt: Date.now() };
+    return {
+      readyState: WebSocket.OPEN,
+      send: vi.fn(),
+      deserializeAttachment: () => structuredClone(session),
+      serializeAttachment: (next: object) => {
+        session = structuredClone(next);
+      },
+    };
+  };
+  const hello = JSON.stringify({
+    v: 1,
+    type: "hello",
+    machineId: "m1",
+    os: "macos",
+    arch: "arm64",
+    runnerVersion: "2.330.0",
+  });
+
+  test("a CLI that was offline for the resume hears of it on its next connect", async () => {
+    const env = await createTestEnv();
+    const db = createDb(env.DB);
+    await db.insert(schema.machine).values({ id: "m1", name: "Mac", pausedAt: new Date() });
+    const sockets: ReturnType<typeof socket>[] = [];
+    const ctx = { ...memoryCtx().ctx, getWebSockets: () => sockets };
+    const link = new MachineLink(ctx as never, env as never);
+    const connect = async () => {
+      const ws = socket();
+      sockets.splice(0, 1, ws);
+      await link.webSocketMessage(ws as never, hello);
+      return ws.send.mock.calls.map(([frame]) => JSON.parse(frame as string));
+    };
+    expect(await connect()).toEqual([{ v: 1, type: "paused", paused: true, by: null }]);
+
+    sockets.length = 0;
+    await setMachinePaused(db, "m1", false, { userId: null, via: "cli" });
+    await link.notifyPaused(false, null);
+
+    expect(await connect()).toEqual([{ v: 1, type: "paused", paused: false, by: null }]);
+    expect(await connect()).toEqual([]);
   });
 });
 
