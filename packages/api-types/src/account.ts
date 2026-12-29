@@ -13,6 +13,11 @@ export type AccountDeletionPlan = {
   lastMember: { id: string; name: string; canDelete: boolean }[];
   /** Organization workspaces with other members: they leave, the workspace stays. */
   kept: { id: string; name: string }[];
+  /**
+   * Workspaces from `deleted` and `lastMember` whose paid plan still renews. Deleting the account
+   * would leave nobody to cancel it, so these hold the account back until the plan is canceled.
+   */
+  renewing: { id: string; name: string }[];
   /** Connected machines they own and haven't removed: their tokens stop working. */
   machines: number;
 };
