@@ -84,26 +84,36 @@ pub fn home() -> std::path::PathBuf {
     std::path::PathBuf::from(home.unwrap_or_default())
 }
 
-/// Creates `dir` and its parents, 0700 on macOS and Linux. On Windows the ACL the user's
-/// profile hands down already keeps it to its owner.
+/// Creates `dir` and its parents, private to the user: 0700 on macOS and Linux, and on Windows
+/// an ACL of their own, since only folders in the user's profile inherit a private one. One that
+/// already exists stays as it is.
 pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
-    let mut builder = std::fs::DirBuilder::new();
-    builder.recursive(true);
+    #[cfg(windows)]
+    return crate::win::create_private_dir(dir);
     #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
-    builder.create(dir)
+    {
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+        builder.create(dir)
+    }
 }
 
-/// Opens `path` for writing, created or truncated, 0600 on macOS and Linux.
+/// Opens `path` for writing, created or emptied, private to the user: 0600 on macOS and Linux,
+/// and an ACL of its own on Windows.
 pub fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
+    #[cfg(windows)]
+    return crate::win::create_private_file(path);
     #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)
+    {
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        options.open(path)
+    }
 }
 
-/// Sets Unix permission bits; Windows has none to set.
+/// Sets Unix permission bits. Windows has none: `create_private_file` sets its ACL.
 pub fn set_mode(path: &std::path::Path, mode: u32) -> std::io::Result<()> {
     #[cfg(unix)]
     {

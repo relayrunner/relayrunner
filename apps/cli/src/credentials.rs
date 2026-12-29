@@ -113,6 +113,7 @@ pub(crate) fn write_to(path: &std::path::Path, value: &Value) -> std::io::Result
     let temp = path.with_extension(format!("json.{}.tmp", std::process::id()));
     let mut file = crate::sys::create_private_file(&temp)?;
     file.write_all(format!("{}\n", serde_json::to_string_pretty(value)?).as_bytes())?;
+    drop(file);
     crate::sys::set_mode(&temp, 0o600)?;
     std::fs::rename(temp, path)
 }

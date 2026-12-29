@@ -1,9 +1,21 @@
 //! The Windows side of what the rest of the CLI reads from libc on macOS and Linux.
 
 use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
-use windows_sys::Win32::Foundation::{CloseHandle, FILETIME, STILL_ACTIVE, SYSTEMTIME};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, FILETIME, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree, STILL_ACTIVE,
+    SYSTEMTIME,
+};
+use windows_sys::Win32::Security::Authorization::{
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
+};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    TokenUser,
+};
 use windows_sys::Win32::Storage::FileSystem::{
-    GetCompressedFileSizeW, GetDiskFreeSpaceExW, INVALID_FILE_SIZE,
+    CREATE_NEW, CreateDirectoryW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, GetCompressedFileSizeW, GetDiskFreeSpaceExW,
+    INVALID_FILE_SIZE,
 };
 use windows_sys::Win32::System::Console::{
     CONSOLE_SCREEN_BUFFER_INFO, CTRL_C_EVENT, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT,
@@ -13,7 +25,8 @@ use windows_sys::Win32::System::Console::{
 };
 use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken,
+    PROCESS_QUERY_LIMITED_INFORMATION, WaitForSingleObject,
 };
 use windows_sys::Win32::System::Time::{FileTimeToSystemTime, SystemTimeToTzSpecificLocalTime};
 
@@ -44,6 +57,138 @@ pub fn allocated(path: &std::path::Path) -> u64 {
         return 0;
     }
     (u64::from(high) << 32) | u64::from(low)
+}
+
+/// The current user's SID as text, such as `S-1-5-21-…-1001`.
+fn user_sid() -> std::io::Result<String> {
+    use std::io::Error;
+    // SAFETY: the token is closed once read. `buffer` is as long as Windows asked for and aligned
+    // for TOKEN_USER, whose SID points into it. The text is NUL-terminated and freed once copied.
+    unsafe {
+        let mut token: HANDLE = std::ptr::null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let mut len = 0u32;
+        GetTokenInformation(token, TokenUser, std::ptr::null_mut(), 0, &mut len);
+        let mut buffer = vec![0u64; (len as usize).div_ceil(8)];
+        let read = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), len, &mut len);
+        let failed = Error::last_os_error();
+        CloseHandle(token);
+        if read == 0 {
+            return Err(failed);
+        }
+        let user = &*buffer.as_ptr().cast::<TOKEN_USER>();
+        let mut text: *mut u16 = std::ptr::null_mut();
+        if ConvertSidToStringSidW(user.User.Sid, &mut text) == 0 {
+            return Err(Error::last_os_error());
+        }
+        let len = (0..).take_while(|&i| *text.add(i) != 0).count();
+        let sid = String::from_utf16_lossy(std::slice::from_raw_parts(text, len));
+        LocalFree(text.cast());
+        Ok(sid)
+    }
+}
+
+/// A security descriptor that Windows allocated, freed on drop.
+struct Private(PSECURITY_DESCRIPTOR);
+
+impl Private {
+    /// Full access for the user, Windows itself and administrators, as in the user's profile,
+    /// and nothing inherited from the parent folder. `inherit` hands it down to what a folder
+    /// comes to hold.
+    fn new(inherit: bool) -> std::io::Result<Self> {
+        let flags = if inherit { "OICI" } else { "" };
+        let sddl = ["SY", "BA", &user_sid()?]
+            .iter()
+            .fold("D:P".to_string(), |acl, who| {
+                format!("{acl}(A;{flags};FA;;;{who})")
+            });
+        let sddl: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: `sddl` is NUL-terminated and the out pointer is valid.
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if ok == 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(Self(descriptor))
+    }
+
+    /// Only valid while `self` is.
+    fn attributes(&self) -> SECURITY_ATTRIBUTES {
+        SECURITY_ATTRIBUTES {
+            nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: self.0,
+            bInheritHandle: 0,
+        }
+    }
+}
+
+impl Drop for Private {
+    fn drop(&mut self) {
+        // SAFETY: Windows allocated it for us, and nothing else frees it.
+        unsafe {
+            LocalFree(self.0);
+        }
+    }
+}
+
+/// Creates `dir` and its parents, each open only to the user. One that exists stays as it is.
+pub fn create_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
+    if dir.as_os_str().is_empty() || dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(parent) = dir.parent() {
+        create_private_dir(parent)?;
+    }
+    let private = Private::new(true)?;
+    let path = wide(dir);
+    // SAFETY: `path` is NUL-terminated, and `private` outlives the call.
+    if unsafe { CreateDirectoryW(path.as_ptr(), &private.attributes()) } == 0 {
+        let error = std::io::Error::last_os_error();
+        // Another relayrunner may have made it first.
+        if !dir.is_dir() {
+            return Err(error);
+        }
+    }
+    Ok(())
+}
+
+/// Opens a new file at `path` for writing, open only to the user from the start, in place of one
+/// that's there: Windows would keep an existing file's ACL.
+pub fn create_private_file(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    use std::os::windows::io::FromRawHandle;
+    match std::fs::remove_file(path) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let private = Private::new(false)?;
+    let path = wide(path);
+    // SAFETY: `path` is NUL-terminated, `private` outlives the call, and the file takes over the
+    // handle once it's checked.
+    unsafe {
+        let handle = CreateFileW(
+            path.as_ptr(),
+            GENERIC_WRITE,
+            // As std opens files, so this one can be renamed while it's open.
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            &private.attributes(),
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            std::ptr::null_mut(),
+        );
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(std::fs::File::from_raw_handle(handle))
+    }
 }
 
 /// Total physical memory in bytes, or 0.
@@ -168,5 +313,77 @@ pub fn read_key(timeout_ms: u32) -> Result<Option<u8>, ()> {
         let key = record.Event.KeyEvent;
         let char = key.uChar.UnicodeChar;
         Ok((key.bKeyDown != 0 && char != 0 && char < 0x80).then_some(char as u8))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW, SE_FILE_OBJECT,
+    };
+    use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
+
+    /// Who may do what with `path`, in Windows' text form.
+    fn acl(path: &std::path::Path) -> String {
+        let path = wide(path);
+        // SAFETY: the out pointers are valid, and what Windows allocates is freed once read.
+        unsafe {
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            let failed = GetNamedSecurityInfoW(
+                path.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut descriptor,
+            );
+            assert_eq!(failed, 0);
+            let (mut text, mut len) = (std::ptr::null_mut(), 0u32);
+            assert_ne!(
+                ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    descriptor,
+                    SDDL_REVISION_1,
+                    DACL_SECURITY_INFORMATION,
+                    &mut text,
+                    &mut len,
+                ),
+                0
+            );
+            let acl = String::from_utf16_lossy(std::slice::from_raw_parts(text, len as usize));
+            LocalFree(text.cast());
+            LocalFree(descriptor);
+            acl.trim_end_matches('\0').to_string()
+        }
+    }
+
+    #[test]
+    fn private_files_and_folders_are_open_only_to_the_user() {
+        let root = std::env::temp_dir().join(format!("rr-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let dir = root.join("home");
+        create_private_dir(&dir).unwrap();
+        create_private_dir(&dir).unwrap();
+        let file = dir.join("machine.json");
+        std::fs::write(&file, "a longer file with an ACL it inherited").unwrap();
+        create_private_file(&file)
+            .unwrap()
+            .write_all(b"token")
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "token");
+
+        let sid = user_sid().unwrap();
+        for path in [&root, &dir, &file] {
+            let acl = acl(path);
+            assert!(acl.starts_with("D:P"), "{acl}");
+            assert_eq!(acl.matches("(A;").count(), 3, "{acl}");
+            for who in ["SY", "BA", &sid] {
+                assert!(acl.contains(&format!("FA;;;{who})")), "{acl}");
+            }
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
