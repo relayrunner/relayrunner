@@ -557,7 +557,7 @@ describe("ProviderTakeover", () => {
     await state.ctx.storage.put("relay", 41);
     github.workflowJobRunner.mockResolvedValue({
       status: "completed",
-      runnerName: "relayrunner-end-abcdefabcdef",
+      runnerName: "relayrunner-end-abcdefabcdef-lq1z8k3a",
     });
     github.rerunJob.mockResolvedValue(null);
     await takeover.alarm();

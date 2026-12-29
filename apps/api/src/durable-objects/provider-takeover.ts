@@ -279,7 +279,7 @@ export class ProviderTakeover extends AppObject {
     if (work.moved) {
       // The runner may have started the job after all.
       const job = await workflowJobRunner(token, work.repo, work.jobId);
-      if (job?.runnerName !== strandedRunnerName(work.moved.routeId)) return "not_moved";
+      if (!job?.runnerName?.startsWith(strandedRunnerName(work.moved.routeId))) return "not_moved";
     }
     const endedIn = await this.ctx.storage.get<number>("endedIn");
     if (endedIn !== undefined) {

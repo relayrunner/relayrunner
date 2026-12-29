@@ -23,7 +23,8 @@ export const NO_MACHINE_GIVE_UP_MS = 5 * 60_000;
 // label before it moves to a later step (Router.checkAdded), and how often it's checked.
 export const NOT_STARTED_MS = 5 * 60_000;
 export const ADDED_CHECK_MS = 60_000;
-// How many times such a job is tried, when GitHub fails or hands StrandedJob another one.
+// How many times a job is tried, when GitHub fails or doesn't hand StrandedJob the job: by
+// Router.checkAddedJob for one on an added runner, else by StrandedJob itself.
 export const MAX_END_TRIES = 3;
 
 // `not_routable`: a re-run job came back on its run's own `rr-<id>` label, but the Router can't

@@ -14,6 +14,7 @@ import {
 } from "../routing/runner-protocol.ts";
 import {
   jobStillQueued,
+  MAX_END_TRIES,
   STRANDED_MESSAGES,
   strandedRunnerName,
   type StrandedReason,
@@ -34,6 +35,8 @@ export interface StrandedWork {
 
 // How long the runner waits for GitHub to offer it the job.
 const WAIT_FOR_JOB_MS = 2 * 60_000;
+// How long after a try that didn't end the job the next one goes.
+const RETRY_MS = 60_000;
 
 // One per route whose job no machine can take (src/routing/stranded-jobs.ts), addressed by route id. Acts
 // as a one-job runner on the route's label: claims the job and fails it with the reason, so the
@@ -50,7 +53,15 @@ export class StrandedJob extends AppObject {
   async alarm() {
     const work = await this.ctx.storage.get<StrandedWork>("work");
     if (!work) return;
-    await this.ctx.storage.delete("work");
+    // The Router tries an added runner's job again itself (Router.checkAddedJob).
+    const limit = work.label && work.reason !== "paused" ? 1 : MAX_END_TRIES;
+    // Counted before trying, so a try cut off by a reset counts too.
+    const tries = ((await this.ctx.storage.get<number>("tries")) ?? 0) + 1;
+    if (tries > limit) {
+      await this.ctx.storage.delete("work");
+      return;
+    }
+    await this.ctx.storage.put("tries", tries);
     let result: string;
     try {
       result = await traced(
@@ -66,7 +77,10 @@ export class StrandedJob extends AppObject {
       result = "error";
       log.error("stranded.not_ended", "stranded job not ended", { ...work, error });
     }
-    log.info("stranded.ended", "stranded job", { ...work, result });
+    if ((result === "error" || result === "no_job") && tries < limit)
+      await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+    else await this.ctx.storage.delete("work");
+    log.info("stranded.ended", "stranded job", { ...work, result, tries });
   }
 }
 
@@ -79,7 +93,9 @@ async function endJob(env: Env, work: StrandedWork) {
       token,
       work.repo,
       {
-        name: strandedRunnerName(work.routeId),
+        // A try cut off by a reset leaves its runner registered, and GitHub refuses a second
+        // one with the same name.
+        name: `${strandedRunnerName(work.routeId)}-${Date.now().toString(36)}`,
         labels: [work.label ?? routeLabel(work.routeId)],
       },
       {
