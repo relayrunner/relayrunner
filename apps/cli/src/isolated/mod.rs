@@ -5,6 +5,7 @@
 pub mod cache;
 pub mod linux;
 
+use crate::connection::Signals;
 use crate::error::Error;
 use sha2::{Digest, Sha256};
 use std::io::Write;
@@ -12,7 +13,6 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::Notify;
 
 const RUNNER_IMAGE: &str = "ghcr.io/actions/actions-runner";
 const RELEASES: &str = "https://github.com/apple/container/releases";
@@ -499,8 +499,9 @@ async fn build_image(
 }
 
 /// Builds the job image again when something deleted it since `prepare`, such as a scheduled
-/// `docker image prune -a`. Gives up once GitHub ended the job.
-pub async fn ensure_image(isolation: &Isolation, ended: &Notify) -> Result<(), Error> {
+/// `docker image prune -a`. Gives up once GitHub ended the job, or this
+/// machine was removed.
+pub async fn ensure_image(isolation: &Isolation, signals: &Signals) -> Result<(), Error> {
     let debug = &isolation.debug;
     let ready = async {
         let there = has_image(&isolation.image, Some(debug));
@@ -525,9 +526,15 @@ pub async fn ensure_image(isolation: &Isolation, ended: &Notify) -> Result<(), E
             .await
             .unwrap_or_else(late)
     };
+    let over = async {
+        tokio::select! {
+            () = signals.ended.notified() => {}
+            () = signals.stop.notified() => {}
+        }
+    };
     tokio::select! {
         result = ready => result,
-        () = ended.notified() => Err(Error::new(
+        () = over => Err(Error::new(
             "ISOLATED_IMAGE",
             "The job ended before its image was ready.",
         )),
@@ -1132,11 +1139,11 @@ mod tests {
             networks: Vec::new(),
             cache: None,
         };
-        let ended = Notify::new();
+        let signals = Signals::default();
         // Two jobs that start together share one build.
         let (one, two) = tokio::join!(
-            ensure_image(&isolation, &ended),
-            ensure_image(&isolation, &ended)
+            ensure_image(&isolation, &signals),
+            ensure_image(&isolation, &signals)
         );
         assert!(one.is_ok() && two.is_ok());
         let calls = std::fs::read_to_string(&calls).unwrap();
