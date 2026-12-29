@@ -2577,7 +2577,8 @@ export const providerConnection = sqliteTable(
     accountName: text("account_name"),
     // The plan the account is on, as the provider names it (Groundbox's "free"), when it says: read
     // on connect and kept up to date by the account reads that return it. The Overview counts the
-    // plan's included minutes (src/reports/included-minutes.ts).
+    // plan's included minutes (src/reports/included-minutes.ts), and the Router keeps to Quiet Robot's
+    // limit after its key ends (src/providers/connections/quietrobot-account.ts).
     plan: text("plan"),
     connectedBy: text("connected_by").references(() => user.id, { onDelete: "set null" }),
     // The end of the window the last successful sync read, so the next starts there.
@@ -2587,6 +2588,7 @@ export const providerConnection = sqliteTable(
     failure: text("failure"),
     error: text("error"),
     failedAt: integer("failed_at", { mode: "timestamp_ms" }),
+    // `createdAt` is when the token was saved: replacing the token sets it again.
     ...timestamps,
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],

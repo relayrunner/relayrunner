@@ -103,6 +103,8 @@ export function ReconnectBanner({
 }) {
   if (!status.rejected || !status.account) return null;
   const { name } = providerInfo(provider);
+  // A key that ends by itself, on a plan whose limit the Router goes on keeping to.
+  const ended = status.account.keyEndsAt !== null;
   return (
     <div
       role="alert"
@@ -112,8 +114,11 @@ export function ReconnectBanner({
       <div className="flex min-w-64 flex-1 items-start gap-3">
         <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
         <div className="grid min-w-0 gap-0.5">
-          <p className="font-medium">{name} stopped accepting its token</p>
+          <p className="font-medium">
+            {ended ? `The ${name} key has stopped working` : `${name} stopped accepting its token`}
+          </p>
           <p className="text-muted-foreground">
+            {ended && "The Router still sends one job at a time there. "}
             {manager
               ? `Reconnect it so the Router can read ${name}'s usage and limits again.`
               : `An owner or admin needs to reconnect it so the Router can read ${name}'s usage and limits again.`}

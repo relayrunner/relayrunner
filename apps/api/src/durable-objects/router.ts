@@ -21,6 +21,15 @@ import {
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
 import {
+  QUIETROBOT_TTL_MS,
+  quietRobotFull,
+  quietRobotHeld,
+  type QuietRobotReading,
+  quietRobotSeen,
+  quietRobotStuck,
+  readQuietRobotAccount,
+} from "../providers/connections/quietrobot-account.ts";
+import {
   readRunloftAccount,
   RUNLOFT_TTL_MS,
   runloftCredit,
@@ -253,6 +262,7 @@ import {
   type Rerun,
   type Route,
   type RouteDecision,
+  type RunningCheck,
   type Waiting,
 } from "../routing/routing.ts";
 
@@ -464,6 +474,7 @@ export class Router extends AppObject {
   private bead = new Recent<string, BeadReading | null>(1);
   private beam = new Recent<string, BeamReading | null>(1);
   private runloft = new Recent<string, RunloftReading | null>(1);
+  private quietrobot = new Recent<string, QuietRobotReading | null>(1);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -778,6 +789,23 @@ export class Router extends AppObject {
       this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
         readRunloftAccount(this.env, db, job.workspaceId),
       );
+    // The same for Quiet Robot's credit and limits.
+    const quietRobotAccount = () =>
+      this.quietrobot.get(job.workspaceId, QUIETROBOT_TTL_MS, () =>
+        readQuietRobotAccount(this.env, db, job.workspaceId),
+      );
+    // How many of the account's jobs run on a provider, by the jobs GitHub told us about. Unread, no
+    // step counts as full.
+    const runningCheck: RunningCheck = async (key, label, max) => {
+      try {
+        return await withoutOutlasting(() =>
+          this.runningRoom.check(db, pick, job, key, label, max),
+        );
+      } catch (error) {
+        this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+        return null;
+      }
+    };
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -901,7 +929,9 @@ export class Router extends AppObject {
                 ? beadHeld(await beadAccount())
                 : key === "runloft"
                   ? runloftHeld(await runloftAccount())
-                  : null,
+                  : key === "quietrobot"
+                    ? quietRobotHeld(await quietRobotAccount(), job.repo)
+                    : null,
       (key, peek) =>
         this.checkAccess(
           key,
@@ -938,20 +968,10 @@ export class Router extends AppObject {
           return null;
         }
       },
-      // Also per account. Unread, no step counts as full.
-      async (key, label, max) => {
-        try {
-          return await withoutOutlasting(() =>
-            this.runningRoom.check(db, pick, job, key, label, max),
-          );
-        } catch (error) {
-          this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
-          return null;
-        }
-      },
+      runningCheck,
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
-      // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
+      // Only Beam's, bead's, Runloft's and Quiet Robot's connections say whether the account has room for the job.
       async (key, label) => {
         if (key === "beam") {
           const reading = await beamAccount();
@@ -974,6 +994,29 @@ export class Router extends AppObject {
             (held) => runloftCredit(reading, held, label),
           );
           return room && { reason: "provider_full", room };
+        }
+        if (key === "quietrobot") {
+          const reading = await quietRobotAccount();
+          if (!reading) return null;
+          if (!reading.jobs) {
+            // Its key ended or it isn't answering: keep to the limit it had, by our own count.
+            const running =
+              reading.limit === null
+                ? null
+                : await runningCheck(key, label, { limit: reading.limit, unit: "jobs" });
+            return running && { reason: "running_limit", running: { ...running, plan: true } };
+          }
+          const backlog = quietRobotStuck(reading, job.repo, label);
+          if (backlog) return { reason: "backed_up", backlog };
+          await this.runningRoom.load();
+          const running = this.runningRoom.place(
+            pick,
+            job.runId,
+            label,
+            quietRobotSeen(reading),
+            (held) => quietRobotFull(reading, held, job.repo),
+          );
+          return running && { reason: "running_limit", running };
         }
         const reading = key === "bead" ? await beadAccount() : null;
         if (!reading) return null;

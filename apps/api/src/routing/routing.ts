@@ -851,8 +851,8 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
 // What stops the provider from starting a job on this label yet, as its own account says
-// (src/providers/connections/beam-account.ts, bead-account.ts, runloft-account.ts): null when it would start it or can't
-// be read. Only providers whose connection says how full they are ever say no.
+// (src/providers/connections/beam-account.ts, bead-account.ts, runloft-account.ts,
+// quietrobot-account.ts): null when it would start it or can't be read. Only providers whose connection says how full they are ever say no.
 export type PlanRoomCheck = (
   key: HostedProviderId,
   label: string,

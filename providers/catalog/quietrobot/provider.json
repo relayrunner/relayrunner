@@ -15,5 +15,12 @@
   "routing": {
     "labelPrefixes": ["quietrobot-"],
     "appSlug": "^quiet-robot-runners$"
+  },
+  "billing": {
+    "token": "API key",
+    "tokenUrl": "https://www.quietrobot.ai/app/dashboard",
+    "tokenHelp": "In Quiet Robot's dashboard, open API keys, create a Read-only key and paste it. It starts with `qr_live_`. Without a card there, a key lasts 7 days at most, and the Router goes on sending one job at a time after it ends.",
+    "reads": "Your Quiet Robot plan, credit, connections and the jobs it's running, so jobs go to the next step in your runner order when it's full or out of credit.",
+    "limitsOnly": true
   }
 }

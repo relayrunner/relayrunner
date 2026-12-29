@@ -32,6 +32,7 @@ import { counted, type FreeMinutes as FreeMinutesCount } from "@/lib/free-minute
 import { providerInfo } from "@/lib/provider-catalog";
 import {
   connectProvider,
+  keyEndsOn,
   type ProviderConnection,
   removeConnection,
   signInConnectUrl,
@@ -204,10 +205,16 @@ export function AccountConnection({
           secondary={signIn}
           onSubmit={(token, options) =>
             run(async () => {
-              setConnection(await connectProvider(provider, token, options));
+              const next = await connectProvider(provider, token, options);
+              setConnection(next);
               setReplacing(false);
               setKeyOpen(false);
-              setNotice({ ok: true, text: "Connected. The first sync starts in a moment." });
+              setNotice({
+                ok: true,
+                text: billing.limitsOnly
+                  ? "Connected. The Router reads it from the next job on."
+                  : "Connected. The first sync starts in a moment.",
+              });
             })
           }
         />
@@ -238,7 +245,8 @@ export function AccountConnection({
 }
 
 function ConnectionStatus({ connection, name }: { connection: ProviderConnection; name: string }) {
-  const { accountName, tokenHint, lastSyncedAt, failure, error, recent, thisMonth } = connection;
+  const { accountName, tokenHint, lastSyncedAt, failure, error, recent, thisMonth, keyEndsAt } =
+    connection;
   const facts = [
     accountName,
     // A key the provider's own sign-in made has no characters to show, only how it was made.
@@ -280,7 +288,21 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
           </p>
         )
       )}
-      {failure === "token_rejected" && (
+      {keyEndsAt && failure === null && new Date(keyEndsAt) > new Date() && (
+        <p className="text-muted-foreground">
+          Expires by {keyEndsOn(keyEndsAt)}: without a card on {name}, a key lasts 7 days at most.
+          After that the Router still sends one job at a time there, but can't read the credit until
+          you paste a new key.
+        </p>
+      )}
+      {failure === "token_rejected" && keyEndsAt && (
+        <p>
+          This key has stopped working. Without a card on {name}, a key lasts 7 days at most. The
+          Router still sends one job at a time there. Paste a new key so it can read the credit
+          again, or add a card on {name} first for a key that lasts.
+        </p>
+      )}
+      {failure === "token_rejected" && !keyEndsAt && (
         <p className="text-destructive">
           {scopeError(error)
             ? `${name} refused this ${BILLING_PROVIDERS[connection.provider].token}: ${scopeError(error)}. Replace it with one that has that scope.`

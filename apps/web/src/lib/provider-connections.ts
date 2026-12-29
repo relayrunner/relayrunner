@@ -14,6 +14,8 @@ export type ProviderConnection = {
   failure: "token_rejected" | "error" | null;
   error: string | null;
   failedAt: string | null;
+  /** The latest the key can work, when the provider ends it by itself on the account's plan. */
+  keyEndsAt: string | null;
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
   /** This month so far, from a provider that reports only month totals; null for the others. */
   thisMonth: { minutes: number; costUsd: number | null } | null;
@@ -45,6 +47,10 @@ export const rejectedTokensQuery = queryOptions({
       .catch((): BillingProviderId[] => []),
   staleTime: 30_000,
 });
+
+/** The last day a key that ends by itself can work: "January 5". */
+export const keyEndsOn = (endsAt: string) =>
+  new Date(endsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
 /** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
 export const signInConnectUrl = (provider: BillingProviderId, next: string) =>

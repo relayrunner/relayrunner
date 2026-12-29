@@ -2103,9 +2103,11 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const lost =
     key === "boat" || key === "beam" || key === "bead" || key === "runloft"
       ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
-      : isFreeMinutesProvider(key)
-        ? "so its free minutes aren't counted."
-        : "so its usage isn't read.";
+      : key === "quietrobot"
+        ? "so its credit and limits aren't read. Without a card there, it still gets one job at a time."
+        : isFreeMinutesProvider(key)
+          ? "so its free minutes aren't counted."
+          : "so its usage isn't read.";
   return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 
