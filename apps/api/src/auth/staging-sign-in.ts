@@ -67,7 +67,7 @@ async function addWorkspace(env: Env, db: Db, org: string) {
     ({ account }) => account?.login?.toLowerCase() === org.toLowerCase(),
   );
   if (!found?.account?.login) return null;
-  await upsertInstallation(db, {
+  const recorded = await upsertInstallation(db, {
     ...found,
     account: {
       id: found.account.id,
@@ -76,7 +76,7 @@ async function addWorkspace(env: Env, db: Db, org: string) {
     },
     repository_selection: found.repository_selection ?? "all",
   });
-  return ensureWorkspace(db, found.id);
+  return recorded && ensureWorkspace(db, recorded);
 }
 
 /**

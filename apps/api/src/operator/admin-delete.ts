@@ -18,7 +18,8 @@ import { deleteInBatches } from "../ingest/purge.ts";
 import type { Env } from "../env.ts";
 import { deleteInstallation as uninstallApp } from "../github/github-app.ts";
 import { installationIssueKeys } from "../github/installation-queue.ts";
-import { findInstallationAndWorkspace, uninstalledInstallations } from "../github/installations.ts";
+import { withGithubIds } from "../github/installation-ids.ts";
+import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { log } from "../log.ts";
 import { removeRoutingLabel } from "../machines/machines.ts";
 import { DAY_MS, utcDay } from "../time.ts";
@@ -47,7 +48,6 @@ export async function deleteWorkspaces(
     db
       .select({
         id: schema.githubInstallation.id,
-        accountId: schema.githubInstallation.accountId,
         accountLogin: schema.githubInstallation.accountLogin,
         workspaceId: schema.workspace.id,
       })
@@ -67,7 +67,8 @@ export async function deleteWorkspaces(
   }
   if (options.uninstallGitHubApp) {
     // The uninstall webhook that follows finds nothing left to delete.
-    for (const installation of installations) await uninstallApp(env, installation.id);
+    for (const { githubId } of await withGithubIds(db, installations))
+      await uninstallApp(env, githubId);
   }
   await forgetWorkspaces(
     env,
@@ -75,12 +76,6 @@ export async function deleteWorkspaces(
     workspaces.map((workspace) => workspace.id),
     machines,
   );
-  // Installations the workspaces had before the App was installed again hold their older history. A
-  // task deletes each, so nobody waits for it.
-  const handled = new Set(installations.map((installation) => installation.id));
-  const accountIds = installations.map((installation) => installation.accountId);
-  for (const id of await uninstalledInstallations(db, accountIds))
-    if (!handled.has(id)) await queueForget(env, id);
 
   return workspaces.map((workspace) => {
     const accounts = installations
@@ -100,8 +95,8 @@ export async function deleteWorkspaces(
  * Deletes an installation the App is no longer on: its workspace, if it has one, and everything
  * under it, then the installation, whose last jobs and runs may go a few minutes later
  * (forgetInstallationTask). An uninstall alone keeps the workspace (markUninstalled), so this is for
- * an enterprise's installation and for those a deleted workspace had before. GitHub has already
- * removed the runners, so there's no label to take off.
+ * an enterprise's installation. GitHub has already removed the runners, so there's no label to take
+ * off.
  */
 export async function forgetInstallation(env: Env, db: Db, installationId: number) {
   const [workspace] = await db

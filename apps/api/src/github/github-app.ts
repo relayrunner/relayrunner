@@ -2,7 +2,10 @@
 // and the token's rate limits. Signed-in-user calls live in github.ts; the request core in
 // github-api.ts.
 
+import { createDb } from "../db/index.ts";
+import type { Env } from "../env.ts";
 import { log } from "../log.ts";
+import { githubIdOf } from "./installation-ids.ts";
 import {
   deleteIfPresent,
   getJson,
@@ -74,30 +77,36 @@ export async function appJwt(appId: string, key: CryptoKey, now = Date.now()) {
   return `${unsigned}.${base64Url(new Uint8Array(signature))}`;
 }
 
-async function mintInstallationToken(jwt: string, installationId: number) {
+async function mintInstallationToken(jwt: string, githubId: number) {
   const body = await sendJson<{ token: string; expires_at?: string }>(
     jwt,
     "POST",
-    `/app/installations/${installationId}/access_tokens`,
+    `/app/installations/${githubId}/access_tokens`,
   );
   // GitHub's tokens last an hour; assume that if it doesn't say.
   const expiresAt = body.expires_at ? Date.parse(body.expires_at) : Date.now() + 60 * 60_000;
-  return { token: body.token, expiresAt };
+  return { token: body.token, expiresAt, githubId };
 }
 
 type AppCredentials = { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: { get(): Promise<string> } };
+
+/**
+ * An App's credentials, and for the main App the database that knows GitHub's id for each of our
+ * installations (./installation-ids.ts). Null for our other Apps, whose ids are always GitHub's.
+ */
+export type InstallationCredentials = AppCredentials & { DB: Env["DB"] | null };
 
 export async function mainAppJwt(env: AppCredentials) {
   const key = await importAppPrivateKey(await env.GITHUB_APP_PRIVATE_KEY.get());
   return appJwt(env.GITHUB_APP_ID, key);
 }
 
-/** An installation token and when it expires (epoch ms). */
-export type InstallationToken = { token: string; expiresAt: number };
+/** An installation token, when it expires (epoch ms) and GitHub's id of its installation. */
+export type InstallationToken = { token: string; expiresAt: number; githubId?: number };
 
 /** An installation token from the App's id and private key, as the Durable Objects hold them. */
 export async function appInstallationToken(
-  env: AppCredentials,
+  env: InstallationCredentials,
   installationId: number,
   now = Date.now(),
 ) {
@@ -109,13 +118,29 @@ export async function appInstallationToken(
  * object (the workspace's Router, src/github/workspace-token.ts) can keep it too.
  */
 export async function installationTokenWithExpiry(
-  env: AppCredentials,
+  env: InstallationCredentials,
   installationId: number,
   now = Date.now(),
 ): Promise<InstallationToken> {
   const cached = cachedInstallationToken(installationId, now);
   if (cached) return cached;
-  const held = installationTokens.get(installationId);
+  let githubId = installationId;
+  let held = installationTokens.get(installationId);
+  try {
+    if (env.DB) githubId = await githubIdOf(createDb(env.DB), installationId);
+    // The App was installed again since, which ended the old installation's tokens.
+    if (held && held.githubId !== githubId) held = undefined;
+  } catch (error) {
+    log.warn("github.installation_id_unread", "GitHub's id of an installation not read", {
+      installationId,
+      error,
+    });
+    githubId = held?.githubId ?? installationId;
+  }
+  if (held && held.expiresAt - now > TOKEN_REUSE_MARGIN_MS) {
+    keepInstallationToken(installationId, held, now);
+    return held;
+  }
   // GitHub turned a mint down for the App's token limit a moment ago: asking again only extends
   // the block, so use the token in hand while it still works, else fail without a call.
   if (now < mintsBlockedUntil) {
@@ -129,11 +154,11 @@ export async function installationTokenWithExpiry(
   // Callers that miss together share one mint.
   let minting = mintingTokens.get(installationId);
   if (!minting) {
-    minting = (async () => mintInstallationToken(await mainAppJwt(env), installationId))();
+    minting = (async () => mintInstallationToken(await mainAppJwt(env), githubId))();
     mintingTokens.set(installationId, minting);
     minting
       .then((minted) => {
-        installationTokens.set(installationId, minted);
+        keepInstallationToken(installationId, minted);
         log.info("github.installation_token_minted", "minted a GitHub installation token", {
           installationId,
         });
@@ -159,17 +184,26 @@ export async function installationTokenWithExpiry(
   }
 }
 
-/** The installation's token in this isolate's memory, if it's good for 5 more minutes. */
+/**
+ * The installation's token in this isolate's memory, if it's good for 5 more minutes and was checked
+ * against the installation's id within the last one.
+ */
 export function cachedInstallationToken(installationId: number, now = Date.now()) {
   const cached = installationTokens.get(installationId);
-  return cached && cached.expiresAt - now > TOKEN_REUSE_MARGIN_MS ? cached : undefined;
+  return cached &&
+    now - cached.checkedAt < TOKEN_CHECK_MS &&
+    cached.expiresAt - now > TOKEN_REUSE_MARGIN_MS
+    ? cached
+    : undefined;
 }
 
-/** Keep a token minted elsewhere (by the workspace's Router) for this isolate's callers too. */
-export function keepInstallationToken(installationId: number, minted: InstallationToken) {
-  const cached = installationTokens.get(installationId);
-  if (!cached || cached.expiresAt < minted.expiresAt)
-    installationTokens.set(installationId, minted);
+/** Keep a token just checked, or got from the workspace's Router, for this isolate's callers too. */
+export function keepInstallationToken(
+  installationId: number,
+  { token, expiresAt, githubId }: InstallationToken,
+  now = Date.now(),
+) {
+  installationTokens.set(installationId, { token, expiresAt, githubId, checkedAt: now });
 }
 
 // Installation tokens by installation id, kept for the isolate's life so a page load or pick
@@ -177,11 +211,14 @@ export function keepInstallationToken(installationId: number, minted: Installati
 // round trip, and the App can mint only 2,000 an hour across every installation). Reused until 5
 // minutes before expiry. A pick's own object starts cold, so picks share their workspace Router's
 // copy (src/github/workspace-token.ts).
-const installationTokens = new Map<number, InstallationToken>();
+const installationTokens = new Map<number, InstallationToken & { checkedAt: number }>();
 
 const mintingTokens = new Map<number, Promise<InstallationToken>>();
 
 const TOKEN_REUSE_MARGIN_MS = 5 * 60_000;
+// How long a token is reused before checking that the App wasn't installed again since, which ends
+// the tokens of the installation before.
+const TOKEN_CHECK_MS = 60_000;
 // When a fresh token can't be had, the old one is still used down to its last minute.
 const TOKEN_LAST_USE_MARGIN_MS = 60_000;
 
@@ -238,13 +275,13 @@ export async function listAppInstallations(jwt: string) {
 }
 
 /** One installation of the App, from its JWT. Null when GitHub has no such installation. */
-export async function getAppInstallation(jwt: string, installationId: number) {
-  return getJsonOrNull<AppInstallation>(jwt, `/app/installations/${installationId}`);
+export async function getAppInstallation(jwt: string, githubId: number) {
+  return getJsonOrNull<AppInstallation>(jwt, `/app/installations/${githubId}`);
 }
 
 /** Uninstall the App from an account, as the App. Already gone (404) counts as done. */
-export async function deleteInstallation(env: AppCredentials, installationId: number) {
-  await deleteIfPresent(await mainAppJwt(env), `/app/installations/${installationId}`);
+export async function deleteInstallation(env: AppCredentials, githubId: number) {
+  await deleteIfPresent(await mainAppJwt(env), `/app/installations/${githubId}`);
 }
 
 /** One rate limit bucket from GET /rate_limit. `reset` is when the window starts over. */

@@ -1,5 +1,5 @@
 import type { InstallationRepo } from "@relayrunner/github-webhooks";
-import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lt, lte, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { findInstallation } from "./installations.ts";
 
@@ -31,6 +31,24 @@ export function removeRepositories(
   observedAt: Date,
 ) {
   return writeRepositories(db, installationId, repos, observedAt, observedAt);
+}
+
+/**
+ * Marks the repos nothing has listed since `observedAt`, when `created` listed all the installation
+ * can see: ones it had before the App was uninstalled and that weren't chosen again.
+ */
+export async function removeUnlistedRepositories(db: Db, installationId: number, observedAt: Date) {
+  const table = schema.githubRepository;
+  await db
+    .update(table)
+    .set({ removedAt: observedAt, githubStateAt: observedAt })
+    .where(
+      and(
+        eq(table.installationId, installationId),
+        isNull(table.removedAt),
+        lt(table.githubStateAt, observedAt),
+      ),
+    );
 }
 
 // Skipped when the installation has no row (its event hasn't arrived yet, or it was uninstalled):

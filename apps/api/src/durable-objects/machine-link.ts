@@ -449,7 +449,7 @@ export class MachineLink extends AppObject {
   }
 
   // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
-  // Only our own record says so: GitHub's errors can pass. A reinstall sends its own jobs.
+  // Only our own record says so: GitHub's errors can pass.
   private async uninstalled({ runner }: SentRoute) {
     if (!runner) return false;
     return isUninstalled(createDb(this.env.DB), runner.installationId).catch(() => false);

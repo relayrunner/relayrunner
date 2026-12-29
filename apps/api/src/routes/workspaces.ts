@@ -64,6 +64,7 @@ import {
 import { workspaceProviderApps } from "../providers/connections/provider-apps.ts";
 import { providerSetup } from "../providers/connections/provider-setup.ts";
 import { disconnect, planDisconnect } from "../providers/connections/disconnect.ts";
+import { withGithubIds } from "../github/installation-ids.ts";
 import { present } from "./github.ts";
 import { AppError } from "@relayrunner/errors";
 import { annotate } from "../tracing.ts";
@@ -150,7 +151,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ownerPending,
       provider,
       trial,
-      installations: installations.map(present),
+      installations: (await withGithubIds(db, installations)).map(present),
     });
   })
   // The enterprise each of the user's workspaces is in (null when none RelayRunner reads), for

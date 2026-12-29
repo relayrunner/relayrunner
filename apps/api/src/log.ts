@@ -232,6 +232,7 @@ const API_EVENTS = [
   "github.token_refresh_refused",
   "github.installation_token_minted",
   "github.installation_token_limited",
+  "github.installation_id_unread",
   "github.token_save_failed",
   "github.authorization_revoked",
   "d1_cache.unreadable",

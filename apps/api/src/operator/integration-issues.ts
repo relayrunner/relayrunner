@@ -27,6 +27,7 @@ import { chatChannels } from "../alerts/chat-channels.ts";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { installationSettingsUrl } from "../github/github.ts";
+import { withGithubIds } from "../github/installation-ids.ts";
 import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
 import { type HealthAlert, recordOutcomes, type WorkspaceAlert } from "./health-issues.ts";
 
@@ -112,7 +113,7 @@ export async function findIntegrationProblems(
   // Nobody is waiting on an integration while the App is uninstalled.
   const skipped = new Set(inactive.map((workspace) => workspace.id));
   const problems: IntegrationProblem[] = [
-    ...suspended.map(({ workspaceId, ...installation }) => ({
+    ...(await withGithubIds(db, suspended)).map(({ workspaceId, ...installation }) => ({
       key: `${KEYS.suspended}:${workspaceId}`,
       workspaceId,
       kind: "app-suspended" as const,

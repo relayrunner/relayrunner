@@ -9,13 +9,14 @@ import type { Env } from "../env.ts";
 import {
   appInstallationToken,
   cachedInstallationToken,
+  type InstallationToken,
   keepInstallationToken,
 } from "./github-app.ts";
 import { GitHubRateLimitError } from "./github-api.ts";
 
 /** What the Router answers: the token, or how long GitHub wants mints held back. */
 export type SharedTokenAnswer =
-  | { token: string; expiresAt: number }
+  | InstallationToken
   | { rateLimited: true; retryAfter?: number; message: string };
 
 /**

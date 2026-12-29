@@ -2,7 +2,10 @@ import { generateKeyPairSync } from "node:crypto";
 import { toWebhookMessage } from "@relayrunner/github-webhooks";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
+import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { appInstallationToken } from "./github-app.ts";
+import { markUninstalled } from "./installations.ts";
 import {
   dashboardPath,
   type GitHubInstallation,
@@ -892,29 +895,88 @@ describe("installation webhooks (queue consumer)", () => {
     const { workspace_id } = (await row(before.id))!;
     await webhook("installation", { action: "deleted", installation: before });
 
-    const now = Date.now();
-    await env.DB.batch([
-      env.DB.prepare(
-        "insert into included_minutes (installation_id, minutes, plan, created_at, updated_at) values (?1, 5000, 'team', ?2, ?2)",
-      ).bind(before.id, now),
-      env.DB.prepare(
-        "insert into provider_spend_total (installation_id, provider, usd_micros) values (?, 'depot', 7)",
-      ).bind(before.id),
-    ]);
-
     const again = { ...before, id: installation().id };
     await webhook("installation", { action: "created", installation: again });
 
-    expect(await row(again.id)).toMatchObject({ workspace_id, suspended_at: null });
-    // With its settings and what its spend caps count.
-    for (const table of ["included_minutes", "provider_spend_total"]) {
-      const { results } = await env.DB.prepare(
-        `select installation_id from ${table} where installation_id in (?, ?)`,
-      )
-        .bind(before.id, again.id)
-        .all();
-      expect(results).toEqual([{ installation_id: again.id }]);
-    }
+    // Under its first id, so everything stored under that is still the workspace's.
+    expect(await row(before.id)).toMatchObject({ workspace_id, suspended_at: null });
+    expect(await row(again.id)).toBeNull();
+
+    // What GitHub sends about the new installation, or late about the old one, lands there too.
+    const name = `${before.account!.login}/app`;
+    for (const [id, github] of [
+      [again.id + 9_000, again],
+      [again.id + 9_001, before],
+    ] as const)
+      await webhook("repository", {
+        action: "created",
+        installation: { id: github.id },
+        repository: { id, name: "app", full_name: `${name}-${id}`, private: true },
+      });
+    const { results } = await env.DB.prepare(
+      "select distinct installation_id from github_repository where full_name like ?",
+    )
+      .bind(`${name}-%`)
+      .all();
+    expect(results).toEqual([{ installation_id: before.id }]);
+
+    // And it can be uninstalled and installed over and over.
+    await webhook("installation", { action: "deleted", installation: again });
+    expect((await row(before.id))!.suspended_at).not.toBeNull();
+    const third = { ...before, id: installation().id };
+    await webhook("installation", { action: "created", installation: third });
+    expect(await row(before.id)).toMatchObject({ workspace_id, suspended_at: null });
+  });
+
+  test("installing again on fewer repos leaves out the others", async () => {
+    const before = installation();
+    const listed = [1, 2].map((n) => ({
+      id: before.id + 9_100 + n,
+      name: `r${n}`,
+      full_name: `${before.account!.login}/r${n}`,
+      private: true,
+    }));
+    const at = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOString();
+    const created = { action: "created", installation: before, repositories: listed };
+    await webhook("installation", created, at(1));
+    await webhook("installation", { action: "deleted", installation: before }, at(2));
+    const again = { ...before, id: installation().id };
+    await webhook(
+      "installation",
+      { action: "created", installation: again, repositories: [listed[1]] },
+      at(3),
+    );
+    const { results } = await env.DB.prepare(
+      "select full_name from github_repository where installation_id = ? and removed_at is null",
+    )
+      .bind(before.id)
+      .all();
+    expect(results).toEqual([{ full_name: listed[1]!.full_name }]);
+  });
+
+  test("someone who sees the new installation is in the same workspace, linked to its settings", async () => {
+    const { githubToken, cookie } = await testing.signIn(env);
+    const before = installation();
+    visibleTo.set(githubToken, [before]);
+    await setup(cookie, before.id);
+    const { workspace_id } = (await row(before.id))!;
+    await webhook("installation", { action: "deleted", installation: before });
+
+    // The Setup URL gets there before the webhook.
+    const again = { ...before, id: installation().id };
+    visibleTo.set(githubToken, [again]);
+    const { cookie: jar } = await setupWith(cookie, again.id);
+    await webhook("installation", { action: "created", installation: again });
+
+    const { workspace, installations } = await current(jar);
+    expect(workspace.id).toBe(workspace_id);
+    expect(installations).toMatchObject([
+      {
+        id: before.id,
+        uninstalledAt: null,
+        settingsUrl: `https://github.com/organizations/${before.account!.login}/settings/installations/${again.id}`,
+      },
+    ]);
   });
 
   test("installing again before the uninstall lands still keeps one workspace", async () => {
@@ -926,10 +988,10 @@ describe("installation webhooks (queue consumer)", () => {
     await webhook("installation", { action: "created", installation: again });
     await webhook("installation", { action: "deleted", installation: before });
     await webhook("installation", { action: "suspend", installation: before });
+    // Also when it was read as the current one just before the App was installed again.
+    await markUninstalled(createDb(env.DB), before.id, before.id, new Date());
 
-    expect(await row(again.id)).toMatchObject({ workspace_id, suspended_at: null });
-    // The late uninstall leaves the older history, which is under the old installation.
-    expect(await row(before.id)).not.toBeNull();
+    expect(await row(before.id)).toMatchObject({ workspace_id, suspended_at: null });
     const { results } = await env.DB.prepare("select id from workspace where name = ?")
       .bind(before.account!.login)
       .all();
@@ -945,8 +1007,11 @@ describe("installation webhooks (queue consumer)", () => {
     const again = { ...github, id: installation().id };
     const newer = installation({ account: { ...github.account!, type: "Enterprise" } });
     await webhook("installation", { action: "created", installation: newer });
-    await webhook("installation", { action: "created", installation: { ...again, id: again.id } });
-    expect((await row(again.id))!.workspace_id).toBeTruthy();
+    await webhook("installation", { action: "created", installation: again });
+    expect(await row(again.id)).toBeNull();
+    // The enterprises stay their own.
+    for (const { id } of [enterprise, newer])
+      expect(await row(id)).toMatchObject({ workspace_id: null });
   });
 
   test("deleted from an ingress without the installation summary still uninstalls the org", async () => {
@@ -1345,6 +1410,25 @@ describe("installation rate limits (#166)", () => {
       actionsRunnerRegistration: null,
     });
     expect(tokenRequests).toEqual([id]);
+  });
+
+  test("a token is minted for the id GitHub has now, and not reused across a reinstall", async () => {
+    const id = await connected((await owner()).workspace.id);
+    const account = (await env.DB.prepare(
+      "select account_id as id, account_login as login from github_installation where id = ?",
+    )
+      .bind(id)
+      .first<{ id: number; login: string }>())!;
+    const now = Date.now();
+    expect(await appInstallationToken(appEnv(), id, now)).toBe(`ghs_${id}`);
+
+    const again = installation({ account: { ...account, type: "Organization" } });
+    await webhook("installation", { action: "created", installation: again });
+
+    // The old one would still have had most of its hour left.
+    expect(await appInstallationToken(appEnv(), id, now + 61_000)).toBe(`ghs_${again.id}`);
+    expect(await appInstallationToken(appEnv(), id, now + 180_000)).toBe(`ghs_${again.id}`);
+    expect(tokenRequests).toEqual([id, again.id]);
   });
 
   test("another workspace's installation, or one with no workspace, is not found", async () => {

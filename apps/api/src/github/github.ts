@@ -32,13 +32,13 @@ export function installUrl(appSlug: string, state: string) {
 
 // Where an owner changes which repos the App sees, accepts new permissions, or unsuspends it.
 export function installationSettingsUrl(installation: {
-  id: number;
+  githubId: number;
   accountLogin: string;
   accountType: string;
 }) {
   return installation.accountType === "Organization"
-    ? `https://github.com/organizations/${encodeURIComponent(installation.accountLogin)}/settings/installations/${installation.id}`
-    : `https://github.com/settings/installations/${installation.id}`;
+    ? `https://github.com/organizations/${encodeURIComponent(installation.accountLogin)}/settings/installations/${installation.githubId}`
+    : `https://github.com/settings/installations/${installation.githubId}`;
 }
 
 // The install link's `state`: who started it, when it stops being valid, and optionally where in

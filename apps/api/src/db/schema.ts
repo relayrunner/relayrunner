@@ -218,8 +218,8 @@ export const workspaceInvitation = sqliteTable(
   ],
 );
 
-// A GitHub App installation (an org or a personal account). The installation id is the primary
-// key, and its workspace points back here (workspace.installation_id), one each. Rows are written
+// A GitHub App installation (an org or a personal account). Its first installation id is the primary
+// key, also after the App is installed there again (installation_github_id), and its workspace points back here (workspace.installation_id), one each. Rows are written
 // by the Setup URL callback and by installation webhooks (src/github/installations.ts); deleting one
 // deletes its workspace.
 export const githubInstallation = sqliteTable("github_installation", {
@@ -234,7 +234,7 @@ export const githubInstallation = sqliteTable("github_installation", {
   repositorySelection: text("repository_selection").notNull().default("all"),
   suspendedAt: integer("suspended_at", { mode: "timestamp_ms" }),
   // When the App was uninstalled. The row stays with its workspace, which is inactive until the App
-  // is installed again (ensureWorkspace) or an owner deletes it. suspendedAt is set too, so whatever
+  // is installed again (src/github/installation-ids.ts) or an owner deletes it. suspendedAt is set too, so whatever
   // skips a suspended installation skips this one.
   uninstalledAt: integer("uninstalled_at", { mode: "timestamp_ms" }),
   // The permissions the account granted, by GitHub's name ("pull_requests": "write"), from
@@ -250,6 +250,23 @@ export const githubInstallation = sqliteTable("github_installation", {
   installerGithubId: integer("installer_github_id"),
   ...timestamps,
 });
+
+// The ids GitHub gave an installation when the App was uninstalled and installed again, so all that's
+// stored under its first id stays its own (src/github/installation-ids.ts). No rows for an
+// installation that still has its first id; the highest one is its id on GitHub now.
+export const installationGithubId = sqliteTable(
+  "installation_github_id",
+  {
+    githubId: integer("github_id").primaryKey({ autoIncrement: false }),
+    installationId: integer("installation_id")
+      .notNull()
+      .references(() => githubInstallation.id, { onDelete: "cascade" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("installation_github_id_installation_idx").on(table.installationId)],
+);
 
 // The last 14 days of an installation's workflow runs, read from GitHub once when the App is
 // installed (src/ingest/run-history.ts), so a new workspace can evaluate a provider against the
@@ -689,7 +706,7 @@ export const costDay = sqliteTable(
   "cost_day",
   {
     installationId: integer("installation_id").notNull(),
-    // The installation's GitHub account, to find the history after a reinstall.
+    // The installation's GitHub account, to find the history after the workspace was deleted.
     githubAccountId: integer("github_account_id").notNull(),
     // The UTC midnight starting the day the jobs finished on.
     day: integer("day", { mode: "timestamp_ms" }).notNull(),
@@ -896,7 +913,7 @@ export const jobRollupDay = sqliteTable(
   "job_rollup_day",
   {
     installationId: integer("installation_id").notNull(),
-    // The installation's GitHub account, to find the history after a reinstall.
+    // The installation's GitHub account, to find the history after the workspace was deleted.
     githubAccountId: integer("github_account_id").notNull(),
     ...jobRollupKey,
     // The UTC midnight starting the day the jobs finished on.
@@ -3149,8 +3166,8 @@ export const balanceCredit = sqliteTable(
   {
     id: text("id").primaryKey(),
     workspaceId: text("workspace_id").notNull(),
-    // The GitHub account the workspace's installation was on when the credit was written. A
-    // reinstall makes a new workspace, so this is how its old credits are found.
+    // The GitHub account the workspace's installation was on when the credit was written, to find
+    // its credits after the workspace was deleted.
     githubAccountId: integer("github_account_id").notNull(),
     // Millionths of a US dollar, like provider_spend_month.usd_micros. Always above zero.
     amountMicros: integer("amount_micros").notNull(),

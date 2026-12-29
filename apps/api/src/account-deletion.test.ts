@@ -254,36 +254,22 @@ describe("DELETE /api/workspaces/:id", () => {
       .bind(crypto.randomUUID(), workspace.id, amount, Date.now())
       .run();
 
-  test("deletes it for an owner who confirms, with the history from before a reinstall", async () => {
+  test("deletes it for an owner who confirms, under the id GitHub has for it now", async () => {
     const { cookie, solo } = await setUp();
-    const { account_id } = (await env.DB.prepare(
-      "select account_id from github_installation where id = ?",
-    )
-      .bind(solo.installationId)
-      .first<{ account_id: number }>())!;
-    const old = solo.installationId + 1_000_000;
+    // Installed again since.
+    const githubId = solo.installationId + 1_000_000;
     await env.DB.prepare(
-      `insert into github_installation (id, account_id, account_login, account_type, uninstalled_at, created_at, updated_at)
-       values (?1, ?2, 'solo', 'Organization', ?3, ?3, ?3)`,
+      "insert into installation_github_id (github_id, installation_id, created_at) values (?, ?, 0)",
     )
-      .bind(old, account_id, Date.now())
+      .bind(githubId, solo.installationId)
       .run();
-    const queued: unknown[] = [];
-    const INSTALLATION_TASKS = { send: async (task: unknown) => void queued.push(task) };
     const remove = (body: object) =>
-      testing.call(
-        { ...env, INSTALLATION_TASKS } as unknown as typeof env,
-        `/workspaces/${solo.id}`,
-        cookie,
-        body,
-        "DELETE",
-      );
+      testing.call(env, `/workspaces/${solo.id}`, cookie, body, "DELETE");
     expect((await remove({})).status).toBe(400);
     expect(await exists(solo.id)).toBe(1);
     expect((await remove({ confirm: true })).status).toBe(200);
     expect(await exists(solo.id)).toBe(0);
-    expect(queued).toContainEqual({ kind: "forget-installation", installationId: old });
-    expect(deleteInstallation).toHaveBeenCalledWith(expect.anything(), solo.installationId);
+    expect(deleteInstallation).toHaveBeenCalledWith(expect.anything(), githubId);
   });
 
   test("refuses an admin, a plan that renews, and credits left", async () => {

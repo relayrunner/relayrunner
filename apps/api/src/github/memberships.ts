@@ -6,6 +6,7 @@ import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { getAppInstallation, mainAppJwt } from "./github-app.ts";
 import { GitHubError, GitHubRateLimitError } from "./github-api.ts";
+import { githubIdOf, installationIdOf } from "./installation-ids.ts";
 import { type GitHubInstallation, listUserInstallations } from "./github.ts";
 import {
   ensureWorkspace,
@@ -161,12 +162,13 @@ export async function syncMemberships(
   for (const installation of installations) {
     // An enterprise install has no workspace to join (src/github/enterprise.ts).
     if (!installation.account?.login || installation.account.type === "Enterprise") continue;
-    let workspaceId: string | null = await workspaceIdForInstallation(db, installation.id);
+    let id: number | null = await installationIdOf(db, installation.id);
+    let workspaceId: string | null = await workspaceIdForInstallation(db, id);
     if (!workspaceId) {
-      await upsertInstallation(db, installation);
-      workspaceId = await ensureWorkspace(db, installation.id);
+      id = await upsertInstallation(db, installation);
+      workspaceId = id === null ? null : await ensureWorkspace(db, id);
     }
-    if (workspaceId) wanted.set(workspaceId, installation.id);
+    if (id !== null && workspaceId) wanted.set(workspaceId, id);
   }
 
   const current = await db
@@ -221,7 +223,10 @@ export async function syncMemberships(
     if (wanted.has(row.workspaceId)) continue;
     // Nobody sees an uninstalled App's installation. Its owners and admins stay, to cancel the plan,
     // install again or delete the workspace.
-    if (canManage(row.role) && (row.uninstalledAt || (await leftGitHub(env, row.installationId))))
+    if (
+      canManage(row.role) &&
+      (row.uninstalledAt || (await leftGitHub(env, db, row.installationId)))
+    )
       continue;
     await db.delete(schema.workspaceMember).where(eq(schema.workspaceMember.id, row.id));
     await removeUserMachinesFromWorkspace(db, userId, row.workspaceId);
@@ -244,9 +249,10 @@ export async function syncMemberships(
 
 // Whether the App was uninstalled and its webhook hasn't landed yet. When GitHub can't say, yes: the
 // next sync asks again, while someone taken out can't come back.
-async function leftGitHub(env: Env, installationId: number) {
+async function leftGitHub(env: Env, db: Db, installationId: number) {
   try {
-    return (await getAppInstallation(await mainAppJwt(env), installationId)) === null;
+    const githubId = await githubIdOf(db, installationId);
+    return (await getAppInstallation(await mainAppJwt(env), githubId)) === null;
   } catch (error) {
     log.warn("github.membership_sync_skipped", "kept a manager: installation unreadable", {
       installationId,

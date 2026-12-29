@@ -491,8 +491,11 @@ export class Router extends AppObject {
    */
   async installationToken(installationId: number): Promise<SharedTokenAnswer> {
     try {
-      const { token, expiresAt } = await installationTokenWithExpiry(this.env, installationId);
-      return { token, expiresAt };
+      const { token, expiresAt, githubId } = await installationTokenWithExpiry(
+        this.env,
+        installationId,
+      );
+      return { token, expiresAt, githubId };
     } catch (error) {
       if (!(error instanceof GitHubRateLimitError)) throw error;
       return {

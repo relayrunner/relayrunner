@@ -38,6 +38,7 @@ import {
   upsertInstallation,
   findInstallationAndWorkspace,
 } from "../github/installations.ts";
+import { githubIdOf, installationIdOf } from "../github/installation-ids.ts";
 import { type FinishedRun, recordJobTiming, withTimeout } from "./job-timings.ts";
 import { lintTarget, startLintChecks } from "../checks/lint-check.ts";
 import { recordWorkflowJob, runHasPick, setJobMachine } from "./jobs.ts";
@@ -53,6 +54,7 @@ import { checkPullRequest } from "../checks/pull-request-checks.ts";
 import {
   recordRepositoryEvent,
   removeRepositories,
+  removeUnlistedRepositories,
   upsertRepositories,
 } from "../github/repositories.ts";
 import { recordInstaller } from "../github/memberships.ts";
@@ -278,6 +280,16 @@ export async function processWebhook(
     if (target) await startLintChecks(env, target);
     return { handler: "checks_app", lint: target !== null };
   }
+  // From here on the installation goes by our id. recordInstallation needs GitHub's too.
+  if (
+    message.installationId &&
+    message.event !== "installation" &&
+    message.event !== "installation_repositories"
+  )
+    message = {
+      ...message,
+      installationId: await installationIdOf(createDb(env.DB), message.installationId),
+    };
   switch (message.event) {
     case "workflow_job": {
       // A job that asks for RelayRunner (`runs-on: relayrunner`) is a pick: it routes its run. The
@@ -681,36 +693,35 @@ async function recordInstallation(
   // Uses installationId, not the summary, so a message from an ingress that predates the summary
   // still removes the org.
   if (message.event === "installation" && message.action === "deleted") {
-    if (message.installationId) {
+    const githubId = message.installationId;
+    if (githubId) {
+      const installationId = await installationIdOf(db, githubId);
+      // Installed again since: the late news is about the installation before.
+      if ((await githubIdOf(db, installationId)) !== githubId) return;
       // Read once, before the delete, for the Slack ping and the PostHog event. Never throws.
-      const uninstall = await readUninstall(env, db, message.installationId).catch((error) => {
+      const uninstall = await readUninstall(env, db, installationId).catch((error) => {
         log.error("operator.uninstall_ping_failed", "uninstall not read", { error });
         return null;
       });
       if (uninstall) {
         await Promise.all([
-          pingUninstall(env, db, message.installationId, uninstall, installActor(message)),
+          pingUninstall(env, db, installationId, uninstall, installActor(message)),
           sendUninstallEvent(env, uninstall),
         ]);
       }
-      // An enterprise's installation has no workspace to keep. One already marked has none because
-      // a reinstall took it, and still holds the workspace's older history.
-      const { installation, workspaceId } = await findInstallationAndWorkspace(
-        db,
-        message.installationId,
-      );
+      const { installation, workspaceId } = await findInstallationAndWorkspace(db, installationId);
       if (workspaceId)
-        await markUninstalled(db, message.installationId, new Date(message.receivedAt));
-      else if (installation && !installation.uninstalledAt)
-        await forgetInstallation(env, db, message.installationId);
-      forgetRecentInstallations(message.installationId);
+        await markUninstalled(db, installationId, githubId, new Date(message.receivedAt));
+      // An enterprise's installation has no workspace to keep.
+      else if (installation) await forgetInstallation(env, db, installationId);
+      forgetRecentInstallations(installationId);
     }
     return;
   }
   const installation = message.installation;
   if (!installation) return;
   const observedAt = new Date(message.receivedAt);
-  await upsertInstallation(
+  const id = await upsertInstallation(
     db,
     {
       id: installation.id,
@@ -721,20 +732,26 @@ async function recordInstallation(
     },
     observedAt,
   );
+  if (id === null) return;
+  // Installed again: this isolate may still hold it as uninstalled.
+  forgetRecentInstallations(id);
   const created = message.event === "installation" && message.action === "created";
-  await ensureWorkspace(db, installation.id, created ? installActor(message) : undefined);
+  await ensureWorkspace(db, id, created ? installActor(message) : undefined);
   // Whoever installed the App owns its workspace (#317).
   if (message.event === "installation" && message.action === "created" && message.senderId)
-    await recordInstaller(db, installation.id, message.senderId);
+    await recordInstaller(db, id, message.senderId);
   // `created` lists every repo the installation can see; other actions carry none.
   if (message.event === "installation") {
-    await upsertRepositories(db, installation.id, message.repositories, observedAt);
-    // A new workspace's recent runs, so it has history to evaluate providers against.
-    if (message.action === "created") await queueRunHistory(env, db, installation.id);
+    await upsertRepositories(db, id, message.repositories, observedAt);
+    if (message.action === "created") {
+      await removeUnlistedRepositories(db, id, observedAt);
+      // A new workspace's recent runs, so it has history to evaluate providers against.
+      await queueRunHistory(env, db, id);
+    }
     return;
   }
-  await upsertRepositories(db, installation.id, message.added, observedAt);
-  await removeRepositories(db, installation.id, message.removed, observedAt);
+  await upsertRepositories(db, id, message.added, observedAt);
+  await removeRepositories(db, id, message.removed, observedAt);
 }
 
 // Starts a ContainerRunner for a queued `runs-on: relayrunner-container` job from an allowed org.
