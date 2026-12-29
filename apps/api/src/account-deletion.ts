@@ -9,12 +9,16 @@
  * keeps it for the org, and anyone else can't delete their account until someone else signs in
  * to it or an org owner uninstalls the App.
  *
+ * A paid plan that still renews on one of those workspaces has to be canceled first (Manage billing
+ * on the Plan page): afterwards nobody could, and Stripe would keep charging the card.
+ *
  * Everything else that is the person's goes through D1's foreign keys when the user row goes:
  * sessions, the GitHub sign-in and its tokens, memberships, connected machines and their tokens,
  * agent grants and OAuth tokens, notification choices and feedback. Activity rows they caused stay
  * in their workspaces with no actor (removeUser in src/operator/admin-delete.ts).
  */
 import type { AccountDeletionPlan } from "@relayrunner/api-types";
+import { keepsPlan } from "@relayrunner/billing";
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { canManage } from "./auth/roles.ts";
 import { type Db, schema } from "./db/index.ts";
@@ -34,6 +38,8 @@ export async function accountDeletionPlan(db: Db, userId: string): Promise<Accou
         role: schema.workspaceMember.role,
         accountId: schema.githubInstallation.accountId,
         accountType: schema.githubInstallation.accountType,
+        subscriptionStatus: schema.workspaceBilling.subscriptionStatus,
+        cancelsAt: schema.workspaceBilling.cancelsAt,
         members: sql<number>`(select count(*) from workspace_member m where m.workspace_id = ${schema.workspace.id})`,
       })
       .from(schema.workspaceMember)
@@ -41,6 +47,10 @@ export async function accountDeletionPlan(db: Db, userId: string): Promise<Accou
       .innerJoin(
         schema.githubInstallation,
         eq(schema.githubInstallation.id, schema.workspace.installationId),
+      )
+      .leftJoin(
+        schema.workspaceBilling,
+        eq(schema.workspaceBilling.workspaceId, schema.workspace.id),
       )
       .where(eq(schema.workspaceMember.userId, userId))
       .orderBy(schema.workspace.name),
@@ -54,14 +64,22 @@ export async function accountDeletionPlan(db: Db, userId: string): Promise<Accou
     deleted: [],
     lastMember: [],
     kept: [],
+    renewing: [],
     machines: machines[0]?.count ?? 0,
   };
-  for (const { id, name, role, accountId, accountType, members } of workspaces) {
-    if (accountType === "User" && accountId === githubId) plan.deleted.push({ id, name });
-    else if (members > 1) plan.kept.push({ id, name });
+  for (const workspace of workspaces) {
+    const { id, name, role, accountId, accountType, members } = workspace;
+    const own = accountType === "User" && accountId === githubId;
+    if (!own && members > 1) {
+      plan.kept.push({ id, name });
+      continue;
+    }
+    if (own) plan.deleted.push({ id, name });
     // An owner or admin got that role from managing the org on GitHub
     // (src/github/memberships.ts), so uninstalling the App there is theirs to do.
     else plan.lastMember.push({ id, name, canDelete: canManage(role) });
+    if (keepsPlan(workspace.subscriptionStatus) && !workspace.cancelsAt)
+      plan.renewing.push({ id, name });
   }
   return plan;
 }
