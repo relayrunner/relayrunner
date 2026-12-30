@@ -15,11 +15,10 @@
  * /evaluate/<provider> is the public Evaluate page, served with its share tags written in
  * (evaluate-meta.ts) so link previews show the provider's share image.
  *
- * /assets/* is the build's own files, and earlier builds' for tabs opened before a deploy
- * (build-files.ts).
- *
- * `run_worker_first` in wrangler.jsonc lists the paths that come here before the assets layer; every
- * other path is answered by assets (with the SPA fallback).
+ * `run_worker_first` in wrangler.jsonc lists the paths that come here before the assets layer. Any
+ * other path comes here only when no file has it (`not_found_handling: "none"`): an earlier build's
+ * file, for a tab opened before a deploy (build-files.ts), or a page of the SPA, which gets
+ * index.html.
  */
 import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
@@ -37,7 +36,7 @@ interface Env extends AccessEnv {
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
-    if (isBuildFile(pathname)) return buildFile(request, env.ASSETS, env.BUILD_FILES);
+    if (isBuildFile(pathname)) return buildFile(request, env.BUILD_FILES);
     if (isPostHogPath(pathname)) return proxyPostHog(request);
     if (pathname.startsWith("/api/webhooks/")) {
       return env.WEBHOOKS.fetch(request);
@@ -56,6 +55,10 @@ export default {
     ) {
       return env.API.fetch(request);
     }
-    return (await evaluatePage(request, env.ASSETS)) ?? env.ASSETS.fetch(request);
+    const page = await evaluatePage(request, env.ASSETS);
+    if (page) return page;
+    const file = await env.ASSETS.fetch(request);
+    if (file.status !== 404 || !["GET", "HEAD"].includes(request.method)) return file;
+    return env.ASSETS.fetch(new Request(new URL("/", request.url), request));
   },
 } satisfies ExportedHandler<Env>;
