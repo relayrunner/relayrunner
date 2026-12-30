@@ -764,6 +764,108 @@ describe("ProviderRunner", () => {
       expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
     });
 
+    describe("jobs that share the label", () => {
+      const second = { ...queued, jobId: 43, jobName: "build (2)" };
+      const requestOf = async (jobId: number) =>
+        (await rows()).find((request) => request.jobId === jobId)!;
+
+      test("each gets a runner when they queue together", async () => {
+        // GitHub refuses a runner whose name another one has, and answers once every job has queued.
+        const names = new Set<string>();
+        const answers: (() => void)[] = [];
+        github.mint.mockImplementation(async (_token, _repo, { name }: { name: string }) => {
+          await new Promise<void>((answer) => answers.push(answer));
+          if (names.has(name)) throw Object.assign(new Error("Already exists"), { status: 409 });
+          names.add(name);
+          return { scope, jit: { runnerId: names.size, encodedJitConfig: "jit" } };
+        });
+        await runner.route(job);
+        const started: Promise<void>[] = [];
+        for (const jobId of [42, 43, 44, 45]) {
+          started.push(runner.queued({ ...queued, jobId }));
+          await vi.waitFor(() => expect(answers).toHaveLength(started.length));
+        }
+        for (const [i, answer] of answers.entries()) {
+          answer();
+          await started[i];
+        }
+        expect([...names]).toEqual([label, `${label}-2`, `${label}-3`, `${label}-4`]);
+        expect(api.startRunner).toHaveBeenCalledTimes(4);
+        expect(takeover).not.toHaveBeenCalled();
+        expect(await holds_()).toHaveLength(4);
+      });
+
+      test.each([true, false])(
+        "a job on another's runner ends only that one (in_progress delivered: %s)",
+        async (delivered) => {
+          releasing.on = true;
+          await start();
+          await runner.queued(second);
+          const first = (await requestOf(42)).requestId;
+          const other = (await requestOf(43)).requestId;
+          if (delivered) {
+            await runner.inProgress(42, `${label}-2`);
+            await runner.inProgress(43, label);
+          }
+          at(now + 60_000);
+          await runner.completed(42, "success", `${label}-2`);
+          await runner.alarm();
+          expect(api.releaseRunner.mock.calls.map((call) => call[1])).toEqual([other]);
+          expect(api.cancelRunner).not.toHaveBeenCalled();
+          expect((await requestOf(43)).requestId).toBe(first);
+
+          await runner.completed(43, "success", label);
+          at(now + 90_000);
+          await runner.alarm();
+          expect(api.releaseRunner.mock.calls.map((call) => call[1])).toEqual([other, first]);
+          const receipts = await receipts_();
+          expect(receipts.map(({ requestId, jobId }) => [requestId, jobId]).sort()).toEqual(
+            [
+              [other, 42],
+              [first, 43],
+            ].sort(),
+          );
+          expect(takeover).not.toHaveBeenCalled();
+        },
+      );
+
+      test("a job left without a runner gets a new one", async () => {
+        await start();
+        // Job 43 takes the runner before its own `queued` reaches us.
+        await runner.inProgress(43, label);
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+        expect(await requestOf(43)).toMatchObject({ state: "online", githubRunnerId: 6 });
+        expect(await requestOf(42)).toMatchObject({ state: "accepted" });
+        await runner.queued(second);
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+      });
+
+      test("a job taken while its own runner registers starts no machine for it", async () => {
+        await start();
+        github.mint.mockImplementationOnce(async () => {
+          await runner.inProgress(43, label);
+          return { scope, jit: { runnerId: 7, encodedJitConfig: "jit" } };
+        });
+        await runner.queued(second);
+        // One for each job: 42's first, which took 43, and the one that replaced it.
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+        expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 7);
+        expect(takeover).not.toHaveBeenCalled();
+      });
+
+      test("one runner that never comes online hands over the job still waiting", async () => {
+        await start();
+        await runner.queued(second);
+        await runner.inProgress(43, label);
+        at(now + ONLINE_DEADLINE_MS);
+        await runner.alarm();
+        expect(takeover).toHaveBeenCalledTimes(1);
+        expect(takeover).toHaveBeenCalledWith(
+          expect.objectContaining({ jobId: 42, jobName: "build" }),
+        );
+      });
+    });
+
     test("a route whose run ends before its job queues releases the hold, and only for its own run", async () => {
       const run = { repositoryId: 9, runId: 100, runAttempt: 1 };
       await runner.route(job);
