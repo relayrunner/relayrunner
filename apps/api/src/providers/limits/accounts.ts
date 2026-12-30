@@ -66,12 +66,14 @@ async function readAccount(
 ): Promise<Reading> {
   const connections = schema.providerConnection;
   const key = and(eq(connections.workspaceId, workspaceId), eq(connections.provider, provider));
-  const unreadable = (error: unknown) =>
+  const unreadable = (error: unknown) => {
     log.warn("provider.account_unreadable", "provider account unreadable", {
       workspaceId,
       provider,
       error,
     });
+    return null;
+  };
   let lastPlan: string | null = null;
   try {
     const [connection] = await db
@@ -90,7 +92,12 @@ async function readAccount(
     if (connection.failure === "token_rejected")
       return { ok: false, why: "token_rejected", lastPlan };
     const token = await connectionBearer(env, db, workspaceId, provider, connection.token);
-    const account = await limits.readAccount({ token, options: connection.options, fetch });
+    const account = await limits.readAccount({
+      token,
+      options: connection.options,
+      fetch,
+      optional: (part) => part.catch(unreadable),
+    });
     const plan = limits.planOf?.(account);
     if (plan && plan !== lastPlan)
       await db.update(connections).set({ plan }).where(key).catch(unreadable);

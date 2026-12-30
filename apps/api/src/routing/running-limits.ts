@@ -167,9 +167,9 @@ export type NoRoom =
   | { reason: "provider_full"; room: ProviderRoom };
 
 /** One limit a job has to fit under, given the labels of the jobs sent since `seen` was read. */
-export interface RoomCheck<T> {
+export interface RoomCheck {
   seen: SeenJob[];
-  limitOn: (held: string[]) => T | null;
+  limitOn: (held: string[]) => NoRoom | null;
 }
 
 /** The account's jobs, as the Router counts them for limits no provider says the use of. */
@@ -184,7 +184,7 @@ export function stepCheck(
   label: string,
   max: RunningMax,
   jobs: CountedJobs,
-): RoomCheck<NoRoom> {
+): RoomCheck {
   const using = unfinished(jobs);
   return {
     seen: jobs.seen,
@@ -205,7 +205,7 @@ export function accountCheck(
   room: AccountRoom,
   seen: SeenJob[],
   jobs: CountedJobs | null,
-): RoomCheck<NoRoom> | null {
+): RoomCheck | null {
   if (room.unit === "usd")
     return {
       seen,
@@ -286,7 +286,7 @@ export class RunningRoom {
    * They're all asked before the place is held, and nothing in here waits, so no other pick can count
    * the same room in between. `load` the stored holds first.
    */
-  place<T>(pick: string, runId: number, label: string, checks: RoomCheck<T>[]): T | null {
+  place(pick: string, runId: number, label: string, checks: RoomCheck[]): NoRoom | null {
     const now = Date.now();
     const others = [...this.holds].flatMap(([id, hold]) => (id === pick ? [] : [hold]));
     for (const { seen, limitOn } of checks) {

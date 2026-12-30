@@ -13,13 +13,18 @@ export interface ProviderLimits<Account> {
   /** How long one reading answers for every job, in milliseconds. */
   reuseMs: number;
   /** Asks the provider's API about the account. Throws ProviderAuthError when it refuses the key. */
-  readAccount(ctx: AdapterContext): Promise<Account>;
+  readAccount(ctx: LimitsContext): Promise<Account>;
   /** What that reading means for one job. Makes no requests, since it runs for every job. */
   limitsFor(account: Account, job: LimitedJob): AccountLimits;
   /** The plan the account is on, which is saved for when it can't be read. */
   planOf?(account: Account): string | null;
   /** The limits to assume without a reading. Left out, nothing holds the provider's jobs back. */
   withoutAccount?(why: Unreadable, lastPlan: string | null): AccountLimits;
+}
+
+export interface LimitsContext extends AdapterContext {
+  /** A part of the account the limits can do without: null, and logged, when it can't be read. */
+  optional<T>(part: Promise<T>): Promise<T | null>;
 }
 
 export interface LimitedJob {
