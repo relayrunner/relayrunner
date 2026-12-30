@@ -39,7 +39,8 @@ jobs:
           persist-credentials: false
           fetch-depth: 2 # For scripts/ci-changed.sh.
       - uses: ./.github/actions/install
-      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+      # Vitest reserves a core by default. Each shard has this runner to itself.
+      - run: pnpm test --maxWorkers=100% --shard=${{ matrix.shard }}/${{ strategy.job-total }}
 
   types:
     name: Type-check
@@ -146,8 +147,7 @@ jobs:
         if: steps.cli.outputs.changed == 'true'
         with:
           node-version: 24
-      - &rust-cache
-        uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@v2
         if: steps.cli.outputs.changed == 'true'
         with:
           workspaces: apps/cli
@@ -175,9 +175,34 @@ jobs:
       - *checkout
       - *cli-changes
       - *cli-node
-      - *rust-cache
-      - run: bash scripts/smoke-npm-package.sh
+      # Linking an optimized CLI takes about 40 seconds. Reuse it only for the same
+      # compiler, target and sources, including the relay data compiled into the binary.
+      - name: Identify the Rust toolchain
         if: steps.cli.outputs.changed == 'true'
+        id: rust
+        run: echo "id=$(rustc -vV | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        if: steps.cli.outputs.changed == 'true'
+        id: binary
+        with:
+          path: ${{ runner.temp }}/bins
+          key: cli-release-${{ steps.rust.outputs.id }}-${{ hashFiles('apps/cli/**', 'packages/providers/src/relay.json', '.cargo/**', '.github/workflows/ci.yml') }}
+      - uses: Swatinem/rust-cache@v2
+        if: steps.cli.outputs.changed == 'true' && steps.binary.outputs.cache-hit != 'true'
+        with:
+          workspaces: apps/cli
+      - name: Build the release binary
+        if: steps.cli.outputs.changed == 'true' && steps.binary.outputs.cache-hit != 'true'
+        working-directory: apps/cli
+        run: |
+          cargo build --locked --release
+          mkdir -p "$RUNNER_TEMP/bins"
+          cp target/release/relayrunner "$RUNNER_TEMP/bins/relayrunner-$(node -p 'process.platform + "-" + process.arch')"
+      - name: Pack, install and run the release CLI
+        if: steps.cli.outputs.changed == 'true'
+        run: |
+          node scripts/npm-packages.mjs "$RUNNER_TEMP/bins" "$RUNNER_TEMP/packages" --allow-missing
+          bash scripts/smoke-npm-package.sh "$RUNNER_TEMP/packages/"*.tgz
 
   # The Mac app's RelayRunnerKit (what it reads from `relayrunner connect --events` and the CLI's
   # other JSON) builds on Linux, so its tests run here on every change to it or to the CLI. They
