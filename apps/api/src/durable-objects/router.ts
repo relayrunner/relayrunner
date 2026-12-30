@@ -21,7 +21,25 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
+import {
+  readRunloftAccount,
+  RUNLOFT_TTL_MS,
+  runloftCredit,
+  runloftHeld,
+  type RunloftReading,
+  runloftSeen,
+} from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
+import {
+  BEAD_TTL_MS,
+  beadCredit,
+  beadHeld,
+  type BeadReading,
+  beadSeen,
+  beadSizeFull,
+  beadStuck,
+  readBeadAccount,
+} from "../providers/connections/bead-account.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   type BoatPublicRepos,
@@ -444,6 +462,8 @@ export class Router extends AppObject {
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private jog = new Recent<string, JogReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
+  private bead = new Recent<string, BeadReading | null>(1);
+  private runloft = new Recent<string, RunloftReading | null>(1);
   // The accounts of the providers in src/providers/limits.
   private accounts = new ProviderAccounts(this.env);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -784,6 +804,17 @@ export class Router extends AppObject {
         () => readAvreaMinutes(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
+    // bead's credit and machines, when the workspace connected it. A failed read is reused too, so
+    // jobs don't each wait on a bead that isn't answering.
+    const beadAccount = () =>
+      this.bead.get(job.workspaceId, BEAD_TTL_MS, () =>
+        readBeadAccount(this.env, db, job.workspaceId),
+      );
+    // The same for Runloft's balance.
+    const runloftAccount = () =>
+      this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
+        readRunloftAccount(this.env, db, job.workspaceId),
+      );
     // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
     const accountLimits = (key: HostedProviderId) =>
       this.accounts.limitsFor(db, job.workspaceId, key, { repo: job.repo, label: job[key][0] });
@@ -858,6 +889,32 @@ export class Router extends AppObject {
         blacksmithMinutes(db, job.workspaceId),
       );
     };
+    // Only these two providers' connections say whether the account has room for the job.
+    const planRoom = async (
+      key: HostedProviderId,
+      label: string,
+    ): Promise<Omit<SkippedStep, "key"> | null> => {
+      if (key === "runloft") {
+        const reading = await runloftAccount();
+        if (!reading) return null;
+        await this.runningRoom.load();
+        const room = this.runningRoom.place(pick, job.runId, label, [
+          { seen: runloftSeen(reading), limitOn: (held) => runloftCredit(reading, held, label) },
+        ]);
+        return room && { reason: "provider_full", room };
+      }
+      const reading = key === "bead" ? await beadAccount() : null;
+      if (!reading) return null;
+      const full = beadSizeFull(reading, label);
+      if (full) return { reason: "provider_full", room: full };
+      const backlog = beadStuck(reading, label);
+      if (backlog) return { reason: "backed_up", backlog };
+      await this.runningRoom.load();
+      const room = this.runningRoom.place(pick, job.runId, label, [
+        { seen: beadSeen(reading), limitOn: (held) => beadCredit(reading, held, label) },
+      ]);
+      return room && { reason: "provider_full", room };
+    };
     const walked = await decideRoute(
       walk,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -905,7 +962,9 @@ export class Router extends AppObject {
         const account = await accountLimits(key);
         if (account) return account.held ?? null;
         if (key === "groundbox") return groundboxHeld(await groundboxAccount());
-        return key === "jog" ? jogHeld(await jogBalance()) : null;
+        if (key === "jog") return jogHeld(await jogBalance());
+        if (key === "bead") return beadHeld(await beadAccount());
+        return key === "runloft" ? runloftHeld(await runloftAccount()) : null;
       },
       (key, peek) =>
         this.checkAccess(
@@ -945,7 +1004,8 @@ export class Router extends AppObject {
       },
       async (key, label, max) => {
         const account = key === "github" ? null : await accountLimits(key);
-        return this.fullAt(db, pick, job, key, label, max, account);
+        const full = await this.fullAt(db, pick, job, key, label, max, account);
+        return full || account || key === "github" ? full : planRoom(key, label);
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
