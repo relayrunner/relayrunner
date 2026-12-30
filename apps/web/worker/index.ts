@@ -21,6 +21,7 @@
  */
 import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
+import { BUILD_HEADER } from "../src/lib/build-header";
 import { evaluatePage } from "./evaluate-meta";
 
 interface Env extends AccessEnv {
@@ -28,6 +29,9 @@ interface Env extends AccessEnv {
   WEBHOOKS: Fetcher;
   ASSETS: Fetcher;
 }
+
+/** This build's id, which index.html carries too (vite.config.ts). */
+declare const DASHBOARD_BUILD: string;
 
 export default {
   async fetch(request, env) {
@@ -48,7 +52,12 @@ export default {
       pathname.startsWith("/api/") ||
       pathname.startsWith("/.well-known/")
     ) {
-      return env.API.fetch(request);
+      const response = await env.API.fetch(request);
+      // Only browsers send this header. CLIs and machines, with their WebSockets, pass straight through.
+      if (!request.headers.has("sec-fetch-mode")) return response;
+      const answer = new Response(response.body, response);
+      answer.headers.set(BUILD_HEADER, DASHBOARD_BUILD);
+      return answer;
     }
     return (await evaluatePage(request, env.ASSETS)) ?? env.ASSETS.fetch(request);
   },
