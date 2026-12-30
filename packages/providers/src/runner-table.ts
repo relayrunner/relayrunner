@@ -63,11 +63,13 @@ export const cellKey = (platform: TablePlatform, vcpus: TableSize) =>
 // Each cell is the provider's catalog runner of that size on its main line for the platform, so a
 // runner added to the catalog shows here too.
 function tableRow(id: ProviderId): RunnerTableRow {
-  const catalog = runnerCatalog(BASE_BOOK, id).filter((row) => row.variant === null);
+  const catalog = runnerCatalog(BASE_BOOK, id);
   const cells: RunnerTableRow["cells"] = {};
   for (const { id: platform } of TABLE_PLATFORMS) {
-    const runners = catalog
-      .filter((row) => row.platform === platform)
+    const lines = catalog.filter((row) => row.platform === platform);
+    const main = lines.filter((row) => row.variant === null);
+    // A provider can name every line it sells, as Quiet Robot does. Then its first one shows.
+    const runners = (main.length > 0 ? main : lines.slice(0, 1))
       .flatMap((row) => row.runners)
       .filter((runner) => !runner.larger && runner.usd && runner.size);
     // The macOS runner a row shows, where it isn't the first one the catalog lists. Null leaves
