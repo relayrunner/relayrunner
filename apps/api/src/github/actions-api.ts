@@ -23,15 +23,15 @@ export async function workflowJobRunner(token: string, repo: string, jobId: numb
     : null;
 }
 
-/** An attempt of a run's status ("queued", "in_progress", "completed", ...). */
+/** An attempt of a run's status ("queued", "in_progress", "completed", ...), or null when it's gone. */
 export async function runAttemptStatus(
   token: string,
   repo: string,
   runId: number,
   runAttempt: number,
-): Promise<string> {
+): Promise<string | null> {
   const path = `/repos/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
-  return (await getJson<{ status: string }>(token, path)).status;
+  return (await getJsonOrNull<{ status: string }>(token, path))?.status ?? null;
 }
 
 /** The number of a run's newest attempt. */
