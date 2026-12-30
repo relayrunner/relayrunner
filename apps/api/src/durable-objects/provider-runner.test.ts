@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { processWebhook } from "../ingest/webhook-queue.ts";
 import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
 import { createTestEnv, MOCK_PRICE } from "../testing.ts";
@@ -292,6 +293,7 @@ describe("ProviderRunner", () => {
       state: "accepted",
       githubRunnerId: 6,
       jobId: 42,
+      memoryGb: 4,
     });
     // The listed price is kept as read and linked to the lease, for its item.
     const db = createDb(env.DB);
@@ -319,6 +321,7 @@ describe("ProviderRunner", () => {
     ]);
     expect(api.startRunner.mock.calls[0]![1]).toMatchObject({
       leaseId: (await row())!.requestId,
+      shape: { cpus: 2, memoryGib: 4 },
     });
     expect(state.alarm()).toBe(now + ONLINE_DEADLINE_MS);
   });
@@ -798,6 +801,72 @@ describe("ProviderRunner", () => {
       ).toBe(false);
       await runner.queued(queued);
       expect(api.startRunner).not.toHaveBeenCalled();
+    });
+
+    const deliver = (action: "queued" | "completed") => {
+      const at = new Date(now).toISOString();
+      return processWebhook(
+        { ...env, PROVIDER_RUNNER: { getByName: () => runner } } as unknown as Env,
+        {
+          event: "workflow_job",
+          deliveryId: action,
+          action,
+          receivedAt: at,
+          installationId: job.installationId,
+          repository: { id: job.repositoryId, fullName: job.repo },
+          job: {
+            id: queued.jobId,
+            runId: job.runId,
+            runAttempt: job.runAttempt,
+            name: queued.jobName,
+            workflowName: queued.workflow,
+            status: action,
+            conclusion: action === "completed" ? "cancelled" : null,
+            labels: [label],
+            headBranch: "main",
+            headSha: "abc",
+            runnerName: null,
+            createdAt: at,
+            completedAt: action === "completed" ? at : null,
+          },
+        },
+      );
+    };
+
+    // All orders of two deliveries each of queued and cancelled, including a restart.
+    test.each(["QQCC", "QCQC", "QCCQ", "CQQC", "CQCQ", "CCQQ"])(
+      "queue and cancel deliveries %s release the hold and never start twice",
+      async (events) => {
+        await runner.route(job);
+        for (const [i, event] of [...events].entries()) {
+          if (i === 2) runner = new ProviderRunner(state.ctx as never, env);
+          const result = await deliver(event === "Q" ? "queued" : "completed");
+          expect(result).toMatchObject({ handler: "provider_api_job", provider: "mock" });
+        }
+        await runner.runCompleted({ repositoryId: 9, runId: 100, runAttempt: 1 });
+        await runner.alarm();
+        const starts = events.startsWith("Q") ? 1 : 0;
+        expect(github.mint).toHaveBeenCalledTimes(starts);
+        expect(api.startRunner).toHaveBeenCalledTimes(starts);
+        expect(api.cancelRunner).toHaveBeenCalledTimes(starts);
+        expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+        expect(await receipts_()).toEqual([]);
+        expect(takeover).not.toHaveBeenCalled();
+      },
+    );
+
+    test("a cancellation during GitHub registration stops the provider start", async () => {
+      await runner.route(job);
+      github.mint.mockImplementationOnce(async () => {
+        await deliver("completed");
+        return { scope, jit: { runnerId: 6, encodedJitConfig: "jit2" } };
+      });
+      await deliver("queued");
+      await deliver("queued");
+      expect(api.startRunner).not.toHaveBeenCalled();
+      expect(github.deleteRunner).toHaveBeenCalledExactlyOnceWith("ghs_test", scope, 6);
+      expect(takeover).not.toHaveBeenCalled();
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
     });
 
     test("a job cancelled before its queued reaches us starts no runner", async () => {
