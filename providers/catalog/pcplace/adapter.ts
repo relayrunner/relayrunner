@@ -9,8 +9,8 @@
 // deletes it once the job finished. PC Place also deletes it by itself after `delete_after`.
 //
 // PC Place announced `labels`, `start` and GET /pcs/{name}/usage in December 2026, before they were
-// live. Until `start` is, its answer has no `start` field and the PC would never run a job, so the
-// start is refused.
+// live. Until `start` is, its answer has no `start` field, so the adapter waits for the PC to run and
+// sends the same command itself (https://pc.place/docs/api/work-on-a-pc).
 import type {
   AdapterAccount,
   AdapterContext,
@@ -27,9 +27,14 @@ import type {
 
 export const PCPLACE_API = "https://api.pc.place/v1";
 
-// Answer a start within this long: the pick waits on it. PC Place answers as soon as the PC is
-// assigned (`Prefer: respond-async`).
+// How long one call may take. PC Place answers a start as soon as the PC is assigned
+// (`Prefer: respond-async`).
 const TIMEOUT_MS = 10_000;
+// How long a whole start may take, with the wait for the PC: a second or two for one PC Place had
+// ready, else about 16 seconds. No pick waits on it: the ProviderRunner starts a lease once GitHub
+// queued its job, and gives a start up after 30 seconds.
+const START_BUDGET_MS = 20_000;
+const POLL_MS = 1_000;
 // A job runs for at most 60 minutes there. The PC gets 5 more, since downloading and starting the
 // runner count too.
 const MAX_JOB_SECONDS = 3600;
@@ -84,6 +89,7 @@ export function leaseStatus(pc: Pc): LeaseStatus {
   if (isGone(pc)) return "ended";
   if (pc.state === "failed") return "failed";
   const command = pc.start?.state;
+  // A PC whose command the adapter sent has no `start`, so it reads as starting until it's deleted.
   if (command === "running" || command === "ended" || command === "failed") return command;
   return "starting";
 }
@@ -128,13 +134,13 @@ async function call(
   account: AdapterAccount,
   method: "GET" | "POST" | "DELETE",
   path: string,
-  options: { body?: unknown; headers?: Record<string, string> } = {},
+  options: { body?: unknown; headers?: Record<string, string>; timeoutMs?: number } = {},
 ): Promise<Answer> {
   // Not AbortSignal.timeout: its timer can't be cancelled, so it would keep the caller awake.
   const controller = new AbortController();
   const timer = setTimeout(
     () => controller.abort(new DOMException("The call timed out.", "TimeoutError")),
-    TIMEOUT_MS,
+    options.timeoutMs ?? TIMEOUT_MS,
   );
   try {
     const response = await ctx.fetch(`${PCPLACE_API}${path}`, {
@@ -157,6 +163,66 @@ async function call(
 
 const pathOf = (leaseId: string) => `/pcs/${encodeURIComponent(leaseId)}`;
 
+const refusedAfterMake = (code: ErrorCode, detailCode: string, message: string): StartResult => ({
+  ok: false,
+  refusal: { code, detailCode, outcome: "unknown", retryAfterSeconds: null },
+  message,
+});
+
+/**
+ * Runs the lease's command on a PC made without one: waits until the PC runs, then sends it. The
+ * Idempotency-Key makes a repeat after a lost answer safe. Null once the command runs. After a
+ * refusal RelayRunner cancels the lease, which deletes the PC.
+ */
+async function runCommand(
+  ctx: AdapterContext,
+  account: AdapterAccount,
+  lease: Lease,
+  start: { command: string; stdin: string },
+  made: Pc,
+  deadline: number,
+): Promise<StartResult | null> {
+  const path = pathOf(lease.leaseId);
+  let pc = made;
+  for (;;) {
+    if (isGone(pc) || pc.state === "failed" || pc.state === "paused")
+      return refusedAfterMake(
+        "provider_error",
+        "machine_failed",
+        `PC Place's machine didn't start (${pc.state})`,
+      );
+    const timeoutMs = Math.min(TIMEOUT_MS, deadline - ctx.now());
+    if (timeoutMs <= 0)
+      return refusedAfterMake(
+        "timeout",
+        "start_timeout",
+        "PC Place's machine wasn't ready in 20 seconds",
+      );
+    if (pc.state === "running") {
+      const sent = await call(ctx, account, "POST", `${path}/commands`, {
+        body: start,
+        headers: { "idempotency-key": `${lease.leaseId}-run` },
+        timeoutMs,
+      }).catch(() => null);
+      if (sent && sent.status >= 200 && sent.status <= 299) return null;
+      // 409: the PC is still busy. No answer or a 5xx: the same key can't run it twice.
+      if (sent && sent.status !== 409 && sent.status < 500)
+        return refusedAfterMake(
+          "provider_error",
+          "command_refused",
+          `PC Place answered ${sent.status} to the runner's command`,
+        );
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
+    if (pc.state === "running") continue;
+    const read = await call(ctx, account, "GET", path, {
+      timeoutMs: Math.max(1, Math.min(TIMEOUT_MS, deadline - ctx.now())),
+    }).catch(() => null);
+    if (read?.status === 404) pc = { state: "deleted" };
+    else if (read?.status === 200 && isPc(read.body)) pc = read.body;
+  }
+}
+
 /** Deletes the lease's PC. "unknown" when PC Place has none by that name. */
 async function deletePc(
   ctx: AdapterContext,
@@ -171,6 +237,7 @@ async function deletePc(
 const pcplaceAdapter: ProviderAdapter<AdapterAccount> = {
   // The lease id is also the Idempotency-Key, so a repeat gets the same PC for 24 hours.
   async start(ctx, account, lease): Promise<StartResult> {
+    const deadline = ctx.now() + START_BUDGET_MS;
     const body = pcBody(lease);
     const { os, arch, cpus, memoryGib } = lease.shape;
     if (!body)
@@ -216,19 +283,10 @@ const pcplaceAdapter: ProviderAdapter<AdapterAccount> = {
         },
         message: "PC Place already deleted this lease's machine",
       };
-    // PC Place made the PC but not its start command, so no runner will come up. RelayRunner
-    // cancels a refused lease, which deletes the PC.
-    if (!pc.start)
-      return {
-        ok: false,
-        refusal: {
-          code: "provider_error",
-          detailCode: "start_missing",
-          outcome: "unknown",
-          retryAfterSeconds: null,
-        },
-        message: "PC Place started a machine without its start command",
-      };
+    if (!pc.start) {
+      const refused = await runCommand(ctx, account, lease, body.start, pc, deadline);
+      if (refused) return refused;
+    }
     return { ok: true, providerRef: lease.leaseId, acceptedAt: pc.created ?? null };
   },
 

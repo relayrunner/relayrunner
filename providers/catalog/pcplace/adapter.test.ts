@@ -1,5 +1,5 @@
 import type { AdapterAccount, AdapterContext, Lease } from "@relayrunner/provider-adapter";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import pcplace, {
   leaseStatus,
   PCPLACE_API,
@@ -94,14 +94,6 @@ describe("start", () => {
     });
   });
 
-  it("refuses a PC made without its start command, so RelayRunner deletes it", async () => {
-    const { ctx } = fake(json(201, { state: "running" }));
-    expect(await pcplace.start(ctx, account, lease)).toMatchObject({
-      ok: false,
-      refusal: { code: "provider_error", detailCode: "start_missing", outcome: "unknown" },
-    });
-  });
-
   it("says a repeated start's deleted PC is cancelled", async () => {
     const { ctx } = fake(json(200, { state: "deleted" }));
     expect(await pcplace.start(ctx, account, lease)).toMatchObject({
@@ -132,6 +124,75 @@ describe("start", () => {
     const text = JSON.stringify(await pcplace.start(ctx, account, lease));
     expect(text).toContain("bad_request");
     expect(text).not.toMatch(/jit-secret|pc_test/);
+  });
+});
+
+// Until PC Place's `start` is live, its answer has none and the adapter sends the command itself.
+describe("start without a start command", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => void vi.useRealTimers());
+
+  async function start(...answers: (Response | Error)[]) {
+    const { calls, ctx } = fake(...answers);
+    const result = pcplace.start({ ...ctx, now: Date.now }, account, lease);
+    await vi.runAllTimersAsync();
+    return { calls, result: await result };
+  }
+  const made = () => json(202, { state: "creating" });
+  const running = () => json(200, { state: "running" });
+  const ran = () => json(201, { id: "cmd_1", state: "running" });
+
+  it("waits for the PC to run, then sends the command with the JIT config in stdin", async () => {
+    const { calls, result } = await start(made(), made(), running(), ran());
+    expect(result).toMatchObject({ ok: true, providerRef: lease.leaseId });
+    expect(calls.map((c) => `${c.init.method} ${c.url}`)).toEqual([
+      `POST ${PCPLACE_API}/pcs`,
+      `GET ${PC_URL}`,
+      `GET ${PC_URL}`,
+      `POST ${PC_URL}/commands`,
+    ]);
+    const sent = calls[3]!.init;
+    expect(JSON.parse(sent.body as string)).toEqual({
+      command: RUN_COMMAND,
+      stdin: "jit-secret\n",
+    });
+    expect(sent.headers).toMatchObject({ "idempotency-key": `${lease.leaseId}-run` });
+  });
+
+  it("sends it at once to a PC that already runs", async () => {
+    const { calls, result } = await start(json(201, { state: "running" }), ran());
+    expect(result.ok).toBe(true);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("sends it again with the same key while the PC is busy or an answer is lost", async () => {
+    const { calls, result } = await start(
+      json(201, { state: "running" }),
+      json(409, {}),
+      new Error("reset"),
+      ran(),
+    );
+    expect(result.ok).toBe(true);
+    const keys = calls.slice(1).map((c) => new Headers(c.init.headers).get("idempotency-key"));
+    expect(new Set(keys)).toEqual(new Set([`${lease.leaseId}-run`]));
+  });
+
+  it("refuses when the PC isn't ready in time, so RelayRunner deletes it", async () => {
+    const { result } = await start(made(), ...Array.from({ length: 30 }, made));
+    expect(result).toMatchObject({
+      ok: false,
+      refusal: { code: "timeout", detailCode: "start_timeout", outcome: "unknown" },
+    });
+  });
+
+  it.each([
+    [[json(200, { state: "failed" })], "machine_failed"],
+    [[json(404, {})], "machine_failed"],
+    [[running(), json(400, { error: "stdin: jit-secret" })], "command_refused"],
+  ])("refuses a PC that can't run the command (%#)", async (answers, detailCode) => {
+    const { result } = await start(made(), ...answers);
+    expect(result).toMatchObject({ ok: false, refusal: { detailCode, outcome: "unknown" } });
+    expect(JSON.stringify(result)).not.toContain("jit-secret");
   });
 });
 
