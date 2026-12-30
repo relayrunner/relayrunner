@@ -97,6 +97,7 @@ import {
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
 import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
@@ -2747,9 +2748,11 @@ export class Router extends AppObject {
   }
 
   // The Balance step's pick: the first of its providers that takes the job, else why they
-  // couldn't, or null when RelayRunner can reach none. Turning off a provider's Balance method (Admin ›
+  // couldn't, or null when RelayRunner can reach none or the workspace doesn't have the `provider-api`
+  // flag, so turning the flag off stops a saved step too. Turning off a provider's Balance method (Admin ›
   // Providers) takes it out.
   private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
+    if (!(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
     const catalog = await loadCatalog(db);
     let refused: Awaited<ReturnType<SandboxPick>> = null;
     for (const id of BALANCE_STEP_PROVIDERS) {

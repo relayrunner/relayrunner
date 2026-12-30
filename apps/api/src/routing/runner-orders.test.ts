@@ -316,12 +316,22 @@ describe("a repo's own order through the API", () => {
     expect(await saved.json()).toMatchObject({ order: { steps } });
   });
 
-  test("Balance can only be added with the flag, and an order that has it still saves", async () => {
+  test("Balance can only be added with the workspace's flag, and an order that has it still saves", async () => {
     const { owner, order } = await setup();
     const steps = [{ key: "balance" }, { key: "github" }];
     const refused = await send(order(), owner, "PUT", { steps });
     expect(refused.status).toBe(400);
     expect(await refused.json()).toMatchObject({ error: { code: "RUNNER_ORDER_INVALID" } });
+    // On for operators or one person isn't enough: the Router asks for the workspace.
+    env.FLAGS = {
+      getBooleanValue: async (_key: string, _fallback: boolean, context: object) =>
+        "userId" in context,
+    } as never;
+    try {
+      expect((await send(order(), owner, "PUT", { steps })).status).toBe(400);
+    } finally {
+      delete env.FLAGS;
+    }
     env.FLAGS_ALL_ON = "on";
     try {
       expect((await send(order(), owner, "PUT", { steps })).status).toBe(200);

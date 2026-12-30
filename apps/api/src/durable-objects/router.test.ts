@@ -269,7 +269,7 @@ describe("Router: jobs wait for a full machine", () => {
   describe("the Balance step", () => {
     const route = vi.fn();
     const hosted = { ...job(1), ...relayInputs({ github: ["ubuntu-latest"] }), cpus: 4 };
-    const balanceRouter = () =>
+    const balanceRouter = (flag: "on" | "off" = "on") =>
       new Router(
         state.ctx as never,
         {
@@ -277,6 +277,7 @@ describe("Router: jobs wait for a full machine", () => {
           MOCK_PROVIDER_API_URL: "https://mock.example.com",
           MOCK_PROVIDER_API_KEY: "test-key",
           PROVIDER_RUNNER: { getByName: () => ({ route }) },
+          FLAGS_ALL_ON: flag,
         } as unknown as Env,
       );
     const github = (reason: object) => ({
@@ -300,6 +301,13 @@ describe("Router: jobs wait for a full machine", () => {
       expect(decision).toMatchObject({ step: "balance", skipped: [] });
       expect(decision.runner).toMatch(/^relayrunner-mock-4cpu-[0-9a-f]{12}$/);
       expect(route).toHaveBeenCalledWith(expect.objectContaining({ provider: "mock", cpus: 4 }));
+    });
+
+    test("is skipped without the workspace's flag, even when it's saved in the order", async () => {
+      expect(await balanceRouter("off").route(hosted)).toMatchObject(
+        github({ reason: "not_configured" }),
+      );
+      expect(route).not.toHaveBeenCalled();
     });
 
     test("passes a job on when its provider refuses or the balance is empty", async () => {
