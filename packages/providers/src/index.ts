@@ -77,6 +77,17 @@ const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
     labels: "relayrunner-mock-*",
     hidden: true,
   },
+  // Leased on RelayRunner's own account through providers/catalog/pcplace/adapter.ts. Hidden until
+  // real jobs have run there.
+  pcplace: {
+    name: "PC Place",
+    summary:
+      "Linux x64 virtual machines with Docker, one started for each job and billed by the second.",
+    labels: "relayrunner-pcplace-*",
+    dashboardUrl: "https://app.pc.place",
+    docsUrl: "https://pc.place/docs/api",
+    hidden: true,
+  },
   other: {
     name: "Other",
     summary: "Labels RelayRunner doesn't recognise yet: another service, or a custom runner.",

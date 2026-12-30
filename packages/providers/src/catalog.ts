@@ -59,15 +59,15 @@ export type UsageMethods = Partial<Record<UsageMethod, boolean>>;
 /**
  * The methods built for a provider and whether each starts on. Subscription: it has label prefixes.
  * Key: a sandbox provider the workspace connects its own account to (Modal). Balance: it has an
- * adapter (ADAPTER_IDS), on once the Router sends it jobs (API_PROVIDER_IDS) and off until then, so
- * an operator turns a new adapter on when it's ready.
+ * adapter (ADAPTER_IDS), off until an operator turns it on when it's ready, except on the mock, which
+ * is only for testing.
  */
 export function builtMethods(id: string, prefixes: readonly string[]): UsageMethods {
   if (FIXED_STATUS.has(id)) return {};
   const methods: UsageMethods = {};
   if (prefixes.length > 0) methods.subscription = true;
   if (isSandboxProvider(id) && !isApiProvider(id)) methods.byok = true;
-  if (isApiProvider(id) || ADAPTER_IDS.includes(id)) methods.balance = isApiProvider(id);
+  if (isApiProvider(id) || ADAPTER_IDS.includes(id)) methods.balance = id === "mock";
   return methods;
 }
 

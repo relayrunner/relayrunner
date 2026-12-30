@@ -324,9 +324,16 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => !installedApps.includes(id) && !byBalance(id))
     : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
-  // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
-  // account, behind `provider-api`.
-  const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
+  // behind `provider-modal`, and ones on RelayRunner's own account (the mock, PC Place), behind
+  // `provider-api`. PC Place is only offered once its balance method is on, and while it's Hidden
+  // only to operators, like the clouds above.
+  const apiOn = useFlag("provider-api");
+  const pcplace = providerInfo("pcplace");
+  const sandboxOn = {
+    modal: useFlag("provider-modal"),
+    mock: apiOn,
+    pcplace: apiOn && pcplace.methods.balance === true && (operator || pcplace.status === "live"),
+  };
   const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
   return (
@@ -477,6 +484,7 @@ export function RunnerOrderEditor({
                     runner={id}
                     note={id === "modal" ? "Sandboxes in your own Modal account" : undefined}
                     method={id === "modal" ? undefined : "balance"}
+                    hidden={id === "pcplace" && providerInfo(id).status !== "live"}
                     disabled={steps.some((step) => step.key === id)}
                     onSelect={() => addStep(id)}
                   />
