@@ -58,14 +58,21 @@ export function usageLimitAlerts(alerts: HealthAlert[]): WorkspaceAlert[] {
  */
 export const openUsageLimits = (alerts: HealthAlert[], now: Date) =>
   usageLimitAlerts(
-    alerts.filter(({ error, since }) => {
-      const over = parseOver(error);
-      const at = over?.at ?? since.getTime();
-      return over?.window === "minute"
-        ? now.getTime() - at < MINUTE_MS
-        : utcDayKey(at) === utcDayKey(now.getTime());
-    }),
+    alerts.filter(({ error, since }) =>
+      parseOver(error)?.window === "minute"
+        ? now.getTime() - passedAt(error, since) < MINUTE_MS
+        : wasLimitPassedToday(error, since, now),
+    ),
   );
+
+const passedAt = (error: string, since: Date) => parseOver(error)?.at ?? since.getTime();
+
+/**
+ * Whether a usage-limit issue's limit was passed this UTC day. The issue names only the day's first
+ * limit, so after a minute's limit the day's may hold jobs back too.
+ */
+export const wasLimitPassedToday = (error: string, since: Date, now: Date) =>
+  utcDayKey(passedAt(error, since)) === utcDayKey(now.getTime());
 
 /**
  * The alerts, with the paid plan offered to each workspace past its daily limit that it would help

@@ -27,7 +27,9 @@ Each operator gets 60 calls a minute.
 
 | Tool             | What it reads                                                                        |
 | ---------------- | ------------------------------------------------------------------------------------ |
-| `ops_status`     | Open health issues, dead letters in the last 24 hours, routing in the last 24 hours  |
+| `ops_status`     | What's wrong now and whose it is, stuck jobs, dead letters and routing over 24 hours |
+| `list_problems`  | Every open problem, older ones too, by code or workspace                             |
+| `stuck_jobs`     | Relay jobs no runner has claimed, and routed jobs waiting over 30 minutes            |
 | `find_workspace` | Workspaces by id, slug, name or GitHub login, with members, machines and recent jobs |
 | `find_user`      | Users by id, email or name, with role, workspaces and GitHub login                   |
 | `install_health` | Broken workspace integrations: suspended Apps, rejected tokens, paused exports       |
@@ -38,6 +40,12 @@ Each operator gets 60 calls a minute.
 | `list_feedback`  | Feedback from the dashboard, agents, Mac crash reports and emails, with our status   |
 | `list_flags`     | Feature flags in Flagship: on or off for everyone, and who each rule turns it on for |
 | `audit_log`      | The changes operators applied with the tools below                                   |
+
+### Problem codes
+
+`ops_status`, `list_problems` and `find_workspace` answer open health issues as problems. Each has a `code` that stays the same while its message is reworded, a `level` (`warn` or `bad`), an `owner` (`us` or `customer`) and what to do `next`. The codes are defined once, in `apps/api/src/operator/problems.ts`. A new kind of health issue answers `UNKNOWN_PROBLEM` until it gets a code there. Repeats of a customer's problem in one workspace are one problem with a `count`.
+
+Problems that can stay open for weeks with nothing new, such as a runner someone removed, are current for a day. After that `ops_status` only counts them, under `older`.
 
 ### Changes
 
@@ -50,6 +58,9 @@ Each change takes two calls. The first only previews: it says what would change 
 | `rerun_install_task`    | Queues an installation's signals refresh, the rest of an uninstall's deletes, or a provider connection's usage sync |
 | `set_operator`          | Grants or revokes a user's operator role (never your own)                                                           |
 | `pause_routing`         | Pauses a workspace's routing: its jobs run on their GitHub-hosted label until resumed                               |
+| `set_usage_limits`      | Sets a workspace's relay limits and monthly job cap                                                                 |
+| `set_plan`              | Sets a workspace's plan                                                                                             |
+| `grant_credit`          | Adds credit to a workspace's balance                                                                                |
 | `check_price_file`      | Runs the price check for one provider now                                                                           |
 | `set_feedback_status`   | Marks feedback open, addressed or won't fix, for our records (the sender isn't told)                                |
 | `email_feedback_sender` | Emails the person who sent a piece of feedback, with replies going to the feedback inbox                            |
@@ -58,7 +69,7 @@ Each change takes two calls. The first only previews: it says what would change 
 
 `email_feedback_sender` is the only tool that writes to someone outside the team. The operator writes the message, and the email goes out from `EMAIL_FROM` on the sending domain with `FEEDBACK_EMAIL` as its reply-to (or a `reply_to` address the operator names, such as their own), quoting the summary of the feedback it answers (`apps/api/src/operator/feedback-reply.ts`). Anonymous crash reports have no address, and the audit log keeps every email sent, so the same email can't go out twice.
 
-All are D1 or R2 reads in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router. The flag tools call Cloudflare Flagship's REST API with the `FLAGSHIP_API_TOKEN` secret ([docs/feature-flags.md](../../docs/feature-flags.md)).
+The read tools read the database and R2 in `apps/api/src/operator/ops-lookups.ts` and the modules it names, sharing code with the Admin pages and the digest. None calls GitHub or the Router. `stuck_jobs` and `ops_status` also ask each stuck relay's pick runner (its Durable Object) what it's doing. The flag tools call Cloudflare Flagship's REST API with the `FLAGSHIP_API_TOKEN` secret ([docs/feature-flags.md](../../docs/feature-flags.md)).
 
 ## New feedback
 

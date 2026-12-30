@@ -90,7 +90,11 @@ describe("/api/ops", () => {
   test("reports status, finds workspaces and users, and lists integration problems", async () => {
     const op = await operator("Globex Ops", "globex-ops");
     expect(await json("/ops/status", op.token)).toMatchObject({
-      healthIssues: expect.any(Array),
+      level: expect.stringMatching(/^(ok|warn|bad)$/),
+      notChecked: [],
+      problems: expect.any(Array),
+      older: expect.any(Array),
+      stuckJobs: { relays: expect.any(Number), jobs: expect.any(Number) },
       deadLetters: { last24h: 0 },
       routing: { relays: expect.any(Number) },
     });
@@ -131,6 +135,104 @@ describe("/api/ops", () => {
     expect(
       queries.filter((query) => /\b(route_decision|workflow_job|job_timing)\b/.test(query)),
     ).toEqual([]);
+  });
+
+  test("refuses problem codes and limits that don't exist, and callers without a token", async () => {
+    const op = await operator("Filter Co", "filter-co");
+    expect(await json("/ops/problems?code=RUNNER_OFFLINE", op.token)).toEqual({
+      problems: [],
+      leftOut: 0,
+    });
+    expect((await call("/ops/problems?code=NOPE", op.token)).status).toBe(400);
+    expect((await call("/ops/stuck-jobs?limit=0", op.token)).status).toBe(400);
+    expect((await call("/ops/stuck-jobs", "nope")).status).toBe(401);
+  });
+
+  test("lists stuck relays with their workspace, and traces a run that never routed", async () => {
+    const op = await operator("Stuck Co", "stuck-co");
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const relay = (id: number, minutesAgo: number) => ({
+      id,
+      installationId: op.workspace.installationId!,
+      repositoryId: 8,
+      repositoryFullName: "stuck-co/app",
+      runId: 910,
+      runAttempt: 1,
+      kind: "pick" as const,
+      name: "relay",
+      labels: ["relayrunner"],
+      headSha: "abc",
+      status: "queued",
+      githubCreatedAt: new Date(now - minutesAgo * 60_000),
+    });
+    // Real job ids don't fit in 32 bits.
+    const [first, second, settled] = [90_000_000_001, 90_000_000_002, 90_000_000_003];
+    const blocked = 90_000_000_005;
+    await db
+      .insert(schema.workflowJob)
+      .values([
+        relay(second, 20),
+        relay(first, 90),
+        relay(settled, 30),
+        relay(90_000_000_004, 1),
+        relay(blocked, 10),
+      ]);
+    const pickState = async (name: string) => {
+      if (name === String(second)) throw new Error("overloaded");
+      if (name === String(blocked)) return { state: "blocked", runners: 1 };
+      return name === String(settled)
+        ? { state: "settled", runners: 2 }
+        : { state: "idle", runners: 5 };
+    };
+    const PICK_RUNNER = {
+      getByName: (name: string) => ({ pickState: () => pickState(name) }),
+    } as unknown as Env["PICK_RUNNER"];
+    const read = async (path: string) => {
+      const headers = { authorization: `Bearer ${op.token}` };
+      const response = await app.request(`/api${path}`, { headers }, { ...env, PICK_RUNNER });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    const workspace = { id: op.workspace.id, name: "Stuck Co" };
+    expect(await read(`/ops/stuck-jobs?workspace=${op.workspace.id}`)).toMatchObject({
+      relays: [
+        { jobId: first, runId: 910, workspace, waitedMinutes: 90, state: "idle", runnersTried: 5 },
+        { jobId: second, workspace, waitedMinutes: 20, state: "not_checked", runnersTried: null },
+        { jobId: blocked, state: "blocked" },
+      ],
+      relaysLeftOut: 0,
+      jobs: [],
+    });
+    expect(await read(`/ops/stuck-jobs?workspace=${op.workspace.id}&limit=1`)).toMatchObject({
+      relays: [{ jobId: first }],
+      relaysLeftOut: 2,
+      relaysAtLeast: false,
+    });
+    expect(await read("/ops/stuck-jobs?workspace=other")).toMatchObject({ relays: [], jobs: [] });
+    expect(await read("/ops/status")).toMatchObject({
+      stuckJobs: { relays: 2, oldestRelayMinutes: 90, blockedRelays: 1 },
+    });
+    expect(await json(`/ops/trace?job=${first}`, op.token)).toMatchObject({
+      workspaceId: op.workspace.id,
+      decisions: [],
+    });
+  });
+
+  test("status names a part it couldn't read instead of passing it as fine", async () => {
+    const op = await operator("Partial Co", "partial-co");
+    const DEAD_LETTERS = {
+      list: async () => {
+        throw new Error("R2 is down");
+      },
+    } as unknown as Env["DEAD_LETTERS"];
+    const headers = { authorization: `Bearer ${op.token}` };
+    const response = await app.request("/api/ops/status", { headers }, { ...env, DEAD_LETTERS });
+    expect(response.status).toBe(200);
+    const status = (await response.json()) as { level: string };
+    expect(status).toMatchObject({ notChecked: ["deadLetters"], deadLetters: null });
+    expect(status.level).not.toBe("ok");
   });
 
   test("traces a routed run by job or run id", async () => {

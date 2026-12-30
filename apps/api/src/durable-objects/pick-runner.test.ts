@@ -122,12 +122,15 @@ describe("PickRunner", () => {
     // The first runner is done, and our row still says queued (its later webhooks never came),
     // but GitHub has no queued job.
     await state.ctx.storage.delete("work");
+    expect(await pick.pickState()).toEqual({ state: "idle", runners: 1 });
     expect(await pick.rescue(work)).toBe("rescued");
+    expect(await pick.pickState()).toEqual({ state: "scheduled", runners: 2 });
     github.jobStatus.mockResolvedValueOnce(null);
     await pick.alarm();
 
     expect(github.mint).not.toHaveBeenCalled();
     expect(await pick.rescue(work)).toBe("settled");
+    expect(await pick.pickState()).toEqual({ state: "settled", runners: 2 });
     expect(state.data.get("work")).toBeUndefined();
   });
 

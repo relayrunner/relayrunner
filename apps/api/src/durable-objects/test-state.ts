@@ -5,7 +5,11 @@ export function memoryState() {
   let alarm: number | null = null;
   const clone = <T>(value: T): T => structuredClone(value);
   const storage = {
-    get: async (key: string) => clone(data.get(key)),
+    // A list of keys answers a map of the ones that are set, as Durable Object storage does.
+    get: async (key: string | string[]) =>
+      typeof key === "string"
+        ? clone(data.get(key))
+        : new Map(key.filter((k) => data.has(k)).map((k) => [k, clone(data.get(k))])),
     put: async (key: string | Record<string, unknown>, value?: unknown) => {
       if (typeof key === "string") data.set(key, clone(value));
       else for (const [k, v] of Object.entries(key)) data.set(k, clone(v));

@@ -133,6 +133,12 @@ export function holdsForRateLimit(stage: PickStage) {
  */
 export type RescueResult = "rescued" | "active" | "blocked" | "settled";
 
+/**
+ * A pick as it stands: a runner is running, the next one is scheduled (a retry, or a hold for GitHub's
+ * rate limit), or nothing is until the next sweep (`idle`). `blocked` and `settled` as in RescueResult.
+ */
+type PickState = "running" | "scheduled" | "idle" | "blocked" | "settled";
+
 // One per queued `pick` job, addressed by job id. Acts as a one-job runner: registers a JIT runner
 // on the `relayrunner` label, claims a job, and reports the route as its `runner` output without
 // running any steps. GitHub hands a runner any pending job with its label, so the job it claims
@@ -162,6 +168,16 @@ export class PickRunner extends AppObject {
     if (await this.ctx.storage.get("work")) return true;
     const runningSince = await this.ctx.storage.get<number>("runningSince");
     return runningSince !== undefined && Date.now() - runningSince < RUN_STALE_MS;
+  }
+
+  /** Where this job's pick stands and how many runners it has had, for operators. Changes nothing. */
+  async pickState(): Promise<{ state: PickState; runners: number }> {
+    const saved = await this.ctx.storage.get(["attempt", "settled", "blocked", "work"]);
+    const runners = Number(saved.get("attempt") ?? 0);
+    if (saved.get("settled")) return { state: "settled", runners };
+    if (saved.get("blocked")) return { state: "blocked", runners };
+    if (saved.get("work")) return { state: "scheduled", runners };
+    return { state: (await this.active()) ? "running" : "idle", runners };
   }
 
   /**

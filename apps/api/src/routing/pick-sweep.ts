@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
@@ -15,7 +15,7 @@ export const STUCK_AFTER_MS = 5 * 60_000;
 const STUCK_WINDOW_MS = 24 * 60 * 60_000;
 // After a deploy cuts off every pick in flight, a busy installation can have hundreds. Blocked
 // relays stay queued too, so the cap has room for them as well.
-const MAX_RESCUES = 500;
+export const MAX_RESCUES = 500;
 // Rescues asked for at once.
 const RESCUE_BATCH = 50;
 
@@ -38,12 +38,20 @@ export async function sweepPicks(env: Env, now = Date.now()) {
   if (failed) throw failed.reason;
 }
 
-async function rescueStuckRelays(env: Env, now: number) {
-  const db = createDb(env.DB);
-  const stuck = await db
+/**
+ * Relays still queued after STUCK_AFTER_MS, for up to a day: at most MAX_RESCUES, of one installation
+ * when that's given. Newest first, the likeliest to still be waiting on a runner, unless `oldestFirst`.
+ */
+export function stuckRelays(
+  db: Db,
+  now: number,
+  { installationId, oldestFirst }: { installationId?: number; oldestFirst?: true } = {},
+) {
+  return db
     .select({
       id: schema.workflowJob.id,
       installationId: schema.workflowJob.installationId,
+      runId: schema.workflowJob.runId,
       repo: schema.workflowJob.repositoryFullName,
       queuedAt: schema.workflowJob.githubCreatedAt,
     })
@@ -57,15 +65,22 @@ async function rescueStuckRelays(env: Env, now: number) {
         // No runner can register without the App. Uninstalling it sets suspendedAt too.
         isNull(schema.githubInstallation.suspendedAt),
         eq(schema.workflowJob.kind, "pick"),
+        installationId === undefined
+          ? undefined
+          : eq(schema.workflowJob.installationId, installationId),
         // Keep the predicate literal so a prepared plan can use workflow_job_queued_idx.
         sql`${schema.workflowJob.status} = 'queued'`,
         lt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_AFTER_MS)),
         gt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_WINDOW_MS)),
       ),
     )
-    // Newest first: the likeliest to still be waiting on a runner.
-    .orderBy(desc(schema.workflowJob.githubCreatedAt))
+    .orderBy((oldestFirst ? asc : desc)(schema.workflowJob.githubCreatedAt))
     .limit(MAX_RESCUES);
+}
+
+async function rescueStuckRelays(env: Env, now: number) {
+  const db = createDb(env.DB);
+  const stuck = await stuckRelays(db, now);
   const results: { job: (typeof stuck)[number]; result: RescueResult }[] = [];
   for (let i = 0; i < stuck.length; i += RESCUE_BATCH)
     await Promise.all(

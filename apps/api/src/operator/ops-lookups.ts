@@ -1,16 +1,23 @@
 /**
  * What the operator MCP server (apps/ops, routes/ops.ts) reads: one-call answers over the same
  * tables and helpers as the Admin pages and the operator digest, so the two always agree. Reads
- * only D1 and the dead-letter bucket; nothing here calls GitHub or the Router.
+ * only the database, the dead-letter bucket and stuck relays' pick runners; nothing here calls
+ * GitHub or the Router.
  */
+import type { RoutingHealth } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { githubUsers, type TokenSource } from "./github-users.ts";
 import type { Env } from "../env.ts";
+import { log } from "../log.ts";
 import { DAY_MS, iso } from "../time.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
+import { workspaceIdForInstallation } from "../github/installations.ts";
+import { firstOf } from "./first-of.ts";
 import { routingReport } from "./admin-routing.ts";
+import { openProblems, summarizeProblems } from "./problems.ts";
+import { stuckJobs } from "./stuck-jobs.ts";
 import { findIntegrationProblems } from "./integration-issues.ts";
 import { internalWorkspaceIds } from "./internal-workspaces.ts";
 import {
@@ -35,50 +42,107 @@ function omitWorkspaceId<T extends { workspaceId: string }>(row: T): Omit<T, "wo
   return rest;
 }
 
-/** Open health issues (failing crons and tasks, integrations, runners), newest first. */
-async function openHealthIssues(db: Db, workspaceIds?: string[]) {
-  const issue = schema.healthIssue;
-  const rows = await db
-    .select()
-    .from(issue)
-    .where(isNull(issue.clearedAt))
-    .orderBy(desc(issue.firstFailedAt));
-  const mentions = (key: string) => !workspaceIds || workspaceIds.some((id) => key.includes(id));
-  return rows
-    .filter((row) => mentions(row.key))
-    .map((row) => ({
-      key: row.key,
-      kind: row.kind,
-      error: row.error,
-      failures: row.failures,
-      since: iso(row.firstFailedAt),
-      alerted: row.alerts > 0,
-    }));
+/**
+ * One look at production health: what's wrong now, recent dead letters, routing over 24 hours. A
+ * part that can't be read is named in `notChecked`, so it never passes for fine.
+ */
+export async function opsStatus(env: Env, db: Db, now = new Date()) {
+  const notChecked: string[] = [];
+  const check = async <T>(name: string, read: Promise<T>): Promise<T | null> => {
+    try {
+      return await read;
+    } catch (error) {
+      log.error("ops.status_part_not_read", "part of ops_status not read", { part: name, error });
+      notChecked.push(name);
+      return null;
+    }
+  };
+  const [open, stuck, letters, routing] = await Promise.all([
+    check("problems", openProblems(db, { now })),
+    check("stuckJobs", stuckJobs(env, db, undefined, now.getTime())),
+    check("deadLetters", listDeadLetters(env.DEAD_LETTERS, { limit: 200, now })),
+    check("routing", routingReport(env, db)),
+  ]);
+  const problems = open && summarizeProblems(open);
+  const deadLetters = letters && recentDeadLetters(letters, now);
+  const stuckCounts = stuck && countStuck(stuck);
+  const levels = (open ?? []).filter((p) => p.current).map((p) => p.level);
+  const isWarn =
+    levels.length > 0 ||
+    notChecked.length > 0 ||
+    Boolean(deadLetters?.last24h) ||
+    Boolean(stuckCounts?.relays);
+  return {
+    level: levels.includes("bad") ? "bad" : isWarn ? "warn" : "ok",
+    notChecked,
+    ...problems,
+    ...(problems?.older.length && {
+      olderNext: "Call list_problems with a code to see these in full.",
+    }),
+    stuckJobs: stuckCounts,
+    deadLetters,
+    routing: routing && routingSummary(routing),
+  };
 }
 
-/** One look at production health: open issues, recent dead letters, routing over 24 hours. */
-export async function opsStatus(env: Env, db: Db, now = new Date()) {
-  const [issues, letters, routing] = await Promise.all([
-    openHealthIssues(db),
-    listDeadLetters(env.DEAD_LETTERS, { limit: 200, now }),
-    routingReport(env, db),
-  ]);
+function countStuck({ relays, relaysAtLeast, jobs }: Awaited<ReturnType<typeof stuckJobs>>) {
+  // Trying again can't help a blocked relay, so like the sweep's alert, the count leaves it out.
+  const waiting = relays.filter((relay) => relay.state !== "blocked");
+  return {
+    // Relay jobs no runner has claimed for over 5 minutes, and routed jobs waiting over 30.
+    relays: waiting.length,
+    relaysAtLeast,
+    oldestRelayMinutes: waiting[0]?.waitedMinutes ?? null,
+    blockedRelays: relays.length - waiting.length,
+    jobs: jobs.length,
+    oldestJobMinutes: jobs[0]?.waitedMinutes ?? null,
+  };
+}
+
+function recentDeadLetters(letters: Awaited<ReturnType<typeof listDeadLetters>>, now: Date) {
   const since = now.getTime() - DAY_MS;
   const recent = letters.deadLetters.filter((l) => Date.parse(l.deadLetteredAt) >= since);
   return {
-    healthIssues: issues,
-    deadLetters: {
-      last24h: recent.length,
-      // More than one page of dead letters: the count above is a floor.
-      atLeast: letters.nextCursor !== null && recent.length === letters.deadLetters.length,
-      byEvent: countBy(recent.map((l) => l.event)),
-      newest: letters.deadLetters[0] ?? null,
-    },
-    routing: {
-      ...routing.totals,
-      reasons: routing.reasons.slice(0, 5),
-      workspaces: routing.workspaces.filter((w) => w.unroutable > 0).slice(0, 5),
-    },
+    last24h: recent.length,
+    // More than one page of dead letters: the count above is a floor.
+    atLeast: letters.nextCursor !== null && recent.length === letters.deadLetters.length,
+    byEvent: countBy(recent.map((l) => l.event)),
+    newest: letters.deadLetters[0] ?? null,
+  };
+}
+
+function routingSummary(routing: RoutingHealth) {
+  return {
+    ...machineWaits(routing.totals),
+    reasons: routing.reasons.slice(0, 5),
+    workspaces: routing.workspaces.filter((w) => w.unroutable > 0).slice(0, 5),
+  };
+}
+
+// The report's waits cover only jobs sent to a self-hosted machine, which its names don't say.
+function machineWaits({ waitingNow, oldestWaitingMs, ...totals }: RoutingHealth["totals"]) {
+  return {
+    ...totals,
+    waitingForMachinesNow: waitingNow,
+    oldestWaitingForMachineMs: oldestWaitingMs,
+  };
+}
+
+/** The most reasons and workspaces routing_health lists. */
+const MAX_ROUTING_ROWS = 20;
+
+/** Admin › Routing's report, cut to what an agent can read in one answer. */
+export async function opsRouting(env: Env, db: Db, range?: string) {
+  const { totals, reasons, workspaces, ...report } = await routingReport(env, db, range);
+  const topReasons = firstOf(reasons, MAX_ROUTING_ROWS);
+  const topWorkspaces = firstOf(workspaces, MAX_ROUTING_ROWS);
+  return {
+    ...report,
+    totals: machineWaits(totals),
+    reasons: topReasons.rows,
+    reasonsLeftOut: topReasons.leftOut,
+    workspaces: topWorkspaces.rows,
+    workspacesLeftOut: topWorkspaces.leftOut,
   };
 }
 
@@ -109,7 +173,7 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
   if (matches.length === 0) return { workspaces: [] };
   const ids = matches.map((row) => row.workspace.id);
   const since = new Date(now.getTime() - DAY_MS);
-  const [members, machines, routed, internal, issues] = await Promise.all([
+  const [members, machines, routed, internal, problems] = await Promise.all([
     db
       .select({
         workspaceId: schema.workspaceMember.workspaceId,
@@ -137,7 +201,7 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
       )
       .groupBy(schema.routeDecision.workspaceId, schema.routeDecision.step),
     internalWorkspaceIds(db),
-    openHealthIssues(db, ids),
+    openProblems(db, { now }),
   ]);
   const membersOf = Map.groupBy(members, (row) => row.workspaceId);
   const machinesOf = Map.groupBy(machines, (row) => row.workspaceId);
@@ -162,7 +226,9 @@ export async function findWorkspaces(db: Db, query: string, now = new Date()) {
       routed24h: Object.fromEntries(
         (routedOf.get(workspace.id) ?? []).map((row) => [row.step ?? "unroutable", row.jobs]),
       ),
-      healthIssues: issues.filter((issue) => issue.key.includes(workspace.id)),
+      problems: problems
+        .filter((problem) => problem.workspace?.id === workspace.id)
+        .map(({ workspace: _workspace, ...problem }) => problem),
     })),
   };
 }
@@ -327,7 +393,9 @@ export async function jobTrace(db: Db, { jobId, runId }: { jobId?: number; runId
         .from(schema.machine)
         .where(inArray(schema.machine.id, machineIds))
     : [];
-  const workspaceId = decisions[0]?.workspaceId ?? null;
+  // A run whose relays never routed has no decision to name its workspace.
+  const workspaceId =
+    decisions[0]?.workspaceId ?? (await workspaceIdForInstallation(db, jobs[0]!.installationId));
   return {
     runId: run,
     repository: jobs[0]!.repositoryFullName,

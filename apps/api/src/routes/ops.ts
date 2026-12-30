@@ -11,15 +11,17 @@ import type { AppEnv } from "../app.ts";
 import { createReplicaDb, schema } from "../db/index.ts";
 import { userGitHubToken } from "../github/installations.ts";
 import { requireOpsOperator } from "../middleware/ops.ts";
-import { routingReport } from "../operator/admin-routing.ts";
 import {
   digestFor,
   findUsers,
   findWorkspaces,
   installHealth,
   jobTrace,
+  opsRouting,
   opsStatus,
 } from "../operator/ops-lookups.ts";
+import { listProblems, MAX_PROBLEMS, PROBLEM_CODES } from "../operator/problems.ts";
+import { stuckJobs, trimStuckJobs } from "../operator/stuck-jobs.ts";
 import { listDeadLetters } from "../ingest/dead-letters.ts";
 import { listFlags } from "../operator/flag-admin.ts";
 import { isOpsAction, opsAuditLog, runOpsAction } from "../operator/ops-actions.ts";
@@ -35,6 +37,16 @@ const Search = z.object({ q: z.string().trim().min(2).max(200) });
 const Trace = z.object({
   job: z.coerce.number().int().positive().optional(),
   run: z.coerce.number().int().positive().optional(),
+});
+const workspaceFilter = z.string().min(1).max(100).optional();
+const Problems = z.object({
+  code: z.enum(PROBLEM_CODES).optional(),
+  workspace: workspaceFilter,
+  limit: z.coerce.number().int().min(1).max(100).default(MAX_PROBLEMS),
+});
+const Stuck = z.object({
+  workspace: workspaceFilter,
+  limit: z.coerce.number().int().min(1).max(100).default(20),
 });
 const Digest = z.object({
   kind: z.enum(["daily", "weekly"]).default("daily"),
@@ -106,6 +118,15 @@ export const opsRoutes = new Hono<AppEnv>()
   .get("/me", (c) => c.json({ userId: c.var.operator.id }))
   // The heavy reports read with createReplicaDb, so they can stay off the primary that webhooks use.
   .get("/status", async (c) => c.json(await opsStatus(c.env, createReplicaDb(c.env.DB))))
+  .get("/problems", async (c) => {
+    const { code, workspace, limit } = parse(Problems, c.req.query());
+    return c.json(await listProblems(c.var.db, { code, workspaceId: workspace, limit }));
+  })
+  .get("/stuck-jobs", async (c) => {
+    const { workspace, limit } = parse(Stuck, c.req.query());
+    const stuck = await stuckJobs(c.env, createReplicaDb(c.env.DB), workspace);
+    return c.json(trimStuckJobs(stuck, limit));
+  })
   .get("/workspaces", async (c) =>
     c.json(await findWorkspaces(c.var.db, parse(Search, c.req.query()).q)),
   )
@@ -114,7 +135,7 @@ export const opsRoutes = new Hono<AppEnv>()
   )
   .get("/integrations", async (c) => c.json(await installHealth(c.var.db)))
   .get("/routing", async (c) =>
-    c.json(await routingReport(c.env, createReplicaDb(c.env.DB), c.req.query("range"))),
+    c.json(await opsRouting(c.env, createReplicaDb(c.env.DB), c.req.query("range"))),
   )
   .get("/trace", async (c) => {
     const { job, run } = parse(Trace, c.req.query());
