@@ -15,7 +15,9 @@
     // or assets would serve their HTML without the check. Old /dev links: public/_redirects.
     // /ingest/* is PostHog, forwarded by the Worker rather than answered with the SPA.
     // /evaluate/* gets its share tags written into index.html (worker/evaluate-meta.ts).
+    // /assets/* falls back to earlier builds' files (worker/build-files.ts).
     "run_worker_first": [
+      "/assets/*",
       "/api/*",
       "/admin",
       "/admin/*",
@@ -31,6 +33,11 @@
     { "binding": "API", "service": "relayrunner-api" },
     { "binding": "WEBHOOKS", "service": "relayrunner-webhooks" },
   ],
+  // Every build's files, so a tab opened before a deploy still finds its own (scripts/deploy.ts).
+  // Create once, with a rule that deletes a file 30 days after the last deploy that had it:
+  //   cf r2 buckets create --name relayrunner-dashboard-files
+  //   cf r2 buckets lifecycle update relayrunner-dashboard-files --rules '[{"id":"expire-30d","enabled":true,"conditions":{"prefix":""},"deleteObjectsTransition":{"condition":{"type":"Age","maxAge":2592000}}}]'
+  "r2_buckets": [{ "binding": "BUILD_FILES", "bucket_name": "relayrunner-dashboard-files" }],
   "workers_dev": true,
   // Per-version and per-alias preview URLs (<alias>-relayrunner-app.relayrun.workers.dev). Put
   // Cloudflare Access in front of them: docs/cloudflare-access.md.
@@ -90,6 +97,9 @@
       "services": [
         { "binding": "API", "service": "relayrunner-api-staging" },
         { "binding": "WEBHOOKS", "service": "relayrunner-webhooks-staging" },
+      ],
+      "r2_buckets": [
+        { "binding": "BUILD_FILES", "bucket_name": "relayrunner-staging-dashboard-files" },
       ],
       // The "relayrunner staging" Access app's AUD (the whole staging.relayrunner.dev host).
       "vars": {

@@ -29,6 +29,8 @@ done
 
 run wrangler r2 bucket create relayrunner-staging-webhook-dead-letters --update-config=false
 run wrangler r2 bucket lifecycle add relayrunner-staging-webhook-dead-letters expire-30d --expire-days 30 --force
+run wrangler r2 bucket create relayrunner-staging-dashboard-files --update-config=false
+run wrangler r2 bucket lifecycle add relayrunner-staging-dashboard-files expire-30d --expire-days 30 --force
 
 # Secrets nobody has to know: generated here and never printed.
 run wrangler secrets-store secret create "$STORE" --remote --scopes workers \

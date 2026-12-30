@@ -15,23 +15,29 @@
  * /evaluate/<provider> is the public Evaluate page, served with its share tags written in
  * (evaluate-meta.ts) so link previews show the provider's share image.
  *
- * `run_worker_first` in wrangler.jsonc sends /api/*, /admin/*, /.well-known/*, /ingest/* and
- * /evaluate/* here before the assets layer; every other path is answered by assets (with the SPA
- * fallback).
+ * /assets/* is the build's own files, and earlier builds' for tabs opened before a deploy
+ * (build-files.ts).
+ *
+ * `run_worker_first` in wrangler.jsonc lists the paths that come here before the assets layer; every
+ * other path is answered by assets (with the SPA fallback).
  */
 import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
+import { buildFile, isBuildFile } from "./build-files";
 import { evaluatePage } from "./evaluate-meta";
 
 interface Env extends AccessEnv {
   API: Fetcher;
   WEBHOOKS: Fetcher;
   ASSETS: Fetcher;
+  /** Previews have none: each keeps its own address, so its files are never replaced. */
+  BUILD_FILES?: R2Bucket;
 }
 
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (isBuildFile(pathname)) return buildFile(request, env.ASSETS, env.BUILD_FILES);
     if (isPostHogPath(pathname)) return proxyPostHog(request);
     if (pathname.startsWith("/api/webhooks/")) {
       return env.WEBHOOKS.fetch(request);

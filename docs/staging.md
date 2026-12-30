@@ -86,7 +86,7 @@ The workflow reuses the existing `CLOUDFLARE_API_TOKEN` repo secret. That token 
 
 ## One-time setup
 
-1. Run `bash apps/api/scripts/staging-setup.sh` from the repo root, signed in with `wrangler login`. It creates the queues and R2 bucket, and generates `STAGING_PROVIDER_TOKEN_KEY` and `BETTER_AUTH_SECRET`. The staging D1 database (`relayrunner-staging`) already exists, and its id is in `apps/api/wrangler.jsonc`.
+1. Run `bash apps/api/scripts/staging-setup.sh` from the repo root, signed in with `wrangler login`. It creates the queues and R2 buckets, and generates `STAGING_PROVIDER_TOKEN_KEY` and `BETTER_AUTH_SECRET`. The staging D1 database (`relayrunner-staging`) already exists, and its id is in `apps/api/wrangler.jsonc`.
 2. Create the **RelayRunner Staging** GitHub App on the relayrunner org: private, with the same permissions and events as the production App ([github-app.md](github-app.md)). Use these URLs:
    - Webhook URL: `https://staging.relayrunner.dev/api/webhooks/github`.
    - Callback URLs, in this order: `https://staging.relayrunner.dev/api/github/setup`, then `https://staging.relayrunner.dev/api/auth/callback/github`.

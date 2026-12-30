@@ -8,10 +8,10 @@
     "build": "vite build",
     "build:demo": "vite build --mode demo",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p worker",
-    "deploy": "vite build && wrangler deploy",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p worker && tsc --noEmit -p scripts",
+    "deploy": "vite build && node scripts/deploy.ts",
     "deploy:demo": "pnpm build:demo && wrangler deploy --config wrangler.demo.jsonc",
-    "deploy:staging": "CLOUDFLARE_ENV=staging vite build && wrangler deploy"
+    "deploy:staging": "CLOUDFLARE_ENV=staging vite build && node scripts/deploy.ts"
   },
   "dependencies": {
     "@better-auth/oauth-provider": "catalog:",
