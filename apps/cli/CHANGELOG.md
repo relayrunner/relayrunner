@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.47.0
+
+### Minor Changes
+
+- 8362765: Add Zipline as a runner cloud.
+
 ## 0.46.0
 
 ### Minor Changes
