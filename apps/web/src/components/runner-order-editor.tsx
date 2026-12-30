@@ -155,7 +155,6 @@ export function RunnerOrderEditor({
   accounts,
   freeMinutes = {},
   rejectedTokens = [],
-  quietRobotOpen = false,
   lowBalance = [],
   installedApps = null,
   spend = null,
@@ -192,8 +191,6 @@ export function RunnerOrderEditor({
   freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
-  /** A working key shows that Quiet Robot runs more than one job at a time. */
-  quietRobotOpen?: boolean;
   /** Partner providers whose runner the balance can't cover, so their steps warn. */
   lowBalance?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
@@ -381,7 +378,6 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
-                      oneJob={step.key === "quietrobot" && !quietRobotOpen}
                       balanceLow={
                         lowBalance.includes(step.key) &&
                         (isApiProvider(step.key) || viaBalance(step.key, installedApps))
@@ -780,7 +776,6 @@ function StepRow({
   machines,
   freeMinutes,
   tokenRejected,
-  oneJob,
   balanceLow,
   spend,
   method,
@@ -815,8 +810,6 @@ function StepRow({
   freeMinutes: FreeMinutesByProvider;
   /** The provider stopped accepting its account link's token. */
   tokenRejected: boolean;
-  /** The Router sends the provider one job at a time, as nothing says it can run more. */
-  oneJob: boolean;
   /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
   balanceLow: boolean;
   /** The usage method the step runs its provider through, or null for none to show. */
@@ -873,9 +866,6 @@ function StepRow({
     // The row between two steps says the wait; the last step has no row after it.
     (running || maxWaitOf(step) !== undefined) && index === count - 1
       ? "Add a runner below this one to take new jobs while this one is busy."
-      : null,
-    oneJob
-      ? `Gets one job at a time, until a connected key shows your account can run more.`
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
@@ -2113,11 +2103,9 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const lost =
     key === "boat" || key === "beam" || key === "bead" || key === "runloft"
       ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
-      : key === "quietrobot"
-        ? "so it gets one job at a time."
-        : isFreeMinutesProvider(key)
-          ? "so its free minutes aren't counted."
-          : "so its usage isn't read.";
+      : isFreeMinutesProvider(key)
+        ? "so its free minutes aren't counted."
+        : "so its usage isn't read.";
   return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 

@@ -38,30 +38,18 @@ export function listConnections() {
 
 /**
  * Whether the provider refused a key that should still work. One that ends by itself on the account's
- * plan is expected to, and the Router goes on without it.
+ * plan is expected to.
  */
 export const isRejected = (connection: Pick<ProviderConnection, "failure" | "keyEndsAt">) =>
   connection.failure === "token_rejected" && !connection.keyEndsAt;
 
-/**
- * What the Router's steps say about the connections: the providers whose token was refused, and
- * whether a working key shows that Quiet Robot runs more than one job. Neither when it can't be read.
- */
-export const stepConnectionsQuery = queryOptions({
-  queryKey: ["provider-connections", "steps"],
+/** The providers whose token was refused, for the Router's steps; empty when it can't be read. */
+export const rejectedTokensQuery = queryOptions({
+  queryKey: ["provider-connections", "rejected"],
   queryFn: () =>
     listConnections()
-      .then(({ connections }) => ({
-        rejected: connections.filter(isRejected).map((c) => c.provider),
-        quietRobotOpen: connections.some(
-          (c) =>
-            c.provider === "quietrobot" &&
-            c.connected &&
-            !c.keyEndsAt &&
-            c.failure !== "token_rejected",
-        ),
-      }))
-      .catch(() => ({ rejected: [] as BillingProviderId[], quietRobotOpen: false })),
+      .then(({ connections }) => connections.filter(isRejected).map((c) => c.provider))
+      .catch((): BillingProviderId[] => []),
   staleTime: 30_000,
 });
 

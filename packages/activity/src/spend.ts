@@ -79,10 +79,7 @@ export function runningLimitText(provider: string, running: RunningLimit | undef
   if (!running) return `your jobs on ${provider} were already using all this step allows`;
   const { used, needs, limit, unit, plan } = running;
   if (plan) {
-    const why =
-      needs > limit
-        ? `this job needs ${needs}`
-        : `${used} ${unit === "jobs" && used === 1 ? "was" : "were"} in use`;
+    const why = needs > limit ? `this job needs ${needs}` : `${used} were in use`;
     return `${provider}'s limit on your account is ${runningText(limit, unit)} at once and ${why}`;
   }
   if (unit === "jobs")

@@ -158,7 +158,6 @@ const API_EVENTS = [
   "provider.actions_usage_failed",
   "provider.avrea_unreadable",
   "provider.bead_unreadable",
-  "provider.quietrobot_unreadable",
   "provider.runloft_unreadable",
   "provider.beam_unreadable",
   "provider.boat_connect_failed",

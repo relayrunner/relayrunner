@@ -212,7 +212,7 @@ export function AccountConnection({
               setNotice({
                 ok: true,
                 text: billing.limitsOnly
-                  ? "Connected. The Router reads it from the next job on."
+                  ? "Connected."
                   : "Connected. The first sync starts in a moment.",
               });
             })
@@ -291,14 +291,12 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
       {keyEndsAt && failure === null && new Date(keyEndsAt) > new Date() && (
         <p className="text-muted-foreground">
           Expires by {keyEndsOn(keyEndsAt)}: without a card on {name}, a key lasts 7 days at most.
-          After that the Router still sends one job at a time there, but can't read the credit until
-          you paste a new key.
+          After that, paste a new one.
         </p>
       )}
       {failure === "token_rejected" && keyEndsAt && (
         <p>
-          The key has ended, so the Router keeps to 1 job at a time there. Paste a new key to check
-          the credit too, or add a card on {name} first for a key that lasts.
+          The key has ended. Paste a new one, or add a card on {name} first for a key that lasts.
         </p>
       )}
       {failure === "token_rejected" && !keyEndsAt && (

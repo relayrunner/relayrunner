@@ -54,12 +54,6 @@ vi.mock("../providers/connections/runloft-account.ts", async (importOriginal) =>
   readRunloftAccount: runloft.readRunloftAccount,
 }));
 
-const quietrobot = vi.hoisted(() => ({ readQuietRobotAccount: vi.fn() }));
-vi.mock("../providers/connections/quietrobot-account.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../providers/connections/quietrobot-account.ts")>()),
-  readQuietRobotAccount: quietrobot.readQuietRobotAccount,
-}));
-
 const { Router } = await import("./router.ts");
 const { GitHubRateLimitError } = await import("../github/github-api.ts");
 
@@ -436,89 +430,6 @@ describe("Router: jobs wait for a full machine", () => {
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(
         new Set(["beam-8vcpu-ubuntu-2404"]),
       );
-    });
-  });
-
-  describe("a Quiet Robot step", () => {
-    const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
-      ...job(runId),
-      ...relayInputs({ quietrobot: ["quietrobot-4cpu"], github }),
-    });
-    const free = { limit: 1, creditReady: true, pools: null, jobs: [] };
-    const full = {
-      key: "quietrobot",
-      reason: "running_limit",
-      running: { used: 1, needs: 1, limit: 1, unit: "jobs", plan: true },
-    };
-    beforeEach(async () => {
-      quietrobot.readQuietRobotAccount.mockReset().mockResolvedValue(free);
-      await env.DB.prepare("update workspace set runner_order = ?1")
-        .bind(JSON.stringify({ steps: [{ key: "quietrobot" }, { key: "github" }] }))
-        .run();
-    });
-
-    test("sends the Free plan's one job there and the rest on", async () => {
-      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
-      const passedOn = sent.filter(({ runner }) => runner === "ubuntu-latest");
-      expect(passedOn).toHaveLength(2);
-      expect(passedOn[0]).toMatchObject({ skipped: [full] });
-      expect(quietrobot.readQuietRobotAccount).toHaveBeenCalledTimes(1);
-      // With nowhere else to go, the job waits in Quiet Robot's queue.
-      expect(await router.route(hosted(4, []))).toMatchObject({ step: "quietrobot" });
-    });
-
-    test("keeps to the one job by its own count once the key ended", async () => {
-      const ended = { ...free, creditReady: null, jobs: null };
-      quietrobot.readQuietRobotAccount.mockResolvedValue(ended);
-      expect(await router.route(hosted(1))).toMatchObject({ step: "quietrobot" });
-      expect(await router.route(hosted(2))).toMatchObject({ step: "github", skipped: [full] });
-      const woken = new Router(state.ctx as never, env);
-      expect(await woken.route(hosted(3))).toMatchObject({ step: "github" });
-    });
-
-    test("sends one job at a time without a key, whatever limit the step sets", async () => {
-      const unconnected = { ...free, creditReady: null, jobs: null, assumed: true };
-      quietrobot.readQuietRobotAccount.mockResolvedValue(unconnected);
-      const steps = [{ key: "quietrobot", maxRunning: { jobs: 3 } }, { key: "github" }];
-      await env.DB.prepare("update workspace set runner_order = ?1")
-        .bind(JSON.stringify({ steps }))
-        .run();
-      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
-      expect(sent.filter(({ runner }) => runner === "ubuntu-latest")).toHaveLength(2);
-    });
-
-    test("passes jobs on without credit, and behind one that has waited on the plan", async () => {
-      quietrobot.readQuietRobotAccount.mockResolvedValue({ ...free, creditReady: false });
-      expect(await router.route(hosted(1))).toMatchObject({
-        step: "github",
-        skipped: [{ reason: "provider_held", held: { reason: "no_credit" } }],
-      });
-      quietrobot.readQuietRobotAccount.mockResolvedValue({
-        ...free,
-        limit: null,
-        jobs: [
-          {
-            runId: 9,
-            repo: "leonel/other",
-            label: "quietrobot",
-            createdAt: new Date(Date.now() - 120_000),
-            done: false,
-            waitingFor: "plan_limit",
-          },
-        ],
-      });
-      const other = new Router(memoryState().ctx as never, env);
-      expect(await other.route(hosted(2))).toMatchObject({
-        step: "github",
-        skipped: [{ reason: "backed_up", backlog: { jobs: 1, minutes: 1 } }],
-      });
-    });
-
-    test("takes every job while an account without a limit can't be read", async () => {
-      const paid = { limit: null, creditReady: null, pools: null, jobs: null };
-      quietrobot.readQuietRobotAccount.mockResolvedValue(paid);
-      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
-      expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["quietrobot-4cpu"]));
     });
   });
 
