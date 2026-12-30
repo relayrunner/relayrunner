@@ -27,7 +27,7 @@ const VERSION = "0.1.0";
 // Safety first: some clients cut long instructions short.
 const INSTRUCTIONS = [
   "Operator tools for RelayRunner production. Answers hold people's emails and workspace names: keep them out of public issues, PRs and commits.",
-  "Every tool that changes something takes two calls. The first only previews and returns a confirm token: show the person the preview, and pass the token only once they agree. audit_log lists the changes applied.",
+  "Every tool that changes something takes two calls. The first only previews and returns a confirm token: show the person the preview, and pass the token only once they agree. audit_log lists the changes, how each ended and what it replaced.",
   "Start with ops_status: what's wrong now, whose it is to fix and the tool to call next. list_problems has the older problems too, and stuck_jobs the jobs no runner has taken. For one job use job_trace, for one customer find_workspace or find_user, for failures to route routing_health, for failed webhooks dead_letters, and for any day's numbers digest.",
 ].join("\n\n");
 

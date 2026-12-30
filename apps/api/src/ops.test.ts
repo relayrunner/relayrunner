@@ -356,7 +356,81 @@ describe("ops actions", () => {
       action: "set_operator",
       args: { operator: true, userId: member.user.id },
       email: op.user.email,
+      status: "applied",
+      before: { operator: false },
     });
+  });
+
+  test("saves the record before the change, and changes nothing when it can't", async () => {
+    const op = await operator("Audit Co", "audit-co");
+    const args = { workspaceId: op.workspace.id, paused: true, reason: "checking" };
+    const db = createDb(env.DB);
+    const preview = await act(op.token, "pause_routing", args);
+    const { confirm } = (await preview.json()) as { confirm: string };
+
+    const failingAt = (text: string) =>
+      ({
+        ...env,
+        DB: new Proxy(env.DB, {
+          get(d1, key) {
+            const value = Reflect.get(d1, key) as unknown;
+            if (key === "withSession") return undefined;
+            if (key !== "prepare") return typeof value === "function" ? value.bind(d1) : value;
+            return (query: string) => {
+              if (query.startsWith(text)) throw new Error("the database is down");
+              return d1.prepare(query);
+            };
+          },
+        }),
+      }) as Env;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unsaved = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('insert into "ops_audit"'),
+    );
+    expect(unsaved.status).toBe(500);
+    expect(await routingPaused(db, op.workspace.id)).toBeNull();
+
+    // The change hits an error that could have come after it was made: the record doesn't say failed.
+    const failed = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('insert into "workspace_routing_pause"'),
+    );
+    expect(failed.status).toBe(500);
+    // It's applied, and only saving how it ended fails.
+    const cutOff = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('update "ops_audit"'),
+    );
+    quiet.mockRestore();
+    expect(cutOff.status).toBe(200);
+    await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
+
+    const log = await json<{ status: string; before: unknown; error: string | null }[]>(
+      "/ops/audit?limit=3",
+      op.token,
+    );
+    expect(log).toHaveLength(3);
+    expect(log).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          status: "applied",
+          before: { paused: true, reason: "checking" },
+          error: null,
+        }),
+        expect.objectContaining({ status: "started", error: expect.stringContaining("down") }),
+        expect.objectContaining({ status: "started", error: null }),
+      ]),
+    );
   });
 
   test("refuses to remove the caller's own operator role", async () => {
@@ -702,7 +776,7 @@ describe("ops feedback", () => {
       ).status,
     ).toBe(400);
 
-    // Anonymous crash reports have no address, and a send that fails isn't recorded.
+    // Anonymous crash reports have no address, and a send that fails isn't recorded as sent.
     const anon = { id: "fb-anon", message: "Hi" };
     expect((await act(op.token, "email_feedback_sender", anon, undefined, mail)).status).toBe(400);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -714,9 +788,14 @@ describe("ops feedback", () => {
     error.mockRestore();
     expect(failed.status).toBe(502);
     const sends = await env.DB.prepare(
-      "select count(*) as n from ops_audit where action = 'email_feedback_sender'",
+      "select count(*) as n from ops_audit where action = 'email_feedback_sender' and status = 'applied'",
     ).first<{ n: number }>();
     expect(sends?.n).toBe(1);
+    // The failed one can be tried again, and isn't counted as an email they got.
+    const retry = await act(op.token, "email_feedback_sender", other, undefined, mail);
+    expect(((await retry.json()) as { preview: string }).preview).toContain("once before");
+    await confirmAct(op.token, "email_feedback_sender", other, mail);
+    expect((await act(op.token, "email_feedback_sender", other, undefined, mail)).status).toBe(400);
   });
 
   test("serves new feedback after a cursor, oldest first, without operators'", async () => {

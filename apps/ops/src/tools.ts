@@ -213,7 +213,8 @@ export function registerTools(server: McpServer, api: OpsApi) {
     "audit_log",
     {
       title: "Audit log",
-      description: "The latest changes operators applied with these tools, newest first.",
+      description:
+        "The latest changes operators confirmed with these tools, newest first, each saved before it was applied. before is what the change replaced, to put it back. status is applied, failed (nothing changed; error says why) or started, which means it was cut off or hit an error partway and may have been applied: check before trying again.",
       inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
       annotations: READ_ONLY,
     },

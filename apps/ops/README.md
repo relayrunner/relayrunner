@@ -39,7 +39,7 @@ Each operator gets 60 calls a minute.
 | `dead_letters`   | Webhooks that failed every retry, kept 14 days                                       |
 | `list_feedback`  | Feedback from the dashboard, agents, Mac crash reports and emails, with our status   |
 | `list_flags`     | Feature flags in Flagship: on or off for everyone, and who each rule turns it on for |
-| `audit_log`      | The changes operators applied with the tools below                                   |
+| `audit_log`      | The changes made with the tools below, how each ended and what it replaced           |
 
 ### Problem codes
 
@@ -49,7 +49,7 @@ Problems that can stay open for weeks with nothing new, such as a runner someone
 
 ### Changes
 
-Each change takes two calls. The first only previews: it says what would change and returns a confirmation token. The second, with the same arguments and that token, applies it. The token is an HMAC of the operator, the tool and its exact arguments, and lasts 5 to 10 minutes, so an agent can only apply what the person saw. Every applied change goes in the `ops_audit` table (`apps/api/src/operator/ops-actions.ts`).
+Each change takes two calls. The first only previews: it says what would change and returns a confirmation token. The second, with the same arguments and that token, applies it. The token is an HMAC of the operator, the tool and its exact arguments, and lasts 5 to 10 minutes, so an agent can only apply what the person saw. Each confirmed change is saved in the `ops_audit` table before it's applied, with what it replaces, then marked `applied`, or `failed` when it was refused and changed nothing. If the record can't be saved, nothing changes. One that stays `started` was cut off or hit an error partway, so it may have been applied (`apps/api/src/operator/ops-actions.ts`).
 
 | Tool                    | What it changes                                                                                                     |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
