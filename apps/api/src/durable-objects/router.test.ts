@@ -7,6 +7,7 @@ import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { createDb, schema } from "../db/index.ts";
 import { sealToken } from "../providers/connections/provider-tokens.ts";
+import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
 import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
@@ -39,12 +40,6 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   listRunners: github.listRunners,
   addRunnerLabels: github.addRunnerLabels,
-}));
-
-const bead = vi.hoisted(() => ({ readBeadAccount: vi.fn() }));
-vi.mock("../providers/connections/bead-account.ts", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../providers/connections/bead-account.ts")>()),
-  readBeadAccount: bead.readBeadAccount,
 }));
 
 const runloft = vi.hoisted(() => ({ readRunloftAccount: vi.fn() }));
@@ -587,11 +582,26 @@ describe("Router: jobs wait for a full machine", () => {
       fullSizes: [],
       jobs: [],
     };
+    let readAccount: MockInstance<typeof bead.readAccount>;
     beforeEach(async () => {
-      bead.readBeadAccount.mockReset().mockResolvedValue(account);
+      await connect("bead");
+      readAccount = vi.spyOn(bead, "readAccount").mockResolvedValue(account);
       await env.DB.prepare("update workspace set runner_order = ?1")
         .bind(JSON.stringify({ steps: [{ key: "bead" }, { key: "github" }] }))
         .run();
+    });
+    afterEach(() => readAccount.mockRestore());
+
+    test("still fills the account's room when the step has a running limit of its own", async () => {
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(
+          JSON.stringify({
+            steps: [{ key: "bead", maxRunning: { jobs: 3 } }, { key: "github" }],
+          }),
+        )
+        .run();
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      expect(sent.filter((job) => job.runner !== null && job.step === "bead")).toHaveLength(2);
     });
 
     test("relays that ask at once share the credit, from one reading", async () => {
@@ -601,7 +611,7 @@ describe("Router: jobs wait for a full machine", () => {
       expect(passedOn[0]).toMatchObject({
         skipped: [{ key: "bead", reason: "provider_full", room: { cause: "credit" } }],
       });
-      expect(bead.readBeadAccount).toHaveBeenCalledTimes(1);
+      expect(readAccount).toHaveBeenCalledTimes(1);
       // The credit covers the job once another ends, so with nowhere else to go it waits at bead.
       expect(await router.route(hosted(4, []))).toMatchObject({ step: "bead" });
       const woken = new Router(state.ctx as never, env);
@@ -609,7 +619,7 @@ describe("Router: jobs wait for a full machine", () => {
     });
 
     test("fails a job all the credit wouldn't cover when nothing else takes it", async () => {
-      bead.readBeadAccount.mockResolvedValue({
+      readAccount.mockResolvedValue({
         ...account,
         balance: { freeUsd: 0.3, reservedUsd: 0 },
       });
@@ -629,12 +639,13 @@ describe("Router: jobs wait for a full machine", () => {
         waiting: true,
         reason: "capacity",
       };
-      for (const [change, skip] of [
+      const cases: [Partial<BeadAccount>, object][] = [
         [{ fullSizes: ["medium"] }, { reason: "provider_full", room: { cause: "size" } }],
         [{ jobs: [waiting] }, { reason: "backed_up", backlog: { jobs: 1, minutes: 1 } }],
         [{ suspended: true }, { reason: "provider_held", held: { reason: "app_suspended" } }],
-      ] as const) {
-        bead.readBeadAccount.mockResolvedValue({ ...account, ...change });
+      ];
+      for (const [change, skip] of cases) {
+        readAccount.mockResolvedValue({ ...account, ...change });
         const fresh = new Router(state.ctx as never, env);
         expect(await fresh.route(hosted(1))).toMatchObject({
           step: "github",
@@ -644,7 +655,7 @@ describe("Router: jobs wait for a full machine", () => {
     });
 
     test("takes every job when bead can't be read", async () => {
-      bead.readBeadAccount.mockResolvedValue(null);
+      readAccount.mockRejectedValue(new Error("503"));
       const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["bead"]));
     });
