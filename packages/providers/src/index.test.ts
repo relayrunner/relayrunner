@@ -49,6 +49,8 @@ describe("hosted provider labels", () => {
     ["bead-xlarge", "bead"],
     ["quietrobot", "quietrobot"],
     ["quietrobot-performance-4cpu", "quietrobot"],
+    ["zipline", "zipline"],
+    ["zipline-4vcpu-ubuntu-2604", "zipline"],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],

@@ -153,6 +153,37 @@ test("emails once when a provider stops starting jobs, one email for all its run
   ]);
 });
 
+test("says when jobs across the platform aren't starting there either", async () => {
+  for (const waited of [25, 20, 12]) await job(start - waited * MIN);
+  // Six other accounts: half of each one's jobs got going, the rest were cancelled while they waited or
+  // RelayRunner took them over.
+  for (let account = 1; account <= 6; account += 1) {
+    const installationId = workspace.installationId! * 100 + account;
+    await db.insert(schema.githubInstallation).values({
+      id: installationId,
+      accountId: installationId,
+      accountLogin: `other-org-${account}`,
+      accountType: "Organization",
+    });
+    await job(start - 60 * MIN, { installationId, isStarted: true });
+    await job(start - 60 * MIN, {
+      installationId,
+      conclusion: "cancelled",
+      completedAt: new Date(start - 30 * MIN),
+      ...(account % 2 && {
+        runnerName: "relayrunner-move-1",
+        startedAt: new Date(start - 31 * MIN),
+        conclusion: "failure",
+      }),
+    });
+  }
+  const [email] = await sweep(start);
+  expect(email!.text).toContain(
+    "across RelayRunner, more than 20% of jobs on the same kind of Depot",
+  );
+  expect(JSON.stringify(await alerts())).toContain("across RelayRunner, more than 20% of jobs");
+});
+
 test("names a low balance as the likely cause on Runloft", async () => {
   for (const waited of [25, 20, 12])
     await job(start - waited * MIN, { label: "runloft-ubuntu-24.04-4cpu" });

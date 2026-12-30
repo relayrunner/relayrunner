@@ -27,6 +27,7 @@
     "format": "oxfmt",
     "format:check": "oxfmt --check",
     "test": "vitest run",
+    "test:routing": "ROUTING_SWEEP=1 vitest run apps/api/src/routing apps/api/src/providers/limits apps/api/src/durable-objects apps/api/src/ingest/webhook-queue.test.ts apps/api/src/ingest/route-holds.test.ts packages/runner-order",
     "test:tear": "tear test apps/api/src/durable-objects/router.tear.ts --runs 300 && tear test apps/api/src/durable-objects/router-waiting.tear.ts --runs 300",
     "prepare": "husky",
     "check": "pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck && pnpm test",

@@ -90,7 +90,11 @@ describe("/api/ops", () => {
   test("reports status, finds workspaces and users, and lists integration problems", async () => {
     const op = await operator("Globex Ops", "globex-ops");
     expect(await json("/ops/status", op.token)).toMatchObject({
-      healthIssues: expect.any(Array),
+      level: expect.stringMatching(/^(ok|warn|bad)$/),
+      notChecked: [],
+      problems: expect.any(Array),
+      older: expect.any(Array),
+      stuckJobs: { relays: expect.any(Number), jobs: expect.any(Number) },
       deadLetters: { last24h: 0 },
       routing: { relays: expect.any(Number) },
     });
@@ -131,6 +135,104 @@ describe("/api/ops", () => {
     expect(
       queries.filter((query) => /\b(route_decision|workflow_job|job_timing)\b/.test(query)),
     ).toEqual([]);
+  });
+
+  test("refuses problem codes and limits that don't exist, and callers without a token", async () => {
+    const op = await operator("Filter Co", "filter-co");
+    expect(await json("/ops/problems?code=RUNNER_OFFLINE", op.token)).toEqual({
+      problems: [],
+      leftOut: 0,
+    });
+    expect((await call("/ops/problems?code=NOPE", op.token)).status).toBe(400);
+    expect((await call("/ops/stuck-jobs?limit=0", op.token)).status).toBe(400);
+    expect((await call("/ops/stuck-jobs", "nope")).status).toBe(401);
+  });
+
+  test("lists stuck relays with their workspace, and traces a run that never routed", async () => {
+    const op = await operator("Stuck Co", "stuck-co");
+    const db = createDb(env.DB);
+    const now = Date.now();
+    const relay = (id: number, minutesAgo: number) => ({
+      id,
+      installationId: op.workspace.installationId!,
+      repositoryId: 8,
+      repositoryFullName: "stuck-co/app",
+      runId: 910,
+      runAttempt: 1,
+      kind: "pick" as const,
+      name: "relay",
+      labels: ["relayrunner"],
+      headSha: "abc",
+      status: "queued",
+      githubCreatedAt: new Date(now - minutesAgo * 60_000),
+    });
+    // Real job ids don't fit in 32 bits.
+    const [first, second, settled] = [90_000_000_001, 90_000_000_002, 90_000_000_003];
+    const blocked = 90_000_000_005;
+    await db
+      .insert(schema.workflowJob)
+      .values([
+        relay(second, 20),
+        relay(first, 90),
+        relay(settled, 30),
+        relay(90_000_000_004, 1),
+        relay(blocked, 10),
+      ]);
+    const pickState = async (name: string) => {
+      if (name === String(second)) throw new Error("overloaded");
+      if (name === String(blocked)) return { state: "blocked", runners: 1 };
+      return name === String(settled)
+        ? { state: "settled", runners: 2 }
+        : { state: "idle", runners: 5 };
+    };
+    const PICK_RUNNER = {
+      getByName: (name: string) => ({ pickState: () => pickState(name) }),
+    } as unknown as Env["PICK_RUNNER"];
+    const read = async (path: string) => {
+      const headers = { authorization: `Bearer ${op.token}` };
+      const response = await app.request(`/api${path}`, { headers }, { ...env, PICK_RUNNER });
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+
+    const workspace = { id: op.workspace.id, name: "Stuck Co" };
+    expect(await read(`/ops/stuck-jobs?workspace=${op.workspace.id}`)).toMatchObject({
+      relays: [
+        { jobId: first, runId: 910, workspace, waitedMinutes: 90, state: "idle", runnersTried: 5 },
+        { jobId: second, workspace, waitedMinutes: 20, state: "not_checked", runnersTried: null },
+        { jobId: blocked, state: "blocked" },
+      ],
+      relaysLeftOut: 0,
+      jobs: [],
+    });
+    expect(await read(`/ops/stuck-jobs?workspace=${op.workspace.id}&limit=1`)).toMatchObject({
+      relays: [{ jobId: first }],
+      relaysLeftOut: 2,
+      relaysAtLeast: false,
+    });
+    expect(await read("/ops/stuck-jobs?workspace=other")).toMatchObject({ relays: [], jobs: [] });
+    expect(await read("/ops/status")).toMatchObject({
+      stuckJobs: { relays: 2, oldestRelayMinutes: 90, blockedRelays: 1 },
+    });
+    expect(await json(`/ops/trace?job=${first}`, op.token)).toMatchObject({
+      workspaceId: op.workspace.id,
+      decisions: [],
+    });
+  });
+
+  test("status names a part it couldn't read instead of passing it as fine", async () => {
+    const op = await operator("Partial Co", "partial-co");
+    const DEAD_LETTERS = {
+      list: async () => {
+        throw new Error("R2 is down");
+      },
+    } as unknown as Env["DEAD_LETTERS"];
+    const headers = { authorization: `Bearer ${op.token}` };
+    const response = await app.request("/api/ops/status", { headers }, { ...env, DEAD_LETTERS });
+    expect(response.status).toBe(200);
+    const status = (await response.json()) as { level: string };
+    expect(status).toMatchObject({ notChecked: ["deadLetters"], deadLetters: null });
+    expect(status.level).not.toBe("ok");
   });
 
   test("traces a routed run by job or run id", async () => {
@@ -254,7 +356,81 @@ describe("ops actions", () => {
       action: "set_operator",
       args: { operator: true, userId: member.user.id },
       email: op.user.email,
+      status: "applied",
+      before: { operator: false },
     });
+  });
+
+  test("saves the record before the change, and changes nothing when it can't", async () => {
+    const op = await operator("Audit Co", "audit-co");
+    const args = { workspaceId: op.workspace.id, paused: true, reason: "checking" };
+    const db = createDb(env.DB);
+    const preview = await act(op.token, "pause_routing", args);
+    const { confirm } = (await preview.json()) as { confirm: string };
+
+    const failingAt = (text: string) =>
+      ({
+        ...env,
+        DB: new Proxy(env.DB, {
+          get(d1, key) {
+            const value = Reflect.get(d1, key) as unknown;
+            if (key === "withSession") return undefined;
+            if (key !== "prepare") return typeof value === "function" ? value.bind(d1) : value;
+            return (query: string) => {
+              if (query.startsWith(text)) throw new Error("the database is down");
+              return d1.prepare(query);
+            };
+          },
+        }),
+      }) as Env;
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    const unsaved = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('insert into "ops_audit"'),
+    );
+    expect(unsaved.status).toBe(500);
+    expect(await routingPaused(db, op.workspace.id)).toBeNull();
+
+    // The change hits an error that could have come after it was made: the record doesn't say failed.
+    const failed = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('insert into "workspace_routing_pause"'),
+    );
+    expect(failed.status).toBe(500);
+    // It's applied, and only saving how it ended fails.
+    const cutOff = await act(
+      op.token,
+      "pause_routing",
+      args,
+      confirm,
+      failingAt('update "ops_audit"'),
+    );
+    quiet.mockRestore();
+    expect(cutOff.status).toBe(200);
+    await confirmAct(op.token, "pause_routing", { workspaceId: op.workspace.id, paused: false });
+
+    const log = await json<{ status: string; before: unknown; error: string | null }[]>(
+      "/ops/audit?limit=3",
+      op.token,
+    );
+    expect(log).toHaveLength(3);
+    expect(log).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          status: "applied",
+          before: { paused: true, reason: "checking" },
+          error: null,
+        }),
+        expect.objectContaining({ status: "started", error: expect.stringContaining("down") }),
+        expect.objectContaining({ status: "started", error: null }),
+      ]),
+    );
   });
 
   test("refuses to remove the caller's own operator role", async () => {
@@ -600,7 +776,7 @@ describe("ops feedback", () => {
       ).status,
     ).toBe(400);
 
-    // Anonymous crash reports have no address, and a send that fails isn't recorded.
+    // Anonymous crash reports have no address, and a send that fails isn't recorded as sent.
     const anon = { id: "fb-anon", message: "Hi" };
     expect((await act(op.token, "email_feedback_sender", anon, undefined, mail)).status).toBe(400);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -612,9 +788,14 @@ describe("ops feedback", () => {
     error.mockRestore();
     expect(failed.status).toBe(502);
     const sends = await env.DB.prepare(
-      "select count(*) as n from ops_audit where action = 'email_feedback_sender'",
+      "select count(*) as n from ops_audit where action = 'email_feedback_sender' and status = 'applied'",
     ).first<{ n: number }>();
     expect(sends?.n).toBe(1);
+    // The failed one can be tried again, and isn't counted as an email they got.
+    const retry = await act(op.token, "email_feedback_sender", other, undefined, mail);
+    expect(((await retry.json()) as { preview: string }).preview).toContain("once before");
+    await confirmAct(op.token, "email_feedback_sender", other, mail);
+    expect((await act(op.token, "email_feedback_sender", other, undefined, mail)).status).toBe(400);
   });
 
   test("serves new feedback after a cursor, oldest first, without operators'", async () => {

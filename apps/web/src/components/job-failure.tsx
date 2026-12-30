@@ -1,7 +1,7 @@
 import { AppError } from "@relayrunner/errors";
-import { useQuery } from "@tanstack/react-query";
-import { CatchBoundary } from "@tanstack/react-router";
-import { ChevronDownIcon, ExternalLinkIcon, TriangleAlert } from "lucide-react";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { CatchBoundary, Link } from "@tanstack/react-router";
+import { ChevronDownIcon, ExternalLinkIcon, ServerOffIcon, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { type FailureCause, getJobFailure, type JobFailure } from "@/lib/runs";
@@ -85,12 +85,7 @@ function FailureDetail({
   hideCause: boolean;
   compact: boolean;
 }) {
-  // A failed job's failure doesn't change, so it's read once.
-  const query = useQuery({
-    queryKey: ["job-failure", jobId],
-    queryFn: () => getJobFailure(jobId),
-    staleTime: Infinity,
-  });
+  const query = useQuery(jobFailureQuery(jobId));
   // Undefined while loading.
   const failure = query.data;
   // A retry shows the skeleton again until it answers.
@@ -145,6 +140,56 @@ function FailureDetail({
         </>
       )}
     </>
+  );
+}
+
+// A failed job's failure doesn't change, so it's read once.
+const jobFailureQuery = (jobId: number) => ({
+  queryKey: ["job-failure", jobId],
+  queryFn: () => getJobFailure(jobId),
+  staleTime: Infinity,
+});
+
+/**
+ * Why a cancelled job never ran, when GitHub gave up on finding a runner for it, and how often that
+ * happens to others. Of several jobs, it's about the first one that happened to. Shows nothing until GitHub's own note on the job says so, since a person or a
+ * newer run can cancel a waiting job too.
+ */
+export function NoRunnerNote({ jobs }: { jobs: { id: number }[] }) {
+  const answers = useQueries({
+    queries: jobs.slice(0, 5).map(({ id }) => ({ ...jobFailureQuery(id), retry: false })),
+  });
+  const found = answers.find(({ data }) => data?.noRunner)?.data;
+  if (!found?.noRunner) return null;
+  const { name, noRunner } = found;
+  const runners = noRunner.platform ? `${noRunner.platform} runners` : "runners";
+  const waited =
+    noRunner.waitedMs === null ? "" : ` after ${Math.round(noRunner.waitedMs / 60_000)} minutes`;
+  return (
+    <div className="flex items-start gap-2 text-sm">
+      <ServerOffIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+      <div className="grid gap-1">
+        <p>
+          GitHub couldn't get a runner for {name} and cancelled it{waited}. None of its steps ran,
+          so your code isn't the cause.
+          {noRunner.capacity && ` GitHub says it's short of ${runners}.`}
+        </p>
+        {noRunner.elsewhereOver !== null && (
+          <p>
+            It's not just you: across RelayRunner, more than {noRunner.elsewhereOver}% of jobs on
+            GitHub's {runners} never got one in the last 24 hours.
+          </p>
+        )}
+        <p className="text-muted-foreground">
+          A re-run may wait just as long. To avoid GitHub's {runners}, add a machine or another
+          provider to your{" "}
+          <Link to="/router" className="underline underline-offset-4 hover:text-foreground">
+            runner order
+          </Link>
+          .
+        </p>
+      </div>
+    </div>
   );
 }
 

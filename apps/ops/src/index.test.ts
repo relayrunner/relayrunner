@@ -117,6 +117,8 @@ describe("ops MCP server", () => {
     const { result } = (await response.json()) as { result: { tools: { name: string }[] } };
     expect(result.tools.map((tool) => tool.name)).toEqual([
       "ops_status",
+      "list_problems",
+      "stuck_jobs",
       "find_workspace",
       "find_user",
       "install_health",
@@ -154,6 +156,18 @@ describe("ops MCP server", () => {
       "/api/ops/workspaces?q=acme",
       "/api/ops/me",
       "/api/ops/trace?job=1&run=2",
+    ]);
+  });
+
+  test("filters problems and stuck jobs, and refuses a code that can't be one", async () => {
+    const { env, asked } = fakeEnv({ "/api/ops/problems": {}, "/api/ops/stuck-jobs": {} });
+    await rpc(env, call("list_problems", { code: "RUNNER_OFFLINE", workspace_id: "w1" }));
+    await rpc(env, call("stuck_jobs", { limit: 5 }));
+    const refused = await toolResult(await rpc(env, call("list_problems", { code: "offline" })));
+    expect(refused.isError).toBe(true);
+    expect(asked.filter((path) => path !== "/api/ops/me")).toEqual([
+      "/api/ops/problems?code=RUNNER_OFFLINE&limit=20&workspace=w1",
+      "/api/ops/stuck-jobs?limit=5",
     ]);
   });
 

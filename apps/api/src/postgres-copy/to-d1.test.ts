@@ -1,0 +1,119 @@
+import { describe, expect, test, vi } from "vitest";
+import { overloadedD1 } from "../testing-d1.ts";
+import { onPostgres } from "../testing.ts";
+import {
+  env,
+  query,
+  d1,
+  addRepository,
+  addUsage,
+  usage,
+  back,
+  again,
+  inD1,
+  switchOver,
+  setupCopy,
+} from "../testing-postgres-copy.ts";
+
+describe.skipIf(onPostgres)("copying back to D1", () => {
+  setupCopy();
+
+  test("copies what changed in Postgres, and compares every table", async () => {
+    await addRepository(1);
+    await addUsage(1, "a");
+    await addUsage(2, "b", 1 / 3);
+    await addUsage(3, "c");
+    await switchOver();
+    await query(
+      "update actions_usage set quantity = 0.30000000000000004, sku = 'ünï \"\\\n' where id = 1",
+    );
+    await query("update actions_usage set id = 20 where id = 2");
+    await query("delete from actions_usage where id = 3");
+    await query("update github_repository set private = false, installation_id = 1 where id = 1");
+    expect(await back()).toMatchObject({ changes: 5, saved: 3, deleted: 2, missed: [] });
+    expect(await inD1()).toEqual([
+      { id: 1, sku: 'ünï "\\\n', quantity: 0.1 + 0.2 },
+      { id: 20, sku: "b", quantity: 1 / 3 },
+    ]);
+    expect(await inD1("github_repository", "id, private")).toEqual([{ id: 1, private: 0 }]);
+    expect(await query("select * from d1_changes.list")).toEqual([]);
+    await again();
+    expect(await back()).toMatchObject({ saved: 0, deleted: 0, missed: [] });
+  });
+
+  test("finds and mends what the list missed", async () => {
+    for (let id = 1; id <= 60; id += 1) await addUsage(id, `sku ${id}`);
+    await switchOver();
+    await d1("update actions_usage set quantity = 9 where id = 30");
+    await d1("delete from actions_usage where id = 40");
+    await d1("update actions_usage set id = 100 where id = 50");
+    await again();
+    expect(await back()).toMatchObject({ saved: 3, deleted: 1, missed: ["actions_usage"] });
+    expect(await inD1()).toEqual(await usage());
+  });
+
+  test("says so when it keeps pausing without copying anything", async () => {
+    await switchOver();
+    const { DB } = env;
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const stuck = () =>
+      errors.mock.calls.filter(([line]) => JSON.stringify(line).includes("postgres_copy.stuck"));
+    try {
+      env.DB = overloadedD1(DB, () => Infinity);
+      for (let run = 0; run < 5; run += 1) await back({ pauseMs: 0 });
+      expect(stuck()).toHaveLength(0);
+      await back({ pauseMs: 0 });
+      expect(stuck()).toHaveLength(1);
+      env.DB = DB;
+      await back();
+      expect(await query("select * from d1_copy.pause")).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("rows can swap a unique value", async () => {
+    await addUsage(1, "a");
+    await addUsage(2, "b");
+    await switchOver();
+    for (const [sku, id] of [
+      ["c", 1],
+      ["a", 2],
+      ["b", 1],
+    ])
+      await query("update actions_usage set sku = $1 where id = $2", [sku, id]);
+    expect(await back()).toMatchObject({ leftovers: [] });
+    expect(await inD1()).toMatchObject([{ sku: "b" }, { sku: "a" }]);
+  });
+
+  test("leaves over only the row D1 refuses, and tries it again", async () => {
+    await switchOver();
+    await query("alter table actions_usage drop constraint actions_usage_installation_id_fkey");
+    const add = (id: number, installation: number) =>
+      query(
+        "insert into actions_usage values ($1::int, $2, 1, 'r', $1::int::text, 'u', 0, 0, 0, 0, 0)",
+        [id, installation],
+      );
+    for (let id = 1; id <= 9; id += 1) await add(id, id === 5 ? 55 : 1);
+    expect(await back()).toMatchObject({
+      leftovers: [{ table_name: "actions_usage", rows: 1 }],
+    });
+    expect(await inD1()).toHaveLength(8);
+    await query("update actions_usage set installation_id = 1 where id = 5");
+    expect(await back()).toMatchObject({ leftovers: [] });
+    expect(await inD1()).toHaveLength(9);
+  });
+
+  test("ids in D1 carry on from Postgres's", async () => {
+    await addUsage(1, "a");
+    await switchOver();
+    await query("insert into actions_usage select 50, 1, 1, 'r', 's', 'u', 0, 0, 0, 0, 0");
+    await query("select setval('actions_usage_id_seq', 50)");
+    await query("delete from actions_usage where id = 50");
+    await back();
+    const { meta } = await d1(
+      "insert into actions_usage (installation_id, cycle_start, repository_name, sku, unit_type, quantity, gross_amount, net_amount, created_at, updated_at) values (1, 1, 'r', 's', 'u', 0, 0, 0, 0, 0)",
+    );
+    expect(meta.last_row_id).toBe(51);
+  });
+});

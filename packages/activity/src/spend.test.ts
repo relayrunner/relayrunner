@@ -24,6 +24,9 @@ test("tells a provider's own limit from the one a step sets", () => {
   expect(runningLimitText("Beam", { ...running, plan: true })).toBe(
     "Beam's limit on your account is 30 vCPU at once and 28 were in use",
   );
+  expect(
+    runningLimitText("Quiet Robot", { used: 1, needs: 1, limit: 1, unit: "jobs", plan: true }),
+  ).toBe("Quiet Robot's limit on your account is 1 job at once and 1 was in use");
   expect(runningLimitText("Beam", { ...running, needs: 32, plan: true })).toBe(
     "Beam's limit on your account is 30 vCPU at once and this job needs 32",
   );

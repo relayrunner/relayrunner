@@ -18,6 +18,8 @@ async function answer(read: () => Promise<unknown>) {
 }
 
 const query = z.string().min(2).max(200);
+const workspaceId = z.string().optional().describe("Only this workspace, by id.");
+const limit = z.number().int().min(1).max(100).default(20);
 const feedbackStatus = z.enum(["open", "addressed", "wont_fix"]);
 
 // Changes take two calls: the first only previews (operator/ops-actions.ts in the API).
@@ -36,10 +38,44 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "Production status",
       description:
-        "Production health at a glance: open health issues (failing crons and tasks, broken integrations, skipped runners), webhook dead letters in the last 24 hours, and routing in the last 24 hours. Start here.",
+        "Production health at a glance. Start here. level is ok, warn or bad, and notChecked names any part that couldn't be read. problems lists what's wrong now, ours to fix first, each with a stable code, a level, an owner (us or customer), its workspace, a message and what to do next; confirmed is false while it has failed too few times to alert anyone. older counts by code the ones that have been open over a day with nothing new. stuckJobs counts relay jobs no runner has claimed for over 5 minutes (blockedRelays are ones GitHub won't offer our runners) and routed jobs waiting over 30 minutes. Then webhook dead letters and routing in the last 24 hours.",
       annotations: READ_ONLY,
     },
     () => answer(() => api("/status")),
+  );
+
+  server.registerTool(
+    "list_problems",
+    {
+      title: "Open problems",
+      description:
+        "Every open problem in full, including the older ones ops_status only counts (current false), in the same shape. Filter by code or workspace_id. leftOut says how many more match.",
+      inputSchema: z.object({
+        code: z
+          .string()
+          .regex(/^[A-Z][A-Z0-9_]*$/)
+          .optional()
+          .describe("A code from ops_status, such as RUNNER_OFFLINE."),
+        workspace_id: workspaceId,
+        limit,
+      }),
+      annotations: READ_ONLY,
+    },
+    ({ workspace_id, ...args }) =>
+      answer(() => api("/problems", { ...args, workspace: workspace_id })),
+  );
+
+  server.registerTool(
+    "stuck_jobs",
+    {
+      title: "Stuck jobs",
+      description:
+        "Jobs stuck right now, longest wait first. relays are relay jobs no runner has claimed for over 5 minutes, with how many runners were tried and whether one is waiting now. jobs are routed jobs that have waited over 30 minutes for the runner they were sent to; one may have started if GitHub's webhook got lost. Call job_trace with a job's jobId for its run.",
+      inputSchema: z.object({ workspace_id: workspaceId, limit }),
+      annotations: READ_ONLY,
+    },
+    ({ workspace_id, limit }) =>
+      answer(() => api("/stuck-jobs", { workspace: workspace_id, limit })),
   );
 
   server.registerTool(
@@ -47,7 +83,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "Find a workspace",
       description:
-        "Workspaces whose id, slug, name or GitHub account login contains the query (up to 10), with their GitHub install, members, machines, recent routing and jobs, and open health issues.",
+        "Workspaces whose id, slug, name or GitHub account login contains the query (up to 10), with their GitHub install, members, machines, recent routing and jobs, and open problems (as in list_problems).",
       inputSchema: z.object({ query }),
       annotations: READ_ONLY,
     },
@@ -82,7 +118,7 @@ export function registerTools(server: McpServer, api: OpsApi) {
     {
       title: "Routing health",
       description:
-        "Routing across every workspace over 24 hours or 7 days, as Admin › Routing shows it: totals over time, why relays couldn't route, and the workspaces with failures or long waits.",
+        "Routing across every workspace over 24 hours or 7 days, as Admin › Routing shows it: totals over time, why relays couldn't route, and the workspaces with failures or long waits (up to 20 of each). waitingForMachinesNow counts only jobs sent to self-hosted runners: use stuck_jobs for the rest.",
       inputSchema: z.object({ range: z.enum(["24h", "7d"]).default("24h") }),
       annotations: READ_ONLY,
     },
@@ -177,7 +213,8 @@ export function registerTools(server: McpServer, api: OpsApi) {
     "audit_log",
     {
       title: "Audit log",
-      description: "The latest changes operators applied with these tools, newest first.",
+      description:
+        "The latest changes operators confirmed with these tools, newest first, each saved before it was applied. before is what the change replaced, to put it back. status is applied, failed (nothing changed; error says why) or started, which means it was cut off or hit an error partway and may have been applied: check before trying again.",
       inputSchema: z.object({ limit: z.number().int().min(1).max(100).default(20) }),
       annotations: READ_ONLY,
     },

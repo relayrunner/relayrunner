@@ -1318,6 +1318,8 @@ mod tests {
             hosted_provider_of("quietrobot-performance-4cpu"),
             Some("quietrobot")
         );
+        assert_eq!(hosted_provider_of("zipline"), Some("zipline"));
+        assert_eq!(hosted_provider_of("zipline-4vcpu"), Some("zipline"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 
@@ -1736,6 +1738,7 @@ jobs:
                 ("windows", None, Some(16)),
             ),
             ("bead-large", "bead", ("linux", None, None)),
+            ("zipline-8vcpu", "zipline", ("linux", None, Some(8))),
         ] {
             assert_eq!(shape(label, provider), want, "{label}");
         }

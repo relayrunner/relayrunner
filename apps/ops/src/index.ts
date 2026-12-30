@@ -24,8 +24,12 @@ import { registerTools } from "./tools.ts";
 const RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-resource";
 const VERSION = "0.1.0";
 
-const INSTRUCTIONS =
-  "Operator tools for RelayRunner production. Start with ops_status for overall health. find_workspace and find_user look up accounts, install_health lists broken integrations, routing_health shows routing across workspaces, job_trace follows one run from its pick to where it ran, digest gives the operator digest for any day, and dead_letters lists failed webhooks. The tools that change something (replay_dead_letter, discard_dead_letter, rerun_install_task, set_operator, pause_routing, set_usage_limits, set_plan, check_price_file, reseal_secrets) take two calls: the first only previews and returns a confirm token; show the person the preview and pass the token only once they agree. Applied changes are listed by audit_log. Answers hold people's emails and workspace names: keep them out of public issues, PRs and commits.";
+// Safety first: some clients cut long instructions short.
+const INSTRUCTIONS = [
+  "Operator tools for RelayRunner production. Answers hold people's emails and workspace names: keep them out of public issues, PRs and commits.",
+  "Every tool that changes something takes two calls. The first only previews and returns a confirm token: show the person the preview, and pass the token only once they agree. audit_log lists the changes, how each ended and what it replaced.",
+  "Start with ops_status: what's wrong now, whose it is to fix and the tool to call next. list_problems has the older problems too, and stuck_jobs the jobs no runner has taken. For one job use job_trace, for one customer find_workspace or find_user, for failures to route routing_health, for failed webhooks dead_letters, and for any day's numbers digest.",
+].join("\n\n");
 
 export default {
   async fetch(request, env) {

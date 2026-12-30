@@ -1,17 +1,20 @@
 /**
  * The operator MCP server's changes (apps/ops), each in two steps. Called without a confirmation
  * token, an action only previews: it says what it would change and returns a token. Called again
- * with that token, it applies the change and records it in ops_audit. The token is an HMAC of the
+ * with that token, it records the change in ops_audit and then applies it, so nothing changes without
+ * a record. The token is an HMAC of the
  * operator, the action and its exact arguments, good for this five-minute window and the next, so
  * an agent can't apply something other than what the person saw.
  */
 import { PLAN_IDS, PLANS, type PlanId } from "@relayrunner/billing";
 import { isBillingProvider } from "@relayrunner/providers";
 import { AppError } from "@relayrunner/errors";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
+import { rootCause } from "../db/errors.ts";
 import { schema, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { errorMessage } from "../errors.ts";
 import { findInstallationAndWorkspace } from "../github/installations.ts";
 import { enqueueInstallationTasks } from "../github/installation-queue.ts";
 import { checkPrices } from "../providers/prices/price-check.ts";
@@ -47,16 +50,21 @@ interface ActionContext {
   confirm?: string;
 }
 
+type Preview<P> = { summary: string; before?: unknown } & (P extends undefined
+  ? { plan?: P }
+  : { plan: P });
+
 interface Action<A, P = undefined> {
   args: z.ZodType<A>;
   /**
    * What applying would change, in a sentence, or an error when it can't be applied. An action that
    * works out its change while previewing returns that plan too: runOpsAction previews again right
-   * before apply and hands apply the plan, so apply doesn't fetch it again.
+   * before apply and hands apply the plan, so apply doesn't fetch it again. `before` is what the
+   * change replaces, for the audit log.
    */
-  preview(ctx: ActionContext, args: A): Promise<string | { summary: string; plan: P }>;
+  preview(ctx: ActionContext, args: A): Promise<string | Preview<P>>;
   apply(ctx: ActionContext, args: A, plan: P): Promise<unknown>;
-  /** Refuse the exact same arguments once they were applied, for changes that can't be repeated. */
+  /** Refuse the exact same arguments unless every earlier try failed, for changes that can't be repeated. */
   once?: boolean;
 }
 
@@ -176,9 +184,10 @@ export const OPS_ACTIONS = {
         throw new AppError("INVALID_REQUEST", {
           message: `${user.email} is already ${operator ? "an operator" : "not an operator"}.`,
         });
-      return operator
+      const summary = operator
         ? `Make ${user.email} an operator: Admin in the dashboard and the operator MCP server.`
         : `Remove ${user.email}'s operator role.`;
+      return { summary, before: { operator: isNow } };
     },
     async apply({ db, operatorId }, { userId, operator }) {
       return setUserRole(db, { userId: operatorId }, userId, operator ? "operator" : null);
@@ -200,9 +209,10 @@ export const OPS_ACTIONS = {
         throw new AppError("INVALID_REQUEST", {
           message: `Routing for ${workspace.name} is already ${paused ? "paused" : "on"}.`,
         });
-      return paused
+      const summary = paused
         ? `Pause routing for ${workspace.name}: until resumed, each new job runs on its GitHub-hosted label, and a job without one fails its relay saying routing is paused. Re-runs of jobs that ran on a machine still go to a machine.`
         : `Resume routing for ${workspace.name}: jobs follow its runner order again.`;
+      return { summary, before: { paused: Boolean(pause), reason: pause?.reason ?? null } };
     },
     async apply({ db, operatorId }, { workspaceId, paused, reason }) {
       await setRoutingPaused(
@@ -228,7 +238,7 @@ export const OPS_ACTIONS = {
       z.object({ workspaceId: z.string().min(1), defaults: z.literal(true) }),
     ]),
     async preview({ env, db }, args) {
-      const [workspace, { limits: current, plan }, count] = await Promise.all([
+      const [workspace, { limits: current, own, plan }, count] = await Promise.all([
         namedWorkspace(db, args.workspaceId),
         limitsSource(db, args.workspaceId),
         env.ROUTER.getByName(args.workspaceId).usage(),
@@ -236,7 +246,9 @@ export const OPS_ACTIONS = {
       const next = "defaults" in args ? planUsageLimits(plan.plan) : argsLimits(args);
       const today = count?.day === utcDayKey(Date.now()) ? count.dayCount : 0;
       const whose = "defaults" in args ? ` (the ${PLANS[plan.plan].name} plan's)` : "";
-      return `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+      const summary = `Set ${workspace.name}'s relay limits to ${limitsText(next)}${whose} (now ${limitsText(current)}; ${today.toLocaleString("en-US")} relays so far today, UTC). Past a relay limit, its jobs run on their GitHub-hosted label until the window resets; past the job cap, only finished jobs and runs are stored for the rest of the month. Takes effect within a few minutes.`;
+      // Not `own`: the limits were its plan's, so set_usage_limits with defaults puts them back.
+      return { summary, before: { limits: current, own } };
     },
     async apply({ db, operatorId }, args) {
       if ("defaults" in args) {
@@ -287,7 +299,15 @@ export const OPS_ACTIONS = {
       const override = own
         ? " An operator set its own relay limits, and those still apply until set_usage_limits goes back to defaults."
         : "";
-      return `Move ${workspace.name} to ${name(args.plan)}${until} (now ${now}). Its limits become ${limitsText(planUsageLimits(args.plan))}.${override} Takes effect within a few minutes.`;
+      const summary = `Move ${workspace.name} to ${name(args.plan)}${until} (now ${now}). Its limits become ${limitsText(planUsageLimits(args.plan))}.${override} Takes effect within a few minutes.`;
+      return {
+        summary,
+        before: {
+          plan: current.plan,
+          endsAt: current.endsAt?.toISOString() ?? null,
+          subscribed: current.subscribed,
+        },
+      };
     },
     async apply({ db, operatorId }, args) {
       const endsAt = args.endsAt ? new Date(args.endsAt) : null;
@@ -325,7 +345,8 @@ export const OPS_ACTIONS = {
         balanceMicros(db, args.workspaceId),
       ]);
       const micros = Math.round(args.amountUsd * 100) * 10_000;
-      return `Grant ${usdText(micros)} of balance credit to ${workspace.name} (balance ${usdText(balance)} → ${usdText(balance + micros)}), because: ${args.reason}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`;
+      const summary = `Grant ${usdText(micros)} of balance credit to ${workspace.name} (balance ${usdText(balance)} → ${usdText(balance + micros)}), because: ${args.reason}. Nothing is charged; the workspace's Balance page shows it as credit from RelayRunner.`;
+      return { summary, before: { balanceMicros: balance } };
     },
     async apply({ db, operatorId, confirm }, args) {
       const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(confirm ?? ""));
@@ -390,7 +411,11 @@ export const OPS_ACTIONS = {
         .map((row) => `${row.id} (${row.status}): ${row.summary.slice(0, 80)}`)
         .join("; ");
       const why = note && status !== "open" ? ` with the note "${note}"` : "";
-      return `Mark ${found.length} piece${found.length === 1 ? "" : "s"} of feedback ${label}${why}, for our own records only (the sender isn't told): ${items}.`;
+      const summary = `Mark ${found.length} piece${found.length === 1 ? "" : "s"} of feedback ${label}${why}, for our own records only (the sender isn't told): ${items}.`;
+      return {
+        summary,
+        before: found.map((row) => ({ id: row.id, status: row.status, note: row.note })),
+      };
     },
     async apply({ env, db, operatorId }, { ids, status, note }) {
       await setFeedbackStatus(db, ids, { status, note: note ?? null, operatorId });
@@ -416,7 +441,7 @@ export const OPS_ACTIONS = {
     args: SetFlagArgs,
     async preview({ env, db }, args) {
       const plan = await planFlagChange(env, db, args);
-      return { summary: plan.preview, plan };
+      return { summary: plan.preview, plan, before: plan.before };
     },
     async apply({ env }, { key }, plan: FlagPlan) {
       await writeFlag(env, plan);
@@ -476,34 +501,65 @@ export async function runOpsAction(
         (await crypto.subtle.verify("HMAC", key, mac, message(window - 1))));
     if (!valid) throw new AppError("OPS_CONFIRM_INVALID");
   }
+  const audit = schema.opsAudit;
   if (spec.once) {
     const [done] = await ctx.db
-      .select({ at: schema.opsAudit.at })
-      .from(schema.opsAudit)
-      .where(and(eq(schema.opsAudit.action, name), eq(schema.opsAudit.args, argsJson)))
+      .select({ at: audit.at, status: audit.status })
+      .from(audit)
+      .where(and(eq(audit.action, name), eq(audit.args, argsJson), ne(audit.status, "failed")))
       .limit(1);
     if (done)
       throw new AppError("INVALID_REQUEST", {
-        message: `This was already done on ${done.at.toISOString()}.`,
+        message:
+          done.status === "applied"
+            ? `This was already done on ${done.at.toISOString()}.`
+            : `This was started on ${done.at.toISOString()} and may have been done.`,
       });
   }
   // Run on apply too: what was true at the preview may not be now.
   const previewed = await spec.preview(ctx, args);
-  const { summary, plan } =
+  const { summary, plan, before }: Preview<unknown> =
     typeof previewed === "string" ? { summary: previewed, plan: undefined } : previewed;
   if (!confirm) {
     const mac = await crypto.subtle.sign("HMAC", key, message(window));
     return { preview: summary, confirm: base64url(new Uint8Array(mac)) };
   }
 
-  const result = await spec.apply({ ...ctx, confirm }, args, plan);
-  await ctx.db.insert(schema.opsAudit).values({
+  const id = crypto.randomUUID();
+  await ctx.db.insert(audit).values({
+    id,
     operatorId: ctx.operatorId,
     action: name,
     args: argsJson,
     summary,
+    before: before ?? null,
+    status: "started",
     at: new Date(now),
   });
+  // A record left at "started" still says what was tried, so failing to update it isn't an error.
+  const ended = (outcome: { status: "started" | "applied" | "failed"; error?: string }) =>
+    ctx.db
+      .update(audit)
+      .set(outcome)
+      .where(eq(audit.id, id))
+      .catch((error: unknown) =>
+        log.error("ops.audit_not_updated", "operator action's outcome not saved", {
+          action: name,
+          ...outcome,
+          cause: rootCause(error),
+        }),
+      );
+  let result: unknown;
+  try {
+    result = await spec.apply({ ...ctx, confirm }, args, plan);
+  } catch (error) {
+    await ended({
+      status: changedNothing(error) ? "failed" : "started",
+      error: errorMessage(rootCause(error)),
+    });
+    throw error;
+  }
+  await ended({ status: "applied" });
   log.info("ops.action_applied", "operator action applied", {
     userId: ctx.operatorId,
     action: name,
@@ -511,7 +567,15 @@ export async function runOpsAction(
   return { applied: summary, result };
 }
 
-/** The latest applied actions, newest first. */
+/**
+ * Whether apply's error says it was refused before it changed anything. Others, such as a lost
+ * connection or a 5xx from Flagship, can come after the change was made. An email that didn't send
+ * is taken as not sent, so it can be tried again.
+ */
+const changedNothing = (error: unknown) =>
+  error instanceof AppError && (error.status < 500 || error.code === "EMAIL_NOT_SENT");
+
+/** The latest confirmed actions, newest first, with how each ended. */
 export async function opsAuditLog(db: Db, limit: number) {
   const rows = await db
     .select({
@@ -519,6 +583,9 @@ export async function opsAuditLog(db: Db, limit: number) {
       action: schema.opsAudit.action,
       args: schema.opsAudit.args,
       summary: schema.opsAudit.summary,
+      before: schema.opsAudit.before,
+      status: schema.opsAudit.status,
+      error: schema.opsAudit.error,
       operatorId: schema.opsAudit.operatorId,
       email: schema.user.email,
     })

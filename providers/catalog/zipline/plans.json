@@ -1,0 +1,24 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "Pay as you go",
+      "feeUsd": 0,
+      "included": "12,000 vCPU-min a month",
+      "allowances": [
+        {
+          "minutes": 6000,
+          "unit": "vcpu",
+          "platforms": ["x64"]
+        }
+      ],
+      "limits": "No cap"
+    }
+  ],
+  "note": "The free 12,000 vCPU-minutes are 6,000 minutes on 2 vCPU or 3,000 on 4, and need no card. Once they're used, jobs wait until the organization adds one. Billed by the millisecond with no minimum. Linux x64 only, for organizations.",
+  "platforms": ["x64"],
+  "connectUrl": "https://zipline.fast/docs/quickstart",
+  "free": "12,000 vCPU-min a month",
+  "source": "https://zipline.fast/pricing",
+  "checked": "2026-12-29"
+}

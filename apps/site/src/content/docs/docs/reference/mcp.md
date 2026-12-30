@@ -145,7 +145,7 @@ The server also offers ready-made questions as MCP prompts. In Claude Code they'
 | `list_workflows`      | Recent workflows and which ones are routed                                                            |
 | `list_runs`           | Workflow runs, by repo, workflow, person, branch, trigger or agent                                    |
 | `get_run_jobs`        | One run's jobs and where each ran                                                                     |
-| `get_run_failures`    | Why a run's jobs failed, with the end of each log (read from GitHub)                                  |
+| `get_run_failures`    | Why a run's jobs failed or never got a runner, with the end of each log (read from GitHub)            |
 | `list_activity`       | The activity log, including where each job was routed and why                                         |
 | `get_usage`           | Short jobs, round-up cost, check savings, Actions minutes, PR minutes                                 |
 | `get_job_times`       | Typical job durations per runner                                                                      |

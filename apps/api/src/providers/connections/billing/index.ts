@@ -8,6 +8,7 @@ import { depot } from "./depot.ts";
 import { groundbox } from "./groundbox.ts";
 import { jog } from "./jog.ts";
 import { namespace } from "./namespace.ts";
+import { quietrobot } from "./quietrobot.ts";
 import { runloft } from "./runloft.ts";
 import type { BillingAdapter } from "./types.ts";
 import { ubicloud } from "./ubicloud.ts";
@@ -23,6 +24,7 @@ export const ADAPTERS: Record<BillingProviderId, BillingAdapter> = {
   groundbox,
   jog,
   namespace,
+  quietrobot,
   runloft,
   ubicloud,
   warpbuild,

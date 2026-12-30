@@ -160,6 +160,29 @@ describe("ProviderTakeover", () => {
     expect(retry).toEqual({ kind: "provider_missed", runner: "other", status: "requested" });
   });
 
+  test("stops without an error when the run was deleted before its re-run", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const actual = await vi.importActual<typeof import("../github/actions-api.ts")>(
+      "../github/actions-api.ts",
+    );
+    github.runAttemptStatus.mockImplementation(actual.runAttemptStatus);
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({ message: "Not Found" }, { status: 404 }));
+    try {
+      await takeover.start({ ...work, mistaken: true });
+      await state.ctx.storage.deleteAlarm();
+      await takeover.alarm();
+      expect(fetched).toHaveBeenCalledOnce();
+      expect(state.alarm()).toBeNull();
+      expect(github.rerunJob).not.toHaveBeenCalled();
+      expect(logged).not.toHaveBeenCalled();
+    } finally {
+      fetched.mockRestore();
+      logged.mockRestore();
+    }
+  });
+
   const addRelay = async (conclusion: string, runner: string | null) => {
     const now = Date.now();
     await env.DB.prepare("update workflow_job set conclusion = 'success' where id = 41").run();
@@ -345,6 +368,7 @@ describe("ProviderTakeover", () => {
     await takeover.start({ ...work, queuedAt });
     github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
     await takeover.alarm();
+    expect(providerSeen).toHaveBeenCalledWith("groundbox", 1, 7);
     expect(runner.complete).not.toHaveBeenCalled();
     expect(providerMissed).not.toHaveBeenCalled();
     expect(state.data.get("phase")).toBe("takeover");

@@ -91,7 +91,7 @@ export function waitingJobsQuery(now: number) {
     order by ${j.updatedAt}`;
 }
 
-async function waitingJobs(db: Db, now: number) {
+export async function waitingJobs(db: Db, now: number) {
   const rows = await db.all<WaitingJob>(waitingJobsQuery(now));
   return Map.groupBy(
     rows.filter((row) => row.step),
@@ -192,12 +192,15 @@ export async function longWaitAlerts(
 /** The runner order step most of the jobs wait for. */
 const mainStep = (jobs: WaitingJob[]) => mostCommon(jobs.map((job) => job.step))[0]!;
 
+/** What jobs waiting for a runner order step wait for. */
+export const waitedRunners = (step: string) =>
+  step === "machine"
+    ? "self-hosted runners"
+    : `${RUNNER_LABELS[step as RunnerKey] ?? "their"} runners`;
+
 /** An open long wait in words, from its issue alone: the step most of the jobs wait for. */
 export function openLongWait(step: string) {
-  const runners =
-    step === "machine"
-      ? "self-hosted runners"
-      : `${RUNNER_LABELS[step as RunnerKey] ?? "their"} runners`;
+  const runners = waitedRunners(step);
   return {
     title: `Jobs have waited a long time for ${runners}`,
     body: `At the last check, 3 or more jobs had each waited over 30 minutes for a runner, or one over 2 hours, most of them for ${runners}. The runners may be busy, stuck or at a limit on the account. See which jobs are queued, and add or fix a later step in the runner order so new jobs can go there.`,

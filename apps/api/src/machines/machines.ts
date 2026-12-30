@@ -609,7 +609,8 @@ function base64Url(bytes: Uint8Array) {
 /**
  * Revokes every live machine `where` matches: the token stops working (its hash is dropped, so it
  * can never match again), each machine logs `machine.revoked` with the actor, and its open
- * MachineLink socket closes, ending any running job. Returns the machines it revoked.
+ * MachineLink socket closes, which makes its CLI stop the jobs it's running. Returns the machines
+ * it revoked.
  */
 export async function revokeMachines(env: Env, db: Db, where: SQL, actorUserId: string | null) {
   const machines = await db

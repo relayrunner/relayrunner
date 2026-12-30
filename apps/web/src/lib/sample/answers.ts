@@ -208,23 +208,25 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/provider-account$/, () => sampleProviderAccount()],
   [/^\/admin\/provider-account\/([^/]+)$/, ([, id]) => sampleProviderAccount({}, id)],
   // How RelayRunner calls the provider: a saved URL (Provider API providers only), and which key
-  // (never the key itself). Groundbox stands in for a provider with its own adapter.
+  // (never the key itself). Groundbox and PC Place have their own adapters; PC Place has no key yet.
   [
     /^(\/admin)?\/provider-account(\/[^/]+)?\/api$/,
     ([, , id]) =>
-      id === "/groundbox"
-        ? {
-            kind: "adapter",
-            baseUrl: null,
-            keyHint: "3f9a",
-            updatedAt: Date.now() - 2 * 86_400_000,
-          }
-        : {
-            kind: "api",
-            baseUrl: "https://api.example.com/v1/partners/relayrunner",
-            keyHint: "3f9a",
-            updatedAt: Date.now() - 2 * 86_400_000,
-          },
+      id === "/pcplace"
+        ? { kind: "adapter", baseUrl: null, keyHint: null, updatedAt: null }
+        : id === "/groundbox"
+          ? {
+              kind: "adapter",
+              baseUrl: null,
+              keyHint: "3f9a",
+              updatedAt: Date.now() - 2 * 86_400_000,
+            }
+          : {
+              kind: "api",
+              baseUrl: "https://api.example.com/v1/partners/relayrunner",
+              keyHint: "3f9a",
+              updatedAt: Date.now() - 2 * 86_400_000,
+            },
   ],
   [
     /^\/me\/deletion$/,

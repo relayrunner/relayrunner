@@ -37,6 +37,8 @@ Laptops and personal runners count here, unlike in the offline email. Time a job
 
 The email's subject names the provider, such as "Depot isn't starting your jobs". The Router [skips that runner type](/docs/concepts/routing#when-a-provider-stops-picking-up-jobs) and sends new jobs to the next step in your runner order. It tries the provider again with one job at a time, and the alert clears once a job starts there. If nothing else in your order can take a job, it still goes to that provider as a last resort.
 
+When many jobs across RelayRunner on the same kind of runner aren't starting either, the alert says so: more than 10% or more than 20% of them in the last 24 hours. That points to the provider. It can take a while to show in a new outage, because it only counts jobs that have ended. [How that's worked out](/docs/reference/privacy#platform-wide-numbers).
+
 Check the provider's status page first, then your plan limits and billing there. If it goes on, turn the step off on the Router page or add another provider after it. The alert also clears a day after the last job was sent there.
 
 ## Post alerts to a chat

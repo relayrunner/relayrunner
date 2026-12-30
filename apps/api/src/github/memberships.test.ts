@@ -55,6 +55,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
@@ -381,6 +382,12 @@ describe("membership from GitHub (#317)", () => {
         })
         .where(eq(schema.account.userId, userId));
       vi.spyOn(console, "warn").mockImplementation(() => {});
+      // No other request will renew this token. Advance through the waits for its write.
+      // Keep real timers for the Postgres driver's connection pool.
+      if (!testing.onPostgres)
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }).setTimerTickMode(
+          "nextTimerAsync",
+        );
       const otherFetch = globalThis.fetch;
       vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input);

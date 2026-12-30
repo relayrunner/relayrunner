@@ -1,0 +1,20 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "zipline",
+  "name": "Zipline",
+  "summary": "Linux x64 runners for GitHub Actions from 2 to 64 vCPU, billed by the millisecond.",
+  "labels": "zipline, zipline-<n>vcpu, zipline-<n>vcpu-ubuntu-2404",
+  "example": "zipline-4vcpu",
+  "setup": "Sign in to Zipline with GitHub, install its GitHub App on your organization and choose the repositories it may serve. Its runners don't take personal accounts' repos yet.",
+  "dashboardUrl": "https://zipline.fast/app",
+  "docsUrl": "https://zipline.fast/docs",
+  "hidden": true,
+  "billedBySecond": {
+    "source": "https://zipline.fast/docs/billing"
+  },
+  "routing": {
+    "labelPrefixes": ["zipline-"],
+    "appSlug": "zipline-?ci",
+    "skipsPersonalAccounts": true
+  }
+}

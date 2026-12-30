@@ -44,9 +44,11 @@ import {
   type RunningMax,
 } from "@relayrunner/runner-order";
 import {
+  BILLING_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
   isApiProvider,
+  isBillingProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
@@ -155,6 +157,7 @@ export function RunnerOrderEditor({
   accounts,
   freeMinutes = {},
   rejectedTokens = [],
+  oneJobProviders = [],
   lowBalance = [],
   installedApps = null,
   spend = null,
@@ -191,6 +194,8 @@ export function RunnerOrderEditor({
   freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
+  /** Providers that get one job at a time, as no working key shows the account can run more. */
+  oneJobProviders?: readonly string[];
   /** Partner providers whose runner the balance can't cover, so their steps warn. */
   lowBalance?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
@@ -324,9 +329,16 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => !installedApps.includes(id) && !byBalance(id))
     : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
-  // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
-  // account, behind `provider-api`.
-  const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
+  // behind `provider-modal`, and ones on RelayRunner's own account (the mock, PC Place), behind
+  // `provider-api`. PC Place is only offered once its balance method is on, and while it's Hidden
+  // only to operators, like the clouds above.
+  const apiOn = useFlag("provider-api");
+  const pcplace = providerInfo("pcplace");
+  const sandboxOn = {
+    modal: useFlag("provider-modal"),
+    mock: apiOn,
+    pcplace: apiOn && pcplace.methods.balance === true && (operator || pcplace.status === "live"),
+  };
   const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
   return (
@@ -378,6 +390,7 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
+                      oneJob={oneJobProviders.includes(step.key)}
                       balanceLow={
                         lowBalance.includes(step.key) &&
                         (isApiProvider(step.key) || viaBalance(step.key, installedApps))
@@ -477,6 +490,7 @@ export function RunnerOrderEditor({
                     runner={id}
                     note={id === "modal" ? "Sandboxes in your own Modal account" : undefined}
                     method={id === "modal" ? undefined : "balance"}
+                    hidden={id === "pcplace" && providerInfo(id).status !== "live"}
                     disabled={steps.some((step) => step.key === id)}
                     onSelect={() => addStep(id)}
                   />
@@ -776,6 +790,7 @@ function StepRow({
   machines,
   freeMinutes,
   tokenRejected,
+  oneJob,
   balanceLow,
   spend,
   method,
@@ -810,6 +825,8 @@ function StepRow({
   freeMinutes: FreeMinutesByProvider;
   /** The provider stopped accepting its account link's token. */
   tokenRejected: boolean;
+  /** The Router sends the provider one job at a time, as nothing says it can run more. */
+  oneJob: boolean;
   /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
   balanceLow: boolean;
   /** The usage method the step runs its provider through, or null for none to show. */
@@ -866,6 +883,9 @@ function StepRow({
     // The row between two steps says the wait; the last step has no row after it.
     (running || maxWaitOf(step) !== undefined) && index === count - 1
       ? "Add a runner below this one to take new jobs while this one is busy."
+      : null,
+    oneJob
+      ? "Gets one job at a time, until a connected key shows your account can run more."
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
@@ -2100,12 +2120,16 @@ function freeMinutesWarning(
 /** A step whose provider stopped accepting its token, whether or not the step has a limit. */
 function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const label = RUNNER_LABELS[key];
-  const lost =
-    key === "boat" || key === "beam" || key === "bead" || key === "runloft"
-      ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
-      : isFreeMinutesProvider(key)
-        ? "so its free minutes aren't counted."
-        : "so its usage isn't read.";
+  const billing = isBillingProvider(key) ? BILLING_PROVIDERS[key] : null;
+  const lost = billing?.oneJobWithoutKey
+    ? "so it gets one job at a time."
+    : key === "boat"
+      ? "so public repos' jobs skip it."
+      : billing?.limitsOnly
+        ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
+        : isFreeMinutesProvider(key)
+          ? "so its free minutes aren't counted."
+          : "so its usage isn't read.";
   return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 

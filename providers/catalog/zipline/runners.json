@@ -1,0 +1,52 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://zipline.fast/docs/sizes",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "zipline-2vcpu"
+        },
+        {
+          "label": "zipline-4vcpu"
+        },
+        {
+          "label": "zipline-8vcpu"
+        },
+        {
+          "label": "zipline-16vcpu"
+        },
+        {
+          "label": "zipline-24vcpu"
+        },
+        {
+          "label": "zipline-28vcpu"
+        },
+        {
+          "label": "zipline-32vcpu"
+        },
+        {
+          "label": "zipline-48vcpu"
+        },
+        {
+          "label": "zipline-64vcpu"
+        }
+      ]
+    }
+  ],
+  "auto": {
+    "linux": {
+      "2": "zipline-2vcpu-ubuntu-2404",
+      "4": "zipline-4vcpu-ubuntu-2404",
+      "8": "zipline-8vcpu-ubuntu-2404",
+      "16": "zipline-16vcpu-ubuntu-2404",
+      "24": "zipline-24vcpu-ubuntu-2404",
+      "28": "zipline-28vcpu-ubuntu-2404",
+      "32": "zipline-32vcpu-ubuntu-2404",
+      "48": "zipline-48vcpu-ubuntu-2404",
+      "64": "zipline-64vcpu-ubuntu-2404"
+    }
+  },
+  "quote": "zipline-2vcpu"
+}

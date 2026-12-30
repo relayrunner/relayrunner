@@ -1,0 +1,40 @@
+name: Install workspace dependencies
+description: Use the repo's Node and pnpm versions and reuse the installed workspace across CI jobs.
+inputs:
+  modules:
+    description: Workspace directories to restore and save together
+    default: |
+      ~/.cache/node/corepack
+      node_modules
+      apps/*/node_modules
+      packages/*/node_modules
+      providers/*/node_modules
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        # Use the runner's installed Node 24. The SQLite test helpers need at least 24.16.
+        node-version: ">=24.16 <25"
+        package-manager-cache: false
+    - run: corepack enable pnpm
+      shell: bash
+    # Cache pnpm and the linked workspace. The bin scripts contain absolute paths,
+    # so reuse them only at the same checkout path with matching manifests.
+    - uses: actions/cache/restore@v5
+      id: modules
+      with:
+        path: ${{ inputs.modules }}
+        key: modules-${{ runner.os }}-${{ runner.arch }}-${{ github.workspace }}-${{ hashFiles('.nvmrc', 'package.json', 'apps/*/package.json', 'packages/*/package.json', 'providers/*/package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
+    # One job still verifies the frozen lockfile on every run.
+    - run: pnpm install --frozen-lockfile
+      if: github.job == 'lint' || steps.modules.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        HUSKY: "0"
+    # One writer, before any build or test generates files under node_modules.
+    - uses: actions/cache/save@v5
+      if: github.job == 'lint' && steps.modules.outputs.cache-hit != 'true'
+      with:
+        path: ${{ inputs.modules }}
+        key: ${{ steps.modules.outputs.cache-primary-key }}
