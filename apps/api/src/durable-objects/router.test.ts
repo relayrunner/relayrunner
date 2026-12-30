@@ -1082,6 +1082,20 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await woken.route(hosted(2))).toMatchObject({ step: "github" });
     });
 
+    test("a pick cut off before its answer was stored can reclaim the last slot", async () => {
+      await setOrder({ jobs: 1 });
+      const pick = { ...hosted(1), routeId: "000000000001" };
+      expect(await router.route(pick)).toMatchObject({ step: "depot" });
+      // The hold was saved, but the caller lost the answer and the Router restarted.
+      state.data.set(`asked:${pick.routeId}`, { at: Date.now() });
+      const restarted = new Router(state.ctx as never, env);
+      expect(await restarted.route(pick)).toMatchObject({ step: "depot" });
+      expect(await restarted.route(hosted(2))).toMatchObject({
+        step: "github",
+        skipped: [{ running: { used: 1 } }],
+      });
+    });
+
     test("a job another step takes gives its room back", async () => {
       const limited = { key: "depot", maxRunning: { jobs: 1 } };
       const spent = { ...limited, spendLimit: { usd: 1 } };
@@ -2306,6 +2320,23 @@ describe("Router: a machine that goes offline after the pick", () => {
     expect(run).toHaveBeenCalledOnce();
     expect(run.mock.calls[0]![0].route).toMatchObject({ id: routeId, jobId: 42 });
     expect(state.data.has(`wait:${routeId}`)).toBe(false);
+  });
+
+  test("duplicate cancellation while disconnected frees the slot for the next job", async () => {
+    const first = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(first, queued(1, 42));
+    online = false;
+    await router.requeue(first);
+    await router.requeue(first);
+    expect(dropHold).toHaveBeenCalledExactlyOnceWith(first);
+    await router.dropWaiting(first, queued(1, 42));
+    await router.dropWaiting(first, queued(1, 42));
+    expect(await router.claim(first, queued(1, 42))).toBeNull();
+    online = true;
+    await router.alarm();
+    expect(run).not.toHaveBeenCalled();
+    expect([...state.data.keys()].filter((key) => /^(wait|route):/.test(key))).toEqual([]);
+    expect(await router.route(job(2))).toMatchObject({ step: "machine", skipped: [] });
   });
 
   test("a waiting job sent to a machine that just went offline stays in line", async () => {

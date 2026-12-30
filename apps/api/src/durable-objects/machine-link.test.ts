@@ -43,7 +43,7 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
 const minting = vi.hoisted(() => ({ during: vi.fn() }));
 vi.mock("../routing/machine-runner.ts", () => ({
   mintMachineRunner: async () => {
-    minting.during();
+    await minting.during();
     return {
       jit: { runnerId: 99, encodedJitConfig: "jit" },
       scope: { kind: "repo", repo: "leonel/cabal" },
@@ -650,6 +650,25 @@ describe("MachineLink: sending a job to the machine", () => {
   beforeEach(() => {
     minting.during.mockReset();
     github.deleteRunner.mockReset();
+  });
+
+  test("redelivery during registration and after reconnect mints just one live runner", async () => {
+    const ws = socket();
+    const state = memoryCtx();
+    const ctx = { ...state.ctx, getWebSockets: () => [ws] };
+    const link = new MachineLink(ctx as never, (await createTestEnv()) as never);
+    const send = () => link.run({ route, workspaceId: "w1" });
+    minting.during.mockImplementationOnce(async () => {
+      expect(await send()).toBe("already_sent");
+      ws.readyState = WebSocket.CLOSED;
+    });
+    expect(await send()).toBe("offline");
+    expect(github.deleteRunner).toHaveBeenCalledOnce();
+    ws.readyState = WebSocket.OPEN;
+    expect(await send()).toBe("sent");
+    expect(await send()).toBe("already_sent");
+    expect(minting.during).toHaveBeenCalledTimes(2);
+    expect(ws.send).toHaveBeenCalledOnce();
   });
 
   test("a machine that drops while its runner is minted is offline, and the next try sends", async () => {

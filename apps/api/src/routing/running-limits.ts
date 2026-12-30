@@ -313,6 +313,12 @@ export class RunningRoom {
     this.holds.delete(pick);
   }
 
+  /** A pick interrupted after settle but before saving its answer will walk the order again. */
+  async undo(pick: string) {
+    await this.load();
+    if (this.holds.delete(pick)) await this.storage.put(HOLDS_KEY, this.holds);
+  }
+
   /** Ends a pick: `label` is the provider's label its job went to, or null when it went elsewhere. */
   async settle(pick: string, runId: number, label: string | null) {
     const now = Date.now();

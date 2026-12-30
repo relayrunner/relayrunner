@@ -606,6 +606,7 @@ export class Router extends AppObject {
   // answer. Nobody got its label, so no job is on it. A lease's hold, or a machine's with no route
   // stored yet, is taken again under the same id, or lapses.
   private async undoPick(routeId: string) {
+    await this.runningRoom.undo(routeId);
     const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
     const sandboxes = await this.ctx.storage.list({ prefix: SANDBOX_KEY });
     await this.deleteKeys([
@@ -670,7 +671,7 @@ export class Router extends AppObject {
 
   // Walks the order, then ends the hold the walk may have placed (RunningRoom), even if it failed.
   private async decide(job: PickedJob): Promise<RouteDecision> {
-    const pick = crypto.randomUUID();
+    const pick = job.routeId ?? newRouteId();
     let sentTo: string | null = null;
     try {
       const decision = await this.walkOrder(job, pick);
