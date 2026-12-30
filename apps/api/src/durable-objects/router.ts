@@ -21,14 +21,6 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
-import {
-  readRunloftAccount,
-  RUNLOFT_TTL_MS,
-  runloftCredit,
-  runloftHeld,
-  type RunloftReading,
-  runloftSeen,
-} from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
 import type { MinutesUsage } from "../routing/minutes-rule.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
@@ -446,7 +438,6 @@ export class Router extends AppObject {
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
-  private runloft = new Recent<string, RunloftReading | null>(1);
   // The accounts of the providers in src/providers/limits.
   private accounts = new ProviderAccounts(this.env, this.ctx.storage);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -779,12 +770,6 @@ export class Router extends AppObject {
         () => readAvreaMinutes(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
-    // Runloft's balance, when the workspace connected it. A failed read is reused too, so jobs don't
-    // each wait on a Runloft that isn't answering.
-    const runloftAccount = () =>
-      this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
-        readRunloftAccount(this.env, db, job.workspaceId),
-      );
     // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
     const oldLimits = new Set<HostedProviderId>();
     const accountLimits = async (key: HostedProviderId) => {
@@ -866,16 +851,6 @@ export class Router extends AppObject {
         blacksmithMinutes(db, job.workspaceId),
       );
     };
-    // Whether the workspace's Runloft balance covers the job.
-    const runloftRoom = async (label: string): Promise<Omit<SkippedStep, "key"> | null> => {
-      const reading = await runloftAccount();
-      if (!reading) return null;
-      await this.runningRoom.load();
-      const room = this.runningRoom.place(pick, job.runId, label, [
-        { seen: runloftSeen(reading), limitOn: (held) => runloftCredit(reading, held, label) },
-      ]);
-      return room && { reason: "provider_full", room };
-    };
     const walked = await decideRoute(
       walk,
       // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
@@ -922,8 +897,7 @@ export class Router extends AppObject {
       async (key) => {
         const account = await accountLimits(key);
         if (account) return account.held ?? null;
-        if (key === "groundbox") return groundboxHeld(await groundboxAccount());
-        return key === "runloft" ? runloftHeld(await runloftAccount()) : null;
+        return key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null;
       },
       (key, peek) =>
         this.checkAccess(
@@ -963,8 +937,7 @@ export class Router extends AppObject {
       },
       async (key, label, max) => {
         const account = key === "github" ? null : await accountLimits(key);
-        const full = await this.fullAt(db, pick, job, key, label, max, account);
-        return !full && key === "runloft" ? runloftRoom(label) : full;
+        return this.fullAt(db, pick, job, key, label, max, account);
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
