@@ -209,6 +209,18 @@ Connect Runloft on its Connection tab (**Providers › Runloft › Connection**)
 
 When no later step can take the job, it waits in Runloft's queue. Without a connection, or if Runloft can't be reached or stops accepting the token, a Runloft step takes every job it can.
 
+## When Quiet Robot is full
+
+Without a card, Quiet Robot runs one job at a time, for up to 2 hours a day, and new accounts get $1 of usage. With a card, up to 125 jobs run at once. Past a limit or out of credit, Quiet Robot leaves new jobs queued.
+
+The Router sends Quiet Robot one job at a time, and the rest to the next step, until a connected key shows your account can run more. A higher [running limit](#limit-running-jobs) on the step doesn't change that. If you have a card on Quiet Robot, connect it to run more than one job at once.
+
+Connect Quiet Robot on its Connection tab (**Providers › Quiet Robot › Connection**) with a Read-only API key. The Router then sends a job to the next step when your account is at its limit, or when Quiet Robot has left another job waiting for the same room for more than a minute. It also skips Quiet Robot while you're out of credit, or while every connection there that covers the job's repo is turned off.
+
+Without a card, a key lasts 7 days at most. Once it ends, jobs keep going to Quiet Robot one at a time, but the Router can't see your credit or whether the day's 2 hours are used, so a job can wait there. Paste a new key to check them again, or add a card on Quiet Robot first for a key that lasts. If Quiet Robot can't be reached, the Router goes by the plan it last read.
+
+When no later step can take the job, it waits in Quiet Robot's queue. While you're out of credit or the connection is off, it fails with that reason instead.
+
 ## Groundbox usage
 
 Connect Groundbox on its Connection tab (**Providers › Groundbox › Connection**) with a Groundbox API key that has only the `account:read` and `billing:read` scopes. RelayRunner then tracks your Groundbox usage from Groundbox's own numbers: minutes used this month (the Free plan includes 3,000, plus $5 of credit), what each job cost, and your spend.
