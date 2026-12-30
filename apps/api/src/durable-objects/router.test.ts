@@ -636,7 +636,7 @@ describe("Router: jobs wait for a full machine", () => {
       const [{ createdAt }] = await createDb(env.DB).select().from(schema.providerConnection);
       state.data.set("provider-limits:beam", {
         keySavedAt: createdAt.getTime(),
-        rooms: [{ unit: "jobs", limit: 2 }],
+        rooms: [{ unit: "jobs", limit: 2, at: Date.now() }],
       });
       readAccount.mockRejectedValue(new ProviderBusyError("429 from Beam", 90));
       vi.spyOn(console, "warn").mockImplementation(() => {});
