@@ -568,12 +568,13 @@ export class ProviderRunner extends AppObject {
     // Every answer but a 202 is followed by a DELETE, so a start the provider half made is
     // stopped; only a lease it already cancelled isn't. No answer: it may have started anyway.
     const unanswered = refused.outcome === "no_answer";
-    await this.patch(requestId, () => ({
+    await this.patch(requestId, (current) => ({
       phase: "done",
       deadlineAt: undefined,
       ...(!leaseCancelled(result) && {
         cancel: {
-          reason: unanswered ? ("not_online" as const) : ("not_needed" as const),
+          // The job can end before the provider answers, which is then why it's cancelled.
+          reason: current.cancel?.reason ?? (unanswered ? "not_online" : "not_needed"),
           firstAt: answeredAt,
           nextAt: answeredAt,
           tries: 0,

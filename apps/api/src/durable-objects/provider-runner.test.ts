@@ -983,6 +983,30 @@ describe("ProviderRunner", () => {
     expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
   });
 
+  test.each([
+    ["before", false],
+    ["after", true],
+  ])(
+    "a refusal %s the provider confirms the cancel preserves the job's cancellation",
+    async (_when, confirmed) => {
+      api.startRunner.mockImplementationOnce(async () => {
+        await runner.completed(42, "cancelled", null);
+        if (confirmed) await runner.alarm();
+        return startAnswer(429, null);
+      });
+      await start();
+      await runner.alarm();
+      // The refused start is still followed by a cancel of its own.
+      expect(api.cancelRunner).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+      expect(await row()).toMatchObject({
+        state: "cancelled",
+        cancelReason: "job_cancelled",
+        refusal: expect.any(String),
+      });
+    },
+  );
+
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
     await start();
     await runner.completed(42, "success", label);
