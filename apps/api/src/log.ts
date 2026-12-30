@@ -267,6 +267,7 @@ const API_EVENTS = [
   "provider_api.start",
   "provider_api.cancel",
   "provider_api.release",
+  "provider_api.config_read",
   "provider_api.not_online",
   "provider_api.record_failed",
   "provider_api.stale",

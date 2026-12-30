@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
 }));
 // On: the adapter has release(), as one whose machine outlives its runner does.
 const releasing = vi.hoisted(() => ({ on: false }));
+const fetching = vi.hoisted(() => ({ on: false }));
 vi.mock("../github/workspace-token.ts", () => ({
   workspaceInstallationToken: github.token,
 }));
@@ -90,6 +91,7 @@ vi.mock("../providers/compute/adapters.ts", () => ({
             api.cancelRunner(a, id, reason, ...ref.filter((r) => r !== undefined)),
           usage: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
             api.runnerUsage(a, id, ...ref.filter((r) => r !== undefined)),
+          ...(fetching.on && { fetchesJitConfig: true }),
           ...(releasing.on && {
             release: (_ctx: unknown, a: unknown, id: string, ...ref: unknown[]) =>
               api.releaseRunner(a, id, ...ref.filter((r) => r !== undefined)),
@@ -183,6 +185,7 @@ describe("ProviderRunner", () => {
     receipts.fail = 0;
     purchases.fail = 0;
     releasing.on = false;
+    fetching.on = false;
     api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
@@ -279,6 +282,31 @@ describe("ProviderRunner", () => {
     const { requestId } = (await row())!;
     expect(api.releaseRunner).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
     expect(api.runnerUsage).toHaveBeenCalledWith(expect.anything(), requestId, "bx_23456789");
+  });
+
+  test("lets a machine read its runner's config once, when the adapter can't carry it", async () => {
+    fetching.on = true;
+    await start();
+    const { jitConfigSource } = api.startRunner.mock.calls[0]![1].github;
+    expect(jitConfigSource.url).toMatch(new RegExp(`/api/runner-config/${label}$`));
+    expect(await runner.takeJitConfig(`rcfg_${"0".repeat(64)}`)).toBeNull();
+    expect(await runner.takeJitConfig(jitConfigSource.token)).toBe("jit2");
+    expect(await runner.takeJitConfig(jitConfigSource.token)).toBeNull();
+  });
+
+  test("drops an unread config once the lease stops waiting for its runner", async () => {
+    fetching.on = true;
+    await start();
+    const { jitConfigSource } = api.startRunner.mock.calls[0]![1].github;
+    at(now + ONLINE_DEADLINE_MS);
+    await runner.alarm();
+    expect(await runner.takeJitConfig(jitConfigSource.token)).toBeNull();
+  });
+
+  test("keeps no config for an adapter that carries it", async () => {
+    await start();
+    expect(api.startRunner.mock.calls[0]![1].github).not.toHaveProperty("jitConfigSource");
+    expect(JSON.stringify([...state.data.values()])).not.toContain("jit2");
   });
 
   test("a job's end asks nothing more of an adapter without release()", async () => {

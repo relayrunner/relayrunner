@@ -61,6 +61,8 @@ import {
   placeHold,
   routeHoldId,
 } from "../holds.ts";
+import { sha256Hex } from "../sha256.ts";
+import { jitConfigSource } from "../providers/compute/jit-config-source.ts";
 import { insertPurchase, purchaseRow } from "../purchases.ts";
 import { receiptJobCost } from "../ingest/job-cost.ts";
 import { applyMark, markJobDirty } from "../ingest/job-rollup-dirty.ts";
@@ -135,6 +137,9 @@ interface Request {
   // The provider's own id for the machine, from its start answer, handed back on every later call
   // (a provider may stop listing a machine once it ends, but still answer for it by id).
   providerRef?: string;
+  // The runner's JIT config, for a machine that reads it itself (the adapter's fetchesJitConfig):
+  // kept until it's read once, or until the lease no longer waits for its runner.
+  handoff?: { tokenHash: string; jitConfig: string };
   job?: QueuedOnLabel;
   // The GitHub account the receipt is kept under, read when the request was recorded.
   githubAccountId?: number;
@@ -292,6 +297,23 @@ export class ProviderRunner extends AppObject {
     } finally {
       this.lateStarts.delete(queued.jobId);
     }
+  }
+
+  /**
+   * The JIT config behind a lease's `jitConfigSource`, for the machine that holds its token. It
+   * answers once: the job's own steps can't read it again.
+   */
+  async takeJitConfig(token: string): Promise<string | null> {
+    const tokenHash = await sha256Hex(token);
+    const state = await this.read();
+    const request = state?.requests.find((r) => r.handoff?.tokenHash === tokenHash);
+    if (!state || !request?.handoff) return null;
+    await this.patch(request.requestId, () => ({ handoff: undefined }));
+    log.info("provider_api.config_read", "a machine read its runner's config", {
+      ...ids(state.job, request),
+      sinceStartMs: Date.now() - request.startedAt,
+    });
+    return request.handoff.jitConfig;
   }
 
   /** GitHub handed a runner on the label its job. */
@@ -493,6 +515,7 @@ export class ProviderRunner extends AppObject {
         refused: { outcome: "failed", code: "record_unavailable" },
       };
     }
+    const source = account.adapter.fetchesJitConfig ? jitConfigSource(this.env, job.label) : null;
     const request: Request = {
       requestId,
       runnerId: runner.runnerId,
@@ -510,6 +533,9 @@ export class ProviderRunner extends AppObject {
         incrementSeconds: price.incrementSeconds,
       },
       deadlineAt: startedAt + START_DEADMAN_MS,
+      ...(source && {
+        handoff: { tokenHash: await sha256Hex(source.token), jitConfig: runner.jitConfig },
+      }),
       ...(queued && { job: queued }),
       ...(githubAccountId !== null && { githubAccountId }),
     };
@@ -526,7 +552,7 @@ export class ProviderRunner extends AppObject {
     const result = await account.adapter.start(
       adapterContext(),
       account.account,
-      leaseFor(spec, requestId, account.customer),
+      leaseFor(spec, requestId, account.customer, startedAt, source ?? undefined),
     );
     const answeredAt = Date.now();
     const waitMs = answeredAt - startedAt;
@@ -1199,6 +1225,8 @@ export class ProviderRunner extends AppObject {
     const requests = state.requests.map((r) => {
       if (r.requestId !== requestId) return r;
       const next = { ...r, ...change(r) } as Record<string, unknown>;
+      // A runner that took its job, or never will, has no more use for its config.
+      if (next.phase === "online" || next.phase === "done") delete next.handoff;
       for (const key of Object.keys(next)) if (next[key] === undefined) delete next[key];
       return next as unknown as Request;
     });

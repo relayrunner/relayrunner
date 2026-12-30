@@ -66,6 +66,9 @@ const lease: Lease = {
   maxRuntimeSeconds: 3600,
 };
 
+// The config's one-time address is served by RelayRunner's API, which this script doesn't run.
+if (adapter.fetchesJitConfig) throw new Error(`${id} machines read their config from RelayRunner`);
+
 log(`minting a one-job runner on ${values.repo} (label ${LABEL})`);
 const jit = gh([
   "-X",

@@ -122,6 +122,7 @@ export function leaseFor(
   requestId: string,
   customer: string,
   now = Date.now(),
+  jitConfigSource?: Lease["github"]["jitConfigSource"],
 ): Lease {
   return {
     leaseId: requestId,
@@ -140,6 +141,7 @@ export function leaseFor(
       ...(spec.jobId ? { workflowJobId: spec.jobId } : {}),
       ...(spec.runnerName && { runnerName: spec.runnerName }),
       jitConfig: spec.jitConfig,
+      ...(jitConfigSource && { jitConfigSource }),
     },
     expiresAt: new Date(now + EXPIRES_MS).toISOString(),
     maxRuntimeSeconds: Math.floor(spec.timeoutMs / 1000),

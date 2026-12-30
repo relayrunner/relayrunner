@@ -143,7 +143,7 @@ export default example;
 
 - **Answer within 10 seconds**, retries included. The job waits on it, so answer as soon as your API accepts the request, not once the machine boots.
 - **Use the lease id as your idempotency key**, if your API has one, so a retry after a timeout can't start two machines.
-- **Start GitHub's runner with the JIT config**: `./run.sh --jitconfig <config>`. The config is a secret. Pass it in env or a file, and never log it or keep it after the start.
+- **Start GitHub's runner with the JIT config**: `./run.sh --jitconfig <config>`. The config is a secret. Pass it in env or a file, and never log it or keep it after the start. It can be longer than 4 KB. If your start request can't carry that much, set `fetchesJitConfig: true` on the adapter, and have the machine read the config itself, once, from `lease.github.jitConfigSource`.
 - **Tag the machine with `lease` and `customer`.** Then `status`, `cancel` and `usage` can find it by the lease id with a label filter, and the adapter keeps nothing.
 - **Return your id for the machine as `providerRef`.** It's saved on the lease and passed back as `ref` to every later call.
 - **Refuse with a [v1 error code](/docs/providers/adapter-reference#refusal-object)** when you can't take the lease, such as `unsupported` with `size_unavailable` for a shape you don't have, or `quota_exceeded` when the account is out of credit. Set `outcome` to `failed` when nothing started, and `unknown` when something might have. RelayRunner then ends the job and re-runs its relay, which picks the next step in the customer's runner order. Return `refusal: null` only when your API never answered.

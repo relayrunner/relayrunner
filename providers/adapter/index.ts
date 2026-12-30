@@ -55,6 +55,11 @@ export interface Lease {
     runnerName?: string;
     /** The one-job runner's config. A secret: never log it or keep it after the start. */
     jitConfig: string;
+    /**
+     * Where the machine can read `jitConfig` itself, once, with a GET and `token` as its bearer
+     * token. Only for an adapter with `fetchesJitConfig`. The token is a secret too.
+     */
+    jitConfigSource?: { url: string; token: string };
   };
   /** Don't start the runner after this: the JIT config is only good for a bit. */
   expiresAt: string;
@@ -161,6 +166,11 @@ export interface AdapterAccount {
  * by RelayRunner (from the provider's console, or the workspace's own connection).
  */
 export interface ProviderAdapter<Account> {
+  /**
+   * Set when your start request can't carry the JIT config (4 KB or more), such as a short boot
+   * script: leases then come with `github.jitConfigSource`.
+   */
+  fetchesJitConfig?: true;
   /** Ask for a runner. Answer within the context's budget (10 s): the pick waits on it. */
   start(ctx: AdapterContext, account: Account, lease: Lease): Promise<StartResult>;
   /**

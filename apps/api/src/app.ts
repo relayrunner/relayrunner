@@ -41,6 +41,7 @@ import { balanceRoutes } from "./routes/balance.ts";
 import { billingRoutes } from "./routes/billing.ts";
 import { slackRoutes } from "./routes/slack.ts";
 import { stripeRoutes } from "./routes/stripe.ts";
+import { runnerConfigRoutes } from "./providers/routes/runner-config.ts";
 import { providerRoutes } from "./providers/routes/providers.ts";
 import { providerAccountRoutes } from "./providers/routes/provider-account.ts";
 import { evaluationRoutes } from "./routes/evaluations.ts";
@@ -94,6 +95,8 @@ app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
 // Verified or Community for the site's /integrations pages: reads the cached provider list only.
 app.route("/provider-trust", providerTrustRoutes);
+// A leased machine reading its runner's config: a one-time token, so no session or D1.
+app.route("/runner-config", runnerConfigRoutes);
 // Signed unsubscribe links from emails: no session, only D1 when one is used.
 app.route("/unsubscribe", unsubscribeRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
