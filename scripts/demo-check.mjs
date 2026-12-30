@@ -89,15 +89,25 @@ async function check(context, address) {
   page.on("console", (message) => {
     if (message.type() === "error") found.add(`logged: ${message.text().split("\n")[0]}`);
   });
-  await page.goto(`${origin}/demo${address}`, { waitUntil: "networkidle" });
+  await page.goto(`${origin}/demo${address}`);
+  // The demo serves data locally. Wait for the workspace and its lazy pages and panels
+  // to render instead of spending nearly a second idle on every page.
+  await page.locator("main").waitFor();
+  if (PANELS.includes(address)) await page.getByRole("dialog").waitFor();
+  await page
+    .locator('[aria-busy="true"][aria-label^="Loading"]')
+    .first()
+    .waitFor({ state: "hidden" });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   // A page that sent us to one already on the list is checked there.
   const landed = pageKey(page.url().slice(`${origin}/demo`.length));
   if (landed !== pageKey(address)) {
     if (seen.has(landed) && !found.size) return page.close();
     seen.add(landed);
   }
-  // Lets a page's skeleton give way, and sections below it load.
-  await page.waitForTimeout(400);
 
   const text = await page.locator("body").innerText();
   for (const phrase of [

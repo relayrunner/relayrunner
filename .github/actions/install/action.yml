@@ -1,0 +1,36 @@
+name: Install workspace dependencies
+description: Use the repo's Node and pnpm versions and reuse the installed workspace across CI jobs.
+inputs:
+  modules:
+    description: Workspace directories to restore and save together
+    default: |
+      node_modules
+      apps/*/node_modules
+      packages/*/node_modules
+      providers/*/node_modules
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v6
+      with:
+        node-version-file: .nvmrc
+        package-manager-cache: false
+    - run: corepack enable pnpm
+      shell: bash
+    # Restoring the pnpm store still leaves each shard to link the entire workspace.
+    # Cache the links too, and always let pnpm check the manifests against the lockfile.
+    - uses: actions/cache/restore@v4
+      id: modules
+      with:
+        path: ${{ inputs.modules }}
+        key: modules-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.nvmrc', 'package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml') }}
+    - run: pnpm install --frozen-lockfile
+      shell: bash
+      env:
+        HUSKY: "0"
+    # One writer, before any build or test generates files under node_modules.
+    - uses: actions/cache/save@v4
+      if: github.job == 'lint' && steps.modules.outputs.cache-hit != 'true'
+      with:
+        path: ${{ inputs.modules }}
+        key: ${{ steps.modules.outputs.cache-primary-key }}

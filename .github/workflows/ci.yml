@@ -18,127 +18,129 @@ permissions:
   contents: read
 
 jobs:
-  # Asks RelayRunner where to run `check`, `demo` and `cli`: any provider in the workspace's Router
-  # with a Linux runner, at the job's size from the Router page. The repo is public, so it never gets
-  # a machine.
+  # Route the Linux jobs together, at the size set in the workspace's Router.
   relay:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
       os: linux
 
-  check:
-    name: Lint, type-check, and test
+  tests:
+    name: Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: relay
     runs-on: ${{ needs.relay.outputs.runner }}
-    env:
-      HUSKY: "0"
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
-      - uses: useblacksmith/checkout@v1
+      - &checkout
+        uses: useblacksmith/checkout@v1
         with:
           persist-credentials: false
           fetch-depth: 2 # For scripts/ci-changed.sh.
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v6
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      # `pnpm check` (package.json), with the tests running beside the other checks instead of
-      # after them. Each side's output prints as its own group once both finish.
-      - name: Lint, type-check, and test
-        run: |
-          set +e
-          pnpm test > "$RUNNER_TEMP/test.log" 2>&1 &
-          tests=$!
-          (pnpm lint && pnpm knip && pnpm format:check && pnpm typecheck) > "$RUNNER_TEMP/static.log" 2>&1
-          static=$?
-          wait "$tests"
-          test=$?
-          echo "::group::Lint, knip, format, and type-check (exit $static)"; cat "$RUNNER_TEMP/static.log"; echo "::endgroup::"
-          echo "::group::Tests (exit $test)"; cat "$RUNNER_TEMP/test.log"; echo "::endgroup::"
-          [ "$static" -eq 0 ] || echo "::error::Lint, knip, format, or type-check failed"
-          [ "$test" -eq 0 ] || echo "::error::Tests failed"
-          [ "$static" -eq 0 ] && [ "$test" -eq 0 ]
-      # Keeps page code out of the dashboard's first load (scripts/web-entry-size.mjs).
+      - uses: ./.github/actions/install
+      - run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
+
+  types:
+    name: Type-check
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/install
+      - run: pnpm typecheck
+
+  lint:
+    name: Lint and check the dashboard build
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    steps:
+      - *checkout
+      - uses: ./.github/actions/install
+      - run: pnpm lint
+      - run: pnpm knip
+      - run: pnpm format:check
+      - run: pnpm changeset:lint
       - name: Check the dashboard's first load
         run: pnpm --filter @relayrunner/web build && node scripts/web-entry-size.mjs
-      # Builds the public site and checks every page in its sitemap for what search engines flag:
-      # long titles, descriptions out of range, missing alt text (apps/site/scripts/seo-check.mjs).
-      # Skipped when nothing the site is built from changed.
+
+  site:
+    name: Check the site's pages for search engines
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    steps:
+      - *checkout
       - name: Check for site changes
         id: site
         run: >-
           bash scripts/ci-changed.sh apps/site apps/cli/CHANGELOG.md apps/mac/CHANGELOG.md
           docs/agent-install.md skills packages providers
           package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json
-      - name: Check the site's pages for search engines
+      - uses: ./.github/actions/install
         if: steps.site.outputs.changed == 'true'
-        run: pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check
-      # A changeset naming anything but the CLI or the Mac app would stop the
-      # Release workflow after merge, so catch it here.
-      - run: pnpm changeset:lint
+      - run: pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check
+        if: steps.site.outputs.changed == 'true'
 
-  # The public demo (docs/demo.md): builds the dashboard on sample data and opens every page in a
-  # browser. Its own job, so the browser's install doesn't hold up `check`.
+  # Branch protection requires this exact name. A skipped dependency must fail the check too.
+  check:
+    name: Lint, type-check, and test
+    needs: [tests, types, lint, site]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-slim
+    steps:
+      - name: Require every check to pass
+        run: |
+          test "${{ needs.tests.result }}" = success
+          test "${{ needs.types.result }}" = success
+          test "${{ needs.lint.result }}" = success
+          test "${{ needs.site.result }}" = success
+
   demo:
     name: Check the public demo
     needs: relay
     runs-on: ${{ needs.relay.outputs.runner }}
-    env:
-      HUSKY: "0"
     steps:
-      - uses: useblacksmith/checkout@v1
-        with:
-          persist-credentials: false
-          fetch-depth: 2 # For scripts/ci-changed.sh.
-      # Changes that leave the dashboard alone skip its steps.
+      - *checkout
       - name: Check for dashboard changes
         id: web
         run: >-
           bash scripts/ci-changed.sh apps/web packages providers scripts/demo-check.mjs
           package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.json
-      - uses: pnpm/action-setup@v6
-        if: steps.web.outputs.changed == 'true'
-      - uses: actions/setup-node@v6
-        if: steps.web.outputs.changed == 'true'
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
+      - uses: ./.github/actions/install
         if: steps.web.outputs.changed == 'true'
       - name: Build the demo and install a browser
         if: steps.web.outputs.changed == 'true'
         run: |
-          pnpm exec playwright install --with-deps --only-shell chromium &
+          # Hosts with Chrome already have Chromium's system libraries.
+          deps=()
+          command -v google-chrome || deps+=(--with-deps)
+          pnpm exec playwright install "${deps[@]}" --only-shell chromium &
           browser=$!
           pnpm --filter @relayrunner/web build:demo
           wait "$browser"
       - run: node scripts/demo-check.mjs
         if: steps.web.outputs.changed == 'true'
 
-  # The CLI, which npm ships and the Mac menu bar app bundles. Its own job, beside `check`, so
-  # its Rust build doesn't wait behind the TypeScript checks. It needs Node but not pnpm.
   cli:
     name: Test the Rust CLI
     needs: relay
     runs-on: ${{ needs.relay.outputs.runner }}
     steps:
-      - uses: useblacksmith/checkout@v1
-        with:
-          persist-credentials: false
-          fetch-depth: 2 # For scripts/ci-changed.sh.
-      # Changes that leave the CLI alone skip its steps.
-      - name: Check for CLI changes
+      - *checkout
+      - &cli-changes
+        name: Check for CLI changes
         id: cli
         run: >-
           bash scripts/ci-changed.sh apps/cli packages/machine-protocol/fixtures.json
           packages/providers/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh
           scripts/smoke-cli-binary.sh
-      - uses: actions/setup-node@v6
+      - &cli-node
+        uses: actions/setup-node@v6
         if: steps.cli.outputs.changed == 'true'
         with:
           node-version-file: .nvmrc
-      - uses: Swatinem/rust-cache@v2
+      - &rust-cache
+        uses: Swatinem/rust-cache@v2
         if: steps.cli.outputs.changed == 'true'
         with:
           workspaces: apps/cli
@@ -149,14 +151,26 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
-      # What npm ships: `relayrunner` and the package with this platform's binary, checked
-      # through the launcher with scripts/smoke-cli-binary.sh. Pull requests pack a debug build,
-      # which reuses what the tests compiled; the size-optimized release build runs on main.
+      # Pull requests reuse the debug binary built by the tests.
       - name: Verify npm packages
-        if: steps.cli.outputs.changed == 'true'
+        if: steps.cli.outputs.changed == 'true' && github.event_name == 'pull_request'
         env:
-          CLI_PROFILE: ${{ github.event_name == 'pull_request' && 'debug' || 'release' }}
+          CLI_PROFILE: debug
         run: bash scripts/smoke-npm-package.sh
+
+  # The optimized build shares no objects with the tests. Start it at the same time.
+  cli-release:
+    name: Verify release npm packages
+    if: github.event_name != 'pull_request'
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    steps:
+      - *checkout
+      - *cli-changes
+      - *cli-node
+      - *rust-cache
+      - run: bash scripts/smoke-npm-package.sh
+        if: steps.cli.outputs.changed == 'true'
 
   # The Mac app's RelayRunnerKit (what it reads from `relayrunner connect --events` and the CLI's
   # other JSON) builds on Linux, so its tests run here on every change to it or to the CLI. They
