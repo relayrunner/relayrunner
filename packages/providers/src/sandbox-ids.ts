@@ -24,8 +24,5 @@ export type ApiProviderId = (typeof API_PROVIDER_IDS)[number];
  */
 export const BALANCE_KEY = "balance";
 
-/** The providers the Balance step sends jobs to, in the order the Router tries them. */
-export const BALANCE_STEP_PROVIDERS = ["mock"] as const satisfies readonly ApiProviderId[];
-
 export const isApiProvider = (key: string): key is ApiProviderId =>
   (API_PROVIDER_IDS as readonly string[]).includes(key);

@@ -17,6 +17,8 @@ import { jog } from "../providers/limits/jog.ts";
 import { quietrobot } from "../providers/limits/quietrobot.ts";
 import { runloft } from "../providers/limits/runloft.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
+import { forgetCatalog } from "../providers/catalog/provider-catalog.ts";
+import { saveProviderApiSettings } from "../providers/connections/provider-api-config.ts";
 import { memoryState } from "./test-state.ts";
 import { outlastOverload } from "../db/retry.ts";
 import { overloadedD1 } from "../testing-d1.ts";
@@ -299,6 +301,40 @@ describe("Router: jobs wait for a full machine", () => {
       expect(decision).toMatchObject({ step: "balance", skipped: [] });
       expect(decision.runner).toMatch(/^relayrunner-mock-4cpu-[0-9a-f]{12}$/);
       expect(route).toHaveBeenCalledWith(expect.objectContaining({ provider: "mock", cpus: 4 }));
+    });
+
+    test("tries the providers whose Balance switch is on, before the mock", async () => {
+      const db = createDb(env.DB);
+      const base = { labels: "x", prefixes: [], updatedBy: "op", updatedAt: new Date() };
+      const listing = { ...base, name: "Groundbox", summary: "Runners." };
+      const switched = async (balanceMethodEnabled: boolean) => {
+        await db
+          .insert(schema.provider)
+          .values({ ...listing, id: "groundbox", balanceMethodEnabled })
+          .onConflictDoUpdate({ target: schema.provider.id, set: { balanceMethodEnabled } });
+        forgetCatalog();
+      };
+      const asked = () => route.mock.calls.map(([lease]) => lease.provider);
+      try {
+        // On, but no key saved: passed over.
+        await switched(true);
+        await balanceRouter().route(hosted);
+        expect(asked()).toEqual(["mock"]);
+
+        await saveProviderApiSettings(db, env, "groundbox", { apiKey: "gbx_test" }, "op");
+        route.mockClear().mockResolvedValueOnce({ ok: false, refused: { outcome: "full" } });
+        expect((await balanceRouter().route({ ...hosted, runId: 2 })).runner).toMatch(
+          /^relayrunner-mock-4cpu-/,
+        );
+        expect(asked()).toEqual(["groundbox", "mock"]);
+
+        await switched(false);
+        route.mockClear();
+        await balanceRouter().route({ ...hosted, runId: 3 });
+        expect(asked()).toEqual(["mock"]);
+      } finally {
+        forgetCatalog();
+      }
     });
 
     test("is skipped without the workspace's flag, even when it's saved in the order", async () => {

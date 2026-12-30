@@ -85,6 +85,16 @@ export const usageMethodOn = (
   method: UsageMethod,
 ) => provider?.methods[method] === true;
 
+/**
+ * The providers the Balance step sends jobs to, in the order the Router tries them: every one whose
+ * Balance method is on (Admin › Providers), in the list's order, with the mock last since it's only
+ * for testing.
+ */
+export function balanceStepProviders(catalog: readonly CatalogProvider[]): CatalogProvider[] {
+  const on = catalog.filter((p) => p.status !== "off" && usageMethodOn(p, "balance"));
+  return [...on.filter((p) => p.id !== "mock"), ...on.filter((p) => p.id === "mock")];
+}
+
 /** A year and month, as YYYY-MM. */
 export const YEAR_MONTH = /^(19|20)\d\d-(0[1-9]|1[0-2])$/;
 

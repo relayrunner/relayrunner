@@ -101,9 +101,9 @@ import { isWorkspaceFlagOn } from "../flags.ts";
 import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
+import { balanceStepProviders } from "@relayrunner/providers/catalog";
 import {
   BALANCE_KEY,
-  BALANCE_STEP_PROVIDERS,
   isSandboxProvider,
   sandboxCpus,
   type SandboxProviderId,
@@ -2748,10 +2748,10 @@ export class Router extends AppObject {
     if (job.batch || !runners) return null;
     const catalog = await loadCatalog(db);
     let refused: Awaited<ReturnType<SandboxPick>> = null;
-    for (const id of BALANCE_STEP_PROVIDERS) {
-      if (catalog.find((provider) => provider.id === id)?.methods.balance === false) continue;
-      // Too big for this provider.
-      if (sandboxCpus(id, cpus) === null) {
+    for (const { id } of balanceStepProviders(catalog)) {
+      // Too big for this provider. A hosted one's sizes are in its prices, which the route checks.
+      const size = isSandboxProvider(id) ? sandboxCpus(id, cpus) : Math.max(2, cpus);
+      if (size === null) {
         refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
         continue;
       }

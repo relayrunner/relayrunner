@@ -1,6 +1,5 @@
 import {
   BALANCE_KEY,
-  BALANCE_STEP_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   hasListPrices,
   isSandboxProvider,
@@ -45,11 +44,6 @@ export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github" | typeof
 
 export const isDisconnectable = (key: unknown): key is DisconnectableKey =>
   key !== "machine" && key !== "github" && key !== BALANCE_KEY && isRunnerKey(key);
-
-/** Whether a step sends jobs to `provider`: its own step, or Balance for one of its providers. */
-export const stepRunsOn = (step: { key: RunnerKey }, provider: string) =>
-  step.key === provider ||
-  (step.key === BALANCE_KEY && (BALANCE_STEP_PROVIDERS as readonly string[]).includes(provider));
 
 /** A record with an entry for every provider. */
 export function byRunnerKey<T>(value: (key: RunnerKey) => T): Record<RunnerKey, T> {

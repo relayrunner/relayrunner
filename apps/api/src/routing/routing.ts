@@ -24,6 +24,7 @@ import {
 } from "@relayrunner/providers";
 import {
   BALANCE_KEY,
+  isLeaseProvider,
   isSandboxProvider,
   sandboxCpus,
   type SandboxProviderId,
@@ -42,7 +43,6 @@ import {
   providerSpendLimitText,
   methodDisabledText,
   RUNNER_KEYS,
-  stepRunsOn,
   RUNNER_LABELS,
   type RelayInputs,
   hasShape,
@@ -1021,6 +1021,10 @@ export function waitingLine<W extends Waiting>(waiting: W[], now: number): W[] {
     .filter((entry) => now - entry.queuedAt <= ROUTE_TTL_MS)
     .sort((a, b) => a.queuedAt - b.queuedAt);
 }
+
+// Whether a step can send jobs to `provider`: its own step, or Balance for one it can lease from.
+const stepRunsOn = (step: { key: RunnerKey }, provider: string) =>
+  step.key === provider || (step.key === BALANCE_KEY && isLeaseProvider(provider));
 
 /**
  * The runner order a retry walks: `same` tries the step the job failed on first, `other` tries it

@@ -7,7 +7,7 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { stepMethod, type UsageMethod } from "@relayrunner/providers/catalog";
+import { balanceStepProviders, stepMethod, type UsageMethod } from "@relayrunner/providers/catalog";
 import { balanceText, METHOD_LABELS } from "@/lib/usage-methods";
 import {
   SortableContext,
@@ -45,7 +45,6 @@ import {
 } from "@relayrunner/runner-order";
 import {
   BALANCE_KEY,
-  BALANCE_STEP_PROVIDERS,
   BILLING_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
@@ -125,7 +124,7 @@ import {
 import { AppError } from "@relayrunner/errors";
 import type { LongWait } from "@relayrunner/api-types";
 import type { Machine } from "@/lib/machines";
-import { providerInfo } from "@/lib/provider-catalog";
+import { catalogProviders, providerInfo } from "@/lib/provider-catalog";
 import { Seal } from "@/components/provider-trust";
 import { previewRoute, type StepVerdict } from "@/lib/route-preview";
 import { saveRunnerOrder } from "@/lib/runner-order";
@@ -849,7 +848,7 @@ function StepRow({
   } = useSortable({ id, disabled: !editable });
   const [limiting, setLimiting] = useState(false);
   const [showProviders, setShowProviders] = useState(false);
-  const pool = step.key === BALANCE_KEY ? balanceProviders() : null;
+  const pool = step.key === BALANCE_KEY ? balanceStepProviders(catalogProviders()) : null;
   const running = maxRunningOf(step);
   const label = machineStepLabel(step);
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
@@ -967,7 +966,7 @@ function StepRow({
           {pool ? (
             <span className={MONO}>
               {balanceSpend
-                ? `${balanceText(pool.reduce((sum, id) => sum + (balanceSpend[id] ?? 0), 0))} this month`
+                ? `${balanceText(pool.reduce((sum, { id }) => sum + (balanceSpend[id] ?? 0), 0))} this month`
                 : "—"}
             </span>
           ) : (
@@ -1059,12 +1058,12 @@ function StepRow({
       </div>
       {!!pool?.length && showProviders && (
         <ul aria-label="Balance providers" className="divide-y border-t bg-muted/40">
-          {pool.map((id) => (
+          {pool.map(({ id, name }) => (
             <li key={id} className={cn("grid items-center px-3 py-2", GRID)}>
               <span />
               <span className="flex min-w-0 items-center gap-2.5 pl-[1.875rem] text-[13px]">
                 <ProviderMark provider={id} />
-                {RUNNER_LABELS[id]}
+                {name}
               </span>
               <span className={MONO}>
                 {balanceSpend ? balanceText(balanceSpend[id] ?? 0) : "—"}
@@ -1237,10 +1236,6 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
   const { skipped: _, ...rest } = step;
   return rest;
 }
-
-/** The Balance step's providers, without ones whose Balance method operators turned off. */
-const balanceProviders = () =>
-  BALANCE_STEP_PROVIDERS.filter((id) => providerInfo(id).methods.balance !== false);
 
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {

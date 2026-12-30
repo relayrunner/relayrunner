@@ -1,4 +1,4 @@
-// How the Router's Balance step leases from one of its providers (BALANCE_STEP_PROVIDERS). At the pick it mints nothing and calls no
+// How the Router's Balance step leases from one of its providers (balanceStepProviders). At the pick it mints nothing and calls no
 // provider: the label's ProviderRunner (src/durable-objects/provider-runner.ts) prices the lease and
 // places its balance hold, and a hold that doesn't fit skips the step right away.
 //
