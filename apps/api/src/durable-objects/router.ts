@@ -701,14 +701,19 @@ export class Router extends AppObject {
   ): Promise<Omit<SkippedStep, "key"> | null> {
     const busy = account?.busy;
     const rooms = account?.rooms ?? [];
-    if (busy || backedUp) {
-      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+    // Whether the job is bigger than the whole account, which no count of its jobs changes.
+    const neverFits = () => {
       for (const room of rooms) {
         const check = accountCheck(key as HostedProviderId, label, room, [], { seen: [] });
         const full = check?.limitOn([]);
         if (full && exceedsAccount(full)) return full;
       }
-      if (!busy) return null;
+      return null;
+    };
+    if (busy || backedUp) {
+      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+      const full = neverFits();
+      if (full || !busy) return full;
       return "backlog" in busy
         ? { reason: "backed_up", backlog: busy.backlog }
         : { reason: "provider_full", room: busy.room };
@@ -723,8 +728,10 @@ export class Router extends AppObject {
         const sized = counted.some(({ unit }) => unit === "vcpus");
         jobs = await withoutOutlasting(() => this.runningRoom.count(db, job, key, sized));
       } catch (error) {
-        // Uncounted, the job fits.
         this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+        // Uncounted, the job fits unless it never could.
+        const full = neverFits();
+        if (full) return full;
       }
     const checks = rooms.flatMap(
       (room) => accountCheck(key as HostedProviderId, label, room, account?.seen ?? [], jobs) ?? [],

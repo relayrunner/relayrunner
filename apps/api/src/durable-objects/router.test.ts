@@ -507,6 +507,21 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
     });
 
+    test("a job bigger than all the account has isn't sent when the jobs can't be counted", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await env.DB.prepare("alter table job_timing rename to job_timing_gone").run();
+      limited({ rooms: [{ unit: "vcpus", limit: 4 }] });
+      expect(await router.route(hosted(1, []))).toMatchObject({
+        runner: null,
+        skipped: [
+          { reason: "running_limit", running: { limit: 4, plan: true } },
+          { reason: "not_configured" },
+        ],
+      });
+      limited({ rooms: [{ unit: "vcpus", limit: 64 }] });
+      expect(await router.route(hosted(2, []))).toMatchObject({ step: "depot" });
+    });
+
     test("fails a job bigger than all the account has when nothing else takes it", async () => {
       await setOrder({ maxRunning: { vcpus: 4 } });
       limited({ rooms: [{ unit: "vcpus", limit: 4, used: 0 }] });
