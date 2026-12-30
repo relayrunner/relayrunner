@@ -2863,4 +2863,21 @@ describe("Router: hosted providers that can't see the repo", () => {
     await router.providerMissed("groundbox", 1, false, Date.now());
     expect(await router.providerSeen("groundbox", 1)).toBe(false);
   });
+
+  test("a provider running another job of the repo is seen there before a takeover says so", async () => {
+    const run = (id: number, runner: string | null) =>
+      env.DB.prepare(
+        "insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, runner_name, created_at, updated_at, started_at) values (?1, 7, 1, 'acme/app', 9, 1, 'test', '[\"groundbox-2vcpu\"]', ?2, ?3, ?3, ?4)",
+      )
+        .bind(id, runner, Date.now(), runner && Date.now())
+        .run();
+    await run(1, null);
+    expect(await router.providerSeen("groundbox", 1, 7)).toBe(false);
+    await run(2, "gbx-2");
+    const woken = new Router(memoryState().ctx as never, env);
+    expect(await woken.providerSeen("groundbox", 2, 7)).toBe(false);
+    expect(await woken.providerSeen("groundbox", 1, 7)).toBe(true);
+    // Kept, so later checks don't read the jobs.
+    expect(await woken.providerSeen("groundbox", 1)).toBe(true);
+  });
 });

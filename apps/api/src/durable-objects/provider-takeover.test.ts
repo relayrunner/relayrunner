@@ -368,6 +368,7 @@ describe("ProviderTakeover", () => {
     await takeover.start({ ...work, queuedAt });
     github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
     await takeover.alarm();
+    expect(providerSeen).toHaveBeenCalledWith("groundbox", 1, 7);
     expect(runner.complete).not.toHaveBeenCalled();
     expect(providerMissed).not.toHaveBeenCalled();
     expect(state.data.get("phase")).toBe("takeover");

@@ -141,7 +141,7 @@ import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { addWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
-import { leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
+import { leaveInLine, type LineJob, lineJobs, tookRepoJob } from "../routing/provider-line.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -1589,10 +1589,13 @@ export class Router extends AppObject {
     rerun: boolean,
   ): Promise<boolean> {
     // A burst that queued together is checked together, so the read is shared.
-    const jobs = await this.lineJobs.get(job.installationId, LINE_TTL_MS, () =>
-      lineJobs(createDb(this.env.DB), job.installationId, Date.now()),
+    return leaveInLine(await this.jobsInLine(job.installationId), key, job, rerun);
+  }
+
+  private jobsInLine(installationId: number): Promise<LineJob[]> {
+    return this.lineJobs.get(installationId, LINE_TTL_MS, () =>
+      lineJobs(createDb(this.env.DB), installationId, Date.now()),
     );
-    return leaveInLine(jobs, key, job, rerun);
   }
 
   /** Counts a job that waited long on a provider (src/routing/long-waits.ts). */
@@ -1616,10 +1619,24 @@ export class Router extends AppObject {
     return longWaits(byKey, Date.now());
   }
 
-  /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */
-  async providerSeen(key: HostedProviderId, repositoryId: number): Promise<boolean> {
-    const at = await this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId));
-    return at !== undefined && Date.now() - at < SEEN_TTL_MS;
+  /**
+   * Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. Takeovers
+   * only tell the Router (providerPicked) a minute after their job queued, which is too late for one
+   * that queued beside it on a provider that runs one job at a time. So with the `installationId`,
+   * the jobs running there now count too.
+   */
+  async providerSeen(
+    key: HostedProviderId,
+    repositoryId: number,
+    installationId?: number,
+  ): Promise<boolean> {
+    const id = SEEN_KEY + seenId(key, repositoryId);
+    const at = await this.ctx.storage.get<number>(id);
+    if (at !== undefined && Date.now() - at < SEEN_TTL_MS) return true;
+    if (installationId === undefined) return false;
+    if (!tookRepoJob(await this.jobsInLine(installationId), key, repositoryId)) return false;
+    await this.ctx.storage.put(id, Date.now());
+    return true;
   }
 
   // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.

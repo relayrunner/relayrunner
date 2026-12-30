@@ -214,7 +214,7 @@ export class ProviderTakeover extends AppObject {
     const key = work.key as HostedProviderId;
     // A provider that ran a job of this repo lately can see it: give it longer to start.
     const waited = Date.now() - work.queuedAt;
-    const slow = await router.providerSeen(key, work.repositoryId);
+    const slow = await router.providerSeen(key, work.repositoryId, work.installationId);
     if (slow && waited < SLOW_START_MS) {
       await this.ctx.storage.setAlarm(
         Math.min(Date.now() + SLOW_CHECK_MS, work.queuedAt + SLOW_START_MS),
