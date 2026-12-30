@@ -16,6 +16,7 @@ import { type Db, schema } from "../db/index.ts";
 import { Recent } from "../recent.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { environmentFor } from "../reports/environments.ts";
+import { exceedsAccount } from "./routing.ts";
 import { sharesLimits } from "./provider-backlog.ts";
 
 // A job that never says it finished stops counting this long after it was first seen. The sweep in
@@ -300,10 +301,14 @@ export class RunningRoom {
   place(pick: string, runId: number, label: string, checks: RoomCheck[]): NoRoom | null {
     const now = Date.now();
     const others = [...this.holds].flatMap(([id, hold]) => (id === pick ? [] : [hold]));
+    let first: NoRoom | null = null;
     for (const { seen, limitOn } of checks) {
       const full = limitOn(openHolds(others, seen, now).map((hold) => hold.label));
-      if (full) return full;
+      // A later limit can rule the job out entirely even if the first would only queue it.
+      if (full && exceedsAccount(full)) return full;
+      first ??= full;
     }
+    if (first) return first;
     this.holds.set(pick, { runId, label, at: now });
     return null;
   }

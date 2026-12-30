@@ -176,6 +176,7 @@ import {
   chooseAndHold,
   chooseMachine,
   decideRoute,
+  exceedsAccount,
   fits as fitsLabels,
   hasLabels,
   hasLaterStep,
@@ -695,13 +696,22 @@ export class Router extends AppObject {
     label: string,
     max: RunningMax | undefined,
     account: AccountLimits | null,
+    backedUp = false,
   ): Promise<Omit<SkippedStep, "key"> | null> {
     const busy = account?.busy;
-    if (busy)
+    const rooms = account?.rooms ?? [];
+    if (busy || backedUp) {
+      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+      for (const room of rooms) {
+        const check = accountCheck(key as HostedProviderId, label, room, [], { seen: [] });
+        const full = check?.limitOn([]);
+        if (full && exceedsAccount(full)) return full;
+      }
+      if (!busy) return null;
       return "backlog" in busy
         ? { reason: "backed_up", backlog: busy.backlog }
         : { reason: "provider_full", room: busy.room };
-    const rooms = account?.rooms ?? [];
+    }
     const counted = [
       ...(max ? [max] : []),
       ...rooms.flatMap((room) => (room.unit !== "usd" && room.used === undefined ? [room] : [])),
@@ -870,9 +880,9 @@ export class Router extends AppObject {
           return null;
         }
       },
-      async (key, label, max) => {
+      async (key, label, max, backedUp) => {
         const account = key === "github" ? null : await accountLimits(key);
-        return this.fullAt(db, pick, job, key, label, max, account);
+        return this.fullAt(db, pick, job, key, label, max, account, backedUp);
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),

@@ -711,6 +711,54 @@ describe("decideRoute", () => {
   const free = async () => "rr-0123456789ab";
   const none = async () => null;
 
+  test("pinned jobs use the first eligible runner and wait only for a fitting busy machine", async () => {
+    const orders = [
+      ["machine", "depot", "github"],
+      ["machine", "github", "depot"],
+      ["depot", "machine", "github"],
+      ["depot", "github", "machine"],
+      ["github", "machine", "depot"],
+      ["github", "depot", "machine"],
+      ["github", "depot"],
+      ["machine", "github"],
+      ["depot", "machine"],
+    ] as const;
+    const full = { full: [{ machine: "ci", slots: 1, running: 1 }] };
+    for (const keys of orders) {
+      const steps = keys.map((key) => ({ key }));
+      for (let mask = 1; mask < 8; mask++) {
+        const inputs = relayInputs({
+          machine: mask & 1 ? ["self-hosted"] : [],
+          depot: mask & 2 ? ["depot-ubuntu-24.04"] : [],
+          github: mask & 4 ? ["ubuntu-latest"] : [],
+        });
+        for (const kind of ["private", "public", "batch"]) {
+          const job = {
+            ...inputs,
+            private: kind !== "public",
+            ...(kind === "batch" && { batch: true as const }),
+          };
+          for (const state of ["idle", "busy", "offline"]) {
+            const pick = vi.fn(async () =>
+              state === "idle" ? free() : state === "busy" ? full : null,
+            );
+            const decision = await decideRoute({ steps }, job, pick);
+            const eligible = keys.filter(
+              (key) => inputs[key].length && (key !== "machine" || kind === "private"),
+            );
+            const expected = eligible.find((key) => key !== "machine" || state === "idle");
+            const trace = JSON.stringify({ keys, mask, kind, state });
+            expect(decision.runner === null ? undefined : decision.step, trace).toBe(expected);
+            expect(waitsForMachine(decision), trace).toBe(
+              !expected && state === "busy" && eligible.includes("machine"),
+            );
+            if (!eligible.includes("machine")) expect(pick, trace).not.toHaveBeenCalled();
+          }
+        }
+      }
+    }
+  });
+
   test("machine first: a free machine answers", async () => {
     expect(await decideRoute(machineFirst, both, free)).toEqual({
       runner: "rr-0123456789ab",

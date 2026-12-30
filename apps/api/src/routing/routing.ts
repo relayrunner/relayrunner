@@ -904,7 +904,17 @@ export type RoomCheck = (
   key: HostedProviderId | "github",
   label: string,
   max: RunningMax | undefined,
+  // Already past maxWait. Check only whether the job could ever start, without holding a place.
+  backedUp?: boolean,
 ) => Promise<Omit<SkippedStep, "key"> | null>;
+
+/** Waiting won't help a job bigger than the provider's whole plan or total credit. */
+export function exceedsAccount({ running, room }: Pick<SkippedStep, "running" | "room">) {
+  return Boolean(
+    (running?.plan && running.needs > running.limit) ||
+    (room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity)),
+  );
+}
 
 // What the machine step's pick found: a route label, every matching machine paused, no matching
 // machine taking this job's starter, every online one that fits full, GitHub's API limit keeping
@@ -1127,7 +1137,11 @@ export async function decideRoute(
     const key = step.key as HostedProviderId | "github";
     const minutes = maxWaitOf(step);
     const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
-    if (waiting) return { key, reason: "backed_up", backlog: waiting };
+    if (waiting) {
+      const full = key === "github" ? null : await room(key, label, undefined, true);
+      if (full && exceedsAccount(full)) return { key, ...full };
+      return { key, reason: "backed_up", backlog: waiting };
+    }
     const full = await room(key, label, maxRunningOf(step));
     return full && { key, ...full };
   };
@@ -1294,6 +1308,12 @@ export async function decideRoute(
           skipped.push({ key, reason: "provider_held", held: hold });
           continue;
         }
+        // A recent miss or unhealthy runner can be tried as a last resort. A job that can't
+        // fit even with every other job finished must never be sent there.
+        if (busy && exceedsAccount(busy)) {
+          skipped.push(busy);
+          continue;
+        }
         if (cannot) {
           skipped.push({ key, reason: "provider_no_access", access: cannot });
           continue;
@@ -1314,11 +1334,11 @@ export async function decideRoute(
   // as it would without the step's `maxWait` or `maxRunning`. Not a job bigger than all the provider
   // allows the account or its credit covers, which would never start there.
   const queued = skipped.findIndex(
-    ({ reason, running: full, room }) =>
-      reason === "backed_up" ||
-      (reason === "provider_full" &&
-        !(room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity))) ||
-      (reason === "running_limit" && !(full?.plan && full.needs > full.limit)),
+    (step) =>
+      (step.reason === "backed_up" ||
+        step.reason === "provider_full" ||
+        step.reason === "running_limit") &&
+      !exceedsAccount(step),
   );
   if (queued >= 0) {
     const { key } = skipped[queued];

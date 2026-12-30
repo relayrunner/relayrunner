@@ -491,12 +491,36 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await routeAtOnce(3)).toEqual(["depot", "github", "github"]);
     });
 
+    test("a full job count can't hide a plan too small for the job", async () => {
+      limited({
+        rooms: [
+          { unit: "jobs", limit: 1, used: 1 },
+          { unit: "vcpus", limit: 4, used: 4 },
+        ],
+      });
+      expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
+    });
+
+    test("a recent repo miss can't make an oversized job a last resort", async () => {
+      limited({ rooms: [{ unit: "vcpus", limit: 4, used: 0 }] });
+      await router.providerMissed("depot", 1, false, Date.now());
+      expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
+    });
+
     test("fails a job bigger than all the account has when nothing else takes it", async () => {
       await setOrder({ maxRunning: { vcpus: 4 } });
       limited({ rooms: [{ unit: "vcpus", limit: 4, used: 0 }] });
       expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
     });
   });
+
+  // A job GitHub told us about `ago` ms ago, still going.
+  const seen = (id: number, runId: number, label = "depot-ubuntu-24.04-4", ago = 0) =>
+    env.DB.prepare(
+      "insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, created_at, updated_at) values (?1, 7, 1, 'leonel/cabal', ?2, 1, 'test', ?3, ?4, ?4)",
+    )
+      .bind(id, runId, JSON.stringify([label]), Date.now() - ago)
+      .run();
 
   describe("a Beam step", () => {
     const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
@@ -518,6 +542,95 @@ describe("Router: jobs wait for a full machine", () => {
         .run();
     });
     afterEach(() => readAccount.mockRestore());
+
+    // The provider sees one 4-vCPU job. The Router sees one 8-vCPU job. On a failed
+    // refresh it switches to its own count at two minutes, keeping the plan across eviction.
+    const cases = [];
+    for (const jobs of [1, 2, 4])
+      for (const vcpus of [8, 12, 28])
+        for (const maxRunning of [{ jobs: 2 }, { jobs: 4 }, { vcpus: 16 }, { vcpus: 28 }])
+          for (const age of [0, 119_999, 120_000, 600_000])
+            for (const mode of ["matrix", "race"])
+              cases.push({ jobs, vcpus, maxRunning, age, mode });
+
+    const sweep = process.env.ROUTING_SWEEP === "1";
+    test.each(
+      sweep
+        ? cases
+        : cases.filter((c) => c.jobs === 4 && c.vcpus === 12 && c.maxRunning.jobs === 2),
+    )(
+      "$mode with $jobs runners, $vcpus vCPU, step $maxRunning and reading age $age ms",
+      async ({ jobs, vcpus, maxRunning, age, mode }) => {
+        const now = Date.UTC(2026, 6, 1, 12);
+        vi.useFakeTimers({ now, toFake: ["Date"] });
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+          const order = (limit: object) =>
+            env.DB.prepare("update workspace set runner_order = ?1")
+              .bind(
+                JSON.stringify({ steps: [{ key: "beam", maxRunning: limit }, { key: "github" }] }),
+              )
+              .run();
+          await seen(900, 900, "beam-8vcpu-ubuntu-2404", 60_000);
+          readAccount.mockResolvedValue({
+            ...account,
+            runners: { ...account.runners, limit: jobs },
+            vcpus: { used: 4, limit: vcpus },
+          });
+          // Save the plan without consuming any of its capacity.
+          await order({ jobs: 1 });
+          expect(await router.route(hosted(99))).toMatchObject({ step: "github" });
+          await order(maxRunning);
+          readAccount.mockRejectedValue(new Error("503"));
+          vi.setSystemTime(now + age);
+          if (age === 600_000) router = new Router(state.ctx as never, env);
+
+          const matrix = mode === "matrix";
+          const picks = Array.from({ length: 4 }, (_, i) => ({
+            ...hosted(matrix ? 1 : i + 1),
+            routeId: String(i + 1).padStart(12, "0"),
+            ...(matrix && i > 0 && { uncounted: true as const }),
+          }));
+          const runners = [];
+          if (matrix) {
+            for (const pick of picks) runners.push((await router.route(pick)).runner);
+          } else {
+            const decisions = await Promise.all(picks.map((pick) => router.route(pick)));
+            runners.push(...decisions.map((d) => d.runner).sort());
+          }
+          // Equal-size jobs make the exact split independent of who wins a race.
+          const used = age < 120_000 ? 4 : 8;
+          const step = maxRunning.jobs ?? Math.floor(maxRunning.vcpus / 8);
+          const fit = Math.min(jobs - 1, Math.floor((vcpus - used) / 8), step - 1);
+          expect(runners).toEqual([
+            ...Array(fit).fill("beam-8vcpu-ubuntu-2404"),
+            ...Array(4 - fit).fill("ubuntu-latest"),
+          ]);
+          expect(await router.usage()).toMatchObject({ dayCount: matrix ? 2 : 5, monthRouted: 5 });
+        } finally {
+          warn.mockRestore();
+          vi.useRealTimers();
+        }
+      },
+    );
+
+    test("a backlog can't queue a job larger than the entire Beam plan", async () => {
+      const steps = [{ key: "beam", maxWait: { minutes: 5 }, maxRunning: { jobs: 1 } }];
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps }))
+        .run();
+      readAccount.mockResolvedValue({ ...account, vcpus: { used: 4, limit: 4 } });
+      for (let i = 1; i <= 3; i++)
+        await env.DB.prepare(
+          "insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, kind, name, labels, head_sha, status, github_created_at, created_at, updated_at) values (?1, 7, 1, 'leonel/cabal', 900, 1, 'job', 'test', ?2, 'abc', 'queued', ?3, ?3, ?3)",
+        )
+          .bind(i, JSON.stringify(["beam-4vcpu-ubuntu-2404"]), Date.now() - 600_000)
+          .run();
+      expect(await router.route(hosted(1, []))).toMatchObject({
+        runner: null,
+        skipped: [{ reason: "running_limit", running: { needs: 8, limit: 4, plan: true } }],
+      });
+    });
 
     test("keeps the limit it last had while Beam asks us to wait, and counts the jobs itself", async () => {
       const [{ createdAt }] = await createDb(env.DB).select().from(schema.providerConnection);
@@ -720,6 +833,21 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.route(hosted(4, []))).toMatchObject({ step: "bead" });
       const woken = new Router(state.ctx as never, env);
       expect(await woken.route(hosted(5))).toMatchObject({ runner: "ubuntu-latest" });
+    });
+
+    test("a busy size can't queue a job that even the full balance won't cover", async () => {
+      readAccount.mockResolvedValue({
+        ...account,
+        fullSizes: ["medium"],
+        balance: { freeUsd: 0.3, reservedUsd: 0 },
+      });
+      expect(await router.route(hosted(1, []))).toMatchObject({
+        runner: null,
+        skipped: [
+          { reason: "provider_full", room: { cause: "credit" } },
+          { key: "github", reason: "not_configured" },
+        ],
+      });
     });
 
     test("fails a job all the credit wouldn't cover when nothing else takes it", async () => {
@@ -1006,13 +1134,6 @@ describe("Router: jobs wait for a full machine", () => {
     const setOrder = (maxRunning: object) =>
       env.DB.prepare("update workspace set runner_order = ?1")
         .bind(JSON.stringify({ steps: [{ key: "depot", maxRunning }, { key: "github" }] }))
-        .run();
-    // A job GitHub told us about `ago` ms ago, still going.
-    const seen = (id: number, runId: number, label = "depot-ubuntu-24.04-4", ago = 0) =>
-      env.DB.prepare(
-        "insert into job_timing (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, labels, created_at, updated_at) values (?1, 7, 1, 'leonel/cabal', ?2, 1, 'test', ?3, ?4, ?4)",
-      )
-        .bind(id, runId, JSON.stringify([label]), Date.now() - ago)
         .run();
     beforeEach(() => setOrder({ vcpus: 16 }));
 
