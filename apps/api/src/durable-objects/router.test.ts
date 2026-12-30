@@ -11,6 +11,7 @@ import { sealToken } from "../providers/connections/provider-tokens.ts";
 import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
 import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
+import { jog } from "../providers/limits/jog.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
 import { memoryState } from "./test-state.ts";
 import { outlastOverload } from "../db/retry.ts";
@@ -675,6 +676,58 @@ describe("Router: jobs wait for a full machine", () => {
       readAccount.mockRejectedValue(new Error("503"));
       const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["bead"]));
+    });
+  });
+
+  describe("a Jog step", () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ jog: ["jog-2vcpu"], github: ["ubuntu-latest"] }),
+    });
+    const account = (availableUsd: number, used = 4200) => ({
+      organization: "leonel",
+      balance: {
+        availableUsd,
+        creditLineUsd: 0,
+        freeMinutes: { month: 5000, used, left: 5000 - used, pocketLeft: 0 },
+      },
+    });
+    let readAccount: MockInstance<typeof jog.readAccount>;
+    beforeEach(async () => {
+      await connect("jog");
+      readAccount = vi.spyOn(jog, "readAccount").mockResolvedValue(account(5));
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(
+          JSON.stringify({ steps: [{ key: "jog", limit: { percent: 50 } }, { key: "github" }] }),
+        )
+        .run();
+    });
+    afterEach(() => readAccount.mockRestore());
+
+    test("its minutes limit goes by Jog's own count, which the dashboard shows too", async () => {
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "jog", reason: "minutes_limit", minutes: { usedMinutes: 4200 } }],
+      });
+      expect(await router.reportedMinutes("w1", "jog")).toMatchObject({ usedMinutes: 4200 });
+      expect(readAccount).toHaveBeenCalledTimes(1);
+    });
+
+    test("is skipped out of credit", async () => {
+      readAccount.mockResolvedValue(account(0, 0));
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "jog", reason: "provider_held", held: { reason: "out_of_credit" } }],
+      });
+    });
+
+    test("while Jog asks us to wait, it's asked once and our own count stands in", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      readAccount.mockRejectedValue(new ProviderBusyError("429 from usejog.com", 30));
+      for (const id of [1, 2, 3])
+        expect(await router.route(hosted(id))).toMatchObject({ step: "jog" });
+      expect(await router.reportedMinutes("w1", "jog")).toBeNull();
+      expect(readAccount).toHaveBeenCalledTimes(1);
     });
   });
 

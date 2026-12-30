@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, test } from "vitest";
-import { spendMinutes } from "./spend-minutes.ts";
+import { jogMinutesView, type SpendMinutes, spendMinutes } from "./spend-minutes.ts";
 import { monthOf } from "../prices/provider-spend.ts";
 import { createDb, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
@@ -75,6 +75,32 @@ describe("spendMinutes", () => {
     expect(minutes).toMatchObject({
       cycleStart: "2026-11-15T00:00:00.000Z",
       resetsAt: "2026-12-15T00:00:00.000Z",
+    });
+  });
+});
+
+describe("jogMinutesView", () => {
+  const estimate: SpendMinutes = {
+    status: "ok",
+    reason: null,
+    accountLogin: "acme",
+    quotaMinutes: 5000,
+    usedMinutes: 3100,
+    burnRatePerHour: null,
+    cycleStart: "2026-12-15T00:00:00.000Z",
+    resetsAt: "2027-01-15T00:00:00.000Z",
+    syncedAt: null,
+  };
+
+  test("shows Jog's count for the calendar month when it gave one, and ours otherwise", () => {
+    expect(jogMinutesView(null, estimate)).toBe(estimate);
+    const reported = { ...estimate, accountLogin: "", usedMinutes: 4200 };
+    expect(jogMinutesView(reported, estimate, Date.UTC(2026, 11, 20))).toMatchObject({
+      accountLogin: "acme",
+      usedMinutes: 4200,
+      cycleStart: "2026-12-01T00:00:00.000Z",
+      resetsAt: "2027-01-01T00:00:00.000Z",
+      resetReported: true,
     });
   });
 });

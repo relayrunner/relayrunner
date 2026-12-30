@@ -5,10 +5,9 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { AppEnv } from "../../app.ts";
 import { blacksmithDirectMinutes, blacksmithMinutes } from "../minutes/blacksmith-minutes.ts";
-import { spendMinutes } from "../minutes/spend-minutes.ts";
+import { jogMinutesView, spendMinutes } from "../minutes/spend-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { groundboxMinutesView, readGroundboxAccount } from "../connections/groundbox-account.ts";
-import { jogMinutesView, readJogBalance } from "../connections/jog-account.ts";
 import { avreaMinutesView, readAvreaMinutes } from "../connections/avrea-account.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
@@ -135,11 +134,22 @@ export const providerRoutes = new Hono<AppEnv>()
   )
   // Jog's own count when the workspace connected Jog, else RelayRunner's estimate.
   .get("/jog/minutes", requireUser, requireWorkspace, async (c) => {
-    const [reading, estimate] = await Promise.all([
-      readJogBalance(c.env, c.var.db, c.var.workspace.id),
+    const { id } = c.var.workspace;
+    const [reported, estimate] = await Promise.all([
+      // Through the Router, which shares one reading and leaves Jog alone when it asks.
+      c.env.ROUTER.getByName(id)
+        .reportedMinutes(id, "jog")
+        .catch((error: unknown) => {
+          log.warn("provider.account_unreadable", "reported minutes unreadable", {
+            workspaceId: id,
+            provider: "jog",
+            error,
+          });
+          return null;
+        }),
       spendMinutes(c.var.db, c.var.workspace.installationId, "jog"),
     ]);
-    return c.json(jogMinutesView(reading, estimate));
+    return c.json(jogMinutesView(reported, estimate));
   })
   // The Router's Avrea step: its free-tier minutes this period, read live from the workspace's
   // Avrea connection, or why they can't be.

@@ -30,6 +30,7 @@ import {
   runloftSeen,
 } from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
+import type { MinutesUsage } from "../routing/minutes-rule.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   type BoatPublicRepos,
@@ -43,12 +44,6 @@ import {
   type GroundboxReading,
   readGroundboxAccount,
 } from "../providers/connections/groundbox-account.ts";
-import {
-  jogHeld,
-  jogMinutes,
-  type JogReading,
-  readJogBalance,
-} from "../providers/connections/jog-account.ts";
 import {
   type AvreaReading,
   avreaMinutes,
@@ -450,7 +445,6 @@ export class Router extends AppObject {
   private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
   // Groundbox's account (free minutes, holds), from the workspace's connection.
   private groundbox = new Recent<string, GroundboxReading>(1_000);
-  private jog = new Recent<string, JogReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
   private runloft = new Recent<string, RunloftReading | null>(1);
   // The accounts of the providers in src/providers/limits.
@@ -777,14 +771,6 @@ export class Router extends AppObject {
         () => readGroundboxAccount(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
-    // The same for Jog's balance, when the workspace connected Jog.
-    const jogBalance = () =>
-      this.jog.get(
-        job.workspaceId,
-        ACCOUNT_TTL_MS,
-        () => readJogBalance(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
     // The same for Avrea's free minutes, when the workspace connected Avrea.
     const avreaReading = () =>
       this.avrea.get(
@@ -861,11 +847,10 @@ export class Router extends AppObject {
       const account = await accountLimits(key);
       if (account) return account.freeMinutes ?? null;
       if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
-      if (key === "avrea") return avreaMinutes(await avreaReading());
-      return key === "jog" ? jogMinutes(await jogBalance()) : null;
+      return key === "avrea" ? avreaMinutes(await avreaReading()) : null;
     };
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
-    // sync lands; Groundbox's is read live, and so is Jog's when the workspace connected it.
+    // sync lands; Groundbox's, and a connected Jog's, come from their accounts.
     // Checklane's, and Jog's without a connection, are the job's own account's, from its spend, which a
     // minute-old read covers.
     const freeMinutes: FreeMinutesCheck = async (key) => {
@@ -938,7 +923,6 @@ export class Router extends AppObject {
         const account = await accountLimits(key);
         if (account) return account.held ?? null;
         if (key === "groundbox") return groundboxHeld(await groundboxAccount());
-        if (key === "jog") return jogHeld(await jogBalance());
         return key === "runloft" ? runloftHeld(await runloftAccount()) : null;
       },
       (key, peek) =>
@@ -1710,6 +1694,20 @@ export class Router extends AppObject {
   async jobWaited(key: HostedProviderId | "github"): Promise<void> {
     const days = (await this.ctx.storage.get<WaitDays>(LONG_WAIT_KEY + key)) ?? {};
     await this.ctx.storage.put(LONG_WAIT_KEY + key, addWait(days, Date.now()));
+  }
+
+  /** What a connected provider last said of its free minutes, for the dashboard, or null. */
+  async reportedMinutes(
+    workspaceId: string,
+    provider: HostedProviderId,
+  ): Promise<MinutesUsage | null> {
+    const db = createDb(this.env.DB);
+    // Free minutes are the account's, whatever the job.
+    const account = await this.accounts.limitsFor(db, workspaceId, provider, {
+      repo: "",
+      label: "",
+    });
+    return account?.freeMinutes ?? null;
   }
 
   /** How many jobs waited long on each provider lately, for the Router page. */
