@@ -18,16 +18,24 @@ permissions:
   contents: read
 
 jobs:
-  # Route the Linux jobs together, at the size set in the workspace's Router.
+  # Route each job and shard independently so the Router can apply provider limits.
+  # Keep each count equal to the number of shards in its matrix.
   relay:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
-      os: linux
+      jobs: |
+        tests: { os: linux, count: 9 }
+        demo: { os: linux, count: 3 }
+        types: { os: linux }
+        lint: { os: linux }
+        site: { os: linux }
+        cli: { os: linux }
+        ${{ github.event_name != 'pull_request' && 'cli-release: { os: linux }' || '' }}
 
   tests:
     name: Tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).tests[strategy.job-index] }}
     strategy:
       fail-fast: false
       matrix:
@@ -45,7 +53,7 @@ jobs:
   types:
     name: Type-check
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).types }}
     steps:
       - *checkout
       - uses: ./.github/actions/install
@@ -54,7 +62,7 @@ jobs:
   lint:
     name: Lint and check the dashboard build
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).lint }}
     steps:
       - *checkout
       - uses: ./.github/actions/install
@@ -68,7 +76,7 @@ jobs:
   site:
     name: Check the site's pages for search engines
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).site }}
     steps:
       - *checkout
       - name: Check for site changes
@@ -104,7 +112,7 @@ jobs:
       matrix:
         shard: [1, 2, 3]
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).demo[strategy.job-index] }}
     steps:
       - *checkout
       - name: Check for dashboard changes
@@ -136,7 +144,7 @@ jobs:
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).cli }}
     steps:
       - *checkout
       - &cli-changes
@@ -173,7 +181,7 @@ jobs:
     name: Verify release npm packages
     if: github.event_name != 'pull_request'
     needs: relay
-    runs-on: ${{ needs.relay.outputs.runner }}
+    runs-on: ${{ fromJSON(needs.relay.outputs.runners).cli-release }}
     steps:
       - *checkout
       - *cli-changes
