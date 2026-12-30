@@ -476,8 +476,10 @@ describe("waitForJob", () => {
         polls++;
         signal?.addEventListener("abort", () => reject(signal.reason));
       });
-    const job = await waitForJob({ poll }, 25, 10);
-    expect(job).toBeNull();
-    expect(polls).toBeGreaterThanOrEqual(2);
+    vi.useFakeTimers();
+    const job = waitForJob({ poll }, 25, 10);
+    await vi.advanceTimersByTimeAsync(30);
+    expect(await job).toBeNull();
+    expect(polls).toBe(3);
   });
 });
