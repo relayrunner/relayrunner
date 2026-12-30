@@ -18,7 +18,13 @@ import { jog, jogBalance, parseBalance } from "./jog.ts";
 import { connectStream, envelope, namespace } from "./namespace.ts";
 import { avrea } from "./avrea.ts";
 import { type AdapterContext, ProviderApiError, ProviderAuthError } from "./types.ts";
-import { quietrobot, quietRobotAccount, quietRobotKeyEnds } from "./quietrobot.ts";
+import {
+  quietrobot,
+  quietRobotAccount,
+  quietRobotJobs,
+  quietRobotKeyEnds,
+  quietRobotPools,
+} from "./quietrobot.ts";
 import { runloft, runloftBalance, runloftJobs } from "./runloft.ts";
 import { ubicloud } from "./ubicloud.ts";
 import { warpbuild } from "./warpbuild.ts";
@@ -762,6 +768,51 @@ describe("Quiet Robot", () => {
     expect(quietRobotKeyEnds("free", saved)).toEqual(new Date("2027-01-05T12:00:00Z"));
     expect(quietRobotKeyEnds("pro", saved)).toBeNull();
     expect(quietRobotKeyEnds(null, saved)).toBeNull();
+  });
+
+  test("reads each connection's repositories and limit", async () => {
+    const pool = { owner: "Acme", repo: null, repositories: "all", maxRunners: 20, enabled: true };
+    const { fetcher } = fakeFetch([
+      json({
+        pools: [
+          pool,
+          { ...pool, repositories: ["Acme/web"], enabled: false },
+          { ...pool, repo: "api" },
+        ],
+      }),
+    ]);
+    expect(await quietRobotPools(ctx(fetcher))).toEqual([
+      { owner: "Acme", repositories: null, maxRunners: 20, enabled: true },
+      { owner: "Acme", repositories: ["web"], maxRunners: 20, enabled: false },
+      { owner: "Acme", repositories: ["api"], maxRunners: 20, enabled: true },
+    ]);
+  });
+
+  test("reads the latest jobs, which are finished, and why the others wait", async () => {
+    const job = {
+      repo: "Acme/web",
+      labels: ["self-hosted", "quietrobot-4cpu"],
+      status: "queued",
+      queue: { reason: "plan_limit", message: "1 at once" },
+      createdAt: "2026-12-29T00:00:00Z",
+      githubUrl: "https://github.com/Acme/web/actions/runs/9002/job/1",
+    };
+    const { fetcher, calls } = fakeFetch([
+      json({
+        jobs: [job, { ...job, status: "running", queue: null }, { ...job, status: "idle" }],
+      }),
+    ]);
+    const jobs = await quietRobotJobs(ctx(fetcher));
+    expect(calls[0]!.url).toBe("https://api.quietrobot.ai/api/v1/github-runners/jobs?limit=200");
+    expect(jobs[0]).toEqual({
+      runId: 9002,
+      repo: "Acme/web",
+      label: "quietrobot-4cpu",
+      createdAt: new Date("2026-12-29T00:00:00Z"),
+      done: false,
+      waitingFor: "plan_limit",
+    });
+    expect(jobs.map(({ done }) => done)).toEqual([false, false, true]);
   });
 });
 

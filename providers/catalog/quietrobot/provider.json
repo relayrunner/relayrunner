@@ -19,8 +19,8 @@
   "billing": {
     "token": "API key",
     "tokenUrl": "https://www.quietrobot.ai/app/dashboard",
-    "tokenHelp": "In Quiet Robot's dashboard, open API keys, create a Read-only key and paste it. It starts with `qr_live_`. Without a card on Quiet Robot, a key lasts 7 days at most.",
-    "reads": "Your Quiet Robot organization and plan.",
+    "tokenHelp": "In Quiet Robot's dashboard, open API keys, create a Read-only key and paste it. It starts with `qr_live_`. The Router sends one job at a time there until a key shows the account can run more. Without a card on Quiet Robot, a key lasts 7 days at most.",
+    "reads": "Your Quiet Robot plan, credit, connections and the jobs it's running, so jobs go to the next step in your runner order when it's full or out of credit.",
     "limitsOnly": true
   }
 }
