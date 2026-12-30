@@ -1,0 +1,28 @@
+name: quietrobot-new-repo
+
+# A temporary live check of #1641. `direct` names its label itself, so no takeover watches it and only
+# the jobs running there can tell the Router that Quiet Robot sees this repo.
+on:
+  push:
+    branches: [claude/project-thread-yjmv0b]
+    paths: [.github/workflows/quietrobot-new-repo.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  direct:
+    runs-on: quietrobot-full-2cpu
+    timeout-minutes: 5
+    steps:
+      - run: echo "$RUNNER_NAME"; sleep 100
+  relay:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      quietrobot: quietrobot-2cpu
+  routed:
+    needs: relay
+    runs-on: ${{ needs.relay.outputs.runner }}
+    timeout-minutes: 5
+    steps:
+      - run: echo "$RUNNER_NAME"
