@@ -215,7 +215,7 @@ jobs:
   # read apps/cli/fixtures/events.jsonl, which the CLI's own tests check it still writes.
   mac-kit:
     name: Test the Mac app's CLI contract
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
         with:
@@ -224,14 +224,21 @@ jobs:
       - name: Check for CLI or Mac app changes
         id: mac
         run: bash scripts/ci-changed.sh apps/cli apps/mac
-      # Pull the Swift image only on runners that don't ship the toolchain.
+      # The runner image includes Swift. Reuse the build only on that same image
+      # with identical sources. The tests read the CLI's current fixture at runtime.
+      - name: Identify the Swift runner image
+        if: steps.mac.outputs.changed == 'true'
+        id: image
+        run: echo "version=$ImageVersion" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        if: steps.image.outputs.version != ''
+        id: swift
+        with:
+          path: |
+            apps/mac/.build
+            ~/.cache/org.swift.swiftpm
+          key: swift-${{ steps.image.outputs.version }}-${{ hashFiles('apps/mac/Package.*', 'apps/mac/Sources/RelayRunnerKit/**', 'apps/mac/Tests/**') }}
       - name: swift test
         if: steps.mac.outputs.changed == 'true'
         working-directory: apps/mac
-        run: |
-          if command -v swift >/dev/null; then
-            swift test
-          else
-            docker run --rm --volume "$GITHUB_WORKSPACE:/repo" --workdir /repo/apps/mac \
-              mirror.gcr.io/library/swift:6.1-noble swift test
-          fi
+        run: swift test ${{ steps.swift.outputs.cache-hit == 'true' && '--skip-build' || '' }}
