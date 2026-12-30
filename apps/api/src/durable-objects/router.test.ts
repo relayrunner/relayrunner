@@ -5,6 +5,8 @@ import type { Env } from "../env.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
+import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
+import type { AccountLimits } from "../providers/limits/types.ts";
 import { memoryState } from "./test-state.ts";
 import { outlastOverload } from "../db/retry.ts";
 import { overloadedD1 } from "../testing-d1.ts";
@@ -371,6 +373,121 @@ describe("Router: jobs wait for a full machine", () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await env.DB.prepare("alter table workflow_job rename to workflow_job_gone").run();
       expect(await router.route(hosted(1))).toMatchObject({ step: "github", skipped: [] });
+    });
+  });
+
+  // Depot stands in for a provider with an entry in src/providers/limits.
+  describe("a step at a provider with account limits", () => {
+    const label = "depot-ubuntu-24.04-8";
+    const hosted = (runId: number, github = ["ubuntu-latest"]) => ({
+      ...job(runId),
+      ...relayInputs({ depot: [label], github }),
+    });
+    const withoutAccount = vi.fn((): AccountLimits => ({}));
+    const limited = (limits: AccountLimits) => withoutAccount.mockReturnValue(limits);
+    const setOrder = (depot: object = {}) =>
+      env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "depot", ...depot }, { key: "github" }] }))
+        .run();
+    const routeAtOnce = async (count: number) => {
+      const ids = Array.from({ length: count }, (_, index) => index + 1);
+      const sent = await Promise.all(ids.map((id) => router.route(hosted(id))));
+      return sent.map((decision) => (decision.runner === null ? null : decision.step)).toSorted();
+    };
+    beforeEach(async () => {
+      withoutAccount.mockReset();
+      PROVIDER_LIMITS.depot = {
+        reuseMs: 10_000,
+        readAccount: async () => null,
+        limitsFor: () => ({}),
+        withoutAccount,
+      };
+      await setOrder();
+    });
+    afterEach(() => {
+      delete PROVIDER_LIMITS.depot;
+    });
+
+    test("takes every job when nothing limits the account", async () => {
+      limited({});
+      expect(await routeAtOnce(3)).toEqual(["depot", "depot", "depot"]);
+    });
+
+    test("never takes a job the provider would hold", async () => {
+      limited({ held: { reason: "no_credit" } });
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "depot", reason: "provider_held", held: { reason: "no_credit" } }],
+      });
+      expect(await router.route(hosted(2, []))).toMatchObject({ runner: null });
+    });
+
+    test("takes a job the provider would queue when no other step does", async () => {
+      limited({ busy: { room: { cause: "size" } } });
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "depot", reason: "provider_full", room: { cause: "size" } }],
+      });
+      limited({ busy: { backlog: { jobs: 2, minutes: 5 } } });
+      expect(await router.route(hosted(2))).toMatchObject({
+        skipped: [{ key: "depot", reason: "backed_up", backlog: { jobs: 2, minutes: 5 } }],
+      });
+      expect(await router.route(hosted(3, []))).toMatchObject({ step: "depot" });
+    });
+
+    test("relays that ask at once share the room, whatever says it", async () => {
+      limited({ rooms: [{ unit: "vcpus", limit: 30, used: 8 }] });
+      expect(await routeAtOnce(4)).toEqual(["depot", "depot", "github", "github"]);
+      expect(await router.route(hosted(5))).toMatchObject({
+        skipped: [{ running: { used: 24, needs: 8, limit: 30, unit: "vcpus", plan: true } }],
+      });
+    });
+
+    test("counts the account's jobs itself when the provider doesn't", async () => {
+      limited({ rooms: [{ unit: "jobs", limit: 1 }] });
+      expect(await routeAtOnce(3)).toEqual(["depot", "github", "github"]);
+    });
+
+    test("sets aside credit for each job", async () => {
+      limited({ rooms: [{ unit: "usd", freeUsd: 1.6, totalUsd: 1.6, needsUsd: () => 0.75 }] });
+      expect(await routeAtOnce(3)).toEqual(["depot", "depot", "github"]);
+      expect(await router.route(hosted(4))).toMatchObject({
+        skipped: [
+          {
+            reason: "provider_full",
+            room: { cause: "credit", needsUsd: 0.75, freeUsd: expect.closeTo(0.1), totalUsd: 1.6 },
+          },
+        ],
+      });
+      // It fits once the others end.
+      expect(await router.route(hosted(5, []))).toMatchObject({ step: "depot" });
+    });
+
+    test("doesn't count a job twice once the provider counts it", async () => {
+      limited({ rooms: [{ unit: "jobs", limit: 2, used: 0 }] });
+      await router.route(hosted(1));
+      const seen = [{ runId: 1, label, seenAt: Date.now() + 1_000, done: false }];
+      limited({ rooms: [{ unit: "jobs", limit: 2, used: 1 }], seen });
+      expect(await router.route(hosted(2))).toMatchObject({ step: "depot" });
+      expect(await router.route(hosted(3))).toMatchObject({ step: "github" });
+    });
+
+    test("holds a job to the step's limit and the account's together", async () => {
+      await setOrder({ maxRunning: { jobs: 3 } });
+      limited({ rooms: [{ unit: "vcpus", limit: 16, used: 8 }] });
+      expect(await routeAtOnce(3)).toEqual(["depot", "github", "github"]);
+    });
+
+    test("the step's own limit can be the lower one", async () => {
+      await setOrder({ maxRunning: { jobs: 1 } });
+      limited({ rooms: [{ unit: "vcpus", limit: 64, used: 0 }] });
+      expect(await routeAtOnce(3)).toEqual(["depot", "github", "github"]);
+    });
+
+    test("fails a job bigger than all the account has when nothing else takes it", async () => {
+      await setOrder({ maxRunning: { vcpus: 4 } });
+      limited({ rooms: [{ unit: "vcpus", limit: 4, used: 0 }] });
+      expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
     });
   });
 

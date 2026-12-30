@@ -850,14 +850,6 @@ export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
-// What stops the provider from starting a job on this label yet, as its own account says
-// (src/providers/connections/beam-account.ts, bead-account.ts, runloft-account.ts): null when it would start it or can't
-// be read. Only providers whose connection says how full they are ever say no.
-export type PlanRoomCheck = (
-  key: HostedProviderId,
-  label: string,
-) => Promise<Omit<SkippedStep, "key"> | null>;
-
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
 // full; or null when the workspace hasn't connected it. `refused` says why a lease provider's step
@@ -909,14 +901,14 @@ export type BacklogCheck = (
   minutes: number,
 ) => Promise<Backlog | null>;
 
-// Whether the job would take the account past a step's `maxRunning` on a provider
-// (src/routing/running-limits.ts): null when it fits or that can't be read. A job that fits holds
-// its place, so another pick at the same moment can't be given it too.
-export type RunningCheck = (
+// What stops the provider from starting a job on this label yet: the step's `maxRunning`, or what the
+// provider's own account has room for (src/providers/limits). Null when the job fits or that can't be
+// read. A job that fits holds its place, so another pick at the same moment can't be given it too.
+export type RoomCheck = (
   key: HostedProviderId | "github",
   label: string,
-  max: RunningMax,
-) => Promise<RunningLimit | null>;
+  max: RunningMax | undefined,
+) => Promise<Omit<SkippedStep, "key"> | null>;
 
 // What the machine step's pick found: a route label, every matching machine paused, no matching
 // machine taking this job's starter, every online one that fits full, GitHub's API limit keeping
@@ -1094,8 +1086,8 @@ type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
  * once its step is about to take the job. `publicRepos` says whether a provider that refuses public
  * repos by default allows this one's job (Boat's account setting does). `backlog` reads how many of
  * the account's jobs have waited past a step's `maxWait`, and is only called when a step with one is
- * about to take the job. `running` says whether the job would pass a step's `maxRunning`, and is
- * only called when a step with one is about to take it; `releaseRunning` gives back the room it held
+ * about to take the job. `room` says whether the job fits under the step's `maxRunning` and the
+ * provider's own limits when the step is about to take it; `releaseRunning` gives back the room it held
  * once the walk moves past that step. A backed-up or full step still takes the job
  * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
  * that provider doesn't take it when no other step can, and the relay fails with the reasons.
@@ -1119,10 +1111,9 @@ export async function decideRoute(
   sandbox: SandboxPick = async () => null,
   publicRepos: PublicRepoCheck = async () => false,
   backlog: BacklogCheck = async () => null,
-  running: RunningCheck = async () => null,
+  room: RoomCheck = async () => null,
   releaseRunning: () => void = () => {},
   stuck: StuckCheck = async () => false,
-  planRoom: PlanRoomCheck = async () => null,
   claimTrial: TrialClaim = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
@@ -1143,11 +1134,8 @@ export async function decideRoute(
     const minutes = maxWaitOf(step);
     const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
     if (waiting) return { key, reason: "backed_up", backlog: waiting };
-    const max = maxRunningOf(step);
-    const full = max && (await running(key, label, max));
-    if (full) return { key, reason: "running_limit", running: full };
-    const cannot = key === "github" ? null : await planRoom(key, label);
-    return cannot ? { key, ...cannot } : null;
+    const full = await room(key, label, maxRunningOf(step));
+    return full && { key, ...full };
   };
   // The first sandbox step that was full, to wait on when no later step takes the job.
   let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;

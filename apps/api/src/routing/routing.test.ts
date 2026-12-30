@@ -1374,7 +1374,9 @@ describe("decideRoute", () => {
         const none = undefined;
         const health = vi.fn(async (_key: string, _label: string, _peek: boolean) => null);
         const access = vi.fn(async (_key: string, _peek: boolean) => null);
-        const running = vi.fn(async (_key: string, _label: string, _max: object) => full);
+        const room = vi.fn(async (_key: string, _label: string, max: object | undefined) =>
+          max ? { reason: "running_limit" as const, running: full } : null,
+        );
         const decision = decideRoute(
           { steps },
           request,
@@ -1389,13 +1391,13 @@ describe("decideRoute", () => {
           none,
           none,
           none,
-          running,
+          room,
         );
-        return { decision, health, access, running };
+        return { decision, health, access, room };
       };
 
       test("passes new jobs to the next step without using up a trial", async () => {
-        const { decision, health, access, running } = walk([
+        const { decision, health, access, room } = walk([
           { key: "depot", maxRunning },
           { key: "github" },
         ]);
@@ -1405,8 +1407,9 @@ describe("decideRoute", () => {
           skipped: [{ key: "depot", reason: "running_limit", running: full }],
           notInOrder: [],
         });
-        expect(running.mock.calls).toEqual([
+        expect(room.mock.calls).toEqual([
           ["depot", "depot-ubuntu-24.04", { limit: 32, unit: "vcpus" }],
+          ["github", "ubuntu-latest", undefined],
         ]);
         expect(access.mock.calls).toEqual([["depot", true]]);
         expect(health.mock.calls).toEqual([["depot", "depot-ubuntu-24.04", true]]);
@@ -1415,13 +1418,15 @@ describe("decideRoute", () => {
       describe("set by the provider itself", () => {
         const planFull = { used: 28, needs: 4, limit: 30, unit: "vcpus" as const, plan: true };
         const walkPlan = (request: typeof job, plan: object) => {
-          const rest = Array.from({ length: 13 }, () => undefined);
+          const rest = Array.from({ length: 10 }, () => undefined);
+          const room = async (key: string) =>
+            key === "depot" ? { reason: "running_limit", running: { ...planFull, ...plan } } : null;
           return decideRoute(
             order("depot", "github"),
             request,
             free,
             ...(rest as []),
-            async () => ({ reason: "running_limit", running: { ...planFull, ...plan } }) as never,
+            room as never,
           );
         };
 

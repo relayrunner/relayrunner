@@ -1,0 +1,40 @@
+// What a provider's own file says about the limits on a workspace's account there, for the Router.
+// The file only knows the provider's API. accounts.ts opens the connection, reuses readings and
+// marks refused keys, and the Router compares the limits with the jobs it just sent.
+import type { Backlog, ProviderHeld, ProviderRoom } from "@relayrunner/activity";
+import type { MinutesUsage } from "../../routing/minutes-rule.ts";
+import type { AccountRoom, SeenJob } from "../../routing/running-limits.ts";
+import type { AdapterContext } from "../connections/billing/types.ts";
+
+/** Why an account couldn't be read. */
+export type Unreadable = "not_connected" | "token_rejected" | "read_failed";
+
+export interface ProviderLimits<Account> {
+  /** How long one reading answers for every job, in milliseconds. */
+  reuseMs: number;
+  /** Asks the provider's API about the account. Throws ProviderAuthError when it refuses the key. */
+  readAccount(ctx: AdapterContext): Promise<Account>;
+  /** What that reading means for one job. Makes no requests, since it runs for every job. */
+  limitsFor(account: Account, job: LimitedJob): AccountLimits;
+  /** The plan the account is on, which is saved for when it can't be read. */
+  planOf?(account: Account): string | null;
+  /** The limits to assume without a reading. Left out, nothing holds the provider's jobs back. */
+  withoutAccount?(why: Unreadable, lastPlan: string | null): AccountLimits;
+}
+
+export interface LimitedJob {
+  repo: string;
+  label: string;
+}
+
+export interface AccountLimits {
+  /** The provider wouldn't run the job at all for now, so the job never goes there. */
+  held?: ProviderHeld;
+  /** The provider would only queue the job, so it goes there when no other step takes it. */
+  busy?: { backlog: Backlog } | { room: ProviderRoom };
+  /** The room the account has. The job has to fit in all of it. */
+  rooms?: AccountRoom[];
+  /** The jobs the rooms' `used` and `freeUsd` already count, so the Router doesn't count them twice. */
+  seen?: SeenJob[];
+  freeMinutes?: MinutesUsage;
+}

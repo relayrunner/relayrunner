@@ -9,6 +9,7 @@ import {
   type RelayInputs,
   relayInputs,
   type RunnerKey,
+  type RunningMax,
   unknownRouterText,
   usualFreeMinutes,
 } from "@relayrunner/runner-order";
@@ -70,6 +71,8 @@ import {
   avreaMinutes,
   readAvreaMinutes,
 } from "../providers/connections/avrea-account.ts";
+import { ProviderAccounts } from "../providers/limits/accounts.ts";
+import type { AccountLimits } from "../providers/limits/types.ts";
 import { AppObject } from "./app-object.ts";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -167,7 +170,12 @@ import {
   type QueuedOnProvider,
   queuedOnProviders,
 } from "../routing/provider-backlog.ts";
-import { RunningRoom } from "../routing/running-limits.ts";
+import {
+  accountCheck,
+  type CountedJobs,
+  RunningRoom,
+  stepCheck,
+} from "../routing/running-limits.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
   freeOnGitHub,
@@ -464,6 +472,8 @@ export class Router extends AppObject {
   private bead = new Recent<string, BeadReading | null>(1);
   private beam = new Recent<string, BeamReading | null>(1);
   private runloft = new Recent<string, RunloftReading | null>(1);
+  // The accounts of the providers in src/providers/limits.
+  private accounts = new ProviderAccounts(this.env);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -736,6 +746,46 @@ export class Router extends AppObject {
     }
   }
 
+  // What stops a job from fitting under a step's `maxRunning` and the provider account's own limits,
+  // or null once its place is held under all of them.
+  private async fullAt(
+    db: Db,
+    pick: string,
+    job: PickedJob,
+    key: HostedProviderId | "github",
+    label: string,
+    max: RunningMax | undefined,
+    account: AccountLimits | null,
+  ): Promise<Omit<SkippedStep, "key"> | null> {
+    const busy = account?.busy;
+    if (busy)
+      return "backlog" in busy
+        ? { reason: "backed_up", backlog: busy.backlog }
+        : { reason: "provider_full", room: busy.room };
+    const rooms = account?.rooms ?? [];
+    const counted = [
+      ...(max ? [max] : []),
+      ...rooms.flatMap((room) => (room.unit !== "usd" && room.used === undefined ? [room] : [])),
+    ];
+    let jobs: CountedJobs | null = null;
+    if (counted.length > 0)
+      try {
+        const sized = counted.some(({ unit }) => unit === "vcpus");
+        jobs = await withoutOutlasting(() => this.runningRoom.count(db, job, key, sized));
+      } catch (error) {
+        // Uncounted, the job fits.
+        this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+      }
+    const checks = rooms.flatMap(
+      (room) => accountCheck(key as HostedProviderId, label, room, account?.seen ?? [], jobs) ?? [],
+    );
+    // Last, since a job too big for the account never starts there, and the skip should say so.
+    if (max && jobs) checks.push(stepCheck(key, label, max, jobs));
+    if (checks.length === 0) return null;
+    await this.runningRoom.load();
+    return this.runningRoom.place(pick, job.runId, label, checks);
+  }
+
   private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
     // One Groundbox reading per workspace a minute; a failed read is tried again next job.
@@ -778,6 +828,9 @@ export class Router extends AppObject {
       this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
         readRunloftAccount(this.env, db, job.workspaceId),
       );
+    // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
+    const accountLimits = (key: HostedProviderId) =>
+      this.accounts.limitsFor(db, job.workspaceId, key, { repo: job.repo, label: job[key][0] });
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -826,6 +879,8 @@ export class Router extends AppObject {
     const fallback = hasLaterStep(walk, job);
     // What a connected provider says about its own free minutes, null when none does.
     const reportedMinutes: FreeMinutesCheck = async (key) => {
+      const account = await accountLimits(key);
+      if (account) return account.freeMinutes ?? null;
       if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
       if (key === "avrea") return avreaMinutes(await avreaReading());
       return key === "jog" ? jogMinutes(await jogBalance()) : null;
@@ -846,6 +901,41 @@ export class Router extends AppObject {
       return this.freeMinutes.get(job.workspaceId, SPEND_TTL_MS, () =>
         blacksmithMinutes(db, job.workspaceId),
       );
+    };
+    // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
+    const planRoom = async (
+      key: HostedProviderId,
+      label: string,
+    ): Promise<Omit<SkippedStep, "key"> | null> => {
+      if (key === "beam") {
+        const reading = await beamAccount();
+        if (!reading) return null;
+        await this.runningRoom.load();
+        const running = this.runningRoom.place(pick, job.runId, label, [
+          { seen: reading.jobs, limitOn: (held) => beamFull(reading, held, label) },
+        ]);
+        return running && { reason: "running_limit", running };
+      }
+      if (key === "runloft") {
+        const reading = await runloftAccount();
+        if (!reading) return null;
+        await this.runningRoom.load();
+        const room = this.runningRoom.place(pick, job.runId, label, [
+          { seen: runloftSeen(reading), limitOn: (held) => runloftCredit(reading, held, label) },
+        ]);
+        return room && { reason: "provider_full", room };
+      }
+      const reading = key === "bead" ? await beadAccount() : null;
+      if (!reading) return null;
+      const full = beadSizeFull(reading, label);
+      if (full) return { reason: "provider_full", room: full };
+      const backlog = beadStuck(reading, label);
+      if (backlog) return { reason: "backed_up", backlog };
+      await this.runningRoom.load();
+      const room = this.runningRoom.place(pick, job.runId, label, [
+        { seen: beadSeen(reading), limitOn: (held) => beadCredit(reading, held, label) },
+      ]);
+      return room && { reason: "provider_full", room };
     };
     const walked = await decideRoute(
       walk,
@@ -890,18 +980,15 @@ export class Router extends AppObject {
           ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
           : null,
       // Only these providers' connections say when the provider wouldn't run a job.
-      async (key) =>
-        key === "groundbox"
-          ? groundboxHeld(await groundboxAccount())
-          : key === "jog"
-            ? jogHeld(await jogBalance())
-            : key === "beam"
-              ? beamHeld(await beamAccount())
-              : key === "bead"
-                ? beadHeld(await beadAccount())
-                : key === "runloft"
-                  ? runloftHeld(await runloftAccount())
-                  : null,
+      async (key) => {
+        const account = await accountLimits(key);
+        if (account) return account.held ?? null;
+        if (key === "groundbox") return groundboxHeld(await groundboxAccount());
+        if (key === "jog") return jogHeld(await jogBalance());
+        if (key === "beam") return beamHeld(await beamAccount());
+        if (key === "bead") return beadHeld(await beadAccount());
+        return key === "runloft" ? runloftHeld(await runloftAccount()) : null;
+      },
       (key, peek) =>
         this.checkAccess(
           key,
@@ -938,55 +1025,13 @@ export class Router extends AppObject {
           return null;
         }
       },
-      // Also per account. Unread, no step counts as full.
       async (key, label, max) => {
-        try {
-          return await withoutOutlasting(() =>
-            this.runningRoom.check(db, pick, job, key, label, max),
-          );
-        } catch (error) {
-          this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
-          return null;
-        }
+        const account = key === "github" ? null : await accountLimits(key);
+        const full = await this.fullAt(db, pick, job, key, label, max, account);
+        return full || account || key === "github" ? full : planRoom(key, label);
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
-      // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
-      async (key, label) => {
-        if (key === "beam") {
-          const reading = await beamAccount();
-          if (!reading) return null;
-          await this.runningRoom.load();
-          const running = this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
-            beamFull(reading, held, label),
-          );
-          return running && { reason: "running_limit", running };
-        }
-        if (key === "runloft") {
-          const reading = await runloftAccount();
-          if (!reading) return null;
-          await this.runningRoom.load();
-          const room = this.runningRoom.place(
-            pick,
-            job.runId,
-            label,
-            runloftSeen(reading),
-            (held) => runloftCredit(reading, held, label),
-          );
-          return room && { reason: "provider_full", room };
-        }
-        const reading = key === "bead" ? await beadAccount() : null;
-        if (!reading) return null;
-        const full = beadSizeFull(reading, label);
-        if (full) return { reason: "provider_full", room: full };
-        const backlog = beadStuck(reading, label);
-        if (backlog) return { reason: "backed_up", backlog };
-        await this.runningRoom.load();
-        const room = this.runningRoom.place(pick, job.runId, label, beadSeen(reading), (held) =>
-          beadCredit(reading, held, label),
-        );
-        return room && { reason: "provider_full", room };
-      },
       (key) => this.claimRepoTrial(key, job.repositoryId),
     );
     const decision: RouteDecision =
