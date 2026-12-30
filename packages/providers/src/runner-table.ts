@@ -2,6 +2,7 @@
 // both show: each runner cloud's list price for one runner, by platform and size, with its
 // cheapest plan for real CI. Runners come from runner-catalog.ts and plans from plans.ts.
 import { CATALOG, CATALOG_IDS, isCatalogId } from "@relayrunner/provider-catalog";
+import type { CatalogProvider } from "./catalog.ts";
 import { type ProviderId, PROVIDERS } from "./index.ts";
 import { providerPlans, startsAt } from "./plans.ts";
 import { BASE_BOOK } from "./prices.ts";
@@ -114,6 +115,21 @@ export const UNPRICED_TABLE_ROWS: { id: ProviderId; why: string }[] = CATALOG_ID
   const why = CATALOG[id].runners.table?.unpriced;
   return why ? [{ id, why }] : [];
 });
+
+const TABLED: ReadonlySet<string> = new Set([
+  ...RUNNER_TABLE_ROWS.filter((row) => Object.keys(row.cells).length > 0).map((row) => row.id),
+  ...UNPRICED_TABLE_ROWS.map((row) => row.id),
+  // The dashboard adds Modal's row itself, behind its flag.
+  "modal",
+]);
+
+/** The Hidden providers neither list above shows, for operators testing them. */
+export const hiddenRows = (
+  providers: readonly Pick<CatalogProvider, "id" | "status">[],
+): { id: string; why: string }[] =>
+  providers
+    .filter(({ id, status }) => status === "hidden" && !TABLED.has(id))
+    .map(({ id }) => ({ id, why: "No runner prices" }));
 
 /** "$0.004", "$0.0003": a minute's price without trailing zeros. */
 export const minuteText = (usd: number) => `$${Number(usd.toFixed(5))}`;
