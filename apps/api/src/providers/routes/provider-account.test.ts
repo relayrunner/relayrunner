@@ -276,6 +276,14 @@ describe("/api/provider-account", () => {
       ]);
     });
 
+    test("asks for only a key for PC Place, while it's Hidden", async () => {
+      const saved = await operatorCall("pcplace", { apiKey: "pc_test1234" }, "PUT", "/api");
+      expect(saved.status).toBe(200);
+      const body = await (await operatorCall("pcplace", undefined, "GET", "/api")).json();
+      expect(body).toMatchObject({ kind: "adapter", baseUrl: null, keyHint: "1234" });
+      expect(JSON.stringify(body)).not.toContain("pc_test");
+    });
+
     test("refuses GitHub, Other and unknown ids, and anyone who isn't an operator", async () => {
       expect((await operatorCall("github")).status).toBe(404);
       expect((await operatorCall("other")).status).toBe(404);

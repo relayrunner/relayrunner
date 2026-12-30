@@ -1,0 +1,12 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "pcplace",
+  "name": "PC Place",
+  "summary": "Linux x64 virtual machines with Docker, one started for each job and billed by the second.",
+  "dashboardUrl": "https://app.pc.place",
+  "docsUrl": "https://pc.place/docs/api",
+  "hidden": true,
+  "billedBySecond": {
+    "source": "https://pc.place/docs/api/pcs"
+  }
+}

@@ -6,11 +6,13 @@ import type { ProviderAdapter } from "@relayrunner/provider-adapter";
 import boat from "./boat/adapter.ts";
 import groundbox from "./groundbox/adapter.ts";
 import mock from "./mock/adapter.ts";
+import pcplace from "./pcplace/adapter.ts";
 
 /** Each provider's adapter, by its folder's name: how RelayRunner starts compute there. */
 export const ADAPTERS = {
   boat,
   groundbox,
   mock,
+  pcplace,
 } as const satisfies Record<string, ProviderAdapter<never>>;
 export type AdapterId = keyof typeof ADAPTERS;

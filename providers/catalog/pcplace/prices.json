@@ -1,0 +1,38 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "pcplace-8gb",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0005",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "from": "2026-12-29",
+      "source": "https://pc.place",
+      "note": "PC Place lists $0.030 an hour, billed by the second."
+    },
+    {
+      "rate": "pcplace-16gb",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.000966666667",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "from": "2026-12-29",
+      "source": "https://pc.place",
+      "note": "PC Place lists $0.058 an hour, billed by the second."
+    }
+  ]
+}

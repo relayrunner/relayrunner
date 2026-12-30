@@ -174,6 +174,8 @@ import quietrobotLabels from "./quietrobot/labels.ts";
 
 import githubPrices from "./github/prices.json" with { type: "json" };
 
+import pcplacePrices from "./pcplace/prices.json" with { type: "json" };
+
 export interface CatalogProvider {
   provider: ProviderManifest;
   runners: RunnersManifest;
@@ -238,7 +240,7 @@ export type BillingId = (typeof BILLING_IDS)[number];
  * The folders with an adapter.ts: RelayRunner can start compute there on its own account, paid
  * from a workspace's balance. Just the ids, for code that can't bring in the adapters themselves.
  */
-export const ADAPTER_IDS: readonly string[] = ["boat", "groundbox", "mock"];
+export const ADAPTER_IDS: readonly string[] = ["boat", "groundbox", "mock", "pcplace"];
 
 export const CATALOG: Record<CatalogId, CatalogProvider> = {
   blacksmith: {
@@ -441,6 +443,7 @@ export const isCatalogId = (id: string): id is CatalogId =>
 /** The prices.json of folders that aren't runner clouds, such as GitHub's, by id. */
 const PRICE_ONLY: Record<string, PricesManifest> = {
   github: githubPrices as PricesManifest,
+  pcplace: pcplacePrices as PricesManifest,
 };
 
 /**

@@ -184,6 +184,14 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
     bar: "bg-ink-2",
     detail: true,
   },
+  // A plain tile until it has a logo.
+  pcplace: {
+    icon: <span className="font-mono text-[10px] font-semibold">PC</span>,
+    tile: "bg-raised-2 text-foreground",
+    tint: "",
+    bar: "bg-ink-2",
+    detail: true,
+  },
   machine: {
     icon: <SelfHostedIcon aria-hidden className="size-4" />,
     tile: "bg-raised-2 text-foreground",

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { cheapestFit, leaseCostMicros, microsPerMinute, sellMicros } from "./lease-price.ts";
-import type { MachinePrice } from "./price-file.ts";
+import { catalogListedPrices, machinePricesOf, type MachinePrice } from "./price-file.ts";
 
 const price = (
   key: string,
@@ -35,6 +35,15 @@ describe("cheapestFit", () => {
     expect(cheapestFit(prices, { ...linux, cpus: 3 })).toBe(prices[2]);
     expect(cheapestFit(prices, { ...linux, cpus: 16 })).toBeNull();
     expect(cheapestFit(prices, { os: "windows", arch: "x64" })).toBeNull();
+  });
+
+  test("prices PC Place's machines by the size its adapter picks", () => {
+    const prices = machinePricesOf(catalogListedPrices("pcplace")!);
+    const perHour = (cpus: number) => {
+      const found = cheapestFit(prices, { ...linux, cpus, memoryGib: cpus * 2 });
+      return found && leaseCostMicros("3600", found);
+    };
+    expect([2, 3, 4, 8].map(perHour)).toEqual([30_000, 58_000, 58_000, null]);
   });
 
   test("skips a tiered price, however cheap", () => {
