@@ -8,6 +8,8 @@ import { providerApiSandbox } from "./provider-api-sandbox.ts";
 const SANDBOX_ADAPTERS: Record<SandboxProviderId, SandboxAdapter<any>> = {
   modal: modalAdapter,
   mock: providerApiSandbox("mock"),
+  // Never started this way: its jobs are leased (isLeaseProvider) before this lifecycle is reached.
+  pcplace: providerApiSandbox("pcplace"),
 };
 
 /** A provider's adapter. Its account type is only known inside the adapter. */

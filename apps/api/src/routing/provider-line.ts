@@ -2,7 +2,7 @@
 // Providers don't say how full they are, so this goes by the account's other jobs: a provider that's
 // still starting or running them is working, not stuck.
 
-import type { HostedProviderId } from "@relayrunner/providers";
+import { type HostedProviderId, hostedProviderOf } from "@relayrunner/providers";
 import { and, eq, gte, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { isTakeoverRunner } from "./labels.ts";
@@ -15,6 +15,7 @@ const OLDEST_MS = 6 * 60 * 60_000;
 
 /** A job of the account, by its runner label. */
 export interface LineJob {
+  repositoryId: number;
   runId: number;
   label: string;
   // "started": a runner took it within SLOW_START_MS, and it may have finished since.
@@ -32,6 +33,7 @@ export async function lineJobs(db: Db, installationId: number, now: number): Pro
   const j = schema.workflowJob;
   const recent = new Date(now - SLOW_START_MS);
   const columns = {
+    repositoryId: t.repositoryId,
     runId: t.runId,
     labels: t.labels,
     runner: t.runnerName,
@@ -65,13 +67,22 @@ export async function lineJobs(db: Db, installationId: number, now: number): Pro
         ),
       ),
   ]);
-  return [...open, ...finished].flatMap(({ runId, labels, runner, startedAt }) => {
+  return [...open, ...finished].flatMap(({ repositoryId, runId, labels, runner, startedAt }) => {
     // A job a takeover ended says nothing about the provider.
     if (labels.length !== 1 || (runner && isTakeoverRunner(runner))) return [];
     const state = !runner ? "waiting" : startedAt && startedAt >= recent ? "started" : "running";
-    return [{ runId, label: labels[0]!, state }];
+    return [{ repositoryId, runId, label: labels[0]!, state }];
   });
 }
+
+/** Whether one of the provider's runners took a job of the repo, so it can see the repo. */
+export const tookRepoJob = (jobs: LineJob[], key: HostedProviderId, repositoryId: number) =>
+  jobs.some(
+    (job) =>
+      job.repositoryId === repositoryId &&
+      job.state !== "waiting" &&
+      hostedProviderOf(job.label) === key,
+  );
 
 /**
  * Whether the job stays in line instead of being ended. One whose relay will be re-run (`rerun`)

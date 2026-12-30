@@ -43,7 +43,7 @@ Machines never take a public repo's jobs. Anyone can open a pull request to a pu
 
 Each machine signs in with its own token, which changes every time `connect` comes online. If someone else signs in with it, the person who approved the machine gets an email.
 
-Removing a machine in the dashboard revokes its token straight away.
+Removing a machine in the dashboard revokes its token straight away and stops the jobs it's running. If another computer signs in with the machine's token, the jobs on the first one stop too.
 
 ## The CLI's agent sign-in
 

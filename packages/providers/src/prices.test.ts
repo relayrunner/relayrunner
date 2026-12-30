@@ -79,6 +79,9 @@ describe("labelRate", () => {
     ["quietrobot", "quietrobot-kvm-8cpu", "performance-8cpu", 8],
     ["quietrobot", "quietrobot-ultra", "ultra-4cpu", 4],
     ["quietrobot", "quietrobot-ultra-disk32gb", "ultra-4cpu", 4],
+    ["zipline", "zipline", "linux", 2],
+    ["zipline", "zipline-28vcpu", "linux", 28],
+    ["zipline", "zipline-64vcpu-ubuntu-2204", "linux", 64],
   ] as const)("%s %s is priced at %s, %d vCPU", (provider, label, rate, vcpus) => {
     expect(labelRate(provider, label)).toEqual({ rate, vcpus });
   });
@@ -93,6 +96,7 @@ describe("labelRate", () => {
     // A profile the account made can be any size.
     expect(labelRate("tuist", "tuist-linux-large")).toBeNull();
     expect(labelRate("bead", "bead-medium")).toBeNull();
+    expect(labelRate("zipline", "zipline-6vcpu")).toBeNull();
     expect(labelRate("bead", "bead-medium-snapshot-ci-x")).toBeNull();
     // Past the sizes it lists, and a class it lists no price for.
     expect(labelRate("quietrobot", "quietrobot-16cpu")).toBeNull();

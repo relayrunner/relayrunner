@@ -49,10 +49,14 @@ const KEYS = {
   logs: "integration:log-bucket-paused",
   chat: "integration:chat-paused",
   minutes: "integration:github-minutes",
-};
+} as const;
+
+type IntegrationKey = (typeof KEYS)[keyof typeof KEYS];
+/** What an integration issue's key names after "integration:". */
+export type IntegrationId = IntegrationKey extends `integration:${infer Id}` ? Id : never;
 
 /** Every start an integration issue's key can have, for reading one workspace's. */
-export const INTEGRATION_KEYS = Object.values(KEYS);
+export const INTEGRATION_KEYS: string[] = Object.values(KEYS);
 
 /** Every problem open now, by its health issue key; with `workspaceIds`, only theirs. */
 export async function findIntegrationProblems(

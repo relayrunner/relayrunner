@@ -3,8 +3,9 @@
 // into the runner clouds this workspace connected, each with its setup status, and the rest, each
 // with a Connect button. Behind `provider-api` it's one list instead, with each provider's usage
 // methods.
-import { providerPlans, isSandboxProvider } from "@relayrunner/providers";
+import { isApiProvider, isSandboxProvider, providerPlans } from "@relayrunner/providers";
 import {
+  hiddenRows,
   hourText,
   minuteText,
   RUNNER_TABLE_ROWS,
@@ -33,7 +34,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
+import { catalogProviders, isKnownProvider, providerInfo } from "@/lib/provider-catalog";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { METHOD_LABELS, METHOD_ORDER } from "@/lib/usage-methods";
 import { cn } from "@/lib/utils";
@@ -82,7 +83,11 @@ export function HostedRunnersTable({
     size,
     sort,
   );
-  const unpriced = [...UNPRICED_TABLE_ROWS, ...extra].filter((row) => listed(row.id));
+  const unpriced = [
+    ...UNPRICED_TABLE_ROWS,
+    ...extra,
+    ...(operator ? hiddenRows(catalogProviders()) : []),
+  ].filter((row) => listed(row.id));
   // GitHub's own runners need nothing.
   const isConnected = (id: string) => id === "github" || connected.has(id);
 
@@ -312,7 +317,7 @@ function ConnectedMark() {
 function ConnectButton({ id }: { id: string }) {
   const url = providerPlans(id)?.connectUrl;
   // A sandbox provider connects on its own page, with a token from the workspace's account.
-  if (!url && isSandboxProvider(id))
+  if (!url && isSandboxProvider(id) && !isApiProvider(id))
     return (
       <Button asChild size="sm" variant="outline">
         <Link to="/providers/$provider" params={{ provider: id }} search={{ view: "connection" }}>

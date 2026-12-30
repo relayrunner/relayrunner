@@ -169,7 +169,7 @@ function cut(details: string | null) {
 export async function feedbackStatuses(db: Db, ids: string[]) {
   const { feedback: fb, feedbackReview: review } = schema;
   const rows = await db
-    .select({ id: fb.id, summary: fb.summary, status: review.status })
+    .select({ id: fb.id, summary: fb.summary, status: review.status, note: review.note })
     .from(fb)
     .leftJoin(review, eq(review.feedbackId, fb.id))
     .where(inArray(fb.id, ids));

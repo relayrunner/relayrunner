@@ -842,21 +842,9 @@ export type SpendCheck = (
   limit: SpendLimit,
 ) => Promise<{ account: string; spentUsd: number }>;
 
-// Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
-// can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
-export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
-
-// Whether a hosted provider would hold the job rather than run it (src/providers/connections/groundbox-account.ts): null
+// Whether a hosted provider would hold the job rather than run it (src/providers/limits): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
-
-// What stops the provider from starting a job on this label yet, as its own account says
-// (src/providers/connections/beam-account.ts, bead-account.ts, runloft-account.ts): null when it would start it or can't
-// be read. Only providers whose connection says how full they are ever say no.
-export type PlanRoomCheck = (
-  key: HostedProviderId,
-  label: string,
-) => Promise<Omit<SkippedStep, "key"> | null>;
 
 // Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
 // step answers, made for this job; that label with the pool's count when the workspace's pool is
@@ -883,7 +871,7 @@ export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<Prov
 export type TrialClaim = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
-// public repo's job, by its account's setting (src/providers/connections/boat-public-repos.ts).
+// public repo's job, by its account's setting (src/providers/limits/boat.ts).
 export type PublicRepoCheck = (key: HostedProviderId) => Promise<boolean>;
 
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
@@ -909,14 +897,24 @@ export type BacklogCheck = (
   minutes: number,
 ) => Promise<Backlog | null>;
 
-// Whether the job would take the account past a step's `maxRunning` on a provider
-// (src/routing/running-limits.ts): null when it fits or that can't be read. A job that fits holds
-// its place, so another pick at the same moment can't be given it too.
-export type RunningCheck = (
+// What stops the provider from starting a job on this label yet: the step's `maxRunning`, or what the
+// provider's own account has room for (src/providers/limits). Null when the job fits or that can't be
+// read. A job that fits holds its place, so another pick at the same moment can't be given it too.
+export type RoomCheck = (
   key: HostedProviderId | "github",
   label: string,
-  max: RunningMax,
-) => Promise<RunningLimit | null>;
+  max: RunningMax | undefined,
+  // Already past maxWait. Check only whether the job could ever start, without holding a place.
+  backedUp?: boolean,
+) => Promise<Omit<SkippedStep, "key"> | null>;
+
+/** Waiting won't help a job bigger than the provider's whole plan or total credit. */
+export function exceedsAccount({ running, room }: Pick<SkippedStep, "running" | "room">) {
+  return Boolean(
+    (running?.plan && running.needs > running.limit) ||
+    (room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity)),
+  );
+}
 
 // What the machine step's pick found: a route label, every matching machine paused, no matching
 // machine taking this job's starter, every online one that fits full, GitHub's API limit keeping
@@ -1089,13 +1087,12 @@ type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
  * better off waiting there. `spend` reads the job's account's spend this month on a provider, and
  * is only called when a hosted step with a spend limit is reached. `providerMinutes` reads the
  * workspace's free minutes on Blacksmith or Groundbox, and is only called when that provider's
- * step with a minutes limit is reached. `starts` asks whether a hosted provider's plan has job
- * starts left (Boat's do), and `held` whether it would hold the job (Groundbox's connection says),
- * once its step is about to take the job. `publicRepos` says whether a provider that refuses public
+ * step with a minutes limit is reached. `held` asks whether a hosted provider would
+ * hold the job (Groundbox's connection says), once its step is about to take the job. `publicRepos` says whether a provider that refuses public
  * repos by default allows this one's job (Boat's account setting does). `backlog` reads how many of
  * the account's jobs have waited past a step's `maxWait`, and is only called when a step with one is
- * about to take the job. `running` says whether the job would pass a step's `maxRunning`, and is
- * only called when a step with one is about to take it; `releaseRunning` gives back the room it held
+ * about to take the job. `room` says whether the job fits under the step's `maxRunning` and the
+ * provider's own limits when the step is about to take it; `releaseRunning` gives back the room it held
  * once the walk moves past that step. A backed-up or full step still takes the job
  * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
  * that provider doesn't take it when no other step can, and the relay fails with the reasons.
@@ -1113,16 +1110,14 @@ export async function decideRoute(
   health: HealthCheck = async () => null,
   spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
   providerMinutes: FreeMinutesCheck = async () => null,
-  starts: StartCheck = async () => null,
   held: HeldCheck = async () => null,
   access: AccessCheck = async () => null,
   sandbox: SandboxPick = async () => null,
   publicRepos: PublicRepoCheck = async () => false,
   backlog: BacklogCheck = async () => null,
-  running: RunningCheck = async () => null,
+  room: RoomCheck = async () => null,
   releaseRunning: () => void = () => {},
   stuck: StuckCheck = async () => false,
-  planRoom: PlanRoomCheck = async () => null,
   claimTrial: TrialClaim = async () => null,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
@@ -1142,12 +1137,13 @@ export async function decideRoute(
     const key = step.key as HostedProviderId | "github";
     const minutes = maxWaitOf(step);
     const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
-    if (waiting) return { key, reason: "backed_up", backlog: waiting };
-    const max = maxRunningOf(step);
-    const full = max && (await running(key, label, max));
-    if (full) return { key, reason: "running_limit", running: full };
-    const cannot = key === "github" ? null : await planRoom(key, label);
-    return cannot ? { key, ...cannot } : null;
+    if (waiting) {
+      const full = key === "github" ? null : await room(key, label, undefined, true);
+      if (full && exceedsAccount(full)) return { key, ...full };
+      return { key, reason: "backed_up", backlog: waiting };
+    }
+    const full = await room(key, label, maxRunningOf(step));
+    return full && { key, ...full };
   };
   // The first sandbox step that was full, to wait on when no later step takes the job.
   let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
@@ -1306,16 +1302,16 @@ export async function decideRoute(
             continue;
           }
         }
-        // A job Boat can't start sits "Paused by plan limit" until someone re-runs it.
-        const ranOut = await starts(key);
-        if (ranOut) {
-          skipped.push({ key, reason: "start_limit", starts: ranOut });
-          continue;
-        }
         // A job Groundbox holds waits there until the account can pay for it again.
         const hold = await held(key);
         if (hold) {
           skipped.push({ key, reason: "provider_held", held: hold });
+          continue;
+        }
+        // A recent miss or unhealthy runner can be tried as a last resort. A job that can't
+        // fit even with every other job finished must never be sent there.
+        if (busy && exceedsAccount(busy)) {
+          skipped.push(busy);
           continue;
         }
         if (cannot) {
@@ -1338,11 +1334,11 @@ export async function decideRoute(
   // as it would without the step's `maxWait` or `maxRunning`. Not a job bigger than all the provider
   // allows the account or its credit covers, which would never start there.
   const queued = skipped.findIndex(
-    ({ reason, running: full, room }) =>
-      reason === "backed_up" ||
-      (reason === "provider_full" &&
-        !(room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity))) ||
-      (reason === "running_limit" && !(full?.plan && full.needs > full.limit)),
+    (step) =>
+      (step.reason === "backed_up" ||
+        step.reason === "provider_full" ||
+        step.reason === "running_limit") &&
+      !exceedsAccount(step),
   );
   if (queued >= 0) {
     const { key } = skipped[queued];

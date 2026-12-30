@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { createDb } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { createTestEnv } from "../testing.ts";
-import { leaveInLine, type LineJob, lineJobs } from "./provider-line.ts";
+import { leaveInLine, type LineJob, lineJobs, tookRepoJob } from "./provider-line.ts";
 
 const label = "groundbox-2vcpu";
 const job = { runId: 9, label };
 const other = (state: LineJob["state"], runId = 20, on = label): LineJob => ({
+  repositoryId: 1,
   runId,
   label: on,
   state,
@@ -46,6 +47,14 @@ describe("leaveInLine", () => {
     expect(leaveInLine(jobs, "groundbox", job, false)).toBe(noRerun);
     expect(leaveInLine(jobs, "groundbox", job, true)).toBe(rerun);
   });
+});
+
+test("only a runner that took a job of the repo shows the provider can see it", () => {
+  expect(tookRepoJob([other("started")], "groundbox", 1)).toBe(true);
+  expect(tookRepoJob([other("running", 20, "groundbox-8vcpu")], "groundbox", 1)).toBe(true);
+  expect(tookRepoJob([other("waiting")], "groundbox", 1)).toBe(false);
+  expect(tookRepoJob([other("started")], "groundbox", 2)).toBe(false);
+  expect(tookRepoJob([other("started", 20, "checklane-2vcpu")], "groundbox", 1)).toBe(false);
 });
 
 describe("lineJobs", () => {

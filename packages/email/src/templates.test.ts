@@ -360,10 +360,17 @@ describe("templates", () => {
   });
 
   it("a provider that isn't starting jobs says what the Router does about it", () => {
-    const render = (labels: string[], skipping = true) =>
+    const render = (labels: string[], skipping = true, elsewhereOver?: number) =>
       renderWorkspaceProblemEmail({
         problems: [
-          { kind: "provider-stalled", providerName: "Depot", labels, misses: 4, skipping },
+          {
+            kind: "provider-stalled",
+            providerName: "Depot",
+            labels,
+            misses: 4,
+            skipping,
+            elsewhereOver,
+          },
         ],
         workspace: "Acme",
         slug: "acme",
@@ -374,6 +381,10 @@ describe("templates", () => {
     expect(one.text).toContain("The last 4 jobs sent to depot-ubuntu-24.04 waited over 10 minutes");
     expect(one.text).toContain("sends new jobs to the next runner in your order");
     expect(one.text).toContain("https://app.example/router?workspace=acme");
+    expect(one.text).not.toContain("just you");
+    expect(render(["depot-ubuntu-24.04"], true, 20).text).toContain(
+      "across RelayRunner, more than 20% of jobs on the same kind of Depot runner",
+    );
     const three = render(["a", "b", "c"], false).text;
     expect(three).toContain("The last few jobs sent to each of a, b and c waited");
     expect(three).toContain("turned off, so jobs keep going to Depot");

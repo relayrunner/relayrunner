@@ -861,7 +861,7 @@ describe("installation webhooks (queue consumer)", () => {
 
     await webhook("installation", { action: "deleted", installation: github });
     visibleTo.set(githubToken, []);
-    await env.DB.prepare("update user set installations_synced_at = null").run();
+    await env.DB.prepare('update "user" set installations_synced_at = null').run();
 
     const after = (await row(github.id))!;
     expect(after.workspace_id).toBe(workspace_id);
@@ -883,7 +883,7 @@ describe("installation webhooks (queue consumer)", () => {
 
     await webhook("installation", { action: "deleted", installation: github });
     visibleTo.set(githubToken, []);
-    await env.DB.prepare("update user set installations_synced_at = null").run();
+    await env.DB.prepare('update "user" set installations_synced_at = null').run();
 
     expect((await call("/workspaces/current", jar)).status).toBe(409);
     expect(await members(workspace_id!)).toEqual([]);

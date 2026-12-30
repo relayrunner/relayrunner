@@ -2590,6 +2590,7 @@ export const providerConnection = sqliteTable(
     failure: text("failure"),
     error: text("error"),
     failedAt: integer("failed_at", { mode: "timestamp_ms" }),
+    // `createdAt` is when the token was saved: replacing the token sets it again.
     ...timestamps,
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.provider] })],
@@ -3031,8 +3032,9 @@ export const stripeEvent = sqliteTable(
   (table) => [index("stripe_event_received_idx").on(table.receivedAt)],
 );
 
-// Every change an operator made through the operator MCP server (apps/ops, routes/ops.ts), one row
-// per applied action, read back by its audit_log tool. Previews aren't recorded.
+// Every change an operator confirmed through the operator MCP server (apps/ops, routes/ops.ts), one
+// row per action, saved before it's applied and read back by its audit_log tool. Previews aren't
+// recorded.
 export const opsAudit = sqliteTable(
   "ops_audit",
   {
@@ -3045,6 +3047,14 @@ export const opsAudit = sqliteTable(
     args: text("args").notNull(),
     // What the preview said would change, kept so the log reads without the code.
     summary: text("summary").notNull(),
+    // What the change replaced, as JSON, when the action replaces something.
+    before: text("before", { mode: "json" }).$type<unknown>(),
+    // "started" until the action ends. One that stays there was cut off or hit an error (saved in
+    // `error`) that can come after the change, so it may have been applied. "failed" changed nothing.
+    status: text("status", { enum: ["started", "applied", "failed"] })
+      .notNull()
+      .default("applied"),
+    error: text("error"),
     at: integer("at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [index("ops_audit_at_idx").on(table.at)],

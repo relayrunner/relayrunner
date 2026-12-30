@@ -22,6 +22,7 @@ export function sampleConnections(): { connections: ProviderConnection[] } {
       failure: null,
       error: null,
       failedAt: null,
+      keyEndsAt: null,
       recent:
         provider === "depot"
           ? { jobs: depot.runs, billableMinutes: depot.minutes, costUsd: null }

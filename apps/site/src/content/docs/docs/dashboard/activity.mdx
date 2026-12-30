@@ -30,6 +30,8 @@ Click a run to open it in a side panel: each job, where it ran, and how long it 
 
 GitHub shows a job that hit its `timeout-minutes` as cancelled. History shows it as timed out and counts it as a failure. A run cancelled because a newer run started on the same branch says it was superseded and links to the newer run.
 
+When GitHub has no runner free for a job, it cancels the job after about 15 minutes. That happens most with macOS runners while GitHub is short of them. The run's panel says so, so you don't go looking for a problem in your code. For a job from the last 24 hours it can also say when it isn't just you, such as "across RelayRunner, more than 20% of jobs on GitHub's macOS runners never got one". It says either 10% or 20%. [How that's worked out](/docs/reference/privacy#platform-wide-numbers). If it keeps happening, add a Mac of your own or another provider to your [runner order](/docs/concepts/runner-order).
+
 A chart above each list shows how long every run or job took, one dot each. Switch it to bars to see how many finished over time, split by result. The chart follows the range and filters above it. Above it are the p50, p90 and slowest time of the successful runs, and how the p50 changed since the same stretch before. Hover a dot to see them for the runs around it. Click Succeeded, Failed or Cancelled under the chart to show only that result in the chart and the list.
 
 Jobs on your connected machines also report how much CPU and memory they used. On the Jobs tab, the chart can show either one (the job's p95), and the table gets CPU and Memory columns. CPU is a share of the job's cores.

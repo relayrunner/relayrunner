@@ -1,7 +1,7 @@
 // Free minutes RelayRunner counts itself, for the Checklane and Jog steps' minutes limits: like
 // Blacksmith's (src/providers/minutes/blacksmith-minutes.ts), a step with `limit` takes a job only
 // while there's room left in the provider's free minutes this month. Checklane has no API that says
-// what's left, and Jog's (src/providers/connections/jog-account.ts) can only be read once it's
+// what's left, and Jog's (src/providers/limits/jog.ts) can only be read once it's
 // connected, so the count comes from what RelayRunner sees itself: every finished job on the
 // provider for the GitHub account, from the workflow_job webhooks, at list price
 // (provider_spend_month, src/providers/prices/provider-spend.ts). That includes jobs that didn't go
@@ -23,6 +23,8 @@ import type { Db } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { loadPriceBook } from "../prices/prices.ts";
 import { spendSince } from "../prices/provider-spend.ts";
+import { type JogAccount, jogFreeMinutes } from "../limits/jog.ts";
+import type { AccountReading } from "../limits/types.ts";
 import { resetDay } from "./reset-days.ts";
 
 /** The providers whose free minutes RelayRunner counts from their jobs' spend. */
@@ -64,5 +66,25 @@ export async function spendMinutes(
     cycleStart: start.toISOString(),
     resetsAt: nextReset(now, day).toISOString(),
     syncedAt: null,
+  };
+}
+
+/** The dashboard's free minutes for Jog: its own count when a connection gave one, else ours. */
+export function jogMinutesView(
+  reading: AccountReading<JogAccount>,
+  estimate: SpendMinutes,
+  now = Date.now(),
+): SpendMinutes {
+  const reported = reading.ok && jogFreeMinutes(reading.account);
+  if (!reported) return estimate;
+  return {
+    ...estimate,
+    accountLogin: reported.accountLogin || estimate.accountLogin,
+    quotaMinutes: reported.quotaMinutes,
+    usedMinutes: reported.usedMinutes,
+    // Jog counts the UTC calendar month, whatever day is set for its spend limit.
+    cycleStart: periodStart(now).toISOString(),
+    resetsAt: nextReset(now).toISOString(),
+    resetReported: true,
   };
 }

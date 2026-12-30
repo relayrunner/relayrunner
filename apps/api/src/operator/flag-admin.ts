@@ -389,7 +389,7 @@ export async function planFlagChange(env: Env, db: Db, args: SetFlagArgs, fetche
     });
   const created = create ? `Create ${args.key} in Flagship (off for everyone), then turn` : "Turn";
   const preview = `${created} ${args.key} ${args.on ? "on" : "off"} for ${who}. It becomes: ${after}${create ? "" : ` (now ${before})`}. Takes effect within about 30 seconds.`;
-  return { preview, flag: next, create };
+  return { preview, flag: next, create, before: found ? writable(found) : null };
 }
 
 export type FlagPlan = Awaited<ReturnType<typeof planFlagChange>>;

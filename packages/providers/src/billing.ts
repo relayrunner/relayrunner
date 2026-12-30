@@ -49,6 +49,8 @@ export interface BillingProviderInfo {
   command?: string;
   /** The connection only reads the plan's limits for the Router, so it syncs no usage. */
   limitsOnly?: boolean;
+  /** The Router sends one job at a time there until a working key shows the account can run more. */
+  oneJobWithoutKey?: boolean;
   /** The synced jobs carry what they cost but not how long they ran, so the card names no minutes. */
   costOnly?: boolean;
   /**

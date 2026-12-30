@@ -15,6 +15,7 @@ import { type Db, schema } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
 import { enqueueInstallationTasks } from "../../github/installation-queue.ts";
 import { type AdapterContext, ADAPTERS, ProviderAuthError } from "./billing/index.ts";
+import { quietRobotKeyEnds } from "./billing/quietrobot.ts";
 import { MONTH_TOTAL_UNIT } from "./billing/types.ts";
 import { adapterTools, byConnection, NO_FAILURE, syncTask } from "./provider-sync.ts";
 import { workspaceLogin } from "../../github/installations.ts";
@@ -40,6 +41,8 @@ export interface ProviderConnectionView {
   failure: ConnectionFailure | null;
   error: string | null;
   failedAt: string | null;
+  // The latest the saved key can work, when the provider ends it by itself on the account's plan.
+  keyEndsAt: string | null;
   // The last SUMMARY_DAYS days of synced jobs. costUsd is null when the provider reports only time.
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
   // This UTC month so far, from a provider that reports only month totals (monthTotals), else null.
@@ -146,6 +149,10 @@ function present(
     failure: (row?.failure as ConnectionFailure | null) ?? null,
     error: row?.error ?? null,
     failedAt: row?.failedAt?.toISOString() ?? null,
+    keyEndsAt:
+      (row && provider === "quietrobot"
+        ? quietRobotKeyEnds(row.plan, row.createdAt)?.toISOString()
+        : null) ?? null,
     recent,
     thisMonth: BILLING_PROVIDERS[provider].monthTotals
       ? { minutes: month?.minutes ?? 0, costUsd: month?.costUsd ?? null }
@@ -276,6 +283,8 @@ export async function connectProvider(
     connectedBy: userId,
     syncedThrough: null,
     lastSyncedAt: null,
+    // When this token was saved, not the one it replaces.
+    createdAt: new Date(),
     ...NO_FAILURE,
   };
   await db

@@ -67,6 +67,8 @@ const INTROS: Record<IntegrationId, string> = {
   bead: "bead runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your bead organization.",
   quietrobot:
     "Quiet Robot runs each GitHub Actions job in a fresh microVM that's destroyed when the job ends, under your Quiet Robot account.",
+  zipline:
+    "Zipline runs GitHub Actions jobs on Linux machines from 2 to 64 vCPU, with 12,000 free vCPU-minutes a month.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -299,20 +301,39 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
     ],
   },
+  zipline: {
+    priceNote:
+      "One price per vCPU-minute at every size, billed by the millisecond with no minimum.",
+    publicRepos:
+      "Yes, once your organization allows public repositories in its Default runner group. Until then GitHub leaves their jobs queued.",
+    faqs: [
+      {
+        q: "How far do Zipline's free minutes go?",
+        a: "Zipline gives 12,000 free vCPU-minutes a month, which are 6,000 minutes on 2 vCPU, 3,000 on 4 and 1,500 on 8. They need no card. Once they're used, new jobs wait until your organization adds one.",
+      },
+      {
+        q: "Which runners does Zipline have?",
+        a: "Linux x64 only: zipline-2vcpu, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. They run Ubuntu 24.04. Add -ubuntu-2204 or -ubuntu-2604 after the size for another version. A bare zipline label is the 2 vCPU size.",
+      },
+      {
+        q: "Can I use Zipline with a personal GitHub account?",
+        a: "Not yet. Zipline's runners only take jobs from organizations' repositories, so the Router sends a personal account's jobs to the next runner in your order.",
+      },
+    ],
+  },
   berrybox: {
     publicRepos:
       "No. BerryBox only runs jobs from private repositories, so a public repo's jobs go to the next runner in your order.",
     faqs: [orgsOnly("BerryBox")],
   },
   boat: {
-    priceNote:
-      "CI needs Boat's $20 plan or higher, which comes back as VM time. Starts past the plan's limits cost $0.03 to $0.07 each.",
+    priceNote: "CI needs Boat's $20 plan or higher, which comes back as VM time.",
     publicRepos:
       "Not by default. Boat refuses jobs from public repos until you allow them with boat ci public, and then runs only the people you list.",
     faqs: [
       {
-        q: "What happens when I reach Boat's start limits?",
-        a: "Each job is one start, and Boat caps starts per minute, hour and day: 12, 60 and 200 on the $20 plan. Past the hour or day limit a job shows Paused by plan limit on GitHub and waits until someone re-runs it. Putting your own machines first in the runner order keeps those starts for when you need them.",
+        q: "Do CI jobs count toward Boat's start limits?",
+        a: "No. They only count toward the sandboxes your plan runs at once, 100 on the $20 plan. Past that, a job waits until another one ends.",
       },
       {
         q: "Which runners does Boat have?",

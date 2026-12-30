@@ -2,7 +2,7 @@
 // (apps/web/src/features/provider/setup.ts) and the agents' setup status
 // (apps/api/src/providers/connections/provider-setup.ts), so both always agree.
 import { isBillingProvider } from "./billing.ts";
-import { isSandboxProvider } from "./sandbox-ids.ts";
+import { isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
 
 /** A provider's account link: connected, rejected (it stopped accepting the token), or none. */
 export type AccountState = "connected" | "rejected" | "none";
@@ -30,6 +30,8 @@ export interface SetupParts {
 }
 
 export function setupParts(provider: string, facts: SetupFacts): SetupParts {
+  // RelayRunner's own account runs these, so the workspace has none to connect.
+  if (isApiProvider(provider)) return {};
   if (isSandboxProvider(provider))
     return { account: facts.sandboxConnected ? "connected" : "none" };
   if (provider === "github") return {};

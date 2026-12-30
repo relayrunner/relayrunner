@@ -3,7 +3,7 @@ import type { Bindings, Env } from "../env.ts";
 import { log } from "../log.ts";
 import { copyingTo } from "../postgres-copy/state.ts";
 import { markUnsaved } from "./errors.ts";
-import { postgresD1 } from "./postgres.ts";
+import { IDLE_MS, postgresD1 } from "./postgres.ts";
 import { aroundRuns } from "./retry.ts";
 
 /** How long to wait for a connection, and for an answer, before giving up. */
@@ -11,8 +11,6 @@ const CONNECT_TIMEOUT_MS = 5_000;
 // The database stops a query after 30 seconds, as D1 does (scripts/app-postgres.ts). This is for an
 // answer that never comes.
 const ANSWER_TIMEOUT_MS = 40_000;
-/** Long enough to reach from one query to the next, and short for a Durable Object to stay awake. */
-const IDLE_MS = 1_000;
 
 /**
  * `env` with `DB` on Postgres when `APP_DATABASE` is `postgres`, and otherwise as it is. When it's

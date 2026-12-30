@@ -3,7 +3,7 @@
 // GitHub login: the workspace's own (BILLING_PROVIDERS.jog.githubOrganization).
 // - `GET /billing/balance` (Jog-Route-Version 1) gives the credit available and this UTC month's
 //   free minutes. The Router reads it before a Jog step takes a job
-//   (src/providers/connections/jog-account.ts): out of credit, Jog fails a job at start.
+//   (src/providers/limits/jog.ts): out of credit, Jog fails a job at start.
 // - `GET /billing/days` (Jog-Route-Version 1) gives what each day was charged, after free minutes,
 //   and how many jobs, up to 93 days a read. Jog can hear of a job late, so a day can still change:
 //   each sync reads this month and last month again.

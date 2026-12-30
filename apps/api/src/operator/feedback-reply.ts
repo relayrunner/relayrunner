@@ -6,7 +6,7 @@
  * sender: list_feedback and set_feedback_status are for our own records.
  */
 import { AppError } from "@relayrunner/errors";
-import { and, count, eq, max, sql } from "drizzle-orm";
+import { and, count, eq, max, ne, sql } from "drizzle-orm";
 import { z } from "zod";
 import { schema, type Db } from "../db/index.ts";
 import { DEFAULT_FROM, sendEmail, type EmailArgs } from "../email.ts";
@@ -56,6 +56,7 @@ export async function planFeedbackReply(
       .where(
         and(
           eq(audit.action, "email_feedback_sender"),
+          ne(audit.status, "failed"),
           eq(sql`json_extract(${audit.args}, '$.id')`, args.id),
         ),
       ),
@@ -92,7 +93,7 @@ export async function planFeedbackReply(
   };
 }
 
-/** Sends the planned email, or throws EMAIL_NOT_SENT so the action isn't recorded as applied. */
+/** Sends the planned email, or throws EMAIL_NOT_SENT so the action is recorded as failed and can be tried again. */
 export async function sendFeedbackReply(env: Env, email: FeedbackReply) {
   if (!(await sendEmail(env, email))) throw new AppError("EMAIL_NOT_SENT");
 }

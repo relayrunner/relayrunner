@@ -101,6 +101,12 @@ const PAGES: Record<string, string> = {
     "| `large` (\\$100+ plan) | **\\$0.007** | 8 vCPU | 16 GB |",
     "| `xlarge` (\\$250+ plan) | **\\$0.01944** | 16 vCPU | 32 GB |",
   ].join("\n"),
+  zipline: [
+    "| runs-on | vCPU | Memory | Disk | Zipline | GitHub-hosted |",
+    "| --- | --- | --- | --- | --- | --- |",
+    "| `zipline-2vcpu` | 2 | 8 GiB | 80 GiB | $0.002 | $0.006 |",
+    "| `zipline-24vcpu` | 24 | 96 GiB | 750 GiB | $0.024 | Not offered |",
+  ].join("\n"),
   github: [
     "| Operating system | SKU | Per-minute rate (USD) |",
     "| --- | --- | --- |",
@@ -155,6 +161,7 @@ describe("price sources", () => {
       { rate: "boat-large", usd: 0.007 },
       { rate: "boat-xlarge", usd: 0.01944 },
     ]);
+    expect(source("zipline").parse(PAGES.zipline!)).toEqual([{ rate: "linux", usd: 0.001 }]);
     const github = source("github").parse(PAGES.github!);
     expect(github).toContainEqual({ rate: "linux-2-core", usd: 0.006 });
     // Larger runners, by SKU; their 2-core rows don't replace the standard runners' prices.

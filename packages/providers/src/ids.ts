@@ -9,6 +9,7 @@ export const PROVIDER_IDS = [
   "cloudflare",
   "modal",
   "mock",
+  "pcplace",
   "other",
 ] as const;
 

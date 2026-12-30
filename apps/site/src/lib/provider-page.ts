@@ -318,16 +318,10 @@ export function shapeExample(id: IntegrationId) {
   return { inputs: ["os: linux", "cpus: 4"], label: null };
 }
 
-/**
- * Where the provider stops taking jobs on its own, in its own words, and what the Router does
- * there. `routed` is only set where the Router already passes jobs on at that limit.
- */
-export const LIMITS: Partial<Record<IntegrationId, { alone: string; routed?: string }>> = {
+/** Where the provider stops taking jobs on its own, in its own words. */
+export const LIMITS: Partial<Record<IntegrationId, { alone: string }>> = {
   boat: {
-    alone:
-      "Past 60 starts an hour or 200 a day on the $20 plan, jobs pause until someone re-runs them.",
-    routed:
-      "When Boat's starts for the hour or day run out, jobs go to GitHub‑hosted instead of pausing.",
+    alone: "The $20 plan runs 100 sandboxes at once, and the rest wait their turn.",
   },
   groundbox: {
     alone: "The Free plan runs 20 jobs at once, and the rest wait their turn.",
@@ -359,4 +353,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   berrybox: "Needs a GitHub organization and a private repo",
   jog: "Needs prepaid credit and a private repo",
   bead: "Needs prepaid credit",
+  zipline: "Needs a GitHub organization",
 };

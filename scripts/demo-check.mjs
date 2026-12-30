@@ -13,6 +13,11 @@ import { chromium } from "playwright";
 const root = join(import.meta.dirname, "..");
 const TABS_AT_ONCE = 4;
 
+const shard = Number(process.env.DEMO_SHARD ?? 1);
+const count = Number(process.env.DEMO_SHARDS ?? 1);
+if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count)
+  throw new Error(`Invalid demo shard ${shard}/${count}`);
+
 /** A sample value for each parameter in a route's path. */
 const PARAMS = { $provider: "blacksmith", $workspaceId: "sample" };
 
@@ -61,8 +66,11 @@ const origin = await new Promise((resolve, reject) => {
   worker.on("exit", () => reject(new Error(`wrangler dev stopped:\n${output}`)));
 });
 
-const queue = [...routes, ...PANELS];
-const seen = new Set(queue.map(pageKey));
+// Each CI job opens a slice of the route tree and follows the tabs it discovers.
+// Mark all the starting pages seen so sidebar links don't repeat the other jobs' work.
+const pages = [...routes, ...PANELS];
+const seen = new Set(pages.map(pageKey));
+const queue = pages.filter((_, index) => index % count === shard - 1);
 const problems = [];
 
 /** What makes a page worth opening on its own: its path, without the provider, and its tab. */
@@ -89,15 +97,25 @@ async function check(context, address) {
   page.on("console", (message) => {
     if (message.type() === "error") found.add(`logged: ${message.text().split("\n")[0]}`);
   });
-  await page.goto(`${origin}/demo${address}`, { waitUntil: "networkidle" });
+  await page.goto(`${origin}/demo${address}`);
+  // The demo serves data locally. Wait for the workspace and its lazy pages and panels
+  // to render instead of spending nearly a second idle on every page.
+  await page.locator("main").waitFor();
+  if (PANELS.includes(address)) await page.getByRole("dialog").waitFor();
+  await page
+    .locator('[aria-busy="true"][aria-label^="Loading"]')
+    .first()
+    .waitFor({ state: "hidden" });
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
   // A page that sent us to one already on the list is checked there.
   const landed = pageKey(page.url().slice(`${origin}/demo`.length));
   if (landed !== pageKey(address)) {
     if (seen.has(landed) && !found.size) return page.close();
     seen.add(landed);
   }
-  // Lets a page's skeleton give way, and sections below it load.
-  await page.waitForTimeout(400);
 
   const text = await page.locator("body").innerText();
   for (const phrase of [

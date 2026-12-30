@@ -9,6 +9,7 @@ import {
   type RelayInputs,
   relayInputs,
   type RunnerKey,
+  type RunningMax,
   unknownRouterText,
   usualFreeMinutes,
 } from "@relayrunner/runner-order";
@@ -20,56 +21,9 @@ import {
   blacksmithMinutes,
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
-import {
-  readRunloftAccount,
-  RUNLOFT_TTL_MS,
-  runloftCredit,
-  runloftHeld,
-  type RunloftReading,
-  runloftSeen,
-} from "../providers/connections/runloft-account.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
-import {
-  BEAD_TTL_MS,
-  beadCredit,
-  beadHeld,
-  type BeadReading,
-  beadSeen,
-  beadSizeFull,
-  beadStuck,
-  readBeadAccount,
-} from "../providers/connections/bead-account.ts";
-import {
-  BEAM_TTL_MS,
-  beamFull,
-  beamHeld,
-  type BeamReading,
-  readBeamAccount,
-} from "../providers/connections/beam-account.ts";
-import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
-import {
-  type BoatPublicRepos,
-  boatTakesPublicRun,
-  readBoatPublicRepos,
-} from "../providers/connections/boat-public-repos.ts";
-import {
-  ACCOUNT_TTL_MS,
-  groundboxHeld,
-  groundboxMinutes,
-  type GroundboxReading,
-  readGroundboxAccount,
-} from "../providers/connections/groundbox-account.ts";
-import {
-  jogHeld,
-  jogMinutes,
-  type JogReading,
-  readJogBalance,
-} from "../providers/connections/jog-account.ts";
-import {
-  type AvreaReading,
-  avreaMinutes,
-  readAvreaMinutes,
-} from "../providers/connections/avrea-account.ts";
+import { ProviderAccounts } from "../providers/limits/accounts.ts";
+import type { AccountLimits } from "../providers/limits/types.ts";
 import { AppObject } from "./app-object.ts";
 import { and, eq, isNotNull, isNull, or } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
@@ -143,7 +97,7 @@ import {
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
-import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
+import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -151,7 +105,6 @@ import {
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
-  sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
@@ -167,7 +120,12 @@ import {
   type QueuedOnProvider,
   queuedOnProviders,
 } from "../routing/provider-backlog.ts";
-import { RunningRoom } from "../routing/running-limits.ts";
+import {
+  accountCheck,
+  type CountedJobs,
+  RunningRoom,
+  stepCheck,
+} from "../routing/running-limits.ts";
 import { FULL_WAIT_MS } from "../routing/modal-runner.ts";
 import {
   freeOnGitHub,
@@ -183,7 +141,7 @@ import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { addWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
-import { leaveInLine, type LineJob, lineJobs } from "../routing/provider-line.ts";
+import { leaveInLine, type LineJob, lineJobs, tookRepoJob } from "../routing/provider-line.ts";
 import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
@@ -218,6 +176,7 @@ import {
   chooseAndHold,
   chooseMachine,
   decideRoute,
+  exceedsAccount,
   fits as fitsLabels,
   hasLabels,
   hasLaterStep,
@@ -453,17 +412,8 @@ export class Router extends AppObject {
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
   private spendMinutes = new Recent<string, SpendMinutes>();
-  // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
-  private boatStarts = new StartBudget();
-  // Each workspace's Boat public-repo setting, per GitHub account.
-  private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
-  // Groundbox's account (free minutes, holds), from the workspace's connection.
-  private groundbox = new Recent<string, GroundboxReading>(1_000);
-  private jog = new Recent<string, JogReading>(1_000);
-  private avrea = new Recent<string, AvreaReading>(1_000);
-  private bead = new Recent<string, BeadReading | null>(1);
-  private beam = new Recent<string, BeamReading | null>(1);
-  private runloft = new Recent<string, RunloftReading | null>(1);
+  // The accounts of the providers in src/providers/limits.
+  private accounts = new ProviderAccounts(this.env, this.ctx.storage);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -657,6 +607,7 @@ export class Router extends AppObject {
   // answer. Nobody got its label, so no job is on it. A lease's hold, or a machine's with no route
   // stored yet, is taken again under the same id, or lapses.
   private async undoPick(routeId: string) {
+    await this.runningRoom.undo(routeId);
     const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
     const sandboxes = await this.ctx.storage.list({ prefix: SANDBOX_KEY });
     await this.deleteKeys([
@@ -721,7 +672,7 @@ export class Router extends AppObject {
 
   // Walks the order, then ends the hold the walk may have placed (RunningRoom), even if it failed.
   private async decide(job: PickedJob): Promise<RouteDecision> {
-    const pick = crypto.randomUUID();
+    const pick = job.routeId ?? newRouteId();
     let sentTo: string | null = null;
     try {
       const decision = await this.walkOrder(job, pick);
@@ -736,48 +687,69 @@ export class Router extends AppObject {
     }
   }
 
+  // What stops a job from fitting under a step's `maxRunning` and the provider account's own limits,
+  // or null once its place is held under all of them.
+  private async fullAt(
+    db: Db,
+    pick: string,
+    job: PickedJob,
+    key: HostedProviderId | "github",
+    label: string,
+    max: RunningMax | undefined,
+    account: AccountLimits | null,
+    backedUp = false,
+  ): Promise<Omit<SkippedStep, "key"> | null> {
+    const busy = account?.busy;
+    const rooms = account?.rooms ?? [];
+    if (busy || backedUp) {
+      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+      for (const room of rooms) {
+        const check = accountCheck(key as HostedProviderId, label, room, [], { seen: [] });
+        const full = check?.limitOn([]);
+        if (full && exceedsAccount(full)) return full;
+      }
+      if (!busy) return null;
+      return "backlog" in busy
+        ? { reason: "backed_up", backlog: busy.backlog }
+        : { reason: "provider_full", room: busy.room };
+    }
+    const counted = [
+      ...(max ? [max] : []),
+      ...rooms.flatMap((room) => (room.unit !== "usd" && room.used === undefined ? [room] : [])),
+    ];
+    let jobs: CountedJobs | null = null;
+    if (counted.length > 0)
+      try {
+        const sized = counted.some(({ unit }) => unit === "vcpus");
+        jobs = await withoutOutlasting(() => this.runningRoom.count(db, job, key, sized));
+      } catch (error) {
+        // Uncounted, the job fits.
+        this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+      }
+    const checks = rooms.flatMap(
+      (room) => accountCheck(key as HostedProviderId, label, room, account?.seen ?? [], jobs) ?? [],
+    );
+    // Last, since a job too big for the account never starts there, and the skip should say so.
+    if (max && jobs) checks.push(stepCheck(key, label, max, jobs));
+    if (checks.length === 0) return null;
+    await this.runningRoom.load();
+    return this.runningRoom.place(pick, job.runId, label, checks);
+  }
+
   private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
-    // One Groundbox reading per workspace a minute; a failed read is tried again next job.
-    const groundboxAccount = () =>
-      this.groundbox.get(
-        job.workspaceId,
-        ACCOUNT_TTL_MS,
-        () => readGroundboxAccount(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
-    // The same for Jog's balance, when the workspace connected Jog.
-    const jogBalance = () =>
-      this.jog.get(
-        job.workspaceId,
-        ACCOUNT_TTL_MS,
-        () => readJogBalance(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
-    // The same for Avrea's free minutes, when the workspace connected Avrea.
-    const avreaReading = () =>
-      this.avrea.get(
-        job.workspaceId,
-        ACCOUNT_TTL_MS,
-        () => readAvreaMinutes(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
-    // How full Beam is, when the workspace connected it. A failed read is reused too, so jobs
-    // don't each wait on a Beam that isn't answering.
-    const beamAccount = () =>
-      this.beam.get(job.workspaceId, BEAM_TTL_MS, () =>
-        readBeamAccount(this.env, db, job.workspaceId),
-      );
-    // The same for bead's credit and machines.
-    const beadAccount = () =>
-      this.bead.get(job.workspaceId, BEAD_TTL_MS, () =>
-        readBeadAccount(this.env, db, job.workspaceId),
-      );
-    // The same for Runloft's balance.
-    const runloftAccount = () =>
-      this.runloft.get(job.workspaceId, RUNLOFT_TTL_MS, () =>
-        readRunloftAccount(this.env, db, job.workspaceId),
-      );
+    // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
+    const oldLimits = new Set<HostedProviderId>();
+    const accountLimits = async (key: HostedProviderId) => {
+      const account = await this.accounts.limitsFor(db, job.workspaceId, key, {
+        repo: job.repo,
+        label: job[key][0],
+        starters: job,
+      });
+      if (account?.old && !oldLimits.has(key))
+        addLogContext({ oldLimits: [...oldLimits.add(key)] });
+      return account;
+    };
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
@@ -824,18 +796,12 @@ export class Router extends AppObject {
     );
     const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
     const fallback = hasLaterStep(walk, job);
-    // What a connected provider says about its own free minutes, null when none does.
-    const reportedMinutes: FreeMinutesCheck = async (key) => {
-      if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
-      if (key === "avrea") return avreaMinutes(await avreaReading());
-      return key === "jog" ? jogMinutes(await jogBalance()) : null;
-    };
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
-    // sync lands; Groundbox's is read live, and so is Jog's when the workspace connected it.
+    // sync lands; Groundbox's, Avrea's and a connected Jog's come from their accounts.
     // Checklane's, and Jog's without a connection, are the job's own account's, from its spend, which a
     // minute-old read covers.
     const freeMinutes: FreeMinutesCheck = async (key) => {
-      const reported = await reportedMinutes(key);
+      const reported = (await accountLimits(key))?.freeMinutes ?? null;
       // Only Groundbox's and Avrea's own counts: without a connection, a minutes limit there doesn't
       // hold jobs back.
       if (reported || key === "groundbox" || key === "avrea") return reported;
@@ -873,7 +839,7 @@ export class Router extends AppObject {
       async (key, { once = false, pastFree }) => {
         const free =
           pastFree && isFreeMinutesProvider(key)
-            ? ((await reportedMinutes(key))?.quotaMinutes ?? usualFreeMinutes(key))
+            ? ((await accountLimits(key))?.freeMinutes?.quotaMinutes ?? usualFreeMinutes(key))
             : 0;
         // Kept per count of free minutes, so a failed read of a provider's account only holds its
         // step back until the account reads again.
@@ -884,24 +850,11 @@ export class Router extends AppObject {
         );
       },
       freeMinutes,
-      // Only Boat's plans cap job starts, and only its connection can say how many are left.
-      async (key) =>
-        key === "boat"
-          ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
-          : null,
       // Only these providers' connections say when the provider wouldn't run a job.
-      async (key) =>
-        key === "groundbox"
-          ? groundboxHeld(await groundboxAccount())
-          : key === "jog"
-            ? jogHeld(await jogBalance())
-            : key === "beam"
-              ? beamHeld(await beamAccount())
-              : key === "bead"
-                ? beadHeld(await beadAccount())
-                : key === "runloft"
-                  ? runloftHeld(await runloftAccount())
-                  : null,
+      async (key) => {
+        const account = await accountLimits(key);
+        return account?.held ?? null;
+      },
       (key, peek) =>
         this.checkAccess(
           key,
@@ -913,17 +866,7 @@ export class Router extends AppObject {
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
       async (key, cpus) => this.sandboxPick(db, job, key, cpus),
-      // Only Boat's account can allow public repos, and only its connection can say it does.
-      async (key) => {
-        if (key !== "boat") return false;
-        const account = job.repo.split("/")[0];
-        const setting = await this.boatPublic.get(
-          `${job.workspaceId}:${account}`,
-          SPEND_TTL_MS,
-          () => readBoatPublicRepos(this.env, db, job.workspaceId, account),
-        );
-        return boatTakesPublicRun(setting, job);
-      },
+      async (key) => (await accountLimits(key))?.takesPublicRepos ?? false,
       // A provider's limits are per account, so its jobs from every repo count. Unread, no step is
       // skipped for its wait.
       async (key, label, minutes) => {
@@ -938,55 +881,12 @@ export class Router extends AppObject {
           return null;
         }
       },
-      // Also per account. Unread, no step counts as full.
-      async (key, label, max) => {
-        try {
-          return await withoutOutlasting(() =>
-            this.runningRoom.check(db, pick, job, key, label, max),
-          );
-        } catch (error) {
-          this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
-          return null;
-        }
+      async (key, label, max, backedUp) => {
+        const account = key === "github" ? null : await accountLimits(key);
+        return this.fullAt(db, pick, job, key, label, max, account, backedUp);
       },
       () => this.runningRoom.release(pick),
       (key, label) => this.stuckOn(key, label, job),
-      // Only Beam's, bead's and Runloft's connections say whether the account has room for the job.
-      async (key, label) => {
-        if (key === "beam") {
-          const reading = await beamAccount();
-          if (!reading) return null;
-          await this.runningRoom.load();
-          const running = this.runningRoom.place(pick, job.runId, label, reading.jobs, (held) =>
-            beamFull(reading, held, label),
-          );
-          return running && { reason: "running_limit", running };
-        }
-        if (key === "runloft") {
-          const reading = await runloftAccount();
-          if (!reading) return null;
-          await this.runningRoom.load();
-          const room = this.runningRoom.place(
-            pick,
-            job.runId,
-            label,
-            runloftSeen(reading),
-            (held) => runloftCredit(reading, held, label),
-          );
-          return room && { reason: "provider_full", room };
-        }
-        const reading = key === "bead" ? await beadAccount() : null;
-        if (!reading) return null;
-        const full = beadSizeFull(reading, label);
-        if (full) return { reason: "provider_full", room: full };
-        const backlog = beadStuck(reading, label);
-        if (backlog) return { reason: "backed_up", backlog };
-        await this.runningRoom.load();
-        const room = this.runningRoom.place(pick, job.runId, label, beadSeen(reading), (held) =>
-          beadCredit(reading, held, label),
-        );
-        return room && { reason: "provider_full", room };
-      },
       (key) => this.claimRepoTrial(key, job.repositoryId),
     );
     const decision: RouteDecision =
@@ -997,9 +897,6 @@ export class Router extends AppObject {
             ...(scope === "repository" && { ownOrder: true as const }),
             ...(resolved.name && { router: resolved.name }),
           };
-    // A Boat job leased through the balance runs on RelayRunner's account, not the workspace's plan.
-    if (decision.runner !== null && decision.step === "boat" && !sandboxOfLabels([decision.runner]))
-      this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
@@ -1271,13 +1168,18 @@ export class Router extends AppObject {
    * reported its runner failed, or went offline and its runner isn't connected to GitHub
    * (MachineLink). The machine's runner is already removed, so the next machine with room mints
    * another on the same label. The machine it was sent to goes last. After MAX_REQUEUES the job
-   * ends instead (StrandedJob).
+   * ends instead (StrandedJob). A machine that was `removed` doesn't count towards that.
    */
-  async requeueSent(routeId: string, jobId: number, machineId: string): Promise<void> {
+  async requeueSent(
+    routeId: string,
+    jobId: number,
+    machineId: string,
+    { removed = false }: { removed?: boolean } = {},
+  ): Promise<void> {
     const moved = await this.ctx.blockConcurrencyWhile(async () => {
       const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
       if (!route?.job || route.jobId !== jobId || route.machineId !== machineId) return null;
-      const requeues = (route.requeues ?? 0) + 1;
+      const requeues = (route.requeues ?? 0) + (removed ? 0 : 1);
       const entry: WaitingJob = { ...waitingFrom(route, route.job), requeues, avoid: machineId };
       if (requeues > MAX_REQUEUES) await this.ctx.storage.delete(ROUTE_KEY + route.id);
       else await this.backInLine(route, entry);
@@ -1289,7 +1191,7 @@ export class Router extends AppObject {
       routeId,
       machineId,
       jobId,
-      reason: "not_started",
+      reason: removed ? "machine_removed" : "not_started",
       requeues: moved.requeues,
     });
     if (moved.requeues > MAX_REQUEUES) await this.endWaiting(moved.entry, "runner_failed");
@@ -1698,16 +1600,24 @@ export class Router extends AppObject {
     rerun: boolean,
   ): Promise<boolean> {
     // A burst that queued together is checked together, so the read is shared.
-    const jobs = await this.lineJobs.get(job.installationId, LINE_TTL_MS, () =>
-      lineJobs(createDb(this.env.DB), job.installationId, Date.now()),
+    return leaveInLine(await this.jobsInLine(job.installationId), key, job, rerun);
+  }
+
+  private jobsInLine(installationId: number): Promise<LineJob[]> {
+    return this.lineJobs.get(installationId, LINE_TTL_MS, () =>
+      lineJobs(createDb(this.env.DB), installationId, Date.now()),
     );
-    return leaveInLine(jobs, key, job, rerun);
   }
 
   /** Counts a job that waited long on a provider (src/routing/long-waits.ts). */
   async jobWaited(key: HostedProviderId | "github"): Promise<void> {
     const days = (await this.ctx.storage.get<WaitDays>(LONG_WAIT_KEY + key)) ?? {};
     await this.ctx.storage.put(LONG_WAIT_KEY + key, addWait(days, Date.now()));
+  }
+
+  /** A connected provider's account as last read, for the dashboard. */
+  async providerAccount(workspaceId: string, provider: HostedProviderId) {
+    return this.accounts.reading(createDb(this.env.DB), workspaceId, provider);
   }
 
   /** How many jobs waited long on each provider lately, for the Router page. */
@@ -1720,10 +1630,24 @@ export class Router extends AppObject {
     return longWaits(byKey, Date.now());
   }
 
-  /** Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. */
-  async providerSeen(key: HostedProviderId, repositoryId: number): Promise<boolean> {
-    const at = await this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId));
-    return at !== undefined && Date.now() - at < SEEN_TTL_MS;
+  /**
+   * Whether the provider picked up a job of the repo within SEEN_TTL_MS, so it can see it. Takeovers
+   * only tell the Router (providerPicked) a minute after their job queued, which is too late for one
+   * that queued beside it on a provider that runs one job at a time. So with the `installationId`,
+   * the jobs running there now count too.
+   */
+  async providerSeen(
+    key: HostedProviderId,
+    repositoryId: number,
+    installationId?: number,
+  ): Promise<boolean> {
+    const id = SEEN_KEY + seenId(key, repositoryId);
+    const at = await this.ctx.storage.get<number>(id);
+    if (at !== undefined && Date.now() - at < SEEN_TTL_MS) return true;
+    if (installationId === undefined) return false;
+    if (!tookRepoJob(await this.jobsInLine(installationId), key, repositoryId)) return false;
+    await this.ctx.storage.put(id, Date.now());
+    return true;
   }
 
   // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.

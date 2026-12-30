@@ -419,7 +419,7 @@ export class ProviderRunner extends AppObject {
     runner: MintedRunner,
     queued: QueuedOnLabel,
     runnerName = job.label,
-  ): Promise<StartAnswer> {
+  ): Promise<StartAnswer | null> {
     const db = createDb(this.env.DB);
     const [account, githubAccountId] = await Promise.all([
       this.account(job),
@@ -514,6 +514,13 @@ export class ProviderRunner extends AppObject {
       ...(githubAccountId !== null && { githubAccountId }),
     };
     const state = (await this.read()) ?? { job, requests: [] };
+    // A cancellation can arrive while GitHub registers the runner or D1 records the lease.
+    // Until this write, completed() records the job in ended instead of cancelling a request.
+    if (state.ended?.includes(queued.jobId)) {
+      await this.releaseHold(requestId, Date.now());
+      await updateRequest(db, requestId, { state: "cancelled", cancelReason: "job_cancelled" });
+      return null;
+    }
     await this.write({ ...state, requests: [...state.requests, request] });
 
     const result = await account.adapter.start(
@@ -684,7 +691,12 @@ export class ProviderRunner extends AppObject {
     try {
       token = await this.token(job);
       runner = await mintLabelRunner(db, token, job, name);
-      answer = await this.launch(job, runner, queued, name);
+      const started = await this.launch(job, runner, queued, name);
+      if (!started) {
+        await deleteRunner(token, runner.scope, runner.runnerId).catch(() => undefined);
+        return;
+      }
+      answer = started;
       // Tell the Router's backoff what the provider answered, so the pick skips a failing one.
       await this.env.ROUTER.getByName(job.workspaceId)
         .providerAnswered(

@@ -253,6 +253,35 @@ describe("connecting a provider", () => {
     expect(notConnected.status).toBe(404);
   });
 
+  test("a Quiet Robot key without a card there ends a week after it's saved, and a new one starts over", async () => {
+    let plan: { plan: { id: string }; limits: { concurrent: number } | null } = {
+      plan: { id: "free" },
+      limits: { concurrent: 1 },
+    };
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) =>
+      json(String(input).endsWith("/usage") ? plan : { credit: { ready: true, status: "credit" } }),
+    );
+    const { cookie, workspace } = await owner();
+    const db = createDb(env.DB);
+    const daysLeft = (keyEndsAt: string) =>
+      Math.round((Date.parse(keyEndsAt) - Date.now()) / 86_400_000);
+    const save = async () => {
+      const response = await connect(cookie, "quietrobot", { token: "qr_live_1234" });
+      expect(response.status).toBe(200);
+      return ((await response.json()) as { keyEndsAt: string | null }).keyEndsAt;
+    };
+    expect(daysLeft((await save())!)).toBe(7);
+    await db
+      .update(schema.providerConnection)
+      .set({ createdAt: new Date(Date.now() - 5 * 86_400_000) })
+      .where(eq(schema.providerConnection.workspaceId, workspace.id));
+    const [view] = await listConnections(db, workspace.id, new Date(), "quietrobot");
+    expect(daysLeft(view!.keyEndsAt!)).toBe(2);
+    expect(daysLeft((await save())!)).toBe(7);
+    plan = { plan: { id: "pro" }, limits: null };
+    expect(await save()).toBeNull();
+  });
+
   test("removing a connection forgets the token and keeps what it synced", async () => {
     stubDepot();
     const { workspace, cookie } = await owner();

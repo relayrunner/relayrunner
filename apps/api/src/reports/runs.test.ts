@@ -23,6 +23,7 @@ import type {
   Run,
   RunHeader,
   RunJob,
+  RunFailures,
   RunFilters,
   RunsReport,
 } from "@relayrunner/api-types";
@@ -885,6 +886,7 @@ describe("run failures", () => {
         });
       if (/\/user\/\d+$/.test(url)) return Response.json({ login: "octo" });
       if (url.endsWith("/permission")) return Response.json({ permission: access });
+      if (/\/actions\/jobs\/\d+$/.test(url)) return Response.json({ steps: [] });
       const job = Number(url.match(/\/(\d+)\/(annotations|logs)$/)?.[1]);
       if (url.endsWith("/annotations"))
         return Response.json((annotations[job] ?? []).map((message) => ({ message })));
@@ -940,6 +942,7 @@ describe("run failures", () => {
           annotations: [],
           log: ["ok", "##[error]boom"],
           cause: null,
+          noRunner: null,
         },
         {
           id: lost.id,
@@ -951,11 +954,90 @@ describe("run failures", () => {
           annotations: ["lost communication"],
           log: null,
           cause: null,
+          noRunner: null,
         },
       ],
     });
     // The access check (2) and a rate check, then annotations and log per job.
     expect(requested).toHaveLength(7);
+  });
+
+  test("explains a job GitHub found no runner for, and how often that happens to others", async () => {
+    const { cookie, installationId } = await connectedWorkspace();
+    const onMac = (installation: number, waitedMin: number, row: Partial<Timing> = {}) => {
+      const completedAt = new Date(Date.now() - 60 * 60_000);
+      return timing(installation, 30, {
+        runId: 400,
+        labels: ["macos-15"],
+        conclusion: "cancelled",
+        runnerName: null,
+        startedAt: null,
+        queuedAt: new Date(completedAt.getTime() - waitedMin * 60_000),
+        completedAt,
+        ...row,
+      });
+    };
+    const gaveUp = onMac(installationId, 15, { name: "build" });
+    const cancelled = onMac(installationId, 15, { name: "e2e" });
+    const soon = onMac(installationId, 2, { name: "lint" });
+    // Five other accounts with ten jobs each. GitHub gave up on four for three of them; the other two
+    // cancelled a job of their own after an hour, which says nothing about GitHub.
+    const others = Array.from({ length: 5 }, (_, account) =>
+      Array.from({ length: 10 }, (_, n) =>
+        n < (account < 3 ? 4 : 1)
+          ? onMac(installationId * 1000 + account, account < 3 ? 15 : 60)
+          : timing(installationId * 1000 + account, 30, { labels: ["macos-15"], hoursAgo: 1 }),
+      ),
+    ).flat();
+    await createDb(env.DB)
+      .insert(schema.githubInstallation)
+      .values(
+        Array.from({ length: 5 }, (_, account) => ({
+          id: installationId * 1000 + account,
+          accountId: installationId * 1000 + account,
+          accountLogin: `mac-org-${account}`,
+          accountType: "Organization" as const,
+        })),
+      );
+    await insert([gaveUp, cancelled, soon, ...others]);
+    const requested = stubGitHub({
+      annotations: {
+        [gaveUp.id!]: [
+          "The job was not acquired by Runner of type hosted even after multiple attempts",
+          "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
+        ],
+        // A person cancelled this one: the notice alone doesn't say GitHub gave up.
+        [cancelled.id!]: ["Due to capacity constraints, jobs may experience longer queue times."],
+      },
+    });
+
+    const res = await testing.call(env, `/runs/${installationId * 10}/400/1/failures`, cookie);
+    const { jobs, more } = (await res.json()) as RunFailures;
+    expect(more).toBe(0);
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ id: gaveUp.id, failedStep: null, log: [], cause: null });
+    const { elsewhereOver, ...noRunner } = jobs[0]!.noRunner!;
+    expect(noRunner).toEqual({ waitedMs: 15 * 60_000, capacity: true, platform: "macOS" });
+    // 12 of 48.
+    expect(elsewhereOver).toBe(20);
+    expect(requested.some((url) => url.endsWith("/logs"))).toBe(false);
+
+    const one = (id: number) => testing.call(env, `/runs/jobs/${id}/failure`, cookie);
+    expect((await one(gaveUp.id!)).status).toBe(200);
+    expect((await one(cancelled.id!)).status).toBe(404);
+    expect((await one(soon.id!)).status).toBe(404);
+    const other = onMac(installationId, 15, { labels: ["depot-macos-latest"] });
+    await insert([other]);
+    const before = requested.length;
+    expect((await one(other.id!)).status).toBe(404);
+    // A known-cancelled job isn't asked about again, and only GitHub's own runners are asked about.
+    expect((await one(cancelled.id!)).status).toBe(404);
+    expect(requested).toHaveLength(before);
+
+    const detail = await testing.call(env, `/jobs/${gaveUp.id}`, cookie);
+    expect(await detail.json()).toMatchObject({ failure: { noRunner: { capacity: true } } });
+    const plain = await testing.call(env, `/jobs/${cancelled.id}`, cookie);
+    expect(await plain.json()).toMatchObject({ failure: null });
   });
 
   test("reads one failed job's excerpt once, then reuses it", async () => {

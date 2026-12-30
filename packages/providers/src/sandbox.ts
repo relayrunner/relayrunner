@@ -59,6 +59,11 @@ export const SANDBOX_PROVIDERS: Record<SandboxProviderId, SandboxProvider> = {
     name: "Mock provider",
     capabilities: { docker: false, platforms: ["linux"], maxCpu: 4, maxMemoryMiB: 12_288 },
   },
+  // A virtual machine per runner, on RelayRunner's own account.
+  pcplace: {
+    name: "PC Place",
+    capabilities: { docker: true, platforms: ["linux"], maxCpu: 4, maxMemoryMiB: 16_384 },
+  },
 };
 
 /**

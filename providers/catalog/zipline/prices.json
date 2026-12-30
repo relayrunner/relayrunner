@@ -1,0 +1,32 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "linux",
+      "item": "cpu",
+      "basis": "fixed",
+      "unit": "vcpu_minute",
+      "price_usd": "0.001",
+      "shape": {
+        "os": "linux",
+        "arch": "x64"
+      },
+      "labels": [
+        "zipline",
+        "zipline-16vcpu",
+        "zipline-24vcpu",
+        "zipline-28vcpu",
+        "zipline-2vcpu",
+        "zipline-32vcpu",
+        "zipline-48vcpu",
+        "zipline-4vcpu",
+        "zipline-64vcpu",
+        "zipline-8vcpu"
+      ],
+      "from": "2026-12-28",
+      "source": "https://zipline.fast/docs/sizes",
+      "note": "Per vCPU-minute at every size, memory and disk included, billed by the millisecond."
+    }
+  ]
+}

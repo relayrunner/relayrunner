@@ -1,7 +1,7 @@
 // What RelayRunner asked Provider API providers for: runner_request, one row per runner, kept
 // current as it goes. See src/providers/compute/provider-api.ts for the calls themselves.
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import { log } from "../../log.ts";
@@ -124,7 +124,15 @@ export async function updateRequest(
   try {
     await db
       .update(schema.runnerRequest)
-      .set({ ...change, updatedAt: new Date() })
+      .set({
+        ...change,
+        // GitHub can report a start or completion before the provider's 202 arrives. Record
+        // when it answered without moving an online, ended or cancelled request backwards.
+        ...(change.state === "accepted" && {
+          state: sql`case when ${schema.runnerRequest.state} = 'requested' then 'accepted' else ${schema.runnerRequest.state} end`,
+        }),
+        updatedAt: new Date(),
+      })
       .where(eq(schema.runnerRequest.requestId, requestId));
   } catch (error) {
     log.warn("provider_api.record_failed", "couldn't update a runner request", {

@@ -14,6 +14,7 @@ import {
 import type { HostedProviderId } from "@relayrunner/providers";
 import type { FreeMinutes } from "../free-minutes.ts";
 import { sampleFreeMinutes } from "./free-minutes.ts";
+import type { ProviderConnection } from "../provider-connections.ts";
 import { sampleConnections } from "./provider-connections.ts";
 import type { ProviderSpend } from "../provider-spend.ts";
 import { linuxPrice } from "./shared.ts";
@@ -129,6 +130,11 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
   if (sample === "boat" || sample === "no-boat" || sample === "boat-rejected")
     return {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
+      isDefault: false,
+    };
+  if (sample === "quietrobot" || sample === "quietrobot-ended")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "quietrobot" }, { key: "github" }] },
       isDefault: false,
     };
   // An Avrea step stopping at 90% of Avrea's free minutes (?sample=avrea, or ?sample=no-avrea
@@ -293,12 +299,15 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
 
 /**
  * Depot connected and synced, plus Boat with `?sample=boat`, or Boat with a refused token with
- * `?sample=boat-rejected`. Boat and Groundbox connect through their sign-ins.
+ * `?sample=boat-rejected`, or Quiet Robot on its Free plan with `?sample=quietrobot`, and with its
+ * key ended with `?sample=quietrobot-ended`. Boat and Groundbox connect through their sign-ins.
  */
 export function sampleRouterConnections() {
   const { connections } = sampleConnections();
   const signIn = ["boat" as const, "groundbox" as const];
   const sample = sampleParam();
+  if (sample === "quietrobot" || sample === "quietrobot-ended")
+    return { connections: connections.map((c) => sampleQuietRobot(c, sample)), signIn };
   if (sample !== "boat" && sample !== "boat-rejected") return { connections, signIn };
   const rejected = sample === "boat-rejected";
   const day = 24 * 60 * 60_000;
@@ -321,6 +330,22 @@ export function sampleRouterConnections() {
     ),
     signIn,
   };
+}
+
+function sampleQuietRobot(connection: ProviderConnection, sample: string): ProviderConnection {
+  if (connection.provider !== "quietrobot") return connection;
+  const at = (days: number) => new Date(Date.now() + days * 24 * 60 * 60_000).toISOString();
+  const connected = { ...connection, connected: true, accountName: "acme", tokenHint: "k9Zd" };
+  return sample === "quietrobot"
+    ? { ...connected, lastSyncedAt: at(0), keyEndsAt: at(5) }
+    : {
+        ...connected,
+        lastSyncedAt: at(-1),
+        keyEndsAt: at(-1),
+        failure: "token_rejected",
+        error: "401 Unauthorized",
+        failedAt: at(-1),
+      };
 }
 
 // The days Groundbox, Avrea and Depot report, which count until another is picked on the Router page.

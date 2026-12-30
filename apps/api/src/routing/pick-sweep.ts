@@ -1,4 +1,4 @@
-import { and, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
@@ -13,16 +13,16 @@ import type { RescueResult } from "../durable-objects/pick-runner.ts";
 // A relay queued this long with no taker is rescued; one older than a day GitHub has given up on.
 export const STUCK_AFTER_MS = 5 * 60_000;
 const STUCK_WINDOW_MS = 24 * 60 * 60_000;
-// After a deploy cuts off every pick in flight, a busy installation can have hundreds. Relays that
-// used up their attempts stay queued too, so the cap has room for them as well.
-const MAX_RESCUES = 500;
+// After a deploy cuts off every pick in flight, a busy installation can have hundreds. Blocked
+// relays stay queued too, so the cap has room for them as well.
+export const MAX_RESCUES = 500;
 // Rescues asked for at once.
 const RESCUE_BATCH = 50;
 
 /**
  * Every 15 minutes, a backstop for relay jobs (src/durable-objects/pick-runner.ts):
  * - a relay still queued after STUCK_AFTER_MS gets another runner, in case a deploy cut its runner
- *   off before it could start a replacement;
+ *   off before it could start a replacement, or GitHub offered the job to none of its runners;
  * - pick runners still registered on GitHub after their run ended are removed. GitHub shows them
  *   idle and can hand them a job that nothing will ever take;
  * - routed jobs still queued on our `rr-<id>` label that the Router lost track of are ended, so
@@ -38,28 +38,49 @@ export async function sweepPicks(env: Env, now = Date.now()) {
   if (failed) throw failed.reason;
 }
 
-async function rescueStuckRelays(env: Env, now: number) {
-  const db = createDb(env.DB);
-  const stuck = await db
+/**
+ * Relays still queued after STUCK_AFTER_MS, for up to a day: at most MAX_RESCUES, of one installation
+ * when that's given. Newest first, the likeliest to still be waiting on a runner, unless `oldestFirst`.
+ */
+export function stuckRelays(
+  db: Db,
+  now: number,
+  { installationId, oldestFirst }: { installationId?: number; oldestFirst?: true } = {},
+) {
+  return db
     .select({
       id: schema.workflowJob.id,
       installationId: schema.workflowJob.installationId,
+      runId: schema.workflowJob.runId,
       repo: schema.workflowJob.repositoryFullName,
       queuedAt: schema.workflowJob.githubCreatedAt,
     })
     .from(schema.workflowJob)
+    .innerJoin(
+      schema.githubInstallation,
+      eq(schema.githubInstallation.id, schema.workflowJob.installationId),
+    )
     .where(
       and(
+        // No runner can register without the App. Uninstalling it sets suspendedAt too.
+        isNull(schema.githubInstallation.suspendedAt),
         eq(schema.workflowJob.kind, "pick"),
+        installationId === undefined
+          ? undefined
+          : eq(schema.workflowJob.installationId, installationId),
         // Keep the predicate literal so a prepared plan can use workflow_job_queued_idx.
         sql`${schema.workflowJob.status} = 'queued'`,
         lt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_AFTER_MS)),
         gt(schema.workflowJob.githubCreatedAt, new Date(now - STUCK_WINDOW_MS)),
       ),
     )
-    // Newest first: the likeliest to still be waiting on a runner.
-    .orderBy(desc(schema.workflowJob.githubCreatedAt))
+    .orderBy((oldestFirst ? asc : desc)(schema.workflowJob.githubCreatedAt))
     .limit(MAX_RESCUES);
+}
+
+async function rescueStuckRelays(env: Env, now: number) {
+  const db = createDb(env.DB);
+  const stuck = await stuckRelays(db, now);
   const results: { job: (typeof stuck)[number]; result: RescueResult }[] = [];
   for (let i = 0; i < stuck.length; i += RESCUE_BATCH)
     await Promise.all(
@@ -80,11 +101,11 @@ async function rescueStuckRelays(env: Env, now: number) {
 
 /**
  * How many relays have waited past STUCK_AFTER_MS with nobody claiming them: one line every sweep,
- * even when there are none, so Grafana can chart it. Relays that used up their attempts (a runner
- * group that leaves the repo out, or given up on) are counted apart: nothing more will be tried for
- * them, and the workspace was already told. So are relays a runner found already started or gone
- * on GitHub (`settled`), whose later webhooks never reached us. Relays still being tried, or rescued now, are a health
- * issue: two sweeps in a row with any reach operators (src/operator/health-issues.ts).
+ * even when there are none, so Grafana can chart it. Relays whose runner group leaves the repo out
+ * (`blocked`) are counted apart: nothing more will be tried for them, and the workspace was already
+ * told. So are relays a runner found already started or gone on GitHub (`settled`), whose later
+ * webhooks never reached us. Relays still being tried, or rescued now, are a health issue: two sweeps
+ * in a row with any reach operators (src/operator/health-issues.ts).
  */
 export async function reportWaitingRelays(
   db: Db,
@@ -101,7 +122,7 @@ export async function reportWaitingRelays(
     waiting: waiting.length,
     rescued: count("rescued"),
     active: count("active"),
-    exhausted: count("exhausted"),
+    blocked: count("blocked"),
     settled: count("settled"),
     installations,
     oldestWaitMs,

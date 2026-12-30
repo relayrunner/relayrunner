@@ -63,6 +63,7 @@ const LOGO_PROVIDERS = [
   "beam",
   "bead",
   "quietrobot",
+  "zipline",
 ] as const satisfies readonly ProviderId[];
 
 // A runner cloud's logo, served from public/providers, on a plain tile.
@@ -180,6 +181,20 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
   mock: {
     icon: <span className="font-mono text-[10px] font-semibold">M</span>,
     tile: "bg-raised-2 text-foreground",
+    tint: "",
+    bar: "bg-ink-2",
+    detail: true,
+  },
+  // Its logo's background is the tile.
+  pcplace: {
+    icon: (
+      <img
+        src={`${import.meta.env.BASE_URL}providers/pcplace.svg`}
+        alt=""
+        className="size-full rounded-[inherit] object-contain"
+      />
+    ),
+    tile: "bg-[#0d0f14] text-white",
     tint: "",
     bar: "bg-ink-2",
     detail: true,

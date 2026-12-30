@@ -82,6 +82,8 @@ describe("methods to use a provider", () => {
     expect(find(catalog, "groundbox").methods).toEqual({ subscription: true, balance: false });
     expect(find(catalog, "modal").methods).toEqual({ byok: true });
     expect(find(catalog, "mock").methods).toEqual({ balance: true });
+    // Off until an operator turns it on.
+    expect(find(catalog, "pcplace").methods).toEqual({ balance: false });
     expect(find(catalog, "github").methods).toEqual({});
     expect(find(catalog, "other").methods).toEqual({});
   });

@@ -2,6 +2,9 @@ import type { Client, QueryResult } from "pg";
 import { causedBy, isOverloaded, isRetryable, markUnsaved } from "./errors.ts";
 import { inOneTrip, type Query } from "./one-trip.ts";
 
+/** Long enough to reach from one query to the next, and short for a Durable Object to stay awake. */
+export const IDLE_MS = 1_000;
+
 /**
  * Postgres behind D1's API, so the same queries run on either database while the app moves from one
  * to the other (docs/postgres.md). It covers what the app and Drizzle call: prepare/bind/first/all/

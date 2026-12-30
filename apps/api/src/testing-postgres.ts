@@ -1,6 +1,6 @@
 import { Client } from "pg";
 import { createDatabase, postgresSchema } from "../scripts/postgres-schema.ts";
-import { postgresD1 } from "./db/postgres.ts";
+import { IDLE_MS, postgresD1 } from "./db/postgres.ts";
 import { TABLES, WATCH_POSTGRES, watchInPostgres } from "./postgres-copy/tables.ts";
 
 /**
@@ -64,7 +64,7 @@ export async function createTestPostgres(testFile: string | undefined) {
   names.push(name);
   for (const old of done) await server.query(`drop database ${old} with (force)`);
   await server.query(`create database ${name} template ${TEMPLATE} strategy file_copy`);
-  return postgresD1(() => connect(urlOf(name)));
+  return postgresD1(() => connect(urlOf(name)), IDLE_MS);
 }
 
 /** Another connection to the database this worker made last, for a test where two requests race. */

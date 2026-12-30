@@ -6,12 +6,14 @@
  */
 import { eq, inArray, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { numbersIn, valuesOf } from "../db/values.ts";
+import type { IntegrationId } from "./integration-issues.ts";
 
 /** The workspace an alert is in, if any, and what its sentence calls the thing that broke. */
 export type AlertSubject = { workspace?: { id: string; name: string }; name: string };
 
 /** What each integration problem calls the integration (src/operator/integration-issues.ts). */
-const INTEGRATIONS: Record<string, (provider?: string) => string> = {
+const INTEGRATIONS: Record<IntegrationId, (provider?: string) => string> = {
   "app-suspended": () => "The GitHub App",
   "provider-token": (provider) => `The ${provider ?? "provider"} API token`,
   "price-file": (provider) => `The ${provider ?? "provider"} price file`,
@@ -20,6 +22,16 @@ const INTEGRATIONS: Record<string, (provider?: string) => string> = {
   "chat-paused": () => "A chat for alerts",
   "github-minutes": () => "Reading GitHub minutes",
 };
+
+// Keys that name only a workspace.
+const WORKSPACE_NAMES: Record<string, string> = {
+  unroutable: "Jobs that couldn't route",
+  "long-waits": "Jobs waiting for a runner",
+  "usage-limit": "The relay limit",
+};
+
+// Keys that name a workspace and one of its runners.
+const RUNNER_PREFIXES = new Set(["machine", "offline", "low-disk", "removed"]);
 
 type Parsed =
   | { kind: "workspace"; workspaceId: string; name: string }
@@ -34,13 +46,17 @@ function parse(key: string, providerName: (id: string) => string): Parsed {
   if (prefix === "provider-sync" && first)
     return { kind: "plain", name: `Syncing usage from ${providerName(first)}` };
   if (prefix === "relays") return { kind: "plain", name: "Claiming relay jobs" };
-  if (prefix === "machine" && first && second)
+  if (prefix && RUNNER_PREFIXES.has(prefix) && first && second)
     return { kind: "machine", workspaceId: first, machineId: second };
-  if (prefix === "integration" && first && second && INTEGRATIONS[first])
+  if (prefix && first && WORKSPACE_NAMES[prefix])
+    return { kind: "workspace", workspaceId: first, name: WORKSPACE_NAMES[prefix] };
+  if (prefix === "provider-stalled" && first && second && third)
+    return { kind: "workspace", workspaceId: first, name: `${third} on ${providerName(second)}` };
+  if (prefix === "integration" && first && second && first in INTEGRATIONS)
     return {
       kind: "workspace",
       workspaceId: second,
-      name: INTEGRATIONS[first](third ? providerName(third) : undefined),
+      name: INTEGRATIONS[first as IntegrationId](third ? providerName(third) : undefined),
     };
   if (prefix === "lost" && first === "weekly-digest" && second)
     return { kind: "workspace", workspaceId: second, name: "The weekly digest email" };
@@ -94,8 +110,10 @@ export async function alertSubjects(
           .leftJoin(schema.githubInstallation, eq(schema.githubInstallation.id, w.installationId))
           .where(
             or(
-              workspaceIds.size ? inArray(w.id, [...workspaceIds]) : undefined,
-              installationIds.size ? inArray(w.installationId, [...installationIds]) : undefined,
+              workspaceIds.size ? inArray(w.id, valuesOf([...workspaceIds])) : undefined,
+              installationIds.size
+                ? inArray(w.installationId, numbersIn(JSON.stringify([...installationIds])))
+                : undefined,
             ),
           )
       : [],
@@ -104,7 +122,7 @@ export async function alertSubjects(
           .select({ id: m.id, name: m.name, source: m.source, owner: schema.user.name })
           .from(m)
           .leftJoin(schema.user, eq(schema.user.id, m.userId))
-          .where(inArray(m.id, [...machineIds]))
+          .where(inArray(m.id, valuesOf([...machineIds])))
       : [],
   ]);
   const byId = new Map(workspaces.map((row) => [row.id, row]));
@@ -132,8 +150,8 @@ export async function alertSubjects(
           : `${machine.owner}'s machine`;
       subjects.set(
         key,
-        workspace && machine
-          ? { workspace, name: `${machine.name} (${whose})` }
+        workspace
+          ? { workspace, name: machine ? `${machine.name} (${whose})` : "A deleted runner" }
           : { name: machine ? machine.name : key },
       );
     }

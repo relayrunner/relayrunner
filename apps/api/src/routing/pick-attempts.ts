@@ -5,7 +5,8 @@ import { context, scalar } from "./pipeline-context.ts";
 
 // How long one pick runner waits for a job.
 export const WAIT_FOR_JOB_MS = 4 * 60_000;
-// The first runner plus 3 replacements: a relay still queued after ~16 minutes is given up on.
+// The first runner plus 3 replacements, about 17 minutes in a row. A relay still queued after that
+// gets one more runner from each 15-minute sweep (pick-sweep.ts), until it starts or ends.
 export const MAX_ATTEMPTS = 4;
 // How long a replacement runner waits before checking its job still needs one, so the job's own
 // webhook can say it started and GitHub needn't be asked.

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
+import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
@@ -49,6 +50,7 @@ vi.mock("../routing/repo-runner.ts", async (importOriginal) => ({
   mintRepoFirst: github.mint,
 }));
 
+const { MAX_ATTEMPTS } = await import("../routing/pick-attempts.ts");
 const { PickRunner, holdsForRateLimit } = await import("./pick-runner.ts");
 
 const work = {
@@ -120,14 +122,91 @@ describe("PickRunner", () => {
     // The first runner is done, and our row still says queued (its later webhooks never came),
     // but GitHub has no queued job.
     await state.ctx.storage.delete("work");
+    expect(await pick.pickState()).toEqual({ state: "idle", runners: 1 });
     expect(await pick.rescue(work)).toBe("rescued");
+    expect(await pick.pickState()).toEqual({ state: "scheduled", runners: 2 });
     github.jobStatus.mockResolvedValueOnce(null);
     await pick.alarm();
 
     expect(github.mint).not.toHaveBeenCalled();
     expect(await pick.rescue(work)).toBe("settled");
+    expect(await pick.pickState()).toEqual({ state: "settled", runners: 2 });
     expect(state.data.get("work")).toBeUndefined();
   });
+
+  test("a job that used up its attempts gets one more runner from each sweep while it's queued", async () => {
+    await state.ctx.storage.delete("work");
+    await state.ctx.storage.put("attempt", MAX_ATTEMPTS);
+    github.mint.mockResolvedValue({
+      jit: { runnerId: 1, encodedJitConfig: "", labels: [] },
+      scope: { kind: "repo", repo: "acme/app" },
+    });
+    // The runner is offered a job but doesn't get it, so its own job is still waiting.
+    runner.claim.mockResolvedValue(null);
+    github.jobStatus.mockResolvedValue("queued");
+
+    for (const attempt of [MAX_ATTEMPTS + 1, MAX_ATTEMPTS + 2]) {
+      expect(await pick.rescue(work)).toBe("rescued");
+      await pick.alarm();
+      expect(state.data.get("attempt")).toBe(attempt);
+      // No replacement of its own: the next sweep starts one.
+      expect(state.data.get("work")).toBeUndefined();
+    }
+    expect(github.mint).toHaveBeenCalledTimes(2);
+
+    github.jobStatus.mockResolvedValue("completed");
+    expect(await pick.rescue(work)).toBe("rescued");
+    await pick.alarm();
+    expect(github.mint).toHaveBeenCalledTimes(2);
+    expect(await pick.rescue(work)).toBe("settled");
+  });
+
+  // The first runner says so, or the sweep's when the first was cut off before it could.
+  test.each([1, MAX_ATTEMPTS + 1])(
+    "a blocked job isn't rescued after runner %i",
+    async (attempt) => {
+      await state.ctx.storage.put("attempt", attempt);
+      github.jobStatus.mockResolvedValue("queued");
+      const db = createDb(env.DB);
+      await db.insert(schema.githubInstallation).values({
+        id: 7,
+        accountId: 7,
+        accountLogin: "acme",
+        accountType: "Organization",
+      });
+      await db.insert(schema.githubRepository).values({
+        id: 70,
+        installationId: 7,
+        fullName: "acme/app",
+        private: false,
+        githubStateAt: new Date(),
+      });
+      // GitHub refuses the repo, and the org's Default group leaves public repos out.
+      const org = { kind: "org", org: "acme" };
+      github.mint.mockImplementation(async (_token, _repo, _runner, options) => {
+        await options.beforeFallback(org);
+        throw new Error("the fallback should have stopped");
+      });
+      vi.stubGlobal("fetch", async () =>
+        Response.json({
+          id: 1,
+          name: "Default",
+          visibility: "all",
+          allows_public_repositories: false,
+        }),
+      );
+      try {
+        await pick.alarm();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+
+      expect(github.mint).toHaveBeenCalledTimes(1);
+      expect(state.data.get("work")).toBeUndefined();
+      expect(await pick.rescue(work)).toBe("blocked");
+      expect(state.data.get("work")).toBeUndefined();
+    },
+  );
 });
 
 describe("a claimed relay while D1 is overloaded", () => {

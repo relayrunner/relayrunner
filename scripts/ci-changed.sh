@@ -11,7 +11,7 @@ set -euo pipefail
 
 changed=true
 if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ] &&
-  git diff --quiet HEAD^1 HEAD -- "$@" .github/workflows/ci.yml scripts/ci-changed.sh .nvmrc; then
+  git diff --quiet HEAD^1 HEAD -- "$@" .github/workflows/ci.yml .github/actions/install scripts/ci-changed.sh .nvmrc; then
   changed=false
 fi
 echo "changed=$changed" | tee -a "$GITHUB_OUTPUT"
