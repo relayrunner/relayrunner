@@ -1016,10 +1016,10 @@ describe("run failures", () => {
     expect(more).toBe(0);
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ id: gaveUp.id, failedStep: null, log: [], cause: null });
-    const { elsewherePercent, ...noRunner } = jobs[0]!.noRunner!;
+    const { elsewhereOver, ...noRunner } = jobs[0]!.noRunner!;
     expect(noRunner).toEqual({ waitedMs: 15 * 60_000, capacity: true, platform: "macOS" });
     // 12 of 48.
-    expect(elsewherePercent).toBe(25);
+    expect(elsewhereOver).toBe(20);
     expect(requested.some((url) => url.endsWith("/logs"))).toBe(false);
 
     const one = (id: number) => testing.call(env, `/runs/jobs/${id}/failure`, cookie);

@@ -4,10 +4,12 @@
  * on the same provider and platform over the last day.
  *
  * What a workspace sees says nothing about any other one:
- * - Only a rounded percentage leaves this file, never a count of jobs or accounts, or a name.
+ * - Only which of the OVER percentages it's over leaves this file: never the number behind it, a count
+ *   of jobs or accounts, or a name.
  * - The viewer's own jobs are left out, so a workspace never sees its own trouble as everyone's.
- * - It takes MIN_ACCOUNTS other accounts with jobs there, MIN_HIT of them affected.
- * - An account counts as at most MAX_JOBS jobs, so a busy one can't decide the number.
+ * - It takes MIN_ACCOUNTS other accounts with jobs there, MIN_HIT of them over the percentage.
+ * - Every job counts, so a busy account weighs more. To keep one from speaking for everyone, more than
+ *   that percentage of the accounts have to be over it with their own jobs too.
  */
 import { and, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -20,9 +22,8 @@ import { countIf, MISSED_AFTER_MS, NOT_PICKED_UP, RAN, RUNNER_FAILED, WAIT_MS } 
 
 const MIN_ACCOUNTS = 5;
 const MIN_HIT = 3;
-const MAX_JOBS = 50;
-/** The percentages shown are multiples of this. A share that rounds to none isn't news. */
-const STEP = 5;
+/** The percentages it can say a share is over, highest first. At or under the last isn't news. */
+const OVER = [20, 10];
 const MINUTE_MS = 60_000;
 const KEEP_MS = 10 * MINUTE_MS;
 
@@ -116,7 +117,10 @@ async function readAccountJobs(db: Db, now: number): Promise<AccountJobs[]> {
 /** Which jobs count as affected: those GitHub gave up on, or any a provider didn't get going. */
 type Trouble = "gave-up" | "not-started";
 
-/** The rounded share of other accounts' jobs in trouble, or null when it can't or needn't be said. */
+/**
+ * The highest of OVER that other accounts' share of jobs in trouble is over, or null when it can't or
+ * needn't be said.
+ */
 export function shareElsewhere(
   accounts: AccountJobs[],
   { provider, platform }: HostedPlatform,
@@ -136,21 +140,27 @@ export function shareElsewhere(
         : { jobs: ran + missed, hit: failedSetup + missed },
     )
     .filter(({ jobs }) => jobs > 0);
-  if (others.length < MIN_ACCOUNTS) return null;
-  if (others.filter(({ hit }) => hit > 0).length < MIN_HIT) return null;
-  let jobs = 0;
-  let hit = 0;
-  for (const other of others) {
-    const weight = Math.min(1, MAX_JOBS / other.jobs);
-    jobs += other.jobs * weight;
-    hit += other.hit * weight;
-  }
-  return Math.round(((hit / jobs) * 100) / STEP) * STEP || null;
+  // "other" is every runner whose system isn't known, so a share of those says nothing.
+  if (platform === "other" || others.length < MIN_ACCOUNTS) return null;
+  const all = {
+    jobs: others.reduce((sum, { jobs }) => sum + jobs, 0),
+    hit: others.reduce((sum, { hit }) => sum + hit, 0),
+  };
+  const isOver = (part: number, whole: number, over: number) => part * 100 > whole * over;
+  const found = OVER.find((over) => {
+    const accountsOver = others.filter(({ jobs, hit }) => isOver(hit, jobs, over)).length;
+    return (
+      isOver(all.hit, all.jobs, over) &&
+      accountsOver >= MIN_HIT &&
+      isOver(accountsOver, others.length, over)
+    );
+  });
+  return found ?? null;
 }
 
 /**
- * Asks about what percentage of other accounts' jobs on the same runners hit `trouble` in the last
- * day: null when too few have jobs there, it hardly happened, or it can't be read. It's only
+ * Asks which of OVER the share of other accounts' jobs on the same runners that hit `trouble` in the
+ * last day is over: null when too few have jobs there, it hardly happened, or it can't be read. It's only
  * context, so a failed read never fails what it's shown with. Make one per request or sweep: it
  * reads everyone's jobs at most once, on the first question.
  */

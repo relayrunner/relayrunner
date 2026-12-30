@@ -108,7 +108,7 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
     const workspace = found.get(workspaceId);
     if (!workspace) return [];
     const labels = stalls.map((stall) => stall.label).toSorted();
-    const elsewherePercent = await stalledElsewhere(ask, labels, workspace.installationId);
+    const elsewhereOver = await stalledElsewhere(ask, labels, workspace.installationId);
     return [
       {
         workspaceId,
@@ -120,7 +120,7 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
           labels,
           misses: Math.max(...stalls.map((stall) => Number(stall.error) || 0)),
           skipping: workspace.skip !== false,
-          ...(elsewherePercent !== null && { elsewherePercent }),
+          ...(elsewhereOver !== null && { elsewhereOver }),
           ...(HINTS[provider] && { hint: HINTS[provider] }),
         },
       },

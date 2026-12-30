@@ -228,8 +228,8 @@ const site = Astro.site!.origin;
         </li>
         <li>
           To tell workspaces when a runner provider is having trouble for others too. We combine job
-          results from many workspaces into one rounded percentage, which never names a workspace,
-          repository or person, or shows a single workspace's numbers.
+          results from many workspaces and only say when more than a set percentage had trouble. That
+          never names a workspace, repository or person, or shows a single workspace's numbers.
         </li>
         <li>To see which features are used and where setup gets stuck, unless you turn it off.</li>
         <li>To keep the service secure, fix problems and prevent abuse.</li>

@@ -42,11 +42,11 @@ export interface NoRunner {
   /** What the runners are, such as "macOS", or null when the label doesn't say. */
   platform: string | null;
   /**
-   * About what percentage of other workspaces' jobs on the same runners no runner took in the last
-   * 24 hours, rounded to 5. Null when too few workspaces use them to say, it's rare, or the job
-   * finished longer ago than that.
+   * 10 or 20 when more than that percentage of jobs on the same runners across RelayRunner, the
+   * workspace's own left out, never got one in the last 24 hours. Null when it's fewer, too few
+   * accounts use them to say, or the job finished longer ago than that.
    */
-  elsewherePercent: number | null;
+  elsewhereOver: number | null;
 }
 
 export interface RunFailures {

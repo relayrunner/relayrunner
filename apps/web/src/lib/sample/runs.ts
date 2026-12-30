@@ -76,7 +76,7 @@ export function sampleJobFailure(jobId?: number): JobFailure {
       ],
       log: [],
       cause: null,
-      noRunner: { waitedMs: 15 * MIN, capacity: true, platform: "macOS", elsewherePercent: 20 },
+      noRunner: { waitedMs: 15 * MIN, capacity: true, platform: "macOS", elsewhereOver: 20 },
     };
   return {
     id: jobId ?? SAMPLE_FAILED_JOB,

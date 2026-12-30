@@ -153,7 +153,7 @@ test("emails once when a provider stops starting jobs, one email for all its run
   ]);
 });
 
-test("says when other workspaces' jobs aren't starting there either", async () => {
+test("says when jobs across the platform aren't starting there either", async () => {
   for (const waited of [25, 20, 12]) await job(start - waited * MIN);
   // Six other accounts: half of each one's jobs got going, the rest were cancelled while they waited or
   // RelayRunner took them over.
@@ -178,8 +178,10 @@ test("says when other workspaces' jobs aren't starting there either", async () =
     });
   }
   const [email] = await sweep(start);
-  expect(email!.text).toContain("about 50% of other workspaces' jobs on the same kind of Depot");
-  expect(JSON.stringify(await alerts())).toContain("about 50% of other workspaces' jobs");
+  expect(email!.text).toContain(
+    "across RelayRunner, more than 20% of jobs on the same kind of Depot",
+  );
+  expect(JSON.stringify(await alerts())).toContain("across RelayRunner, more than 20% of jobs");
 });
 
 test("names a low balance as the likely cause on Runloft", async () => {

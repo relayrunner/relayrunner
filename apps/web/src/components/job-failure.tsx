@@ -174,10 +174,10 @@ export function NoRunnerNote({ jobs }: { jobs: { id: number }[] }) {
           so your code isn't the cause.
           {noRunner.capacity && ` GitHub says it's short of ${runners}.`}
         </p>
-        {noRunner.elsewherePercent !== null && (
+        {noRunner.elsewhereOver !== null && (
           <p>
-            It's not just you: in the last 24 hours, about {noRunner.elsewherePercent}% of other
-            workspaces' jobs on GitHub's {runners} never got one.
+            It's not just you: across RelayRunner, more than {noRunner.elsewhereOver}% of jobs on
+            GitHub's {runners} never got one in the last 24 hours.
           </p>
         )}
         <p className="text-muted-foreground">

@@ -100,7 +100,7 @@ const RECENT_MS = 10 * 60_000;
 const access = new Recent<string, boolean>(500);
 // Without what changes after the read: the model's cause, and how other workspaces are doing.
 type StoredFailure = Omit<JobFailure, "cause" | "noRunner"> & {
-  noRunner: Omit<NoRunner, "elsewherePercent"> | null;
+  noRunner: Omit<NoRunner, "elsewhereOver"> | null;
 };
 const failures = new Recent<number, StoredFailure | null | undefined>(200);
 
@@ -254,8 +254,8 @@ async function failureRead(
   );
   if (!failure) return null;
   if (failure.noRunner) {
-    const elsewherePercent = await notPickedUpElsewhere(ask, row);
-    return { ...failure, cause: null, noRunner: { ...failure.noRunner, elsewherePercent } };
+    const elsewhereOver = await notPickedUpElsewhere(ask, row);
+    return { ...failure, cause: null, noRunner: { ...failure.noRunner, elsewhereOver } };
   }
   const cause = workspaceId ? await failureCauseOf(env, workspaceId, failure) : null;
   return { ...failure, noRunner: null, cause };
