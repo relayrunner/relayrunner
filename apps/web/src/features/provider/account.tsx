@@ -297,9 +297,8 @@ function ConnectionStatus({ connection, name }: { connection: ProviderConnection
       )}
       {failure === "token_rejected" && keyEndsAt && (
         <p>
-          This key has stopped working. Without a card on {name}, a key lasts 7 days at most. The
-          Router still sends one job at a time there. Paste a new key so it can read the credit
-          again, or add a card on {name} first for a key that lasts.
+          The key has ended, so the Router keeps to 1 job at a time there. Paste a new key to check
+          the credit too, or add a card on {name} first for a key that lasts.
         </p>
       )}
       {failure === "token_rejected" && !keyEndsAt && (

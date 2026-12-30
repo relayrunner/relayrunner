@@ -476,6 +476,17 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await woken.route(hosted(3))).toMatchObject({ step: "github" });
     });
 
+    test("sends one job at a time without a key, whatever limit the step sets", async () => {
+      const unconnected = { ...free, creditReady: null, jobs: null, assumed: true };
+      quietrobot.readQuietRobotAccount.mockResolvedValue(unconnected);
+      const steps = [{ key: "quietrobot", maxRunning: { jobs: 3 } }, { key: "github" }];
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps }))
+        .run();
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      expect(sent.filter(({ runner }) => runner === "ubuntu-latest")).toHaveLength(2);
+    });
+
     test("passes jobs on without credit, and behind one that has waited on the plan", async () => {
       quietrobot.readQuietRobotAccount.mockResolvedValue({ ...free, creditReady: false });
       expect(await router.route(hosted(1))).toMatchObject({
@@ -503,8 +514,9 @@ describe("Router: jobs wait for a full machine", () => {
       });
     });
 
-    test("takes every job when Quiet Robot can't be read", async () => {
-      quietrobot.readQuietRobotAccount.mockResolvedValue(null);
+    test("takes every job while an account without a limit can't be read", async () => {
+      const paid = { limit: null, creditReady: null, pools: null, jobs: null };
+      quietrobot.readQuietRobotAccount.mockResolvedValue(paid);
       const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["quietrobot-4cpu"]));
     });

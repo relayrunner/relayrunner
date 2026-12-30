@@ -12,7 +12,7 @@ import { useCallback, useEffect, useState } from "react";
 import { type FreeMinutesByProvider, getAllFreeMinutes } from "@/lib/free-minutes";
 import { getModalConnection, type ModalConnection } from "@/lib/modal";
 import { getProviderApps } from "@/lib/provider-apps";
-import { listConnections, type ProviderConnection } from "@/lib/provider-connections";
+import { isRejected, listConnections, type ProviderConnection } from "@/lib/provider-connections";
 import { getRunnerOrder } from "@/lib/runner-order";
 
 export type ProviderSetup = {
@@ -116,20 +116,21 @@ export function setupStatus(setup: ProviderSetup, provider: string, ran: boolean
     connection: account,
     sandboxConnected: sandbox?.connected,
   });
+  const rejected = !!account && isRejected(account);
   const steps = setup.steps.flatMap((step, i) =>
     step.key === provider ? [{ position: i + 1, step }] : [],
   );
   const done = [
     ...(parts.app !== undefined ? [parts.app === true] : []),
     // An account the connections list didn't load isn't counted either way.
-    ...(account || sandbox ? [parts.account === "connected"] : []),
+    ...(account || sandbox ? [parts.account !== "none" && !rejected] : []),
     steps.length > 0,
   ];
   return {
     app: parts.app === undefined ? true : parts.app,
     account,
     sandbox,
-    rejected: parts.account === "rejected",
+    rejected,
     steps,
     done: done.filter(Boolean).length,
     total: done.length,

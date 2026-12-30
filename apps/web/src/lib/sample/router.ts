@@ -132,6 +132,11 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       order: { steps: [{ key: "machine" }, { key: "boat" }, { key: "github" }] },
       isDefault: false,
     };
+  if (sample === "quietrobot" || sample === "quietrobot-ended")
+    return {
+      order: { steps: [{ key: "machine" }, { key: "quietrobot" }, { key: "github" }] },
+      isDefault: false,
+    };
   // An Avrea step stopping at 90% of Avrea's free minutes (?sample=avrea, or ?sample=no-avrea
   // without a connection).
   if (sample === "avrea" || sample === "no-avrea")

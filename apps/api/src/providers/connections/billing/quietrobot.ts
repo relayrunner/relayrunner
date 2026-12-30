@@ -21,12 +21,15 @@ const JOBS = 200;
  * last 7 days at most (https://www.quietrobot.ai/docs/sandboxes/plans-and-limits).
  */
 const NO_CARD_PLAN = "free";
-const NO_CARD_JOBS = 1;
+export const NO_CARD_JOBS = 1;
 const NO_CARD_KEY_MS = 7 * 86_400_000;
 
-/** The jobs a connection's account can run at once by its stored plan, or null when it isn't capped. */
+/**
+ * The jobs a connection's account can run at once by the plan last read, or null when that plan isn't
+ * capped. One until a plan was read.
+ */
 export const quietRobotPlanJobs = (plan: string | null) =>
-  plan === NO_CARD_PLAN ? NO_CARD_JOBS : null;
+  plan === null || plan === NO_CARD_PLAN ? NO_CARD_JOBS : null;
 
 /**
  * The latest a key saved at `savedAt` can work, or null on a plan whose keys can last. Quiet Robot
@@ -80,9 +83,11 @@ export async function quietRobotAccount(ctx: AdapterContext): Promise<QuietRobot
   const plan = text(usage.plan?.id);
   if (!plan) throw new ProviderApiError("Quiet Robot's answer had no plan");
   const ready = setup.credit?.ready;
-  // Only Free lists its limits, but Pay as you go without a card or credit has the same one.
+  // Only Free lists its limits, but Pay as you go without a card or credit has the same one, so
+  // it's one job unless Quiet Robot says there is a card or credit.
+  const status = text(setup.credit?.status);
   const limit =
-    num(usage.limits?.concurrent) ?? (setup.credit?.status === "none" ? NO_CARD_JOBS : null);
+    num(usage.limits?.concurrent) ?? (status === null || status === "none" ? NO_CARD_JOBS : null);
   return {
     name: text(usage.organization?.name),
     plan: limit === null ? plan : NO_CARD_PLAN,

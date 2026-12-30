@@ -35,7 +35,6 @@ const job = (over: Partial<QuietRobotJob> = {}): QuietRobotJob => ({
 });
 
 test("quietRobotHeld says when nothing starts at all", () => {
-  expect(quietRobotHeld(null, REPO)).toBeNull();
   expect(quietRobotHeld({ creditReady: null, pools: null }, REPO)).toBeNull();
   expect(quietRobotHeld({ creditReady: false, pools: null }, REPO)).toEqual({
     reason: "no_credit",
@@ -104,7 +103,7 @@ describe("readQuietRobotAccount", () => {
   const read = () =>
     readQuietRobotAccount(env, createDb(env.DB), "w1", fetcher as unknown as typeof fetch);
   const row = async () => (await createDb(env.DB).select().from(schema.providerConnection))[0]!;
-  const remembered = { limit: 1, creditReady: null, pools: null, jobs: null };
+  const assumed = { limit: 1, creditReady: null, pools: null, jobs: null, assumed: true };
 
   beforeEach(async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -136,8 +135,8 @@ describe("readQuietRobotAccount", () => {
       });
   };
 
-  test("asks nothing without a connection", async () => {
-    expect(await read()).toBeNull();
+  test("without a connection, asks nothing and assumes an account without a card", async () => {
+    expect(await read()).toEqual(assumed);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -156,17 +155,27 @@ describe("readQuietRobotAccount", () => {
   test("an ended key is marked and not tried again, and the one-job limit stays", async () => {
     await connect("free");
     usage = () => json({ error: { code: "unauthorized" } }, 401);
-    expect(await read()).toEqual(remembered);
+    expect(await read()).toEqual(assumed);
     expect(await row()).toMatchObject({ failure: "token_rejected", plan: "free" });
     fetcher.mockClear();
-    expect(await read()).toEqual(remembered);
+    expect(await read()).toEqual(assumed);
     expect(fetcher).not.toHaveBeenCalled();
   });
 
-  test("an outage reads as nothing on a paid plan", async () => {
+  test("a refused key on a paid plan leaves one job at a time too", async () => {
+    await connect("pro");
+    usage = () => json({}, 401);
+    expect(await read()).toEqual(assumed);
+    expect(await read()).toEqual(assumed);
+  });
+
+  test("an outage keeps to what the key last showed", async () => {
     await connect("pro");
     usage = () => json({}, 500);
-    expect(await read()).toBeNull();
+    const { assumed: _, ...unlimited } = { ...assumed, limit: null };
+    expect(await read()).toEqual(unlimited);
     expect((await row()).failure).toBeNull();
+    await createDb(env.DB).update(schema.providerConnection).set({ plan: null });
+    expect(await read()).toEqual(assumed);
   });
 });

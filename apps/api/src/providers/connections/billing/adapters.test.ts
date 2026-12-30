@@ -745,6 +745,9 @@ describe("Quiet Robot", () => {
       limit: null,
       creditReady: true,
     });
+    // One job, unless Quiet Robot says there's a card or credit.
+    const silent = fakeFetch([usage(null), json({})]);
+    expect(await quietRobotAccount(ctx(silent.fetcher))).toMatchObject({ plan: "free", limit: 1 });
     // Pay as you go keeps Free's limits until a card is added.
     const cardless = fakeFetch([usage(null), credit("none", false)]);
     expect(await quietRobotAccount(ctx(cardless.fetcher))).toMatchObject({

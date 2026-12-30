@@ -4,11 +4,11 @@
 // step passes the job on instead.
 //
 // It's read with the workspace's Quiet Robot connection right before the step takes a job, and reused
-// for QUIETROBOT_TTL_MS; the jobs the Router sends there meanwhile are held (RunningRoom). For any
-// part Quiet Robot doesn't answer, the step takes the job: a missing number shouldn't stall CI.
+// for QUIETROBOT_TTL_MS; the jobs the Router sends there meanwhile are held (RunningRoom).
 //
-// Without a card there, a key lasts 7 days at most and one job runs at a time. That limit is kept on
-// the connection, so once the key ends the Router still sends one job at a time, by its own count.
+// Most accounts have no card there: one job runs at a time, and a key lasts 7 days at most. So the
+// Router sends one job at a time, by its own count, unless a working key shows the account can run
+// more. A short outage doesn't change what the key last showed.
 import type { Backlog, ProviderHeld, RunningLimit } from "@relayrunner/activity";
 import { isProviderLabel } from "@relayrunner/providers";
 import { and, eq } from "drizzle-orm";
@@ -18,6 +18,7 @@ import { log } from "../../log.ts";
 import type { SeenJob } from "../../routing/running-limits.ts";
 import { ProviderAuthError } from "./billing/index.ts";
 import {
+  NO_CARD_JOBS,
   quietRobotAccount,
   type QuietRobotJob,
   quietRobotJobs,
@@ -40,11 +41,22 @@ export interface QuietRobotReading {
   pools: QuietRobotPool[] | null;
   /** Null when they can't be read, which leaves the Router its own count for `limit`. */
   jobs: QuietRobotJob[] | null;
+  /** No working key says so: `limit` is the one of an account without a card. */
+  assumed?: true;
 }
 
+const onlyLimit = (limit: number | null) => ({
+  limit,
+  creditReady: null,
+  pools: null,
+  jobs: null,
+});
+const ASSUMED: QuietRobotReading = { ...onlyLimit(NO_CARD_JOBS), assumed: true };
+
 /**
- * Read the workspace's Quiet Robot account with its connection. When it can't be, only the limit it
- * last had, or null without one. Never throws.
+ * Read the workspace's Quiet Robot account with its connection. While Quiet Robot doesn't answer, only
+ * the limit it last gave; without a working key, the limit of an account without a card. Never
+ * throws.
  */
 export async function readQuietRobotAccount(
   env: TokenKeys,
@@ -52,7 +64,7 @@ export async function readQuietRobotAccount(
   workspaceId: string,
   fetcher: typeof fetch = fetch,
   now = new Date(),
-): Promise<QuietRobotReading | null> {
+): Promise<QuietRobotReading> {
   const connections = schema.providerConnection;
   const key = and(eq(connections.workspaceId, workspaceId), eq(connections.provider, "quietrobot"));
   const unreadable = (error: unknown) => {
@@ -62,18 +74,17 @@ export async function readQuietRobotAccount(
     });
     return null;
   };
-  let remembered: QuietRobotReading | null = null;
+  let last = ASSUMED;
   try {
     const [connection] = await db
       .select({ token: connections.token, failure: connections.failure, plan: connections.plan })
       .from(connections)
       .where(key)
       .limit(1);
-    if (!connection) return null;
-    const last = quietRobotPlanJobs(connection.plan);
-    if (last !== null) remembered = { limit: last, creditReady: null, pools: null, jobs: null };
+    if (!connection) return ASSUMED;
     // A refused key stays refused until someone pastes a new one, which clears the failure.
-    if (connection.failure === "token_rejected") return remembered;
+    if (connection.failure === "token_rejected") return ASSUMED;
+    if (connection.plan) last = onlyLimit(quietRobotPlanJobs(connection.plan));
     const token = await openToken(env, workspaceId, "quietrobot", connection.token);
     const ctx = { token, options: {}, fetch: fetcher };
     const [account, pools, jobs] = await Promise.all([
@@ -93,7 +104,7 @@ export async function readQuietRobotAccount(
         .where(key)
         .catch(unreadable);
     unreadable(error);
-    return remembered;
+    return error instanceof ProviderAuthError ? ASSUMED : last;
   }
 }
 
@@ -111,10 +122,9 @@ function poolsOf(pools: QuietRobotPool[] | null, repo: string): QuietRobotPool[]
 
 /** Whether Quiet Robot would leave any job of `repo` queued for now, or null when it wouldn't (or can't be told). */
 export function quietRobotHeld(
-  reading: Pick<QuietRobotReading, "creditReady" | "pools"> | null,
+  reading: Pick<QuietRobotReading, "creditReady" | "pools">,
   repo: string,
 ): ProviderHeld | null {
-  if (!reading) return null;
   const pools = poolsOf(reading.pools, repo);
   if (pools.length > 0 && pools.every((pool) => !pool.enabled)) return { reason: "paused" };
   return reading.creditReady === false ? { reason: "no_credit" } : null;
