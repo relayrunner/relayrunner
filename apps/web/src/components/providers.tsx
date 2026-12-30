@@ -184,10 +184,16 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
     bar: "bg-ink-2",
     detail: true,
   },
-  // A plain tile until it has a logo.
+  // Its logo's background is the tile.
   pcplace: {
-    icon: <span className="font-mono text-[10px] font-semibold">PC</span>,
-    tile: "bg-raised-2 text-foreground",
+    icon: (
+      <img
+        src={`${import.meta.env.BASE_URL}providers/pcplace.svg`}
+        alt=""
+        className="size-full rounded-[inherit] object-contain"
+      />
+    ),
+    tile: "bg-[#0d0f14] text-white",
     tint: "",
     bar: "bg-ink-2",
     detail: true,
