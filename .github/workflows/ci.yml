@@ -132,6 +132,9 @@ jobs:
 
   cli:
     name: Test the Rust CLI
+    # Keep debug assertions but leave symbols out of the test binary and the Cargo cache.
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
     needs: relay
     runs-on: ${{ needs.relay.outputs.runner }}
     steps:
@@ -143,9 +146,8 @@ jobs:
           bash scripts/ci-changed.sh apps/cli packages/machine-protocol/fixtures.json
           packages/providers/src scripts/npm-packages.mjs scripts/smoke-npm-package.sh
           scripts/smoke-cli-binary.sh
-      - &cli-node
-        uses: actions/setup-node@v6
-        if: steps.cli.outputs.changed == 'true'
+      - uses: actions/setup-node@v6
+        if: steps.cli.outputs.changed == 'true' && github.event_name == 'pull_request'
         with:
           node-version: 24
       - uses: Swatinem/rust-cache@v2
@@ -175,7 +177,10 @@ jobs:
     steps:
       - *checkout
       - *cli-changes
-      - *cli-node
+      - uses: actions/setup-node@v6
+        if: steps.cli.outputs.changed == 'true'
+        with:
+          node-version: 24
       # Linking an optimized CLI takes about 40 seconds. Reuse it only for the same
       # compiler, target and sources, including the relay data compiled into the binary.
       - name: Identify the Rust toolchain
