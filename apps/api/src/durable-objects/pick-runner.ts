@@ -127,10 +127,11 @@ export function holdsForRateLimit(stage: PickStage) {
 }
 
 /**
- * What the sweep's rescue found: a runner started, one already active, no attempts left, or a job
- * an earlier runner found no longer queued on GitHub (`settled`), whatever our row still says.
+ * What the sweep's rescue found: a runner started, one already active, a job GitHub will never offer
+ * our runners (`blocked`), or a job an earlier runner found no longer queued on GitHub (`settled`),
+ * whatever our row still says.
  */
-export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
+export type RescueResult = "rescued" | "active" | "blocked" | "settled";
 
 // One per queued `pick` job, addressed by job id. Acts as a one-job runner: registers a JIT runner
 // on the `relayrunner` label, claims a job, and reports the route as its `runner` output without
@@ -145,8 +146,9 @@ export type RescueResult = "rescued" | "active" | "exhausted" | "settled";
 // no runner at all. So when a runner is done, it asks GitHub whether its own job is still queued and,
 // if so, starts a replacement (afterAttempt). A job GitHub will never offer it, because the Default
 // runner group leaves the repo out (src/routing/pick-access.ts), gets no runner at all: the reason goes to
-// Activity and to a failed check run on the commit, and the object stops trying. The 15-minute sweep (src/routing/pick-sweep.ts) catches runs a
-// deploy cut off, and removes pick runners left registered on GitHub.
+// Activity and to a failed check run on the commit, and the object stops trying. The 15-minute sweep
+// (src/routing/pick-sweep.ts) catches runs a deploy cut off, gives a job that used up its
+// replacements one more runner each time, and removes pick runners left registered on GitHub.
 export class PickRunner extends AppObject {
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
   async start(work: PickWork): Promise<void> {
@@ -164,13 +166,15 @@ export class PickRunner extends AppObject {
 
   /**
    * Starts another runner for a relay the sweep found still queued, unless one is already active or
-   * the job has used its attempts. The runner checks the job is still queued before registering.
+   * GitHub will never offer it the job. The runner checks the job is still queued before registering.
+   * A job past MAX_ATTEMPTS gets one runner per sweep: GitHub can leave a job waiting for longer than
+   * its first runners last, and hands it to a later one once it recovers.
    */
   async rescue(work: PickWork): Promise<RescueResult> {
     if (await this.ctx.storage.get("settled")) return "settled";
+    if (await this.ctx.storage.get("blocked")) return "blocked";
     if (await this.active()) return "active";
     const attempt = ((await this.ctx.storage.get<number>("attempt")) ?? 1) + 1;
-    if (attempt > MAX_ATTEMPTS) return "exhausted";
     await this.ctx.storage.put({ started: true, work, attempt });
     await this.ctx.storage.delete("runningSince");
     await this.ctx.storage.setAlarm(Date.now());
@@ -246,8 +250,8 @@ export class PickRunner extends AppObject {
       // The runner registers on the job's own repo, so no org runner group can keep the job from
       // it, and it can't take another repo's relay job. When GitHub refuses the repo, it falls
       // back to the org's Default group. A runner GitHub will never hand this job to would wait 4
-      // minutes for nothing, so before that fallback the first runner checks the group allows the
-      // repo, and says why when it doesn't.
+      // minutes for nothing, so before that fallback the first runner, and any the sweep starts past
+      // MAX_ATTEMPTS, checks that the group allows the repo, and says why when it doesn't.
       stage = "register";
       // Read while the runner registers, which it doesn't depend on. A failure is the pick's only
       // once it's awaited below, so until then it mustn't count as unhandled.
@@ -269,7 +273,8 @@ export class PickRunner extends AppObject {
             attempt,
           },
           beforeFallback: async () => {
-            if (attempt !== 1) return;
+            // The sweep's runners check too: the first one may have been cut off before it could.
+            if (attempt > 1 && attempt <= MAX_ATTEMPTS) return;
             const blocked = await blockedByRunnerGroup(this.env, token!, work).catch((error) => {
               logCleanupError("check runner group", work, error);
               return null;
@@ -279,8 +284,8 @@ export class PickRunner extends AppObject {
         },
       ).catch(async (error) => {
         if (!(error instanceof PickBlocked)) throw error;
-        // Nothing will come for the job: use up its attempts so the sweep doesn't rescue it.
-        await this.ctx.storage.put("attempt", MAX_ATTEMPTS);
+        // GitHub will never offer the job: the sweep mustn't rescue it.
+        await this.ctx.storage.put("blocked", true);
         log.warn("pick.blocked", "pick blocked", {
           jobId: work.jobId,
           repo: work.repo,

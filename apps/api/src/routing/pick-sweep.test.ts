@@ -42,6 +42,50 @@ test.skipIf(testing.onPostgres)("both rescue sweeps search only queued jobs", as
   }
 });
 
+test("rescues a stuck relay unless its installation is suspended or uninstalled", async () => {
+  const own = await testing.createTestEnv();
+  const db = createDb(own.DB);
+  const now = Date.now();
+  await db.insert(schema.githubInstallation).values([
+    { id: 9401, accountId: 9401, accountLogin: "acme", accountType: "Organization" },
+    {
+      id: 9402,
+      accountId: 9402,
+      accountLogin: "paused",
+      accountType: "Organization",
+      suspendedAt: new Date(now),
+    },
+  ]);
+  const relay = (id: number, installationId: number) => ({
+    id,
+    installationId,
+    repositoryId: id,
+    repositoryFullName: `org/${id}`,
+    runId: id,
+    runAttempt: 1,
+    kind: "pick" as const,
+    name: "relay",
+    labels: ["relayrunner"],
+    headSha: "abc",
+    status: "queued",
+    githubCreatedAt: new Date(now - 60 * 60_000),
+  });
+  await db.insert(schema.workflowJob).values([relay(940_001, 9401), relay(940_002, 9402)]);
+  const rescued: string[] = [];
+  const PICK_RUNNER = {
+    getByName: (name: string) => ({
+      rescue: async () => {
+        rescued.push(name);
+        return "rescued";
+      },
+    }),
+  };
+
+  await sweepPicks({ ...own, PICK_RUNNER } as unknown as Env, now);
+
+  expect(rescued).toEqual(["940001"]);
+});
+
 describe("sweepTargets", () => {
   test("sweeps each org, and only repos with a relay in the last day", async () => {
     const db = createDb(env.DB);
@@ -109,7 +153,7 @@ describe("reportWaitingRelays", () => {
       installationId,
       queuedAt: new Date(now - waitedMin * MIN),
     });
-    // Used-up relays (a runner group that leaves the repo out) and ones GitHub already started or
+    // Blocked relays (a runner group that leaves the repo out) and ones GitHub already started or
     // dropped (settled) never count.
     const sweep = (at: number) =>
       reportWaitingRelays(
@@ -117,7 +161,7 @@ describe("reportWaitingRelays", () => {
         [
           { job: relay(1, 7), result: "active" },
           { job: relay(2, 22), result: "rescued" },
-          { job: relay(3, 600), result: "exhausted" },
+          { job: relay(3, 600), result: "blocked" },
           { job: relay(4, 40), result: "settled" },
         ],
         at,
@@ -130,8 +174,8 @@ describe("reportWaitingRelays", () => {
     expect(alertLine(alert!, undefined, new Date(now + 15 * MIN))).toBe(
       "Relay jobs have been stuck for 15 minutes: 2 relay jobs in 2 installations unclaimed for over 5 minutes (oldest 37 minutes). Their workflow runs can't start until a runner claims them.",
     );
-    // Only used-up relays left: nothing waiting, so it clears.
-    await reportWaitingRelays(db, [{ job: relay(3, 630), result: "exhausted" }], now + 30 * MIN);
+    // Only blocked relays left: nothing waiting, so it clears.
+    await reportWaitingRelays(db, [{ job: relay(3, 630), result: "blocked" }], now + 30 * MIN);
     const [cleared] = await takeHealthAlerts(db, new Date(now + 30 * MIN));
     expect(cleared).toMatchObject({ key: UNCLAIMED_RELAYS_KEY, state: "cleared" });
     expect(alertLine(cleared!)).toBe("Relay jobs are being claimed again, after 30 minutes stuck.");
