@@ -1,33 +1,15 @@
 import { track, usePage } from "@/lib/analytics";
-import {
-  CheckIcon,
-  CopyIcon,
-  DownloadIcon,
-  LoaderCircleIcon,
-  RotateCwIcon,
-  TriangleAlertIcon,
-} from "lucide-react";
+import { CheckIcon, CopyIcon, DownloadIcon, LoaderCircleIcon } from "lucide-react";
 import { useRouteContext, useSearch } from "@tanstack/react-router";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { CHART_CARD, CHART_CARDS, SHARE_HIDE } from "@/lib/chart-share";
-import { isStaleBuild, STALE_BUILD } from "@/lib/stale-build";
 import { downloadBlob } from "@/lib/table-export";
 
-const loadCapture = () => import("@/lib/chart-image");
-
-/**
- * The capture code, kept out of the app's bundle. It loads once the buttons show rather than on the
- * first click, because a deploy in between removes the file an open tab would ask for.
- */
-export function useCapture() {
-  useEffect(() => {
-    // A click tries again, and says so if that fails too.
-    loadCapture().catch(() => undefined);
-  }, []);
-  return loadCapture;
-}
+// The capture code loads on the first copy or download, not with the app.
+const draw = (card: HTMLElement, scope: string) =>
+  import("@/lib/chart-image").then((m) => m.chartImage(card, scope));
 
 /**
  * What the image says it covers: the workspace, then the repo when the chart shows one. `repo`
@@ -58,13 +40,11 @@ export function ShareChart({ name, repo }: { name: string; repo?: string }) {
   const ref = useRef<HTMLDivElement>(null);
   const scope = useScope(repo);
   const page = usePage();
-  const capture = useCapture();
   const shared = (action: "copy" | "download") =>
     track("chart_image_copied", { action, page: page() });
-  const image = async () => {
+  const image = () => {
     const card = ref.current?.closest<HTMLElement>(CHART_CARDS);
-    if (!card) throw new Error("No chart card");
-    return (await capture()).chartImage(card, scope);
+    return card ? draw(card, scope) : Promise.reject(new Error("No chart card"));
   };
   return (
     <div ref={ref} {...SHARE_HIDE} className="flex shrink-0 items-center">
@@ -96,34 +76,6 @@ export function ShareChart({ name, repo }: { name: string; repo?: string }) {
   );
 }
 
-/**
- * Runs an image button's work and says how it went. When the tab is older than the last deploy
- * ("stale"), the next click reloads the page.
- */
-export function useImageRun(run: () => Promise<void>) {
-  const [state, setState] = useState<"idle" | "drawing" | "done" | "failed" | "stale">("idle");
-  async function click() {
-    if (state === "drawing") return;
-    if (state === "stale") return window.location.reload();
-    setState("drawing");
-    try {
-      await run();
-    } catch (error) {
-      setState(isStaleBuild(error) ? "stale" : "failed");
-      return;
-    }
-    setState("done");
-    setTimeout(() => setState("idle"), 1500);
-  }
-  const problem =
-    state === "stale"
-      ? STALE_BUILD
-      : state === "failed"
-        ? "Couldn't make the image. Try again."
-        : undefined;
-  return { state, click, problem };
-}
-
 export function ImageButton({
   kind,
   icon,
@@ -133,12 +85,22 @@ export function ImageButton({
   icon: ReactNode;
   run: () => Promise<void>;
 }) {
-  const { state, click, problem } = useImageRun(run);
-  const [hovered, setHovered] = useState(false);
-  const label = state === "failed" || state === "stale" ? problem : LABELS[kind][state];
+  const [state, setState] = useState<"idle" | "drawing" | "done">("idle");
+  async function click() {
+    if (state === "drawing") return;
+    setState("drawing");
+    try {
+      await run();
+    } catch {
+      setState("idle");
+      return;
+    }
+    setState("done");
+    setTimeout(() => setState("idle"), 1500);
+  }
+  const label = LABELS[kind][state];
   return (
-    // A click closes the tooltip, so a problem holds it open to be read.
-    <Tooltip open={hovered || problem !== undefined} onOpenChange={setHovered}>
+    <Tooltip>
       <TooltipTrigger asChild>
         <Button
           size="icon-sm"
@@ -151,10 +113,6 @@ export function ImageButton({
             <LoaderCircleIcon aria-hidden className="animate-spin" />
           ) : state === "done" ? (
             <CheckIcon aria-hidden />
-          ) : state === "stale" ? (
-            <RotateCwIcon aria-hidden />
-          ) : state === "failed" ? (
-            <TriangleAlertIcon aria-hidden />
           ) : (
             icon
           )}
