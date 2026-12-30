@@ -3,7 +3,7 @@
 // into the runner clouds this workspace connected, each with its setup status, and the rest, each
 // with a Connect button. Behind `provider-api` it's one list instead, with each provider's usage
 // methods.
-import { providerPlans, isSandboxProvider } from "@relayrunner/providers";
+import { isApiProvider, isSandboxProvider, providerPlans } from "@relayrunner/providers";
 import {
   hourText,
   minuteText,
@@ -312,7 +312,7 @@ function ConnectedMark() {
 function ConnectButton({ id }: { id: string }) {
   const url = providerPlans(id)?.connectUrl;
   // A sandbox provider connects on its own page, with a token from the workspace's account.
-  if (!url && isSandboxProvider(id))
+  if (!url && isSandboxProvider(id) && !isApiProvider(id))
     return (
       <Button asChild size="sm" variant="outline">
         <Link to="/providers/$provider" params={{ provider: id }} search={{ view: "connection" }}>

@@ -4,6 +4,7 @@
 import {
   BILLING_PROVIDER_IDS,
   type BillingProviderId,
+  isApiProvider,
   isSandboxProvider,
   setupParts,
 } from "@relayrunner/providers";
@@ -106,9 +107,10 @@ export function setupStatus(setup: ProviderSetup, provider: string, ran: boolean
   const account = isBillingProvider(provider)
     ? setup.connections.find((c) => c.provider === provider)
     : undefined;
-  const sandbox = isSandboxProvider(provider)
-    ? { connected: setup.modal?.connected ?? false }
-    : undefined;
+  const sandbox =
+    isSandboxProvider(provider) && !isApiProvider(provider)
+      ? { connected: setup.modal?.connected ?? false }
+      : undefined;
   // The same rules the agents' setup status uses (@relayrunner/providers setupParts).
   const parts = setupParts(provider, {
     apps: setup.apps,

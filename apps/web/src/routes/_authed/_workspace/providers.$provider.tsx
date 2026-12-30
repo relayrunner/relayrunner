@@ -4,6 +4,7 @@ import {
   priceAt,
   providerPlans,
   type RatePrices,
+  isApiProvider,
   isSandboxProvider,
 } from "@relayrunner/providers";
 import { Count } from "@/components/count";
@@ -467,9 +468,11 @@ function SandboxSetUp({
   card: boolean;
 }) {
   const { name } = providerInfo(provider);
+  // RelayRunner's own account runs these, so there's nothing to connect.
+  const connects = !isApiProvider(provider);
   return (
     <div className="grid max-w-3xl gap-8">
-      {card && !connected && (
+      {card && connects && !connected && (
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border bg-card p-4">
           <div className="grid gap-0.5">
             <span className="font-medium">Connect your {name} account</span>
@@ -491,23 +494,25 @@ function SandboxSetUp({
           No jobs in this workspace have run on {name} yet. To send it one:
         </p>
         <ol className="grid list-decimal gap-3 pl-5 text-sm marker:text-muted-foreground">
-          <li className={cn(connected && "text-muted-foreground")}>
-            {connected ? (
-              `Your ${name} account is connected.`
-            ) : (
-              <>
-                Connect your {name} account on the{" "}
-                <Link
-                  to="."
-                  search={{ view: "connection" }}
-                  className="text-go hover:text-go-hover"
-                >
-                  Connection
-                </Link>{" "}
-                tab.
-              </>
-            )}
-          </li>
+          {connects && (
+            <li className={cn(connected && "text-muted-foreground")}>
+              {connected ? (
+                `Your ${name} account is connected.`
+              ) : (
+                <>
+                  Connect your {name} account on the{" "}
+                  <Link
+                    to="."
+                    search={{ view: "connection" }}
+                    className="text-go hover:text-go-hover"
+                  >
+                    Connection
+                  </Link>{" "}
+                  tab.
+                </>
+              )}
+            </li>
+          )}
           <li>
             Add {name} to your runner order on the <RouterLink /> page.
           </li>
