@@ -10,6 +10,7 @@ import { connectionBearer, type OAuthEnv } from "../connections/boat-oauth.ts";
 import { PROVIDER_LIMITS } from "./index.ts";
 import type {
   AccountLimits,
+  AccountReading,
   KnownLimits,
   LimitedJob,
   LimitsContext,
@@ -76,8 +77,7 @@ export class ProviderAccounts {
   ): Promise<KnownLimits | null> {
     const limits = PROVIDER_LIMITS[provider];
     if (!limits) return null;
-    let kept = this.kept.get(provider);
-    if (!kept) this.kept.set(provider, (kept = { lasting: new Map() }));
+    const kept = this.keptOf(provider);
     const reading = await this.read(kept, db, workspaceId, provider, limits);
     const without = (why: Unreadable, lastPlan: string | null) =>
       limits.withoutAccount?.(why, lastPlan) ?? {};
@@ -97,6 +97,38 @@ export class ProviderAccounts {
       "read_failed",
       reading.ok ? (limits.planOf?.(reading.account) ?? null) : reading.lastPlan,
     );
+  }
+
+  /** A provider's account as last read, for one with ProviderLimits. */
+  async reading(
+    db: Db,
+    workspaceId: string,
+    provider: HostedProviderId,
+  ): Promise<AccountReading<unknown>> {
+    const limits = PROVIDER_LIMITS[provider];
+    if (!limits) return { ok: false, reason: "not_connected" };
+    const kept = this.keptOf(provider);
+    let reading = await this.read(kept, db, workspaceId, provider, limits);
+    // Someone who just connected or removed a key sees it right away.
+    const connections = schema.providerConnection;
+    const [connection] = await db
+      .select({ createdAt: connections.createdAt })
+      .from(connections)
+      .where(and(eq(connections.workspaceId, workspaceId), eq(connections.provider, provider)))
+      .limit(1);
+    if (reading.keySavedAt !== (connection?.createdAt.getTime() ?? null)) {
+      kept.shared = undefined;
+      reading = await this.read(kept, db, workspaceId, provider, limits);
+    }
+    return reading.ok
+      ? { ok: true, account: reading.account, readAt: reading.at }
+      : { ok: false, reason: reading.why };
+  }
+
+  private keptOf(provider: HostedProviderId): Kept {
+    let kept = this.kept.get(provider);
+    if (!kept) this.kept.set(provider, (kept = { lasting: new Map() }));
+    return kept;
   }
 
   private read(

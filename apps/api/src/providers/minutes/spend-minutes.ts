@@ -23,6 +23,8 @@ import type { Db } from "../../db/index.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import { loadPriceBook } from "../prices/prices.ts";
 import { spendSince } from "../prices/provider-spend.ts";
+import { type JogAccount, jogFreeMinutes } from "../limits/jog.ts";
+import type { AccountReading } from "../limits/types.ts";
 import { resetDay } from "./reset-days.ts";
 
 /** The providers whose free minutes RelayRunner counts from their jobs' spend. */
@@ -69,10 +71,11 @@ export async function spendMinutes(
 
 /** The dashboard's free minutes for Jog: its own count when a connection gave one, else ours. */
 export function jogMinutesView(
-  reported: MinutesUsage | null,
+  reading: AccountReading<JogAccount>,
   estimate: SpendMinutes,
   now = Date.now(),
 ): SpendMinutes {
+  const reported = reading.ok && jogFreeMinutes(reading.account);
   if (!reported) return estimate;
   return {
     ...estimate,

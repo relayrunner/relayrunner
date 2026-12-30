@@ -168,7 +168,6 @@ const API_EVENTS = [
   "provider.groundbox_connect_failed",
   "provider.groundbox_key_unreadable",
   "provider.groundbox_revoke_failed",
-  "provider.groundbox_unreadable",
   "provider.health_update_failed",
   "provider.namespace_profiles",
   "provider.price_check",

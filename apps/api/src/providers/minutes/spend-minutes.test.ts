@@ -93,9 +93,11 @@ describe("jogMinutesView", () => {
   };
 
   test("shows Jog's count for the calendar month when it gave one, and ours otherwise", () => {
-    expect(jogMinutesView(null, estimate)).toBe(estimate);
-    const reported = { ...estimate, accountLogin: "", usedMinutes: 4200 };
-    expect(jogMinutesView(reported, estimate, Date.UTC(2026, 11, 20))).toMatchObject({
+    expect(jogMinutesView({ ok: false, reason: "not_connected" }, estimate)).toBe(estimate);
+    const freeMinutes = { month: 5000, used: 4200, left: 800, pocketLeft: 0 };
+    const balance = { availableUsd: 5, creditLineUsd: 0, freeMinutes };
+    const reading = { ok: true, readAt: 0, account: { balance, organization: "" } } as const;
+    expect(jogMinutesView(reading, estimate, Date.UTC(2026, 11, 20))).toMatchObject({
       accountLogin: "acme",
       usedMinutes: 4200,
       cycleStart: "2026-12-01T00:00:00.000Z",

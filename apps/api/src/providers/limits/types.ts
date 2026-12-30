@@ -9,6 +9,11 @@ import type { AdapterContext } from "../connections/billing/types.ts";
 /** Why an account couldn't be read. */
 export type Unreadable = "not_connected" | "token_rejected" | "read_failed";
 
+/** The last reading of an account, or why there's none. */
+export type AccountReading<Account> =
+  | { ok: true; account: Account; readAt: number }
+  | { ok: false; reason: Unreadable };
+
 export interface ProviderLimits<Account> {
   /** How long one reading answers for every job, in milliseconds. */
   reuseMs: number;

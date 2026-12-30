@@ -22,20 +22,12 @@ import {
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
-import type { MinutesUsage } from "../routing/minutes-rule.ts";
 import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
 import {
   type BoatPublicRepos,
   boatTakesPublicRun,
   readBoatPublicRepos,
 } from "../providers/connections/boat-public-repos.ts";
-import {
-  ACCOUNT_TTL_MS,
-  groundboxHeld,
-  groundboxMinutes,
-  type GroundboxReading,
-  readGroundboxAccount,
-} from "../providers/connections/groundbox-account.ts";
 import {
   type AvreaReading,
   avreaMinutes,
@@ -435,8 +427,6 @@ export class Router extends AppObject {
   private boatStarts = new StartBudget();
   // Each workspace's Boat public-repo setting, per GitHub account.
   private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
-  // Groundbox's account (free minutes, holds), from the workspace's connection.
-  private groundbox = new Recent<string, GroundboxReading>(1_000);
   private avrea = new Recent<string, AvreaReading>(1_000);
   // The accounts of the providers in src/providers/limits.
   private accounts = new ProviderAccounts(this.env, this.ctx.storage);
@@ -754,19 +744,11 @@ export class Router extends AppObject {
 
   private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
-    // One Groundbox reading per workspace a minute; a failed read is tried again next job.
-    const groundboxAccount = () =>
-      this.groundbox.get(
-        job.workspaceId,
-        ACCOUNT_TTL_MS,
-        () => readGroundboxAccount(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
     // The same for Avrea's free minutes, when the workspace connected Avrea.
     const avreaReading = () =>
       this.avrea.get(
         job.workspaceId,
-        ACCOUNT_TTL_MS,
+        SPEND_TTL_MS,
         () => readAvreaMinutes(this.env, db, job.workspaceId),
         (reading) => reading.ok || reading.reason !== "read_failed",
       );
@@ -831,7 +813,6 @@ export class Router extends AppObject {
     const reportedMinutes: FreeMinutesCheck = async (key) => {
       const account = await accountLimits(key);
       if (account) return account.freeMinutes ?? null;
-      if (key === "groundbox") return groundboxMinutes(await groundboxAccount());
       return key === "avrea" ? avreaMinutes(await avreaReading()) : null;
     };
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
@@ -896,8 +877,7 @@ export class Router extends AppObject {
       // Only these providers' connections say when the provider wouldn't run a job.
       async (key) => {
         const account = await accountLimits(key);
-        if (account) return account.held ?? null;
-        return key === "groundbox" ? groundboxHeld(await groundboxAccount()) : null;
+        return account?.held ?? null;
       },
       (key, peek) =>
         this.checkAccess(
@@ -1669,18 +1649,9 @@ export class Router extends AppObject {
     await this.ctx.storage.put(LONG_WAIT_KEY + key, addWait(days, Date.now()));
   }
 
-  /** What a connected provider last said of its free minutes, for the dashboard, or null. */
-  async reportedMinutes(
-    workspaceId: string,
-    provider: HostedProviderId,
-  ): Promise<MinutesUsage | null> {
-    const db = createDb(this.env.DB);
-    // Free minutes are the account's, whatever the job.
-    const account = await this.accounts.limitsFor(db, workspaceId, provider, {
-      repo: "",
-      label: "",
-    });
-    return account?.freeMinutes ?? null;
+  /** A connected provider's account as last read, for the dashboard. */
+  async providerAccount(workspaceId: string, provider: HostedProviderId) {
+    return this.accounts.reading(createDb(this.env.DB), workspaceId, provider);
   }
 
   /** How many jobs waited long on each provider lately, for the Router page. */

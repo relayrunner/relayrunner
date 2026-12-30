@@ -7,9 +7,11 @@ import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { createDb, schema } from "../db/index.ts";
 import { ProviderBusyError } from "../providers/connections/billing/types.ts";
+import type { GroundboxAccount } from "../providers/connections/billing/groundbox.ts";
 import { sealToken } from "../providers/connections/provider-tokens.ts";
 import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
+import { groundbox } from "../providers/limits/groundbox.ts";
 import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
 import { jog } from "../providers/limits/jog.ts";
 import { quietrobot } from "../providers/limits/quietrobot.ts";
@@ -791,7 +793,10 @@ describe("Router: jobs wait for a full machine", () => {
         step: "github",
         skipped: [{ key: "jog", reason: "minutes_limit", minutes: { usedMinutes: 4200 } }],
       });
-      expect(await router.reportedMinutes("w1", "jog")).toMatchObject({ usedMinutes: 4200 });
+      expect(await router.providerAccount("w1", "jog")).toMatchObject({
+        ok: true,
+        account: account(5),
+      });
       expect(readAccount).toHaveBeenCalledTimes(1);
     });
 
@@ -808,7 +813,64 @@ describe("Router: jobs wait for a full machine", () => {
       readAccount.mockRejectedValue(new ProviderBusyError("429 from usejog.com", 30));
       for (const id of [1, 2, 3])
         expect(await router.route(hosted(id))).toMatchObject({ step: "jog" });
-      expect(await router.reportedMinutes("w1", "jog")).toBeNull();
+      expect(await router.providerAccount("w1", "jog")).toEqual({
+        ok: false,
+        reason: "read_failed",
+      });
+      expect(readAccount).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("a Groundbox step", () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ groundbox: ["groundbox-2vcpu"], github: ["ubuntu-latest"] }),
+    });
+    const account: GroundboxAccount = {
+      team: "leonel",
+      plan: "free",
+      status: "active",
+      freeMinutes: { included: 3000, used: 2000, left: 1000, periodStart: null, resetsAt: null },
+      planEndsAt: null,
+      balanceUsd: 5,
+      ciSpentUsd: 0,
+      caps: null,
+    };
+    let readAccount: MockInstance<typeof groundbox.readAccount>;
+    beforeEach(async () => {
+      readAccount = vi.spyOn(groundbox, "readAccount").mockResolvedValue(account);
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(
+          JSON.stringify({
+            steps: [{ key: "groundbox", limit: { percent: 50 } }, { key: "github" }],
+          }),
+        )
+        .run();
+    });
+    afterEach(() => readAccount.mockRestore());
+
+    test("is skipped past its minutes limit, or while Groundbox holds the account", async () => {
+      await connect("groundbox");
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "groundbox", reason: "minutes_limit", minutes: { usedMinutes: 2000 } }],
+      });
+      readAccount.mockResolvedValue({ ...account, status: "held", freeMinutes: null });
+      const fresh = new Router(state.ctx as never, env);
+      expect(await fresh.route(hosted(2))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "groundbox", reason: "provider_held", held: { reason: "account_held" } }],
+      });
+    });
+
+    test("takes every job without a connection, and the limit holds as soon as there is one", async () => {
+      expect(await router.route(hosted(1))).toMatchObject({ step: "groundbox" });
+      expect(await router.providerAccount("w1", "groundbox")).toMatchObject({
+        reason: "not_connected",
+      });
+      await connect("groundbox");
+      expect(await router.providerAccount("w1", "groundbox")).toMatchObject({ ok: true });
+      expect(await router.route(hosted(2))).toMatchObject({ step: "github" });
       expect(readAccount).toHaveBeenCalledTimes(1);
     });
   });

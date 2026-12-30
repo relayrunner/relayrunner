@@ -1,11 +1,6 @@
 import { describe, expect, test } from "vitest";
-import {
-  groundboxHeld,
-  groundboxMinutes,
-  groundboxMinutesView,
-  type GroundboxReading,
-} from "./groundbox-account.ts";
-import type { GroundboxAccount } from "./billing/groundbox.ts";
+import type { GroundboxAccount } from "../connections/billing/groundbox.ts";
+import { groundboxMinutesView, type GroundboxReading } from "./groundbox-minutes.ts";
 
 const account = (changes: Partial<GroundboxAccount> = {}): GroundboxReading => ({
   ok: true,
@@ -27,58 +22,6 @@ const account = (changes: Partial<GroundboxAccount> = {}): GroundboxReading => (
     caps: { dailyUsd: null, spentTodayUsd: 0, monthlyUsd: null, spentThisMonthUsd: 0 },
     ...changes,
   },
-});
-
-describe("groundboxMinutes", () => {
-  test("is Groundbox's own count, with no runway to leave", () => {
-    expect(groundboxMinutes(account())).toEqual({
-      status: "ok",
-      accountLogin: "acme",
-      quotaMinutes: 3000,
-      usedMinutes: 1200,
-      burnRatePerHour: null,
-    });
-  });
-
-  test("never blocks without a reading or free minutes", () => {
-    expect(groundboxMinutes(null)).toBeNull();
-    expect(groundboxMinutes({ ok: false, reason: "read_failed" })).toBeNull();
-    expect(groundboxMinutes(account({ freeMinutes: null }))).toBeNull();
-  });
-});
-
-describe("groundboxHeld", () => {
-  test("runs jobs on an active account with room", () => {
-    expect(groundboxHeld(account())).toBeNull();
-    expect(groundboxHeld({ ok: false, reason: "not_connected" })).toBeNull();
-  });
-
-  test("a held or suspended account", () => {
-    expect(groundboxHeld(account({ status: "held" }))).toEqual({ reason: "account_held" });
-    expect(groundboxHeld(account({ status: "suspended" }))).toEqual({
-      reason: "account_suspended",
-    });
-  });
-
-  test("at a daily or monthly spend cap set in Groundbox", () => {
-    const caps = { dailyUsd: 2, spentTodayUsd: 2, monthlyUsd: null, spentThisMonthUsd: 9 };
-    expect(groundboxHeld(account({ caps }))).toEqual({ reason: "spend_cap" });
-    const monthly = { dailyUsd: null, spentTodayUsd: 1, monthlyUsd: 20, spentThisMonthUsd: 19.5 };
-    expect(groundboxHeld(account({ caps: monthly }))).toBeNull();
-    expect(groundboxHeld(account({ caps: { ...monthly, spentThisMonthUsd: 20 } }))).toEqual({
-      reason: "spend_cap",
-    });
-  });
-
-  test("Free with no free minutes and no credit left", () => {
-    const out = { included: 3000, used: 3000, left: 0, periodStart: null, resetsAt: null };
-    expect(groundboxHeld(account({ freeMinutes: out, balanceUsd: 0 }))).toEqual({
-      reason: "out_of_credit",
-    });
-    // Credit left still pays for jobs, and a paid plan bills past them.
-    expect(groundboxHeld(account({ freeMinutes: out, balanceUsd: 1.2 }))).toBeNull();
-    expect(groundboxHeld(account({ freeMinutes: out, balanceUsd: 0, plan: "monthly" }))).toBeNull();
-  });
 });
 
 describe("groundboxMinutesView", () => {

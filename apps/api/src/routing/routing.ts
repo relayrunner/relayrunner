@@ -846,7 +846,7 @@ export type SpendCheck = (
 // can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
 export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
 
-// Whether a hosted provider would hold the job rather than run it (src/providers/connections/groundbox-account.ts): null
+// Whether a hosted provider would hold the job rather than run it (src/providers/limits): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
 
