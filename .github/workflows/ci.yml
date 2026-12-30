@@ -31,7 +31,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - &checkout
         uses: useblacksmith/checkout@v1
@@ -96,7 +96,11 @@ jobs:
           test "${{ needs.site.result }}" = success
 
   demo:
-    name: Check the public demo
+    name: Check the public demo (${{ matrix.shard }}/${{ strategy.job-total }})
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     needs: relay
     runs-on: ${{ needs.relay.outputs.runner }}
     steps:
@@ -119,6 +123,9 @@ jobs:
           pnpm --filter @relayrunner/web build:demo
           wait "$browser"
       - run: node scripts/demo-check.mjs
+        env:
+          DEMO_SHARD: ${{ matrix.shard }}
+          DEMO_SHARDS: ${{ strategy.job-total }}
         if: steps.web.outputs.changed == 'true'
 
   cli:
@@ -138,7 +145,7 @@ jobs:
         uses: actions/setup-node@v6
         if: steps.cli.outputs.changed == 'true'
         with:
-          node-version-file: .nvmrc
+          node-version: 24
       - &rust-cache
         uses: Swatinem/rust-cache@v2
         if: steps.cli.outputs.changed == 'true'

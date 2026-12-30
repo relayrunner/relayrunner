@@ -13,13 +13,14 @@ runs:
   steps:
     - uses: actions/setup-node@v6
       with:
-        node-version-file: .nvmrc
+        # Use the runner's installed Node 24. The SQLite test helpers need at least 24.16.
+        node-version: ">=24.16 <25"
         package-manager-cache: false
     - run: corepack enable pnpm
       shell: bash
     # Restoring the pnpm store still leaves each shard to link the entire workspace.
     # Cache the links too, and always let pnpm check the manifests against the lockfile.
-    - uses: actions/cache/restore@v4
+    - uses: actions/cache/restore@v5
       id: modules
       with:
         path: ${{ inputs.modules }}
@@ -29,7 +30,7 @@ runs:
       env:
         HUSKY: "0"
     # One writer, before any build or test generates files under node_modules.
-    - uses: actions/cache/save@v4
+    - uses: actions/cache/save@v5
       if: github.job == 'lint' && steps.modules.outputs.cache-hit != 'true'
       with:
         path: ${{ inputs.modules }}

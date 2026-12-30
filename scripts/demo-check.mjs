@@ -13,6 +13,11 @@ import { chromium } from "playwright";
 const root = join(import.meta.dirname, "..");
 const TABS_AT_ONCE = 4;
 
+const shard = Number(process.env.DEMO_SHARD ?? 1);
+const count = Number(process.env.DEMO_SHARDS ?? 1);
+if (!Number.isInteger(shard) || !Number.isInteger(count) || shard < 1 || shard > count)
+  throw new Error(`Invalid demo shard ${shard}/${count}`);
+
 /** A sample value for each parameter in a route's path. */
 const PARAMS = { $provider: "blacksmith", $workspaceId: "sample" };
 
@@ -61,8 +66,11 @@ const origin = await new Promise((resolve, reject) => {
   worker.on("exit", () => reject(new Error(`wrangler dev stopped:\n${output}`)));
 });
 
-const queue = [...routes, ...PANELS];
-const seen = new Set(queue.map(pageKey));
+// Each CI job opens a slice of the route tree and follows the tabs it discovers.
+// Mark all the starting pages seen so sidebar links don't repeat the other jobs' work.
+const pages = [...routes, ...PANELS];
+const seen = new Set(pages.map(pageKey));
+const queue = pages.filter((_, index) => index % count === shard - 1);
 const problems = [];
 
 /** What makes a page worth opening on its own: its path, without the provider, and its tab. */

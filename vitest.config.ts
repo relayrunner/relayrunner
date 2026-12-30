@@ -1,5 +1,6 @@
-import { globSync, readFileSync } from "node:fs";
+import { globSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { BaseSequencer, type TestSpecification } from "vitest/node";
 import { defineConfig } from "vitest/config";
 
 // Vitest's default glob walks the whole repo, including agent worktrees under `.claude/`.
@@ -13,6 +14,35 @@ const tests = {
   shared: testFiles.filter((file) => !mocksModules(file)),
   isolated: testFiles.filter(mocksModules),
 };
+
+// Spread the Postgres copies and the files that load their own module graph across runners.
+// Shards must agree on the order even with different local timing caches.
+const copyTest = (file: TestSpecification) => file.moduleId.includes("/postgres-copy/");
+class CISequencer extends BaseSequencer {
+  override async shard(files: TestSpecification[]) {
+    const { index, count } = this.ctx.config.shard!;
+    return files
+      .map((file) => ({
+        file,
+        group: copyTest(file) ? 0 : file.project.config.isolate ? 1 : 2,
+        size: statSync(file.moduleId).size,
+      }))
+      .sort(
+        (a, b) =>
+          a.group - b.group ||
+          b.size - a.size ||
+          a.file.moduleId.localeCompare(b.file.moduleId, "en"),
+      )
+      .filter((_, i) => i % count === index - 1)
+      .map(({ file }) => file);
+  }
+
+  // Start the longest files while other workers are loading the isolated tests.
+  override async sort(files: TestSpecification[]) {
+    const sorted = await super.sort(files);
+    return sorted.sort((a, b) => Number(copyTest(b)) - Number(copyTest(a)));
+  }
+}
 
 export default defineConfig({
   // `.md` imports as text, the way Wrangler bundles them (apps/agents/src/skills.ts).
@@ -34,6 +64,7 @@ export default defineConfig({
     },
   },
   test: {
+    sequence: { sequencer: CISequencer },
     // Generous for slow CI runners: an API test that enrolls a machine makes dozens of requests.
     testTimeout: 15_000,
     // Starting a test Postgres (apps/api/src/testing-history.ts) can take over ten seconds when every
