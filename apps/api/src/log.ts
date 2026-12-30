@@ -177,6 +177,7 @@ const API_EVENTS = [
   "provider.sync_failed",
   "provider.sync_not_queued",
   "provider.sync_retry_worked",
+  "retry.refused_job_left",
   "retry.annotations_unavailable",
   "retry.cap_reached",
   "retry.decision",

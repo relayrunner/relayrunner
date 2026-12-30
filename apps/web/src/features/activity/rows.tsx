@@ -859,6 +859,7 @@ const RETRY_REASONS = {
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
   provider_spend_limit: (on: string | null) =>
     `${on ?? "its provider"} refused it at the spend limit set there`,
+  github_refused: () => "GitHub refused to start it for the account's billing",
 } as const;
 
 const RETRY_RUNNERS = { any: "", same: " on the same runner", other: " on a different runner" };

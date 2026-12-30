@@ -204,6 +204,10 @@ export const RETRY_KINDS = [
   // so RelayRunner re-ran the relay, which skips that provider
   // (apps/api/src/routing/provider-spend-limits.ts). Re-run whatever the retry settings say.
   "provider_spend_limit",
+  // GitHub refused to start a GitHub-hosted job for its account's billing, so RelayRunner re-ran the
+  // relay, which skips GitHub (apps/api/src/routing/refused-retries.ts). Re-run whatever the retry
+  // settings say.
+  "github_refused",
 ] as const;
 export type RetryKind = (typeof RETRY_KINDS)[number];
 

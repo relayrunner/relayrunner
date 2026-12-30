@@ -20,7 +20,8 @@
 //
 // A hosted provider that refused a job because the spend limit set there was reached
 // (src/routing/provider-spend-limits.ts) gets the same treatment: its steps are skipped, and the
-// relay is re-run so the job picks the next step, retries on or off.
+// relay is re-run so the job picks the next step, retries on or off. A GitHub-hosted job GitHub
+// refused for billing does too, in refused-retries.ts.
 
 import { routeIdFromLabels } from "./labels.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
@@ -48,7 +49,7 @@ import { failedStep } from "../ingest/job-timings.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 
-type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
+export type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
 const table = schema.jobRetry;
 
@@ -64,7 +65,7 @@ const AI_JOBS = 3;
 
 // A run is re-run off a skipped runner, or off a provider refusing jobs for its spend limit, this
 // many times at most when retries are off.
-const SKIPPED_RUNNER_MAX = 2;
+export const SKIPPED_RUNNER_MAX = 2;
 
 // What GitHub writes on a job whose runner went away mid-job.
 const LOST_RUNNER = [/lost communication with the server/i, /received a shutdown signal/i];
@@ -217,22 +218,56 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     return;
   }
 
+  await requestRetry(db, workspace.id, message, {
+    job: found.job,
+    kind: found.kind,
+    relayJobId: routed.relay.id,
+    runner,
+    failedStep: leg.step,
+    label: leg.label,
+    rerun: () => rerunJob(token, repository.fullName, routed.relay.id),
+  });
+}
+
+/** A retry to ask GitHub for: the job that failed, where it ran, and the relay to pick again. */
+interface RetryRequest {
+  job: Pick<FailedJob, "id" | "name" | "machineId">;
+  kind: RetryKind;
+  relayJobId: number;
+  runner: RetryRunner;
+  failedStep: string | null;
+  // The label the job failed on.
+  label: string;
+  // Asks GitHub, and answers its message when it refused.
+  rerun: () => Promise<string | null>;
+}
+
+/**
+ * Records a retry of a finished run and asks GitHub for it. The record comes first, so a
+ * redelivered webhook never retries twice.
+ */
+export async function requestRetry(
+  db: Db,
+  workspaceId: string,
+  { run, repository }: WorkflowRunMessage,
+  { job, kind, relayJobId, runner, failedStep, label, rerun }: RetryRequest,
+): Promise<void> {
   // A retry's own attempt is credited to the App: keep the starter of the attempt it retried.
   const triggeredBy =
     (await retryOf(db, repository.id, run.id, run.runAttempt))?.triggeredBy ?? run.triggeredBy;
   const [record] = await db
     .insert(table)
     .values({
-      workspaceId: workspace.id,
+      workspaceId,
       repositoryId: repository.id,
       runId: run.id,
       runAttempt: run.runAttempt,
-      jobId: found.job.id,
-      relayJobId: routed.relay.id,
-      kind: found.kind,
+      jobId: job.id,
+      relayJobId,
+      kind,
       runner,
-      failedStep: leg.step,
-      failedMachineId: found.job.machineId,
+      failedStep,
+      failedMachineId: job.machineId,
       triggeredById: triggeredBy?.id ?? null,
       triggeredByLogin: triggeredBy?.login ?? null,
       status: "pending",
@@ -244,7 +279,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
 
   let error: string | null;
   try {
-    error = await rerunJob(token, repository.fullName, routed.relay.id);
+    error = await rerun();
   } catch (caught) {
     error = errorMessage(caught);
   }
@@ -253,27 +288,29 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     .set({ status: error ? "failed" : "requested", error })
     .where(eq(table.id, record.id));
   log.info("retry.requested", error ? "retry refused" : "retry requested", {
-    ...ids,
-    workspaceId: workspace.id,
-    jobId: found.job.id,
-    kind: found.kind,
+    repo: repository.fullName,
+    runId: run.id,
+    runAttempt: run.runAttempt,
+    workspaceId,
+    jobId: job.id,
+    kind,
     runner,
     result: error ? "refused" : "requested",
     error: error ?? undefined,
   });
   if (error) return;
   await recordEvent(db, {
-    workspaceId: workspace.id,
+    workspaceId,
     type: "job.retried",
     data: {
       repository: repository.fullName,
       runId: run.id,
       runAttempt: run.runAttempt,
       workflow: run.workflowName,
-      job: found.job.name,
-      kind: found.kind,
+      job: job.name,
+      kind,
       runner,
-      failedOn: await failedOn(db, found.job.machineId, leg.label),
+      failedOn: await failedOn(db, job.machineId, label),
     },
   });
 }
@@ -691,8 +728,8 @@ async function decideWithAi(
   return null;
 }
 
-// Under the run's `max` retries and the workspace's daily cap.
-async function underCaps(
+/** Whether a run is under its `max` retries and the workspace under its daily cap. */
+export async function underCaps(
   db: Db,
   workspaceId: string,
   repositoryId: number,
