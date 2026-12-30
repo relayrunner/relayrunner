@@ -2,6 +2,7 @@ import type { HostedProviderId } from "@relayrunner/providers";
 import { avrea } from "./avrea.ts";
 import { bead } from "./bead.ts";
 import { beam } from "./beam.ts";
+import { boat } from "./boat.ts";
 import { groundbox } from "./groundbox.ts";
 import { jog } from "./jog.ts";
 import { quietrobot } from "./quietrobot.ts";
@@ -13,6 +14,7 @@ export const PROVIDER_LIMITS: Partial<Record<HostedProviderId, ProviderLimits<un
   avrea,
   bead,
   beam,
+  boat,
   groundbox,
   jog,
   quietrobot,

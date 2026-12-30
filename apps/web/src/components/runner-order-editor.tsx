@@ -2123,11 +2123,13 @@ function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const billing = isBillingProvider(key) ? BILLING_PROVIDERS[key] : null;
   const lost = billing?.oneJobWithoutKey
     ? "so it gets one job at a time."
-    : billing?.limitsOnly
-      ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
-      : isFreeMinutesProvider(key)
-        ? "so its free minutes aren't counted."
-        : "so its usage isn't read.";
+    : key === "boat"
+      ? "so public repos' jobs skip it."
+      : billing?.limitsOnly
+        ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
+        : isFreeMinutesProvider(key)
+          ? "so its free minutes aren't counted."
+          : "so its usage isn't read.";
   return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 

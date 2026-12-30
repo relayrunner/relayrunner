@@ -28,5 +28,6 @@ export const limitsContext = (
   options,
   fetch: fetcher as typeof fetch,
   optional: (part) => part.catch(() => null),
+  githubAccount: async () => "acme",
   lasting: (_name, read) => read(),
 });

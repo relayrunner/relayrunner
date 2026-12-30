@@ -3,6 +3,7 @@ import type { HostedProviderId } from "@relayrunner/providers";
 import { and, eq } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
+import { workspaceLogin } from "../../github/installations.ts";
 import { log } from "../../log.ts";
 import { type AccountRoom, HOLD_MS } from "../../routing/running-limits.ts";
 import { ProviderAuthError, ProviderBusyError } from "../connections/billing/types.ts";
@@ -282,6 +283,7 @@ async function readAccount(
       token,
       options: connection.options,
       fetch,
+      githubAccount: () => workspaceLogin(db, workspaceId),
       optional: (part) => part.catch(unreadable),
       lasting: async <T>(name: string, read: () => Promise<T>) => {
         const stored = lasting.get(name);

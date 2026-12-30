@@ -305,14 +305,13 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [orgsOnly("BerryBox")],
   },
   boat: {
-    priceNote:
-      "CI needs Boat's $20 plan or higher, which comes back as VM time. Starts past the plan's limits cost $0.03 to $0.07 each.",
+    priceNote: "CI needs Boat's $20 plan or higher, which comes back as VM time.",
     publicRepos:
       "Not by default. Boat refuses jobs from public repos until you allow them with boat ci public, and then runs only the people you list.",
     faqs: [
       {
-        q: "What happens when I reach Boat's start limits?",
-        a: "Each job is one start, and Boat caps starts per minute, hour and day: 12, 60 and 200 on the $20 plan. Past the hour or day limit a job shows Paused by plan limit on GitHub and waits until someone re-runs it. Putting your own machines first in the runner order keeps those starts for when you need them.",
+        q: "Do CI jobs count toward Boat's start limits?",
+        a: "No. They only count toward the sandboxes your plan runs at once, 100 on the $20 plan. Past that, a job waits until another one ends.",
       },
       {
         q: "Which runners does Boat have?",

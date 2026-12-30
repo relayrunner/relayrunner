@@ -12,6 +12,7 @@ import { sealToken } from "../providers/connections/provider-tokens.ts";
 import { avrea } from "../providers/limits/avrea.ts";
 import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
+import { boat } from "../providers/limits/boat.ts";
 import { groundbox } from "../providers/limits/groundbox.ts";
 import { PROVIDER_LIMITS } from "../providers/limits/index.ts";
 import { jog } from "../providers/limits/jog.ts";
@@ -901,6 +902,30 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await fresh.route(hosted(2))).toMatchObject({ step: "avrea" });
       readAccount.mockRestore();
     });
+  });
+
+  test("a Boat step takes a public repo's job once the account allows it", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    await env.DB.prepare("update workspace set runner_order = ?1")
+      .bind(JSON.stringify({ steps: [{ key: "boat" }, { key: "github" }] }))
+      .run();
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      private: false,
+      ...relayInputs({ boat: ["boat"], github: ["ubuntu-latest"] }),
+    });
+    const skipped = { step: "github", skipped: [{ key: "boat", reason: "public_repo" }] };
+    expect(await router.route(hosted(1))).toMatchObject(skipped);
+    await connect("boat");
+    const readAccount = vi
+      .spyOn(boat, "readAccount")
+      .mockResolvedValue({ publicRepos: { allowPublicRepos: true, publicRepoUsers: [] } });
+    const connected = new Router(state.ctx as never, env);
+    expect(await connected.route(hosted(2))).toMatchObject({ step: "boat" });
+    readAccount.mockRejectedValue(new Error("503"));
+    const fresh = new Router(state.ctx as never, env);
+    expect(await fresh.route(hosted(3))).toMatchObject(skipped);
+    readAccount.mockRestore();
   });
 
   describe("a Runloft step", () => {

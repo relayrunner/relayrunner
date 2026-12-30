@@ -2,6 +2,7 @@
 // The file only knows the provider's API. accounts.ts opens the connection, reuses readings and
 // marks refused keys, and the Router compares the limits with the jobs it just sent.
 import type { Backlog, ProviderHeld, ProviderRoom } from "@relayrunner/activity";
+import type { RunStarters } from "../../ingest/job-starters.ts";
 import type { MinutesUsage } from "../../routing/minutes-rule.ts";
 import type { AccountRoom, SeenJob } from "../../routing/running-limits.ts";
 import type { AdapterContext } from "../connections/billing/types.ts";
@@ -35,11 +36,15 @@ export interface LimitsContext extends AdapterContext {
    * kept while it can't be. `name` tells the provider's parts apart.
    */
   lasting<T>(name: string, read: () => Promise<T>): Promise<T>;
+  /** The GitHub account the workspace is on. */
+  githubAccount(): Promise<string | null>;
 }
 
 export interface LimitedJob {
   repo: string;
   label: string;
+  /** Who started the run and this attempt. */
+  starters?: RunStarters;
 }
 
 export interface AccountLimits {
@@ -52,6 +57,8 @@ export interface AccountLimits {
   /** The jobs the rooms' `used` and `freeUsd` already count, so the Router doesn't count them twice. */
   seen?: SeenJob[];
   freeMinutes?: MinutesUsage;
+  /** The provider would run this job though its repo is public, where it refuses public repos by default. */
+  takesPublicRepos?: boolean;
 }
 
 export interface KnownLimits extends AccountLimits {

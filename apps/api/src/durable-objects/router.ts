@@ -22,12 +22,6 @@ import {
   type BlacksmithMinutes,
 } from "../providers/minutes/blacksmith-minutes.ts";
 import { spendMinutes, type SpendMinutes } from "../providers/minutes/spend-minutes.ts";
-import { readBoatStarts, StartBudget } from "../providers/connections/boat-limits.ts";
-import {
-  type BoatPublicRepos,
-  boatTakesPublicRun,
-  readBoatPublicRepos,
-} from "../providers/connections/boat-public-repos.ts";
 import { ProviderAccounts } from "../providers/limits/accounts.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
 import { AppObject } from "./app-object.ts";
@@ -111,7 +105,6 @@ import {
   isSandboxProvider,
   type SandboxProviderId,
   sandboxLabel,
-  sandboxOfLabels,
 } from "@relayrunner/providers/sandbox";
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
@@ -418,10 +411,6 @@ export class Router extends AppObject {
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
   private spendMinutes = new Recent<string, SpendMinutes>();
-  // Boat's job starts left, from the workspace's Boat connection (src/providers/connections/boat-limits.ts).
-  private boatStarts = new StartBudget();
-  // Each workspace's Boat public-repo setting, per GitHub account.
-  private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
   // The accounts of the providers in src/providers/limits.
   private accounts = new ProviderAccounts(this.env, this.ctx.storage);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -744,6 +733,7 @@ export class Router extends AppObject {
       const account = await this.accounts.limitsFor(db, job.workspaceId, key, {
         repo: job.repo,
         label: job[key][0],
+        starters: job,
       });
       if (account?.old && !oldLimits.has(key))
         addLogContext({ oldLimits: [...oldLimits.add(key)] });
@@ -849,11 +839,6 @@ export class Router extends AppObject {
         );
       },
       freeMinutes,
-      // Only Boat's plans cap job starts, and only its connection can say how many are left.
-      async (key) =>
-        key === "boat"
-          ? this.boatStarts.check(() => readBoatStarts(this.env, db, job.workspaceId))
-          : null,
       // Only these providers' connections say when the provider wouldn't run a job.
       async (key) => {
         const account = await accountLimits(key);
@@ -870,17 +855,7 @@ export class Router extends AppObject {
       // A sandbox provider takes the job once the workspace connected it, on a label made for this
       // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
       async (key, cpus) => this.sandboxPick(db, job, key, cpus),
-      // Only Boat's account can allow public repos, and only its connection can say it does.
-      async (key) => {
-        if (key !== "boat") return false;
-        const account = job.repo.split("/")[0];
-        const setting = await this.boatPublic.get(
-          `${job.workspaceId}:${account}`,
-          SPEND_TTL_MS,
-          () => readBoatPublicRepos(this.env, db, job.workspaceId, account),
-        );
-        return boatTakesPublicRun(setting, job);
-      },
+      async (key) => (await accountLimits(key))?.takesPublicRepos ?? false,
       // A provider's limits are per account, so its jobs from every repo count. Unread, no step is
       // skipped for its wait.
       async (key, label, minutes) => {
@@ -911,9 +886,6 @@ export class Router extends AppObject {
             ...(scope === "repository" && { ownOrder: true as const }),
             ...(resolved.name && { router: resolved.name }),
           };
-    // A Boat job leased through the balance runs on RelayRunner's account, not the workspace's plan.
-    if (decision.runner !== null && decision.step === "boat" && !sandboxOfLabels([decision.runner]))
-      this.boatStarts.took();
     if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");

@@ -22,6 +22,36 @@
         ]
       }
     },
+    {
+      // An override replaces the rule's options, so the DurableObject path is here again.
+      "files": ["src/durable-objects/router.ts", "src/routing/**"],
+      "excludeFiles": ["**/*.test.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "cloudflare:workers",
+                "importNames": ["DurableObject"],
+                "message": "Extend AppObject (src/durable-objects/app-object.ts), which picks the app's database."
+              }
+            ],
+            "patterns": [
+              {
+                "group": [
+                  "**/providers/connections/**",
+                  "**/providers/limits/*",
+                  "!**/providers/limits/accounts.ts",
+                  "!**/providers/limits/types.ts"
+                ],
+                "message": "Routing knows no provider's API. What a provider says about an account goes in its file in src/providers/limits."
+              }
+            ]
+          }
+        ]
+      }
+    },
     { "files": ["src/durable-objects/app-object.ts"], "rules": { "no-restricted-imports": "off" } },
     { "files": ["**/*.test.ts", "scripts/**", "container/**"], "rules": { "no-console": "off" } }
   ]

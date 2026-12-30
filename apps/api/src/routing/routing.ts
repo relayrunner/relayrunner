@@ -842,10 +842,6 @@ export type SpendCheck = (
   limit: SpendLimit,
 ) => Promise<{ account: string; spentUsd: number }>;
 
-// Whether a hosted provider's plan has job starts left (src/providers/connections/boat-limits.ts): null when it does or
-// can't be read, or the window that ran out. Only providers whose plans cap starts ever say no.
-export type StartCheck = (key: HostedProviderId) => Promise<StartLimit | null>;
-
 // Whether a hosted provider would hold the job rather than run it (src/providers/limits): null
 // when it would run it or can't be read. Only providers whose connection says so ever say no.
 export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
@@ -875,7 +871,7 @@ export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<Prov
 export type TrialClaim = (key: HostedProviderId) => Promise<ProviderAccess | null>;
 
 // Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
-// public repo's job, by its account's setting (src/providers/connections/boat-public-repos.ts).
+// public repo's job, by its account's setting (src/providers/limits/boat.ts).
 export type PublicRepoCheck = (key: HostedProviderId) => Promise<boolean>;
 
 // A provider's free minutes this month, from the workspace's connection, for its step's limit.
@@ -1081,9 +1077,8 @@ type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
  * better off waiting there. `spend` reads the job's account's spend this month on a provider, and
  * is only called when a hosted step with a spend limit is reached. `providerMinutes` reads the
  * workspace's free minutes on Blacksmith or Groundbox, and is only called when that provider's
- * step with a minutes limit is reached. `starts` asks whether a hosted provider's plan has job
- * starts left (Boat's do), and `held` whether it would hold the job (Groundbox's connection says),
- * once its step is about to take the job. `publicRepos` says whether a provider that refuses public
+ * step with a minutes limit is reached. `held` asks whether a hosted provider would
+ * hold the job (Groundbox's connection says), once its step is about to take the job. `publicRepos` says whether a provider that refuses public
  * repos by default allows this one's job (Boat's account setting does). `backlog` reads how many of
  * the account's jobs have waited past a step's `maxWait`, and is only called when a step with one is
  * about to take the job. `room` says whether the job fits under the step's `maxRunning` and the
@@ -1105,7 +1100,6 @@ export async function decideRoute(
   health: HealthCheck = async () => null,
   spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
   providerMinutes: FreeMinutesCheck = async () => null,
-  starts: StartCheck = async () => null,
   held: HeldCheck = async () => null,
   access: AccessCheck = async () => null,
   sandbox: SandboxPick = async () => null,
@@ -1293,12 +1287,6 @@ export async function decideRoute(
             skipped.push({ key, reason: "spend_limit", spend: usage });
             continue;
           }
-        }
-        // A job Boat can't start sits "Paused by plan limit" until someone re-runs it.
-        const ranOut = await starts(key);
-        if (ranOut) {
-          skipped.push({ key, reason: "start_limit", starts: ranOut });
-          continue;
         }
         // A job Groundbox holds waits there until the account can pay for it again.
         const hold = await held(key);

@@ -11,7 +11,7 @@ import {
   beamRunners,
   beamVcpuLimit,
 } from "./beam.ts";
-import { boat, boatLimits } from "./boat.ts";
+import { boat } from "./boat.ts";
 import { depot } from "./depot.ts";
 import { groundbox, groundboxAccount, parseAccount } from "./groundbox.ts";
 import { jog, jogBalance, parseBalance } from "./jog.ts";
@@ -889,26 +889,11 @@ describe("Beam", () => {
 });
 
 describe("Boat", () => {
-  test("reads each window's starts left from /limits with the key as a bearer", async () => {
-    const { fetcher, calls } = fakeFetch([json(fixture("boat-limits.json"))]);
-    expect(await boatLimits(ctx(fetcher))).toEqual({
-      minute: { remaining: 9, limit: 12 },
-      hour: { remaining: 48, limit: 60 },
-      day: { remaining: 153, limit: 200 },
-    });
+  test("a key that reads /limits works", async () => {
+    const { fetcher, calls } = fakeFetch([json({ ok: true })]);
+    expect(await boat.verify(ctx(fetcher))).toEqual({ accountName: null });
     expect(calls[0]!.url).toBe("https://boat.dev/api/v1/limits");
     expect(calls[0]!.headers.get("authorization")).toBe("Bearer tok_secret");
-  });
-
-  test("an unlimited account has no windows", async () => {
-    const unlimited = {
-      ok: true,
-      starts: { unlimited: true, minute: null, hour: null, day: null },
-    };
-    const { fetcher } = fakeFetch([json(unlimited), json(unlimited)]);
-    expect(await boatLimits(ctx(fetcher))).toEqual({ minute: null, hour: null, day: null });
-    // Still a working key.
-    expect(await boat.verify(ctx(fetcher))).toEqual({ accountName: null });
   });
 
   test("a refused key is a ProviderAuthError, and a sync stores nothing", async () => {
