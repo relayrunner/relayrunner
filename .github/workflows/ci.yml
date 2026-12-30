@@ -42,10 +42,9 @@ jobs:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     steps:
       - &checkout
-        uses: useblacksmith/checkout@v1
+        uses: actions/checkout@v6
         with:
           persist-credentials: false
-          fetch-depth: 2 # For scripts/ci-changed.sh.
       - uses: ./.github/actions/install
       # Vitest reserves a core by default. Each shard has this runner to itself.
       - run: pnpm test --maxWorkers=100% --shard=${{ matrix.shard }}/${{ strategy.job-total }}
@@ -78,7 +77,11 @@ jobs:
     needs: relay
     runs-on: ${{ fromJSON(needs.relay.outputs.runners).site }}
     steps:
-      - *checkout
+      - &checkout-diff
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 2 # For scripts/ci-changed.sh.
       - name: Check for site changes
         id: site
         run: >-
@@ -114,7 +117,7 @@ jobs:
     needs: relay
     runs-on: ${{ fromJSON(needs.relay.outputs.runners).demo[strategy.job-index] }}
     steps:
-      - *checkout
+      - *checkout-diff
       - name: Check for dashboard changes
         id: web
         run: >-
@@ -146,7 +149,7 @@ jobs:
     needs: relay
     runs-on: ${{ fromJSON(needs.relay.outputs.runners).cli }}
     steps:
-      - *checkout
+      - *checkout-diff
       - &cli-changes
         name: Check for CLI changes
         id: cli
@@ -183,7 +186,7 @@ jobs:
     needs: relay
     runs-on: ${{ fromJSON(needs.relay.outputs.runners).cli-release }}
     steps:
-      - *checkout
+      - *checkout-diff
       - *cli-changes
       - uses: actions/setup-node@v6
         if: steps.cli.outputs.changed == 'true'
@@ -225,10 +228,7 @@ jobs:
     name: Test the Mac app's CLI contract
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          fetch-depth: 2 # For scripts/ci-changed.sh.
+      - *checkout-diff
       - name: Check for CLI or Mac app changes
         id: mac
         run: bash scripts/ci-changed.sh apps/cli apps/mac
