@@ -900,6 +900,20 @@ describe("ProviderRunner", () => {
     });
   });
 
+  test("a late start answer preserves the job's cancellation", async () => {
+    api.startRunner.mockImplementationOnce(async () => {
+      await runner.completed(42, "cancelled", null);
+      return accepted;
+    });
+    await start();
+    await runner.queued(queued);
+    await runner.alarm();
+    expect(api.startRunner).toHaveBeenCalledOnce();
+    expect(api.cancelRunner).toHaveBeenCalledOnce();
+    expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+    expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
+  });
+
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
     await start();
     await runner.completed(42, "success", label);
