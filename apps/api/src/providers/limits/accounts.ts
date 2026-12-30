@@ -27,7 +27,7 @@ const LAST_READING_MS = 10 * 60_000;
 const LASTING_MS = 10 * 60_000;
 const SAVED_KEY = "provider-limits:";
 
-type CountedRoom = Exclude<AccountRoom, { unit: "usd" }>;
+type CountedRoom = Pick<Exclude<AccountRoom, { unit: "usd" }>, "unit" | "limit">;
 
 interface GoodReading {
   ok: true;
@@ -173,7 +173,9 @@ export class ProviderAccounts {
 }
 
 const countedRooms = (rooms: AccountRoom[]): CountedRoom[] =>
-  rooms.flatMap((room) => (room.unit === "usd" ? [] : [{ unit: room.unit, limit: room.limit }]));
+  rooms.flatMap((room) =>
+    room.unit === "usd" || room.someRepos ? [] : [{ unit: room.unit, limit: room.limit }],
+  );
 
 /**
  * An old reading's limits. Past HOLD_MS the Router no longer adds the jobs it sent since to what the

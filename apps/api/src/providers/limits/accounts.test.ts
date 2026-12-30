@@ -202,6 +202,18 @@ describe("ProviderAccounts", () => {
       expect(withoutAccount).not.toHaveBeenCalled();
     });
 
+    test("a limit on only some repos isn't kept past what was in use", async () => {
+      const some = { unit: "jobs", limit: 2, used: 1, someRepos: true } as const;
+      PROVIDER_LIMITS.depot = { ...madeUp, limitsFor: () => ({ rooms: [some] }) };
+      accounts = new ProviderAccounts(env, state.ctx.storage as never);
+      await limits();
+      readAccount.mockRejectedValue(new ProviderApiError("503 from depot"));
+      at(119);
+      expect((await limits())?.rooms).toEqual([some]);
+      at(121);
+      expect((await limits())?.rooms).toEqual([]);
+    });
+
     test("another key's readings and limits aren't used", async () => {
       readAccount.mockRejectedValue(new ProviderApiError("503 from depot"));
       await db.update(connections).set({ createdAt: new Date(start + 1000) });

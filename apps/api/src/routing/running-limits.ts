@@ -151,7 +151,13 @@ export function runningLimitOn(
 /** Room a provider account has, as its limits say (src/providers/limits). */
 export type AccountRoom =
   /** `used` is what the provider says is in use. Left out, the Router counts the account's jobs. */
-  | (RunningMax & { used?: number })
+  | (RunningMax & {
+      used?: number;
+      /** It only covers some repos, so the Router can't count its use and drops it with an old reading. */
+      someRepos?: true;
+      /** Our guess rather than the provider's word, so a skip doesn't call it the provider's limit. */
+      assumed?: true;
+    })
   | {
       unit: "usd";
       freeUsd: number;
@@ -214,14 +220,19 @@ export function accountCheck(
         return full && { reason: "provider_full", room: full };
       },
     };
-  const { used, ...max } = room;
+  const { used, assumed, someRepos: _, ...max } = room;
   if (used === undefined && !jobs) return null;
   const using = used === undefined ? unfinished(jobs!) : [];
   return {
     seen: used === undefined ? jobs!.seen : seen,
     limitOn: (held) => {
       const running = runningLimitOn([...using, ...held], key, label, max, jobs?.shapeOf, used);
-      return running && { reason: "running_limit", running: { ...running, plan: true } };
+      return (
+        running && {
+          reason: "running_limit",
+          running: assumed ? running : { ...running, plan: true },
+        }
+      );
     },
   };
 }

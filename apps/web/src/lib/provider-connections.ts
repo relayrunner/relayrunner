@@ -1,4 +1,8 @@
-import type { BillingProviderId } from "@relayrunner/providers";
+import {
+  BILLING_PROVIDER_IDS,
+  BILLING_PROVIDERS,
+  type BillingProviderId,
+} from "@relayrunner/providers";
 import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -38,18 +42,34 @@ export function listConnections() {
 
 /**
  * Whether the provider refused a key that should still work. One that ends by itself on the account's
- * plan is expected to.
+ * plan is expected to, and the Router goes on without it.
  */
 export const isRejected = (connection: Pick<ProviderConnection, "failure" | "keyEndsAt">) =>
   connection.failure === "token_rejected" && !connection.keyEndsAt;
 
-/** The providers whose token was refused, for the Router's steps; empty when it can't be read. */
-export const rejectedTokensQuery = queryOptions({
-  queryKey: ["provider-connections", "rejected"],
+/**
+ * What the Router's steps say about the connections: the providers whose token was refused, and the
+ * ones that get one job at a time without a key that shows more. Neither when it can't be read.
+ */
+export const stepConnectionsQuery = queryOptions({
+  queryKey: ["provider-connections", "steps"],
   queryFn: () =>
     listConnections()
-      .then(({ connections }) => connections.filter(isRejected).map((c) => c.provider))
-      .catch((): BillingProviderId[] => []),
+      .then(({ connections }) => ({
+        rejected: connections.filter(isRejected).map((c) => c.provider),
+        oneJob: BILLING_PROVIDER_IDS.filter(
+          (id) =>
+            BILLING_PROVIDERS[id].oneJobWithoutKey &&
+            !connections.some(
+              (c) =>
+                c.provider === id && c.connected && !c.keyEndsAt && c.failure !== "token_rejected",
+            ),
+        ),
+      }))
+      .catch((): { rejected: BillingProviderId[]; oneJob: BillingProviderId[] } => ({
+        rejected: [],
+        oneJob: [],
+      })),
   staleTime: 30_000,
 });
 
