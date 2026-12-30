@@ -4,20 +4,14 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { PageMessage } from "@/components/page-message";
 import { signInToAccess } from "@/lib/api";
+import { isStaleBuild, STALE_BUILD } from "@/lib/stale-build";
 import { cn } from "@/lib/utils";
 import { AppError } from "@relayrunner/errors";
-
-// After a deploy, an open tab can ask for a page's code by a file name that no longer exists.
-const isStaleBuild = (error: unknown) =>
-  error instanceof Error &&
-  /dynamically imported module|Importing a module script failed|error loading dynamically/i.test(
-    error.message,
-  );
 
 const ACCESS_RETRY_KEY = "relayrunner:access-sign-in";
 
 function describe(error: unknown): string {
-  if (isStaleBuild(error)) return "RelayRunner was updated. Reload to get the latest version.";
+  if (isStaleBuild(error)) return STALE_BUILD;
   if (error instanceof AppError) {
     if (error.code === "ACCESS_REQUIRED") return error.message;
     if (error.status === 401) return "Your session ended. Sign in again to keep going.";

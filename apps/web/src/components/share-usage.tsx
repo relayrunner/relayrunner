@@ -2,9 +2,9 @@
 // one wide card or a carousel of tall ones, and copies or downloads them.
 import { useQuery } from "@tanstack/react-query";
 import { useRouteContext } from "@tanstack/react-router";
-import { CopyIcon, DownloadIcon, ImageIcon } from "lucide-react";
+import { CopyIcon, DownloadIcon, ImageIcon, RotateCwIcon } from "lucide-react";
 import { type ReactNode, useRef, useState } from "react";
-import { ImageButton } from "@/components/chart-card";
+import { ImageButton, useCapture, useImageRun } from "@/components/chart-card";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { type CardContext, TALL, tallCards, WIDE, WideCard } from "@/components/share-card";
 import { Button } from "@/components/ui/button";
@@ -43,8 +43,11 @@ const BY_REPO = "by-repo";
 // How small each card shows in the dialog.
 const PREVIEW = { wide: 0.72, tall: 0.3 };
 
-const draw = (node: HTMLElement, size: { width: number; height: number }) =>
-  import("@/lib/chart-image").then((m) => m.cardImage(node, size));
+function useDraw() {
+  const capture = useCapture();
+  return async (node: HTMLElement, size: { width: number; height: number }) =>
+    (await capture()).cardImage(node, size);
+}
 
 async function copyImage(png: Promise<Blob>, name: string) {
   try {
@@ -112,6 +115,7 @@ function TallPreview({
   onShare: (action: ShareAction) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const draw = useDraw();
   const image = () => draw(ref.current!, TALL);
   return (
     <div className="grid justify-items-center gap-1">
@@ -162,6 +166,7 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
     queryFn: () => imageData(current.workspace.logo),
     staleTime: Infinity,
   });
+  const draw = useDraw();
   const wide = useRef<HTMLDivElement>(null);
   const tall = useRef<HTMLDivElement>(null);
 
@@ -292,7 +297,7 @@ function ShareDialog({ range: pageRange }: { range: TimeRange }) {
   );
 }
 
-/** A labeled button that shows it's working while `run` draws. */
+/** A labeled button that shows it's working while `run` draws, and says when it couldn't. */
 function ActionButton({
   icon,
   run,
@@ -302,24 +307,19 @@ function ActionButton({
   run: () => Promise<void>;
   children: ReactNode;
 }) {
-  const [busy, setBusy] = useState(false);
+  const { state, click, problem } = useImageRun(run);
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={busy}
-      onClick={async () => {
-        setBusy(true);
-        try {
-          await run();
-        } finally {
-          setBusy(false);
-        }
-      }}
-    >
-      {icon}
-      {children}
-    </Button>
+    <>
+      {problem && (
+        <p role="alert" className="text-sm text-muted-foreground">
+          {problem}
+        </p>
+      )}
+      <Button variant="outline" size="sm" disabled={state === "drawing"} onClick={click}>
+        {state === "stale" ? <RotateCwIcon aria-hidden /> : icon}
+        {state === "stale" ? "Reload" : children}
+      </Button>
+    </>
   );
 }
 
