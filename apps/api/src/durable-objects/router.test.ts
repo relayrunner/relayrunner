@@ -266,6 +266,67 @@ describe("Router: jobs wait for a full machine", () => {
     });
   });
 
+  describe("the Balance step", () => {
+    const route = vi.fn();
+    const hosted = { ...job(1), ...relayInputs({ github: ["ubuntu-latest"] }), cpus: 4 };
+    const balanceRouter = () =>
+      new Router(
+        state.ctx as never,
+        {
+          ...env,
+          MOCK_PROVIDER_API_URL: "https://mock.example.com",
+          MOCK_PROVIDER_API_KEY: "test-key",
+          PROVIDER_RUNNER: { getByName: () => ({ route }) },
+        } as unknown as Env,
+      );
+    const github = (reason: object) => ({
+      step: "github",
+      skipped: [{ key: "balance", ...reason }],
+    });
+    beforeEach(async () => {
+      route.mockReset().mockResolvedValue({ ok: true });
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "balance" }, { key: "github" }] }))
+        .run();
+      await env.DB.prepare(
+        "insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, created_at) values ('c1', 'w1', 10, 5000000, 'stripe', 'pi_1', ?1)",
+      )
+        .bind(Date.now())
+        .run();
+    });
+
+    test("takes a job on one of its providers, whatever the relay's inputs", async () => {
+      const decision = await balanceRouter().route(hosted);
+      expect(decision).toMatchObject({ step: "balance", skipped: [] });
+      expect(decision.runner).toMatch(/^relayrunner-mock-4cpu-[0-9a-f]{12}$/);
+      expect(route).toHaveBeenCalledWith(expect.objectContaining({ provider: "mock", cpus: 4 }));
+    });
+
+    test("passes a job on when its provider refuses or the balance is empty", async () => {
+      const refused = { outcome: "full", code: "no_room" };
+      route.mockResolvedValue({ ok: false, refused });
+      expect(await balanceRouter().route(hosted)).toMatchObject(
+        github({ reason: "provider_refused", refused }),
+      );
+      route.mockClear();
+      await env.DB.prepare("delete from balance_credit").run();
+      expect(await balanceRouter().route(hosted)).toMatchObject(
+        github({ reason: "provider_refused", refused: { outcome: "balance_low" } }),
+      );
+      expect(route).not.toHaveBeenCalled();
+    });
+
+    test("never takes a public repo's job, a Mac job or one too big for it", async () => {
+      for (const [change, reason] of [
+        [{ private: false }, { reason: "public_repo" }],
+        [{ platform: "macos" }, { reason: "no_size" }],
+        [{ cpus: 64 }, { reason: "provider_refused", refused: { outcome: "cannot_serve" } }],
+      ] as const)
+        expect(await balanceRouter().route({ ...hosted, ...change })).toMatchObject(github(reason));
+      expect(route).not.toHaveBeenCalled();
+    });
+  });
+
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
     const { setUsageLimits } = await import("../routing/usage-limits.ts");
     const { createDb } = await import("../db/index.ts");

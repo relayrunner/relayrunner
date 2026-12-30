@@ -155,6 +155,20 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
+  // The Balance step between the free minutes and GitHub's paid ones (?sample=balance).
+  if (sample === "balance")
+    return {
+      order: {
+        steps: [
+          { key: "machine" },
+          { key: "blacksmith", limit: { percent: 100 } },
+          { key: "github", limit: { percent: 100 } },
+          { key: "balance" },
+          { key: "github" },
+        ],
+      },
+      isDefault: false,
+    };
   if (sample === "caps")
     return {
       order: {

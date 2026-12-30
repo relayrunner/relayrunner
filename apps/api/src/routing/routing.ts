@@ -23,6 +23,7 @@ import {
   sellsPlatform,
 } from "@relayrunner/providers";
 import {
+  BALANCE_KEY,
   isSandboxProvider,
   sandboxCpus,
   type SandboxProviderId,
@@ -41,6 +42,7 @@ import {
   providerSpendLimitText,
   methodDisabledText,
   RUNNER_KEYS,
+  stepRunsOn,
   RUNNER_LABELS,
   type RelayInputs,
   hasShape,
@@ -1033,8 +1035,8 @@ export function retryOrder(
   retry: { runner: RetryRunner; failedStep: string | null } | null | undefined,
 ): RunnerOrder {
   if (!retry?.failedStep || retry.runner === "any") return order;
-  const failed = order.steps.filter((step) => step.key === retry.failedStep);
-  const rest = order.steps.filter((step) => step.key !== retry.failedStep);
+  const failed = order.steps.filter((step) => stepRunsOn(step, retry.failedStep!));
+  const rest = order.steps.filter((step) => !stepRunsOn(step, retry.failedStep!));
   return { ...order, steps: retry.runner === "same" ? [...failed, ...rest] : [...rest, ...failed] };
 }
 
@@ -1153,6 +1155,21 @@ export async function decideRoute(
     const { key } = step;
     // The step before passed the job on, so it needs no room there.
     releaseRunning();
+    // Through the balance: a machine leased on RelayRunner's account with the provider's adapter,
+    // on a label made for this job: for Balance, or a provider whose own subscription the workspace can't use.
+    // Never for public repos, as with sandboxes: a fork's pull request would spend the balance.
+    const leased = async (): Promise<RouteDecision | null> => {
+      if (!job.private) skipped.push({ key, reason: "public_repo" });
+      else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
+      else {
+        const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
+        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
+        if (pick && "refused" in pick)
+          skipped.push({ key, reason: "provider_refused", refused: pick.refused });
+        else skipped.push({ key, reason: "not_configured" });
+      }
+      return null;
+    };
     if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
     else if (step.skipped) skipped.push({ key, reason: "turned_off" });
     else if (step.methodDisabled) skipped.push({ key, reason: "method_disabled" });
@@ -1209,6 +1226,10 @@ export async function decideRoute(
         }
         return { runner: job.github[0], step: key, skipped, notInOrder };
       }
+    } else if (key === BALANCE_KEY) {
+      // Takes any private Linux job, since no relay input names it.
+      const picked = await leased();
+      if (picked) return picked;
     } else if (isSandboxProvider(key)) {
       // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
       // this job. Like machines, never for public repos: a fork's pull request would run in the
@@ -1230,21 +1251,6 @@ export async function decideRoute(
         } else skipped.push({ key, reason: "not_configured" });
       }
     } else {
-      // Through the balance: a machine leased on RelayRunner's account with the provider's adapter,
-      // on a label made for this job, when the workspace can't use its own subscription there.
-      // Never for public repos, as with sandboxes: a fork's pull request would spend the balance.
-      const leased = async (): Promise<RouteDecision | null> => {
-        if (!job.private) skipped.push({ key, reason: "public_repo" });
-        else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
-        else {
-          const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
-          if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-          if (pick && "refused" in pick)
-            skipped.push({ key, reason: "provider_refused", refused: pick.refused });
-          else skipped.push({ key, reason: "not_configured" });
-        }
-        return null;
-      };
       // A hosted provider has no API to ask whether it can take a job, so its step takes any job
       // that names one of its labels; another label would queue forever.
       const labels = job[key];

@@ -1,4 +1,6 @@
 import {
+  BALANCE_KEY,
+  BALANCE_STEP_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   hasListPrices,
   isSandboxProvider,
@@ -29,6 +31,8 @@ export const RUNNER_KEYS = [
   // Sandbox providers: RelayRunner starts the runner in the workspace's own account
   // (packages/providers/src/sandbox.ts).
   ...SANDBOX_PROVIDER_IDS,
+  // Whichever of RelayRunner's own provider accounts can take the job, paid from the balance.
+  BALANCE_KEY,
 ] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
@@ -36,11 +40,16 @@ export type RunnerKey = (typeof RUNNER_KEYS)[number];
 export const isRunnerKey = (key: unknown): key is RunnerKey =>
   (RUNNER_KEYS as readonly unknown[]).includes(key);
 
-/** The providers a workspace can disconnect: every runner cloud, not self-hosted or GitHub's own. */
-export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github">;
+/** The providers a workspace can disconnect: every runner cloud, not self-hosted, GitHub's own or Balance. */
+export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github" | typeof BALANCE_KEY>;
 
 export const isDisconnectable = (key: unknown): key is DisconnectableKey =>
-  key !== "machine" && key !== "github" && isRunnerKey(key);
+  key !== "machine" && key !== "github" && key !== BALANCE_KEY && isRunnerKey(key);
+
+/** Whether a step sends jobs to `provider`: its own step, or Balance for one of its providers. */
+export const stepRunsOn = (step: { key: RunnerKey }, provider: string) =>
+  step.key === provider ||
+  (step.key === BALANCE_KEY && (BALANCE_STEP_PROVIDERS as readonly string[]).includes(provider));
 
 /** A record with an entry for every provider. */
 export function byRunnerKey<T>(value: (key: RunnerKey) => T): Record<RunnerKey, T> {
@@ -74,7 +83,8 @@ export const BACKED_UP_JOBS = 3;
  * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
  * passes its jobs on.
  */
-export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+export const queuesJobs = (key: RunnerKey) =>
+  key !== "machine" && key !== BALANCE_KEY && !isSandboxProvider(key);
 
 /** A step's `maxWait` in minutes, or undefined without one. */
 export const maxWaitOf = (step: RunnerStep) =>
@@ -177,7 +187,13 @@ export const isUsableCount = <
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
-  key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
+  key === "machine"
+    ? "Self-hosted"
+    : key === "github"
+      ? "GitHub-hosted"
+      : key === BALANCE_KEY
+        ? "Balance"
+        : PROVIDERS[key].name,
 );
 
 /**
@@ -243,7 +259,7 @@ export const isPastFreeLimit = (step: RunnerStep) =>
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
   key === "machine"
     ? "self-hosted"
-    : isSandboxProvider(key)
+    : isSandboxProvider(key) || key === BALANCE_KEY
       ? `relayrunner-${key}`
       : PROVIDERS[key].example!,
 );

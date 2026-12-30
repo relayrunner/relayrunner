@@ -101,8 +101,11 @@ import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../l
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
+  BALANCE_KEY,
+  BALANCE_STEP_PROVIDERS,
   isLeaseProvider,
   isSandboxProvider,
+  sandboxCpus,
   type SandboxProviderId,
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
@@ -203,6 +206,7 @@ import {
   ROUTE_TTL_MS,
   type Candidate,
   type FreeMinutesCheck,
+  type SandboxPick,
   type HeldSlots,
   type JobStarters,
   type MachinePick,
@@ -2723,6 +2727,7 @@ export class Router extends AppObject {
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
   private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
+    if (key === BALANCE_KEY) return this.balancePick(db, job, cpus);
     if (isLeaseProvider(key)) {
       const runners = this.env.PROVIDER_RUNNER;
       if (job.batch || !runners) return null;
@@ -2739,6 +2744,26 @@ export class Router extends AppObject {
     const label = sandboxLabel(key, cpus, job.routeId ?? newRouteId());
     const running = await this.sandboxesHeld(key);
     return running >= max ? { label, full: { running, max } } : label;
+  }
+
+  // The Balance step's pick: the first of its providers that takes the job, else why they
+  // couldn't, or null when RelayRunner can reach none. Turning off a provider's Balance method (Admin ›
+  // Providers) takes it out.
+  private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
+    const catalog = await loadCatalog(db);
+    let refused: Awaited<ReturnType<SandboxPick>> = null;
+    for (const id of BALANCE_STEP_PROVIDERS) {
+      if (catalog.find((provider) => provider.id === id)?.methods.balance === false) continue;
+      // Too big for this provider.
+      if (sandboxCpus(id, cpus) === null) {
+        refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
+        continue;
+      }
+      const pick = await this.sandboxPick(db, job, id, cpus);
+      if (typeof pick === "string") return pick;
+      refused = pick ?? refused;
+    }
+    return refused;
   }
 
   // The sandboxes this workspace's picks have sent to a provider that haven't ended yet. A hold its

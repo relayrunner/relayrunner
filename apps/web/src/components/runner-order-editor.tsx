@@ -8,7 +8,7 @@ import {
   type DragEndEvent,
 } from "@dnd-kit/core";
 import { stepMethod, USAGE_METHODS, type UsageMethod } from "@relayrunner/providers/catalog";
-import { METHOD_LABELS, viaBalance } from "@/lib/usage-methods";
+import { balanceText, METHOD_LABELS, viaBalance } from "@/lib/usage-methods";
 import {
   SortableContext,
   arrayMove,
@@ -44,6 +44,8 @@ import {
   type RunningMax,
 } from "@relayrunner/runner-order";
 import {
+  BALANCE_KEY,
+  BALANCE_STEP_PROVIDERS,
   BILLING_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
@@ -58,6 +60,7 @@ import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ArrowDownIcon,
   ChevronDownIcon,
+  ChevronRightIcon,
   GripVerticalIcon,
   MoreHorizontalIcon,
   PlusIcon,
@@ -159,6 +162,7 @@ export function RunnerOrderEditor({
   rejectedTokens = [],
   oneJobProviders = [],
   lowBalance = [],
+  balanceSpend = null,
   installedApps = null,
   spend = null,
   waits = [],
@@ -198,6 +202,8 @@ export function RunnerOrderEditor({
   oneJobProviders?: readonly string[];
   /** Partner providers whose runner the balance can't cover, so their steps warn. */
   lowBalance?: readonly string[];
+  /** What the balance paid each provider this month, in millionths of a dollar, or null when unread. */
+  balanceSpend?: Record<string, number> | null;
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
   /**
@@ -392,10 +398,17 @@ export function RunnerOrderEditor({
                       tokenRejected={rejectedTokens.includes(step.key)}
                       oneJob={oneJobProviders.includes(step.key)}
                       balanceLow={
-                        lowBalance.includes(step.key) &&
-                        (isApiProvider(step.key) || viaBalance(step.key, installedApps))
+                        step.key === BALANCE_KEY
+                          ? balanceProviders().some((id) => lowBalance.includes(id))
+                          : lowBalance.includes(step.key) &&
+                            (isApiProvider(step.key) || viaBalance(step.key, installedApps))
                       }
-                      method={methods ? shownMethod(step.key, installedApps) : null}
+                      balanceSpend={balanceSpend}
+                      method={
+                        methods && step.key !== BALANCE_KEY
+                          ? shownMethod(step.key, installedApps)
+                          : null
+                      }
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -483,7 +496,15 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                {sandboxes.length > 0 && <DropdownMenuSeparator />}
+                {(apiOn || sandboxes.length > 0) && <DropdownMenuSeparator />}
+                {apiOn && (
+                  <AddItem
+                    runner={BALANCE_KEY}
+                    note="RelayRunner picks the provider"
+                    disabled={steps.some((step) => step.key === BALANCE_KEY)}
+                    onSelect={() => addStep(BALANCE_KEY)}
+                  />
+                )}
                 {sandboxes.map((id) => (
                   <AddItem
                     key={id}
@@ -792,6 +813,7 @@ function StepRow({
   tokenRejected,
   oneJob,
   balanceLow,
+  balanceSpend,
   spend,
   method,
   appMissing,
@@ -829,6 +851,8 @@ function StepRow({
   oneJob: boolean;
   /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
   balanceLow: boolean;
+  /** What the balance paid each provider this month, for the Balance step. */
+  balanceSpend: Record<string, number> | null;
   /** The usage method the step runs its provider through, or null for none to show. */
   method: UsageMethod | null;
   spend: ProviderSpend | null;
@@ -852,6 +876,8 @@ function StepRow({
     isDragging,
   } = useSortable({ id, disabled: !editable });
   const [limiting, setLimiting] = useState(false);
+  const [showProviders, setShowProviders] = useState(false);
+  const pool = step.key === BALANCE_KEY ? balanceProviders() : null;
   const running = maxRunningOf(step);
   const label = machineStepLabel(step);
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
@@ -924,7 +950,27 @@ function StepRow({
           <ProviderMark provider={step.key} />
           <div className="grid min-w-0">
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <h2 className="text-sm font-medium wrap-anywhere">{label}</h2>
+              <h2 className="text-sm font-medium wrap-anywhere">
+                {pool?.length ? (
+                  <button
+                    type="button"
+                    aria-expanded={showProviders}
+                    onClick={() => setShowProviders(!showProviders)}
+                    className="flex items-center gap-1 rounded focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                  >
+                    {label}
+                    <ChevronRightIcon
+                      aria-hidden
+                      className={cn(
+                        "size-3.5 text-muted-foreground transition-transform",
+                        showProviders && "rotate-90",
+                      )}
+                    />
+                  </button>
+                ) : (
+                  label
+                )}
+              </h2>
               {method && <StepMethod method={method} />}
             </div>
             {verdict?.state === "next" ? (
@@ -936,32 +982,50 @@ function StepRow({
               >
                 {skip}
               </span>
+            ) : pool ? (
+              <span className="truncate text-[11.5px] text-muted-foreground">
+                {pool.length === 0
+                  ? "No providers"
+                  : pool.length === 1
+                    ? "1 provider"
+                    : `${pool.length} providers`}
+              </span>
             ) : null}
           </div>
         </div>
         <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
-          <UsageCell
-            step={step}
-            account={account}
-            machines={machines}
-            free={free}
-            spend={spend}
-            byBalance={byBalance}
-          />
+          {pool ? (
+            <span className={MONO}>
+              {balanceSpend
+                ? `${balanceText(pool.reduce((sum, id) => sum + (balanceSpend[id] ?? 0), 0))} this month`
+                : "—"}
+            </span>
+          ) : (
+            <UsageCell
+              step={step}
+              account={account}
+              machines={machines}
+              free={free}
+              spend={spend}
+              byBalance={byBalance}
+            />
+          )}
         </div>
         <div className="min-w-0">
-          <CapCell
-            step={step}
-            editable={editable}
-            account={account}
-            limits={limits}
-            free={free}
-            byBalance={byBalance}
-            spend={spend}
-            onChange={onChange}
-            onResetSpend={onResetSpend}
-            onResetDay={onResetDay}
-          />
+          {!pool && (
+            <CapCell
+              step={step}
+              editable={editable}
+              account={account}
+              limits={limits}
+              free={free}
+              byBalance={byBalance}
+              spend={spend}
+              onChange={onChange}
+              onResetSpend={onResetSpend}
+              onResetDay={onResetDay}
+            />
+          )}
         </div>
         {editable ? (
           <DropdownMenu>
@@ -1025,6 +1089,22 @@ function StepRow({
           />
         )}
       </div>
+      {!!pool?.length && showProviders && (
+        <ul aria-label="Balance providers" className="divide-y border-t bg-muted/40">
+          {pool.map((id) => (
+            <li key={id} className={cn("grid items-center px-3 py-2", GRID)}>
+              <span />
+              <span className="flex min-w-0 items-center gap-2.5 pl-[1.875rem] text-[13px]">
+                <ProviderMark provider={id} />
+                {RUNNER_LABELS[id]}
+              </span>
+              <span className={MONO}>
+                {balanceSpend ? balanceText(balanceSpend[id] ?? 0) : "—"}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
       {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
         <div className="grid gap-1 pr-3 pb-2.5 pl-10 @min-[34rem]/order:pl-[4.5rem] text-xs text-muted-foreground">
           {notes.map((note) => (
@@ -1069,7 +1149,9 @@ function StepRow({
                 className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]"
               />
               <span>
-                {`Your balance is too low for ${label}, so the Router skips it.`}{" "}
+                {pool
+                  ? "Your balance is too low, so the Router skips this step."
+                  : `Your balance is too low for ${label}, so the Router skips it.`}{" "}
                 <Link to="/billing" className="text-go hover:text-go-hover">
                   Add funds
                 </Link>
@@ -1197,9 +1279,20 @@ function withoutSkipped(step: RunnerStep): RunnerStep {
   return rest;
 }
 
+/** The Balance step's providers, without ones whose Balance method operators turned off. */
+const balanceProviders = () =>
+  BALANCE_STEP_PROVIDERS.filter((id) => providerInfo(id).methods.balance !== false);
+
 /** Whether a step is a hosted provider the org hasn't installed. False when we can't tell. */
 function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
-  if (!installed || key === "machine" || key === "github" || isSandboxProvider(key)) return false;
+  if (
+    key === BALANCE_KEY ||
+    !installed ||
+    key === "machine" ||
+    key === "github" ||
+    isSandboxProvider(key)
+  )
+    return false;
   return !installed.includes(key) && !viaBalance(key, installed);
 }
 

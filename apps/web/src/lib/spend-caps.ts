@@ -1,4 +1,4 @@
-import type { HostedProviderId } from "@relayrunner/providers";
+import { BALANCE_KEY, type HostedProviderId } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isPastFreeLimit,
@@ -60,6 +60,7 @@ export function stepSpend(spend: ProviderSpend, step: RunnerStep, freeMinutes: n
 export function handoffText(prev: RunnerStep): string {
   if (prev.skipped) return "It's turned off, so jobs go on";
   if (prev.key === "machine") return "When every runner is busy or offline";
+  if (prev.key === BALANCE_KEY) return "When every provider is full, or the balance runs out";
   const label = RUNNER_LABELS[prev.key];
   const cap = capText(prev);
   const max = maxRunningOf(prev);

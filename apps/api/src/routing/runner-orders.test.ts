@@ -316,6 +316,21 @@ describe("a repo's own order through the API", () => {
     expect(await saved.json()).toMatchObject({ order: { steps } });
   });
 
+  test("Balance can only be added with the flag, and an order that has it still saves", async () => {
+    const { owner, order } = await setup();
+    const steps = [{ key: "balance" }, { key: "github" }];
+    const refused = await send(order(), owner, "PUT", { steps });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({ error: { code: "RUNNER_ORDER_INVALID" } });
+    env.FLAGS_ALL_ON = "on";
+    try {
+      expect((await send(order(), owner, "PUT", { steps })).status).toBe(200);
+    } finally {
+      delete env.FLAGS_ALL_ON;
+    }
+    expect((await send(order(), owner, "PUT", { steps: steps.toReversed() })).status).toBe(200);
+  });
+
   test("a repo outside the workspace is not found, and a DELETE must name one", async () => {
     const { owner, order } = await setup();
     expect((await send(order("someone/else"), owner, "GET")).status).toBe(404);

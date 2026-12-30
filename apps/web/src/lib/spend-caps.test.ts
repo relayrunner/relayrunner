@@ -232,6 +232,9 @@ describe("uncappedGitHubText", () => {
 describe("handoffText", () => {
   test("says what sends a job on, from how the step above is set up", () => {
     expect(handoffText({ key: "machine" })).toBe("When every runner is busy or offline");
+    expect(handoffText({ key: "balance" })).toBe(
+      "When every provider is full, or the balance runs out",
+    );
     expect(handoffText({ key: "github", limit: { percent: 100 } })).toBe(
       "Once GitHub-hosted's included minutes are used",
     );

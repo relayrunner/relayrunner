@@ -13,6 +13,7 @@ import {
   readRetrySettings,
   rejectUnsupportedStepFields,
   retrySettingsSchema,
+  type RunnerOrder,
   runnerOrderSchema,
   hasSpendLimit,
   isDisconnectable,
@@ -36,7 +37,7 @@ import {
   isIncludedMinutes,
   setIncludedMinutes,
 } from "../providers/minutes/included-minutes-setting.ts";
-import { evaluateFlags } from "../flags.ts";
+import { evaluateFlags, isFlagOn, isWorkspaceFlagOn } from "../flags.ts";
 import { workspaceTrial } from "../workspace-plan.ts";
 import { requireUser } from "../middleware/session.ts";
 import { requireCurrentMemberships, requireWorkspace } from "../middleware/workspace.ts";
@@ -55,7 +56,7 @@ import {
   saveRouterConfig,
   saveRepoRunnerOrder,
 } from "../routing/runner-orders.ts";
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
+import { BALANCE_KEY, HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import {
   resetProviderSpend,
   setResetDay,
@@ -273,6 +274,18 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ? await routerConfigOrder(c.var.db, id, name)
       : await resolveRunnerOrder(c.var.db, id, repo?.id);
     const previous = replaced && (await presentRunnerOrder(replaced));
+    // Balance isn't offered to everyone yet, like the balance itself (routes/balance.ts). An order that
+    // already has the step can still be edited.
+    const usesBalance = (steps: RunnerOrder["steps"]) => steps.some((s) => s.key === BALANCE_KEY);
+    if (
+      usesBalance(order.steps) &&
+      !(replaced && usesBalance(replaced.order.steps)) &&
+      !(await isFlagOn(c, "provider-api")) &&
+      !(await isWorkspaceFlagOn(c.env, "provider-api", id))
+    )
+      throw new AppError("RUNNER_ORDER_INVALID", {
+        message: "Balance isn't available in this workspace yet.",
+      });
     // A router config that doesn't exist yet has no version to compare.
     if (version !== undefined && version !== (previous?.version ?? "new")) {
       throw new AppError("RUNNER_ORDER_CHANGED");

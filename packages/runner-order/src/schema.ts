@@ -1,4 +1,5 @@
 import {
+  BALANCE_KEY,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
   SANDBOX_PROVIDER_IDS,
@@ -166,6 +167,8 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
   // connected on its provider page.
   z.object({ key: z.enum(SANDBOX_PROVIDER_IDS), skipped }),
+  // Balance: RelayRunner chooses the provider, and the workspace's balance pays.
+  z.object({ key: z.literal(BALANCE_KEY), skipped }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;
 
