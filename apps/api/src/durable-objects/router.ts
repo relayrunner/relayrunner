@@ -104,7 +104,6 @@ import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/provide
 import {
   BALANCE_KEY,
   BALANCE_STEP_PROVIDERS,
-  isLeaseProvider,
   isSandboxProvider,
   sandboxCpus,
   type SandboxProviderId,
@@ -913,13 +912,8 @@ export class Router extends AppObject {
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
     if (spendTrial) await this.markTrial(spendLimitKey(decision.step!), spendTrial);
-    // An API provider's runners are counted by the provider itself, which says full with a 429.
-    if (
-      decision.runner !== null &&
-      decision.step !== null &&
-      isSandboxProvider(decision.step) &&
-      !isLeaseProvider(decision.step)
-    )
+    // Balance's runners are counted by the provider itself, which says full with a 429.
+    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
         at: Date.now(),
@@ -2736,16 +2730,6 @@ export class Router extends AppObject {
   private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
     if (key === BALANCE_KEY) return this.balancePick(db, job, cpus);
-    if (isLeaseProvider(key)) {
-      const runners = this.env.PROVIDER_RUNNER;
-      if (job.batch || !runners) return null;
-      return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
-        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
-        route: (picked) => runners.getByName(picked.label).route(picked),
-        backoff: this.providerBackoff,
-        fits: (_provider, workspace) => holdFits(db, workspace),
-      });
-    }
     if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
@@ -2760,6 +2744,8 @@ export class Router extends AppObject {
   // Providers) takes it out.
   private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
     if (!(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
+    const runners = this.env.PROVIDER_RUNNER;
+    if (job.batch || !runners) return null;
     const catalog = await loadCatalog(db);
     let refused: Awaited<ReturnType<SandboxPick>> = null;
     for (const id of BALANCE_STEP_PROVIDERS) {
@@ -2769,7 +2755,13 @@ export class Router extends AppObject {
         refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
         continue;
       }
-      const pick = await this.sandboxPick(db, job, id, cpus);
+      const picked = { ...job, runAttempt: job.runAttempt ?? 1 };
+      const pick = await apiProviderPick(this.env, db, id, picked, cpus, {
+        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
+        route: (route) => runners.getByName(route.label).route(route),
+        backoff: this.providerBackoff,
+        fits: (_provider, workspace) => holdFits(db, workspace),
+      });
       if (typeof pick === "string") return pick;
       refused = pick ?? refused;
     }

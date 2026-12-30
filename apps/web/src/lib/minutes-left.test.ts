@@ -40,7 +40,6 @@ describe("minutesLeft", () => {
       ["machine", "checklane", "github", "groundbox", "depot", "github"],
       { checklane: free(1500), groundbox: free(300), jog: free(10) },
       [account("acme")],
-      null,
       NOW,
     );
     expect(rows.map(({ key, unit, minutes }) => [key, unit, minutes?.outAt])).toEqual([
@@ -61,7 +60,6 @@ describe("minutesLeft", () => {
         jog: unread("not_connected"),
       },
       [account("acme", { status: "not_available", quotaMinutes: null })],
-      null,
       NOW,
     );
     expect(rows.map(({ key, minutes }) => [key, minutes])).toEqual([
@@ -73,7 +71,7 @@ describe("minutesLeft", () => {
   });
 
   test("names each GitHub account when there's more than one", () => {
-    const rows = minutesLeft(["github"], {}, [account("acme"), account("ada")], null, NOW);
+    const rows = minutesLeft(["github"], {}, [account("acme"), account("ada")], NOW);
     expect(rows.map((row) => row.label)).toEqual(["GitHub-hosted · acme", "GitHub-hosted · ada"]);
   });
 });

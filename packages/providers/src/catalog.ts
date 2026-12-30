@@ -12,7 +12,7 @@ import {
   type ProviderInfo,
 } from "./index.ts";
 import { ADAPTER_IDS } from "@relayrunner/provider-catalog";
-import { isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
+import { BALANCE_KEY, isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
 
 /**
  * Whether users are offered a provider. Live: listed on the Providers page. Hidden: recognised
@@ -333,13 +333,12 @@ export function prefixProblem(
 }
 
 /**
- * The method a runner order step uses its provider: a Provider API provider runs on RelayRunner's
- * account and the balance, a sandbox provider on the workspace's connected key, and a hosted one
- * on the workspace's own subscription through its labels. Machines and GitHub have none.
+ * The method a runner order step uses its provider: a sandbox provider runs on the workspace's
+ * connected key, and a hosted one on the workspace's own subscription through its labels. Machines
+ * and GitHub have none, and neither does Balance, which checks each of its providers at the pick.
  */
 export function stepMethod(key: string): UsageMethod | null {
-  if (key === "machine" || key === "github") return null;
-  if (isApiProvider(key)) return "balance";
+  if (key === "machine" || key === "github" || key === BALANCE_KEY) return null;
   if (isSandboxProvider(key)) return "byok";
   return "subscription";
 }

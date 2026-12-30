@@ -62,12 +62,11 @@ describe("holds", () => {
       balanceMicros: amount * 2,
       heldMicros: amount * 2,
       spendableMicros: 0,
-      lowFor: ["mock", "pcplace", "boat", "groundbox"],
     });
 
     await closeHold(db, "a", "released", at);
     expect(await holdFits(db, "w-holds")).toBe(true);
-    expect((await readBalance(db, "w-holds")).lowFor).toEqual([]);
+    expect((await readBalance(db, "w-holds")).spendableMicros).toBeGreaterThan(0);
     expect(await placeHold(db, hold("c"))).toMatchObject({ placed: true });
   });
 

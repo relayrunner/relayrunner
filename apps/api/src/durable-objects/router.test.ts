@@ -1,9 +1,7 @@
 import { relayInputs } from "@relayrunner/runner-order";
-import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
-import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { createDb, schema } from "../db/index.ts";
 import { ProviderBusyError } from "../providers/connections/billing/types.ts";
@@ -2839,11 +2837,6 @@ describe("Router: hosted providers that can't see the repo", () => {
         { key: "groundbox", reason: "provider_no_access", access: { cause: "not_installed" } },
       ],
     });
-  });
-
-  test("every hosted provider with an adapter has its App checked, so it can fall to the balance", () => {
-    for (const id of LEASED_HOSTED_IDS) expect(APP_CHECKED).toContain(id);
-    expect(APP_CHECKED).toContain("boat");
   });
 
   test("a Boat job is skipped on the org without Boat's App", async () => {

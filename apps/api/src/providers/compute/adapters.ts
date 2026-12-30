@@ -13,7 +13,7 @@ import { providerApiCredentials } from "../connections/provider-api-config.ts";
 import { customerId, providerApiAccount } from "./provider-api.ts";
 
 // Every adapter in the catalog: a Provider API provider's, and a hosted runner cloud's that the
-// Router leases from when a workspace uses it through the balance (leasesHosted).
+// Balance step can lease from (leasesHosted).
 const ADAPTER_IDS = Object.keys(ADAPTERS) as AdapterId[];
 
 const adapterOf = (provider: string): ProviderAdapter<unknown> | null =>

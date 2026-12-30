@@ -7,7 +7,6 @@ import { QuotaMeter } from "@/components/quota-meter";
 import { Card } from "@/components/ui/card";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { nextToRunOut, minutesLeft } from "@/lib/minutes-left";
-import { useProviderApps } from "@/lib/provider-apps";
 import { runnerOrderQuery } from "@/lib/runners-page";
 import { shortDate, utcShortDate } from "@/lib/time-zone";
 
@@ -18,10 +17,9 @@ export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
   const order = useQuery(runnerOrderQuery(workspaceId)).data;
   const free = useQuery(allFreeMinutesQuery).data;
   const { usage } = useActionsUsage();
-  const installedApps = useProviderApps(workspaceId);
   if (!order || !free) return null;
   const keys = order.order.steps.map((step) => step.key);
-  const rows = minutesLeft(keys, free, usage?.accounts ?? [], installedApps, Date.now());
+  const rows = minutesLeft(keys, free, usage?.accounts ?? [], Date.now());
   if (rows.length === 0) return null;
   const next = nextToRunOut(rows);
   return (

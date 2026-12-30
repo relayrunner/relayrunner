@@ -334,6 +334,9 @@ describe("a repo's own order through the API", () => {
     }
     env.FLAGS_ALL_ON = "on";
     try {
+      // Its providers have no step of their own, with the flag or without it.
+      const own = await send(order(), owner, "PUT", { steps: [{ key: "mock" }] });
+      expect(own.status).toBe(400);
       expect((await send(order(), owner, "PUT", { steps })).status).toBe(200);
     } finally {
       delete env.FLAGS_ALL_ON;

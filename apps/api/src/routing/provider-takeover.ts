@@ -26,7 +26,7 @@
 
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import type { HostedProviderId } from "@relayrunner/providers";
-import { LEASED_HOSTED_IDS, type SandboxProviderId } from "@relayrunner/providers/sandbox";
+import { type SandboxProviderId } from "@relayrunner/providers/sandbox";
 import type { ProviderAccess } from "@relayrunner/activity";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts";
 
@@ -51,17 +51,10 @@ export const MAX_TAKEOVER_ATTEMPT = 3;
 // How long a provider's GitHub App installations are trusted for an account.
 export const APPS_TTL_MS = 5 * 60_000;
 // The providers whose GitHub App the Router checks is installed before sending a job there: the
-// ones whose slug APP_SLUG_PATTERNS is known to match from a real install, and every hosted
-// provider with an adapter, since a missing App is what sends its jobs to the balance instead
-// (routing.ts). A pattern that missed a provider's real slug would skip its App for every job,
-// so providers without an adapter are left to the takeover until their slug is confirmed.
-export const APP_CHECKED: readonly HostedProviderId[] = [
-  ...new Set<HostedProviderId>([
-    "blacksmith",
-    "groundbox",
-    ...(LEASED_HOSTED_IDS as readonly HostedProviderId[]),
-  ]),
-];
+// ones whose slug APP_SLUG_PATTERNS is known to match from a real install. A pattern that missed a
+// provider's real slug would skip it for every job, so the others are left to the takeover until
+// their slug is confirmed.
+export const APP_CHECKED: readonly HostedProviderId[] = ["blacksmith", "boat", "groundbox"];
 
 // What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
 // (it can't tell which relay routed the job, or the run was re-run too often), say how to.

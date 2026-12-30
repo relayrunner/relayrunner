@@ -7,8 +7,8 @@ import {
   useSensors,
   type DragEndEvent,
 } from "@dnd-kit/core";
-import { stepMethod, USAGE_METHODS, type UsageMethod } from "@relayrunner/providers/catalog";
-import { balanceText, METHOD_LABELS, viaBalance } from "@/lib/usage-methods";
+import { stepMethod, type UsageMethod } from "@relayrunner/providers/catalog";
+import { balanceText, METHOD_LABELS } from "@/lib/usage-methods";
 import {
   SortableContext,
   arrayMove,
@@ -49,10 +49,8 @@ import {
   BILLING_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
-  isApiProvider,
   isBillingProvider,
   isSandboxProvider,
-  SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
 import { useQueryClient } from "@tanstack/react-query";
@@ -161,7 +159,7 @@ export function RunnerOrderEditor({
   freeMinutes = {},
   rejectedTokens = [],
   oneJobProviders = [],
-  lowBalance = [],
+  balanceLow = false,
   balanceSpend = null,
   installedApps = null,
   spend = null,
@@ -200,8 +198,8 @@ export function RunnerOrderEditor({
   rejectedTokens?: readonly string[];
   /** Providers that get one job at a time, as no working key shows the account can run more. */
   oneJobProviders?: readonly string[];
-  /** Partner providers whose runner the balance can't cover, so their steps warn. */
-  lowBalance?: readonly string[];
+  /** The balance can't cover another runner, so the Balance step warns. */
+  balanceLow?: boolean;
   /** What the balance paid each provider this month, in millionths of a dollar, or null when unread. */
   balanceSpend?: Record<string, number> | null;
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
@@ -245,7 +243,6 @@ export function RunnerOrderEditor({
   const preview = previewRoute(steps, machines, accounts, freeMinutes, {
     spend,
     installedApps,
-    viaBalance: (key) => viaBalance(key, installedApps),
   });
   const limits = limitAvailability(accounts);
   // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
@@ -326,26 +323,14 @@ export function RunnerOrderEditor({
   const clouds = HOSTED_PROVIDER_IDS.filter(
     (id) => operator || providerInfo(id).status === "live" || steps.some((step) => step.key === id),
   );
-  // Behind `provider-api`, a cloud the balance pays for is ready to add without its GitHub app.
-  const byBalance = (id: HostedProviderId) => methods && viaBalance(id, installedApps);
   const connectedClouds = installedApps
-    ? clouds.filter((id) => installedApps.includes(id) || byBalance(id))
+    ? clouds.filter((id) => installedApps.includes(id))
     : clouds;
-  const otherClouds = installedApps
-    ? clouds.filter((id) => !installedApps.includes(id) && !byBalance(id))
-    : [];
-  // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
-  // behind `provider-modal`, and ones on RelayRunner's own account (the mock, PC Place), behind
-  // `provider-api`. PC Place is only offered once its balance method is on, and while it's Hidden
-  // only to operators, like the clouds above.
-  const apiOn = useFlag("provider-api");
-  const pcplace = providerInfo("pcplace");
-  const sandboxOn = {
-    modal: useFlag("provider-modal"),
-    mock: apiOn,
-    pcplace: apiOn && pcplace.methods.balance === true && (operator || pcplace.status === "live"),
-  };
-  const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
+  const otherClouds = installedApps ? clouds.filter((id) => !installedApps.includes(id)) : [];
+  // Balance is the only step paid from the balance. Modal starts its sandboxes in the workspace's own
+  // account.
+  const balanceOn = useFlag("provider-api");
+  const modalOn = useFlag("provider-modal");
 
   return (
     <div className="grid gap-5">
@@ -397,18 +382,9 @@ export function RunnerOrderEditor({
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
                       oneJob={oneJobProviders.includes(step.key)}
-                      balanceLow={
-                        step.key === BALANCE_KEY
-                          ? balanceProviders().some((id) => lowBalance.includes(id))
-                          : lowBalance.includes(step.key) &&
-                            (isApiProvider(step.key) || viaBalance(step.key, installedApps))
-                      }
+                      balanceLow={balanceLow && step.key === BALANCE_KEY}
                       balanceSpend={balanceSpend}
-                      method={
-                        methods && step.key !== BALANCE_KEY
-                          ? shownMethod(step.key, installedApps)
-                          : null
-                      }
+                      method={methods ? shownMethod(step.key) : null}
                       spend={spend}
                       appMissing={appMissing(step.key, installedApps)}
                       onChange={(next) =>
@@ -496,8 +472,8 @@ export function RunnerOrderEditor({
                   disabled={false}
                   onSelect={() => addStep("github")}
                 />
-                {(apiOn || sandboxes.length > 0) && <DropdownMenuSeparator />}
-                {apiOn && (
+                {(balanceOn || modalOn) && <DropdownMenuSeparator />}
+                {balanceOn && (
                   <AddItem
                     runner={BALANCE_KEY}
                     note="RelayRunner picks the provider"
@@ -505,23 +481,19 @@ export function RunnerOrderEditor({
                     onSelect={() => addStep(BALANCE_KEY)}
                   />
                 )}
-                {sandboxes.map((id) => (
+                {modalOn && (
                   <AddItem
-                    key={id}
-                    runner={id}
-                    note={id === "modal" ? "Sandboxes in your own Modal account" : undefined}
-                    method={id === "modal" ? undefined : "balance"}
-                    hidden={id === "pcplace" && providerInfo(id).status !== "live"}
-                    disabled={steps.some((step) => step.key === id)}
-                    onSelect={() => addStep(id)}
+                    runner="modal"
+                    note="Sandboxes in your own Modal account"
+                    disabled={steps.some((step) => step.key === "modal")}
+                    onSelect={() => addStep("modal")}
                   />
-                ))}
+                )}
                 {connectedClouds.length > 0 && <DropdownMenuSeparator />}
                 {connectedClouds.map((id) => (
                   <AddItem
                     key={id}
                     runner={id}
-                    method={byBalance(id) ? "balance" : undefined}
                     hidden={operator && providerInfo(id).status !== "live"}
                     disabled={false}
                     onSelect={() => addStep(id)}
@@ -883,10 +855,8 @@ function StepRow({
   const free = isFreeMinutesProvider(step.key) ? (freeMinutes[step.key] ?? null) : null;
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
-  // Through the balance, the provider's own free minutes don't apply, so they aren't warned about.
-  const byBalance = method === "balance";
   const warning =
-    (limited && isFreeMinutesProvider(step.key) && !byBalance
+    (limited && isFreeMinutesProvider(step.key)
       ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);
@@ -1007,7 +977,6 @@ function StepRow({
               machines={machines}
               free={free}
               spend={spend}
-              byBalance={byBalance}
             />
           )}
         </div>
@@ -1019,7 +988,6 @@ function StepRow({
               account={account}
               limits={limits}
               free={free}
-              byBalance={byBalance}
               spend={spend}
               onChange={onChange}
               onResetSpend={onResetSpend}
@@ -1149,9 +1117,7 @@ function StepRow({
                 className="mt-px size-3.5 shrink-0 text-[var(--rr-run)]"
               />
               <span>
-                {pool
-                  ? "Your balance is too low, so the Router skips this step."
-                  : `Your balance is too low for ${label}, so the Router skips it.`}{" "}
+                Your balance is too low, so the Router skips this step.{" "}
                 <Link to="/billing" className="text-go hover:text-go-hover">
                   Add funds
                 </Link>
@@ -1164,17 +1130,10 @@ function StepRow({
   );
 }
 
-/**
- * The usage method a step runs through, worth naming: a provider used only by subscription is
- * the usual case and says nothing, so it shows none.
- */
-function shownMethod(key: string, installedApps: HostedProviderId[] | null): UsageMethod | null {
-  if (viaBalance(key, installedApps)) return "balance";
+/** The usage method a step runs through, when it's worth naming: a subscription is the usual case. */
+function shownMethod(key: string): UsageMethod | null {
   const method = stepMethod(key);
-  if (!method) return null;
-  const { methods } = providerInfo(key);
-  const others = USAGE_METHODS.some((m) => m !== method && methods[m] === true);
-  return method === "subscription" && !others ? null : method;
+  return method === "subscription" ? null : method;
 }
 
 /** Beside a provider step's name: how the Router pays for its jobs there. */
@@ -1293,7 +1252,7 @@ function appMissing(key: RunnerKey, installed: HostedProviderId[] | null) {
     isSandboxProvider(key)
   )
     return false;
-  return !installed.includes(key) && !viaBalance(key, installed);
+  return !installed.includes(key);
 }
 
 const n = (x: number) => Math.round(x).toLocaleString("en-US");
@@ -1414,15 +1373,12 @@ function UsageCell({
   machines,
   free,
   spend,
-  byBalance,
 }: {
   step: RunnerStep;
   account: AccountUsage | null;
   machines: Machine[] | null;
   free: FreeMinutes | null;
   spend: ProviderSpend | null;
-  /** The step runs through the workspace balance, where the provider's free minutes don't count. */
-  byBalance: boolean;
 }) {
   if (step.key === "machine") return <Slots machines={machines} runners={step.runners} />;
   const cap = capOf(step);
@@ -1454,9 +1410,9 @@ function UsageCell({
   }
   const spent =
     spend && !isSandboxProvider(step.key)
-      ? (stepSpend(spend, step, byBalance ? 0 : minutesLeftOut(step.key, free)) ?? 0)
+      ? (stepSpend(spend, step, minutesLeftOut(step.key, free)) ?? 0)
       : null;
-  if (isFreeMinutesProvider(step.key) && !byBalance) {
+  if (isFreeMinutesProvider(step.key)) {
     const reason = free?.reason;
     if (cap.kind === "usd")
       return spent === null ? <Spent spent={null} /> : <DollarBar spent={spent} cap={cap.usd} />;
@@ -1630,7 +1586,6 @@ function CapCell({
   account,
   limits,
   free,
-  byBalance,
   spend,
   onChange,
   onResetSpend,
@@ -1641,8 +1596,6 @@ function CapCell({
   account: AccountUsage | null;
   limits: LimitAvailability;
   free: FreeMinutes | null;
-  /** The step runs through the workspace balance, so it caps dollars, not free minutes. */
-  byBalance: boolean;
   spend: ProviderSpend | null;
   onChange: (step: RunnerStep) => void;
   onResetSpend: () => Promise<unknown>;
@@ -1651,7 +1604,7 @@ function CapCell({
   const cap = capOf(step);
   const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
   if (step.key === "machine") return text;
-  const options = capOptions(step, account, limits, free, byBalance);
+  const options = capOptions(step, account, limits, free);
   if (!editable || (!options.zero.allowed && !options.usd)) return text;
   return (
     <Popover>
@@ -1709,7 +1662,6 @@ function capOptions(
   account: AccountUsage | null,
   limits: LimitAvailability,
   free: FreeMinutes | null,
-  byBalance: boolean,
 ): CapOptions {
   if (step.key === "github")
     return {
@@ -1725,7 +1677,7 @@ function capOptions(
       unread: false,
       noun: "included",
     };
-  if (isFreeMinutesProvider(step.key) && !byBalance) {
+  if (isFreeMinutesProvider(step.key)) {
     const label = RUNNER_LABELS[step.key];
     const none = noFreeMinutes(free);
     const connected = free && free.reason !== "not_connected";

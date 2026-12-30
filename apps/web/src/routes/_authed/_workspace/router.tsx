@@ -244,7 +244,7 @@ function RouterPage() {
             freeMinutes={freeMinutes}
             rejectedTokens={connections?.rejected}
             oneJobProviders={connections?.oneJob}
-            lowBalance={balance?.lowFor}
+            balanceLow={!!balance && balance.spendableMicros <= 0}
             balanceSpend={
               paid &&
               Object.fromEntries(
