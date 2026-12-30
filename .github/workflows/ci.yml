@@ -82,19 +82,20 @@ jobs:
       - run: pnpm --filter @relayrunner/site build:site && pnpm --filter @relayrunner/site seo-check
         if: steps.site.outputs.changed == 'true'
 
-  # Branch protection requires this exact name. A skipped dependency must fail the check too.
+  # Branch protection requires this name. GitHub accepts a skipped job, so skip the
+  # reporting runner only when all four results passed. A skipped dependency fails it.
   check:
     name: Lint, type-check, and test
     needs: [tests, types, lint, site]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
+    if: >-
+      always() && (needs.tests.result != 'success' || needs.types.result != 'success' ||
+      needs.lint.result != 'success' || needs.site.result != 'success')
+    runs-on: ubuntu-slim
     steps:
-      - name: Require every check to pass
+      - name: Report the unsuccessful checks
         run: |
-          test "${{ needs.tests.result }}" = success
-          test "${{ needs.types.result }}" = success
-          test "${{ needs.lint.result }}" = success
-          test "${{ needs.site.result }}" = success
+          echo "::error::Tests ${{ needs.tests.result }}, types ${{ needs.types.result }}, lint and dashboard ${{ needs.lint.result }}, site ${{ needs.site.result }}"
+          exit 1
 
   demo:
     name: Check the public demo (${{ matrix.shard }}/${{ strategy.job-total }})
@@ -218,11 +219,14 @@ jobs:
       - name: Check for CLI or Mac app changes
         id: mac
         run: bash scripts/ci-changed.sh apps/cli apps/mac
-      # A step runs the container, rather than the job, so a run that skips the tests doesn't pull
-      # it. It's Docker Hub's official image through Google's mirror: anonymous pulls from Docker Hub
-      # hit its rate limit (429) on shared runner IPs.
+      # Pull the Swift image only on runners that don't ship the toolchain.
       - name: swift test
         if: steps.mac.outputs.changed == 'true'
-        run: >-
-          docker run --rm --volume "$GITHUB_WORKSPACE:/repo" --workdir /repo/apps/mac
-          mirror.gcr.io/library/swift:6.1-noble swift test
+        working-directory: apps/mac
+        run: |
+          if command -v swift >/dev/null; then
+            swift test
+          else
+            docker run --rm --volume "$GITHUB_WORKSPACE:/repo" --workdir /repo/apps/mac \
+              mirror.gcr.io/library/swift:6.1-noble swift test
+          fi
