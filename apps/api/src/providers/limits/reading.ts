@@ -3,10 +3,12 @@
 import type { Env } from "../../env.ts";
 import { log } from "../../log.ts";
 import type { GroundboxAccount } from "../connections/billing/groundbox.ts";
+import type { AvreaAccount } from "./avrea.ts";
 import type { JogAccount } from "./jog.ts";
 import type { AccountReading } from "./types.ts";
 
 interface ReadAccounts {
+  avrea: AvreaAccount;
   groundbox: GroundboxAccount;
   jog: JogAccount;
 }

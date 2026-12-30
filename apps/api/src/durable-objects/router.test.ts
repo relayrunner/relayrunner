@@ -9,6 +9,7 @@ import { createDb, schema } from "../db/index.ts";
 import { ProviderBusyError } from "../providers/connections/billing/types.ts";
 import type { GroundboxAccount } from "../providers/connections/billing/groundbox.ts";
 import { sealToken } from "../providers/connections/provider-tokens.ts";
+import { avrea } from "../providers/limits/avrea.ts";
 import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
 import { groundbox } from "../providers/limits/groundbox.ts";
@@ -872,6 +873,33 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.providerAccount("w1", "groundbox")).toMatchObject({ ok: true });
       expect(await router.route(hosted(2))).toMatchObject({ step: "github" });
       expect(readAccount).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("an Avrea step", () => {
+    const hosted = (runId: number) => ({
+      ...job(runId),
+      ...relayInputs({ avrea: ["avrea-ubuntu-latest"], github: ["ubuntu-latest"] }),
+    });
+
+    test("is skipped past its minutes limit, and takes every job when Avrea can't be read", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await connect("avrea");
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(
+          JSON.stringify({ steps: [{ key: "avrea", limit: { percent: 50 } }, { key: "github" }] }),
+        )
+        .run();
+      const freeMinutes = { total: 3000, used: 2000, periodStart: null };
+      const readAccount = vi.spyOn(avrea, "readAccount").mockResolvedValue({ freeMinutes });
+      expect(await router.route(hosted(1))).toMatchObject({
+        step: "github",
+        skipped: [{ key: "avrea", reason: "minutes_limit", minutes: { usedMinutes: 2000 } }],
+      });
+      readAccount.mockRejectedValue(new Error("503"));
+      const fresh = new Router(state.ctx as never, env);
+      expect(await fresh.route(hosted(2))).toMatchObject({ step: "avrea" });
+      readAccount.mockRestore();
     });
   });
 

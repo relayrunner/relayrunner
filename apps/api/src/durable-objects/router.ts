@@ -28,11 +28,6 @@ import {
   boatTakesPublicRun,
   readBoatPublicRepos,
 } from "../providers/connections/boat-public-repos.ts";
-import {
-  type AvreaReading,
-  avreaMinutes,
-  readAvreaMinutes,
-} from "../providers/connections/avrea-account.ts";
 import { ProviderAccounts } from "../providers/limits/accounts.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
 import { AppObject } from "./app-object.ts";
@@ -427,7 +422,6 @@ export class Router extends AppObject {
   private boatStarts = new StartBudget();
   // Each workspace's Boat public-repo setting, per GitHub account.
   private boatPublic = new Recent<string, BoatPublicRepos | null>(1_000);
-  private avrea = new Recent<string, AvreaReading>(1_000);
   // The accounts of the providers in src/providers/limits.
   private accounts = new ProviderAccounts(this.env, this.ctx.storage);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
@@ -744,14 +738,6 @@ export class Router extends AppObject {
 
   private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
-    // The same for Avrea's free minutes, when the workspace connected Avrea.
-    const avreaReading = () =>
-      this.avrea.get(
-        job.workspaceId,
-        SPEND_TTL_MS,
-        () => readAvreaMinutes(this.env, db, job.workspaceId),
-        (reading) => reading.ok || reading.reason !== "read_failed",
-      );
     // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
     const oldLimits = new Set<HostedProviderId>();
     const accountLimits = async (key: HostedProviderId) => {
@@ -809,18 +795,12 @@ export class Router extends AppObject {
     );
     const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
     const fallback = hasLaterStep(walk, job);
-    // What a connected provider says about its own free minutes, null when none does.
-    const reportedMinutes: FreeMinutesCheck = async (key) => {
-      const account = await accountLimits(key);
-      if (account) return account.freeMinutes ?? null;
-      return key === "avrea" ? avreaMinutes(await avreaReading()) : null;
-    };
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
-    // sync lands; Groundbox's, and a connected Jog's, come from their accounts.
+    // sync lands; Groundbox's, Avrea's and a connected Jog's come from their accounts.
     // Checklane's, and Jog's without a connection, are the job's own account's, from its spend, which a
     // minute-old read covers.
     const freeMinutes: FreeMinutesCheck = async (key) => {
-      const reported = await reportedMinutes(key);
+      const reported = (await accountLimits(key))?.freeMinutes ?? null;
       // Only Groundbox's and Avrea's own counts: without a connection, a minutes limit there doesn't
       // hold jobs back.
       if (reported || key === "groundbox" || key === "avrea") return reported;
@@ -858,7 +838,7 @@ export class Router extends AppObject {
       async (key, { once = false, pastFree }) => {
         const free =
           pastFree && isFreeMinutesProvider(key)
-            ? ((await reportedMinutes(key))?.quotaMinutes ?? usualFreeMinutes(key))
+            ? ((await accountLimits(key))?.freeMinutes?.quotaMinutes ?? usualFreeMinutes(key))
             : 0;
         // Kept per count of free minutes, so a failed read of a provider's account only holds its
         // step back until the account reads again.

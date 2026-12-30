@@ -1,11 +1,13 @@
 import { describe, expect, test } from "vitest";
-import { freeMinutesOf } from "./billing/avrea.ts";
-import { type AvreaReading, avreaMinutes, avreaMinutesView } from "./avrea-account.ts";
+import { freeMinutesOf } from "../connections/billing/avrea.ts";
+import type { AvreaAccount } from "../limits/avrea.ts";
+import type { AccountReading } from "../limits/types.ts";
+import { avreaMinutesView } from "./avrea-minutes.ts";
 
-const reading = (used = 1200, total = 3000): AvreaReading => ({
+const reading = (used = 1200, total = 3000): AccountReading<AvreaAccount> => ({
   ok: true,
   readAt: Date.parse("2026-12-18T12:00:00Z"),
-  freeMinutes: { total, used, periodStart: "2026-12-01T00:00:00.000Z" },
+  account: { freeMinutes: { total, used, periodStart: "2026-12-01T00:00:00.000Z" } },
 });
 
 describe("freeMinutesOf", () => {
@@ -49,25 +51,6 @@ describe("freeMinutesOf", () => {
   });
 });
 
-describe("avreaMinutes", () => {
-  test("is Avrea's own count, with no runway to leave", () => {
-    expect(avreaMinutes(reading())).toEqual({
-      status: "ok",
-      accountLogin: "",
-      quotaMinutes: 3000,
-      usedMinutes: 1200,
-      burnRatePerHour: null,
-    });
-  });
-
-  test("never holds jobs back without a count", () => {
-    expect(avreaMinutes(null)).toBeNull();
-    expect(avreaMinutes({ ok: false, reason: "not_connected" })).toBeNull();
-    expect(avreaMinutes({ ok: false, reason: "read_failed" })).toBeNull();
-    expect(avreaMinutes({ ok: true, readAt: 0, freeMinutes: null })).toBeNull();
-  });
-});
-
 describe("avreaMinutesView", () => {
   const now = Date.parse("2026-12-18T12:00:00Z");
 
@@ -93,7 +76,9 @@ describe("avreaMinutesView", () => {
     expect(avreaMinutesView({ ok: false, reason: "token_rejected" }, now).reason).toBe(
       "token_rejected",
     );
-    expect(avreaMinutesView({ ok: true, readAt: now, freeMinutes: null }, now)).toMatchObject({
+    expect(
+      avreaMinutesView({ ok: true, readAt: now, account: { freeMinutes: null } }, now),
+    ).toMatchObject({
       status: "not_available",
       reason: "no_free_minutes",
     });

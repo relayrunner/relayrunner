@@ -9,7 +9,7 @@ import { jogMinutesView, spendMinutes } from "../minutes/spend-minutes.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { accountReading } from "../limits/reading.ts";
 import { groundboxMinutesView } from "../minutes/groundbox-minutes.ts";
-import { avreaMinutesView, readAvreaMinutes } from "../connections/avrea-account.ts";
+import { avreaMinutesView } from "../minutes/avrea-minutes.ts";
 import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { isCatalogProvider, loadCatalog } from "../catalog/provider-catalog.ts";
@@ -141,10 +141,10 @@ export const providerRoutes = new Hono<AppEnv>()
     ]);
     return c.json(jogMinutesView(reading, estimate));
   })
-  // The Router's Avrea step: its free-tier minutes this period, read live from the workspace's
+  // The Router's Avrea step: its free-tier minutes this period, from the workspace's
   // Avrea connection, or why they can't be.
   .get("/avrea/minutes", requireUser, requireWorkspace, async (c) =>
-    c.json(avreaMinutesView(await readAvreaMinutes(c.env, c.var.db, c.var.workspace.id))),
+    c.json(avreaMinutesView(await accountReading(c.env, c.var.workspace.id, "avrea"))),
   )
   // The Router's Groundbox step: its free minutes this month and whether it's holding jobs, from
   // the workspace's Groundbox connection, or why they can't be.
