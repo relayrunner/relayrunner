@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated December 27, 2026</p>
+      <p class="updated">Last updated December 30, 2026</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -225,6 +225,11 @@ const site = Astro.site!.origin;
         <li>
           To send occasional product emails, such as new features and runner providers. Every one
           has an unsubscribe link.
+        </li>
+        <li>
+          To tell workspaces when a runner provider is having trouble for others too. We combine job
+          results from many workspaces into one rounded percentage, which never names a workspace,
+          repository or person, or shows a single workspace's numbers.
         </li>
         <li>To see which features are used and where setup gets stuck, unless you turn it off.</li>
         <li>To keep the service secure, fix problems and prevent abuse.</li>

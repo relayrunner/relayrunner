@@ -8,19 +8,22 @@
  * it stores them.
  */
 import { environmentFor } from "./environments.ts";
-import { inWorkspace, PICK } from "./job-sql.ts";
-import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
+import { type AskElsewhere, hostedPlatform, troubleElsewhere } from "./elsewhere.ts";
+import { inWorkspace, NOT_PICKED_UP, PICK } from "./job-sql.ts";
+import { and, eq, inArray, or, type SQL, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { AppError } from "@relayrunner/errors";
+import { SHAPE_PLATFORM_NAMES } from "@relayrunner/providers";
 import { jobAnnotations, jobLogTail } from "../github/actions-api.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
 import { userCanReadRepo } from "../github/repos-api.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { Recent } from "../recent.ts";
 import { userGitHubId } from "../github/memberships.ts";
+import { DAY_MS } from "../time.ts";
 import { failureCauseOf } from "../ai/failure-cause.ts";
-import type { JobFailure, RunFailures } from "@relayrunner/api-types";
+import type { JobFailure, NoRunner, RunFailures } from "@relayrunner/api-types";
 
 const timing = schema.jobTiming;
 
@@ -56,7 +59,17 @@ export function logExcerpt(text: string): string[] {
   return excerpt;
 }
 
-// The workspace's failed jobs that match `where`, with what readFailure needs.
+// GitHub's annotation on a job it cancelled because none of its hosted runners took it. A person or a
+// concurrency group can cancel a job that waited as long, so only this says GitHub gave up.
+const NOT_ACQUIRED = /not acquired by runner of type hosted/i;
+// Its notice that it's short of a kind of runner. Jobs that got one after a wait can have it too.
+const CAPACITY = /due to capacity constraints/i;
+
+const UNCLAIMED = and(eq(timing.conclusion, "cancelled"), NOT_PICKED_UP);
+
+// The workspace's failed jobs that match `where`, with what readFailure needs. GitHub calls a job it
+// found no runner for cancelled, so the cancelled ones no runner took are here too; whether GitHub
+// gave up on them is only known once their annotations are read (gaveUp).
 // `scope` limits the rows to a workspace's (inWorkspace) or a machine's (eq on machineId).
 function failedJobs(db: Db, scope: SQL, ...where: SQL[]) {
   return db
@@ -69,12 +82,15 @@ function failedJobs(db: Db, scope: SQL, ...where: SQL[]) {
       conclusion: timing.conclusion,
       labels: timing.labels,
       runnerGroupName: timing.runnerGroupName,
+      queuedAt: timing.queuedAt,
       startedAt: timing.startedAt,
+      completedAt: timing.completedAt,
+      runnerName: timing.runnerName,
       ranSteps: timing.ranSteps,
       failedStep: timing.failedStep,
     })
     .from(timing)
-    .where(and(...where, inArray(timing.conclusion, FAILED_CONCLUSIONS), scope));
+    .where(and(...where, or(inArray(timing.conclusion, FAILED_CONCLUSIONS), UNCLAIMED), scope));
 }
 type FailedRow = Awaited<ReturnType<typeof failedJobs>>[number];
 
@@ -82,7 +98,11 @@ type FailedRow = Awaited<ReturnType<typeof failedJobs>>[number];
 // Held in this isolate's memory only, never written anywhere.
 const RECENT_MS = 10 * 60_000;
 const access = new Recent<string, boolean>(500);
-const failures = new Recent<number, Omit<JobFailure, "cause">>(200);
+// Without what changes after the read: the model's cause, and how other workspaces are doing.
+type StoredFailure = Omit<JobFailure, "cause" | "noRunner"> & {
+  noRunner: Omit<NoRunner, "elsewherePercent"> | null;
+};
+const failures = new Recent<number, StoredFailure | null | undefined>(200);
 
 /** Forgets every read kept above, for tests. */
 export function forgetRecentFailures() {
@@ -135,24 +155,75 @@ async function requireRepoAccess(db: Db, userId: string, row: FailedRow, github:
 // 24.04", show on every job with the label and say nothing about why one failed.
 const IMAGE_NOTICE = /\b(?:ubuntu|windows|macos)-latest\b.*\b(?:migrat|redirect)/i;
 
-/** One failed job with what GitHub says about it. A log GitHub no longer has is null. */
-async function readFailure(
-  github: Installation,
-  row: FailedRow,
-): Promise<Omit<JobFailure, "cause">> {
+// Whether no runner took the job, so it has no log to read.
+const unclaimed = (row: FailedRow) => row.conclusion === "cancelled" && !row.runnerName;
+
+const platformNames: Record<string, string> = SHAPE_PLATFORM_NAMES;
+
+/** Why GitHub gave up on a job no runner took, or null when its annotations don't say it did. */
+function gaveUp(row: FailedRow, annotations: string[]): StoredFailure["noRunner"] {
+  if (!annotations.some((message) => NOT_ACQUIRED.test(message))) return null;
+  const { queuedAt, completedAt } = row;
+  return {
+    waitedMs: queuedAt && completedAt ? completedAt.getTime() - queuedAt.getTime() : null,
+    capacity: annotations.some((message) => CAPACITY.test(message)),
+    platform: platformNames[hostedPlatform(row.labels)?.platform ?? ""] ?? null,
+  };
+}
+
+/**
+ * One failed job with what GitHub says about it. A log GitHub no longer has is null. Null for a
+ * cancelled job that GitHub didn't give up on (a person or a concurrency group ended it), and
+ * undefined when GitHub couldn't be asked.
+ */
+async function readFailure(github: Installation, row: FailedRow) {
+  const job = { id: row.id, name: row.name, conclusion: row.conclusion! };
+  if (unclaimed(row)) return readUnclaimed(github, row, job);
   await github.headroom();
   const details = await failureDetails(await github.token(), row.repositoryFullName, row.id);
   const where = row.startedAt ? environmentFor(row.labels, row.runnerGroupName, null) : null;
   return {
-    id: row.id,
-    name: row.name,
-    conclusion: row.conclusion!,
+    ...job,
     runner: where?.label ?? null,
     runnerFailed: row.ranSteps === false,
     failedStep: row.failedStep,
     ...details,
+    noRunner: null,
   };
 }
+
+// GitHub only gives up on its own runners. A label no provider is known by can be one of those.
+const onGitHub = (row: FailedRow) =>
+  (hostedPlatform(row.labels)?.provider ?? "github") === "github";
+
+async function readUnclaimed(
+  github: Installation,
+  row: FailedRow,
+  job: Pick<JobFailure, "id" | "name" | "conclusion">,
+): Promise<StoredFailure | null | undefined> {
+  if (!onGitHub(row)) return null;
+  await github.headroom();
+  const token = await github.token();
+  const read = await jobAnnotations(token, row.repositoryFullName, row.id).catch(() => undefined);
+  if (!read) return undefined;
+  const noRunner = gaveUp(row, read);
+  if (!noRunner) return null;
+  return {
+    ...job,
+    runner: environmentFor(row.labels, row.runnerGroupName, null).label,
+    runnerFailed: false,
+    failedStep: null,
+    annotations: usefulAnnotations(read),
+    log: [],
+    noRunner,
+  };
+}
+
+const usefulAnnotations = (annotations: string[]) =>
+  annotations
+    .filter((message) => !IMAGE_NOTICE.test(message))
+    .slice(0, MAX_ANNOTATIONS)
+    .map((message) => message.slice(0, MAX_LINE_CHARS));
 
 /** A failed job's annotations and log excerpt from GitHub. A log GitHub no longer has is null. */
 export async function failureDetails(token: string, repo: string, jobId: number) {
@@ -161,10 +232,7 @@ export async function failureDetails(token: string, repo: string, jobId: number)
     jobLogTail(token, repo, jobId, TAIL_BYTES).catch(() => null),
   ]);
   return {
-    annotations: annotations
-      .filter((message) => !IMAGE_NOTICE.test(message))
-      .slice(0, MAX_ANNOTATIONS)
-      .map((message) => message.slice(0, MAX_LINE_CHARS)),
+    annotations: usefulAnnotations(annotations),
     log: log === null ? null : logExcerpt(log),
   };
 }
@@ -172,19 +240,33 @@ export async function failureDetails(token: string, repo: string, jobId: number)
 // A read that came back without its log may have hit a passing error, so it isn't kept. The cause
 // is asked for after, since ai_cache already keeps answers and AI can be turned off meanwhile.
 async function failureRead(
+  ask: AskElsewhere,
   env: Env,
   workspaceId: string | null,
   github: Installation,
   row: FailedRow,
-): Promise<JobFailure> {
+): Promise<JobFailure | null> {
   const failure = await failures.get(
     row.id,
     RECENT_MS,
     () => readFailure(github, row),
-    (read) => read.log !== null,
+    (read) => read !== undefined && read?.log !== null,
   );
+  if (!failure) return null;
+  if (failure.noRunner) {
+    const elsewherePercent = await notPickedUpElsewhere(ask, row);
+    return { ...failure, cause: null, noRunner: { ...failure.noRunner, elsewherePercent } };
+  }
   const cause = workspaceId ? await failureCauseOf(env, workspaceId, failure) : null;
-  return { ...failure, cause };
+  return { ...failure, noRunner: null, cause };
+}
+
+// How other workspaces' jobs on the same runners are doing. That's about the last day, so it says
+// nothing about a job from before it.
+async function notPickedUpElsewhere(ask: AskElsewhere, row: FailedRow) {
+  const on = hostedPlatform(row.labels);
+  if (!on || !row.completedAt || Date.now() - row.completedAt.getTime() > DAY_MS) return null;
+  return ask(on, row.installationId, "gave-up");
 }
 
 /** The failed jobs of one of the workspace's run attempts, with what GitHub says about each. */
@@ -203,17 +285,29 @@ export async function runFailures(
     eq(timing.repositoryId, run.repositoryId),
     sql`not ${PICK}`,
   ).orderBy(timing.completedAt);
-  const read = rows.slice(0, MAX_JOBS);
+  // Jobs no runner took come last, so ones that were only cancelled don't take a failed job's place.
+  const failed = rows.filter((row) => !unclaimed(row));
+  const cancelled = rows.filter((row) => unclaimed(row) && onGitHub(row));
+  const read = [...failed, ...cancelled].slice(0, MAX_JOBS);
   if (read.length === 0) return { jobs: [], more: 0 };
   const github = installation(env, read[0]!.installationId);
-  await requireRepoAccess(db, userId, read[0]!, github);
-  const jobs = await Promise.all(read.map((row) => failureRead(env, workspaceId, github, row)));
-  return { jobs, more: rows.length - read.length };
+  const ask = troubleElsewhere(db);
+  const reads = requireRepoAccess(db, userId, read[0]!, github).then(() =>
+    Promise.all(read.map((row) => failureRead(ask, env, workspaceId, github, row))),
+  );
+  // When nothing failed, not being able to ask about the cancelled jobs isn't an error.
+  const answers = await (failed.length ? reads : reads.catch(() => []));
+  const jobs = answers.filter((job) => job !== null);
+  // The cancelled jobs left out only count when GitHub gave up on one that was read.
+  const listed = jobs.some((job) => job.noRunner)
+    ? failed.length + cancelled.length
+    : failed.length;
+  return { jobs, more: Math.max(0, listed - read.length) };
 }
 
 /**
  * Why one of the workspace's jobs failed, for its panel in History. Null when the job isn't the
- * workspace's or didn't fail.
+ * workspace's, didn't fail, or was cancelled for another reason than GitHub finding no runner.
  */
 export async function jobFailure(
   db: Db,
@@ -226,7 +320,7 @@ export async function jobFailure(
   if (!row) return null;
   const github = installation(env, row.installationId);
   await requireRepoAccess(db, userId, row, github);
-  return failureRead(env, workspaceId, github, row);
+  return failureRead(troubleElsewhere(db), env, workspaceId, github, row);
 }
 
 /**
@@ -246,5 +340,11 @@ export async function machineJobFailure(
     1,
   );
   if (!row) return null;
-  return failureRead(env, workspaceId, installation(env, row.installationId), row);
+  return failureRead(
+    troubleElsewhere(db),
+    env,
+    workspaceId,
+    installation(env, row.installationId),
+    row,
+  );
 }

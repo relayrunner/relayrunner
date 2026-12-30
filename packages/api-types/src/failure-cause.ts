@@ -28,6 +28,25 @@ export interface JobFailure {
   // What most likely caused it, from the AI model. Null when AI is off
   // for the workspace or couldn't tell.
   cause: FailureCause | null;
+  // Set when GitHub gave up on the job because none of its own runners took it. None of its steps
+  // ran, so there's no log and nothing in the code to fix.
+  noRunner: NoRunner | null;
+}
+
+/** A job GitHub cancelled because it couldn't get one of its own runners for it. */
+export interface NoRunner {
+  /** How long the job waited before GitHub cancelled it. */
+  waitedMs: number | null;
+  /** GitHub's own notice on the job says it's short of these runners. */
+  capacity: boolean;
+  /** What the runners are, such as "macOS", or null when the label doesn't say. */
+  platform: string | null;
+  /**
+   * About what percentage of other workspaces' jobs on the same runners no runner took in the last
+   * 24 hours, rounded to 5. Null when too few workspaces use them to say, it's rare, or the job
+   * finished longer ago than that.
+   */
+  elsewherePercent: number | null;
 }
 
 export interface RunFailures {

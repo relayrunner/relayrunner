@@ -50,6 +50,8 @@ export type WorkspaceProblem =
       skipping: boolean;
       /** A likely cause at this provider and what fixes it, in full sentences. */
       hint?: string;
+      /** About what percentage of other workspaces' jobs there didn't start in the last 24 hours. */
+      elsewherePercent?: number;
     }
   | ({ kind: "jobs-waiting" } & WaitingJobsProblem);
 
@@ -362,6 +364,9 @@ function copy(ctx: WorkspaceProblem & { dashboardUrl: string; slug?: string }): 
         title: `${name} isn't starting your jobs`,
         body: [
           `${jobs} waited over 10 minutes without a runner or failed before their first step.`,
+          ctx.elsewherePercent
+            ? `It's not just you: in the last 24 hours, about ${ctx.elsewherePercent}% of other workspaces' jobs on the same kind of ${name} runner didn't start either.`
+            : "",
           ctx.skipping
             ? `RelayRunner sends new jobs to the next runner in your order and tries ${name} again with one job at a time. A job that nothing else can take still goes to ${name}.`
             : `Skipping runners that aren't working is turned off, so jobs keep going to ${name}.`,

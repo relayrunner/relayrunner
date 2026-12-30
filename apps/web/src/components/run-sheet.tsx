@@ -3,7 +3,7 @@ import { Link, type LinkProps, useLocation, useNavigate } from "@tanstack/react-
 import { ChevronRightIcon, CircleSlashIcon, ExternalLinkIcon, TimerOffIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { CommitBy } from "@/components/commit";
-import { JobFailureSection } from "@/components/job-failure";
+import { JobFailureSection, NoRunnerNote } from "@/components/job-failure";
 import { RunnerLink, type RunnerRef } from "@/components/runner-link";
 import { StatusIcon } from "@/components/status-icon";
 import { WorkflowLink } from "@/components/workflow-link";
@@ -97,9 +97,20 @@ export function runJobsQuery(run: RunIds, status: RunStatus) {
 // A job still queued has waited until now, and one still running has run until now.
 function waitOf(job: RunJob, now: number) {
   if (job.queuedAt === null) return null;
-  const end = job.startedAt ?? (job.status === "queued" ? now : null);
+  // One no runner took waited until it ended.
+  const end = job.startedAt ?? (job.status === "queued" ? now : job.completedAt);
   return end === null ? null : end - job.queuedAt;
 }
+// GitHub gives up on a job after about 15 minutes with no runner. The API explains ones that waited
+// this long (MISSED_AFTER_MS in reports/job-sql.ts). Whether that's why this one was
+// cancelled is on the job at GitHub, so ones cancelled sooner aren't asked about.
+const GIVES_UP_AFTER_MS = 10 * 60_000;
+const mayLackRunner = (job: RunJob) =>
+  job.conclusion === "cancelled" &&
+  job.startedAt === null &&
+  job.completedAt !== null &&
+  job.queuedAt !== null &&
+  job.completedAt - job.queuedAt >= GIVES_UP_AFTER_MS;
 const ranOf = (job: RunJob, now: number) =>
   job.startedAt === null ? null : (job.completedAt ?? now) - job.startedAt;
 
@@ -507,7 +518,14 @@ function JobView({
 
       <Facts
         items={[
-          ["Started", job.startedAt === null ? "Not yet" : timeAgo(job.startedAt)],
+          [
+            "Started",
+            job.startedAt === null
+              ? job.status === "completed"
+                ? "Never"
+                : "Not yet"
+              : timeAgo(job.startedAt),
+          ],
           [
             "Runs on",
             job.environment ? (
@@ -532,6 +550,7 @@ function JobView({
       />
 
       {job.conclusion === "timed_out" && <TimedOut job={job} now={now} />}
+      {mayLackRunner(job) && <NoRunnerNote jobs={[job]} />}
       {isFailure(job.conclusion) && (
         <JobFailureSection key={job.id} jobId={job.id} logUrl={logUrl} />
       )}
@@ -542,7 +561,9 @@ function JobView({
           <p className="text-sm text-muted-foreground">Couldn't load the steps from GitHub.</p>
         ) : !started ? (
           <p className="text-sm text-muted-foreground">
-            Steps show once a runner picks the job up.
+            {job.status === "completed"
+              ? "No runner took the job, so none of its steps ran."
+              : "Steps show once a runner picks the job up."}
           </p>
         ) : steps === undefined ? (
           <StepsPlaceholder />
@@ -626,7 +647,7 @@ function EndedEarly({
 }) {
   const timedOut = jobs.filter((job) => job.conclusion === "timed_out");
   if (timedOut[0]) return <TimedOut job={timedOut[0]} others={timedOut.length - 1} now={now} />;
-  if (!run?.supersededBy) return null;
+  if (!run?.supersededBy) return <NoRunnerNote jobs={jobs.filter(mayLackRunner)} />;
   return (
     <p className={NOTE}>
       <CircleSlashIcon aria-hidden className="text-muted-foreground" />

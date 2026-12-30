@@ -32,6 +32,9 @@ export const sampleSha = (n: number) =>
 /** Who started sample run `n`. */
 export const sampleActor = (n: number) => (n % 3 === 0 ? GRACE.login : ADA.login);
 
+// The job in run 14 GitHub had no runner for.
+const SAMPLE_NO_RUNNER_JOB = 142;
+
 /** An example failure for a sample job. */
 export function sampleJobFailure(jobId?: number): JobFailure {
   // The provider refusing a job in its own setup (sample evaluations' `:refused-<n>`).
@@ -57,6 +60,23 @@ export function sampleJobFailure(jobId?: number): JobFailure {
         "##[error]Process completed with exit code 1.",
       ],
       cause: { kind: "config", confidence: 0.9, passesOnRerun: 0.05, rerun: "fails" },
+      noRunner: null,
+    };
+  if (jobId === SAMPLE_NO_RUNNER_JOB)
+    return {
+      id: jobId,
+      name: "build",
+      conclusion: "cancelled",
+      runner: "macos-latest",
+      failedStep: null,
+      runnerFailed: false,
+      annotations: [
+        "The job was not acquired by Runner of type hosted even after multiple attempts",
+        "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.",
+      ],
+      log: [],
+      cause: null,
+      noRunner: { waitedMs: 15 * MIN, capacity: true, platform: "macOS", elsewherePercent: 20 },
     };
   return {
     id: jobId ?? SAMPLE_FAILED_JOB,
@@ -78,6 +98,7 @@ export function sampleJobFailure(jobId?: number): JobFailure {
       "##[error]Process completed with exit code 2.",
     ],
     cause: { kind: "lint", confidence: 0.92, passesOnRerun: 0.04, rerun: "fails" },
+    noRunner: null,
   };
 }
 
@@ -156,9 +177,13 @@ function sampleRun(run: Partial<Run> & Pick<Run, "runId">): Run {
 const LINUX = RUNNERS.github2.key;
 const BOX = RUNNERS.ciBox.key;
 const MAC = RUNNERS.adaMbp.key;
-const SAMPLE_ENVIRONMENTS: Environment[] = [RUNNERS.github2, RUNNERS.ciBox, RUNNERS.adaMbp].map(
-  sampleEnvironment,
-);
+const GITHUB_MAC = RUNNERS.githubMac.key;
+const SAMPLE_ENVIRONMENTS: Environment[] = [
+  RUNNERS.github2,
+  RUNNERS.ciBox,
+  RUNNERS.adaMbp,
+  RUNNERS.githubMac,
+].map(sampleEnvironment);
 
 /** Example runs for `VITE_AUTH_DISABLED=true` dev builds, which have no API. */
 export function sampleRuns(): RunsReport {
@@ -284,6 +309,23 @@ export function sampleRuns(): RunsReport {
         wallMs: 171_000,
       }),
       sampleRun({
+        runId: 14,
+        repositoryId: 4,
+        repository: "acme/ios",
+        title: "fix: keep the map still while it loads",
+        event: "pull_request",
+        pullRequest: 88,
+        branch: "steady-map",
+        conclusion: "cancelled",
+        routed: false,
+        startedAt: now - 4 * 60 * MIN,
+        updatedAt: now - 4 * 60 * MIN + 15 * MIN,
+        wallMs: 15 * MIN,
+        jobMs: 23_000,
+        usualMs: null,
+        environments: [LINUX, GITHUB_MAC],
+      }),
+      sampleRun({
         runId: 2,
         workflow: "Nightly",
         title: null,
@@ -404,6 +446,14 @@ export function sampleRunJobs(run: Pick<Run, "runId">): RunJobs {
         job(43, "test", LINUX, 8, 150, "failure"),
       ],
       2: [job(21, "benchmarks", LINUX, 12, 15 * 60, "timed_out")],
+      14: [
+        job(141, "lint", LINUX, 7, 23),
+        {
+          ...job(SAMPLE_NO_RUNNER_JOB, "build", LINUX, 0, 15 * 60, "cancelled"),
+          environment: null,
+          startedAt: null,
+        },
+      ],
       7: [job(71, "lint", BOX, 20, 23), job(72, "test", LINUX, 7, 47, "cancelled")],
     }[run.runId] ?? [job(51, "lint", BOX, 20, 23), job(52, "test", LINUX, 7, 131)],
   };

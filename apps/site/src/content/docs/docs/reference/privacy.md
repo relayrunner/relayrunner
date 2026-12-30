@@ -29,6 +29,12 @@ AI is on by default, and an owner or admin can turn it off. It reads job names a
 
 Members of a workspace see its machines, runners, activity and usage. The maintainers who run the service can see accounts and workspaces when they need to, to support you or keep it running. Nothing is sold. Product analytics go to PostHog by account ID, with IDs and counts but never repo, runner or people names. Turn them off in **Settings → Profile**.
 
+## Comparisons with other workspaces
+
+When a job never gets a runner, or a provider stops starting your jobs, RelayRunner can tell you how often that happened to other workspaces in the last 24 hours, so you know if it's only you. Your jobs count toward what others see in the same way.
+
+It's always one percentage, rounded to the nearest 5%, for one provider's Linux, Windows or macOS runners. It never names a workspace, repo or person, or says how many are behind it. It only shows when at least 5 other GitHub accounts ran jobs there and at least 3 of them were affected, and a busy account counts as at most 50 jobs, so no single workspace decides the number.
+
 ## Where it lives
 
 The service runs on Cloudflare, and a copy of its data is kept in a PlanetScale database in the United States. Data is kept while you use the service.

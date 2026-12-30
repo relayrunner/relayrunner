@@ -91,6 +91,7 @@ const API_EVENTS = [
   "email.no_binding",
   "email.not_rendered",
   "email.operators_not_read",
+  "elsewhere.read_failed",
   "email.send_failed",
   "email.sent",
   "loops.contact_added",

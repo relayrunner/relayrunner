@@ -37,6 +37,8 @@ Laptops and personal runners count here, unlike in the offline email. Time a job
 
 The email's subject names the provider, such as "Depot isn't starting your jobs". The Router [skips that runner type](/docs/concepts/routing#when-a-provider-stops-picking-up-jobs) and sends new jobs to the next step in your runner order. It tries the provider again with one job at a time, and the alert clears once a job starts there. If nothing else in your order can take a job, it still goes to that provider as a last resort.
 
+When other workspaces' jobs on the same kind of runner aren't starting there either, the alert says about how many, as a [rounded percentage](/docs/reference/privacy#comparisons-with-other-workspaces) for the last 24 hours. A high one points to the provider. Without one, check your own account there first.
+
 Check the provider's status page first, then your plan limits and billing there. If it goes on, turn the step off on the Router page or add another provider after it. The alert also clears a day after the last job was sent there.
 
 ## Post alerts to a chat

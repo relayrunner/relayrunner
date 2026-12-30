@@ -8,6 +8,7 @@
 import { providerName } from "@relayrunner/providers";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { type AskElsewhere, hostedPlatform, troubleElsewhere } from "../reports/elsewhere.ts";
 import { valuesOf } from "../db/values.ts";
 import {
   type HealthAlert,
@@ -76,6 +77,18 @@ export async function recordStalls(
 export const clearStall = (db: Db, workspaceId: string, runner: { key: string; label: string }) =>
   recordOutcomes(db, [{ key: stallKey(workspaceId, runner), kind: KIND }]);
 
+// How often the stalled runner types fail to start other workspaces' jobs. They're one provider's; when
+// they're for several platforms there's no one number to give.
+async function stalledElsewhere(
+  ask: AskElsewhere,
+  labels: string[],
+  installationId: number | null,
+) {
+  const [on, ...rest] = labels.map((label) => hostedPlatform([label]));
+  if (!on || !installationId || rest.some((each) => each?.platform !== on.platform)) return null;
+  return ask(on, installationId, "not-started");
+}
+
 /** The stalled providers due to be told (from sendHealthAlerts), each with its runner types. */
 export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<WorkspaceAlert[]> {
   const due = alerts.flatMap((alert) =>
@@ -84,15 +97,18 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
   if (!due.length) return [];
   const w = schema.workspace;
   const workspaces = await db
-    .select({ id: w.id, skip: w.skipUnhealthyRunners })
+    .select({ id: w.id, installationId: w.installationId, skip: w.skipUnhealthyRunners })
     .from(w)
     .where(inArray(w.id, valuesOf(due.map((alert) => alert.workspaceId))));
-  const skips = new Map(workspaces.map(({ id, skip }) => [id, skip !== false]));
+  const found = new Map(workspaces.map((workspace) => [workspace.id, workspace]));
   const byProvider = Map.groupBy(due, ({ workspaceId, provider }) => `${workspaceId}:${provider}`);
-  return [...byProvider.values()].flatMap((stalls) => {
+  const ask = troubleElsewhere(db);
+  const built = [...byProvider.values()].map(async (stalls): Promise<WorkspaceAlert[]> => {
     const { workspaceId, provider } = stalls[0]!;
-    const skipping = skips.get(workspaceId);
-    if (skipping === undefined) return [];
+    const workspace = found.get(workspaceId);
+    if (!workspace) return [];
+    const labels = stalls.map((stall) => stall.label).toSorted();
+    const elsewherePercent = await stalledElsewhere(ask, labels, workspace.installationId);
     return [
       {
         workspaceId,
@@ -101,12 +117,14 @@ export async function stallAlerts(db: Db, alerts: HealthAlert[]): Promise<Worksp
         problem: {
           kind: KIND,
           providerName: providerName(provider),
-          labels: stalls.map((stall) => stall.label).toSorted(),
+          labels,
           misses: Math.max(...stalls.map((stall) => Number(stall.error) || 0)),
-          skipping,
+          skipping: workspace.skip !== false,
+          ...(elsewherePercent !== null && { elsewherePercent }),
           ...(HINTS[provider] && { hint: HINTS[provider] }),
         },
       },
     ];
   });
+  return (await Promise.all(built)).flat();
 }
