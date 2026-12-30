@@ -129,7 +129,7 @@ import {
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
-import { log as baseLog, logDispatch, withLogContext } from "../log.ts";
+import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -454,7 +454,7 @@ export class Router extends AppObject {
   private avrea = new Recent<string, AvreaReading>(1_000);
   private runloft = new Recent<string, RunloftReading | null>(1);
   // The accounts of the providers in src/providers/limits.
-  private accounts = new ProviderAccounts(this.env);
+  private accounts = new ProviderAccounts(this.env, this.ctx.storage);
   // The hosted providers whose GitHub App is installed on an org, by installation id; null when
   // GitHub couldn't say.
   private providerApps = new Recent<number, HostedProviderId[] | null>(1_000);
@@ -800,8 +800,16 @@ export class Router extends AppObject {
         readRunloftAccount(this.env, db, job.workspaceId),
       );
     // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
-    const accountLimits = (key: HostedProviderId) =>
-      this.accounts.limitsFor(db, job.workspaceId, key, { repo: job.repo, label: job[key][0] });
+    const oldLimits = new Set<HostedProviderId>();
+    const accountLimits = async (key: HostedProviderId) => {
+      const account = await this.accounts.limitsFor(db, job.workspaceId, key, {
+        repo: job.repo,
+        label: job[key][0],
+      });
+      if (account?.old && !oldLimits.has(key))
+        addLogContext({ oldLimits: [...oldLimits.add(key)] });
+      return account;
+    };
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];

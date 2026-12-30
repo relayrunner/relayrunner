@@ -32,7 +32,7 @@ export const beam: ProviderLimits<BeamAccount> = {
     const [runners, jobs, limit, containers, outOfCredit] = await Promise.all([
       ctx.optional(beamRunners(ctx, workspace)),
       ctx.optional(beamJobs(ctx, workspace)),
-      ctx.optional(beamVcpuLimit(ctx, workspace)),
+      ctx.optional(ctx.lasting("vcpus", () => beamVcpuLimit(ctx, workspace))),
       ctx.optional(beamContainers(ctx, workspace)),
       ctx.optional(beamOutOfCredit(ctx)),
     ]);

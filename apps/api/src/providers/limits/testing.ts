@@ -28,4 +28,5 @@ export const limitsContext = (
   options,
   fetch: fetcher as typeof fetch,
   optional: (part) => part.catch(() => null),
+  lasting: (_name, read) => read(),
 });

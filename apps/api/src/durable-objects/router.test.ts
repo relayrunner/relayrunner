@@ -6,6 +6,7 @@ import { monthOf } from "../providers/prices/provider-spend.ts";
 import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { createDb, schema } from "../db/index.ts";
+import { ProviderBusyError } from "../providers/connections/billing/types.ts";
 import { sealToken } from "../providers/connections/provider-tokens.ts";
 import { bead, type BeadAccount } from "../providers/limits/bead.ts";
 import { beam } from "../providers/limits/beam.ts";
@@ -516,6 +517,22 @@ describe("Router: jobs wait for a full machine", () => {
         .run();
     });
     afterEach(() => readAccount.mockRestore());
+
+    test("keeps the limit it last had while Beam asks us to wait, and counts the jobs itself", async () => {
+      const [{ createdAt }] = await createDb(env.DB).select().from(schema.providerConnection);
+      state.data.set("provider-limits:beam", {
+        keySavedAt: createdAt.getTime(),
+        rooms: [{ unit: "jobs", limit: 2 }],
+      });
+      readAccount.mockRejectedValue(new ProviderBusyError("429 from Beam", 90));
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
+      expect(sent.filter((job) => job.runner !== null && job.step === "beam")).toHaveLength(2);
+      const lines = vi.mocked(console.info).mock.calls.map(([line]) => JSON.parse(line));
+      expect(lines).toContainEqual(
+        expect.objectContaining({ event: "routing.decision", oldLimits: ["beam"] }),
+      );
+    });
 
     test("still fills the account's room when the step has a running limit of its own", async () => {
       await env.DB.prepare("update workspace set runner_order = ?1")

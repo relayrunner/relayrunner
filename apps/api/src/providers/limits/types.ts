@@ -25,6 +25,11 @@ export interface ProviderLimits<Account> {
 export interface LimitsContext extends AdapterContext {
   /** A part of the account the limits can do without: null, and logged, when it can't be read. */
   optional<T>(part: Promise<T>): Promise<T | null>;
+  /**
+   * A part that rarely changes, such as the plan's limits: read again only every few minutes, and
+   * kept while it can't be. `name` tells the provider's parts apart.
+   */
+  lasting<T>(name: string, read: () => Promise<T>): Promise<T>;
 }
 
 export interface LimitedJob {
@@ -42,4 +47,9 @@ export interface AccountLimits {
   /** The jobs the rooms' `used` and `freeUsd` already count, so the Router doesn't count them twice. */
   seen?: SeenJob[];
   freeMinutes?: MinutesUsage;
+}
+
+export interface KnownLimits extends AccountLimits {
+  /** The provider couldn't be read just now, so these come from the last time it was. */
+  old?: true;
 }
