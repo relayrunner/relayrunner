@@ -170,6 +170,9 @@ describe("status", () => {
     [{ state: "running", start: { state: "ended" } }, "ended"],
     [{ state: "running", start: { state: "failed" } }, "failed"],
     [{ state: "failed" }, "failed"],
+    [{ state: "paused" }, "failed"],
+    [{ state: "paused", start: { state: "running" } }, "failed"],
+    [{ state: "paused", start: { state: "ended" } }, "ended"],
     [{ state: "deleting", start: { state: "running" } }, "ended"],
   ] as const)("reads %j as %s", (pc, status) => {
     expect(leaseStatus(pc)).toBe(status);

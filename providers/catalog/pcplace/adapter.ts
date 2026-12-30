@@ -84,6 +84,9 @@ export function leaseStatus(pc: Pc): LeaseStatus {
   if (isGone(pc)) return "ended";
   if (pc.state === "failed") return "failed";
   const command = pc.start?.state;
+  // PC Place pauses a PC when the account's credit runs out, and nothing resumes it, so a job on it
+  // never finishes. One whose command already ended did its job.
+  if (pc.state === "paused") return command === "ended" ? "ended" : "failed";
   if (command === "running" || command === "ended" || command === "failed") return command;
   return "starting";
 }
