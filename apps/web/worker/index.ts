@@ -21,8 +21,8 @@
  */
 import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
-import { BUILD_HEADER } from "../src/lib/build-header";
 import { evaluatePage } from "./evaluate-meta";
+import { BUILD_HEADER } from "../src/lib/build-header";
 
 interface Env extends AccessEnv {
   API: Fetcher;
