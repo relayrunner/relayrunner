@@ -3,8 +3,13 @@
 // rest, without saying how full they are, so the Router counts the account's unfinished jobs there
 // and compares them with the limit the step sets.
 
-import type { RunningLimit } from "@relayrunner/activity";
-import { type HostedProviderId, type PriceBook, runnerSize } from "@relayrunner/providers";
+import type { ProviderRoom, RunningLimit } from "@relayrunner/activity";
+import {
+  type HostedProviderId,
+  isProviderLabel,
+  type PriceBook,
+  runnerSize,
+} from "@relayrunner/providers";
 import type { RunningMax } from "@relayrunner/runner-order";
 import { and, eq, gte, inArray, isNull, or } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
@@ -123,7 +128,7 @@ export function labelVcpus(
 
 /**
  * What stops a job on `label` from fitting under a step's `maxRunning`, or null when it fits.
- * `labels` are the account's unfinished jobs' and holds'.
+ * `labels` are the account's unfinished jobs' and holds', and `counted` is what's in use besides.
  */
 export function runningLimitOn(
   labels: string[],
@@ -131,20 +136,130 @@ export function runningLimitOn(
   label: string,
   { limit, unit }: RunningMax,
   shapeOf?: PriceBook["shapeOf"],
+  counted = 0,
 ): RunningLimit | null {
   const amount = (of: string) => (unit === "jobs" ? 1 : labelVcpus(key, of, shapeOf));
   const jobs = new Map<string, number>();
   for (const other of labels) jobs.set(other, (jobs.get(other) ?? 0) + 1);
-  let used = 0;
+  let used = counted;
   for (const [other, count] of jobs)
     if (sharesLimits(key, label, other)) used += count * amount(other);
   const needs = amount(label);
   return used + needs > limit ? { used, needs, limit, unit } : null;
 }
 
+/** Room a provider account has, as its limits say (src/providers/limits). */
+export type AccountRoom =
+  /** `used` is what the provider says is in use. Left out, the Router counts the account's jobs. */
+  | (RunningMax & {
+      used?: number;
+      /** It only covers some repos, so the Router can't count its use and drops it with an old reading. */
+      someRepos?: true;
+      /** Our guess rather than the provider's word, so a skip doesn't call it the provider's limit. */
+      assumed?: true;
+    })
+  | {
+      unit: "usd";
+      freeUsd: number;
+      /** `freeUsd` and what's set aside for running jobs, when a job that needs more never starts. */
+      totalUsd?: number;
+      /** What the provider sets aside to start a job on `label`. */
+      needsUsd(label: string): number;
+    };
+
+/** Why a job doesn't fit, as the step's skip says it. */
+export type NoRoom =
+  | { reason: "running_limit"; running: RunningLimit }
+  | { reason: "provider_full"; room: ProviderRoom };
+
+/** One limit a job has to fit under, given the labels of the jobs sent since `seen` was read. */
+export interface RoomCheck {
+  seen: SeenJob[];
+  limitOn: (held: string[]) => NoRoom | null;
+}
+
+/** The account's jobs, as the Router counts them for limits no provider says the use of. */
+export interface CountedJobs {
+  seen: SeenJob[];
+  shapeOf?: PriceBook["shapeOf"];
+}
+
+/** A step's own `maxRunning`, by the Router's count. */
+export function stepCheck(
+  key: HostedProviderId | "github",
+  label: string,
+  max: RunningMax,
+  jobs: CountedJobs,
+): RoomCheck {
+  const using = unfinished(jobs);
+  return {
+    seen: jobs.seen,
+    limitOn: (held) => {
+      const running = runningLimitOn([...using, ...held], key, label, max, jobs.shapeOf);
+      return running && { reason: "running_limit", running };
+    },
+  };
+}
+
+/**
+ * The room a provider account has. `seen` are the jobs its reading counts, and `jobs` the Router's
+ * own count, for a room that doesn't say its use. Null when that count is missing.
+ */
+export function accountCheck(
+  key: HostedProviderId,
+  label: string,
+  room: AccountRoom,
+  seen: SeenJob[],
+  jobs: CountedJobs | null,
+): RoomCheck | null {
+  if (room.unit === "usd")
+    return {
+      seen,
+      limitOn: (held) => {
+        const full = creditLimitOn(held, key, label, room);
+        return full && { reason: "provider_full", room: full };
+      },
+    };
+  const { used, assumed, someRepos: _, ...max } = room;
+  if (used === undefined && !jobs) return null;
+  const using = used === undefined ? unfinished(jobs!) : [];
+  return {
+    seen: used === undefined ? jobs!.seen : seen,
+    limitOn: (held) => {
+      const running = runningLimitOn([...using, ...held], key, label, max, jobs?.shapeOf, used);
+      return (
+        running && {
+          reason: "running_limit",
+          running: assumed ? running : { ...running, plan: true },
+        }
+      );
+    },
+  };
+}
+
+const unfinished = ({ seen }: CountedJobs) =>
+  seen.flatMap((each) => (each.done ? [] : [each.label]));
+
+function creditLimitOn(
+  held: string[],
+  key: HostedProviderId,
+  label: string,
+  { freeUsd: free, totalUsd, needsUsd: reserve }: Extract<AccountRoom, { unit: "usd" }>,
+): ProviderRoom | null {
+  const needsUsd = reserve(label);
+  if (!needsUsd) return null;
+  const ahead = held
+    .filter((other) => isProviderLabel(key, other))
+    .reduce((sum, other) => sum + reserve(other), 0);
+  const freeUsd = Math.max(0, free - ahead);
+  // Rounded, so adding up decimals can't leave a job a fraction of a cent short.
+  if (Math.round((freeUsd - needsUsd) * 1e6) >= 0) return null;
+  return { cause: "credit", needsUsd, freeUsd, ...(totalUsd !== undefined && { totalUsd }) };
+}
+
 /**
  * The room a workspace's picks take up under its steps' `maxRunning`. Picks run side by side while
- * they wait for D1 or GitHub, so `check` holds a place for a job that fits, and `settle` ends the
+ * they wait for D1 or GitHub, so `place` holds a place for a job that fits, and `settle` ends the
  * pick's hold or leaves one on the label the job went to until GitHub queues it. The holds are
  * stored too once a step has asked for them, since the Router can be evicted in between.
  */
@@ -158,48 +273,39 @@ export class RunningRoom {
 
   constructor(private storage: Pick<DurableObjectStorage, "get" | "put">) {}
 
-  /** What stops the job from fitting under a step's `maxRunning`, or null once its place is held. */
-  async check(
+  /** The account's jobs, with the sizes of labels only a connection knows when `sized`. */
+  async count(
     db: Db,
-    pick: string,
-    job: { workspaceId: string; installationId: number; runId: number },
+    { workspaceId, installationId }: { workspaceId: string; installationId: number },
     key: HostedProviderId | "github",
-    label: string,
-    max: RunningMax,
-  ): Promise<RunningLimit | null> {
-    const { workspaceId, installationId, runId } = job;
-    const [jobs, book] = await Promise.all([
+    sized: boolean,
+  ): Promise<CountedJobs> {
+    const [seen, book] = await Promise.all([
       this.seen.get(installationId, SEEN_TTL_MS, () => seenJobs(db, installationId, Date.now())),
       // Only Namespace has labels whose size its connection knows.
-      max.unit === "vcpus" && key === "namespace"
+      sized && key === "namespace"
         ? this.book.get(workspaceId, BOOK_TTL_MS, () => loadWorkspacePriceBook(db, { workspaceId }))
         : null,
       this.load(),
     ]);
-    const using = jobs.flatMap((each) => (each.done ? [] : [each.label]));
-    return this.place(pick, runId, label, jobs, (held) =>
-      runningLimitOn([...using, ...held], key, label, max, book?.shapeOf),
-    );
+    return { seen, shapeOf: book?.shapeOf };
   }
 
   /**
-   * Holds a place for a pick's job on `label`, unless `limitOn` says what stops it. It's given the
-   * labels of the jobs other picks sent somewhere that aren't among the `seen` ones yet. Nothing in
-   * here waits, so no other pick can count the same room before this one holds it. `load` the stored
-   * holds first.
+   * Holds a place for a pick's job on `label`, unless one of the checks says what stops it. Each is
+   * given the labels of the jobs other picks sent somewhere that aren't among its `seen` ones yet.
+   * They're all asked before the place is held, and nothing in here waits, so no other pick can count
+   * the same room in between. `load` the stored holds first.
    */
-  place<T>(
-    pick: string,
-    runId: number,
-    label: string,
-    seen: SeenJob[],
-    limitOn: (held: string[]) => T | null,
-  ): T | null {
+  place(pick: string, runId: number, label: string, checks: RoomCheck[]): NoRoom | null {
     const now = Date.now();
     const others = [...this.holds].flatMap(([id, hold]) => (id === pick ? [] : [hold]));
-    const full = limitOn(openHolds(others, seen, now).map((hold) => hold.label));
-    if (!full) this.holds.set(pick, { runId, label, at: now });
-    return full;
+    for (const { seen, limitOn } of checks) {
+      const full = limitOn(openHolds(others, seen, now).map((hold) => hold.label));
+      if (full) return full;
+    }
+    this.holds.set(pick, { runId, label, at: now });
+    return null;
   }
 
   /** Gives back the place a pick held on a step that then passed the job on for another reason. */

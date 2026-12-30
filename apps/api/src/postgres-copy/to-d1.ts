@@ -15,11 +15,16 @@ import {
 import {
   CHANGES,
   type CopiedTable,
+  deletesUnder,
   LET_POSTGRES_GO,
   TABLES,
   WATCH_POSTGRES,
   watchInPostgres,
 } from "./tables.ts";
+
+/** How many rows to delete at once, at first and at most. */
+const FIRST_DELETES = 500;
+const MOST_DELETES = 10_000;
 
 /** A row to copy: its key, and all its values as Postgres writes them in JSON. No row is one that's gone. */
 type Entry = { table: CopiedTable; key: string; row: string | null };
@@ -164,6 +169,7 @@ export class ToD1 extends Run {
       const byKey = new Map(found.rows.map(({ key, row }) => [normalKey(key), row]));
       entries.push(...keys.map((key) => ({ table, key, row: byKey.get(key) ?? null })));
     }
+    await this.deleteUnder(entries);
     await this.save(entries);
   }
 
@@ -191,6 +197,7 @@ export class ToD1 extends Run {
       `[${entries.map((entry) => entry.key).join()}]`,
     ]);
     entries.push(...gone.rows.map((row) => ({ table, key: stringKey(table, row), row: null })));
+    await this.deleteUnder(entries);
     const { changed, sqlMs } = await this.save(entries);
     const chars = read.reduce((sum, { row }) => sum + row.length, 0);
     this.resize(table, size, read.length, gone.sqlMs + sqlMs, chars);
@@ -210,6 +217,54 @@ export class ToD1 extends Run {
   }
 
   /**
+   * Deletes the rows that point at rows that are gone, a page at a time. An installation can have
+   * hundreds of thousands, and D1 would delete them all in the statement that deletes the
+   * installation. That takes longer than a query may, and then every run would stop there. The pages
+   * already deleted stay deleted, so a run that stops leaves less for the next one.
+   */
+  private async deleteUnder(entries: Entry[]) {
+    const gone = Map.groupBy(
+      entries.filter(({ table, row }) => row === null && table.parent),
+      ({ table }) => table,
+    );
+    for (const [table, each] of gone) {
+      const keys = `[${each.map(({ key }) => key).join()}]`;
+      // One table at a time, because a row takes all the rows left under it along.
+      for (const sql of deletesUnder(table)) {
+        let size = FIRST_DELETES;
+        for (;;) {
+          const [result] = await this.guarded([this.d1.prepare(sql).bind(keys, size)]);
+          if (result!.results.length < size) break;
+          const factor = Math.min(2, this.pace.pageMs / (result!.meta.duration || 1));
+          size = Math.min(MOST_DELETES, Math.max(FIRST_DELETES, Math.floor(size * factor)));
+        }
+      }
+    }
+  }
+
+  /** Runs statements on D1 in one transaction, unless a newer run has started. */
+  private async guarded(statements: D1PreparedStatement[]) {
+    await this.keepLease();
+    try {
+      const [, , ...results] = await this.timed(() =>
+        this.d1.batch<Row>([
+          // What an older run had already sent would undo what a newer one saved. `runs` can't be
+          // null, so then nothing in the batch is.
+          this.d1
+            .prepare("update postgres_copy_run set runs = iif(runs = ?, runs, null) where id = 1")
+            .bind(this.number),
+          this.d1.prepare("pragma defer_foreign_keys = on"),
+          ...statements,
+        ]),
+      );
+      return results;
+    } catch (error) {
+      if (causedBy(error, /postgres_copy_run\.runs/)) throw new Superseded();
+      throw error;
+    }
+  }
+
+  /**
    * Makes D1's rows the same as these, writing only the ones that differ, and answers their keys. It's
    * one transaction, so a row can come before the one it points at. When D1 refuses it, halves find
    * the rows to leave over, such as one whose parent changed later.
@@ -222,21 +277,10 @@ export class ToD1 extends Run {
       const steps = [...Map.groupBy(entries, ({ table }) => table)].map(([table, each]) =>
         this.steps(table, each),
       );
-      await this.keepLease();
       try {
         // Every table's deletes come before any table's rows, which may need their unique values.
         const batch = [...steps.flatMap(({ gone }) => gone), ...steps.flatMap(({ rows }) => rows)];
-        const [, , ...results] = await this.timed(() =>
-          this.d1.batch<Row>([
-            // What an older run had already sent would undo what a newer one saved. `runs` can't be
-            // null, so then nothing in the batch is.
-            this.d1
-              .prepare("update postgres_copy_run set runs = iif(runs = ?, runs, null) where id = 1")
-              .bind(this.number),
-            this.d1.prepare("pragma defer_foreign_keys = on"),
-            ...batch.map(({ statement }) => statement),
-          ]),
-        );
+        const results = await this.guarded(batch.map(({ statement }) => statement));
         for (const [i, { table, counts }] of batch.entries()) {
           const keys = results[i]!.results.map((row) => stringKey(table, row));
           if (counts) this.total[counts] += keys.length;
@@ -244,7 +288,6 @@ export class ToD1 extends Run {
         }
         return { changed, sqlMs: results.reduce((sum, { meta }) => sum + meta.duration, 0) };
       } catch (error) {
-        if (causedBy(error, /postgres_copy_run\.runs/)) throw new Superseded();
         if (!isRefused(error)) throw error;
         if (entries.length === 1) {
           await this.leaveOver(entries[0]!.table, [entries[0]!.key], String(error));

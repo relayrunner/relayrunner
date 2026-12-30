@@ -124,9 +124,47 @@ describe("MachineLink: jobs that never reach their runner", () => {
     state.data.set("hold:r1", { routeId: "r1" });
     await link.alarm();
     expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", runner.scope, 99);
-    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1", { removed: false });
     // Kept to tell the CLI to stop the runner, since it's offline.
     expect([...state.data.keys()]).toEqual(["gone:r1"]);
+  });
+
+  test("removing the machine moves a queued job, even while its runner is connected", async () => {
+    github.runnerOnline.mockResolvedValue(true);
+    state.data.set("sent:r1", sent({ checkAt: undefined, claimAt: Date.now() + 60_000 }));
+    await link.revoke();
+    expect(state.alarm()).toBeLessThanOrEqual(Date.now());
+    await link.alarm();
+    expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", runner.scope, 99);
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1", { removed: true });
+  });
+
+  test("a removal during a job's check isn't lost", async () => {
+    github.runnerOnline.mockResolvedValue(true);
+    github.jobRunner.mockImplementationOnce(async () => {
+      await link.revoke();
+      return { status: "queued", runnerName: null, runnerId: null };
+    });
+    state.data.set("sent:r1", sent({ checkAt: undefined, claimAt: Date.now() - 1 }));
+    await link.alarm();
+    // The check under way keeps the one the removal asked for, which comes next.
+    expect(state.alarm()).toBeLessThanOrEqual(Date.now());
+    await link.alarm();
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1", { removed: true });
+  });
+
+  test("removing the machine leaves a job that started to its CLI", async () => {
+    github.jobStatus.mockResolvedValue("in_progress");
+    state.data.set("sent:r1", sent({ checkAt: undefined }));
+    await link.revoke();
+    await link.alarm();
+    expect(github.deleteRunner).not.toHaveBeenCalled();
+    expect(requeueSent).not.toHaveBeenCalled();
+  });
+
+  test("removing a machine with no jobs sets no alarm", async () => {
+    await link.revoke();
+    expect(state.alarm()).toBeNull();
   });
 
   test("a runner counts as connecting until checkClaim had time to send its job elsewhere", async () => {
@@ -154,7 +192,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
     state.data.set("sent:r1", sent({ runnerGone: true }));
     await link.alarm();
     expect(github.runnerOnline).not.toHaveBeenCalled();
-    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1", { removed: false });
   });
 
   test("a job that started stays where it is", async () => {
@@ -183,7 +221,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
     // Still installed: GitHub may answer next time.
     expect(state.data.get("sent:r1")).toHaveProperty("checkAt", expect.any(Number));
 
-    await createDb(env.DB).delete(schema.githubInstallation);
+    await createDb(env.DB).update(schema.githubInstallation).set({ uninstalledAt: new Date() });
     state.data.set("sent:r1", sent());
     await link.alarm();
     expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, checkAt: undefined });
@@ -202,7 +240,7 @@ describe("MachineLink: jobs that never reach their runner", () => {
     await install(env);
     state.data.set("sent:r1", sent());
     await link.alarm();
-    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1");
+    expect(requeueSent).toHaveBeenCalledWith("r1", 42, "m1", { removed: false });
   });
 
   test("a job queued again keeps the runner that's there, and is checked on", async () => {
@@ -333,7 +371,7 @@ describe("MachineLink: runners whose job went elsewhere", () => {
 
   test("a check GitHub can't answer stops once the org uninstalled", async () => {
     github.jobRunner.mockRejectedValue(new Error("access_tokens failed with 404"));
-    await createDb(env.DB).delete(schema.githubInstallation);
+    await createDb(env.DB).update(schema.githubInstallation).set({ uninstalledAt: new Date() });
     state.data.set("sent:r1", watching());
     await link.alarm();
     expect(state.data.get("sent:r1")).toMatchObject({ jobId: 42, claimAt: undefined });

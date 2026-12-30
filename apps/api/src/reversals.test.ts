@@ -238,4 +238,46 @@ describe("disputes", () => {
     expect((await adjustments(workspaceId)).map((row) => row.reason)).toEqual(["dispute"]);
     expect(await balance(workspaceId)).toBe(15_000_000);
   });
+
+  test("an inquiry that escalates comes off once and turns auto top-up off", async () => {
+    const { workspaceId, customer, pi } = await toppedUp("dispute-escalated");
+    const inquiry = dispute("dp_esc", pi, "warning_needs_response");
+    const escalated = { ...inquiry, status: "needs_response" };
+    const routes = { "/v1/charges/": charge("ch_dp_esc", pi, customer) };
+    stubStripe({ ...routes, "/v1/disputes/dp_esc": inquiry });
+    await deliver("charge.dispute.created", inquiry);
+    stubStripe({ ...routes, "/v1/disputes/dp_esc": escalated });
+    await deliver("charge.dispute.funds_withdrawn", escalated);
+    await deliver("charge.dispute.funds_withdrawn", escalated);
+
+    expect((await adjustments(workspaceId)).map((row) => row.reason)).toEqual(["dispute"]);
+    expect(await balance(workspaceId)).toBe(0);
+    expect(await autoTopUp(workspaceId)).toEqual({ enabled: 0, failure: "reversed" });
+  });
+
+  test("a dispute that closes lost with nothing taken yet comes off", async () => {
+    const { workspaceId, customer, pi } = await toppedUp("dispute-closed-lost");
+    const lost = dispute("dp_late", pi, "lost");
+    stubStripe({
+      "/v1/disputes/dp_late": lost,
+      "/v1/charges/": charge("ch_dp_late", pi, customer),
+    });
+    await deliver("charge.dispute.closed", lost);
+
+    expect(await balance(workspaceId)).toBe(0);
+    expect(await autoTopUp(workspaceId)).toEqual({ enabled: 0, failure: "reversed" });
+  });
+
+  test("a won dispute whose created event arrives after closed leaves the balance whole", async () => {
+    const { workspaceId, customer, pi } = await toppedUp("dispute-reordered");
+    const won = dispute("dp_reordered", pi, "won");
+    stubStripe({
+      "/v1/disputes/dp_reordered": won,
+      "/v1/charges/": charge("ch_dp_reordered", pi, customer),
+    });
+    await deliver("charge.dispute.closed", won);
+    await deliver("charge.dispute.created", won);
+
+    expect(await balance(workspaceId)).toBe(20_000_000);
+  });
 });

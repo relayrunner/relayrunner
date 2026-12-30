@@ -6,7 +6,7 @@ The App can be installed on an **organization** or a **personal account**. Both 
 
 ## Visibility
 
-The App must be **public** (App settings → Advanced → Make public). A private GitHub App can only be installed on the account that owns it, here the `relayrunner` org, so every other org and personal account gets nowhere: "Add an organization" in the dashboard fails for them. Found in the personal account live test (#210), where `atticoos` couldn't install the App until it was made public. Public only means anyone can install it. Each installation is its own workspace (#315): the install makes it, the installer is its owner, and uninstalling deletes it.
+The App must be **public** (App settings → Advanced → Make public). A private GitHub App can only be installed on the account that owns it, here the `relayrunner` org, so every other org and personal account gets nowhere: "Add an organization" in the dashboard fails for them. Found in the personal account live test (#210), where `atticoos` couldn't install the App until it was made public. Public only means anyone can install it. Each installation is its own workspace (#315): the install makes it, and the installer is its owner. Uninstalling makes it inactive, and installing the App on the same account again brings it back. GitHub gives the new installation another id, but we keep storing everything under the first one: [`installation-ids.ts`](../apps/api/src/github/installation-ids.ts) turns one into the other wherever we talk to GitHub.
 
 ## Permissions
 
@@ -73,6 +73,8 @@ An org that hasn't accepted the main App's Organization Administration (Read) ge
 ## Sign-in
 
 Better Auth uses the App's OAuth client as its GitHub provider (`GITHUB_APP_CLIENT_ID`, `GITHUB_APP_CLIENT_SECRET`), so signing in to RelayRunner is authorizing the App. The callback URL is `<BETTER_AUTH_URL>/api/auth/callback/github`. The user token from sign-in lists the user's installations (`GET /user/installations`), which decides which workspaces they're a member of (`apps/api/src/github/memberships.ts`), and reads a personal account's billing (above).
+
+A workspace request checks that list again once it's over an hour old. While GitHub can't be read, people keep the access they had for up to 7 days after the last successful check, or 24 hours when GitHub refuses the check because of its rate limit. After that, requests answer `GITHUB_UNAVAILABLE` or `GITHUB_RATE_LIMITED` until GitHub answers, without signing anyone out.
 
 ## URLs
 

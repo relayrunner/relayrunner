@@ -47,7 +47,7 @@ export const MACHINE_CLIENT_ID = "relayrunner-cli";
 
 // Organization endpoints that don't fit workspaces whose members come from GitHub (#317): email
 // invites, removing or leaving (GitHub would add the person back on their next sync), and
-// renaming or deleting a workspace (it's the installation; uninstall the App instead).
+// renaming (its name comes from GitHub) or deleting a workspace (DELETE /api/workspaces/:id does it).
 export const DISABLED_WORKSPACE_PATHS = [
   "/organization/invite-member",
   "/organization/cancel-invitation",
@@ -222,7 +222,7 @@ function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => 
         const session = await getSessionFromCtx(ctx).catch(() => null);
         if (!session) return;
         await background(
-          syncMembershipsFromGitHub(auth, createDb(env.DB), session.user.id).catch((error) =>
+          syncMembershipsFromGitHub(env, auth, createDb(env.DB), session.user.id).catch((error) =>
             log.error("github.membership_sync_failed", "membership sync failed", {
               trigger: "workspace_list",
               error,
@@ -235,7 +235,7 @@ function buildAuth(env: Env, cookieDomain: string | undefined, onTrouble: () => 
         // user's workspaces fresh from GitHub (src/github/memberships.ts).
         const signedIn = ctx.context.newSession;
         if (signedIn) {
-          await syncMembershipsFromGitHub(auth, createDb(env.DB), signedIn.user.id, {
+          await syncMembershipsFromGitHub(env, auth, createDb(env.DB), signedIn.user.id, {
             force: true,
           }).catch((error) =>
             log.error("github.membership_sync_failed", "membership sync failed", {

@@ -17,7 +17,12 @@ beforeEach(async () => {
   await createDb(env.DB)
     .insert(schema.githubInstallation)
     .values({ id: INSTALLATION, accountId: 1, accountLogin: "acme", accountType: "Organization" });
-  keepInstallationToken(INSTALLATION, { token: "ghs_test", expiresAt: Date.now() + 3_600_000 });
+  keepInstallationToken(INSTALLATION, {
+    token: "ghs_test",
+    githubId: INSTALLATION,
+    checkedAt: Date.now(),
+    expiresAt: Date.now() + 3_600_000,
+  });
 });
 
 afterEach(() => {

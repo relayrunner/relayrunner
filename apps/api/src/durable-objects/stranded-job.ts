@@ -13,6 +13,7 @@ import {
   waitForJob,
 } from "../routing/runner-protocol.ts";
 import {
+  endReason,
   jobStillQueued,
   MAX_END_TRIES,
   STRANDED_MESSAGES,
@@ -62,9 +63,9 @@ export class StrandedJob extends AppObject {
       return;
     }
     await this.ctx.storage.put("tries", tries);
-    let result: string;
+    let outcome: Outcome;
     try {
-      result = await traced(
+      outcome = await traced(
         "stranded.end",
         {
           "relayrunner.route_id": work.routeId,
@@ -74,20 +75,25 @@ export class StrandedJob extends AppObject {
         () => endJob(this.env, work),
       );
     } catch (error) {
-      result = "error";
+      outcome = { result: "error" };
       log.error("stranded.not_ended", "stranded job not ended", { ...work, error });
     }
+    const { result } = outcome;
     if ((result === "error" || result === "no_job") && tries < limit)
       await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
     else await this.ctx.storage.delete("work");
-    log.info("stranded.ended", "stranded job", { ...work, result, tries });
+    log.info("stranded.ended", "stranded job", { ...work, ...outcome, tries });
   }
 }
 
-async function endJob(env: Env, work: StrandedWork) {
+// How a try went, and for an ended job the reason its message gave.
+type Outcome = { result: string; reason?: StrandedReason };
+
+async function endJob(env: Env, work: StrandedWork): Promise<Outcome> {
   const db = createDb(env.DB);
   const token = await appInstallationToken(env, work.installationId);
-  if (!(await jobStillQueued(db, async () => token, work.repo, work.jobId))) return "not_queued";
+  if (!(await jobStillQueued(db, async () => token, work.repo, work.jobId)))
+    return { result: "not_queued" };
   const [{ jit, scope }, version] = await Promise.all([
     mintRepoFirst(
       token,
@@ -111,11 +117,13 @@ async function endJob(env: Env, work: StrandedWork) {
   try {
     await client.openSession();
     const request = await waitForJob(client, WAIT_FOR_JOB_MS);
-    if (!request) return "no_job";
+    if (!request) return { result: "no_job" };
     const job = await client.claim(request);
     registered = false;
-    await client.complete(job, "failed", { error: STRANDED_MESSAGES[work.reason] });
-    return "ended";
+    // The job is claimed, so it has to end even when its run can't be read.
+    const reason = await endReason(db, work).catch(() => work.reason);
+    await client.complete(job, "failed", { error: STRANDED_MESSAGES[reason] });
+    return { result: "ended", reason };
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));
     // A runner left registered could take a job nobody answers, so try twice.

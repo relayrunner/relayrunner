@@ -185,6 +185,20 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
     bar: "bg-ink-2",
     detail: true,
   },
+  // Its logo's background is the tile.
+  pcplace: {
+    icon: (
+      <img
+        src={`${import.meta.env.BASE_URL}providers/pcplace.svg`}
+        alt=""
+        className="size-full rounded-[inherit] object-contain"
+      />
+    ),
+    tile: "bg-[#0d0f14] text-white",
+    tint: "",
+    bar: "bg-ink-2",
+    detail: true,
+  },
   machine: {
     icon: <SelfHostedIcon aria-hidden className="size-4" />,
     tile: "bg-raised-2 text-foreground",

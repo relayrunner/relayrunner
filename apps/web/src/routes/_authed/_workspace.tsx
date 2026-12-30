@@ -58,6 +58,7 @@ import {
   USAGE_TABS,
 } from "@/components/page-tabs";
 import { DemoNotice } from "@/components/demo-notice";
+import { InactiveBanner } from "@/components/inactive-banner";
 import { GithubIcon } from "@/components/provider-logos";
 import { ProviderMark } from "@/components/providers";
 import { DOCS_URL, SiteFooter } from "@/components/site-footer";
@@ -380,6 +381,9 @@ function WorkspaceLayout() {
       <main className="flex min-w-0 flex-col">
         <StatusBanner />
         {import.meta.env.DEMO && <DemoNotice />}
+        {current.installations[0]?.uninstalledAt && (
+          <InactiveBanner installation={current.installations[0]} />
+        )}
         {current.trial && <TrialBanner trial={current.trial} />}
         <div className="flex-1 p-4 sm:p-8">
           <OwnerPending current={current} />

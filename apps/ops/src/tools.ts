@@ -230,9 +230,9 @@ export function registerTools(server: McpServer, api: OpsApi) {
   registerChange("rerun_install_task", {
     title: "Rerun a background task",
     description:
-      "Queues one background task again: an installation's signals refresh (kind signals, installation_id), or a provider connection's usage sync (kind provider-sync, workspace_id, provider).",
+      "Queues one background task again: an installation's signals refresh (kind signals, installation_id), deleting what's left of an uninstalled installation (kind forget-installation, installation_id), or a provider connection's usage sync (kind provider-sync, workspace_id, provider).",
     inputSchema: {
-      kind: z.enum(["signals", "provider-sync"]),
+      kind: z.enum(["signals", "forget-installation", "provider-sync"]),
       installation_id: z.number().int().positive().optional(),
       workspace_id: z.string().optional(),
       provider: z.string().optional().describe("A billing provider id, such as depot."),

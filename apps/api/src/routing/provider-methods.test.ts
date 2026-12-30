@@ -92,7 +92,6 @@ describe("a hosted provider through the balance", () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       async () => (installed ? null : { cause: "not_installed" as const }),
       lease.pick,
     );

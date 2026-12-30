@@ -155,9 +155,9 @@ pub fn tree_reading(output: &str, root: u32, cores: u32) -> Option<Reading> {
     })
 }
 
-/// `root` and every process under it, from `ps -o pid=,ppid=` output.
+/// The `roots` still running and every process under them, from `ps -o pid=,ppid=` output.
 #[cfg(unix)]
-pub fn tree(output: &str, root: u32) -> Vec<u32> {
+pub fn tree(output: &str, roots: &[u32]) -> Vec<u32> {
     let parents: Vec<(u32, u32)> = output
         .lines()
         .filter_map(|line| {
@@ -165,10 +165,15 @@ pub fn tree(output: &str, root: u32) -> Vec<u32> {
             Some((pid.parse().ok()?, ppid.trim().parse().ok()?))
         })
         .collect();
-    let mut found = vec![root];
+    let mut found: Vec<u32> = roots.to_vec();
+    found.retain(|root| parents.iter().any(|(pid, _)| pid == root));
     let mut next = 0;
     while let Some(&parent) = found.get(next) {
-        found.extend(parents.iter().filter(|(_, p)| *p == parent).map(|(c, _)| c));
+        for (pid, _) in parents.iter().filter(|(_, p)| *p == parent) {
+            if !found.contains(pid) {
+                found.push(*pid);
+            }
+        }
         next += 1;
     }
     found
@@ -191,8 +196,9 @@ mod tests {
     #[test]
     fn lists_a_process_tree() {
         let ps = "  1   0\n 10   1\n 11  10\n 12   1\n 13  11\n";
-        assert_eq!(tree(ps, 10), vec![10, 11, 13]);
-        assert_eq!(tree("", 10), vec![10]);
+        assert_eq!(tree(ps, &[10]), vec![10, 11, 13]);
+        assert_eq!(tree(ps, &[13, 10]), vec![13, 10, 11]);
+        assert!(tree(ps, &[99]).is_empty());
     }
 
     #[test]

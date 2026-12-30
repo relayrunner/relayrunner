@@ -70,6 +70,26 @@ export const ERRORS = {
     message:
       "You're the last member of a workspace you can't delete. Ask an owner of the GitHub organization to uninstall the App, or have someone else sign in to it first.",
   },
+  ACCOUNT_PLAN_RENEWS: {
+    status: 409,
+    message:
+      "A workspace that only you are in has a paid plan that still renews. Cancel it with Manage billing on its Plan page, then delete your account.",
+  },
+  ACCOUNT_HAS_CREDITS: {
+    status: 409,
+    message:
+      "A workspace that goes with your account, or that only you are in, has credits left. Email feedback@relayrunner.dev and we'll refund them, then delete your account.",
+  },
+  WORKSPACE_PLAN_RENEWS: {
+    status: 409,
+    message:
+      "This workspace has a paid plan that still renews. Cancel it with Manage billing on the Plan page, then delete the workspace.",
+  },
+  WORKSPACE_HAS_CREDITS: {
+    status: 409,
+    message:
+      "This workspace has credits left. Email feedback@relayrunner.dev and we'll refund them, then delete the workspace.",
+  },
   USER_HAS_SHARED_WORKSPACES: {
     status: 409,
     message: "The user is in workspaces with other members. Remove them from those first.",

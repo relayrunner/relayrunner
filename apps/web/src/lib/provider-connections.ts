@@ -1,4 +1,8 @@
-import type { BillingProviderId } from "@relayrunner/providers";
+import {
+  BILLING_PROVIDER_IDS,
+  BILLING_PROVIDERS,
+  type BillingProviderId,
+} from "@relayrunner/providers";
 import type { ProviderDisconnect } from "@relayrunner/api-types";
 import { queryOptions } from "@tanstack/react-query";
 import { api } from "@/lib/api";
@@ -14,6 +18,8 @@ export type ProviderConnection = {
   failure: "token_rejected" | "error" | null;
   error: string | null;
   failedAt: string | null;
+  /** The latest the key can work, when the provider ends it by itself on the account's plan. */
+  keyEndsAt: string | null;
   recent: { jobs: number; billableMinutes: number; costUsd: number | null };
   /** This month so far, from a provider that reports only month totals; null for the others. */
   thisMonth: { minutes: number; costUsd: number | null } | null;
@@ -34,17 +40,42 @@ export function listConnections() {
   }>("/providers/connections");
 }
 
-/** The providers whose token was refused, for the Router's steps; empty when it can't be read. */
-export const rejectedTokensQuery = queryOptions({
-  queryKey: ["provider-connections", "rejected"],
+/**
+ * Whether the provider refused a key that should still work. One that ends by itself on the account's
+ * plan is expected to, and the Router goes on without it.
+ */
+export const isRejected = (connection: Pick<ProviderConnection, "failure" | "keyEndsAt">) =>
+  connection.failure === "token_rejected" && !connection.keyEndsAt;
+
+/**
+ * What the Router's steps say about the connections: the providers whose token was refused, and the
+ * ones that get one job at a time without a key that shows more. Neither when it can't be read.
+ */
+export const stepConnectionsQuery = queryOptions({
+  queryKey: ["provider-connections", "steps"],
   queryFn: () =>
     listConnections()
-      .then(({ connections }) =>
-        connections.filter((c) => c.failure === "token_rejected").map((c) => c.provider),
-      )
-      .catch((): BillingProviderId[] => []),
+      .then(({ connections }) => ({
+        rejected: connections.filter(isRejected).map((c) => c.provider),
+        oneJob: BILLING_PROVIDER_IDS.filter(
+          (id) =>
+            BILLING_PROVIDERS[id].oneJobWithoutKey &&
+            !connections.some(
+              (c) =>
+                c.provider === id && c.connected && !c.keyEndsAt && c.failure !== "token_rejected",
+            ),
+        ),
+      }))
+      .catch((): { rejected: BillingProviderId[]; oneJob: BillingProviderId[] } => ({
+        rejected: [],
+        oneJob: [],
+      })),
   staleTime: 30_000,
 });
+
+/** The last day a key that ends by itself can work: "January 5". */
+export const keyEndsOn = (endsAt: string) =>
+  new Date(endsAt).toLocaleDateString("en-US", { month: "long", day: "numeric" });
 
 /** The full-page trip to a provider's own sign-in ("Connect with Boat"), coming back to `next`. */
 export const signInConnectUrl = (provider: BillingProviderId, next: string) =>

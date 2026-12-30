@@ -148,6 +148,9 @@
         "limitsOnly": {
           "type": "boolean"
         },
+        "oneJobWithoutKey": {
+          "type": "boolean"
+        },
         "costOnly": {
           "type": "boolean"
         },

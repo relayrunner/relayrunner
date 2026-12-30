@@ -77,6 +77,17 @@ const CODE_PROVIDERS: Record<Exclude<ProviderId, CatalogId>, ProviderInfo> = {
     labels: "relayrunner-mock-*",
     hidden: true,
   },
+  // Leased on RelayRunner's own account through providers/catalog/pcplace/adapter.ts. Hidden until
+  // real jobs have run there.
+  pcplace: {
+    name: "PC Place",
+    summary:
+      "Linux x64 virtual machines with Docker, one started for each job and billed by the second.",
+    labels: "relayrunner-pcplace-*",
+    dashboardUrl: "https://app.pc.place",
+    docsUrl: "https://pc.place/docs/api",
+    hidden: true,
+  },
   other: {
     name: "Other",
     summary: "Labels RelayRunner doesn't recognise yet: another service, or a custom runner.",
@@ -151,7 +162,7 @@ const skips = (flag: "skipsPublicRepos" | "skipsPersonalAccounts"): readonly Hos
  * Hosted providers that refuse public repos' jobs, so the Router skips them for public repos
  * instead of leaving the job queued. Boat unless the GitHub account allows them and lists whoever
  * started the run, which the Router reads from the workspace's Boat connection
- * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/connections/boat-public-repos.ts); BerryBox runs private repos only
+ * (https://docs.boat.dev/ci#public-repositories, apps/api/src/providers/limits/boat.ts); BerryBox runs private repos only
  * (https://docs.berrybox.io/docs/getting-started/availability). Jog refuses a public repo's runs
  * that someone without write access caused, such as fork pull requests, and never hands them back
  * to GitHub's runners (https://usejog.com/docs/runners/#public-repositories).

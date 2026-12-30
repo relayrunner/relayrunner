@@ -1,7 +1,7 @@
 import { env as workerEnv } from "cloudflare:workers";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { relayInputs } from "@relayrunner/runner-order";
-import { getTableName } from "drizzle-orm";
+import { getTableColumns, getTableName, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, expect, test, vi } from "vitest";
 import { canonicalJson } from "../canonical-json.ts";
 import { createDb, type Db, schema as d1Schema } from "../db/index.ts";
@@ -681,4 +681,35 @@ test("a row Postgres won't take doesn't stop the backfill", async () => {
     activity_event: { done: true },
     compare: { total: 1, done: true },
   });
+});
+
+test("a large installation's rows go a batch at a time, and newer rows stay", async () => {
+  const on = await connected();
+  const kept = await routedRun(on);
+  await drain();
+  // More than one batch, all made before the delete.
+  await withHistoryDb(history, async (pg) => {
+    const columns = Object.values(getTableColumns(historySchema.jobTiming)).map((c) => c.name);
+    const values = columns.map((name) =>
+      name === "id" ? "id - n" : name === "created_at" ? "1" : `"${name}"`,
+    );
+    await pg.execute(
+      sql.raw(`insert into job_timing (${columns.map((name) => `"${name}"`).join()})
+        select ${values.join()} from job_timing cross join generate_series(1, 6000) as n`),
+    );
+  });
+  expect(
+    await deliver([
+      {
+        kind: "installations_deleted",
+        installationIds: [on.installationId],
+        workspaceIds: [],
+        at: 1000,
+      },
+    ]),
+  ).toEqual(["copied"]);
+  const left = await withHistoryDb(history, (pg) =>
+    pg.select({ id: historySchema.jobTiming.id }).from(historySchema.jobTiming),
+  );
+  expect(left).toEqual([{ id: kept }]);
 });

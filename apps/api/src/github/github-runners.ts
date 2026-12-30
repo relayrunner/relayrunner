@@ -10,7 +10,7 @@
 // its own repo's jobs.
 
 import { routeIdFromLabels } from "../routing/labels.ts";
-import { appInstallationToken } from "./github-app.ts";
+import { appInstallationToken, type InstallationCredentials } from "./github-app.ts";
 import {
   getOrgRunnerGroup,
   listOrgRunnerGroups,
@@ -262,7 +262,7 @@ export function cannotAdd(runner: GitHubRunner, access: GroupAccess | null | und
  * which ones a workflow-only group blocks.
  */
 export async function readRunners(
-  env: { GITHUB_APP_ID: string; GITHUB_APP_PRIVATE_KEY: { get(): Promise<string> } },
+  env: InstallationCredentials,
   installationId: number,
   scope: RunnerScope,
   { groups = true }: { groups?: boolean } = {},

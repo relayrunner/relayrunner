@@ -78,6 +78,7 @@ describe("GET /api/me/deletion", () => {
       deleted: [{ id: personal.id, name: "Me" }],
       lastMember: [{ id: solo.id, name: "Solo", canDelete: true }],
       kept: [{ id: org.id, name: "Org" }],
+      renewing: [],
       machines: 1,
     });
   });
@@ -190,6 +191,46 @@ describe("DELETE /api/me", () => {
     expect((await testing.call(env, "/me", cookie)).status).toBe(200);
   });
 
+  test("refuses while a workspace that goes, or only they are in, has a plan that renews", async () => {
+    const { me, cookie, personal, org, solo } = await setUp();
+    const subscribe = (workspaceId: string, status: string, cancelsAt: number | null = null) =>
+      env.DB.prepare(
+        `insert into workspace_billing (workspace_id, stripe_customer_id, subscription_status, cancels_at, updated_at)
+         values (?1, ?2, ?3, ?4, ?5)
+         on conflict (workspace_id) do update set subscription_status = ?3, cancels_at = ?4`,
+      )
+        .bind(workspaceId, `cus_${workspaceId}`, status, cancelsAt, Date.now())
+        .run();
+    const plan = async () => (await testing.call(env, "/me/deletion", cookie)).json();
+    const remove = () => testing.call(env, "/me", cookie, { confirm: true }, "DELETE");
+
+    // The org's other members can still cancel its plan, so it holds nothing back.
+    await subscribe(org.id, "active");
+    expect(await plan()).toMatchObject({ renewing: [] });
+
+    // Even kept for its organization, a workspace nobody is in has nobody to cancel its plan.
+    await subscribe(personal.id, "active");
+    await subscribe(solo.id, "past_due");
+    const { renewing } = (await plan()) as { renewing: { id: string }[] };
+    expect(renewing.map((workspace) => workspace.id).sort()).toEqual([personal.id, solo.id].sort());
+    const refused = await remove();
+    expect(refused.status).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "ACCOUNT_PLAN_RENEWS" } });
+    expect(deleteInstallation).not.toHaveBeenCalled();
+    expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(1);
+    expect((await testing.call(env, "/me", cookie)).status).toBe(200);
+
+    // Canceled ahead of its end, or already over: nothing more is charged.
+    await subscribe(personal.id, "active", Date.now() + 86_400_000);
+    await subscribe(solo.id, "canceled");
+    expect(await plan()).toMatchObject({ renewing: [] });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 204 })),
+    );
+    expect((await remove()).status).toBe(200);
+  });
+
   test("still deletes the account when GitHub can't revoke the grant", async () => {
     const { me, cookie } = await setUp();
     vi.stubGlobal(
@@ -200,5 +241,73 @@ describe("DELETE /api/me", () => {
     );
     expect((await testing.call(env, "/me", cookie, { confirm: true }, "DELETE")).status).toBe(200);
     expect(await count('select count(*) as n from "user" where id = ?', me.user.id)).toBe(0);
+  });
+});
+
+describe("DELETE /api/workspaces/:id", () => {
+  const exists = (id: string) => count("select count(*) as n from workspace where id = ?", id);
+  const credit = (workspace: { id: string }, amount: number) =>
+    env.DB.prepare(
+      `insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, created_at)
+       values (?1, ?2, 1, ?3, 'stripe', ?1, ?4)`,
+    )
+      .bind(crypto.randomUUID(), workspace.id, amount, Date.now())
+      .run();
+
+  test("deletes it for an owner who confirms, under the id GitHub has for it now", async () => {
+    const { cookie, solo } = await setUp();
+    // Installed again since.
+    const githubId = solo.installationId + 1_000_000;
+    await env.DB.prepare(
+      "insert into installation_github_id (github_id, installation_id, created_at) values (?, ?, 0)",
+    )
+      .bind(githubId, solo.installationId)
+      .run();
+    const remove = (body: object) =>
+      testing.call(env, `/workspaces/${solo.id}`, cookie, body, "DELETE");
+    expect((await remove({})).status).toBe(400);
+    expect(await exists(solo.id)).toBe(1);
+    expect((await remove({ confirm: true })).status).toBe(200);
+    expect(await exists(solo.id)).toBe(0);
+    expect(deleteInstallation).toHaveBeenCalledWith(expect.anything(), githubId);
+  });
+
+  test("refuses an admin, a plan that renews, and credits left", async () => {
+    const { cookie, solo } = await setUp();
+    const refused = async () => {
+      const response = await testing.call(
+        env,
+        `/workspaces/${solo.id}`,
+        cookie,
+        { confirm: true },
+        "DELETE",
+      );
+      const { error } = (await response.json()) as { error: { code: string } };
+      return [response.status, error.code];
+    };
+    const role = (name: string) =>
+      env.DB.prepare("update workspace_member set role = ? where workspace_id = ?")
+        .bind(name, solo.id)
+        .run();
+    await role("admin");
+    expect(await refused()).toEqual([403, "FORBIDDEN"]);
+    await role("owner");
+    await env.DB.prepare(
+      `insert into workspace_billing (workspace_id, stripe_customer_id, subscription_status, updated_at)
+       values (?, 'cus_1', 'active', ?)`,
+    )
+      .bind(solo.id, Date.now())
+      .run();
+    expect(await refused()).toEqual([409, "WORKSPACE_PLAN_RENEWS"]);
+    await env.DB.prepare("update workspace_billing set cancels_at = ?")
+      .bind(Date.now() + 86_400_000)
+      .run();
+    await credit(solo, 5_000_000);
+    expect(await refused()).toEqual([409, "WORKSPACE_HAS_CREDITS"]);
+    expect(await exists(solo.id)).toBe(1);
+    expect(deleteInstallation).not.toHaveBeenCalled();
+    // The account can't go around it.
+    const account = await testing.call(env, "/me", cookie, { confirm: true }, "DELETE");
+    expect(await account.json()).toMatchObject({ error: { code: "ACCOUNT_HAS_CREDITS" } });
   });
 });

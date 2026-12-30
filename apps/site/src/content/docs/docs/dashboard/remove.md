@@ -30,11 +30,23 @@ Stop `relayrunner connect` on each machine and remove it from the **Runners** pa
 
 Remove any [existing runners](/docs/runners/self-hosted#runners-your-org-already-has) you added. This takes the RelayRunner label off them. The runners stay registered in your org.
 
-## 4. Uninstall the GitHub Apps
+## 4. Cancel your paid plan
+
+If a workspace is on Paid, open **Billing › Plan** in the [dashboard](https://app.relayrunner.dev/settings/plan), choose **Manage billing** and cancel. Uninstalling the App doesn't cancel the plan. Owners and admins can still open the workspace afterwards to cancel it.
+
+## 5. Uninstall the GitHub Apps
 
 On GitHub, go to your organization's or account's **Settings → GitHub Apps** and uninstall **RelayRunner**, and **RelayRunner Checks** if you installed it.
 
-## 5. Delete your account
+This stops routing and makes the workspace inactive. Its settings and history stay, and installing the App on the same account again [brings it back](/docs/dashboard/workspaces#github-installation).
+
+## 6. Delete the workspace
+
+To delete a workspace and its data, an owner opens **Settings → General** and chooses **Delete workspace**. This also uninstalls the GitHub App if it's still installed. Members keep their own accounts and runners.
+
+Cancel a paid plan that still renews first (step 4). If the workspace has credits left, email [feedback@relayrunner.dev](mailto:feedback@relayrunner.dev) and we'll refund them so you can delete it.
+
+## 7. Delete your account
 
 In the dashboard, go to **Settings → Profile** and choose **Delete account**. The dialog lists what goes before you confirm:
 
@@ -45,6 +57,8 @@ In the dashboard, go to **Settings → Profile** and choose **Delete account**. 
 Workspaces for GitHub organizations stay for their other members, and Activity there keeps what happened without your name. If nobody else has signed in to an organization's workspace, you choose:
 
 - If you're an owner or admin there, tick it to delete it too. This uninstalls the GitHub App from the organization. Leave it unticked to keep it for the organization.
-- Otherwise, ask an organization owner to uninstall the App (step 4), or have someone else from the organization sign in first. Until then you can't delete your account.
+- Otherwise, ask an organization owner to uninstall the App (step 5), or have someone else from the organization sign in first. Until then you can't delete your account.
+
+If a workspace that goes with your account, or that only you are in, has a paid plan that still renews, cancel the plan first (step 4). If it has credits left, email [feedback@relayrunner.dev](mailto:feedback@relayrunner.dev) first.
 
 To get a copy of your data, email [privacy@relayrunner.dev](mailto:privacy@relayrunner.dev). See [Data and privacy](/docs/reference/privacy).

@@ -182,7 +182,7 @@ export const RunJob = z.object({
   savesCache: z.boolean().optional(),
 });
 
-// Run one job: start `run.sh --jitconfig <jitConfig>` in a fresh work directory. The config is
+// Run one job: start `run.sh` with `jitConfig` in a fresh work directory. The config is
 // GitHub's encoded_jit_config for a one-job runner, so it's only good for this job.
 export const RunMessage = z.object({
   v: version,

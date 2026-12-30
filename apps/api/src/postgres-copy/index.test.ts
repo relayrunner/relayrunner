@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { parseJsonc } from "../../scripts/container-images.ts";
 import { Client } from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { overloadedD1, recordPrimaryQueries } from "../testing-d1.ts";
 import { createTestHistory } from "../testing-history.ts";
@@ -11,7 +11,15 @@ import { withAppDatabase } from "../db/connect.ts";
 import { finishCopy } from "./finish.ts";
 import { finishCopyBack } from "./finish-back.ts";
 import { copyAppDatabase } from "./index.ts";
-import { CHANGES, STOP_POSTGRES, stopD1, TABLES, TRACKED, triggersOf } from "./tables.ts";
+import {
+  CHANGES,
+  deletesUnder,
+  STOP_POSTGRES,
+  stopD1,
+  TABLES,
+  TRACKED,
+  triggersOf,
+} from "./tables.ts";
 
 const NOW = 1_790_000_000_000;
 const FAST = { runMs: 20_000, restFactor: 0, idleMs: 60_000 };
@@ -609,6 +617,111 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
       expect(await inD1()).toEqual(await usage());
     });
 
+    test("deletes the rows of a deleted parent in pages, and goes on where a run stopped", async () => {
+      const count = async () => (await inD1("actions_usage", "count(*) as n"))[0]!.n;
+      await d1(
+        `with recursive n (id) as (select 1 union all select id + 1 from n where id < 1200)
+          insert into actions_usage (id, installation_id, cycle_start, repository_name, sku, unit_type, quantity, gross_amount, net_amount, created_at, updated_at)
+          select id, 1, ${NOW}, 'repo', 'sku ' || id, 'minutes', 1, 0, 0, 0, 0 from n`,
+      );
+      await switchOver();
+      await query("delete from github_installation where id = 1");
+      const { DB } = env;
+      const left: unknown[] = [];
+      let most = Infinity;
+      env.DB = new Proxy(DB, {
+        get(target, name) {
+          if (name !== "batch") return Reflect.get(target, name).bind(target);
+          return async (statements: D1PreparedStatement[]) => {
+            if (left.length >= most) throw new Error("D1_ERROR: D1 DB is overloaded.");
+            const results = await target.batch(statements);
+            const n = await count();
+            if (n !== left.at(-1)) left.push(n);
+            return results;
+          };
+        },
+      });
+      // All 1,200 rows, and then 500 fewer.
+      most = 2;
+      expect(await back({ pauseMs: 0, pageMs: 0 })).toBeNull();
+      expect(left).toEqual([1200, 700]);
+      expect(await inD1("github_installation", "id")).toEqual([{ id: 1 }]);
+      most = Infinity;
+      expect(await back({ pageMs: 0 })).toMatchObject({ leftovers: [], missed: [] });
+      expect(left).toEqual([1200, 700, 200, 0]);
+      expect(await inD1("github_installation", "id")).toEqual([]);
+    });
+
+    test("empties a workspace before deleting it with its installation", async () => {
+      await d1(
+        "insert into workspace (id, installation_id, name, slug, created_at) values ('ws', 1, 'org', 'org', 0)",
+      );
+      await d1(
+        `with recursive n (id) as (select 1 union all select id + 1 from n where id < 1200)
+          insert into activity_event (id, workspace_id, type, data, occurred_at) select id, 'ws', 'test', '{}', 0 from n`,
+      );
+      await switchOver();
+      await query("delete from github_installation where id = 1");
+      const { DB } = env;
+      const seen: unknown[] = [];
+      env.DB = new Proxy(DB, {
+        get(target, name) {
+          if (name !== "batch") return Reflect.get(target, name).bind(target);
+          return async (statements: D1PreparedStatement[]) => {
+            const results = await target.batch(statements);
+            const row = await target
+              .prepare(
+                "select (select count(*) from workspace) as workspaces, (select count(*) from activity_event) as events",
+              )
+              .first();
+            if (JSON.stringify(row) !== JSON.stringify(seen.at(-1))) seen.push(row);
+            return results;
+          };
+        },
+      });
+      expect(await back({ pageMs: 0 })).toMatchObject({ leftovers: [], missed: [] });
+      expect(seen).toEqual([
+        { workspaces: 1, events: 1200 },
+        { workspaces: 1, events: 700 },
+        { workspaces: 1, events: 200 },
+        { workspaces: 1, events: 0 },
+        { workspaces: 0, events: 0 },
+      ]);
+    });
+
+    test("finds a deleted installation's rows by index in big tables", async () => {
+      await oldStatistics();
+      const deletes = deletesUnder(TABLES.find(({ name }) => name === "github_installation")!);
+      for (const name of ["job_timing", "workflow_run", "workflow_job", "route_decision"]) {
+        const sql = deletes.find((each) => each.startsWith(`delete from "${name}"`))!;
+        const { results } = await env.DB.prepare(`explain query plan ${sql}`)
+          .bind("[[1]]", 500)
+          .all<{ detail: string }>();
+        const plan = results.map(({ detail }) => detail).join("; ");
+        expect(plan, name).not.toMatch(/SCAN (?!json_each)/);
+      }
+    });
+
+    test("says so when it keeps pausing without copying anything", async () => {
+      await switchOver();
+      const { DB } = env;
+      const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+      const stuck = () =>
+        errors.mock.calls.filter(([line]) => JSON.stringify(line).includes("postgres_copy.stuck"));
+      try {
+        env.DB = overloadedD1(DB, () => Infinity);
+        for (let run = 0; run < 5; run += 1) await back({ pauseMs: 0 });
+        expect(stuck()).toHaveLength(0);
+        await back({ pauseMs: 0 });
+        expect(stuck()).toHaveLength(1);
+        env.DB = DB;
+        await back();
+        expect(await query("select * from d1_copy.pause")).toEqual([]);
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
     test("rows can swap a unique value", async () => {
       await addUsage(1, "a");
       await addUsage(2, "b");
@@ -968,7 +1081,9 @@ describe.skipIf(onPostgres)("copying D1 to Postgres", () => {
         ]);
       }
       await back();
-      const lookups = queries.filter((sql) => /^(delete from|select).*json_each/s.test(sql));
+      const lookups = queries.filter((sql) =>
+        /^(delete from(?!.*rowid in)|select).*json_each/s.test(sql),
+      );
       // Its page and its listed row, except that the one installation is still there.
       expect(lookups).toHaveLength(TABLES.length * 2 - 1);
       await expectNoScans(DB, lookups);

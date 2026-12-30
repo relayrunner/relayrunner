@@ -30,4 +30,8 @@ describe("setupParts", () => {
       account: "connected",
     });
   });
+
+  test("a provider paid from the balance needs nothing, whatever the Modal account says", () => {
+    expect(setupParts("pcplace", { apps: [], ran: false, sandboxConnected: true })).toEqual({});
+  });
 });

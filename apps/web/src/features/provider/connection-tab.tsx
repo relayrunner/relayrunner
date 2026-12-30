@@ -1,6 +1,6 @@
 // A provider page's Connection tab: its GitHub App, the account link that reads its billing and
 // limits, its included minutes and its Router steps.
-import { providerPlans } from "@relayrunner/providers";
+import { isApiProvider, providerPlans } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { Link } from "@tanstack/react-router";
@@ -198,6 +198,7 @@ export function ConnectionTab({
   const status = setupStatus(setup, provider, ran);
   const connectUrl = providerPlans(provider)?.connectUrl;
   const appsUrl = githubAppsUrl(githubAccount);
+  const usesApp = provider !== "github" && !status.sandbox && !isApiProvider(provider);
   // Something here to undo: a step, a token or sign-in, or a sandbox account.
   const inUse =
     status.steps.length > 0 || !!status.account?.connected || !!status.sandbox?.connected;
@@ -209,7 +210,7 @@ export function ConnectionTab({
         </SectionBoundary>
       )}
 
-      {provider !== "github" && !status.sandbox && (
+      {usesApp && (
         <Row title="GitHub App" detail={`Runs the jobs that ask for ${name}'s labels.`}>
           <p className="flex items-center gap-2 text-sm">
             <Mark done={status.app === true} />
@@ -301,7 +302,7 @@ export function ConnectionTab({
         <DisconnectRow
           workspaceId={workspaceId}
           provider={provider}
-          appInstalled={!status.sandbox && status.app === true}
+          appInstalled={usesApp && status.app === true}
           appsUrl={appsUrl}
           onDisconnected={onDisconnected}
         />

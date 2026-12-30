@@ -179,12 +179,6 @@ Self-hosted steps have neither setting, since busy machines already pass jobs to
 
 [Plans](/docs/reference/pricing) are based on relays, not minutes. Each workspace can route up to 600 relays a minute. The Free plan also stops at 10,000 a day. The Paid plan includes 25,000 a day, and your jobs keep routing past that. Past a limit, until the next minute or midnight UTC, only a GitHub-hosted step already in your order takes jobs. Every other step skips them as past the workspace's relay limit. RelayRunner never adds GitHub-hosted to an order that leaves it out or turns it off, so without one those jobs fail fast with the reason. Owners and admins get an [email](/docs/dashboard/alerts). To raise the daily limit, an owner or admin can upgrade under **Billing › Plan**. If you need more relays a minute, ask with **Feedback** in the dashboard.
 
-## Boat's job-start limits
-
-Boat's plans limit how many jobs can start in an hour and in a day. When a job goes over the limit, Boat pauses it, and someone has to re-run it by hand. Connect Boat on its Connection tab (**Providers › Boat › Connection**) with a Boat API key allowed only the `account.read` action. The Router then checks how many starts your plan has left before it sends a job to Boat, and sends the job to the next step when Boat has none left.
-
-Without a connection, or if Boat stops accepting the key, a Boat step takes every job it can, and the Router page warns that the steps below it rarely run. Boat waits out its per-minute limit on its own, so that one doesn't move jobs on.
-
 ## When Beam is full
 
 Beam limits how many vCPUs and runners your workspace can use at once, and leaves a job queued while it's at a limit, out of credit or paused. Connect Beam on its Connection tab (**Providers › Beam › Connection**) with a Beam API key. The Router then checks how much of your Beam workspace is in use before it sends a job there, and sends the job to the next step when Beam couldn't start it yet. Everything your Beam workspace runs counts, not only its GitHub runners.
@@ -208,6 +202,18 @@ Runloft pays for jobs from your 3,000 free minutes a month, then from prepaid cr
 Connect Runloft on its Connection tab (**Providers › Runloft › Connection**) with a read-only API token and your Runloft account ID. An owner of the account finds both on Runloft's API tokens page: the ID is the number after `/accounts/` in the example command. The Router then sends a job to the next step when your balance doesn't cover it, counting the jobs that are running, waiting for credit or just sent there. It also skips Runloft while you're out of free minutes and credit, or at the monthly spend limit you set there.
 
 When no later step can take the job, it waits in Runloft's queue. Without a connection, or if Runloft can't be reached or stops accepting the token, a Runloft step takes every job it can.
+
+## When Quiet Robot is full
+
+Without a card, Quiet Robot runs one job at a time, for up to 2 hours a day, and new accounts get $1 of usage. With a card, up to 125 jobs run at once. Past a limit or out of credit, Quiet Robot leaves new jobs queued.
+
+The Router sends Quiet Robot one job at a time, and the rest to the next step, until a connected key shows your account can run more. A higher [running limit](#limit-running-jobs) on the step doesn't change that. If you have a card on Quiet Robot, connect it to run more than one job at once.
+
+Connect Quiet Robot on its Connection tab (**Providers › Quiet Robot › Connection**) with a Read-only API key. The Router then sends a job to the next step when your account is at its limit, or when Quiet Robot has left another job waiting for the same room for more than a minute. It also skips Quiet Robot while you're out of credit, or while every connection there that covers the job's repo is turned off.
+
+Without a card, a key lasts 7 days at most. Once it ends, jobs keep going to Quiet Robot one at a time, but the Router can't see your credit or whether the day's 2 hours are used, so a job can wait there. Paste a new key to check them again, or add a card on Quiet Robot first for a key that lasts. If Quiet Robot can't be reached, the Router goes by the plan it last read.
+
+When no later step can take the job, it waits in Quiet Robot's queue. While you're out of credit or the connection is off, it fails with that reason instead.
 
 ## Groundbox usage
 

@@ -76,6 +76,21 @@ const parents = new Set(
   ),
 );
 
+/** The foreign keys that delete a row together with the one it points at. */
+const cascades = configs.flatMap(({ name, foreignKeys }) =>
+  foreignKeys
+    .filter(({ onDelete }) => onDelete === "cascade")
+    .map((key) => {
+      const { columns, foreignColumns, foreignTable } = key.reference();
+      return {
+        table: name,
+        columns: columns.map((column) => column.name),
+        parent: getTableName(foreignTable),
+        parentColumns: foreignColumns.map((column) => column.name),
+      };
+    }),
+);
+
 export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }) => {
   const key = primaryKeys[0]?.columns ?? columns.filter((column) => column.primary);
   const isOwnId = key.length === 1 && key[0]!.getSQLType() === "integer";
@@ -91,6 +106,27 @@ export const TABLES: CopiedTable[] = configs.map(({ name, columns, primaryKeys }
     mostRows: name === "job_report_day" ? 50 : 2_000,
   };
 });
+
+/**
+ * Statements that each delete a page of the rows D1 would delete along with these rows of a table,
+ * the furthest first. They take the rows' keys as a JSON list and how many rows to delete.
+ */
+export function deletesUnder({ name, key }: CopiedTable): string[] {
+  const list = (columns: string[], of: string) =>
+    columns.map((column) => `${of}."${column}"`).join(", ");
+  const under = (parent: string, rows: string, path: string[]): string[] =>
+    cascades
+      .filter((cascade) => cascade.parent === parent && !path.includes(cascade.table))
+      .flatMap(({ table, columns, parentColumns }) => {
+        const those = `(${list(columns, "t")}) in (select ${list(parentColumns, "t")} from "${parent}" as t where ${rows})`;
+        return [
+          ...under(table, those, [...path, table]),
+          `delete from "${table}" where rowid in (select t.rowid from "${table}" as t where ${those} limit ?2) returning 1`,
+        ];
+      });
+  const keys = key.map((_, i) => `value ->> ${i}`).join();
+  return under(name, `(${list(key, "t")}) in (select ${keys} from json_each(?1))`, [name]);
+}
 
 /** A table's triggers, by name. A key that changes is noted before and after. */
 export function triggersOf({ name, key }: CopiedTable): Map<string, string> {

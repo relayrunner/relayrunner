@@ -9,13 +9,14 @@ import type { Env } from "../env.ts";
 import {
   appInstallationToken,
   cachedInstallationToken,
+  type InstallationToken,
   keepInstallationToken,
 } from "./github-app.ts";
 import { GitHubRateLimitError } from "./github-api.ts";
 
 /** What the Router answers: the token, or how long GitHub wants mints held back. */
 export type SharedTokenAnswer =
-  | { token: string; expiresAt: number }
+  | InstallationToken
   | { rateLimited: true; retryAfter?: number; message: string };
 
 /**
@@ -43,6 +44,5 @@ export async function workspaceInstallationToken(
   // Rebuilt here, since a rate limit decides how callers retry.
   if ("rateLimited" in answer)
     throw new GitHubRateLimitError(answer.message, undefined, answer.retryAfter);
-  keepInstallationToken(installationId, answer);
-  return answer.token;
+  return keepInstallationToken(installationId, answer).token;
 }

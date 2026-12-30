@@ -82,6 +82,7 @@ export const ProviderFile = z
         githubOrganization: z.boolean().optional(),
         command: z.string().optional(),
         limitsOnly: z.boolean().optional(),
+        oneJobWithoutKey: z.boolean().optional(),
         costOnly: z.boolean().optional(),
         monthTotals: z.boolean().optional(),
         options: z

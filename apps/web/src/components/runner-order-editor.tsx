@@ -44,9 +44,11 @@ import {
   type RunningMax,
 } from "@relayrunner/runner-order";
 import {
+  BILLING_PROVIDERS,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
   isApiProvider,
+  isBillingProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
@@ -134,8 +136,8 @@ import { cn } from "@/lib/utils";
 type SaveStatus =
   | { kind: "idle" }
   | { kind: "saving" }
-  | { kind: "saved" }
-  | { kind: "error"; message: string };
+  | { kind: "saved"; reloading?: boolean }
+  | { kind: "error"; message: string; outdated?: boolean };
 
 /**
  * The runner order as a chain: each step hands a job to the next when it can't take it. Each step
@@ -148,12 +150,14 @@ export function RunnerOrderEditor({
   follows = false,
   switching = false,
   order,
+  version,
   isDefault,
   editable,
   machines,
   accounts,
   freeMinutes = {},
   rejectedTokens = [],
+  oneJobProviders = [],
   lowBalance = [],
   installedApps = null,
   spend = null,
@@ -174,6 +178,8 @@ export function RunnerOrderEditor({
   /** Another repo's order is loading: this one stays up, dimmed. */
   switching?: boolean;
   order: { steps: RunnerStep[] };
+  /** The order's version, which a save sends so it can't replace a newer order. */
+  version?: string;
   isDefault: boolean;
   /** Owners and admins change the order (#134); members read it. The API refuses a member's save. */
   editable: boolean;
@@ -188,6 +194,8 @@ export function RunnerOrderEditor({
   freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
+  /** Providers that get one job at a time, as no working key shows the account can run more. */
+  oneJobProviders?: readonly string[];
   /** Partner providers whose runner the balance can't cover, so their steps warn. */
   lowBalance?: readonly string[];
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
@@ -212,7 +220,7 @@ export function RunnerOrderEditor({
 }) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const [saved, setSaved] = useState({ steps: order.steps, isDefault });
+  const [saved, setSaved] = useState({ steps: order.steps, isDefault, version });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
@@ -237,8 +245,12 @@ export function RunnerOrderEditor({
   // Every cloud step has a cap, so jobs past the last one have nowhere to go. Read from the order
   // as edited, so the row comes and goes as caps and steps change.
   const spill = nowhereToSpill(steps);
+  // A change made now would be lost when the page remounts the editor with the saved order.
+  const saving = status.kind === "saving" || (status.kind === "saved" && !!status.reloading);
 
   function change(next: StepItem[]) {
+    // A keyboard drag started before the save can still drop.
+    if (saving) return;
     setItems(next);
     setStatus({ kind: "idle" });
   }
@@ -259,17 +271,29 @@ export function RunnerOrderEditor({
   async function save() {
     setStatus({ kind: "saving" });
     try {
-      const result = await saveRunnerOrder(workspaceId, { steps }, { repo, router: name });
-      setSaved({ steps: result.order.steps, isDefault: result.isDefault });
+      const result = await saveRunnerOrder(
+        workspaceId,
+        { steps, version: saved.version },
+        { repo, router: name },
+      );
+      setSaved({
+        steps: result.order.steps,
+        isDefault: result.isDefault,
+        version: result.version,
+      });
+      setStatus({ kind: "saved", reloading: true });
+      // Cached loader data (this page's, the Runners page's) still holds the old order. `sync`
+      // waits for the loaders, which otherwise reload in the background.
+      await router.invalidate({ sync: true });
       setStatus({ kind: "saved" });
-      // Cached loader data (this page's, the Runners page's) still holds the old order.
-      void router.invalidate();
     } catch (error) {
+      const code = error instanceof AppError ? error.code : null;
+      const outdated = code === "RUNNER_ORDER_CHANGED";
       const message =
-        error instanceof AppError && error.code === "RUNNER_ORDER_INVALID"
+        error instanceof AppError && (outdated || code === "RUNNER_ORDER_INVALID")
           ? error.message
           : "Couldn't save the order. Try again.";
-      setStatus({ kind: "error", message });
+      setStatus({ kind: "error", message, outdated });
     }
   }
 
@@ -305,9 +329,16 @@ export function RunnerOrderEditor({
     ? clouds.filter((id) => !installedApps.includes(id) && !byBalance(id))
     : [];
   // Sandbox providers, where RelayRunner starts the runner: Modal in the workspace's own account,
-  // behind `provider-modal`, and Provider API providers (the mock) on RelayRunner's partner
-  // account, behind `provider-api`.
-  const sandboxOn = { modal: useFlag("provider-modal"), mock: useFlag("provider-api") };
+  // behind `provider-modal`, and ones on RelayRunner's own account (the mock, PC Place), behind
+  // `provider-api`. PC Place is only offered once its balance method is on, and while it's Hidden
+  // only to operators, like the clouds above.
+  const apiOn = useFlag("provider-api");
+  const pcplace = providerInfo("pcplace");
+  const sandboxOn = {
+    modal: useFlag("provider-modal"),
+    mock: apiOn,
+    pcplace: apiOn && pcplace.methods.balance === true && (operator || pcplace.status === "live"),
+  };
   const sandboxes = SANDBOX_PROVIDER_IDS.filter((id) => sandboxOn[id]);
 
   return (
@@ -322,10 +353,12 @@ export function RunnerOrderEditor({
               strategy={verticalListSortingStrategy}
             >
               <div
-                aria-busy={switching}
+                aria-busy={switching || saving}
+                // Unlike pointer-events, this also keeps the keyboard out.
+                inert={saving}
                 className={cn(
                   "@container/order overflow-hidden rounded-lg border bg-card transition-opacity",
-                  switching && "pointer-events-none opacity-60",
+                  (switching || saving) && "pointer-events-none opacity-60",
                 )}
               >
                 <StepHeader />
@@ -357,6 +390,7 @@ export function RunnerOrderEditor({
                       machines={machines}
                       freeMinutes={freeMinutes}
                       tokenRejected={rejectedTokens.includes(step.key)}
+                      oneJob={oneJobProviders.includes(step.key)}
                       balanceLow={
                         lowBalance.includes(step.key) &&
                         (isApiProvider(step.key) || viaBalance(step.key, installedApps))
@@ -419,6 +453,7 @@ export function RunnerOrderEditor({
                   variant="ghost"
                   size="sm"
                   className="mt-1 justify-self-start text-muted-foreground"
+                  disabled={saving}
                 >
                   <PlusIcon aria-hidden />
                   Add runner
@@ -455,6 +490,7 @@ export function RunnerOrderEditor({
                     runner={id}
                     note={id === "modal" ? "Sandboxes in your own Modal account" : undefined}
                     method={id === "modal" ? undefined : "balance"}
+                    hidden={id === "pcplace" && providerInfo(id).status !== "live"}
                     disabled={steps.some((step) => step.key === id)}
                     onSelect={() => addStep(id)}
                   />
@@ -507,15 +543,27 @@ export function RunnerOrderEditor({
               </span>
             )}
           </span>
-          {dirty && (
-            <div className="flex gap-2">
-              <Button size="sm" variant="ghost" onClick={() => change(withIds(saved.steps))}>
-                Discard
-              </Button>
-              <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
-              </Button>
-            </div>
+          {status.kind === "error" && status.outdated ? (
+            // The newer order's version remounts the editor, dropping these changes.
+            <Button size="sm" onClick={() => void router.invalidate()}>
+              Load newer order
+            </Button>
+          ) : (
+            dirty && (
+              <div className="flex gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={saving}
+                  onClick={() => change(withIds(saved.steps))}
+                >
+                  Discard
+                </Button>
+                <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
+                  {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
+                </Button>
+              </div>
+            )
           )}
         </div>
       )}
@@ -742,6 +790,7 @@ function StepRow({
   machines,
   freeMinutes,
   tokenRejected,
+  oneJob,
   balanceLow,
   spend,
   method,
@@ -776,6 +825,8 @@ function StepRow({
   freeMinutes: FreeMinutesByProvider;
   /** The provider stopped accepting its account link's token. */
   tokenRejected: boolean;
+  /** The Router sends the provider one job at a time, as nothing says it can run more. */
+  oneJob: boolean;
   /** A partner provider whose runner the workspace's balance can't cover, so the Router skips it. */
   balanceLow: boolean;
   /** The usage method the step runs its provider through, or null for none to show. */
@@ -832,6 +883,9 @@ function StepRow({
     // The row between two steps says the wait; the last step has no row after it.
     (running || maxWaitOf(step) !== undefined) && index === count - 1
       ? "Add a runner below this one to take new jobs while this one is busy."
+      : null,
+    oneJob
+      ? "Gets one job at a time, until a connected key shows your account can run more."
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
@@ -2066,12 +2120,16 @@ function freeMinutesWarning(
 /** A step whose provider stopped accepting its token, whether or not the step has a limit. */
 function rejectedTokenWarning(key: RunnerKey): { text: string; setUp: string } {
   const label = RUNNER_LABELS[key];
-  const lost =
-    key === "boat" || key === "beam" || key === "bead" || key === "runloft"
-      ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
-      : isFreeMinutesProvider(key)
-        ? "so its free minutes aren't counted."
-        : "so its usage isn't read.";
+  const billing = isBillingProvider(key) ? BILLING_PROVIDERS[key] : null;
+  const lost = billing?.oneJobWithoutKey
+    ? "so it gets one job at a time."
+    : key === "boat"
+      ? "so public repos' jobs skip it."
+      : billing?.limitsOnly
+        ? `so its limits aren't read and the Router can't tell when ${label} runs out.`
+        : isFreeMinutesProvider(key)
+          ? "so its free minutes aren't counted."
+          : "so its usage isn't read.";
   return { text: `${label} stopped accepting the token, ${lost}`, setUp: "Reconnect" };
 }
 

@@ -2,6 +2,7 @@ import { and, eq, isNull, lte, or, sql } from "drizzle-orm";
 import type { Auth } from "../auth/auth.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { GitHubInstallation } from "./github.ts";
+import { notInstalledSince, recognizeInstallation } from "./installation-ids.ts";
 import { runnerScope } from "./runners-api.ts";
 import { isExpired, renewingAccount } from "./user-tokens.ts";
 import { type InstallActor, queueInstallPing } from "../operator/install-ping-queue.ts";
@@ -10,17 +11,22 @@ import { Recent } from "../recent.ts";
 
 // Records what GitHub says about an installation: the account it's on, which repos it sees, and
 // whether it's suspended. `observedAt` orders updates: a retried `suspend` that lands after a newer
-// `unsuspend` is dropped. Callers follow with ensureWorkspace.
+// `unsuspend` is dropped. Returns our id for it, which is the first one GitHub gave the account's
+// installation (./installation-ids.ts), for callers to follow with ensureWorkspace, or null when
+// there's nothing to record: no account, or an installation a newer one replaced.
 export async function upsertInstallation(
   db: Db,
   installation: GitHubInstallation,
   observedAt = new Date(),
-) {
-  if (!installation.account) return;
+): Promise<number | null> {
+  const { account } = installation;
+  if (!account) return null;
+  const id = await recognizeInstallation(db, { id: installation.id, account });
+  if (id === null) return null;
   const fields = {
-    accountId: installation.account.id,
-    accountLogin: installation.account.login,
-    accountType: installation.account.type,
+    accountId: account.id,
+    accountLogin: account.login,
+    accountType: account.type,
     repositorySelection: installation.repository_selection ?? "all",
     suspendedAt: installation.suspended_at ? new Date(installation.suspended_at) : null,
     githubStateAt: observedAt,
@@ -28,15 +34,40 @@ export async function upsertInstallation(
   };
   await db
     .insert(schema.githubInstallation)
-    .values({ id: installation.id, ...fields })
+    .values({ id, ...fields })
     .onConflictDoUpdate({
       target: schema.githubInstallation.id,
       set: { ...fields, updatedAt: new Date() },
-      setWhere: or(
-        isNull(schema.githubInstallation.githubStateAt),
-        lte(schema.githubInstallation.githubStateAt, observedAt),
+      // Only recognizeInstallation brings back an uninstalled one: GitHub never reuses its id.
+      setWhere: and(
+        isNull(schema.githubInstallation.uninstalledAt),
+        or(
+          isNull(schema.githubInstallation.githubStateAt),
+          lte(schema.githubInstallation.githubStateAt, observedAt),
+        ),
       ),
     });
+  return id;
+}
+
+/**
+ * Marks an installation uninstalled, which leaves its workspace inactive with everything in it.
+ * Not when the App was installed again since it had `githubId`.
+ */
+export function markUninstalled(db: Db, installationId: number, githubId: number, at: Date) {
+  const table = schema.githubInstallation;
+  return db
+    .update(table)
+    .set({ uninstalledAt: at, suspendedAt: at, updatedAt: new Date() })
+    .where(
+      and(eq(table.id, installationId), isNull(table.uninstalledAt), notInstalledSince(githubId)),
+    );
+}
+
+/** Whether the App is gone from an installation: marked uninstalled, or deleted since. */
+export async function isUninstalled(db: Db, installationId: number) {
+  const installation = await findInstallation(db, installationId);
+  return !installation || installation.uninstalledAt !== null;
 }
 
 /**
@@ -76,8 +107,9 @@ export function enterpriseAvatarUrl(enterpriseId: number) {
 /**
  * The installation's workspace (#316), made the first time we hear of the installation (the Setup
  * URL or the `installation.created` webhook, whichever lands first) and renamed after the account
- * on every later call. One upsert on installation_id, so the two racing can't make two. Returns
- * the workspace id, or null if the installation hasn't been recorded (upsertInstallation first).
+ * on every later call. One upsert on installation_id, so the two racing can't make two. Returns the
+ * workspace id, or null if the installation hasn't been recorded (upsertInstallation first) or is
+ * gone from GitHub.
  * `actor` is who installed it, when the `created` webhook says.
  */
 export async function ensureWorkspace(
@@ -88,6 +120,7 @@ export async function ensureWorkspace(
   const installation = await findInstallation(db, installationId);
   // An enterprise install only reads its enterprise's billing (src/github/enterprise.ts): no workspace.
   if (!installation || installation.accountType === "Enterprise") return null;
+  if (installation.uninstalledAt) return null;
   const fields = {
     name: installation.accountLogin,
     slug: installation.accountLogin.toLowerCase(),
@@ -163,9 +196,9 @@ const recentLookups = new Recent<number, InstallationLookup>(10_000);
 /**
  * findInstallationAndWorkspace, reused for a minute per isolate, for webhooks: a large matrix sends
  * thousands at once, all from one installation, and D1 runs one query at a time. An installation
- * never changes workspace, so only an uninstall makes a reused answer wrong: writing a job then
- * fails on its foreign key, and the retry passes `fresh`. The rest of the row (permissions, account
- * name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
+ * loses its workspace only once the App is gone from it, when its last jobs still belong with its
+ * history. Once the installation is deleted too, writing a job fails on its foreign key, and the
+ * retry passes `fresh`. The rest of the row (permissions, account name) can be a minute old. A missing installation or workspace isn't reused, since it may be about
  * to arrive.
  */
 export function recentInstallationAndWorkspace(

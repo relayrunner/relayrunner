@@ -13,7 +13,7 @@ import {
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner, runnerBusy, runnerOnline, type RunnerScope } from "../github/runners-api.ts";
 import { workflowJobRunner } from "../github/actions-api.ts";
-import { findInstallation, installationRunnerScope } from "../github/installations.ts";
+import { isUninstalled, installationRunnerScope } from "../github/installations.ts";
 import { setJobUsage } from "../ingest/jobs.ts";
 import { runJob } from "../reports/run-job.ts";
 import { mintMachineRunner } from "../routing/machine-runner.ts";
@@ -88,6 +88,9 @@ interface SentRoute {
 }
 
 const SENT_KEY = "sent:";
+// Set once the machine is removed (revoke), for good: a job sent to it that hasn't started goes
+// elsewhere even while its runner is connected to GitHub.
+const REVOKED_KEY = "revoked";
 // One per route whose job went elsewhere because its runner here wasn't connected to GitHub
 // (recover). A runner like that can hang and hold its slot, so the CLI is told to stop it. Kept
 // until the machine says the runner is over, or the same job is sent here again.
@@ -281,7 +284,8 @@ export class MachineLink extends AppObject {
       earliest === undefined ? Infinity : earliest + HEARTBEAT_TIMEOUT_MS,
       (await this.checkSent(now)) ?? Infinity,
     );
-    if (next !== Infinity) await this.ctx.storage.setAlarm(next);
+    // Not setAlarm: a call that ran during the checks may have asked for one sooner.
+    if (next !== Infinity) await this.armAlarm(next);
   }
 
   // Sets the alarm for `at`, unless it's already set sooner.
@@ -291,18 +295,19 @@ export class MachineLink extends AppObject {
   }
 
   // The machine dropped: each job sent to it that may not have reached its runner gets checked
-  // after LOST_GRACE_MS (checkSent). Also forgets routes older than any job could still be queued.
-  private async watchSent(now: number) {
+  // after LOST_GRACE_MS (checkSent), or right away once the machine is `removed`. Also forgets routes
+  // older than any job could still be queued.
+  private async watchSent(now: number, removed = false) {
     const sent = [...(await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY }))];
     const live = (r: SentRoute) => now - (r.sentAt ?? now) <= ROUTE_TTL_MS;
     const expired = sent.filter(([, r]) => !live(r)).map(([key]) => key);
     const gone = await this.ctx.storage.list<GoneRunner>({ prefix: GONE_KEY });
     for (const [key, { at }] of gone) if (now - at > ROUTE_TTL_MS) expired.push(key);
     if (expired.length > 0) await this.ctx.storage.delete(expired.slice(0, 128));
-    const checkAt = now + LOST_GRACE_MS;
+    const checkAt = removed ? now : now + LOST_GRACE_MS;
     const watch = Object.fromEntries(
       sent
-        .filter(([, r]) => r.runner && r.checkAt === undefined && live(r))
+        .filter(([, r]) => r.runner && (removed || r.checkAt === undefined) && live(r))
         .map(([key, r]) => [key, { ...r, checkAt }]),
     );
     if (Object.keys(watch).length === 0) return;
@@ -361,9 +366,12 @@ export class MachineLink extends AppObject {
   private async checkClaim(key: string, route: SentRoute, now: number) {
     const routeId = key.slice(SENT_KEY.length);
     const { runner, jobId } = route;
-    // Sets when to look again (undefined: never), and returns it.
+    // Sets when to look again (undefined: never), and returns it. Read again, since the machine may
+    // have dropped or been removed meanwhile (watchSent), or another runner sent on the route.
     const next = async (claimAt?: number) => {
-      await this.ctx.storage.put<SentRoute>(key, { ...route, claimAt });
+      const current = await this.ctx.storage.get<SentRoute>(key);
+      if (!current || current.runner?.id !== runner?.id) return undefined;
+      await this.ctx.storage.put<SentRoute>(key, { ...current, claimAt });
       return claimAt;
     };
     if (!runner || jobId === undefined || now - (route.sentAt ?? now) > ROUTE_TTL_MS) return next();
@@ -449,25 +457,24 @@ export class MachineLink extends AppObject {
   }
 
   // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
-  // Only our own missing row says so: GitHub's errors can pass. A reinstall sends its own jobs.
+  // Only our own record says so: GitHub's errors can pass.
   private async uninstalled({ runner }: SentRoute) {
     if (!runner) return false;
-    return findInstallation(createDb(this.env.DB), runner.installationId).then(
-      (installation) => installation === null,
-      () => false,
-    );
+    return isUninstalled(createDb(this.env.DB), runner.installationId).catch(() => false);
   }
 
   /**
    * Sends a job back to its Router when it never reached the runner minted for it: GitHub still has
-   * it queued, and the runner is over or not connected to GitHub. The runner is removed first, so a
-   * machine that wakes up later can't take the job too; if GitHub won't remove it, it may have just
-   * taken the job, and this throws to look again later. The CLI is told to stop the runner. A
-   * job that started stays. Returns whether the job went back.
+   * it queued, and the runner is over, not connected to GitHub, or on a machine that was
+   * removed. The runner is removed first, so a machine that wakes up later can't take the job too;
+   * if GitHub won't remove it, it may have just taken the job, and this throws to look again later.
+   * The CLI is told to stop the runner. A job that started stays. Returns whether the job went
+   * back.
    */
   private async recover(routeId: string, sent: SentRoute): Promise<boolean> {
     const key = SENT_KEY + routeId;
     const { runner, jobId } = sent;
+    const revoked = (await this.ctx.storage.get<boolean>(REVOKED_KEY)) ?? false;
     let token: string | undefined;
     const getToken = async () =>
       (token ??= await workspaceInstallationToken(
@@ -479,7 +486,9 @@ export class MachineLink extends AppObject {
       !runner ||
       jobId === undefined ||
       !(await jobStillQueued(createDb(this.env.DB), getToken, runner.repo, jobId)) ||
-      (!sent.runnerGone && (await runnerOnline(await getToken(), runner.scope, runner.id)));
+      (!sent.runnerGone &&
+        !revoked &&
+        (await runnerOnline(await getToken(), runner.scope, runner.id)));
     // The job may have been sent again meanwhile (Router.queuedAgain): that runner stays.
     const moved = async () =>
       (await this.ctx.storage.get<SentRoute>(key))?.runner?.id !== runner?.id;
@@ -497,7 +506,12 @@ export class MachineLink extends AppObject {
       jobId,
       runnerGone: Boolean(sent.runnerGone),
     });
-    await this.env.ROUTER.getByName(sent.workspaceId).requeueSent(routeId, jobId, runner.machineId);
+    await this.env.ROUTER.getByName(sent.workspaceId).requeueSent(
+      routeId,
+      jobId,
+      runner.machineId,
+      { removed: revoked },
+    );
     return true;
   }
 
@@ -804,13 +818,20 @@ export class MachineLink extends AppObject {
     }));
   }
 
-  /** Closes the machine's socket for good. DELETE /api/machines/:id calls this on revoke. */
+  /**
+   * Closes the machine's socket for good, which makes its CLI stop the jobs it's running. Jobs sent
+   * to it that haven't started go elsewhere (recover), checked in the alarm so the caller doesn't
+   * wait for GitHub. GitHub can't take a running job off its runner, so only the CLI stops those.
+   * DELETE /api/machines/:id calls this on revoke.
+   */
   async revoke(): Promise<void> {
     for (const ws of this.ctx.getWebSockets().filter(isOpen)) {
       const session = attachment(ws);
       shut(ws, CLOSE.revoked, "revoked");
       if (session) await this.disconnected(session, "revoked");
     }
+    await this.ctx.storage.put(REVOKED_KEY, true);
+    await this.watchSent(Date.now(), true);
   }
 
   /**

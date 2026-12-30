@@ -33,11 +33,11 @@ import { workspaceActionsUsage } from "../providers/minutes/actions-billing.ts";
 import { blacksmithMinutes } from "../providers/minutes/blacksmith-minutes.ts";
 import { workspacesLimitingGitHubMinutes } from "../routing/runner-orders.ts";
 import { spendMinutes } from "../providers/minutes/spend-minutes.ts";
+import { accountReading } from "../providers/limits/reading.ts";
 import {
   type GroundboxReading,
   groundboxMinutesView,
-  readGroundboxAccount,
-} from "../providers/connections/groundbox-account.ts";
+} from "../providers/minutes/groundbox-minutes.ts";
 import { currentProviders, isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, utcDay } from "../time.ts";
 import { unsubscribeUrl } from "../unsubscribe.ts";
@@ -129,7 +129,7 @@ export async function sendWeeklyDigest(env: Env, workspaceId: string, from: numb
     workspace.name,
     { from, to: from + WEEK_MS },
     Date.now(),
-    () => readGroundboxAccount(env, db, workspaceId),
+    () => accountReading(env, workspaceId, "groundbox"),
   );
   if (!digest) return;
   // Everything that can throw happens before the first one goes out, so a retried task never tells
