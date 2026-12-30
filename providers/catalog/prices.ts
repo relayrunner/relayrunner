@@ -18,20 +18,36 @@ const UNIT_SECONDS: Record<PricesManifest["prices"][number]["unit"], number> = {
   vcpu_second: 1,
 };
 
-/** Each rate prices.json prices, and whether a minute of it is per vCPU or per runner. */
-export const ratesOf = (prices: PricesManifest): Record<string, "vcpu" | "runner"> =>
+/**
+ * Whether a price is only for the machines RelayRunner leases (adapter.ts), not a runner customers
+ * reach by its label: a machine without labels, in a list whose other prices have them.
+ */
+export const leaseOnly = (
+  price: { item: string; labels?: readonly string[] },
+  list: readonly { labels?: readonly string[] }[],
+) => price.item === "machine" && !price.labels?.length && list.some((each) => each.labels?.length);
+
+/**
+ * Each rate prices.json prices, and whether a minute of it is per vCPU or per runner. Lease-only
+ * prices are left out: no label is priced at them, and provider pages would show them as runners.
+ */
+export const ratesOf = ({ prices }: PricesManifest): Record<string, "vcpu" | "runner"> =>
   Object.fromEntries(
-    prices.prices.map(({ rate, item }) => [rate, item === "cpu" ? "vcpu" : "runner"] as const),
+    prices
+      .filter((price) => !leaseOnly(price, prices))
+      .map(({ rate, item }) => [rate, item === "cpu" ? "vcpu" : "runner"] as const),
   );
 
 /** prices.json's prices as book rows: USD a minute, per vCPU for a `cpu` price. */
-export const bookPricesOf = (prices: PricesManifest): CatalogBookPrice[] =>
-  prices.prices.map(({ rate, price_usd, unit, from }) => ({
-    rate,
-    // A minute's price as written, so 0.015 stays 0.015 rather than (0.015 * 60) / 60.
-    usd: UNIT_SECONDS[unit] === 60 ? Number(price_usd) : Number(price_usd) * 60,
-    from,
-  }));
+export const bookPricesOf = ({ prices }: PricesManifest): CatalogBookPrice[] =>
+  prices
+    .filter((price) => !leaseOnly(price, prices))
+    .map(({ rate, price_usd, unit, from }) => ({
+      rate,
+      // A minute's price as written, so 0.015 stays 0.015 rather than (0.015 * 60) / 60.
+      usd: UNIT_SECONDS[unit] === 60 ? Number(price_usd) : Number(price_usd) * 60,
+      from,
+    }));
 
 /**
  * The version 2 price file prices.json stands for, as a provider would publish it: our own fields
