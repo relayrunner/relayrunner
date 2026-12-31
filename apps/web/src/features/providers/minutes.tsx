@@ -88,7 +88,7 @@ export function ProviderMinutes({
                 </li>
               ))}
               {rest.length > 0 && (
-                <li>
+                <li className="flex">
                   <Rest rest={rest} total={total} />
                 </li>
               )}
@@ -119,7 +119,7 @@ function Rest({ rest, total }: { rest: Used[]; total: number }) {
         <span className="text-foreground tabular-nums">{share(restMinutes(rest), total)}</span>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-56 p-3">
-        <ul className="grid max-h-64 gap-1.5 overflow-y-auto text-xs">
+        <ul className="grid max-h-96 gap-1.5 overflow-y-auto text-xs">
           {rest.map((p) => (
             <li key={p.key} className="flex items-center justify-between gap-4">
               <span className="flex min-w-0 items-center gap-2">
