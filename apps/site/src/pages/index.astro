@@ -1,5 +1,6 @@
 ---
 // Astro bundles the imported CSS into the page's <head>.
+import { DEFAULT_SPEND_LIMIT_USD, hasSpendLimit, RUNNER_LABELS } from "@relayrunner/runner-order";
 import CloseBox from "../components/CloseBox.astro";
 import LandingRelay from "../components/LandingRelay.astro";
 import RoutingFlow from "../components/RoutingFlow.astro";
@@ -15,13 +16,8 @@ import { brandFill, HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
 import "../style.css";
 
 const site = Astro.site!.origin;
-// Sample monthly usage. Both capped steps stop at their plan's included minutes.
-const RUNNER_ORDER = [
-  { id: "machines", name: "Self-hosted" },
-  { id: "github", name: "GitHub-hosted", used: 2220, included: 3000 },
-  { id: "blacksmith", name: "Blacksmith", used: 1140, included: 3000 },
-  { id: "depot", name: "Depot" },
-];
+const RUNNER_ORDER = ["machine", "github", "blacksmith", "depot"] as const;
+const providers = INTEGRATION_IDS.toSorted((a, b) => RUNNER_LABELS[a].localeCompare(RUNNER_LABELS[b], "en"));
 
 // The telemetry mock: one run's trace, each span placed on the run's timeline in percent.
 const TRACE = [
@@ -168,57 +164,107 @@ const structuredData = {
           <div class="feature-copy">
             <h2 id="order-h">Choose where <span class="hl">your jobs run.</span></h2>
             <p class="body">
-              Set your runner order in the dashboard. You can limit GitHub and Blacksmith to their
-              included minutes. When one runs out, jobs go to the next available runner.
+              Set your runner order in the dashboard. Limit providers to included minutes or a
+              monthly budget. When one hits its limit, jobs go to the next available runner.
             </p>
           </div>
           <div>
             <p class="order-hint">Reorder runners or drag a slider to its limit.</p>
             <ol class="lanes" data-lanes aria-label="Runner order">
               {
-                RUNNER_ORDER.map(({ id, name, used, included }, index) => (
-                  <li class="lane" data-runner={name} data-next={index === 0 ? "" : undefined}>
-                    <img src={`/providers/${id}.svg`} alt="" width="28" height="28" />
-                    <div class="lane-details">
-                      <b>{name}</b>
-                      {included && (
-                        <label class="lane-usage">
-                          <input
-                            type="range"
-                            aria-label={`${name} included minutes used`}
-                            min="0"
-                            max={included}
-                            step="30"
-                            value={used}
-                            style={`--used: ${(used / included) * 100}%`}
-                          />
-                          <span>
-                            <span data-used>{used.toLocaleString("en-US")}</span> / {included.toLocaleString("en-US")} min
-                          </span>
-                        </label>
-                      )}
-                      <span class="lane-state">{index === 0 ? "Next job" : ""}</span>
-                    </div>
-                    <button
-                      type="button"
-                      data-move="up"
-                      aria-label={`Move ${name} up`}
-                      disabled={index === 0}
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
-                    </button>
-                    <button
-                      type="button"
-                      data-move="down"
-                      aria-label={`Move ${name} down`}
-                      disabled={index === RUNNER_ORDER.length - 1}
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
-                    </button>
-                  </li>
-                ))
+                RUNNER_ORDER.map((key, index) => {
+                  const name = RUNNER_LABELS[key];
+                  const id = key === "machine" ? "machines" : key;
+                  const used = key === "github" ? 2220 : key === "blacksmith" ? 1140 : undefined;
+                  const included = 3000;
+                  return (
+                    <li class="lane" data-runner={name} data-next={index === 0 ? "" : undefined}>
+                      <img src={`/providers/${id}.svg`} alt="" width="28" height="28" />
+                      <div class="lane-details">
+                        <b>{name}</b>
+                        {used !== undefined && (
+                          <label class="lane-usage">
+                            <input
+                              type="range"
+                              aria-label={`${name} included minutes used`}
+                              min="0"
+                              max={included}
+                              step="30"
+                              value={used}
+                              style={`--used: ${(used / included) * 100}%`}
+                            />
+                            <span>
+                              <span data-used>{used.toLocaleString("en-US")}</span> / {included.toLocaleString("en-US")} min
+                            </span>
+                          </label>
+                        )}
+                        {key === "depot" && (
+                          <div class="lane-usage" data-spend>
+                            <input type="range" min="0" value="24" aria-label={`${name} monthly spend`} hidden />
+                            <span data-used>$24 spent</span>
+                            <button type="button" data-limit aria-label={`Set spend limit for ${name}`}>
+                              Set spend limit
+                            </button>
+                          </div>
+                        )}
+                        <span class="lane-state">{index === 0 ? "Next job" : ""}</span>
+                      </div>
+                      <button
+                        type="button"
+                        data-move="up"
+                        aria-label={`Move ${name} up`}
+                        disabled={index === 0}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
+                      </button>
+                      <button
+                        type="button"
+                        data-move="down"
+                        aria-label={`Move ${name} down`}
+                        disabled={index === RUNNER_ORDER.length - 1}
+                      >
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+                      </button>
+                    </li>
+                  );
+                })
               }
             </ol>
+            <div class="order-actions">
+              <label class="add-provider">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                Add provider
+                <select data-add-provider aria-label="Add provider">
+                  <option value="" disabled selected>Add provider</option>
+                  {providers.map((id) => (
+                    <option
+                      value={id}
+                      disabled={RUNNER_ORDER.some((key) => key === id)}
+                      data-spendable={hasSpendLimit(id) ? "" : undefined}
+                    >
+                      {RUNNER_LABELS[id]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" data-reset-order>Reset demo</button>
+            </div>
+            <dialog class="spend-dialog" aria-labelledby="spend-title">
+              <form>
+                <h3 id="spend-title">Monthly spend limit</h3>
+                <p data-spend-summary></p>
+                <label>
+                  Limit in US dollars
+                  <input type="number" min="1" max="100000" required autofocus
+                    value={DEFAULT_SPEND_LIMIT_USD} />
+                </label>
+                <div>
+                  <button type="button" data-clear-limit>Remove limit</button>
+                  <button type="button" data-cancel>Cancel</button>
+                  <button type="submit" class="btn-go btn-sm">Set limit</button>
+                </div>
+              </form>
+            </dialog>
           </div>
         </div>
       </section>

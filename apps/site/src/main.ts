@@ -77,9 +77,15 @@ function setupOrder() {
   const list = document.querySelector<HTMLOListElement>("[data-lanes]");
   if (!list) return;
 
+  const picker = document.querySelector<HTMLSelectElement>("[data-add-provider]")!;
+  const dialog = document.querySelector<HTMLDialogElement>(".spend-dialog")!;
+  const amount = dialog.querySelector("input")!;
+  const clear = dialog.querySelector<HTMLButtonElement>("[data-clear-limit]")!;
+  const options = [...picker.options].filter((option) => !option.disabled);
+
   const updateOrder = () => {
     const rows = [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
-    // Self-hosted and Depot always have capacity in this example.
+    // Self-hosted always has capacity in this example.
     const next = rows.find((row) => !row.hasAttribute("data-full"))!;
     rows.forEach((item, index) => {
       item.toggleAttribute("data-next", item === next);
@@ -92,42 +98,137 @@ function setupOrder() {
     return { rows, next };
   };
 
-  for (const slider of list.querySelectorAll<HTMLInputElement>('input[type="range"]')) {
-    const row = slider.closest<HTMLLIElement>("[data-runner]")!;
-    const updateUsage = () => {
-      const used = slider.valueAsNumber;
-      const included = Number(slider.max);
-      const full = used >= included;
-      const changed = full !== row.hasAttribute("data-full");
-      row.querySelector<HTMLElement>("[data-used]")!.textContent = used.toLocaleString("en-US");
-      slider.style.setProperty("--used", `${(used / included) * 100}%`);
-      slider.setAttribute("aria-valuetext", `${used} of ${included} included minutes used`);
-      row.toggleAttribute("data-full", full);
-      if (changed) {
-        const { next } = updateOrder();
-        announce(
-          `${row.dataset.runner} ${full ? "reached its limit" : "has minutes left"}. Next job goes to ${next.dataset.runner}.`,
-        );
-      }
-    };
-    updateUsage();
-    slider.addEventListener("input", updateUsage);
+  const dollars = (value: number) => "$" + value.toLocaleString("en-US");
+
+  function updateUsage(row: HTMLLIElement, used: number) {
+    const slider = row.querySelector("input")!;
+    const limit = Number(slider.max);
+    const value = row.querySelector<HTMLElement>("[data-used]")!;
+    const edit = row.querySelector<HTMLButtonElement>("[data-limit]");
+    if (edit) {
+      // Keep actual spend even when a new cap is lower than the amount already spent.
+      row.dataset.spent = String(used);
+      slider.hidden = !limit;
+      slider.value = String(used);
+      value.hidden = !!limit;
+      value.textContent = dollars(used) + " spent";
+      const usage = dollars(used) + " / " + dollars(limit);
+      edit.textContent = limit ? usage : "Set spend limit";
+      edit.setAttribute(
+        "aria-label",
+        limit
+          ? `Edit spend limit for ${row.dataset.runner}, ${usage}`
+          : `Set spend limit for ${row.dataset.runner}`,
+      );
+      slider.setAttribute("aria-valuetext", `${dollars(used)} spent this month`);
+    } else {
+      value.textContent = used.toLocaleString("en-US");
+      slider.setAttribute("aria-valuetext", `${used} of ${limit} included minutes used`);
+    }
+    slider.style.setProperty("--used", limit ? `${Math.min(100, (used / limit) * 100)}%` : "0%");
+    row.toggleAttribute("data-full", limit > 0 && used >= limit);
   }
 
+  for (const slider of list.querySelectorAll("input")) {
+    updateUsage(slider.closest("li")!, slider.valueAsNumber);
+  }
+  const initial = list.cloneNode(true) as HTMLOListElement;
+  list.addEventListener("input", (event) => {
+    const slider = event.target as HTMLInputElement;
+    const row = slider.closest("li")!;
+    const wasFull = row.hasAttribute("data-full");
+    updateUsage(row, slider.valueAsNumber);
+    const full = row.hasAttribute("data-full");
+    if (full !== wasFull) {
+      const { next } = updateOrder();
+      announce(
+        `${row.dataset.runner} ${full ? "reached its limit" : "is available again"}. Next job goes to ${next.dataset.runner}.`,
+      );
+    }
+  });
+
+  let editing: HTMLLIElement | undefined;
+  function saveLimit(limit: string) {
+    if (!editing) return;
+    editing.querySelector("input")!.max = limit;
+    updateUsage(editing, Number(editing.dataset.spent));
+    const { next } = updateOrder();
+    dialog.close();
+    announce(
+      `${editing.dataset.runner} spend limit ${limit ? "set to $" + limit : "removed"}. Next job goes to ${next.dataset.runner}.`,
+    );
+  }
+  dialog.querySelector("form")!.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveLimit(String(amount.valueAsNumber));
+  });
+  clear.addEventListener("click", () => saveLimit(""));
+  dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
+
   list.addEventListener("click", (event) => {
-    const button = (event.target as Element).closest<HTMLButtonElement>("[data-move]");
-    const row = button?.closest<HTMLLIElement>("[data-runner]");
+    const button = (event.target as Element).closest("button");
+    const row = button?.closest("li");
     if (!button || !row) return;
+    if (button.hasAttribute("data-limit")) {
+      editing = row;
+      const limit = row.querySelector("input")!.max;
+      amount.value = limit || amount.defaultValue;
+      clear.hidden = !limit;
+      dialog.querySelector("[data-spend-summary]")!.textContent =
+        `This demo shows ${dollars(Number(row.dataset.spent))} spent on ${row.dataset.runner} this month.`;
+      dialog.showModal();
+      amount.select();
+      return;
+    }
 
     if (button.dataset.move === "up") row.previousElementSibling?.before(row);
     else row.nextElementSibling?.after(row);
-
     const { rows, next } = updateOrder();
     // Keep keyboard focus on the same runner when it reaches either end.
-    (button.disabled ? row.querySelector<HTMLButtonElement>("button:enabled") : button)?.focus();
+    (button.disabled
+      ? row.querySelector<HTMLButtonElement>("[data-move]:enabled")
+      : button
+    )?.focus();
     announce(
       `${row.dataset.runner} moved to position ${rows.indexOf(row) + 1}. Next job goes to ${next.dataset.runner}.`,
     );
+  });
+
+  picker.addEventListener("change", () => {
+    const option = picker.selectedOptions[0];
+    if (!option || option.disabled) return;
+    const name = option.label;
+    // Start with the original Depot row, independent of any changes in the demo.
+    const row = initial
+      .querySelector("[data-spend]")!
+      .closest("li")!
+      .cloneNode(true) as HTMLLIElement;
+    row.dataset.runner = name;
+    row.querySelector("b")!.textContent = name;
+    row.querySelector("img")!.src = `/providers/${option.value}.svg`;
+    for (const button of row.querySelectorAll<HTMLButtonElement>("[data-move]")) {
+      button.setAttribute("aria-label", `Move ${name} ${button.dataset.move}`);
+    }
+    if (option.hasAttribute("data-spendable")) {
+      row.querySelector("input")!.setAttribute("aria-label", `${name} monthly spend`);
+      updateUsage(row, 0);
+    } else {
+      row.querySelector("[data-spend]")!.remove();
+    }
+    list.append(row);
+    option.disabled = true;
+    picker.selectedIndex = 0;
+    picker.disabled = options.every((item) => item.disabled);
+    const { rows, next } = updateOrder();
+    row.querySelector<HTMLButtonElement>("button:enabled")!.focus();
+    announce(`${name} added at position ${rows.length}. Next job goes to ${next.dataset.runner}.`);
+  });
+
+  document.querySelector("[data-reset-order]")!.addEventListener("click", () => {
+    list.replaceChildren(...(initial.cloneNode(true) as HTMLOListElement).children);
+    for (const option of options) option.disabled = false;
+    picker.disabled = false;
+    announce("Runner order and usage reset. Next job goes to Self-hosted.");
   });
 }
 

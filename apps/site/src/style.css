@@ -251,7 +251,8 @@ button {
   color: var(--ink-2);
   white-space: nowrap;
 }
-.lane-usage > span {
+label.lane-usage > span,
+.lane-usage input:not([hidden]) ~ [data-limit] {
   min-width: 8em;
   text-align: right;
 }
@@ -288,6 +289,10 @@ button {
 .lane[data-full] input {
   --fill: var(--run-text);
 }
+.lane-usage:has(input[hidden]) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
 .lane:first-child {
   border-radius: 11px 11px 0 0;
 }
@@ -322,7 +327,7 @@ button {
   border-radius: 50%;
   background: currentColor;
 }
-.lane button {
+.lane [data-move] {
   display: grid;
   place-items: center;
   flex: 0 0 40px;
@@ -334,11 +339,11 @@ button {
   color: var(--ink-2);
   cursor: pointer;
 }
-.lane button:hover:enabled {
+.lane [data-move]:hover:enabled {
   background: var(--line);
   color: var(--ink);
 }
-.lane button:disabled {
+.lane [data-move]:disabled {
   opacity: 0.25;
   cursor: default;
 }
@@ -350,6 +355,118 @@ button {
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+.lane-usage [data-limit],
+.order-actions button,
+.spend-dialog button:not(.btn-go) {
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+.lane-usage [data-limit] {
+  font-variant-numeric: tabular-nums;
+  min-height: 28px;
+  text-decoration: underline dotted var(--mute);
+  text-underline-offset: 4px;
+  color: var(--ink);
+}
+.lane-usage [data-limit]:hover,
+.order-actions button:hover,
+.spend-dialog button:not(.btn-go):hover {
+  color: var(--go-text);
+}
+.order-actions,
+.spend-dialog form > div {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  font-size: 14px;
+}
+.order-actions {
+  justify-content: space-between;
+  margin-top: 8px;
+}
+.add-provider {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 650;
+  color: var(--go-text);
+}
+.add-provider svg {
+  width: 16px;
+  height: 16px;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.add-provider select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+  font: inherit;
+}
+.add-provider:focus-within {
+  outline: 2px solid var(--go);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.add-provider:has(select:disabled) {
+  opacity: 0.5;
+}
+.add-provider,
+.order-actions button {
+  min-height: 40px;
+}
+.spend-dialog {
+  width: min(400px, 94vw);
+  padding: 22px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--raised);
+  color: var(--ink);
+}
+.spend-dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+.spend-dialog p {
+  color: var(--ink-2);
+  font-size: 15px;
+  margin-top: 4px;
+}
+.spend-dialog label {
+  display: block;
+  margin-block: 18px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.spend-dialog input {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  font: 400 16px var(--sans);
+  color: inherit;
+  background: var(--bg-deep);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.spend-dialog form > div {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.spend-dialog [data-cancel] {
+  margin-left: auto;
+}
+.spend-dialog .btn-go {
+  border: 0;
+  cursor: pointer;
 }
 @container (max-width: 570px) {
   .lane-details {
@@ -1357,7 +1474,7 @@ ul + .footer-title {
   .lane-state {
     margin-right: 0;
   }
-  .lane button {
+  .lane [data-move] {
     flex-basis: 36px;
   }
 }
