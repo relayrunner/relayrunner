@@ -1147,6 +1147,14 @@ describe("decideRoute", () => {
     expect(two.runner === null && two.reason).toBe(
       "No runner available: every machine that fits is paused (a, b); `github` isn't set on this relay.",
     );
+    const refused = (code: string) =>
+      noRunnerReason(both, [
+        { key: "balance", reason: "provider_refused", refused: { outcome: "full", code } },
+      ]);
+    expect(refused("workspace_limit")).toBe(
+      "No runner available: the workspace is running as many Balance jobs as it can at once.",
+    );
+    expect(refused("provider_limit")).toBe("No runner available: Balance has no room left.");
   });
 
   test("a shaped relay's no_size skip names the platform, and the size when the provider sells it", async () => {

@@ -58,6 +58,7 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
             provider: "mock",
             label: "label",
             amountMicros: 1_000,
+            vcpus: 2,
             at: 0,
           }),
         ),
@@ -65,6 +66,29 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
       expect(holds.filter((hold) => hold.placed)).toHaveLength(3);
       expect(await spendableMicros(db, workspaceId)).toBe(0);
     }
+  });
+});
+
+describe.skipIf(!onPostgres)("limits at the same time", () => {
+  test("a burst of picks never passes the provider's limit, across workspaces", async () => {
+    await createTestEnv();
+    const connections = await Promise.all(Array.from({ length: 10 }, connectAgain));
+    const holds = await Promise.all(
+      connections.map((connection, n) =>
+        placeHold(createDb(connection), {
+          holdId: `h-${n}`,
+          requestId: null,
+          workspaceId: `w-${n}`,
+          provider: "mock",
+          label: "label",
+          amountMicros: 0,
+          vcpus: 4,
+          at: 0,
+          limits: { workspaceJobs: 10, providerVcpus: 16 },
+        }),
+      ),
+    );
+    expect(holds.filter((hold) => hold.placed)).toHaveLength(4);
   });
 });
 
