@@ -19,9 +19,11 @@ import { and, eq, ne } from "drizzle-orm";
 import { type Context, Hono } from "hono";
 import { z } from "zod";
 import type { AppEnv } from "../../app.ts";
-import { createDb, schema } from "../../db/index.ts";
+import { createDb, type Db, schema } from "../../db/index.ts";
+import { providerUse } from "../../holds.ts";
 import { audit } from "../../middleware/admin.ts";
 import { forgetCatalog, readCatalog } from "../catalog/provider-catalog.ts";
+import { adapterLimits } from "../compute/adapters.ts";
 import {
   fieldsOf,
   optionalText,
@@ -93,13 +95,29 @@ async function save(c: Context<AppEnv>, id: string, fields: ProviderFields, msg:
   audit(c, msg, { id, status });
 }
 
+// Each Balance provider's limits, and what's used of them.
+async function balanceLimits(db: Db) {
+  const at = Date.now();
+  const rows = await Promise.all(
+    adapterLimits().map(async ([id, limits]) => {
+      const used = Object.keys(limits).length ? await providerUse(db, id, at) : null;
+      return [id, { limits, used }] as const;
+    }),
+  );
+  return Object.fromEntries(rows);
+}
+
 // Mounted under adminRoutes, which requires an operator session.
 export const adminProviderRoutes = new Hono<AppEnv>()
   // Read fresh, so the page shows what was just saved.
   .get("/", async (c) => {
     const db = createDb(c.env.DB);
-    const [providers, workspaces] = await Promise.all([readCatalog(db), providerWorkspaces(db)]);
-    return c.json({ providers, workspaces });
+    const [providers, workspaces, balance] = await Promise.all([
+      readCatalog(db),
+      providerWorkspaces(db),
+      balanceLimits(db),
+    ]);
+    return c.json({ providers, workspaces, balance });
   })
   // Links a provider to the workspace that speaks for it, by the workspace's slug, or unlinks it.
   .put("/:id/workspace", async (c) => {

@@ -60,6 +60,19 @@ const providerStartsSql = (provider: string, at: number) =>
         where ${schema.runnerRequest.requestId} = ${table.requestId}
           and ${schema.runnerRequest.state} = 'refused'))`;
 
+/** What Balance jobs use of the provider's limits now, by the same count the pick checks. */
+export async function providerUse(
+  db: Db,
+  provider: string,
+  at: number,
+): Promise<Required<ProviderLimits>> {
+  const [row] = await db.all<{ vcpus: number; jobs: number; starts: number }>(
+    sql`select ${providerVcpusSql(provider)} as vcpus, ${providerJobsSql(provider)} as jobs,
+      ${providerStartsSql(provider, at)} as starts`,
+  );
+  return { vcpus: row?.vcpus ?? 0, jobs: row?.jobs ?? 0, startsPerHour: row?.starts ?? 0 };
+}
+
 /** Active holds on the workspace, in micros. */
 export async function heldMicros(db: Db, workspaceId: string): Promise<number> {
   const [row] = await db

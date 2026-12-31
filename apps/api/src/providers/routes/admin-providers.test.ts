@@ -4,6 +4,7 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { app } from "../../app.ts";
 import { createDb } from "../../db/index.ts";
 import type { Env } from "../../env.ts";
+import { placeHold } from "../../holds.ts";
 import { forgetCatalog, loadCatalog } from "../catalog/provider-catalog.ts";
 import * as testing from "../../testing.ts";
 import { accessEnv, accessJwt } from "../../testing-access.ts";
@@ -52,6 +53,31 @@ describe("/api/admin/providers", () => {
     const list = await providers(op.cookie);
     expect(list[0]).toMatchObject({ id: "blacksmith", builtIn: true, updatedBy: null });
     expect(list.at(-1)?.id).toBe("other");
+  });
+
+  test("lists each Balance provider's limits, and what jobs use of them", async () => {
+    const op = await operator();
+    const balance = async () =>
+      ((await (await call("", op.cookie)).json()) as { balance: Record<string, unknown> }).balance;
+    expect(await balance()).toMatchObject({
+      groundbox: { limits: { jobs: 20 }, used: { jobs: 0 } },
+      mock: { limits: {}, used: null },
+    });
+    expect(await balance()).not.toHaveProperty("depot");
+    await placeHold(createDb(env.DB), {
+      holdId: "route:limits",
+      requestId: null,
+      workspaceId: "w-limits",
+      provider: "groundbox",
+      label: "limits",
+      amountMicros: 0,
+      vcpus: 4,
+      at: Date.now(),
+    });
+    expect(await balance()).toMatchObject({
+      groundbox: { used: { vcpus: 4, jobs: 1, startsPerHour: 1 } },
+      ubicloud: { limits: { vcpus: 32 }, used: { vcpus: 0 } },
+    });
   });
 
   test("editing a provider in code changes its text, and removing the row resets it", async () => {
