@@ -3335,7 +3335,12 @@ export const receipt = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
-    index("receipt_workspace_id_created_at_idx").on(table.workspaceId, table.createdAt),
+    // Holds the amount too: the balance adds up all of a workspace's receipts (src/holds.ts).
+    index("receipt_workspace_created_amount_idx").on(
+      table.workspaceId,
+      table.createdAt,
+      table.amountMicros,
+    ),
     index("receipt_github_account_id_idx").on(table.githubAccountId),
     // A job's cost reads its receipt by job (src/ingest/job-cost.ts).
     index("receipt_job_id_idx").on(table.jobId),

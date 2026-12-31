@@ -3,21 +3,11 @@
 import { api } from "@/lib/api";
 import { reportQuery, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
-import {
-  type Percentile,
-  type Percentiles,
-  PERCENTILES,
-  type ProviderTrends,
-} from "@relayrunner/api-types";
-export type { Percentile, Percentiles, ProviderTrends };
-export const PERCENTILE_OPTIONS = PERCENTILES.map((p) => ({ value: p, label: `P${p}` }));
-
-export const TREND_METRICS = [
-  { value: "wait", label: "Queue wait" },
-  { value: "run", label: "Job time" },
-  { value: "failures", label: "Runner failures" },
-] as const;
-export type TrendMetric = (typeof TREND_METRICS)[number]["value"];
+import type { Percentiles, ProviderTrends } from "@relayrunner/api-types";
+export type { Percentiles, ProviderTrends };
+/** The numbers a provider page charts, the first one by default. */
+export const USAGE_METRICS = ["minutes", "jobs", "run", "wait", "failures"] as const;
+export type UsageMetric = (typeof USAGE_METRICS)[number];
 
 /** A day at a time from the reader's midnight (a week past a month), even for a rolling range. */
 export function getProviderTrends(provider: string, range: TimeRange) {

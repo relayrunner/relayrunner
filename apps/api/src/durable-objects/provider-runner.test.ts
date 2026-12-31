@@ -73,7 +73,7 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
-const room = vi.hoisted(() => ({ maxVcpus: undefined as number | undefined }));
+const room = vi.hoisted(() => ({ limits: undefined as { vcpus: number } | undefined }));
 vi.mock("../providers/compute/adapters.ts", () => ({
   adapterOf: () => room,
   // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
@@ -185,7 +185,7 @@ describe("ProviderRunner", () => {
     receipts.fail = 0;
     purchases.fail = 0;
     releasing.on = false;
-    room.maxVcpus = undefined;
+    room.limits = undefined;
     api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
@@ -734,7 +734,7 @@ describe("ProviderRunner", () => {
     });
 
     test("a burst fills the provider's room, and the next job gets a machine once one ends", async () => {
-      room.maxVcpus = 20;
+      room.limits = { vcpus: 20 };
       const leg = (n: number) => {
         const labelled = { ...job, label: `${label}-${n}` };
         const on = new ProviderRunner(memoryState().ctx as never, env);
@@ -742,7 +742,7 @@ describe("ProviderRunner", () => {
       };
       const legs = Array.from({ length: 12 }, (_, n) => leg(n));
       const answers = await Promise.all(legs.map(({ route }) => route()));
-      const refused = { outcome: "full", code: "vcpu_limit" };
+      const refused = { outcome: "full", code: "provider_limit" };
       expect(answers.filter((answer) => answer.ok)).toHaveLength(10);
       expect(answers.filter((answer) => !answer.ok)).toEqual([
         { ok: false, refused },

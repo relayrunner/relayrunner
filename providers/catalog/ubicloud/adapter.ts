@@ -241,7 +241,7 @@ interface Invoice {
 
 const ubicloudAdapter: ProviderAdapter<AdapterAccount> = {
   // A new project's quota. Ubicloud raises it for a verified one.
-  maxVcpus: 32,
+  limits: { vcpus: 32 },
   async start(ctx, account, lease): Promise<StartResult> {
     const refuse = (code: ErrorCode, detailCode: string, message: string): StartResult => ({
       ok: false,

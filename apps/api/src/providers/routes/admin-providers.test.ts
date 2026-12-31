@@ -54,6 +54,16 @@ describe("/api/admin/providers", () => {
     expect(list.at(-1)?.id).toBe("other");
   });
 
+  test("lists each Balance provider's limits", async () => {
+    const op = await operator();
+    const { balanceLimits } = (await (await call("", op.cookie)).json()) as {
+      balanceLimits: Record<string, object>;
+    };
+    expect(balanceLimits).toMatchObject({ groundbox: { jobs: 20 }, ubicloud: { vcpus: 32 } });
+    expect(balanceLimits.mock).toEqual({});
+    expect(balanceLimits).not.toHaveProperty("depot");
+  });
+
   test("editing a provider in code changes its text, and removing the row resets it", async () => {
     const op = await operator();
     const depot = (await providers(op.cookie)).find((p) => p.id === "depot")!;

@@ -7,6 +7,7 @@
 //
 // The active holds are also every Balance job picked or running, in all workspaces, so placing a
 // pick's hold is where a provider's room is checked.
+import type { ProviderLimits } from "@relayrunner/provider-adapter";
 import { type LeasePrice, leaseCostMicros, sellMicros } from "@relayrunner/providers";
 import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, schema } from "./db/index.ts";
@@ -40,6 +41,24 @@ const inUse = sql`${table.state} = 'active' and not exists (
 const providerVcpusSql = (provider: string) =>
   sql<number>`(select coalesce(sum(${table.vcpus}), 0) from ${table}
     where ${table.provider} = ${provider} and ${inUse})`;
+
+const providerJobsSql = (provider: string) =>
+  sql<number>`(select count(*) from ${table}
+    where ${table.provider} = ${provider} and ${inUse})`;
+
+// Machines started in the hour before `at`, and picks about to start one. A pick whose job never
+// queued started nothing, and neither did a refused request. Every state is named so the query can
+// use the index on state and created_at.
+const providerStartsSql = (provider: string, at: number) =>
+  sql<number>`(select count(*) from ${table}
+    where ${table.provider} = ${provider}
+      and ${table.state} in ('active', 'settled', 'released')
+      and ${table.createdAt} > ${at - 60 * 60_000}
+      and not (${table.state} = 'released' and ${table.requestId} is null)
+      and not exists (
+        select 1 from ${schema.runnerRequest}
+        where ${schema.runnerRequest.requestId} = ${table.requestId}
+          and ${schema.runnerRequest.state} = 'refused'))`;
 
 /** Active holds on the workspace, in micros. */
 export async function heldMicros(db: Db, workspaceId: string): Promise<number> {
@@ -107,19 +126,22 @@ export async function placeHold(
     vcpus: number;
     at: number;
     /**
-     * The vCPUs the provider runs at once, for all workspaces together. Left out when there's no
-     * limit, or GitHub already queued the job on the label: it can't take another step any more.
+     * What the provider allows, for all workspaces together. Left out when there's no limit, or
+     * GitHub already queued the job on the label: it can't take another step any more.
      */
-    maxVcpus?: number;
+    limits?: ProviderLimits;
   },
 ): Promise<PlaceHold> {
   const amount = input.amountMicros;
-  const fits = [
-    sql`${spendableSql(input.workspaceId)} >= ${amount}`,
-    ...(input.maxVcpus === undefined
-      ? []
-      : [sql`${providerVcpusSql(input.provider)} + ${input.vcpus} <= ${input.maxVcpus}`]),
-  ];
+  const { provider, limits = {} } = input;
+  const room = [
+    limits.vcpus !== undefined &&
+      sql`${providerVcpusSql(provider)} + ${input.vcpus} <= ${limits.vcpus}`,
+    limits.jobs !== undefined && sql`${providerJobsSql(provider)} < ${limits.jobs}`,
+    limits.startsPerHour !== undefined &&
+      sql`${providerStartsSql(provider, input.at)} < ${limits.startsPerHour}`,
+  ].filter((check) => check !== false);
+  const fits = [sql`${spendableSql(input.workspaceId)} >= ${amount}`, ...room];
   await db.run(sql`
     insert into ${table}
       (hold_id, request_id, workspace_id, provider, label, amount_micros, vcpus, state,
@@ -134,7 +156,7 @@ export async function placeHold(
     .where(eq(table.holdId, input.holdId))
     .limit(1);
   if (row) return { placed: true, amountMicros: row.amountMicros };
-  if (input.maxVcpus === undefined) return { placed: false, why: "balance_low" };
+  if (!room.length) return { placed: false, why: "balance_low" };
   const broke = (await spendableMicros(db, input.workspaceId)) < amount;
   return { placed: false, why: broke ? "balance_low" : "provider_full" };
 }
