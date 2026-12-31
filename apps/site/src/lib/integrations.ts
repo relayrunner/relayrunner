@@ -69,6 +69,8 @@ const INTROS: Record<IntegrationId, string> = {
     "Quiet Robot runs each GitHub Actions job in a fresh microVM that's destroyed when the job ends, under your Quiet Robot account.",
   zipline:
     "Zipline runs GitHub Actions jobs on Linux machines from 2 to 64 vCPU, with 12,000 free vCPU-minutes a month.",
+  house:
+    "House runs each GitHub Actions job in a fresh Linux VM that's deleted when the job ends, under your House account.",
   github: "GitHub-hosted runners work in every repository with nothing to set up.",
 };
 
@@ -318,6 +320,22 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       {
         q: "Can I use Zipline with a personal GitHub account?",
         a: "Not yet. Zipline's runners only take jobs from organizations' repositories, so the Router sends a personal account's jobs to the next runner in your order.",
+      },
+    ],
+  },
+  house: {
+    priceNote:
+      "Billed by the second. CI needs House's $20 plan or higher, and the plan's price comes back as credit. The 8 vCPU runner needs the $100 plan and the 16 vCPU runner the $250 plan.",
+    publicRepos:
+      "No. House leaves public repositories' jobs waiting unless you turn them on there, so the Router sends a public repo's jobs to the next runner in your order.",
+    faqs: [
+      {
+        q: "Does House's free trial include CI?",
+        a: "No. House CI starts with a paid plan. During the 7-day trial you can end it early and pay to use CI right away.",
+      },
+      {
+        q: "Which runners does House have?",
+        a: "Linux x64 only, on Ubuntu 24.04 with Docker: house-small (2 vCPU), house (4 vCPU), house-large (8 vCPU) and house-xlarge (16 vCPU), with 2 GB of memory a vCPU. For macOS, Windows or Arm, put another runner after House in your order.",
       },
     ],
   },

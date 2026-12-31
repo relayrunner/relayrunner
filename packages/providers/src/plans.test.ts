@@ -40,6 +40,7 @@ describe("plans", () => {
     expect(startsAt(PLANS.bead!)).toBe("Pay as you go");
     expect(startsAt(PLANS.quietrobot!)).toBe("Pay as you go");
     expect(startsAt(PLANS.zipline!)).toBe("Pay as you go");
+    expect(startsAt(PLANS.house!)).toBe("$20/mo");
   });
 
   it("prices a 2 vCPU Linux minute from the price list, or the plan where the list has none", () => {
@@ -67,6 +68,7 @@ describe("plans", () => {
     expect(twoVcpuMinute("bead")).toBeCloseTo(0.001);
     expect(twoVcpuMinute("quietrobot")).toBe(0.002);
     expect(twoVcpuMinute("zipline")).toBeCloseTo(0.002);
+    expect(twoVcpuMinute("house")).toBe(0.00175);
     expect(twoVcpuMinute("other")).toBeNull();
   });
 

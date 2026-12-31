@@ -79,6 +79,7 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `bead`       | none    | One bead label, such as `bead` or `bead-large`. Skipped for public repos.                                                                                                                                    |
 | `quietrobot` | none    | One Quiet Robot label, such as `quietrobot-4cpu`, `quietrobot-performance-4cpu` or `quietrobot-ultra`.                                                                                                       |
 | `zipline`    | none    | One Zipline label, such as `zipline-4vcpu`: 2 to 64 vCPU. Organizations' repos only.                                                                                                                         |
+| `house`      | none    | One House label, such as `house` or `house-large`. Skipped for public repos.                                                                                                                                 |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

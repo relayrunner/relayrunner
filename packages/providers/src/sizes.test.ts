@@ -72,6 +72,8 @@ describe("runnerSize", () => {
     ["beam", "beam-32vcpu-ubuntu-2404", "32 vCPU · 128 GB"],
     ["bead", "bead", "4 vCPU · 8 GB"],
     ["zipline", "zipline", "2 vCPU · 8 GB"],
+    ["house", "house", "4 vCPU · 8 GB"],
+    ["house", "house-xlarge/debug", "16 vCPU · 32 GB"],
     ["zipline", "zipline-48vcpu-ubuntu-2604", "48 vCPU · 192 GB"],
     ["bead", "bead-xlarge", "16 vCPU · 32 GB"],
     ["bead", "bead-large-snapshot-ci-compiler", "8 vCPU · 16 GB"],

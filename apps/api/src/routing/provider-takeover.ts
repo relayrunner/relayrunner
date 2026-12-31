@@ -80,6 +80,7 @@ export const APP_CHECKED: readonly HostedProviderId[] = [
   "groundbox",
   "heaven",
   "homemade",
+  "house",
   "jog",
   "latchkey",
   "luxor",

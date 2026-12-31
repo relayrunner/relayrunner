@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox, Lizard and Zipline for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog, bead and House for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox, Lizard and Zipline for personal accounts.
 
 ## The providers
 
@@ -64,6 +64,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | bead        | `bead`       |
 | Quiet Robot | `quietrobot` |
 | Zipline     | `zipline`    |
+| House       | `house`      |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -180,6 +181,10 @@ Quiet Robot runs Linux x64 with Docker, each job on a fresh microVM, billed per 
 <Provider id="zipline" />
 
 Zipline runs Linux x64 on Ubuntu 24.04 with Docker in nine sizes: `zipline-2vcpu`, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. A bare `zipline` is the 2 vCPU size. Add `-ubuntu-2204` or `-ubuntu-2604` after the size for another Ubuntu version. Every size costs the same per vCPU-minute, billed by the millisecond. Each month starts with 12,000 free vCPU-minutes, which are 6,000 minutes on 2 vCPU. Once they're used, new jobs wait until your organization adds a card. Zipline runs organizations' repos only for now. To set it up, sign in to Zipline with GitHub and choose the repositories it may serve.
+
+<Provider id="house" />
+
+House runs Linux x64 on Ubuntu 24.04 with Docker, each job in a fresh VM that's deleted when the job ends, billed by the second. The sizes are `house-small` (2 vCPU), bare `house` (4), `house-large` (8) and `house-xlarge` (16), with 2 GB of memory a vCPU. CI needs the $20 plan or higher, whose price comes back as credit, and isn't part of the free trial. `house-large` needs the $100 plan and `house-xlarge` the $250 plan. Add `/from=<snapshot>` to start from a saved snapshot, or `/debug` to keep the VM for 30 minutes after a job fails. Organizations and personal accounts. House leaves public repos' jobs waiting unless you turn them on there, so the Router skips it for public repos.
 
 ## Good to know
 
