@@ -58,6 +58,9 @@ export function sizeFor(shape: LeaseShape) {
  * runner is its own systemd unit, so a job that waits for the VM's setup to finish doesn't hang.
  * Docker is Ubuntu's own package: the firewall in front of Ubicloud's API answers 403 to a body that
  * pipes a download into a shell, as Docker's install script needs.
+ * Packages come from the mirror GitHub's own runners use, then from Ubuntu's: from this location,
+ * several of archive.ubuntu.com's addresses take a connection and send nothing. The script sets this
+ * on every VM, for the job's own apt-get too.
  * The latest release's version comes from github.com's redirect, not GitHub's rate-limited API.
  */
 export const initScript = (maxRuntimeSeconds: number) => `cd /home/runner || exit 1
@@ -65,7 +68,11 @@ K=.ssh/authorized_keys
 JIT=$(awk '/^ssh-ed25519 /{print $3;exit}' $K)
 rm -f $K
 export DEBIAN_FRONTEND=noninteractive
-A="apt-get -yqo DPkg::Lock::Timeout=60"
+M=/etc/apt/mirrors.txt
+echo 'http://azure.archive.ubuntu.com/ubuntu/ priority:1
+http://archive.ubuntu.com/ubuntu/ priority:2' | tr ' ' '\\t' >$M
+sed -i "s|^URIs:.*|URIs: mirror+file:$M|" /etc/apt/sources.list.d/ubuntu.sources
+A="apt-get -yqo DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=10"
 command -v docker >/dev/null || { $A update; $A install docker.io docker-buildx docker-compose-v2; } &
 if [ ! -x actions-runner/run.sh ]; then
   R=https://github.com/actions/runner/releases
