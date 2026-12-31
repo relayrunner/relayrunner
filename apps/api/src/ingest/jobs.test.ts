@@ -1,3 +1,4 @@
+import { testRoute } from "../routing/testing-route.ts";
 import type { WebhookMessage, WorkflowJob } from "@relayrunner/github-webhooks";
 import { relayInputs } from "@relayrunner/runner-order";
 import { beforeAll, describe, expect, test, vi } from "vitest";
@@ -10,7 +11,6 @@ import * as testing from "../testing.ts";
 import { processWebhook } from "./webhook-queue.ts";
 import { recordJobStateFromGitHub, runningJobs, startedJobStatus } from "./jobs.ts";
 import { recordPick } from "../routing/route-decisions.ts";
-import { decideRoute } from "../routing/routing.ts";
 
 let env: Env;
 const start = vi.fn();
@@ -121,10 +121,9 @@ describe("Activity: why a job ran where", () => {
   test("a routed job carries its run's walk down the runner order", async () => {
     const { cookie, installationId, workspaceId, runId } = await connectedWorkspace();
     const context = pickContext(runId);
-    const decision = await decideRoute(
+    const decision = await testRoute(
       { steps: [{ key: "machine" }, { key: "github" }] },
       { ...context, private: true },
-      async () => null,
     );
     await recordPick(createDb(env.DB), {
       workspaceId,
@@ -181,11 +180,7 @@ describe("Activity: why a job ran where", () => {
   test("a job routed by its repo's own order says so", async () => {
     const { cookie, installationId, workspaceId, runId } = await connectedWorkspace();
     const context = pickContext(runId);
-    const decision = await decideRoute(
-      { steps: [{ key: "github" }] },
-      { ...context, private: true },
-      async () => null,
-    );
+    const decision = await testRoute({ steps: [{ key: "github" }] }, { ...context, private: true });
     await recordPick(createDb(env.DB), {
       workspaceId,
       repositoryId: 55,
@@ -220,11 +215,7 @@ describe("Activity: why a job ran where", () => {
         ...pickContext(runId),
         ...relayInputs({ machine: ["macOS"], github: [github] }),
       };
-      const decision = await decideRoute(
-        { steps: [...steps] },
-        { ...context, private: true },
-        async () => null,
-      );
+      const decision = await testRoute({ steps: [...steps] }, { ...context, private: true });
       await recordPick(db, {
         workspaceId,
         repositoryId: 55,
@@ -274,10 +265,9 @@ describe("Activity: why a job ran where", () => {
   test("a relay that couldn't route is logged with its reason", async () => {
     const { cookie, workspaceId, runId } = await connectedWorkspace();
     const context = pickContext(runId);
-    const decision = await decideRoute(
+    const decision = await testRoute(
       { steps: [{ key: "machine" }] },
       { ...context, private: true },
-      async () => null,
     );
     if (decision.runner !== null) throw new Error("expected no runner");
     await recordPick(createDb(env.DB), {
@@ -332,10 +322,9 @@ describe("Activity: jobs that couldn't run", () => {
   // A relay in `runId` that failed fast, then GitHub skipping the jobs that needed it.
   async function failedRun(installationId: number, workspaceId: string, runId: number) {
     const context = pickContext(runId);
-    const decision = await decideRoute(
+    const decision = await testRoute(
       { steps: [{ key: "machine" }] },
       { ...context, private: true },
-      async () => null,
     );
     if (decision.runner !== null) throw new Error("expected no runner");
     await processWebhook(
@@ -819,11 +808,7 @@ describe("Activity: who started a job", () => {
     startedBy: GithubActor | null,
   ) {
     const context = pickContext(runId, 1, startedBy);
-    const decision = await decideRoute(
-      { steps: [{ key: "github" }] },
-      { ...context, private: true },
-      async () => null,
-    );
+    const decision = await testRoute({ steps: [{ key: "github" }] }, { ...context, private: true });
     await recordPick(createDb(env.DB), {
       workspaceId,
       repositoryId: 55,
@@ -917,10 +902,9 @@ describe("Activity: who started a job", () => {
   test("a run that couldn't route says who started it and who re-ran it", async () => {
     const { cookie, workspaceId, runId, user, githubId } = await connectedWorkspace();
     const context = pickContext(runId, 2, { id: githubId, login: "owner" }, bot);
-    const decision = await decideRoute(
+    const decision = await testRoute(
       { steps: [{ key: "machine" }] },
       { ...context, private: true },
-      async () => null,
     );
     await recordPick(createDb(env.DB), {
       workspaceId,

@@ -1,12 +1,11 @@
-import type { ShapePlatform } from "@relayrunner/providers";
 import {
   isFreeMinutesProvider,
+  isRunnerKey,
   type MachineRunners,
   machineRunnersOf,
   orderMachineRunners,
   preferFirst,
   queuesJobs,
-  type RelayInputs,
   relayInputs,
   type RunnerKey,
   type RunningMax,
@@ -77,7 +76,6 @@ import { ROUTING_PAUSED_TEXT, routingOrder } from "../operator/routing-pause.ts"
 import {
   countRelay,
   countRouted,
-  limitedOrder,
   overLimit,
   overSoftLimit,
   type UsageCount,
@@ -118,12 +116,7 @@ import {
 import { SANDBOX_TIMEOUT_MS } from "../routing/sandbox-runner.ts";
 import { apiProviderPick, ProviderBackoff } from "../routing/api-provider-pick.ts";
 import { holdFits } from "../holds.ts";
-import {
-  claimedByQueued,
-  type IdleAdded,
-  othersQueuedOn,
-  queuedJobs,
-} from "../routing/queued-jobs.ts";
+import { claimedByQueued, othersQueuedOn, queuedJobs } from "../routing/queued-jobs.ts";
 import {
   backlogOn,
   type QueuedOnProvider,
@@ -142,12 +135,9 @@ import {
   noteRefusal,
   type RefusedWindow,
   refusalGate,
-  refusedOrder,
   budgetSpent,
-  budgetSpentOrder,
 } from "../routing/github-refusals.ts";
-import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
-import { methodDisabledOrder } from "../routing/provider-methods.ts";
+import { SPEND_LIMIT_PROVIDERS } from "../routing/provider-spend-limits.ts";
 import { loadCatalog } from "../providers/catalog/provider-catalog.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
@@ -185,7 +175,7 @@ import {
   admits,
   canClaim,
   chooseAndHold,
-  chooseMachine,
+  machineChoices,
   decideRoute,
   exceedsAccount,
   fits as fitsLabels,
@@ -213,9 +203,10 @@ import {
   waitsForMachine,
   ROUTE_TTL_MS,
   type Candidate,
-  type FreeMinutesCheck,
+  type RouteChecks,
+  type RouteRequest,
+  type Busy,
   type SandboxPick,
-  type HeldSlots,
   type JobStarters,
   type MachinePick,
   type ProviderRefusal,
@@ -227,42 +218,21 @@ import {
   type Waiting,
 } from "../routing/routing.ts";
 
-// The relay's inputs (RelayInputs): labels a machine must all have (`machine`), the GitHub-hosted
-// label (`github`), and each hosted provider's label. Empty: don't use that provider.
-export interface PickedJob extends JobStarters, RelayInputs {
+export interface PickedJob extends JobStarters, RouteRequest {
   workspaceId: string;
   installationId: number;
   repositoryId: number;
   repo: string;
   runId: number;
-  // Public repos never go to a machine: anyone could run code on it with a pull request.
-  private: boolean;
-  // startedBy, triggeredBy and runAttempt (JobStarters): who started the run and this attempt, and
-  // which attempt it is. A machine that's `only_me` takes the job when its owner started the run:
-  // on the first attempt, only when its owner started that attempt too (admits).
-  // Set when this attempt is an automatic retry (src/routing/retries.ts): where the job failed and where
-  // the retry should go.
   retry?: RetryPick | null;
-  // An auto relay's size in vCPUs and the provider the Router page put first for the job
-  // (src/routing/auto-jobs.ts).
-  size?: number;
   first?: RunnerKey | null;
-  // A shaped relay's platform and `cpus` input (RouteRequest).
-  platform?: ShapePlatform;
-  cpus?: number;
-  // The router config the relay asked for (RouteRequest.router).
-  router?: string;
-  // Only this kind of machine may take the job: set on a job that waits for (or is re-run on) a
-  // Self-hosted step narrowed to personal or shared runners, so it keeps to that step's machines.
+  // Queued jobs and re-runs stay on their original kind of machine.
   machineRunners?: MachineRunners;
-  // One job of a relay that routes several (RouteRequest.batch), and a leg after its first, which
-  // doesn't count toward relay limits again (RouteRequest.uncounted).
-  batch?: true;
-  uncounted?: true;
-  // The id (newRouteId) of whatever the pick takes for the job: a route, a place in line, or a
-  // sandbox's or lease's label. The caller makes it, so asking again (Router.route) takes the same one.
   routeId?: string;
 }
+
+// Older callers omit the id. Allocate it once at the RPC boundary.
+type RoutingJob = PickedJob & { routeId: string };
 
 // A pick the Router was asked for, by its routeId, for a caller that lost the answer and asks again.
 // Written once its relay is counted, and again with the decision. Kept longer than any caller goes
@@ -344,6 +314,13 @@ interface Unstarted {
   // How many times StrandedJob was sent to end it.
   tries?: number;
 }
+// The alarm only watches an added runner after a job claims it.
+type WatchedRoute = StoredRoute & {
+  jobId: number;
+  routingLabel: string;
+  unstarted: Unstarted & { queuedAt: number; checkAt: number };
+};
+
 // A label added runners share (poolRunners), and where they're registered.
 interface Pool {
   label: string;
@@ -402,7 +379,7 @@ const FOUND_LIST_TTL_MS = 10 * 60_000;
 // The provider's own label a pick sent its job to, or null. Machines and sandboxes, and hosted
 // runners leased on a label made for the job, keep counts of their own.
 function providerLabel(job: PickedJob, decision: RouteDecision): string | null {
-  if (decision.runner === null || !decision.step || !queuesJobs(decision.step)) return null;
+  if (decision.runner === null || !queuesJobs(decision.step)) return null;
   return job[decision.step][0] === decision.runner ? decision.runner : null;
 }
 
@@ -411,7 +388,22 @@ const onPool = (route: Route) =>
   route.routingLabel !== undefined && isPoolLabel(route.routingLabel);
 
 /** An added runner as GitHub listed it, and where it's registered. */
-type ListedRunner = { runner: GitHubRunner; scope: RunnerScope };
+type ListedRunner = { machineId: string; runner: GitHubRunner; scope: RunnerScope };
+type LiveMachine = Candidate & {
+  os: string | null;
+  isolatedOs: string | null;
+  routingLabel: string | null;
+  trial?: MachineHealth;
+  added?: ListedRunner & { repositoryId: number | null; access?: GroupAccess | null };
+};
+
+// Only a new pick can use an added runner. A re-run or a wait already has its own label.
+type MachineRequest = { ignoreHealth: boolean } & (
+  | { kind: "pick"; routeId: string; runners?: MachineRunners; fallback: boolean }
+  | { kind: "queue"; routeId: string; runners?: MachineRunners }
+  | { kind: "waiting"; routeId: string }
+  | ({ kind: "rerun" } & Rerun)
+);
 
 /** A runner list as GitHub answered it, and when (epoch ms). */
 export type RunnerList = { runners: GitHubRunner[]; checkedAt: number };
@@ -590,12 +582,13 @@ export class Router extends AppObject {
     return this.answering.get(
       routeId,
       Infinity,
-      () => this.answerOnce({ ...job, ...relayInputs(job), routeId }, routeId, retryUntil),
+      () => this.answerOnce({ ...job, ...relayInputs(job), routeId }, retryUntil),
       () => false,
     );
   }
 
-  private async answerOnce(job: PickedJob, routeId: string, retryUntil?: number) {
+  private async answerOnce(job: RoutingJob, retryUntil?: number) {
+    const { routeId } = job;
     const asked = await this.ctx.storage.get<Asked>(ASKED_KEY + routeId);
     if (asked) {
       this.log.info("router.asked_again", "a pick asked again", {
@@ -658,7 +651,7 @@ export class Router extends AppObject {
     }
   }
 
-  private async answer(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
+  private async answer(job: RoutingJob, retryUntil?: number): Promise<RouteDecision> {
     const ids = {
       workspaceId: job.workspaceId,
       installationId: job.installationId,
@@ -700,16 +693,15 @@ export class Router extends AppObject {
   }
 
   // Walks the order, then ends the hold the walk may have placed (RunningRoom), even if it failed.
-  private async decide(job: PickedJob): Promise<RouteDecision> {
-    const pick = job.routeId ?? newRouteId();
+  private async decide(job: RoutingJob): Promise<RouteDecision> {
     let sentTo: string | null = null;
     try {
-      const decision = await this.walkOrder(job, pick);
+      const decision = await this.walkOrder(job);
       sentTo = providerLabel(job, decision);
       return decision;
     } finally {
       try {
-        await this.runningRoom.settle(pick, job.runId, sentTo);
+        await this.runningRoom.settle(job.routeId, job.runId, sentTo);
       } catch (error) {
         this.log.warn("router.running_hold_unsaved", "running hold not stored", { error });
       }
@@ -720,20 +712,20 @@ export class Router extends AppObject {
   // or null once its place is held under all of them.
   private async fullAt(
     db: Db,
-    pick: string,
-    job: PickedJob,
+    job: RoutingJob,
     key: HostedProviderId | "github",
     label: string,
     max: RunningMax | undefined,
     account: AccountLimits | null,
     backedUp = false,
-  ): Promise<Omit<SkippedStep, "key"> | null> {
+  ): Promise<Busy | null> {
     const busy = account?.busy;
     const rooms = account?.rooms ?? [];
     // Whether the job is bigger than the whole account, which no count of its jobs changes.
     const neverFits = () => {
+      if (key === "github") return null;
       for (const room of rooms) {
-        const check = accountCheck(key as HostedProviderId, label, room, [], { seen: [] });
+        const check = accountCheck(key, label, room, [], { seen: [] });
         const full = check?.limitOn([]);
         if (full && exceedsAccount(full)) return full;
       }
@@ -762,19 +754,21 @@ export class Router extends AppObject {
         const full = neverFits();
         if (full) return full;
       }
-    const checks = rooms.flatMap(
-      (room) => accountCheck(key as HostedProviderId, label, room, account?.seen ?? [], jobs) ?? [],
-    );
+    const checks =
+      key === "github"
+        ? []
+        : rooms.flatMap((room) => accountCheck(key, label, room, account?.seen ?? [], jobs) ?? []);
     // Last, since a job too big for the account never starts there, and the skip should say so.
     if (max && jobs) checks.push(stepCheck(key, label, max, jobs));
     if (checks.length === 0) return null;
     await this.runningRoom.load();
-    return this.runningRoom.place(pick, job.runId, label, checks);
+    return this.runningRoom.place(job.routeId, job.runId, label, checks);
   }
 
-  private async walkOrder(job: PickedJob, pick: string): Promise<RouteDecision> {
+  private async walkOrder(job: RoutingJob): Promise<RouteDecision> {
     const db = createDb(this.env.DB);
     // The limits on the job at a provider with an entry in src/providers/limits, null at any other.
+    const free = freeOnGitHub(job);
     const oldLimits = new Set<HostedProviderId>();
     const accountLimits = async (key: HostedProviderId) => {
       const account = await this.accounts.limitsFor(db, job.workspaceId, key, {
@@ -789,8 +783,8 @@ export class Router extends AppObject {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, budget, spendLimits, catalog] =
-      await Promise.all([
+    const [workspaces, resolved, , over, refusal, budget, spendLimits, catalog] = await Promise.all(
+      [
         db
           .select({
             skipUnhealthy: schema.workspace.skipUnhealthyRunners,
@@ -810,14 +804,13 @@ export class Router extends AppObject {
         // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
         this.countRelay(db, job),
         // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
-        freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
-        job.github.length === 0 || freeOnGitHub(job)
-          ? null
-          : this.githubBudget(db, job.installationId),
+        free ? NO_REFUSAL : this.githubRefusal(job.installationId),
+        job.github.length === 0 || free ? null : this.githubBudget(db, job.installationId),
         this.spendLimits(),
         // Cached per isolate, so this reads D1 at most once a minute.
         loadCatalog(db),
-      ]);
+      ],
+    );
     // A relay that asks for a router config the workspace doesn't have fails rather than walk
     // another order: the config may be there to keep its jobs off steps the others have.
     if ("missing" in resolved)
@@ -830,20 +823,17 @@ export class Router extends AppObject {
       };
     const { order, scope } = resolved;
     const ordered = retryOrder(preferFirst(order, job.first), job.retry);
-    const limited = methodDisabledOrder(
-      spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
+    const limits = {
+      over,
       catalog,
-    );
-    const refused =
-      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
-    // Holds back a trial due after a refusal too: it would only be refused again.
-    const walk = budget ? budgetSpentOrder(refused, budget) : refused;
-    const fallback = hasLaterStep(walk, job);
-    // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
-    // sync lands; Groundbox's, Avrea's and a connected Jog's come from their accounts.
-    // Checklane's, and Jog's without a connection, are the job's own account's, from its spend, which a
-    // minute-old read covers.
-    const freeMinutes: FreeMinutesCheck = async (key) => {
+      spendLimits: spendLimits.skip,
+      githubRefused: typeof refusal.gate === "object" ? refusal.gate : null,
+      githubBudget: budget,
+    };
+    const fallback = hasLaterStep(ordered, job, limits);
+    const workspace = workspaces.at(0);
+    const skipHealth = workspace?.skipUnhealthy === false;
+    const freeMinutes: RouteChecks["providerMinutes"] = async (key) => {
       const reported = (await accountLimits(key))?.freeMinutes ?? null;
       // Only Groundbox's and Avrea's own counts: without a connection, a minutes limit there doesn't
       // hold jobs back.
@@ -857,80 +847,70 @@ export class Router extends AppObject {
       );
     };
     const walked = await decideRoute(
-      walk,
-      // Some hosted providers only serve organizations (SKIPS_PERSONAL_ACCOUNTS).
+      ordered,
       { ...job, personal: workspace?.accountType === "User" },
-      // Off: machines that keep failing jobs in setup still take them.
-      async (ignoreHealth, runners) => {
-        const pick = await this.pickMachine(job, {
-          ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
-          runners,
-          fallback,
-        });
-        if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
-          spilled.push(...pick.machineIds);
-        return pick;
-      },
-      // The job's own account: each GitHub account has its own quota, never pooled (#117).
-      () => accountUsage(db, job.installationId),
-      // Off: every hosted step takes its jobs, however they've been going.
-      workspace?.skipUnhealthy === false
-        ? undefined
-        : (key, label, peek) => this.checkHealth(healthId(key, label), peek),
-      // Also per account: a provider bills each GitHub org on its own.
-      // Spend only grows as jobs finish, and a limit is a soft cap, so a minute-old read will do.
-      async (key, { once = false, pastFree }) => {
-        const free =
-          pastFree && isFreeMinutesProvider(key)
-            ? ((await accountLimits(key))?.freeMinutes?.quotaMinutes ?? usualFreeMinutes(key))
-            : 0;
-        // Kept per count of free minutes, so a failed read of a provider's account only holds its
-        // step back until the account reads again.
-        return this.spend.get(
-          `${job.installationId}:${key}:${once ? "once" : "month"}:${free}`,
-          SPEND_TTL_MS,
-          () => accountSpend(db, job.installationId, key, Date.now(), once, free),
-        );
-      },
-      freeMinutes,
-      // Only these providers' connections say when the provider wouldn't run a job.
-      async (key) => {
-        const account = await accountLimits(key);
-        return account?.held ?? null;
-      },
-      (key, peek) =>
-        this.checkAccess(
-          key,
-          job,
-          workspace?.accountType ?? null,
-          workspace?.accountLogin ?? null,
-          peek,
-        ),
-      // A sandbox provider takes the job once the workspace connected it, on a label made for this
-      // job that carries the size, so the sandbox started for it fits (src/ingest/webhook-queue.ts).
-      async (key, cpus) => this.sandboxPick(db, job, key, cpus),
-      async (key) => (await accountLimits(key))?.takesPublicRepos ?? false,
-      // A provider's limits are per account, so its jobs from every repo count. Unread, no step is
-      // skipped for its wait.
-      async (key, label, minutes) => {
-        const now = Date.now();
-        try {
-          const queued = await this.queuedJobs.get(job.installationId, BACKLOG_TTL_MS, () =>
-            withoutOutlasting(() => queuedOnProviders(db, job.installationId, now)),
+      {
+        ...limits,
+        pickMachine: async (ignoreHealth, runners) => {
+          const pick = await this.pickMachine(job, {
+            kind: "pick",
+            routeId: job.routeId,
+            ignoreHealth: ignoreHealth || skipHealth,
+            runners,
+            fallback,
+          });
+          if (typeof pick !== "string" && pick?.reason === "machine_full")
+            spilled.push(...pick.machineIds);
+          return pick;
+        },
+        githubUsage: () => accountUsage(db, job.installationId),
+        health: async (key, label, peek) =>
+          skipHealth ? null : this.checkHealth(healthId(key, label), peek),
+        spend: async (key, { once = false, pastFree }) => {
+          const free =
+            pastFree && isFreeMinutesProvider(key)
+              ? ((await accountLimits(key))?.freeMinutes?.quotaMinutes ?? usualFreeMinutes(key))
+              : 0;
+          // Kept per count of free minutes, so a failed read of a provider's account only holds its
+          // step back until the account reads again.
+          return this.spend.get(
+            `${job.installationId}:${key}:${once ? "once" : "month"}:${free}`,
+            SPEND_TTL_MS,
+            () => accountSpend(db, job.installationId, key, Date.now(), once, free),
           );
-          return backlogOn(queued, key, label, minutes, now);
-        } catch (error) {
-          this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
-          return null;
-        }
+        },
+        providerMinutes: freeMinutes,
+        held: async (key) => (await accountLimits(key))?.held ?? null,
+        access: (key, peek) =>
+          this.checkAccess(
+            key,
+            job,
+            workspace?.accountType ?? null,
+            workspace?.accountLogin ?? null,
+            peek,
+          ),
+        sandbox: (key, cpus) => this.sandboxPick(db, job, key, cpus),
+        publicRepos: async (key) => (await accountLimits(key))?.takesPublicRepos ?? false,
+        backlog: async (key, label, minutes) => {
+          const now = Date.now();
+          try {
+            const queued = await this.queuedJobs.get(job.installationId, BACKLOG_TTL_MS, () =>
+              withoutOutlasting(() => queuedOnProviders(db, job.installationId, now)),
+            );
+            return backlogOn(queued, key, label, minutes, now);
+          } catch (error) {
+            this.log.warn("router.queued_jobs_unread", "queued jobs not read", { error });
+            return null;
+          }
+        },
+        room: async (key, label, max, backedUp) => {
+          const account = key === "github" ? null : await accountLimits(key);
+          return this.fullAt(db, job, key, label, max, account, backedUp);
+        },
+        releaseRunning: () => this.runningRoom.release(job.routeId),
+        stuck: (key, label) => this.stuckOn(key, label, job),
+        claimTrial: (key) => this.claimRepoTrial(key, job.repositoryId),
       },
-      async (key, label, max, backedUp) => {
-        const account = key === "github" ? null : await accountLimits(key);
-        return this.fullAt(db, pick, job, key, label, max, account, backedUp);
-      },
-      () => this.runningRoom.release(pick),
-      (key, label) => this.stuckOn(key, label, job),
-      (key) => this.claimRepoTrial(key, job.repositoryId),
     );
     const decision: RouteDecision =
       "paused" in resolved && walked.runner === null
@@ -940,18 +920,19 @@ export class Router extends AppObject {
             ...(scope === "repository" && { ownOrder: true as const }),
             ...(resolved.name && { router: resolved.name }),
           };
-    if (refusal.gate === "trial" && decision.runner !== null && decision.step === "github")
-      await this.markTrial(refusedKey(job.installationId), refusal.state!);
-    const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
-    if (spendTrial) await this.markTrial(spendLimitKey(decision.step!), spendTrial);
-    // Balance's runners are counted by the provider itself, which says full with a 429.
-    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
-      await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
-        provider: decision.step,
+    if (decision.runner === null)
+      return waitsForMachine(decision) ? this.wait(job, decision) : decision;
+    const { step, runner } = decision;
+    if (step === "github" && refusal.gate === "trial" && refusal.state)
+      await this.markTrial(refusedKey(job.installationId), refusal.state);
+    const trial = spendLimits.trials.get(step);
+    if (trial) await this.markTrial(spendLimitKey(step), trial);
+    if (isSandboxProvider(step))
+      await this.ctx.storage.put(SANDBOX_KEY + runner, {
+        provider: step,
         at: Date.now(),
       } satisfies SandboxHold);
-    if (waitsForMachine(decision)) return this.wait(job, decision);
-    if (decision.runner !== null && spilled.length > 0) await this.tellSpilled(spilled);
+    if (spilled.length) await this.tellSpilled(spilled);
     return decision;
   }
 
@@ -1064,7 +1045,7 @@ export class Router extends AppObject {
   // on GitHub (up to its 24 hours) like any job waiting for a self-hosted runner; drain makes the
   // route once a machine has room.
   private async wait(
-    job: PickedJob,
+    job: RoutingJob,
     decision: Extract<RouteDecision, { runner: null }>,
   ): Promise<RouteDecision> {
     // It waits for the machines of the step that found them full.
@@ -1074,11 +1055,12 @@ export class Router extends AppObject {
     const queued = await this.pickMachine(job, {
       ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
       runners,
-      queue: true,
+      kind: "queue",
+      routeId: job.routeId,
     });
     if (typeof queued === "string") return waitingDecision(decision, queued);
     const waiting: WaitingJob = {
-      id: job.routeId ?? newRouteId(),
+      id: job.routeId,
       queuedAt: Date.now(),
       repositoryId: job.repositoryId,
       runId: job.runId,
@@ -1107,31 +1089,33 @@ export class Router extends AppObject {
       await this.deleteKeys(expired);
     }
     const line = kept.filter((entry) => !entry.parked);
-    // Per set of machines a job wants that took none: true when none of them is online (the job
-    // ends after a while), false when they're only busy (it waits).
-    const stuck = new Map<string, boolean>();
-    // Per set of wanted machines that are all busy, their ids, and how many jobs wait on each.
-    const busy = new Map<string, string[]>();
+    // Share an unsuccessful lookup within one drain. Null means offline, an array means busy.
+    const stuck = new Map<string, string[] | null>();
     const waitingOn = new Map<string, QueueEntry[]>();
     let left = 0;
     for (const entry of line) {
       const wants = wantsKey(entry.job);
-      let none = stuck.get(wants);
-      if (none === undefined) {
+      let busy = stuck.get(wants);
+      if (busy === undefined) {
         const pick = await this.pickMachine(entry.job, {
-          waiting: entry,
+          kind: "waiting",
+          routeId: entry.id,
           ignoreHealth: !(await this.skipsUnhealthy(entry.job.workspaceId)),
         });
         if (typeof pick === "string") {
           if (!(await this.handOff(entry))) left++;
           continue;
         }
-        none = !(pick && ("full" in pick || "rateLimited" in pick));
-        stuck.set(wants, none);
-        if (pick && "full" in pick) busy.set(wants, pick.machineIds ?? []);
+        busy =
+          pick?.reason === "machine_full"
+            ? pick.machineIds
+            : pick?.reason === "github_rate_limited"
+              ? []
+              : null;
+        stuck.set(wants, busy);
       }
       // Now, not when the drain began: a D1 overload can hold it up for minutes.
-      if (await this.noMachine(entry, none, Date.now())) continue;
+      if (await this.noMachine(entry, busy === null, Date.now())) continue;
       left++;
       const queued: QueueEntry = {
         repo: entry.job.repo,
@@ -1139,8 +1123,7 @@ export class Router extends AppObject {
         ...(entry.name ? { name: entry.name } : {}),
         ...(entry.workflow ? { workflow: entry.workflow } : {}),
       };
-      for (const id of busy.get(wants) ?? [])
-        waitingOn.set(id, [...(waitingOn.get(id) ?? []), queued]);
+      for (const id of busy ?? []) waitingOn.set(id, [...(waitingOn.get(id) ?? []), queued]);
     }
     await this.tellWaiting(waitingOn, line[0]?.job.workspaceId);
     if (left > 0) await this.wakeIn(WAIT_POLL_MS);
@@ -1328,9 +1311,10 @@ export class Router extends AppObject {
     reason: StrandedReason,
     tries = 1,
   ) {
-    return this.env.STRANDED_JOB.getByName(strandedJobName(id, jobId!, tries)).start({
+    if (jobId === undefined) return;
+    return this.env.STRANDED_JOB.getByName(strandedJobName(id, jobId, tries)).start({
       routeId: id,
-      jobId: jobId!,
+      jobId,
       installationId,
       repo,
       reason,
@@ -1412,13 +1396,18 @@ export class Router extends AppObject {
   private async checkAdded(): Promise<void> {
     const now = Date.now();
     const watched = (await this.routes(now)).filter(
-      (route) => route.state === "dispatched" && route.unstarted?.checkAt !== undefined,
+      (route): route is WatchedRoute =>
+        route.state === "dispatched" &&
+        route.jobId !== undefined &&
+        route.routingLabel !== undefined &&
+        route.unstarted?.queuedAt !== undefined &&
+        route.unstarted.checkAt !== undefined,
     );
     const workspaceId = this.ctx.id?.name;
     if (watched.length === 0 || !workspaceId) return;
     for (const route of watched) {
       // The alarm also fires for the waiting line, so often none is due yet.
-      if (route.unstarted!.checkAt! > now) continue;
+      if (route.unstarted.checkAt > now) continue;
       try {
         await this.checkAddedJob(workspaceId, route, now);
       } catch (error) {
@@ -1431,9 +1420,8 @@ export class Router extends AppObject {
     await this.wakeIn(ADDED_CHECK_MS);
   }
 
-  private async checkAddedJob(workspaceId: string, route: StoredRoute, now: number) {
-    const unstarted = route.unstarted!;
-    const jobId = route.jobId!;
+  private async checkAddedJob(workspaceId: string, route: WatchedRoute, now: number) {
+    const { unstarted, jobId } = route;
     // Read again before each write: the job may have started since.
     const update = async (change: Partial<StoredRoute>) => {
       const current = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + route.id);
@@ -1457,7 +1445,7 @@ export class Router extends AppObject {
     const reason = (await this.shouldMove(workspaceId, route, now))
       ? "not_started"
       : offline &&
-          now - offlineSince! >= NO_MACHINE_GIVE_UP_MS &&
+          now - (offlineSince ?? now) >= NO_MACHINE_GIVE_UP_MS &&
           !(await this.poolJustPicked(route, now))
         ? "no_machine"
         : null;
@@ -1480,14 +1468,14 @@ export class Router extends AppObject {
   }
 
   // Whether a job on an added runner's own label waited long enough to go to a later step, and can.
-  private async shouldMove(workspaceId: string, route: StoredRoute, now: number) {
-    const { fallback, queuedAt, runAttempt } = route.unstarted!;
-    if (!fallback || now - queuedAt! < NOT_STARTED_MS || runAttempt >= MAX_TAKEOVER_ATTEMPT)
+  private async shouldMove(workspaceId: string, route: WatchedRoute, now: number) {
+    const { fallback, queuedAt, runAttempt } = route.unstarted;
+    if (!fallback || now - queuedAt < NOT_STARTED_MS || runAttempt >= MAX_TAKEOVER_ATTEMPT)
       return false;
     // Off: the workspace wants its jobs to wait.
     if (!(await this.skipsUnhealthy(workspaceId))) return false;
     const { installationId, repositoryId, runId } = route;
-    const label = route.routingLabel!;
+    const label = route.routingLabel;
     const db = createDb(this.env.DB);
     // StrandedJob's runner takes whichever job GitHub offers it on the label, so it only goes in
     // while this is the only one, counting a pick whose job is about to queue.
@@ -1495,7 +1483,7 @@ export class Router extends AppObject {
       (other) =>
         other.state === "reserved" && other.routingLabel === label && holdsMachine(other, now),
     );
-    if (sharesLabel || (await othersQueuedOn(db, installationId, label, route.jobId!, now)))
+    if (sharesLabel || (await othersQueuedOn(db, installationId, label, route.jobId, now)))
       return false;
     return (await missedRelay(db, repositoryId, runId, runAttempt, label)) !== null;
   }
@@ -1517,8 +1505,11 @@ export class Router extends AppObject {
 
   // Whether no runner that could take a job on added runners is online, as GitHub lists them. Null
   // when GitHub can't be asked.
-  private async addedOffline(route: StoredRoute): Promise<boolean | null> {
-    if (onPool(route)) return this.poolOffline(route, route.unstarted!.scopes!);
+  private async addedOffline(route: WatchedRoute): Promise<boolean | null> {
+    if (onPool(route)) {
+      const { scopes } = route.unstarted;
+      return scopes ? this.poolOffline(route, scopes) : null;
+    }
     const [machine] = await createDb(this.env.DB)
       .select({
         githubRunnerId: schema.machine.githubRunnerId,
@@ -1528,7 +1519,8 @@ export class Router extends AppObject {
       .where(and(eq(schema.machine.id, route.machineId), isNull(schema.machine.revokedAt)))
       .limit(1);
     if (!machine) return true;
-    const scope = addedRunnerScope(machine, route.repo.split("/")[0], route.repo)!;
+    const scope = addedRunnerScope(machine, route.repo.split("/")[0], route.repo);
+    if (!scope) return null;
     const list = await this.githubRunners(route.installationId, scope);
     if (!list) return null;
     return list.runners.find((r) => r.id === machine.githubRunnerId)?.status !== "online";
@@ -1538,14 +1530,14 @@ export class Router extends AppObject {
   // may refuse to list the others: an org can leave out the permission for its repos' runners. Pausing
   // or removing a runner takes the label off it (machines.ts removeRelayLabels), so an online runner
   // without the label doesn't count, and neither does the one StrandedJob ends a job with.
-  private async poolOffline(route: Route, scopes: RunnerScope[]): Promise<boolean | null> {
+  private async poolOffline(route: WatchedRoute, scopes: RunnerScope[]): Promise<boolean | null> {
     let unknown = false;
     for (const each of scopes) {
       const list = await this.githubRunners(route.installationId, each);
       const serves = (r: GitHubRunner) =>
         r.status === "online" &&
         !isStrandedRunner(r.name) &&
-        hasLabels(r.labels, [route.routingLabel!]);
+        hasLabels(r.labels, [route.routingLabel]);
       if (list?.runners.some(serves)) return false;
       if (!list) unknown = true;
     }
@@ -1738,10 +1730,10 @@ export class Router extends AppObject {
   /** How many jobs waited long on each provider lately, for the Router page. */
   async longWaits() {
     const stored = await this.ctx.storage.list<WaitDays>({ prefix: LONG_WAIT_KEY });
-    const byKey = [...stored].map(
-      ([key, days]) =>
-        [key.slice(LONG_WAIT_KEY.length) as HostedProviderId | "github", days] as const,
-    );
+    const byKey = [...stored].flatMap(([key, days]) => {
+      const provider = key.slice(LONG_WAIT_KEY.length);
+      return isRunnerKey(provider) && queuesJobs(provider) ? [[provider, days] as const] : [];
+    });
     return longWaits(byKey, Date.now());
   }
 
@@ -1833,8 +1825,9 @@ export class Router extends AppObject {
     const now = Date.now();
     for (const [index, key] of SPEND_LIMIT_PROVIDERS.entries()) {
       const state = stored[index];
+      if (!state) continue;
       const gate = refusalGate(state, now);
-      if (gate === "trial") trials.set(key, state!);
+      if (gate === "trial") trials.set(key, state);
       else if (typeof gate === "object") skip.set(key, gate);
       else if (gate === "forget") {
         await this.ctx.storage.delete(spendLimitKey(key));
@@ -1976,12 +1969,13 @@ export class Router extends AppObject {
     const next = afterJob(state, outcome, Date.now());
     if (next) await this.ctx.storage.put(id, next);
     else await this.ctx.storage.delete(id);
-    if (state?.trippedAt != null || next?.trippedAt != null)
-      await this.tellMachine(machineId, next);
+    const healthy = next?.trippedAt == null;
+    const wasHealthy = state?.trippedAt == null;
+    if (!healthy || !wasHealthy) await this.tellMachine(machineId, next);
     const workspaceId = this.ctx.id?.name;
-    if ((next?.trippedAt == null) === (state?.trippedAt == null)) {
+    if (healthy === wasHealthy) {
       // Still skipped, but for another reason, such as a full disk after failed setups.
-      if (workspaceId && next?.trippedAt != null && next.cause !== state?.cause)
+      if (workspaceId && !healthy && next.cause !== state?.cause)
         await updateMachineCause(
           createDb(this.env.DB),
           workspaceId,
@@ -1990,7 +1984,6 @@ export class Router extends AppObject {
         );
       return;
     }
-    const healthy = next?.trippedAt == null;
     this.log.info(
       "machine.health_changed",
       healthy ? "machine recovered" : "machine skipped for failing jobs in setup",
@@ -2076,38 +2069,15 @@ export class Router extends AppObject {
     }
   }
 
-  // A route to a free machine with the job's labels whose sharing takes the job, else why none
-  // could (unavailableMachines), or null.
-  //
-  // The slow reads (D1, GitHub, each machine's live status) happen first, with nothing locked, so
-  // one workspace's picks run side by side and a slow GitHub call holds up only its own pick. Only
-  // the choice and the route that reserves the machine run one at a time (reserve), against the
-  // routes as they stand then, so two picks can't both take the same machine.
-  //
-  // A machine whose jobs keep failing in setup sits the pick out unless it's due its trial job
-  // (src/routing/machine-health.ts), or `ignoreHealth`.
-  private async pickMachine(
-    job: PickedJob,
-    {
-      rerun,
-      waiting,
-      ignoreHealth = false,
-      runners: only = job.machineRunners,
-      queue = false,
-      fallback = false,
-    }: {
-      rerun?: Rerun;
-      waiting?: Waiting;
-      ignoreHealth?: boolean;
-      runners?: MachineRunners;
-      // Every machine was full: queue the job on a busy runner added from GitHub (queueTarget).
-      queue?: boolean;
-      // A later step could take the job (hasLaterStep).
-      fallback?: boolean;
-    } = {},
-  ): Promise<MachinePick> {
+  // Read machine status and permissions outside the lock. Only reserve serializes picks.
+  private async pickMachine(job: PickedJob, request: MachineRequest): Promise<MachinePick> {
+    const only =
+      "runners" in request ? (request.runners ?? job.machineRunners) : job.machineRunners;
+    const wanted = machineWant(job);
     const db = createDb(this.env.DB);
-    const health = ignoreHealth ? new Map<string, MachineHealth>() : await this.machineHealth();
+    const health = request.ignoreHealth
+      ? new Map<string, MachineHealth>()
+      : await this.machineHealth();
     const machines = await db
       .select({
         id: schema.machine.id,
@@ -2152,75 +2122,55 @@ export class Router extends AppObject {
           ),
         ),
       );
-    // An org runner only serves its own org's repos, so a runner added from another
-    // installation never fits this job, and a repo runner only serves its own repo. An owner
-    // with two GitHub accounts linked would list a machine twice: keep its first row.
+    // Keep the first account for each owner, as a join can list a machine twice.
     const seen = new Set<string>();
-    // A re-run or a waiting job keeps its `rr-<id>` label, which only a connected machine's minted
-    // runner carries.
-    // A Self-hosted step narrowed to personal or shared runners sees only those.
-    const fits = machines
-      .filter((machine) => !seen.has(machine.id) && Boolean(seen.add(machine.id)))
-      .filter((machine) => !only || machineRunnersOf(machine) === only)
-      .filter(
-        (machine) =>
-          machine.source !== "github" ||
-          (!rerun &&
-            !waiting &&
-            machine.installationId === job.installationId &&
-            (machine.githubRepositoryId === null ||
-              machine.githubRepositoryId === job.repositoryId)),
-      );
-    const pool = fits.map((machine) => ({
-      id: machine.id,
-      name: machine.name,
-      labels:
-        machine.source === "github"
-          ? matchLabels(parseStoredLabels(machine.githubLabels))
-          : machineLabels(machine),
-      isolatedLabels: isolatedLabels(machine),
-      ...machineCpus(machine),
-      paused: machine.pausedAt !== null,
-      sharing: machine.sharing,
-      ownerGithubId: githubId(machine.ownerGithubId),
-      ownerName: machine.ownerName,
-    }));
-    // Paused machines can't be picked, so there's no need to ask for their live status.
-    // Nor for those whose sharing won't take this job. A machine this Router already holds may
-    // still have a free slot, so held ones are asked too (reserve counts them under the lock).
-    const admitted = fits.filter(
-      (machine) =>
-        machine.pausedAt === null &&
-        admits(
-          pool.find((entry) => entry.id === machine.id)!,
-          job,
-        ),
-    );
-    // A connected machine shared with anyone only takes the job if its owner can read the repo.
-    // A runner added from GitHub is the org's own, already limited by its runner group. Only
-    // machines with the job's labels are asked about, since no other could take it anyway.
+    // A waiting job or re-run already has an rr-<id> label. Only a connected machine
+    // can mint a runner with that label.
+    const acceptsAdded = request.kind === "pick" || request.kind === "queue";
+    const pool = machines
+      .filter((m) => {
+        if (seen.has(m.id)) return false;
+        seen.add(m.id);
+        if (only && machineRunnersOf(m) !== only) return false;
+        // Matching labels alone can't make GitHub send a job across installations
+        // or give another repository's job to a repo-scoped runner.
+        return (
+          m.source !== "github" ||
+          (acceptsAdded &&
+            m.installationId === job.installationId &&
+            (m.githubRepositoryId === null || m.githubRepositoryId === job.repositoryId))
+        );
+      })
+      .map((m) => ({
+        ...m,
+        ...machineCpus(m),
+        paused: m.pausedAt !== null,
+        ownerGithubId: githubId(m.ownerGithubId),
+        labels:
+          m.source === "github" ? matchLabels(parseStoredLabels(m.githubLabels)) : machineLabels(m),
+        isolatedLabels: isolatedLabels(m),
+      }));
+
+    // GitHub enforces group access for its runners. A shared connected machine needs
+    // its owner's current read access before we can even consider sending it work.
+    const admitted = pool.filter((m) => !m.paused && admits(m, job));
     const readable = await Promise.all(
-      admitted.map((machine) => {
-        const entry = pool.find((e) => e.id === machine.id)!;
-        if (machine.source === "github" || !needsOwnerAccess(entry, job)) return true;
-        if (!fitsLabels(entry, machineWant(job))) return false;
-        return this.ownerCanRead(machine.id, entry.ownerGithubId ?? null, job);
+      admitted.map(async (m) => {
+        if (m.source === "github" || !needsOwnerAccess(m, job)) return true;
+        return fitsLabels(m, wanted) && this.ownerCanRead(m.id, m.ownerGithubId, job);
       }),
     );
     const now = Date.now();
-    // The ones with the job's labels that are skipped for failing jobs in setup, and those due
-    // their trial job.
     const unhealthy: MachineUnhealthy[] = [];
-    const trials = new Map<string, MachineHealth>();
-    const live = admitted.filter((machine, index) => {
-      if (readable[index] !== true) return false;
-      const state = health.get(machine.id);
+    const live = admitted.flatMap((m, i) => {
+      if (readable[i] !== true) return [];
+      const state = health.get(m.id);
       const gate = machineGate(state, now);
-      if (gate === "trial") trials.set(machine.id, state!);
-      if (gate !== "skip") return true;
-      const entry = pool.find((e) => e.id === machine.id)!;
-      if (fitsLabels(entry, machineWant(job))) unhealthy.push(unhealthyOf(state!, entry.name));
-      return false;
+      if (state && gate === "skip") {
+        if (fitsLabels(m, wanted)) unhealthy.push(unhealthyOf(state, m.name));
+        return [];
+      }
+      return [{ ...m, trial: gate === "trial" ? state : undefined }];
     });
     const added = live.filter((machine) => machine.source === "github");
     const [orgRunners, repoRunners] = await Promise.all([
@@ -2229,98 +2179,48 @@ export class Router extends AppObject {
     ]);
     const runners = orgRunners === "rate_limited" ? null : orgRunners;
     const repoList = repoRunners === "rate_limited" ? null : repoRunners;
-    // GitHub's API limit kept a machine out of this pick: when nothing else takes the job, the
-    // pick says so instead of reporting no idle machine.
-    const rateLimited =
-      orgRunners === "rate_limited" ||
-      repoRunners === "rate_limited" ||
-      readable.includes("rate_limited");
-    // Each added runner GitHub listed, and where it's registered, for a pool label (poolRunners).
-    const listed = new Map<string, ListedRunner>();
-    const candidates: Candidate[] = await Promise.all(
-      live.map(async (machine): Promise<Candidate> => {
-        const { ownerName: _, ...base } = pool.find((entry) => entry.id === machine.id)!;
-        if (machine.source !== "github")
-          return { ...base, ...(await this.env.MACHINE_LINK.getByName(machine.id).status()) };
-        // A repo runner has no runner group: it takes its own repo's jobs, which fits checked.
-        const runner = (machine.githubRepositoryId === null ? runners?.runners : repoList)?.find(
-          (r) => r.id === machine.githubRunnerId,
-        );
-        if (runner)
-          listed.set(machine.id, {
-            runner,
-            scope: addedRunnerScope(machine, job.repo.split("/")[0], job.repo)!,
-          });
+    const candidates = await Promise.all(
+      live.map(async (m): Promise<LiveMachine> => {
+        if (m.source !== "github")
+          return { ...m, ...(await this.env.MACHINE_LINK.getByName(m.id).status()) };
+        const repositoryId = m.githubRepositoryId;
+        const list = repositoryId === null ? runners?.runners : repoList;
+        const runner = list?.find((r) => r.id === m.githubRunnerId);
+        const access = runner && runners?.access.get(runner.id);
+        const scope = addedRunnerScope(m, job.repo.split("/")[0], job.repo);
         return {
-          ...base,
-          ...runnerStatus(runner, runner && runners?.access.get(runner.id), {
-            id: job.repositoryId,
-            private: job.private,
-          }),
+          ...m,
+          ...runnerStatus(runner, access, { id: job.repositoryId, private: job.private }),
+          added:
+            runner && scope ? { machineId: m.id, runner, scope, repositoryId, access } : undefined,
         };
       }),
     );
-    await this.markClaimedByQueued(db, job, candidates, live, runners);
-    const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
-    // The OS of each machine's two places, for the route to say where its job goes.
-    const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
-    const label = await this.poolRunners(job, candidates, listed);
-    const scopes = new Map([...listed.values()].map(({ scope }) => [scopeKey(scope), scope]));
-    const shared = label ? { label, scopes: [...scopes.values()] } : undefined;
-    const reserved = await this.reserve(
-      job,
-      candidates,
-      routingLabels,
-      places,
-      rerun,
-      waiting,
-      trials,
-      queue,
-      shared,
-      fallback,
-    );
+    // Older jobs can take an idle GitHub runner on plain labels before our job queues.
+    await this.markClaimedByQueued(db, job, candidates);
+    const ready = readyMachines(candidates, wanted, job);
+    const shared = await this.poolRunners(job, ready, candidates);
+    const reserved = await this.reserve(job, request, ready, shared);
     if (reserved) return reserved;
-    if (rateLimited) return { rateLimited: true };
-    // A re-run whose machines are offline or paused could still be taken once one is back, so it
-    // waits in line (Router.reroute) instead of being refused like a re-run nothing fits.
     if (
-      rerun &&
-      pool.some((machine) => fitsLabels(machine, machineWant(job)) && admits(machine, job))
+      orgRunners === "rate_limited" ||
+      repoRunners === "rate_limited" ||
+      readable.includes("rate_limited")
     )
-      return { offline: true };
-    if (unhealthy.length > 0) return { unhealthy };
-    return unavailableMachines(pool, machineWant(job), job);
+      return { reason: "github_rate_limited" };
+    if (request.kind === "rerun" && pool.some((m) => fitsLabels(m, wanted) && admits(m, job)))
+      return { reason: "offline" };
+    if (unhealthy.length) return { reason: "machine_unhealthy", unhealthyMachines: unhealthy };
+    return unavailableMachines(pool, wanted, job);
   }
 
-  // An idle runner added from GitHub takes any job queued on its labels, not only routed ones, so
-  // one GitHub is about to give an older queued job counts as busy here (claimedByQueued). Without
-  // this, a runner that just went idle gets picked and the routed job waits behind that job.
-  private async markClaimedByQueued(
-    db: Db,
-    job: PickedJob,
-    candidates: Candidate[],
-    live: {
-      id: string;
-      source: string;
-      githubRunnerId: number | null;
-      githubRepositoryId: number | null;
-    }[],
-    runners: { access: Map<number, GroupAccess | null> } | null | undefined,
-  ) {
-    const idle: IdleAdded[] = live.flatMap((machine) => {
-      const candidate = candidates.find((c) => c.id === machine.id)!;
-      if (machine.source !== "github" || !candidate.online || candidate.state !== "idle") return [];
-      return [
-        {
-          machine: candidate,
-          repositoryId: machine.githubRepositoryId,
-          access:
-            machine.githubRunnerId === null ? null : runners?.access.get(machine.githubRunnerId),
-        },
-      ];
-    });
-    if (idle.length === 0) return;
-    // Not waited for: the runners' idle status above would be out of date by then.
+  private async markClaimedByQueued(db: Db, job: PickedJob, candidates: LiveMachine[]) {
+    const idle = candidates.flatMap((machine) =>
+      machine.added && machine.online && machine.state === "idle"
+        ? [{ machine, repositoryId: machine.added.repositoryId, access: machine.added.access }]
+        : [],
+    );
+    if (!idle.length) return;
     const queued = await withoutOutlasting(() =>
       queuedJobs(db, job.installationId, Date.now()),
     ).catch((error) => {
@@ -2330,7 +2230,7 @@ export class Router extends AppObject {
     const claimed = claimedByQueued(idle, queued, (machine) =>
       fitsLabels(machine, machineWant(job)),
     );
-    for (const candidate of candidates) if (claimed.has(candidate.id)) candidate.state = "busy";
+    for (const { machine } of idle) if (claimed.has(machine.id)) machine.state = "busy";
     if (claimed.size > 0)
       this.log.info(
         "router.claimed_by_queued",
@@ -2341,39 +2241,36 @@ export class Router extends AppObject {
       );
   }
 
-  // When every machine that fits a job is a runner added from GitHub, puts one label on all of
-  // them (poolLabel) for the job to ask for, so whichever is free first takes it. The relay answers
-  // only after this, so the runners carry the label before the job asks for it. When GitHub
-  // refuses the label on any of them, undefined, and the job goes to one runner's own label.
+  // GitHub can give any matching runner older work before our job queues. When
+  // every eligible runner is added, label the pool and take whichever frees first.
   private async poolRunners(
     job: PickedJob,
-    candidates: Candidate[],
-    listed: Map<string, ListedRunner>,
-  ): Promise<string | undefined> {
-    const ready = readyMachines(candidates, machineWant(job), job);
-    if (ready.length < 2 || !ready.every((machine) => listed.has(machine.id))) return undefined;
+    ready: LiveMachine[],
+    candidates: LiveMachine[],
+  ): Promise<Pool | undefined> {
+    const listed = ready.flatMap((machine) => machine.added ?? []);
+    if (ready.length < 2 || listed.length !== ready.length) return;
     const label = await poolLabel(
       job.installationId,
-      ready.map((machine) => machine.id),
+      ready.map((m) => m.id),
     );
-    // Picks that ask at once share one try, for the same reason `first` goes before the rest.
     const labelling =
       this.labelling.get(label) ??
-      this.labelRunners(job, label, ready, listed).finally(() => this.labelling.delete(label));
+      this.labelRunners(job, label, listed).finally(() => this.labelling.delete(label));
     this.labelling.set(label, labelling);
-    return (await labelling) ? label : undefined;
+    if (!(await labelling)) return;
+    const scopes = new Map<string, RunnerScope>();
+    for (const { added } of candidates) if (added) scopes.set(scopeKey(added.scope), added.scope);
+    return { label, scopes: [...scopes.values()] };
   }
 
-  // Adds a pool label to its runners. False when GitHub refuses it on any of them.
   private async labelRunners(
     job: PickedJob,
     label: string,
-    ready: Candidate[],
-    listed: Map<string, ListedRunner>,
+    ready: ListedRunner[],
   ): Promise<boolean> {
     let token: Promise<string> | undefined;
-    const add = async (machine: Candidate) => {
-      const { runner, scope } = listed.get(machine.id)!;
+    const add = async ({ runner, scope, machineId }: ListedRunner) => {
       if (hasLabels(runner.labels, [label])) return true;
       try {
         token ??= appInstallationToken(this.env, job.installationId);
@@ -2383,7 +2280,7 @@ export class Router extends AppObject {
         return true;
       } catch (error) {
         this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
-          machineId: machine.id,
+          machineId,
           error,
         });
         return false;
@@ -2392,131 +2289,64 @@ export class Router extends AppObject {
     // GitHub answers 500 "Failed to create label" when several runners are given a label it hasn't
     // seen at the same time, so the first one creates it.
     const [first, ...rest] = ready;
-    if (!(await add(first!))) return false;
+    if (!(await add(first))) return false;
     return (await Promise.all(rest.map(add))).every(Boolean);
   }
 
-  // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a
-  // time. The only I/O is storage and the chosen machine's MachineLink hold, so the lock is held
-  // for milliseconds. When none has a free slot, the full ones that fit (fullMachines), else null.
+  // Two picks can see the same free slot. Read the current holds, choose a machine
+  // and save its route under one lock. MachineLink also arbitrates between workspaces
+  // that share a connected machine. Keep GitHub and database reads outside this lock.
   private reserve(
     job: PickedJob,
-    candidates: Candidate[],
-    routingLabels: Map<string, string | undefined>,
-    places: Map<string, { host: string | null; vm: string | null }>,
-    rerun?: Rerun,
-    waiting?: Waiting,
-    // Machines due a trial job: the one chosen is marked as having its trial out.
-    trials?: Map<string, MachineHealth>,
-    queue = false,
-    // The pool of the added runners that fit the job (poolRunners).
+    request: MachineRequest,
+    ready: LiveMachine[],
     shared?: Pool,
-    fallback = false,
-  ): Promise<MachinePick | null> {
+  ): Promise<MachinePick> {
     return this.ctx.blockConcurrencyWhile(async () => {
       const now = Date.now();
       const routes = await this.routes(now);
-      // Checked again under the lock: another job may have taken the route since.
-      const prior = rerun && routes.find((r) => r.id === rerun.routeId);
-      if (rerun && !mayReroute(prior, rerun)) return null;
-      // Read again under the lock: another drain may have given the waiting job a machine since,
-      // or its `queued` webhook said which job it is (claim).
-      const waitingNow = waiting
-        ? await this.ctx.storage.get<WaitingJob>(WAIT_KEY + waiting.id)
-        : undefined;
-      if (waiting && (!waitingNow || waitingNow.parked)) return null;
+      const { routeId } = request;
+      const prior = request.kind === "rerun" ? routes.find((r) => r.id === routeId) : undefined;
+      if (request.kind === "rerun" && !mayReroute(prior, request)) return null;
+      // A webhook or another drain may have changed this entry during the reads above.
+      let waiting: WaitingJob | undefined;
+      if (request.kind === "waiting") {
+        waiting = await this.ctx.storage.get<WaitingJob>(WAIT_KEY + routeId);
+        if (!waiting || waiting.parked) return null;
+      }
       const held = heldSlots(routes, now);
       const picked = lastPicked(routes);
-      const routeId = rerun?.routeId ?? waiting?.id ?? job.routeId ?? newRouteId();
-      // The job behind the route, when it's already queued (a re-run, or a waiting job claimed).
-      const jobId = rerun?.jobId ?? waitingNow?.jobId;
-      // A re-run tries the machine it ran on first, then any other that fits. So does a retry,
-      // unless it's meant for another runner: then the machine it failed on goes last.
-      const failedOn = job.retry?.failedMachineId;
-      const avoid = waitingNow?.avoid ?? (job.retry?.runner === "other" ? failedOn : undefined);
-      const preferredId = prior?.machineId ?? (avoid ? undefined : failedOn);
-      const preferred = candidates.filter((c) => c.id === preferredId);
-      const others = candidates.filter((c) => c.id !== avoid);
-      const avoided = candidates.filter((c) => c.id === avoid);
-      const choose = (from: Candidate[], taken: HeldSlots) =>
-        chooseMachine(from, taken, picked, machineWant(job), job);
-      // This Router's held routes count against each machine's slots, and a machine whose
-      // MachineLink refused the hold counts as full.
-      const withTaken = (taken: Set<string>): HeldSlots =>
-        new Map([...held, ...[...taken].map((id) => [id, Infinity] as const)]);
-      let refused = new Set<string>();
-      // A connected machine may also be in other workspaces, so its own MachineLink holds a slot
-      // for this route too, counting every workspace's holds: if the others took the last slot,
-      // try the next machine. A runner added from GitHub belongs to one installation, so to this
-      // workspace alone, and the lock here is enough.
-      let machine = await chooseAndHold(
-        (taken) => {
-          refused = taken;
-          return (
-            choose(preferred, withTaken(taken)) ??
-            choose(others, withTaken(taken)) ??
-            choose(avoided, withTaken(taken))
-          );
-        },
-        async (candidate) =>
-          routingLabels.get(candidate.id) !== undefined ||
-          this.env.MACHINE_LINK.getByName(candidate.id).reserve({
-            routeId,
-            workspaceId: job.workspaceId,
-          }),
+      const choices = machineChoices(
+        ready,
+        held,
+        picked,
+        job,
+        machinePreference(job, prior, waiting),
       );
+      const added = (m: LiveMachine) => m.routingLabel != null;
+      let machine = await chooseAndHold(
+        choices,
+        held,
+        async (m) =>
+          added(m) ||
+          this.env.MACHINE_LINK.getByName(m.id).reserve({ routeId, workspaceId: job.workspaceId }),
+      );
+      if (!machine && request.kind === "queue") machine = queueTarget(ready, added, held, picked);
       if (!machine) {
-        const full = fullMachines(candidates, withTaken(refused), machineWant(job), job);
-        if (!full) return null;
-        const ready = readyMachines(candidates, machineWant(job), job);
-        const added = (m: Candidate) => routingLabels.get(m.id) !== undefined;
-        machine = queue ? queueTarget(ready, added, held, picked) : null;
-        if (!machine) return { full, machineIds: ready.map((m) => m.id) };
+        const full = fullMachines(ready, held);
+        return full ? { reason: "machine_full", full, machineIds: ready.map((m) => m.id) } : null;
       }
-      // A job for runners added from GitHub asks for their pool label, idle or busy, so GitHub
-      // hands it to whichever is free first: an idle runner can still go to a job queued on its
-      // plain labels first. The route holds the one chosen, to spread jobs across the pool.
-      const own = routingLabels.get(machine.id);
-      const routingLabel = own && (shared?.label ?? own);
-      const isolated = runsIsolated(machine, machineWant(job), job.github);
-      const os = places.get(machine.id)?.[isolated ? "vm" : "host"];
-      const route: StoredRoute = {
-        id: routeId,
-        machineId: machine.id,
-        machineName: machine.name,
-        installationId: job.installationId,
-        repo: job.repo,
-        repositoryId: job.repositoryId,
-        runId: job.runId,
-        createdAt: now,
-        // A re-run's or claimed waiting job is already queued, so it claims the route here.
-        state: jobId === undefined ? "reserved" : "dispatched",
-        ...(jobId !== undefined && { jobId }),
-        ...((rerun ?? waitingNow)?.runAttempt !== undefined && {
-          runAttempt: (rerun ?? waitingNow)!.runAttempt,
-        }),
-        ...(routingLabel ? { routingLabel } : { job }),
-        ...(routingLabel && {
-          unstarted: {
-            runAttempt: job.runAttempt ?? 1,
-            fallback: fallback && !shared,
-            ...(shared && { scopes: shared.scopes }),
-          },
-        }),
-        ...(waitingNow?.requeues && { requeues: waitingNow.requeues }),
-        ...(os ? { os } : {}),
-        ...(isolated ? { isolated: true } : {}),
-      };
+      const route = machineRoute(job, request, machine, now, waiting, shared);
+      const { trial } = machine;
       await this.ctx.storage.put(ROUTE_KEY + route.id, route);
       if (waiting) await this.ctx.storage.delete(WAIT_KEY + waiting.id);
-      const trial = trials?.get(machine.id);
       if (trial) {
         await this.ctx.storage.put(MACHINE_HEALTH_KEY + machine.id, { ...trial, trialAt: now });
         this.log.info("machine.health_trial", "trial job for a machine failing jobs in setup", {
           machineId: machine.id,
         });
       }
-      return routingLabel ?? routeLabel(route.id);
+      return route.routingLabel ?? routeLabel(route.id);
     });
   }
 
@@ -2598,9 +2428,8 @@ export class Router extends AppObject {
     if (!route) return null;
     const claimed: StoredRoute = { ...route, jobId: job.jobId, state: "dispatched" };
     // A redelivery keeps the time the job first queued.
-    const watch = route.unstarted && route.unstarted.queuedAt === undefined;
-    if (watch)
-      claimed.unstarted = { ...route.unstarted!, queuedAt: now, checkAt: now + ADDED_CHECK_MS };
+    const watch = route.unstarted?.queuedAt === undefined && route.unstarted;
+    if (watch) claimed.unstarted = { ...watch, queuedAt: now, checkAt: now + ADDED_CHECK_MS };
     await this.ctx.storage.put(ROUTE_KEY + route.id, claimed);
     if (watch) await this.wakeIn(ADDED_CHECK_MS);
     return claimed;
@@ -2639,9 +2468,7 @@ export class Router extends AppObject {
     await this.ctx.storage.put(
       Object.fromEntries(routes.map((r) => [ROUTE_KEY + r.id, { ...r, state: "done" }])),
     );
-    await Promise.all(
-      routes.flatMap((route) => (route.jobId === undefined ? [] : [this.end(route, "paused")])),
-    );
+    await Promise.all(routes.map((route) => this.end(route, "paused")));
   }
 
   private async releaseAdded(matches: (route: Route) => boolean, job: QueuedJob) {
@@ -2768,7 +2595,8 @@ export class Router extends AppObject {
       findRepo(db, installationId, fullName),
       resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
-    if (!pick || !repo) return null;
+    // The old label can outlive a change in visibility or a new repo taking the same name.
+    if (!pick || !repo?.private || repo.id !== queued.repositoryId) return null;
     // A re-run keeps to the kind of machine the order its pick walked takes now, when it takes only
     // one: its relay's router config's, else the usual one. A router config removed since
     // takes any.
@@ -2803,7 +2631,8 @@ export class Router extends AppObject {
     };
     const startedAt = Date.now();
     const answered = await this.pickMachine(job, {
-      rerun,
+      kind: "rerun",
+      ...rerun,
       ignoreHealth: !(await this.skipsUnhealthy(job.workspaceId)),
     });
     const logRerun = (result: "routed" | "waiting" | "no_runner") =>
@@ -2829,7 +2658,7 @@ export class Router extends AppObject {
     if (
       answered &&
       typeof answered !== "string" &&
-      ("full" in answered || "offline" in answered || "rateLimited" in answered)
+      ["machine_full", "offline", "github_rate_limited"].includes(answered.reason)
     ) {
       const waiting: WaitingJob = {
         id: routeId,
@@ -2895,13 +2724,17 @@ export class Router extends AppObject {
 
   // A sandbox step's pick: a label made for the job, that label with the pool's count when the
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
-  private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
+  private async sandboxPick(
+    db: Db,
+    job: RoutingJob,
+    key: SandboxProviderId | typeof BALANCE_KEY,
+    cpus: number,
+  ) {
     const { workspaceId } = job;
     if (key === BALANCE_KEY) return this.balancePick(db, job, cpus);
-    if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
-    const label = sandboxLabel(key, cpus, job.routeId ?? newRouteId());
+    const label = sandboxLabel(key, cpus, job.routeId);
     const running = await this.sandboxesHeld(key);
     return running >= max ? { label, full: { running, max } } : label;
   }
@@ -2994,6 +2827,53 @@ export class Router extends AppObject {
   }
 }
 
+function machinePreference(job: PickedJob, prior?: Route, waiting?: WaitingJob) {
+  const failed = job.retry?.failedMachineId;
+  const avoid = waiting?.avoid ?? (job.retry?.runner === "other" ? failed : undefined);
+  const prefer = prior?.machineId ?? (avoid ? undefined : failed);
+  return { prefer, avoid };
+}
+
+function machineRoute(
+  job: PickedJob,
+  request: MachineRequest,
+  machine: LiveMachine,
+  now: number,
+  waiting?: WaitingJob,
+  shared?: Pool,
+): StoredRoute {
+  const { routingLabel: own } = machine;
+  const routingLabel = own && (shared?.label ?? own);
+  const isolated = runsIsolated(machine, machineWant(job), job.github);
+  const os = isolated ? machine.isolatedOs : machine.os;
+  const { jobId, runAttempt } = request.kind === "rerun" ? request : (waiting ?? {});
+  const route: StoredRoute = {
+    id: request.routeId,
+    machineId: machine.id,
+    machineName: machine.name,
+    installationId: job.installationId,
+    repo: job.repo,
+    repositoryId: job.repositoryId,
+    runId: job.runId,
+    createdAt: now,
+    state: jobId === undefined ? "reserved" : "dispatched",
+  };
+  if (jobId !== undefined) route.jobId = jobId;
+  if (runAttempt !== undefined) route.runAttempt = runAttempt;
+  if (waiting?.requeues) route.requeues = waiting.requeues;
+  if (os) route.os = os;
+  if (isolated) route.isolated = true;
+  if (routingLabel) {
+    route.routingLabel = routingLabel;
+    route.unstarted = {
+      runAttempt: job.runAttempt ?? 1,
+      fallback: request.kind === "pick" && request.fallback && !shared,
+    };
+    if (shared) route.unstarted.scopes = shared.scopes;
+  } else route.job = job;
+  return route;
+}
+
 // Logs a failed runner list read for a pick: `rate_limited` when GitHub refused for the API limit.
 function runnersUnavailable(job: PickedJob, error: unknown) {
   baseLog.warn("github.runners_unavailable", "github runners unavailable", {
@@ -3006,7 +2886,6 @@ function runnersUnavailable(job: PickedJob, error: unknown) {
   return error instanceof GitHubRateLimitError ? ("rate_limited" as const) : null;
 }
 
-// The machines a live route still holds.
 // Better Auth keeps a GitHub account's id as text.
 function githubId(accountId: string | null): number | null {
   const id = Number(accountId);

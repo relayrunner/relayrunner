@@ -13,8 +13,6 @@
 
 import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
 import { jobAnnotations, jobLogTail } from "../github/actions-api.ts";
-import type { WalkOrder } from "./routing.ts";
-import type { RefusedWindow } from "./github-refusals.ts";
 
 // What each provider's refused job says, in its annotations or its log.
 const SPEND_LIMIT_REFUSALS: Partial<Record<HostedProviderId, RegExp>> = {
@@ -59,19 +57,4 @@ export async function spendLimitedJob(
   if (spendLimitRefused(key, messages)) return true;
   const tail = await jobLogTail(token, repo, jobId, REFUSED_LOG_BYTES);
   return tail !== null && spendLimitRefused(key, tail.split("\n"));
-}
-
-/** The order with a provider's steps skipping the job while its spend limit refuses jobs. */
-export function spendLimitedOrder(
-  order: WalkOrder,
-  limited: Map<string, RefusedWindow>,
-): WalkOrder {
-  if (limited.size === 0) return order;
-  return {
-    ...order,
-    steps: order.steps.map((step) => {
-      const window = limited.get(step.key);
-      return window ? { ...step, providerSpendLimit: window } : step;
-    }),
-  };
 }
