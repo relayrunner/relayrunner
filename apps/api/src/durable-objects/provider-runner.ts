@@ -28,7 +28,11 @@ import {
   providerLeasePrice,
   newRequestId,
 } from "../providers/compute/provider-api.ts";
-import { providerConnection, type ProviderConnection } from "../providers/compute/adapters.ts";
+import {
+  adapterOf,
+  providerConnection,
+  type ProviderConnection,
+} from "../providers/compute/adapters.ts";
 import {
   recordRequest,
   requestPrice,
@@ -56,8 +60,6 @@ import {
   closeHold,
   closeHoldQuery,
   holdAmount,
-  type HoldLimits,
-  holdLimits,
   holdMicros,
   linkHold,
   placeHold,
@@ -245,7 +247,7 @@ export class ProviderRunner extends AppObject {
       { holdId: routeHold, requestId: null },
       priced.price,
       at,
-      holdLimits(job.provider),
+      true,
     );
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     await this.write({ job, requests: [], routeHold });
@@ -660,13 +662,13 @@ export class ProviderRunner extends AppObject {
   }
 
   // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
-  // Only a pick's hold has limits: a job that's already queued on the label can't go elsewhere.
+  // Only a pick checks the provider's room: a job already queued on the label can't go elsewhere.
   private async placeLeaseHold(
     job: LabelJob,
     keys: { holdId: string; requestId: string | null },
     price: MachinePrice,
     at: number,
-    limits?: HoldLimits,
+    atPick = false,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
     const hold = await placeHold(createDb(this.env.DB), {
       ...keys,
@@ -676,7 +678,7 @@ export class ProviderRunner extends AppObject {
       amountMicros: holdMicros(price),
       vcpus: price.shape.cpus ?? job.cpus,
       at,
-      limits,
+      ...(atPick && { maxVcpus: adapterOf(job.provider)?.maxVcpus }),
     }).catch((error: unknown) => {
       log.warn("provider_api.hold_failed", "couldn't place a hold", {
         provider: job.provider,
@@ -695,13 +697,13 @@ export class ProviderRunner extends AppObject {
       label: job.label,
       workspaceId: job.workspaceId,
       why: hold.why,
-      late: !limits,
+      late: !atPick,
     });
     return {
       refused:
         hold.why === "balance_low"
           ? { outcome: "balance_low" }
-          : { outcome: "full", code: hold.why },
+          : { outcome: "full", code: "vcpu_limit" },
     };
   }
 

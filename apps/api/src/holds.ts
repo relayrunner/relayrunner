@@ -6,7 +6,7 @@
 // that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
 //
 // The active holds are also every Balance job picked or running, in all workspaces, so placing a
-// pick's hold is where the limits on jobs at once are checked (HoldLimits).
+// pick's hold is where a provider's room is checked.
 import { type LeasePrice, leaseCostMicros, sellMicros } from "@relayrunner/providers";
 import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, schema } from "./db/index.ts";
@@ -30,34 +30,12 @@ export const LEASE_HOLD_SWEEP_MS = USAGE_FOR_MS + 24 * 60 * 60_000;
 export const holdMicros = (price: Pick<LeasePrice, "priceUsd" | "unit">) =>
   sellMicros(leaseCostMicros(String(HOLD_MINUTES * 60), price));
 
-// How many Balance jobs a workspace has at once, picked or running. One past it takes the next step.
-const WORKSPACE_BALANCE_JOBS = 10;
-
-// The vCPUs RelayRunner's own account at a provider runs at once, for all workspaces together.
-// Ubicloud: its default for a new project. A provider that isn't here has no limit of ours.
-const PROVIDER_VCPUS: Readonly<Record<string, number>> = { ubicloud: 32 };
-
-/** The limits a pick's hold has to fit in. */
-export interface HoldLimits {
-  workspaceJobs: number;
-  /** Null for no limit. */
-  providerVcpus: number | null;
-}
-
-export const holdLimits = (provider: string): HoldLimits => ({
-  workspaceJobs: WORKSPACE_BALANCE_JOBS,
-  providerVcpus: PROVIDER_VCPUS[provider] ?? null,
-});
-
 // Holds whose job is picked or running. A lease that's over keeps its hold until its usage is final,
 // which can take days, but its machine is gone.
 const inUse = sql`${table.state} = 'active' and not exists (
   select 1 from ${schema.runnerRequest}
   where ${schema.runnerRequest.requestId} = ${table.requestId}
     and ${schema.runnerRequest.state} in ('refused', 'ended', 'cancelled'))`;
-
-const workspaceJobsSql = (workspaceId: string) =>
-  sql<number>`(select count(*) from ${table} where ${table.workspaceId} = ${workspaceId} and ${inUse})`;
 
 const providerVcpusSql = (provider: string) =>
   sql<number>`(select coalesce(sum(${table.vcpus}), 0) from ${table}
@@ -109,10 +87,10 @@ export async function spendableMicros(db: Db, workspaceId: string): Promise<numb
 
 export type PlaceHold =
   | { placed: true; amountMicros: number }
-  | { placed: false; why: "balance_low" | "workspace_limit" | "provider_limit" };
+  | { placed: false; why: "balance_low" | "provider_full" };
 
 /**
- * Places a hold when the workspace's spendable balance covers it and it fits in `limits`, in one
+ * Places a hold when the workspace's spendable balance covers it and the provider has room, in one
  * statement so two holds can't both fit the same money or the same room. Placing the same hold id
  * again answers what it placed. A hold placed with its lease names the request; a route's hold names
  * none until linkHold.
@@ -128,18 +106,19 @@ export async function placeHold(
     amountMicros: number;
     vcpus: number;
     at: number;
-    /** Left out for a job GitHub already queued on the label: it can't take another step any more. */
-    limits?: HoldLimits;
+    /**
+     * The vCPUs the provider runs at once, for all workspaces together. Left out when there's no
+     * limit, or GitHub already queued the job on the label: it can't take another step any more.
+     */
+    maxVcpus?: number;
   },
 ): Promise<PlaceHold> {
   const amount = input.amountMicros;
-  const jobs = workspaceJobsSql(input.workspaceId);
-  const vcpus = providerVcpusSql(input.provider);
-  const { workspaceJobs, providerVcpus = null } = input.limits ?? {};
   const fits = [
     sql`${spendableSql(input.workspaceId)} >= ${amount}`,
-    ...(workspaceJobs === undefined ? [] : [sql`${jobs} < ${workspaceJobs}`]),
-    ...(providerVcpus === null ? [] : [sql`${vcpus} + ${input.vcpus} <= ${providerVcpus}`]),
+    ...(input.maxVcpus === undefined
+      ? []
+      : [sql`${providerVcpusSql(input.provider)} + ${input.vcpus} <= ${input.maxVcpus}`]),
   ];
   await db.run(sql`
     insert into ${table}
@@ -155,15 +134,9 @@ export async function placeHold(
     .where(eq(table.holdId, input.holdId))
     .limit(1);
   if (row) return { placed: true, amountMicros: row.amountMicros };
-  if (!input.limits) return { placed: false, why: "balance_low" };
-  // Read after the fact, only to say why: a job may have ended in between.
-  const [now] = await db.all<{ spendable: number; jobs: number }>(
-    sql`select ${spendableSql(input.workspaceId)} as spendable, ${jobs} as jobs`,
-  );
-  if (now && now.spendable < amount) return { placed: false, why: "balance_low" };
-  if (providerVcpus === null || (now && now.jobs >= input.limits.workspaceJobs))
-    return { placed: false, why: "workspace_limit" };
-  return { placed: false, why: "provider_limit" };
+  if (input.maxVcpus === undefined) return { placed: false, why: "balance_low" };
+  const broke = (await spendableMicros(db, input.workspaceId)) < amount;
+  return { placed: false, why: broke ? "balance_low" : "provider_full" };
 }
 
 /** The lease's hold amount, whatever its state, or null when it has none. */

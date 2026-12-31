@@ -1568,9 +1568,6 @@ export function noRunnerLead(reason: string) {
 }
 
 function refusedText(name: string, refused: ProviderRefusal | undefined) {
-  if (refused?.code === "workspace_limit")
-    return `the workspace is running as many ${name} jobs as it can at once`;
-  if (refused?.code === "provider_limit") return `${name} has no room left`;
   const code = refused?.code ? ` (${refused.code})` : "";
   switch (refused?.outcome) {
     case "full":

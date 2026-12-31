@@ -69,8 +69,8 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
   });
 });
 
-describe.skipIf(!onPostgres)("limits at the same time", () => {
-  test("a burst of picks never passes the provider's limit, across workspaces", async () => {
+describe.skipIf(!onPostgres)("picks at the same time", () => {
+  test("never pass the provider's limit, across workspaces", async () => {
     await createTestEnv();
     const connections = await Promise.all(Array.from({ length: 10 }, connectAgain));
     const holds = await Promise.all(
@@ -84,7 +84,7 @@ describe.skipIf(!onPostgres)("limits at the same time", () => {
           amountMicros: 0,
           vcpus: 4,
           at: 0,
-          limits: { workspaceJobs: 10, providerVcpus: 16 },
+          maxVcpus: 16,
         }),
       ),
     );

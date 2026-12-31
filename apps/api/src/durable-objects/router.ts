@@ -2795,8 +2795,6 @@ export class Router extends AppObject {
         fits: (_provider, workspace) => holdFits(db, workspace),
       });
       if (typeof pick === "string") return pick;
-      // The workspace runs as many Balance jobs as it can, whichever provider is asked.
-      if (pick?.refused.code === "workspace_limit") return pick;
       refused = pick ?? refused;
     }
     return refused;

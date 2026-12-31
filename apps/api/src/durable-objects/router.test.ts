@@ -328,14 +328,6 @@ describe("Router: jobs wait for a full machine", () => {
         );
         expect(asked()).toEqual(["groundbox", "mock"]);
 
-        // A full provider passes the job to the next one, a workspace at its limit to the next step.
-        const limit = { outcome: "full", code: "workspace_limit" };
-        route.mockClear().mockResolvedValueOnce({ ok: false, refused: limit });
-        expect(await balanceRouter().route({ ...hosted, runId: 4 })).toMatchObject(
-          github({ reason: "provider_refused", refused: limit }),
-        );
-        expect(asked()).toEqual(["groundbox"]);
-
         await switched(false);
         route.mockClear();
         await balanceRouter().route({ ...hosted, runId: 3 });

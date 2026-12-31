@@ -71,69 +71,52 @@ describe("holds", () => {
     expect(await placeHold(db, hold("c"))).toMatchObject({ placed: true });
   });
 
-  describe("limits on jobs at once", () => {
-    const limits = { workspaceJobs: 2, providerVcpus: null };
-    const lease = (requestId: string, runnerState: "online" | "ended") => ({
-      requestId,
+  test("a provider's room is what's picked or running there, across workspaces", async () => {
+    const db = await setup(10_000_000);
+    const place = (id: string, change: object = {}) =>
+      placeHold(db, { ...hold(id), vcpus: 4, maxVcpus: 8, ...change });
+    const placed = { placed: true };
+    const full = { placed: false, why: "provider_full" };
+    expect(await place("a")).toMatchObject(placed);
+    expect(await place("b", { vcpus: 8 })).toEqual(full);
+    // Picked, and not queued on GitHub yet.
+    const other = { workspaceId: "w-other", amountMicros: 0, requestId: null };
+    expect(await place("b", other)).toMatchObject(placed);
+    expect(await place("c")).toEqual(full);
+    // Asked again for a hold it has: the answer stands.
+    expect(await place("a")).toMatchObject(placed);
+    expect(await place("elsewhere", { provider: "ubicloud" })).toMatchObject(placed);
+
+    // Its hold stays until its usage is final, but its machine is gone.
+    const lease = {
+      requestId: "a",
       provider: "mock",
       workspaceId: "w-holds",
       repositoryId: 1,
       repo: "acme/app",
       runId: 1,
       runAttempt: 1,
-      label: `label-${requestId}`,
-      cpus: 2,
-      memoryGb: 8,
+      label: "label-a",
+      cpus: 4,
+      memoryGb: 16,
       maxRuntimeSeconds: 3600,
       customer: "c",
-      state: runnerState,
       requestedAt: new Date(at),
       updatedAt: new Date(at),
-    });
-
-    test("a workspace's jobs picked or running count, until their runner ends", async () => {
-      const db = await setup(10_000_000);
-      const requests = db.insert(schema.runnerRequest);
-      expect(await placeHold(db, { ...hold("a"), limits })).toMatchObject({ placed: true });
-      // Picked, and not queued on GitHub yet.
-      expect(await placeHold(db, { ...hold("b"), requestId: null, limits })).toMatchObject({
-        placed: true,
-      });
-      await requests.values(lease("a", "online"));
-      const full = { placed: false, why: "workspace_limit" };
-      expect(await placeHold(db, { ...hold("c"), limits })).toEqual(full);
-      // Asked again for a hold it has: the answer stands.
-      expect(await placeHold(db, { ...hold("b"), limits })).toMatchObject({ placed: true });
-      const other = { ...hold("other"), workspaceId: "w-other", amountMicros: 0 };
-      expect(await placeHold(db, { ...other, limits })).toMatchObject({ placed: true });
-
-      // Its hold stays until its usage is final, but its machine is gone.
-      await db.update(schema.runnerRequest).set({ state: "ended" });
-      expect(await placeHold(db, { ...hold("c"), limits })).toMatchObject({ placed: true });
-      expect(await placeHold(db, { ...hold("d"), limits })).toEqual(full);
-      // The job never queued.
-      await closeHold(db, "b", "released", at);
-      expect(await placeHold(db, { ...hold("d"), limits })).toMatchObject({ placed: true });
-      // A job already queued on its label isn't held back.
-      expect(await placeHold(db, hold("late"))).toMatchObject({ placed: true });
-    });
-
-    test("a provider's vCPUs count across workspaces", async () => {
-      const db = await setup(10_000_000);
-      const vcpus = { workspaceJobs: 10, providerVcpus: 8 };
-      const other = { ...hold("a"), workspaceId: "w-other", amountMicros: 0, vcpus: 4 };
-      expect(await placeHold(db, { ...other, limits: vcpus })).toMatchObject({ placed: true });
-      expect(await placeHold(db, { ...hold("b"), vcpus: 8, limits: vcpus })).toEqual({
-        placed: false,
-        why: "provider_limit",
-      });
-      expect(await placeHold(db, { ...hold("b"), vcpus: 4, limits: vcpus })).toMatchObject({
-        placed: true,
-      });
-      const full = await placeHold(db, { ...hold("c"), limits: vcpus });
-      expect(full).toEqual({ placed: false, why: "provider_limit" });
-      const elsewhere = { ...hold("c"), provider: "ubicloud", limits: vcpus };
-      expect(await placeHold(db, elsewhere)).toMatchObject({ placed: true });
+    };
+    await db.insert(schema.runnerRequest).values({ ...lease, state: "online" });
+    expect(await place("c")).toEqual(full);
+    await db.update(schema.runnerRequest).set({ state: "ended" });
+    expect(await place("c")).toMatchObject(placed);
+    expect(await place("d")).toEqual(full);
+    // The job never queued.
+    await closeHold(db, "b", "released", at);
+    expect(await place("d")).toMatchObject(placed);
+    // A job already queued on its label isn't held back.
+    expect(await place("late", { maxVcpus: undefined })).toMatchObject(placed);
+    expect(await place("poor", { maxVcpus: 100, amountMicros: 99_000_000 })).toEqual({
+      placed: false,
+      why: "balance_low",
     });
   });
 
