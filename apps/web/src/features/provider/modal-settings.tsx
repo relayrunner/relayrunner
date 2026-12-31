@@ -1,4 +1,4 @@
-// The Modal provider page's Connection tab (behind `provider-modal`): the token that connects the
+// The Modal provider page's Connection panel (behind `provider-modal`): the token that connects the
 // workspace's own Modal account, then, once it's connected, where and from what its sandboxes start.
 import { ArrowUpRightIcon, CheckIcon } from "lucide-react";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";

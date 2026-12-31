@@ -1649,7 +1649,7 @@ type CapOptions = {
   /** "included" for GitHub's plan minutes, "free" for a provider's free tier. */
   noun: "included" | "free" | null;
 };
-/** Where to set it up: GitHub settings, or the provider page's Connection tab. */
+/** Where to set it up: GitHub settings, or the provider page's Connection panel. */
 type SetUp = "/settings/github" | "connection";
 
 function capOptions(

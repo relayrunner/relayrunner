@@ -18,7 +18,7 @@ import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
 import { minutes } from "@/lib/usage";
-import { SetupChip } from "@/features/provider/connection-tab";
+import { SetupChip } from "@/features/provider/connection";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import {
   optionParam,

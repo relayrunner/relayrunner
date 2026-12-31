@@ -23,6 +23,7 @@ const PARAMS = { $provider: "blacksmith", $workspaceId: "sample" };
 
 /** Panels that open over a page, which no route names. */
 const PANELS = [
+  "/providers/blacksmith?view=connection",
   "/runners?runner=machine:sample",
   "/history?run=1-4-1",
   `/performance?wf=${encodeURIComponent("acme/app:CI")}`,

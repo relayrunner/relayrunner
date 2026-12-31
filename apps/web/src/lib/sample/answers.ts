@@ -35,8 +35,6 @@ import {
   SAMPLE_HISTORY_WORKFLOWS,
   SAMPLE_WORKFLOWS,
   sampleEvaluation,
-  sampleAllEvaluations,
-  sampleEvaluations,
   sampleFailedEvaluation,
 } from "./evaluations";
 import { sampleJobTimes } from "./job-times";
@@ -329,19 +327,6 @@ const ANSWERS: [RegExp, Answer][] = [
     () => ({ history: sampleParam() === "history" ? { state: "running", runs: 142 } : null }),
   ],
   [/^\/evaluations$/, () => ({ evaluations: [] })],
-  // `?sample=none` on a provider page: no recent evaluations.
-  [
-    /^\/evaluations\/recent$/,
-    (_, q) => ({
-      evaluations:
-        sampleParam() === "none"
-          ? []
-          : q.get("all")
-            ? sampleAllEvaluations(q.get("provider") ?? "blacksmith")
-            : sampleEvaluations(q.get("provider") ?? "blacksmith"),
-      more: false,
-    }),
-  ],
   [/^\/evaluations\/([^/]+)$/, ([, id]) => sampleEvaluationById(decodeURIComponent(id!))],
   [/^\/providers\/catalog$/, () => ({ providers: SAMPLE_CATALOG })],
   [/^\/providers\/connections$/, () => sampleRouterConnections()],

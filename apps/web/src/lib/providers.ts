@@ -17,12 +17,6 @@ import type {
   ProviderSummary,
 } from "@relayrunner/api-types";
 export type { ProviderCounts, ProviderReport, ProviderRunner, ProvidersOverview, ProviderSummary };
-/** How a provider page shows its machine prices (components/machine-prices.tsx). */
-export const PRICE_VIEWS = [
-  { value: "grid", label: "Grid" },
-  { value: "chart", label: "Chart" },
-] as const;
-export type PriceView = (typeof PRICE_VIEWS)[number]["value"];
 
 /**
  * The ranges the provider pages and the Runners page's cloud table offer: as far back as the API
@@ -59,10 +53,6 @@ export function getProvidersOverview(range: TimeRange, { chart }: { chart?: Char
   });
   return api<ProvidersOverview>(`/providers?${query}`);
 }
-
-/** The share of a runner type's jobs it started within a minute, or null when none had a wait. */
-export const quickShare = ({ waits, quickStarts }: ProviderCounts) =>
-  waits > 0 ? quickStarts / waits : null;
 
 /** The estimated cost, or "—" when none of the jobs had a price. */
 export const costText = ({ cost, jobs, unpricedJobs }: ProviderCounts) =>

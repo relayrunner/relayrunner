@@ -5,7 +5,7 @@ import { type FreeMinutes, freeMinutesUnit } from "@/lib/free-minutes";
 import { cn } from "@/lib/utils";
 
 // Blacksmith's and Groundbox's free minutes this month as a bar, like GitHub's included minutes:
-// on their provider pages' Connection tab and on the Router.
+// on their provider pages' Connection panel and on the Router.
 
 const count = (n: number) => Math.round(n).toLocaleString("en-US");
 
