@@ -65,12 +65,20 @@ export function ProviderMinutes({
   const last = overview.buckets.at(-1);
   return (
     <section {...CHART_CARD} aria-label="Minutes by provider" className="grid gap-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-3">
         <h2 className="flex items-baseline gap-2">
           <span className="text-xl font-semibold tabular-nums">{minutes(total)}</span>
           <span className="text-sm text-muted-foreground">minutes</span>
         </h2>
-        <div {...SHARE_HIDE}>{picker}</div>
+        <div {...SHARE_HIDE} className="flex items-center gap-1">
+          {picker}
+          {/* Under the chart on a wider screen; a phone has no room for them there. */}
+          {total > 0 && (
+            <div className="-mr-1.5 sm:hidden">
+              <ShareChart name="minutes-by-provider" />
+            </div>
+          )}
+        </div>
       </div>
       {total > 0 && last && (
         <>
@@ -78,8 +86,9 @@ export function ProviderMinutes({
           {overview.buckets.length > 1 && (
             <MinutesStrip overview={overview} from={from} named={named} rest={rest} />
           )}
-          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            <ul className="flex flex-wrap gap-x-5 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
+            {/* `contents` lets the dates share the names' last line when they wrap. */}
+            <ul className="contents">
               {named.map((s) => (
                 <li key={s.key} className="inline-flex items-center gap-1.5">
                   <Swatch color={s.color} />
@@ -98,7 +107,9 @@ export function ProviderMinutes({
               <span className="tabular-nums">
                 {shortDate(from)} – {shortDate(last.start)}
               </span>
-              <ShareChart name="minutes-by-provider" />
+              <div className="max-sm:hidden">
+                <ShareChart name="minutes-by-provider" />
+              </div>
             </div>
           </div>
         </>
