@@ -288,10 +288,12 @@ export class ProviderTakeover extends AppObject {
         workflowJobRunner(token, work.repo, work.jobId),
         attemptJobs(token, work.repo, work.runId, work.runAttempt),
       ]);
+      // Without the runner that ended it, every job looks re-run. The alarm tries again.
+      if (!ended) throw new Error(`GitHub has no job ${work.jobId}`);
       // GitHub also lists a job the attempt didn't run again: a new id, but the runner it had.
       if (
         jobs.some(
-          (job) => job.name === work.jobName && (job.runner_name || null) !== ended?.runnerName,
+          (job) => job.name === work.jobName && (job.runner_name || null) !== ended.runnerName,
         )
       )
         return "already_rerun";

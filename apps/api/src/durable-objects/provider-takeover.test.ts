@@ -310,6 +310,21 @@ describe("ProviderTakeover", () => {
         expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 61);
       });
 
+      test("checks again when GitHub can't find the job it ended", async () => {
+        await addRelay("success", "checklane-2vcpu");
+        await nameRelays();
+        await otherRetry("requested");
+        github.currentRunAttempt.mockResolvedValue(2);
+        await endAndRerun();
+        leftAlone(2);
+        github.workflowJobRunner.mockResolvedValueOnce(null);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        await takeover.alarm();
+        expect(github.rerunJob).not.toHaveBeenCalled();
+        await takeover.alarm();
+        expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 61);
+      });
+
       const otherRetry = (status: string, relayJobId = 43) =>
         env.DB.prepare(
           "insert into job_retry (workspace_id, repository_id, run_id, run_attempt, job_id, relay_job_id, kind, runner, status, triggered_by_id, triggered_by_login, created_at) values ('w1', 1, 9, 1, 50, ?2, 'provider_missed', 'other', ?3, 5, 'alice', ?1)",
