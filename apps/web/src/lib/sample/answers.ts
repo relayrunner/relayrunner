@@ -502,9 +502,9 @@ const ANSWERS: [RegExp, Answer][] = [
           ? []
           : sampleParam() === "personal"
             ? null
-            : // A few left out, so the Providers page shows some runner clouds not connected.
-              HOSTED_PROVIDER_IDS.filter(
-                (id) => !["latchkey", "monkci", "starsling", "warpbuild", "celesto"].includes(id),
+            : // A handful, as a real workspace has.
+              HOSTED_PROVIDER_IDS.filter((id) =>
+                ["blacksmith", "depot", "ubicloud", "boat"].includes(id),
               ),
     }),
   ],

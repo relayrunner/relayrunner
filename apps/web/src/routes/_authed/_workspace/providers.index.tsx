@@ -37,6 +37,11 @@ import {
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
+import { splitProviders, Switcher } from "@/features/providers-proto/data";
+import { DirectionA, DirectionB, DirectionC } from "@/features/providers-proto/views";
+
+const VERSIONS = ["a", "b", "c", "today"] as const;
+type Version = (typeof VERSIONS)[number];
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -58,7 +63,7 @@ const PER_OPTIONS = [
   { value: "week", label: "Weekly" },
 ] as const;
 
-type ProvidersSearch = RangeSearch & { per?: ChartPer };
+type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: Version };
 
 // Daily, with weekly to pick once a range holds two weeks to compare; hourly over a day or two,
 // where a point a day would say little.
@@ -78,6 +83,7 @@ const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
   ...rangeParams.validateSearch(search),
   // The default first: optionParam drops it, so the URL only ever holds `?per=week`.
   per: optionParam(search.per, ["day", "week"] as const),
+  v: optionParam(search.v, VERSIONS),
 });
 
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
@@ -140,8 +146,37 @@ function ProvidersPage() {
     setSearch(toSearch(next));
   }
 
+  const v = search.v ?? "a";
+  const switcher = (
+    <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next as Version, "a") })} />
+  );
+  if (v !== "today") {
+    const Direction = { a: DirectionA, b: DirectionB, c: DirectionC }[v];
+    return (
+      <>
+        <Direction
+          {...splitProviders({
+            overview,
+            connected,
+            setup,
+            operator: isOperator(user),
+            modal: modalOn,
+            balance: apiOn,
+          })}
+          overview={overview}
+          setup={setup}
+          rangePicker={
+            <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
+          }
+        />
+        {switcher}
+      </>
+    );
+  }
+
   return (
     <section>
+      {switcher}
       <PageHeader title="Providers">
         Where your jobs run, and what each place costs. Add a runner cloud by connecting its GitHub
         App, then use its label in <code>runs-on</code>.
