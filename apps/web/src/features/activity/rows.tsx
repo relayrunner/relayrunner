@@ -858,7 +858,7 @@ const RETRY_REASONS = {
   flaky: () => "it looked flaky",
   provider_missed: (on: string | null) => `${on ?? "its runner"} didn't pick it up`,
   provider_spend_limit: (on: string | null) =>
-    `${on ?? "its provider"} refused it at the spend limit set there`,
+    `${on ?? "its provider"} refused it for the account's usage or billing`,
   github_refused: () => "GitHub refused to start it for the account's billing",
 } as const;
 

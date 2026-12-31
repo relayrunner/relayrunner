@@ -104,7 +104,7 @@ function skipCause(skips: SkippedStep[], repos: string): string | null {
         : `${name} was over the ${dollars(limit)} limit you set`;
     }
     case "provider_spend_limit":
-      return `${name} was over the spend limit set in its own dashboard`;
+      return `${name} was refusing this account's jobs, usually over a spend limit or used-up free minutes`;
     case "github_refused":
       return "GitHub refused jobs over a billing problem";
     case "start_limit":

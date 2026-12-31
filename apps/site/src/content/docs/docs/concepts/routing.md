@@ -121,9 +121,11 @@ To fix it, give the provider's GitHub App access to the repo in your GitHub sett
 
 ### When a provider's own spend limit is reached
 
-Blacksmith lets an admin set a spend limit that blocks new jobs once it's reached. Blacksmith then fails each new job before its first step, and doesn't queue it or bill for it. When a job fails this way, the Router skips Blacksmith for your workspace and re-runs the relay once the run finishes, so the job goes to the next step in your runner order. This happens whether or not automatic retries are on, and the Activity page shows each of these retries.
+Blacksmith lets an admin set a spend limit that blocks new jobs once it's reached. Blacksmith then fails each new job before its first step, with "Blacksmith didn't run this job because Blacksmith services are paused". It can pause an account for other billing reasons too, such as used-up free minutes.
 
-After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. Since Blacksmith fails these jobs in setup, a few in a row also count against its health, as above.
+When a job fails this way, the Router skips Blacksmith for your workspace and re-runs the relay once the run finishes, so the job goes to the next step in your runner order. This happens whether or not automatic retries are on, and the Activity page shows each of these retries. If no other runner could take the job, it stays failed with Blacksmith's message. When one relay sends several jobs, they only move if nothing else in the run got to run.
+
+After 10 minutes, one job goes to Blacksmith as a test. If Blacksmith refuses it too, the wait doubles, up to an hour. Once you raise or remove the limit or fix billing in Blacksmith, or its next billing period starts, the next test job goes through and Blacksmith takes jobs again. Since Blacksmith fails these jobs in setup, a few in a row also count against its health, as above.
 
 ### When a runner you added doesn't start a job
 

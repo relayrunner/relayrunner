@@ -488,8 +488,7 @@ async function jobEnded(db: Db, jobId: number) {
   return jobs.length + timings.length > 0;
 }
 
-// One re-run per finished attempt: off GitHub when it refused jobs for billing, or else by the retry
-// rules.
+// One re-run per finished attempt: off a runner that refused its jobs, or else by the retry rules.
 async function retryRun(env: Env, message: Extract<WebhookMessage, { event: "workflow_run" }>) {
   if (!(await retryRefusedRun(env, message))) await retryFailedRun(env, message);
 }

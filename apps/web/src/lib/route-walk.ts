@@ -125,7 +125,7 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
     case "github_refused":
       return "GitHub refusing jobs for billing";
     case "provider_spend_limit":
-      return `${RUNNER_LABELS[key]} spend limit reached`;
+      return `${RUNNER_LABELS[key]} refusing this account's jobs`;
     case "method_disabled":
       return `${RUNNER_LABELS[key]} not available right now`;
     case "backed_up":

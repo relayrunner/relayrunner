@@ -271,7 +271,7 @@ export const GITHUB_REFUSED_TEXT =
 
 /** Why a hosted provider's step skipped a job while the provider's own spend limit blocks jobs (provider_spend_limit). */
 export const providerSpendLimitText = (provider: string) =>
-  `${provider} is refusing new jobs because the spend limit set in ${provider} was reached`;
+  `${provider} is refusing this account's jobs, usually because its spend limit was reached or its free minutes ran out`;
 
 /** Why a provider's step skipped a job while RelayRunner has that method to use it turned off (method_disabled). */
 export const methodDisabledText = (provider: string) =>

@@ -123,8 +123,8 @@ export const SKIP_REASONS = [
   // the Router skips GitHub until a trial job goes through or a new billing month starts
   // (apps/api/src/routing/github-refusals.ts; in the step's `githubRefused`).
   "github_refused",
-  // A hosted provider (Blacksmith) refused a job because the customer's own spend limit there was
-  // reached, so the Router skips that provider until a trial job goes through
+  // A hosted provider (Blacksmith) refused a job because the account is capped there (its spend
+  // limit, used-up free minutes), so the Router skips that provider until a trial job goes through
   // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
   "provider_spend_limit",
   // RelayRunner turned off this method of using the provider for now (Admin › Providers): its
@@ -200,9 +200,9 @@ export const RETRY_KINDS = [
   // the relay, which picks another provider (apps/api/src/routing/provider-takeover.ts). Retried whatever the
   // retry settings say.
   "provider_missed",
-  // A hosted provider refused the job because the customer's own spend limit there was reached,
+  // A hosted provider (Blacksmith) refused the job because the account is capped there,
   // so RelayRunner re-ran the relay, which skips that provider
-  // (apps/api/src/routing/provider-spend-limits.ts). Re-run whatever the retry settings say.
+  // (apps/api/src/routing/refused-retries.ts). Re-run whatever the retry settings say.
   "provider_spend_limit",
   // GitHub refused to start a GitHub-hosted job for its account's billing, so RelayRunner re-ran the
   // relay, which skips GitHub (apps/api/src/routing/refused-retries.ts). Re-run whatever the retry

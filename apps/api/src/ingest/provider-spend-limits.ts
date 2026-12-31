@@ -1,8 +1,8 @@
 // Tells a workspace's Router when a hosted provider refused one of its jobs because the spend
 // limit set at the provider was reached (src/routing/provider-spend-limits.ts), so the provider's
 // steps stop sending it jobs. A routed job's run also checks it once the run finishes
-// (src/routing/retries.ts), to re-run its relay; this webhook comes first, so other jobs stop going
-// there sooner, and it covers jobs that run can't re-route (several relays, a batch relay).
+// (src/routing/refused-retries.ts), to re-run its relay; this webhook comes first, so other jobs
+// stop going there sooner.
 
 import type { HostedProviderId } from "@relayrunner/providers";
 import type { WebhookMessage } from "@relayrunner/github-webhooks";

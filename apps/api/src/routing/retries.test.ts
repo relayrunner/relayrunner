@@ -531,61 +531,6 @@ describe("retryFailedRun", () => {
     expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
   });
 
-  describe("a job a provider refused at the spend limit set there", () => {
-    const label = "blacksmith-2vcpu-ubuntu-2404";
-    const blacksmithRun = (ws: Setup) =>
-      failedRun(ws, { ranSteps: false, labels: [label], routedTo: label, step: "blacksmith" });
-    // A Router that records what it was told.
-    function routerSpy() {
-      const told: [string, number][] = [];
-      const providerSpendLimited = async (key: string, at: number) => {
-        told.push([key, at]);
-      };
-      const spied = { ...env, ROUTER: { getByName: () => ({ providerSpendLimited }) } };
-      return { env: spied as unknown as Env, told };
-    }
-
-    test("re-runs the relay on another runner and tells the Router, retries off", async () => {
-      const ws = await setup(null);
-      const runId = await blacksmithRun(ws);
-      const router = routerSpy();
-      const calls = stubGithub({
-        annotations: ["Spend limit reached for this organization. Raise it in Settings."],
-      });
-      await retryFailedRun(router.env, completed(ws, runId));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
-      expect((await retries(runId))[0]).toMatchObject({
-        kind: "provider_spend_limit",
-        runner: "other",
-        failedStep: "blacksmith",
-        status: "requested",
-      });
-      // When the job started, so an older job never counts as a refused trial.
-      expect(router.told).toEqual([["blacksmith", expect.any(Number)]]);
-      expect(router.told[0]![1]).toBeLessThan(Date.now() - 14 * MINUTE);
-    });
-
-    test("finds the refusal in the job's log when no annotation says it", async () => {
-      const ws = await setup(null);
-      const runId = await blacksmithRun(ws);
-      const router = routerSpy();
-      stubGithub({ logs: "2026-12-15T20:00:00Z ##[error]Not run: spend limit reached\n" });
-      await retryFailedRun(router.env, completed(ws, runId));
-      expect((await retries(runId))[0]).toMatchObject({ kind: "provider_spend_limit" });
-      expect(router.told).toHaveLength(1);
-    });
-
-    test("leaves any other setup failure there while retries are off", async () => {
-      const ws = await setup(null);
-      const runId = await blacksmithRun(ws);
-      const router = routerSpy();
-      const calls = stubGithub({ logs: "##[error]The runner has received a shutdown signal." });
-      await retryFailedRun(router.env, completed(ws, runId));
-      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
-      expect(router.told).toEqual([]);
-    });
-  });
-
   describe("a re-run that went straight back to a runner added from GitHub", () => {
     // A runner added from GitHub, a run whose relay sent `test` to it, and "Re-run failed jobs"
     // (attempt 2, which reuses attempt 1's relay) failing `test` there again.
