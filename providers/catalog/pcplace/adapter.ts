@@ -172,6 +172,9 @@ async function deletePc(
 }
 
 const pcplaceAdapter: ProviderAdapter<AdapterAccount> = {
+  // 32 GB of memory at once with a card on the account, and every size has 4 GB per vCPU.
+  // https://pc.place/docs/limits.md
+  limits: { vcpus: 8 },
   // The lease id is also the Idempotency-Key, so a repeat gets the same PC for 24 hours.
   async start(ctx, account, lease): Promise<StartResult> {
     const body = pcBody(lease);

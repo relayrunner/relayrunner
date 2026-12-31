@@ -271,6 +271,9 @@ async function cancelRunner(ctx: AdapterContext, account: GroundboxAccount, id: 
 }
 
 const groundboxAdapter: ProviderAdapter<GroundboxAccount> = {
+  // The Free and Starter plans' jobs at once; Team has 40. Past it Groundbox queues the runner
+  // instead of refusing it. https://groundbox.dev/docs/ci/labels
+  limits: { jobs: 20 },
   // POST /ci/runners with the lease id as the Idempotency-Key, retried once when the first try
   // times out (after FIRST_TRY_MS) or the connection drops, all inside START_BUDGET_MS. The retry
   // sends the same body (the same JIT config), as Groundbox needs for the key to replay.

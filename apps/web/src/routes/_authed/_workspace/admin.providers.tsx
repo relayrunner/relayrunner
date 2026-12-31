@@ -48,6 +48,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/lib/activity";
 import {
   addProvider,
+  type BalanceLimits,
   linkProviderWorkspace,
   listProviders,
   providerFields,
@@ -204,7 +205,15 @@ function ProvidersAdminPage() {
         </p>
       )}
 
-      <ProviderActions value={{ edit: setEditing, remove, setFlags, workspaces }}>
+      <ProviderActions
+        value={{
+          edit: setEditing,
+          remove,
+          setFlags,
+          workspaces,
+          balanceLimits: loaded.balanceLimits,
+        }}
+      >
         <DataTable columns={columns} data={shown} getRowId={(provider) => provider.id} />
       </ProviderActions>
 
@@ -226,6 +235,7 @@ const [ProviderActions, useProviderActions] = createCellContext<{
   remove: (provider: CatalogProvider) => Promise<void>;
   setFlags: (provider: CatalogProvider, flags: ProviderFlags) => Promise<void>;
   workspaces: Record<string, ProviderWorkspace>;
+  balanceLimits: Record<string, BalanceLimits>;
 }>("Providers");
 
 const TOP = { className: "py-3 align-top" };
@@ -257,6 +267,12 @@ const columns = column.columns([
     header: "Methods",
     meta: { className: "py-2 align-top" },
     cell: ({ row }) => <MethodIconsCell provider={row.original} />,
+  }),
+  column.display({
+    id: "limits",
+    header: "Balance limits",
+    meta: { className: "py-3 align-top whitespace-nowrap" },
+    cell: ({ row }) => <LimitsCell provider={row.original} />,
   }),
   column.accessor("featured", {
     header: () => <span className="sr-only">Featured</span>,
@@ -384,6 +400,20 @@ function MethodIconsCell({ provider }: { provider: CatalogProvider }) {
       })}
     </span>
   );
+}
+
+// Our account's limits there, set in code. Blank when Balance can't use the provider.
+function LimitsCell({ provider }: { provider: CatalogProvider }) {
+  const limits = useProviderActions().balanceLimits[provider.id];
+  if (!limits) return null;
+  const { vcpus, jobs, startsPerHour } = limits;
+  const set = [
+    vcpus !== undefined && `${vcpus} vCPUs at once`,
+    jobs !== undefined && `${jobs} jobs at once`,
+    startsPerHour !== undefined && `${startsPerHour} starts an hour`,
+  ].filter(Boolean);
+  if (!set.length) return <span className="text-muted-foreground">No limit</span>;
+  return set.join(", ");
 }
 
 function TrustCell({ provider }: { provider: CatalogProvider }) {

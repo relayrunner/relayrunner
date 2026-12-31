@@ -22,6 +22,7 @@ import type { AppEnv } from "../../app.ts";
 import { createDb, schema } from "../../db/index.ts";
 import { audit } from "../../middleware/admin.ts";
 import { forgetCatalog, readCatalog } from "../catalog/provider-catalog.ts";
+import { adapterLimits } from "../compute/adapters.ts";
 import {
   fieldsOf,
   optionalText,
@@ -99,7 +100,7 @@ export const adminProviderRoutes = new Hono<AppEnv>()
   .get("/", async (c) => {
     const db = createDb(c.env.DB);
     const [providers, workspaces] = await Promise.all([readCatalog(db), providerWorkspaces(db)]);
-    return c.json({ providers, workspaces });
+    return c.json({ providers, workspaces, balanceLimits: adapterLimits() });
   })
   // Links a provider to the workspace that speaks for it, by the workspace's slug, or unlinks it.
   .put("/:id/workspace", async (c) => {

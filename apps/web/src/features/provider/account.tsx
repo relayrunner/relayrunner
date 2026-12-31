@@ -1,4 +1,4 @@
-// A runner cloud's account link on its provider page's Connection tab: what it reads, its sign-in
+// A runner cloud's account link on its provider page's Connection panel: what it reads, its sign-in
 // ("Connect with Boat") or token, and Test, Replace and Remove once it's connected.
 import { AppError, ERRORS, isErrorCode } from "@relayrunner/errors";
 import {

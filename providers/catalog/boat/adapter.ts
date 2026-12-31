@@ -359,6 +359,9 @@ async function stopLease(
 }
 
 const boatAdapter: ProviderAdapter<BoatAccount> = {
+  // The $20 plan's starts, which a `ci: true` sandbox counts as. Past it each start costs extra or
+  // is refused. https://docs.boat.dev/limits
+  limits: { startsPerHour: 60 },
   // POST /sandboxes with the lease id as the Idempotency-Key: a retry never makes a second sandbox
   // or spends a second start.
   async start(ctx, account, lease): Promise<StartResult> {

@@ -1,6 +1,6 @@
 // How far a workspace has set up each provider: its GitHub App, its account link (for the runner
 // clouds whose billing RelayRunner reads) and its place in the Router. The provider pages' status
-// chip, the Connection tab and the Providers page cards read it.
+// chip, the Connection panel and the Providers page cards read it.
 import {
   BILLING_PROVIDER_IDS,
   type BillingProviderId,
@@ -52,7 +52,7 @@ async function loadSetup(workspaceId: string): Promise<ProviderSetup> {
 
 /**
  * The workspace's provider setup, read after the page loads: undefined until it arrives. `update`
- * swaps in a connection the Connection tab just changed, `updateModal` the Modal account, and
+ * swaps in a connection the Connection panel just changed, `updateModal` the Modal account, and
  * `reload` reads everything again (after a disconnect).
  */
 export function useProviderSetup(workspaceId: string) {

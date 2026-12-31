@@ -1,7 +1,7 @@
 import { BILLING_PROVIDER_IDS } from "@relayrunner/providers";
 import { createFileRoute, redirect } from "@tanstack/react-router";
 
-// Settings › Providers moved to each provider page's Connection tab. Old links, and sign-ins that
+// Settings › Providers moved to each provider page's Connection panel. Old links, and sign-ins that
 // started here (?boat=connected), land there.
 export const Route = createFileRoute("/_authed/_workspace/settings/providers")({
   beforeLoad: ({ search }) => {

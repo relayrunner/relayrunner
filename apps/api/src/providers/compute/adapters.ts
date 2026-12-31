@@ -4,7 +4,11 @@
 // (providers/catalog/<id>/adapter.ts), which for a provider that implements the Provider API is just
 // the shared providerApiAdapter(). Any other adapter knows its provider's API itself, so it only
 // needs the key the provider saved in its console.
-import type { AdapterAccount, ProviderAdapter } from "@relayrunner/provider-adapter";
+import type {
+  AdapterAccount,
+  ProviderAdapter,
+  ProviderLimits,
+} from "@relayrunner/provider-adapter";
 import { providerApiAdapter } from "@relayrunner/provider-adapter/provider-api";
 import { ADAPTERS, type AdapterId } from "@relayrunner/provider-catalog/adapters";
 import type { Db } from "../../db/index.ts";
@@ -21,6 +25,10 @@ export const adapterOf = (provider: string): ProviderAdapter<unknown> | null =>
   (ADAPTER_IDS as string[]).includes(provider)
     ? (ADAPTERS[provider as AdapterId] as ProviderAdapter<unknown>)
     : null;
+
+/** The limits of every provider the Balance step can use, by provider id. Empty when it has none. */
+export const adapterLimits = (): Record<string, ProviderLimits> =>
+  Object.fromEntries(ADAPTER_IDS.map((id) => [id, adapterOf(id)?.limits ?? {}]));
 
 /**
  * How a provider's compute is called, which decides what its console asks for: `api` (the Provider
