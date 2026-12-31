@@ -57,6 +57,13 @@ export async function startAnalytics() {
         { cookieless_mode: "always", person_profiles: "never" }),
     disable_session_recording: true,
     disable_surveys: true,
+    // Checked per event, so turning analytics off in another tab stops this one too.
+    before_send: (event) => {
+      if (!analyticsOff()) return event;
+      posthog.set_config({ disable_persistence: true });
+      forgetVisitor();
+      return null;
+    },
   });
   posthog.register({ app: "site" });
 

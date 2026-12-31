@@ -127,8 +127,11 @@ export function startAnalytics() {
         person_profiles: "identified_only",
         disable_session_recording: true,
         disable_surveys: true,
-        // Checked per event, so turning analytics off stops them at once.
-        before_send: (event) => (blocked ? null : scrub(event)),
+        // Checked per event, so turning analytics off stops them at once, in another tab too.
+        before_send: (event) => {
+          if (!blocked && analyticsOff()) block();
+          return blocked ? null : scrub(event);
+        },
       });
       posthog.register({ app: import.meta.env.DEMO ? "demo" : "dashboard" });
       return posthog;
