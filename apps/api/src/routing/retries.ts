@@ -22,6 +22,7 @@
 // runner before any of this, in refused-retries.ts.
 
 import { routeIdFromLabels } from "./labels.ts";
+import { context, dictionary, scalar } from "./pipeline-context.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { DAY_MS } from "../time.ts";
 import { type GithubActor, type RetryKind } from "@relayrunner/activity";
@@ -406,13 +407,40 @@ async function routedRun(db: Db, repositoryId: number, runId: number, runAttempt
   return singleRelay(picks) ?? reusedBatch(picks, runAttempt);
 }
 
+/** What a job's own message says of the relay that sent it, once one of our runners claimed it. */
+export interface Sender {
+  // The job's name as GitHub lists it: `ci / test` in a workflow that job `ci` calls.
+  job: string;
+  // The jobs it needs that answered its label, by their ids in its workflow.
+  needs: string[];
+}
+
+/** The Sender of a claimed job, from its message's `needs` context. */
+export function senderOf(contextData: unknown, job: string, label: string): Sender {
+  const answered = (need: unknown) =>
+    [...(dictionary(dictionary(need)?.get("outputs"))?.values() ?? [])].some(
+      (output) => String(scalar(output)).toLowerCase() === label.toLowerCase(),
+    );
+  const needs = [...(context(contextData, "needs") ?? [])];
+  return { job, needs: needs.flatMap(([id, need]) => (answered(need) ? [id] : [])) };
+}
+
+// Whether a relay (relayNameOf) is one of the jobs the sender needs. GitHub shows a job that needs
+// it under the same caller, and a relay in a matrix or a workflow of its own with more after its id.
+function sentBy(relay: string, { job, needs }: Sender) {
+  const caller = /^.* \/ /.exec(job)?.[0] ?? "";
+  return needs
+    .flatMap((id) => [id, caller + id])
+    .some((name) => relay === name || [" / ", " ("].some((more) => relay.startsWith(name + more)));
+}
+
 /**
  * The relay that sent a job to `label` in a run with several: the only one whose newest pick
  * answered it. Each relay is followed by its name, since re-running one leaves the others' picks in
- * an earlier attempt. Null when two relays sent jobs there, or the one that did routed several jobs
- * (`jobs`), whose re-run would re-run all of them.
+ * an earlier attempt. When two relays sent jobs there, `sender` tells them apart. Null when it doesn't,
+ * or the relay that did routed several jobs (`jobs`), whose re-run would re-run all of them.
  */
-function relayByName({ relays, decisions }: Picks, label: string) {
+function relayByName({ relays, decisions }: Picks, label: string, sender?: Sender) {
   // A relay that answered without its pick being kept could be the one that sent the job.
   const last = new Map<string, Picks["relays"][number]>();
   for (const job of relays)
@@ -429,10 +457,11 @@ function relayByName({ relays, decisions }: Picks, label: string) {
       pick.runAttempt === newest.get(pick.relay) &&
       pick.runner?.toLowerCase() === label.toLowerCase(),
   );
-  const [pick] = sent;
-  if (sent.length !== 1 || isBatchPick(pick!)) return null;
+  const [pick, ...rest] =
+    sent.length > 1 && sender ? sent.filter(({ relay }) => sentBy(relay!, sender)) : sent;
+  if (!pick || rest.length > 0 || isBatchPick(pick)) return null;
   const [relay, ...others] = relays.filter(
-    (job) => job.runAttempt === pick!.runAttempt && relayNameOf(job.name, null) === pick!.relay,
+    (job) => job.runAttempt === pick.runAttempt && relayNameOf(job.name, null) === pick.relay,
   );
   return relay && others.length === 0 ? relay : null;
 }
@@ -443,8 +472,8 @@ function relayByName({ relays, decisions }: Picks, label: string) {
  * names (relayByName). Without the names, there's still one to re-run when only one of the attempt's
  * relays answered with a runner and its pick sent jobs to `label`: the others failed, so nothing
  * else could have routed the job. A relay that routed several jobs (`jobs`) is re-run only in an
- * attempt that reused it ("Re-run failed jobs"), since its re-run re-runs all of them. Null when
- * that can't be told.
+ * attempt that reused it ("Re-run failed jobs"), since its re-run re-runs all of them. `sender` tells
+ * apart relays that sent jobs to the same label. Null when that can't be told.
  */
 export async function missedRelay(
   db: Db,
@@ -452,11 +481,12 @@ export async function missedRelay(
   runId: number,
   runAttempt: number,
   label: string,
+  sender?: Sender,
 ): Promise<{ id: number } | null> {
   const all = await runPicks(db, repositoryId, runId, runAttempt);
   const several = new Set(all.relays.map((job) => job.name)).size > 1;
   if (several && all.decisions.every((pick) => pick.relay !== null)) {
-    const relay = relayByName(all, label);
+    const relay = relayByName(all, label, sender);
     return relay && { id: relay.id };
   }
   const picks = newestPicks(all);

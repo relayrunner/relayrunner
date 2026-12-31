@@ -4,7 +4,7 @@ import { createTestEnv } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
 import { createDb } from "../db/index.ts";
-import { missedRelay } from "../routing/retries.ts";
+import { missedRelay, senderOf } from "../routing/retries.ts";
 
 const github = vi.hoisted(() => ({
   workflowJobRunner: vi.fn(),
@@ -263,6 +263,81 @@ describe("ProviderTakeover", () => {
         await nameRelays();
         await endAndRerun();
         expect(github.rerunJob).not.toHaveBeenCalled();
+      });
+
+      // The claimed job's message, with the jobs it needs and the runner each answered.
+      const needing = (needs: Record<string, string>) => ({
+        jobDisplayName: "test",
+        contextData: {
+          needs: {
+            t: 2,
+            d: Object.entries(needs).map(([k, runner]) => ({
+              k,
+              v: {
+                t: 2,
+                d: [
+                  { k: "result", v: "success" },
+                  { k: "outputs", v: { t: 2, d: [{ k: "runner", v: runner }] } },
+                ],
+              },
+            })),
+          },
+        },
+      });
+
+      test("re-runs the one the job needs when both sent jobs to it", async () => {
+        await addRelay("success", "groundbox-2vcpu");
+        await nameRelays();
+        runner.message = needing({ changes: "yes", "relay-2": "groundbox-2vcpu" });
+        await endAndRerun();
+        expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+          error: expect.stringContaining("is re-running the relay"),
+        });
+        expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 43);
+      });
+
+      test("re-runs neither when the job needs both", async () => {
+        await addRelay("success", "groundbox-2vcpu");
+        await nameRelays();
+        runner.message = needing({ relay: "groundbox-2vcpu", "relay-2": "groundbox-2vcpu" });
+        await endAndRerun();
+        expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+          error: expect.stringContaining('"Re-run all jobs"'),
+        });
+        expect(github.rerunJob).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ["in a called workflow", "ci / relay", "relay-b", "ci / test", "relay", 41],
+        [
+          "that calls a workflow of its own",
+          "route-a / own",
+          "route-b / own",
+          "test",
+          "route-b",
+          43,
+        ],
+        ["whose id starts another's", "relay-e2e", "relay-e2e-changes", "test", "relay-e2e", 41],
+        ["in a matrix, which has several", "relay (1)", "relay (2)", "test", "relay", null],
+        ["with a name of its own", "Pick A", "Pick B", "test", "relay-a", null],
+      ])("tells a relay %s", async (_, first, second, job, needs, expected) => {
+        const label = "groundbox-2vcpu";
+        await addRelay("success", label);
+        await env.DB.batch([
+          env.DB.prepare("update workflow_job set name = ?1 where id = 41").bind(
+            `${first} / RelayRunner`,
+          ),
+          env.DB.prepare("update workflow_job set name = ?1 where id = 43").bind(
+            `${second} / RelayRunner`,
+          ),
+          env.DB.prepare(
+            "insert into route_decision_relay (decision_id, job) select id, case pick_job_id when 'relay-a' then ?1 else ?2 end from route_decision",
+          ).bind(first, second),
+        ]);
+        const sender = senderOf(needing({ [needs]: label }).contextData, job, label);
+        expect(await missedRelay(createDb(env.DB), 1, 9, 1, label, sender)).toEqual(
+          expected && { id: expected },
+        );
       });
 
       test("follows each relay to its newest attempt", async () => {
