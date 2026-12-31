@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { readCookiesAllowed } from "./browser.ts";
 import { proxyPostHog } from "./index.ts";
 import { cookiesAllowed } from "./region.ts";
@@ -30,19 +30,40 @@ test("answers the region itself, without calling PostHog", async () => {
   expect(await from()).toEqual({ cookies: false });
 });
 
-test("the browser takes anything but a clear yes as a no", async () => {
-  const answering = (answer: () => Response) => (async () => answer()) as unknown as typeof fetch;
-  expect(await readCookiesAllowed(answering(() => Response.json({ cookies: true })))).toBe(true);
-  expect(await readCookiesAllowed(answering(() => Response.json({ cookies: "yes" })))).toBe(false);
-  expect(await readCookiesAllowed(answering(() => new Response("<html>")))).toBe(false);
-  expect(
-    await readCookiesAllowed(answering(() => Response.json({ cookies: true }, { status: 500 }))),
-  ).toBe(false);
-  expect(
-    await readCookiesAllowed(
-      answering(() => {
-        throw new Error("offline");
-      }),
-    ),
-  ).toBe(false);
+test("without a clear answer, the browser keeps to what it had", async () => {
+  const answering = (answer: () => Response) =>
+    readCookiesAllowed((async () => answer()) as unknown as typeof fetch);
+  const unclear = [
+    () => new Response("<html>"),
+    () => Response.json({ cookies: true }, { status: 500 }),
+    () => {
+      throw new Error("offline");
+    },
+  ];
+  try {
+    for (const cookie of ["", "ph_phc_x_posthog=1"]) {
+      vi.stubGlobal("document", { cookie });
+      expect(await answering(() => Response.json({ cookies: true }))).toBe(true);
+      expect(await answering(() => Response.json({ cookies: false }))).toBe(false);
+      for (const answer of unclear) expect(await answering(answer)).toBe(cookie !== "");
+    }
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test("saves the opt-out for a year on the root domain, and deletes it", async () => {
+  const save = async (url: string, method = "POST") => {
+    const response = await proxyPostHog(new Request(url, { method }));
+    return [response.status, response.headers.get("set-cookie")];
+  };
+  expect(await save("https://relayrunner.dev/ingest/choice?off=1")).toEqual([
+    204,
+    "rr_analytics_off=1; Max-Age=31536000; Path=/; SameSite=Lax; Domain=relayrunner.dev; Secure",
+  ]);
+  expect(await save("https://app.relayrunner.dev/ingest/choice?off=0")).toEqual([
+    204,
+    "rr_analytics_off=1; Max-Age=0; Path=/; SameSite=Lax; Domain=relayrunner.dev; Secure",
+  ]);
+  expect(await save("https://relayrunner.dev/ingest/choice?off=1", "GET")).toEqual([405, null]);
 });

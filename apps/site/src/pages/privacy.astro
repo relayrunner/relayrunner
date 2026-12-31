@@ -373,7 +373,7 @@ const site = Astro.site!.origin;
       import {
         analyticsOff,
         privacySignal,
-        setAnalyticsOff,
+        saveAnalyticsOff,
       } from "@relayrunner/posthog-proxy/browser";
 
       const button = document.querySelector<HTMLButtonElement>("#analytics-choice")!;
@@ -384,8 +384,13 @@ const site = Astro.site!.origin;
       if (privacySignal())
         status.textContent = "Analytics is off because your browser sends Global Privacy Control.";
       else if (off) status.textContent = "Analytics is off in this browser.";
-      button.addEventListener("click", () => {
-        setAnalyticsOff(!off);
+      button.addEventListener("click", async () => {
+        try {
+          await saveAnalyticsOff(!off);
+        } catch {
+          status.textContent = "Your choice wasn't saved. Please try again.";
+          return;
+        }
         // Analytics starts or stops with the page.
         location.reload();
       });

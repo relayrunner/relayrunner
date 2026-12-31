@@ -21,9 +21,8 @@ import {
   forgetVisitor,
   privacySignal,
   readCookiesAllowed,
-  setAnalyticsOff,
 } from "@relayrunner/posthog-proxy/browser";
-import { analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
+import { ANALYTICS_DOMAINS, analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
 import { useRouter } from "@tanstack/react-router";
 import type { Session } from "@/lib/auth-client";
 
@@ -48,7 +47,10 @@ const SAFE_PARAMS = new Set([
   "p",
 ]);
 
-/** A dashboard URL with only SAFE_PARAMS' values kept, so no repo or people names leave it. */
+/**
+ * A URL with only SAFE_PARAMS' values kept, so no repo or people names leave the dashboard. The
+ * site's own addresses, such as the first page someone read, have none.
+ */
 export function scrubUrl(href: string): string {
   let url: URL;
   try {
@@ -56,6 +58,7 @@ export function scrubUrl(href: string): string {
   } catch {
     return href;
   }
+  if (ANALYTICS_DOMAINS.includes(url.hostname)) return href;
   for (const key of new Set(url.searchParams.keys())) {
     if (!SAFE_PARAMS.has(key)) url.searchParams.set(key, "");
   }
@@ -132,6 +135,15 @@ export function startAnalytics() {
     });
 }
 
+/** Sends nothing more, and deletes the ID without letting this page's PostHog write it again. */
+function block() {
+  blocked = true;
+  withPostHog((posthog) => {
+    posthog.set_config({ disable_persistence: true });
+    forgetVisitor();
+  });
+}
+
 /**
  * Ties this page's events to the signed-in user by id alone (once per user and choice, though the
  * guards call it on every navigation). Operators, so our own clicking around stays out of the data,
@@ -143,9 +155,7 @@ export function identifyUser(user: Session["user"]) {
   if (!ready || identified === key) return;
   identified = key;
   if (off) {
-    blocked = true;
-    // Covers the site too, which can't see who's signed in.
-    setAnalyticsOff(true);
+    block();
     return;
   }
   if (optedOut()) return;
@@ -165,15 +175,7 @@ export function setWorkspace(workspace: { id: string }) {
 /** Stops sending right away, when someone turns analytics off in Settings › Profile. */
 export function stopAnalytics() {
   identified = undefined;
-  blocked = true;
-  setAnalyticsOff(true);
-}
-
-/** Starts sending again, when someone turns analytics back on. */
-export function resumeAnalytics() {
-  setAnalyticsOff(false);
-  blocked = optedOut();
-  startAnalytics();
+  block();
 }
 
 /** On sign-out: the next person in this browser starts as a new anonymous visitor. */

@@ -6,6 +6,7 @@
  * host.
  */
 
+import { CHOICE_PATH, choiceResponse } from "./choice.ts";
 import { REGION_PATH, regionResponse } from "./region.ts";
 
 export const INGEST_PREFIX = "/ingest";
@@ -32,8 +33,8 @@ export function postHogUrl(url: URL): URL {
 
 /**
  * Sends the request on to PostHog. Our cookies (the dashboard's session among them) stay behind,
- * and PostHog gets the visitor's IP for geolocation instead of Cloudflare's. REGION_PATH is ours, so
- * it's answered here.
+ * and PostHog gets the visitor's IP for geolocation instead of Cloudflare's. REGION_PATH and
+ * CHOICE_PATH are ours, so they're answered here.
  */
 export async function proxyPostHog(
   request: Request,
@@ -41,6 +42,7 @@ export async function proxyPostHog(
 ): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === REGION_PATH) return regionResponse(request);
+  if (url.pathname === CHOICE_PATH) return choiceResponse(request);
   const headers = new Headers(request.headers);
   headers.delete("cookie");
   headers.delete("host");

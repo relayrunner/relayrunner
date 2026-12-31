@@ -12,7 +12,7 @@
  * no cookie banner, and a visitor counts once a day rather than once ever.
  *
  * Nothing is sent when the browser asks with Global Privacy Control, or for anyone who turned
- * analytics off here or in the dashboard.
+ * analytics off on the privacy page.
  *
  * Events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
  * PostHog), so nothing here names a domain.

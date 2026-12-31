@@ -8,6 +8,11 @@ describe("scrubUrl", () => {
     ).toBe("https://app.relayrunner.dev/usage?repo=&range=7d&person=");
   });
 
+  test("keeps the site's own addresses whole", () => {
+    const url = "https://relayrunner.dev/docs/guides?ref=hn";
+    expect(scrubUrl(url)).toBe(url);
+  });
+
   test("leaves a URL with no parameters, or one it can't read, as it is", () => {
     expect(scrubUrl("https://app.relayrunner.dev/runners")).toBe(
       "https://app.relayrunner.dev/runners",
