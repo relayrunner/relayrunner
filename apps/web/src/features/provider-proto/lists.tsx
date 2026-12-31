@@ -4,7 +4,7 @@ import { minuteText } from "@relayrunner/providers/runner-table";
 import { useState } from "react";
 import { PLATFORM_COLORS } from "@/components/machine-prices";
 import { WorkflowLink } from "@/components/workflow-link";
-import { medianText } from "@/lib/job-times";
+import { clock, medianText } from "@/lib/job-times";
 import type { ProviderReport } from "@/lib/providers";
 import { costText } from "@/lib/providers";
 import { cn, count } from "@/lib/utils";
@@ -58,6 +58,7 @@ export function MachineList({ report, machines }: { report: ProviderReport; mach
               <>
                 <th className={TH}>Jobs</th>
                 <th className={cn(TH, PHONE)}>Typical job</th>
+                <th className={cn(TH, PHONE)}>Queue wait</th>
                 <th className={TH}>Cost</th>
               </>
             )}
@@ -86,6 +87,9 @@ export function MachineList({ report, machines }: { report: ProviderReport; mach
                     </td>
                     <td className={cn(TD, PHONE, "text-muted-foreground")}>
                       {row ? medianText(row.stat) : "—"}
+                    </td>
+                    <td className={cn(TD, PHONE, "text-muted-foreground")}>
+                      {row ? clock(row.stat.waitMs) : "—"}
                     </td>
                     <td className={TD}>
                       {row ? costText(row) : <span className="text-muted-foreground">—</span>}
