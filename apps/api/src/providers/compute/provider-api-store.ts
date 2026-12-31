@@ -1,7 +1,7 @@
 // What RelayRunner asked Provider API providers for: runner_request, one row per runner, kept
 // current as it goes. See src/providers/compute/provider-api.ts for the calls themselves.
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
 import { errorMessage } from "../../errors.ts";
 import { log } from "../../log.ts";
@@ -96,8 +96,12 @@ export async function requestPrice(db: Db, requestId: string): Promise<LeasePric
   return leasePrice(row);
 }
 
-/** The machine price of the label's latest lease, or null without one. */
-export async function labelPrice(db: Db, label: string): Promise<LeasePrice | null> {
+/** The machine price of the latest lease from `provider` on a job's labels, or null without one. */
+export async function labelPrice(
+  db: Db,
+  labels: string[],
+  provider: string,
+): Promise<LeasePrice | null> {
   const [row] = await db
     .select(chargedAt)
     .from(schema.runnerRequest)
@@ -109,7 +113,9 @@ export async function labelPrice(db: Db, label: string): Promise<LeasePrice | nu
       ),
     )
     .innerJoin(listed, eq(listed.id, schema.leasePrice.listedPriceId))
-    .where(eq(schema.runnerRequest.label, label))
+    .where(
+      and(inArray(schema.runnerRequest.label, labels), eq(schema.runnerRequest.provider, provider)),
+    )
     .orderBy(desc(schema.runnerRequest.requestedAt))
     .limit(1);
   return leasePrice(row);

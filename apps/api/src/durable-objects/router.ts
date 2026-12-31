@@ -105,7 +105,7 @@ import { balanceStepProviders } from "@relayrunner/providers/catalog";
 import {
   BALANCE_KEY,
   isSandboxProvider,
-  sandboxCpus,
+  leaseCpus,
   type SandboxProviderId,
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
@@ -2774,7 +2774,7 @@ export class Router extends AppObject {
   // couldn't, or null when RelayRunner can reach none or the workspace doesn't have the `provider-api`
   // flag, so turning the flag off stops a saved step too. Turning off a provider's Balance method (Admin ›
   // Providers) takes it out. Each job of a relay that routes several (`batch`) is picked on its own; one
-  // the provider refuses once it's queued stays failed, since re-running the relay would re-run them all.
+  // no provider takes once it's queued stays failed, since re-running the relay would re-run them all.
   private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
     if (!(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
     const runners = this.env.PROVIDER_RUNNER;
@@ -2782,8 +2782,7 @@ export class Router extends AppObject {
     const catalog = await loadCatalog(db);
     let refused: Awaited<ReturnType<SandboxPick>> = null;
     for (const { id } of balanceStepProviders(catalog)) {
-      // Too big for this provider. A hosted one's sizes are in its prices, which the route checks.
-      const size = isSandboxProvider(id) ? sandboxCpus(id, cpus) : Math.max(2, cpus);
+      const size = leaseCpus(id, cpus);
       if (size === null) {
         refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
         continue;

@@ -1,4 +1,5 @@
 import { routeIdFromLabels } from "../routing/labels.ts";
+import { ranOnLabels } from "@relayrunner/providers/sandbox";
 import { copyToHistory } from "../history/copy-queue.ts";
 import type { JobUsage } from "@relayrunner/machine-protocol";
 import { hostedProviderOf } from "@relayrunner/providers";
@@ -54,7 +55,7 @@ export async function recordWorkflowJob(
     kind: isPick ? ("pick" as const) : ("job" as const),
     workflowName: job.workflowName,
     name: job.name,
-    labels: job.labels,
+    labels: ranOnLabels(job.labels, job.runnerName),
     headBranch: job.headBranch,
     headSha: job.headSha,
     status: job.status,
