@@ -23,7 +23,10 @@ export async function workflowJobRunner(token: string, repo: string, jobId: numb
     : null;
 }
 
-/** An attempt of a run's status ("queued", "in_progress", "completed", ...), or null when it's gone. */
+/**
+ * An attempt of a run's status ("queued", "in_progress", "completed", ...), `cancelled` for one that
+ * was cancelled, or null when it's gone.
+ */
 export async function runAttemptStatus(
   token: string,
   repo: string,
@@ -31,7 +34,8 @@ export async function runAttemptStatus(
   runAttempt: number,
 ): Promise<string | null> {
   const path = `/repos/${repo}/actions/runs/${runId}/attempts/${runAttempt}`;
-  return (await getJsonOrNull<{ status: string }>(token, path))?.status ?? null;
+  const run = await getJsonOrNull<{ status: string; conclusion?: string | null }>(token, path);
+  return run?.conclusion === "cancelled" ? "cancelled" : (run?.status ?? null);
 }
 
 /** The number of a run's newest attempt. */

@@ -53,7 +53,7 @@ export type StrandedReason =
   | "not_started"
   | "shared_relay";
 
-// The error the ended job shows on its run. Retries read it back (strandedJob) as a runner failure:
+// The error the ended job shows on its run. Retries read it back (strandedReason) as a runner failure:
 // a retry re-runs the run's relay, which picks a runner again, so it doesn't hit the same dead end.
 const ENDED: Record<Exclude<StrandedReason, "shared_relay">, string> = {
   no_machine: "No machine that can take this job was online for 5 minutes, so it stopped waiting.",
@@ -81,16 +81,34 @@ export const strandedMessage = (reason: StrandedReason, rerun = false) =>
 
 // How messages earlier versions wrote start, so retries still recognize jobs ended before the wording
 // changed.
-const EARLIER = [
-  "No machine could take this job.",
-  "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it",
+const EARLIER: [StrandedReason, string][] = [
+  ["no_machine", "No machine could take this job."],
+  [
+    "not_started",
+    "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it",
+  ],
 ];
 
-/** Whether GitHub's annotations on a job say it ended here because no runner could take it. */
-export const strandedJob = (messages: string[]) =>
-  messages.some((message) =>
-    [...Object.values(ENDED), ...EARLIER, SHARED_RELAY].some((start) => message.startsWith(start)),
-  );
+/**
+ * Why a job ended here because no runner could take it, from GitHub's annotations on it. Null when
+ * they don't say it did.
+ */
+export function strandedReason(messages: string[]): StrandedReason | null {
+  const starts = [
+    ...(Object.entries(ENDED) as [StrandedReason, string][]),
+    ...EARLIER,
+    ["shared_relay", SHARED_RELAY] as const,
+  ];
+  const said = starts.find(([, start]) => messages.some((message) => message.startsWith(start)));
+  return said?.[0] ?? null;
+}
+
+/**
+ * Whether a job ended for this reason should try another runner first. The Router losing track of a
+ * job, or jobs sharing a relay, says nothing about the runner it was meant for.
+ */
+export const runnerAtFault = (reason: StrandedReason) =>
+  !["not_routable", "orphaned", "shared_relay"].includes(reason);
 
 /**
  * Whether a job is still waiting for a runner: not started by its webhooks, and queued as GitHub
@@ -169,7 +187,7 @@ export interface TakenJob {
 /**
  * The job a StrandedJob's runner took. GitHub can hand it any job on the label, and an added
  * runner's label can have jobs of several runs, so the claimed job's own run and name decide. Null
- * when it isn't stored, or its name fits several.
+ * when it isn't stored yet, or its name fits several.
  */
 export async function takenJob(
   db: Db,
@@ -199,7 +217,7 @@ export async function takenJob(
         : eq(table.id, jobId),
     );
   const named = claimed ? jobs.filter((job) => sameJobName(claimed.name, job.name)) : jobs;
-  const [job, ...others] = named.length > 0 ? named : jobs;
+  const [job, ...others] = named;
   return job && others.length === 0 ? job : null;
 }
 

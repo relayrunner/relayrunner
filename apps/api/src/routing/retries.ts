@@ -39,7 +39,7 @@ import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor, relayNameOf } from "./route-decisions.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
-import { strandedJob } from "./stranded-jobs.ts";
+import { runnerAtFault, strandedReason } from "./stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 
 import { failedStep } from "../ingest/job-timings.ts";
@@ -188,8 +188,11 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       : null);
   if (!found) return;
   // A full disk fails the retry too if it goes back to the same machine, and so does a runner
-  // the Router skips.
-  const runner = skipped || found.kind === "disk_full" ? "other" : settings.runner;
+  // the Router skips. A job no runner took waits there again, as in ProviderTakeover.rerun.
+  const stranded = strandedReason((await annotations)[jobs.indexOf(found.job)] ?? []);
+  const leaves =
+    skipped || found.kind === "disk_full" || (stranded !== null && runnerAtFault(stranded));
+  const runner = leaves ? "other" : settings.runner;
   const max = enabled ? settings.max : SKIPPED_RUNNER_MAX;
   // The pick that sent the job where it failed: in a relay that routed several jobs, its own.
   const leg = found.job.leg ?? first;
@@ -461,7 +464,11 @@ export async function missedRelay(
   }
   const picks = newestPicks(all);
   const single = singleRelay(picks);
-  if (single) return { id: single.relay.id };
+  // A job can also name a runner's label itself, in a run whose relay sent another job elsewhere.
+  if (single)
+    return single.legs[0].label.toLowerCase() === label.toLowerCase()
+      ? { id: single.relay.id }
+      : null;
   const batch = reusedBatch(picks, runAttempt);
   if (batch) return batch.legs.some((leg) => leg.label === label) ? { id: batch.relay.id } : null;
   const answered = picks.relays.filter((job) => job.conclusion === "success");
@@ -623,7 +630,7 @@ async function findRunnerFailure(
   // (src/routing/stranded-jobs.ts) never started, like a runner that failed setup.
   const kinds = annotations.map((messages): RetryKind | null => {
     if (!messages) return null;
-    if (strandedJob(messages)) return "runner_start";
+    if (strandedReason(messages)) return "runner_start";
     return lostRunner(messages) ? "runner_lost" : null;
   });
   const index = kinds.findIndex(Boolean);

@@ -244,6 +244,24 @@ describe("StrandedJob", () => {
       expect(error()).toBe(strandedMessage("orphaned"));
     });
 
+    test("re-runs nothing for a job that names the label itself, beside a relay that sent another job elsewhere", async () => {
+      await store();
+      await env.DB.prepare("update route_decision set runner = 'ubuntu-latest'").run();
+      await stranded.start({ ...work, reason: "paused" });
+      await run();
+      expect(startTakeover).not.toHaveBeenCalled();
+      expect(error()).toBe(strandedMessage("paused"));
+    });
+
+    test("re-runs nothing when the job GitHub handed over isn't stored yet", async () => {
+      await store();
+      runner.message = offered(9, "lint");
+      await stranded.start({ ...work, reason: "paused" });
+      await run();
+      expect(startTakeover).not.toHaveBeenCalled();
+      expect(error()).toBe(strandedMessage("paused"));
+    });
+
     test("re-runs nothing when the job's name fits two jobs on the label", async () => {
       await store();
       await env.DB.prepare(

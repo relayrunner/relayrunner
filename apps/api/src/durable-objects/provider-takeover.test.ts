@@ -183,6 +183,32 @@ describe("ProviderTakeover", () => {
     }
   });
 
+  test("leaves a run that was cancelled after its job was ended", async () => {
+    const actual = await vi.importActual<typeof import("../github/actions-api.ts")>(
+      "../github/actions-api.ts",
+    );
+    github.runAttemptStatus.mockImplementation(actual.runAttemptStatus);
+    const fetched = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () =>
+        Response.json({ status: "completed", conclusion: "cancelled" }),
+      );
+    try {
+      await takeover.start({
+        ...work,
+        key: "machine",
+        moved: { reason: "no_machine", machineId: null },
+      });
+      await state.ctx.storage.deleteAlarm();
+      await takeover.alarm();
+      expect(fetched).toHaveBeenCalledOnce();
+      expect(state.alarm()).toBeNull();
+      expect(github.rerunJob).not.toHaveBeenCalled();
+    } finally {
+      fetched.mockRestore();
+    }
+  });
+
   const addRelay = async (conclusion: string, runner: string | null) => {
     const now = Date.now();
     await env.DB.prepare("update workflow_job set conclusion = 'success' where id = 41").run();

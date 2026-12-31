@@ -404,6 +404,21 @@ describe("retryFailedRun", () => {
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
 
+  test.each([
+    { reason: "no_machine", runner: "other" },
+    { reason: "not_started", runner: "other" },
+    { reason: "orphaned", runner: "same" },
+  ] as const)(
+    "a job ended as $reason goes to $runner, though retries go to the same runner",
+    async ({ reason, runner }) => {
+      const ws = await setup({ enabled: true, runner: "same", max: 1 });
+      const runId = await failedRun(ws, { ranSteps: true });
+      stubGithub({ annotations: [strandedMessage(reason, true)] });
+      await retryFailedRun(env, completed(ws, runId));
+      expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", runner });
+    },
+  );
+
   test("retries a re-run that ended because it couldn't be routed again, so the relay picks anew", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });

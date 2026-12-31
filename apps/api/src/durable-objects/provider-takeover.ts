@@ -44,7 +44,7 @@ import {
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { missedRelay, retryOf } from "../routing/retries.ts";
-import { isStrandedRunner, type StrandedReason } from "../routing/stranded-jobs.ts";
+import { isStrandedRunner, runnerAtFault, type StrandedReason } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
   type ClaimedJob,
@@ -277,6 +277,8 @@ export class ProviderTakeover extends AppObject {
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
     // The run was deleted, so there's nothing left to re-run.
     if (status === null) return "gone";
+    // Nobody wants the run any more. Re-running one that a newer run cancelled could cancel that one.
+    if (status === "cancelled") return "cancelled";
     if (status !== "completed") {
       const since = (await this.ctx.storage.get<number>("endedAt")) ?? work.queuedAt;
       if (Date.now() - since > RERUN_GIVE_UP_MS) return "gave_up";
@@ -296,9 +298,7 @@ export class ProviderTakeover extends AppObject {
         return "already_rerun";
     }
     const kind = work.moved ? "runner_start" : "provider_missed";
-    // The Router losing track of a job says nothing about the machine it was meant for.
-    const lost = work.moved?.reason === "not_routable" || work.moved?.reason === "orphaned";
-    const runner = lost ? "any" : "other";
+    const runner = work.moved && !runnerAtFault(work.moved.reason) ? "any" : "other";
     const db = createDb(this.env.DB);
     const kept = await this.ctx.storage.get<number>("relay");
     const relay = kept ? { id: kept } : work.mistaken ? null : await relayToRerun(this.env, work);
