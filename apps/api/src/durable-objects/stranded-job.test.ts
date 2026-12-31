@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { STRANDED_MESSAGES } from "../routing/stranded-jobs.ts";
+import { strandedMessage } from "../routing/stranded-jobs.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
 
@@ -18,7 +18,11 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   deleteRunner: vi.fn(),
 }));
-const runner = vi.hoisted(() => ({ request: {} as unknown, complete: vi.fn() }));
+const runner = vi.hoisted(() => ({
+  request: {} as unknown,
+  message: {} as Record<string, unknown>,
+  complete: vi.fn(),
+}));
 vi.mock("../routing/repo-runner.ts", () => ({ mintRepoFirst: github.mint }));
 vi.mock("../routing/runner-protocol.ts", () => ({
   decodeJitConfig: () => ({}),
@@ -27,7 +31,7 @@ vi.mock("../routing/runner-protocol.ts", () => ({
   RunnerClient: class {
     openSession = async () => {};
     closeSession = async () => {};
-    claim = async () => ({});
+    claim = async () => ({ message: runner.message });
     complete = runner.complete;
   },
 }));
@@ -50,6 +54,7 @@ describe("StrandedJob", () => {
   let env: Env;
   let state: ReturnType<typeof memoryState>;
   let stranded: InstanceType<typeof StrandedJob>;
+  const startTakeover = vi.fn();
 
   beforeEach(async () => {
     vi.spyOn(console, "log").mockImplementation(() => {});
@@ -58,8 +63,15 @@ describe("StrandedJob", () => {
     github.mint.mockReset().mockResolvedValue(minted);
     github.jobStatus.mockReset().mockResolvedValue("queued");
     runner.request = {};
+    runner.message = {};
     runner.complete.mockReset();
-    env = await createTestEnv();
+    startTakeover.mockReset();
+    env = {
+      ...(await createTestEnv()),
+      PROVIDER_TAKEOVER: {
+        getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
+      },
+    } as unknown as Env;
     state = memoryState();
     stranded = new StrandedJob(state.ctx as never, env);
   });
@@ -134,6 +146,113 @@ describe("StrandedJob", () => {
     expect(await run()).toBe(2);
   });
 
+  describe("re-running the job's relay", () => {
+    // The run's relay (41) sent `build` (42) to the label. `other` (43) is on it in another run,
+    // which has a relay (44) of its own.
+    async function store({ runAttempt = 1, relays = 1 } = {}) {
+      const now = Date.now();
+      const label = `rr-${work.routeId}`;
+      const insertJob = (id: number, runId: number, kind: string, name: string, on: string) =>
+        env.DB.prepare(
+          "insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, conclusion, labels, head_sha, github_created_at, created_at, updated_at) values (?2, 7, 1, 'acme/app', ?3, ?4, ?5, ?6, ?8, ?9, ?7, 'abc', ?1, ?1, ?1)",
+        ).bind(
+          now,
+          id,
+          runId,
+          runAttempt,
+          name,
+          kind,
+          JSON.stringify([on]),
+          ...(kind === "pick" ? ["completed", "success"] : ["queued", null]),
+        );
+      const insertPick = (runId: number, on: string) =>
+        env.DB.prepare(
+          "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, step, runner, skipped, not_in_order, machine, github, created_at) values ('w1', 1, ?2, ?3, 'machine', ?4, '[]', '[]', '[]', '[]', ?1)",
+        ).bind(now, runId, runAttempt, on);
+      for (const sql of [
+        "insert into github_installation (id, account_id, account_login, account_type, created_at, updated_at) values (7, 10, 'acme', 'Organization', ?1, ?1)",
+        "insert into workspace (id, installation_id, name, slug, created_at) values ('w1', 7, 'W', 'w', ?1)",
+      ])
+        await env.DB.prepare(sql).bind(now).run();
+      await env.DB.batch([
+        insertJob(41, 9, "pick", "relay", "relayrunner"),
+        insertJob(42, 9, "job", "build", label),
+        insertPick(9, label),
+        insertJob(44, 10, "pick", "relay", "relayrunner"),
+        insertJob(43, 10, "job", "other", label),
+        insertPick(10, label),
+        ...(relays > 1 ? [insertJob(45, 9, "pick", "relay-2", "relayrunner")] : []),
+        ...(relays > 1 ? [insertPick(9, label)] : []),
+      ]);
+    }
+    const offered = (runId: number, jobDisplayName: string) => ({
+      jobDisplayName,
+      contextData: {
+        github: {
+          t: 2,
+          d: [
+            { k: "repository", v: "acme/app" },
+            { k: "run_id", v: String(runId) },
+            { k: "run_attempt", v: "1" },
+          ],
+        },
+      },
+    });
+    const error = () => runner.complete.mock.calls[0]![2].error;
+
+    test.each(["no_machine", "runner_failed", "not_routable", "orphaned", "paused"] as const)(
+      "a job ended as %s has it re-run",
+      async (reason) => {
+        await store();
+        await stranded.start({ ...work, reason, machineId: "m1" });
+        await run();
+        expect(startTakeover).toHaveBeenCalledExactlyOnceWith(
+          "takeover:42",
+          expect.objectContaining({
+            jobId: 42,
+            jobName: "build",
+            workspaceId: "w1",
+            runId: 9,
+            key: "machine",
+            label: `rr-${work.routeId}`,
+            moved: { reason, machineId: "m1" },
+          }),
+        );
+        expect(error()).toBe(strandedMessage(reason, true));
+      },
+    );
+
+    test("follows the job GitHub handed over, though another one was asked for", async () => {
+      await store();
+      runner.message = offered(10, "other");
+      await stranded.start({ ...work, reason: "paused" });
+      await run();
+      expect(startTakeover).toHaveBeenCalledExactlyOnceWith(
+        "takeover:43",
+        expect.objectContaining({ jobId: 43, jobName: "other", runId: 10 }),
+      );
+    });
+
+    test.each([
+      ["on a run's third attempt", { runAttempt: 3 }],
+      ["when the relay that sent it can't be told", { relays: 2 }],
+    ])("says how to recover instead %s", async (_, stored) => {
+      await store(stored);
+      await stranded.start(work);
+      await run();
+      expect(startTakeover).not.toHaveBeenCalled();
+      expect(error()).toBe(strandedMessage("orphaned"));
+    });
+
+    test("still ends the job when the re-run can't be started", async () => {
+      await store();
+      startTakeover.mockRejectedValue(new Error("overloaded"));
+      await stranded.start(work);
+      await run();
+      expect(error()).toBe(strandedMessage("orphaned"));
+    });
+  });
+
   describe("the message a job ends with", () => {
     type JobRow = typeof schema.workflowJob.$inferInsert;
     // Stores the job being ended and another in its run, then says what the job was told.
@@ -173,7 +292,7 @@ describe("StrandedJob", () => {
     test.each(["not_routable", "orphaned"] as const)(
       "names the shared relay when another job of the run is on its label (%s)",
       async (reason) => {
-        expect(await told({ status: "in_progress" }, reason)).toBe(STRANDED_MESSAGES.shared_relay);
+        expect(await told({ status: "in_progress" }, reason)).toBe(strandedMessage("shared_relay"));
       },
     );
 
@@ -183,11 +302,11 @@ describe("StrandedJob", () => {
       ["is from another run", { runId: 10 }],
       ["has its own relay", { labels: ["rr-0123456789ab"] }],
     ])("keeps the reason when the other job %s", async (_, other) => {
-      expect(await told(other, "not_routable")).toBe(STRANDED_MESSAGES.not_routable);
+      expect(await told(other, "not_routable")).toBe(strandedMessage("not_routable"));
     });
 
     test("keeps a reason that sharing a relay doesn't explain", async () => {
-      expect(await told({}, "no_machine")).toBe(STRANDED_MESSAGES.no_machine);
+      expect(await told({}, "no_machine")).toBe(strandedMessage("no_machine"));
     });
   });
 });

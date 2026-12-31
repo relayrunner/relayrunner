@@ -36,3 +36,7 @@ export const isTakeoverRunner = (name: string) => name.startsWith(TAKEOVER_RUNNE
 /** Whether the runner that took a job is another job's takeover, which ended it by mistake. */
 export const isOtherTakeoverRunner = (name: string, jobId: number) =>
   isTakeoverRunner(name) && name !== takeoverRunnerName(jobId);
+
+/** Whether two names are one job's: a called workflow's job is also listed under its caller's ("build / test"). */
+export const sameJobName = (a: string, b: string) =>
+  a === b || a.endsWith(` / ${b}`) || b.endsWith(` / ${a}`);
