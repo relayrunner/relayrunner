@@ -169,7 +169,7 @@ export interface TakenJob {
 /**
  * The job a StrandedJob's runner took. GitHub can hand it any job on the label, and an added
  * runner's label can have jobs of several runs, so the claimed job's own run and name decide. Null
- * when it isn't stored.
+ * when it isn't stored, or its name fits several.
  */
 export async function takenJob(
   db: Db,
@@ -199,7 +199,8 @@ export async function takenJob(
         : eq(table.id, jobId),
     );
   const named = claimed ? jobs.filter((job) => sameJobName(claimed.name, job.name)) : jobs;
-  return named.length === 1 ? named[0]! : (jobs.find((job) => job.id === jobId) ?? null);
+  const [job, ...others] = named.length > 0 ? named : jobs;
+  return job && others.length === 0 ? job : null;
 }
 
 const STRANDED_RUNNER_PREFIX = "relayrunner-end-";

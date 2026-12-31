@@ -244,6 +244,19 @@ describe("StrandedJob", () => {
       expect(error()).toBe(strandedMessage("orphaned"));
     });
 
+    test("re-runs nothing when the job's name fits two jobs on the label", async () => {
+      await store();
+      await env.DB.prepare(
+        "update workflow_job set run_id = 9, name = 'a / build' where id = 43",
+      ).run();
+      await env.DB.prepare("update workflow_job set name = 'b / build' where id = 42").run();
+      runner.message = offered(9, "build");
+      await stranded.start({ ...work, reason: "paused" });
+      await run();
+      expect(startTakeover).not.toHaveBeenCalled();
+      expect(error()).toBe(strandedMessage("paused"));
+    });
+
     test("still ends the job when the re-run can't be started", async () => {
       await store();
       startTakeover.mockRejectedValue(new Error("overloaded"));
