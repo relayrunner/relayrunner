@@ -73,58 +73,62 @@ function setupHeader() {
 
 /* ---------- Runner order demo ---------- */
 
-const JOB_EVERY_MS = 4200;
-
 function setupOrder() {
   const list = document.querySelector<HTMLOListElement>("[data-lanes]");
-  const nextName = document.querySelector<HTMLElement>("[data-next-name]");
-  const nextWhy = document.querySelector<HTMLElement>("[data-next-why]");
-  const nextLogo = document.querySelector<HTMLImageElement>("[data-next-logo]");
-  const pr = document.querySelector<HTMLElement>("[data-pr]");
-  if (!list || !nextName || !nextWhy || !nextLogo) return;
+  if (!list) return;
 
-  const lanes = () => [...list.querySelectorAll<HTMLLIElement>("[data-lane]")];
-
-  // The first lane takes the next job; the rest show where it falls through to.
-  const render = () => {
-    lanes().forEach((lane, i) => {
-      lane.classList.toggle("on", i === 0);
-      const state = lane.querySelector(".lane-state");
-      if (state) state.textContent = i === 0 ? "Next job" : i === 1 ? "Standby" : "Fallback";
-      const up = lane.querySelector<HTMLButtonElement>(".lane-up");
-      if (up) up.disabled = i === 0;
+  const updateOrder = () => {
+    const rows = [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
+    // Self-hosted and Depot always have capacity in this example.
+    const next = rows.find((row) => !row.hasAttribute("data-full"))!;
+    rows.forEach((item, index) => {
+      item.toggleAttribute("data-next", item === next);
+      item.querySelector<HTMLElement>(".lane-state")!.textContent =
+        item === next ? "Next job" : item.hasAttribute("data-full") ? "At limit" : "";
+      item.querySelector<HTMLButtonElement>('[data-move="up"]')!.disabled = index === 0;
+      item.querySelector<HTMLButtonElement>('[data-move="down"]')!.disabled =
+        index === rows.length - 1;
     });
-    const first = lanes()[0];
-    nextName.textContent = first.dataset.next ?? "";
-    nextWhy.textContent = first.dataset.why ?? "";
-    nextLogo.src = first.querySelector("img")?.src ?? nextLogo.src;
+    return { rows, next };
   };
 
+  for (const slider of list.querySelectorAll<HTMLInputElement>('input[type="range"]')) {
+    const row = slider.closest<HTMLLIElement>("[data-runner]")!;
+    const updateUsage = () => {
+      const used = slider.valueAsNumber;
+      const included = Number(slider.max);
+      const full = used >= included;
+      const changed = full !== row.hasAttribute("data-full");
+      row.querySelector<HTMLElement>("[data-used]")!.textContent = used.toLocaleString("en-US");
+      slider.style.setProperty("--used", `${(used / included) * 100}%`);
+      slider.setAttribute("aria-valuetext", `${used} of ${included} included minutes used`);
+      row.toggleAttribute("data-full", full);
+      if (changed) {
+        const { next } = updateOrder();
+        announce(
+          `${row.dataset.runner} ${full ? "reached its limit" : "has minutes left"}. Next job goes to ${next.dataset.runner}.`,
+        );
+      }
+    };
+    updateUsage();
+    slider.addEventListener("input", updateUsage);
+  }
+
   list.addEventListener("click", (event) => {
-    const button = (event.target as Element).closest<HTMLButtonElement>(".lane-up");
-    const lane = button?.closest<HTMLLIElement>("[data-lane]");
-    const above = lane?.previousElementSibling;
-    if (!button || !lane || !above) return;
-    above.before(lane);
-    render();
-    announce(`Next job goes to ${lanes()[0].dataset.next}`);
-    // Keep focus on the moved lane's button, or the next one up once it reaches the top.
-    (button.disabled ? lanes()[1]?.querySelector<HTMLButtonElement>(".lane-up") : button)?.focus();
+    const button = (event.target as Element).closest<HTMLButtonElement>("[data-move]");
+    const row = button?.closest<HTMLLIElement>("[data-runner]");
+    if (!button || !row) return;
+
+    if (button.dataset.move === "up") row.previousElementSibling?.before(row);
+    else row.nextElementSibling?.after(row);
+
+    const { rows, next } = updateOrder();
+    // Keep keyboard focus on the same runner when it reaches either end.
+    (button.disabled ? row.querySelector<HTMLButtonElement>("button:enabled") : button)?.focus();
+    announce(
+      `${row.dataset.runner} moved to position ${rows.indexOf(row) + 1}. Next job goes to ${next.dataset.runner}.`,
+    );
   });
-
-  render();
-
-  // A new job arrives every few seconds and lands on the first lane.
-  if (reducedMotion.matches || !pr) return;
-  let n = Number(pr.textContent) || 482;
-  window.setInterval(() => {
-    if (document.hidden) return;
-    pr.textContent = String(++n);
-    const first = lanes()[0];
-    first.classList.remove("took");
-    void first.offsetWidth;
-    first.classList.add("took");
-  }, JOB_EVERY_MS);
 }
 
 /* ---------- Minutes meter ---------- */
