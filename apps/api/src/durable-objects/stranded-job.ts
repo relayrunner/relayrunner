@@ -1,12 +1,13 @@
 import { routeLabel } from "../routing/labels.ts";
 import { AppObject } from "./app-object.ts";
-import { createDb } from "../db/index.ts";
+import { createDb, type Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { deleteRunner } from "../github/runners-api.ts";
-import { installationRunnerScope } from "../github/installations.ts";
+import { installationRunnerScope, workspaceIdForInstallation } from "../github/installations.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import {
+  type ClaimedJob,
   decodeJitConfig,
   latestRunnerVersion,
   RunnerClient,
@@ -16,10 +17,14 @@ import {
   endReason,
   jobStillQueued,
   MAX_END_TRIES,
-  STRANDED_MESSAGES,
+  strandedMessage,
   strandedRunnerName,
   type StrandedReason,
+  takenJob,
 } from "../routing/stranded-jobs.ts";
+import { MAX_TAKEOVER_ATTEMPT, takeoverName } from "../routing/provider-takeover.ts";
+import { missedRelay } from "../routing/retries.ts";
+import { jobContext } from "../routing/routing.ts";
 import { traced } from "../tracing.ts";
 import { log } from "../log.ts";
 
@@ -32,6 +37,8 @@ export interface StrandedWork {
   // The label the job is queued on, when it isn't the route's own `rr-<id>`: an added
   // runner's `rr-runner-` label.
   label?: string;
+  // The machine that didn't start the job, when one had it.
+  machineId?: string;
 }
 
 // How long the runner waits for GitHub to offer it the job.
@@ -41,7 +48,7 @@ const RETRY_MS = 60_000;
 
 // One per route whose job no machine can take (src/routing/stranded-jobs.ts), addressed by route id. Acts
 // as a one-job runner on the route's label: claims the job and fails it with the reason, so the
-// run finishes now instead of sitting queued for 24 hours, and automatic retries can pick again.
+// run finishes now instead of sitting queued for 24 hours, and its relay is re-run to pick again.
 export class StrandedJob extends AppObject {
   // Idempotent: the job is only ended once. True when this call started it.
   async start(work: StrandedWork): Promise<boolean> {
@@ -122,7 +129,15 @@ async function endJob(env: Env, work: StrandedWork): Promise<Outcome> {
     registered = false;
     // The job is claimed, so it has to end even when its run can't be read.
     const reason = await endReason(db, work).catch(() => work.reason);
-    await client.complete(job, "failed", { error: STRANDED_MESSAGES[reason] });
+    // Before the job ends, so one that does always has its re-run on the way.
+    const rerun = await rerunRelay(env, db, work, job, reason).catch((error) => {
+      log.error("stranded.rerun_not_started", "stranded job's relay not re-run", {
+        ...work,
+        error,
+      });
+      return false;
+    });
+    await client.complete(job, "failed", { error: strandedMessage(reason, rerun) });
     return { result: "ended", reason };
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));
@@ -134,6 +149,52 @@ async function endJob(env: Env, work: StrandedWork): Promise<Outcome> {
         .catch((error) => logCleanup("delete runner", work, error));
     }
   }
+}
+
+// Has the job's relay re-run once its run finishes, so it picks a runner again. False when it won't
+// be: the relay would send it to the same dead end (`shared_relay`), it can't be told which relay
+// that is, or the run was re-run too often.
+async function rerunRelay(
+  env: Env,
+  db: Db,
+  work: StrandedWork,
+  claimed: ClaimedJob,
+  reason: StrandedReason,
+): Promise<boolean> {
+  if (reason === "shared_relay") return false;
+  const label = work.label ?? routeLabel(work.routeId);
+  const { message } = claimed;
+  const context = jobContext(message.contextData);
+  const [job, workspaceId] = await Promise.all([
+    takenJob(
+      db,
+      { jobId: work.jobId, label },
+      context && {
+        runId: context.runId,
+        runAttempt: context.runAttempt,
+        name: message.jobDisplayName,
+      },
+    ),
+    workspaceIdForInstallation(db, work.installationId),
+  ]);
+  if (!job || !workspaceId || job.runAttempt >= MAX_TAKEOVER_ATTEMPT) return false;
+  if (!(await missedRelay(db, job.repositoryId, job.runId, job.runAttempt, label))) return false;
+  await env.PROVIDER_TAKEOVER.getByName(takeoverName(job.id)).start({
+    jobId: job.id,
+    jobName: job.name,
+    workflow: job.workflow,
+    installationId: work.installationId,
+    workspaceId,
+    repo: job.repo,
+    repositoryId: job.repositoryId,
+    runId: job.runId,
+    runAttempt: job.runAttempt,
+    key: "machine",
+    label,
+    queuedAt: Date.now(),
+    moved: { reason, machineId: work.machineId ?? null },
+  });
+  return true;
 }
 
 function logCleanup(step: string, work: StrandedWork, error: unknown) {

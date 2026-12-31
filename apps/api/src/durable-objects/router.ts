@@ -160,7 +160,6 @@ import {
   SEEN_TTL_MS,
   seenId,
   missId,
-  takeoverName,
   type RepoMiss,
 } from "../routing/provider-takeover.ts";
 import {
@@ -424,6 +423,8 @@ export class Router extends AppObject {
   private ownerAccess = new Recent<string, boolean>();
   private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
+  // Each pool label being added to its runners now (poolRunners).
+  private labelling = new Map<string, Promise<boolean>>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private githubBudgets = new Recent<number, GitHubBudget | null>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
@@ -1260,8 +1261,9 @@ export class Router extends AppObject {
 
   // Ends a queued job no machine can take, with the reason, so its run finishes (StrandedJob logs
   // how it went).
-  private endWaiting({ id, jobId, job }: WaitingJob, reason: StrandedReason) {
-    return this.end({ id, jobId, installationId: job.installationId, repo: job.repo }, reason);
+  private endWaiting({ id, jobId, job, avoid }: WaitingJob, reason: StrandedReason) {
+    const { installationId, repo } = job;
+    return this.end({ id, jobId, installationId, repo, machineId: avoid }, reason);
   }
 
   // `routingLabel`: the added runner's label the job is queued on, when it isn't the route's own.
@@ -1272,7 +1274,10 @@ export class Router extends AppObject {
       installationId,
       repo,
       routingLabel,
-    }: Pick<Route, "id" | "jobId" | "installationId" | "repo" | "routingLabel">,
+      machineId,
+    }: Pick<Route, "id" | "jobId" | "installationId" | "repo" | "routingLabel"> & {
+      machineId?: string;
+    },
     reason: StrandedReason,
     tries = 1,
   ) {
@@ -1283,6 +1288,7 @@ export class Router extends AppObject {
       repo,
       reason,
       ...(routingLabel && { label: routingLabel }),
+      ...(machineId && { machineId }),
     });
   }
 
@@ -1412,9 +1418,6 @@ export class Router extends AppObject {
       reason,
       tries: next.tries,
     });
-    // First, so a job that ends always has its re-run on the way. It re-runs nothing unless
-    // StrandedJob ended the job.
-    if (reason === "not_started") await this.moveOff(workspaceId, route, now);
     await this.end(route, reason, next.tries);
   }
 
@@ -1437,27 +1440,6 @@ export class Router extends AppObject {
     if (sharesLabel || (await othersQueuedOn(db, installationId, label, route.jobId!, now)))
       return false;
     return (await missedRelay(db, repositoryId, runId, runAttempt, label)) !== null;
-  }
-
-  // Re-runs the job's relay once its run finishes, if StrandedJob ended the job.
-  private async moveOff(workspaceId: string, route: StoredRoute, now: number) {
-    const jobId = route.jobId!;
-    const named = await jobName(createDb(this.env.DB), jobId);
-    await this.env.PROVIDER_TAKEOVER.getByName(takeoverName(jobId)).start({
-      jobId,
-      jobName: named?.name ?? "",
-      workflow: named?.workflow ?? null,
-      installationId: route.installationId,
-      workspaceId,
-      repo: route.repo,
-      repositoryId: route.repositoryId,
-      runId: route.runId,
-      runAttempt: route.unstarted!.runAttempt,
-      key: "machine",
-      label: route.routingLabel!,
-      queuedAt: now,
-      moved: { routeId: route.id, machineId: route.machineId, machineName: route.machineName },
-    });
   }
 
   // Whether another job was sent to the route's pool label too lately to end. StrandedJob's runner
@@ -2300,27 +2282,44 @@ export class Router extends AppObject {
       job.installationId,
       ready.map((machine) => machine.id),
     );
+    // Picks that ask at once share one try, for the same reason `first` goes before the rest.
+    const labelling =
+      this.labelling.get(label) ??
+      this.labelRunners(job, label, ready, listed).finally(() => this.labelling.delete(label));
+    this.labelling.set(label, labelling);
+    return (await labelling) ? label : undefined;
+  }
+
+  // Adds a pool label to its runners. False when GitHub refuses it on any of them.
+  private async labelRunners(
+    job: PickedJob,
+    label: string,
+    ready: Candidate[],
+    listed: Map<string, ListedRunner>,
+  ): Promise<boolean> {
     let token: Promise<string> | undefined;
-    const labelled = await Promise.all(
-      ready.map(async (machine) => {
-        const { runner, scope } = listed.get(machine.id)!;
-        if (hasLabels(runner.labels, [label])) return true;
-        try {
-          token ??= appInstallationToken(this.env, job.installationId);
-          await addRunnerLabels(await token, scope, runner.id, [label]);
-          // The cached list shows it from now on, so the next queued job doesn't add it again.
-          runner.labels.push(label);
-          return true;
-        } catch (error) {
-          this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
-            machineId: machine.id,
-            error,
-          });
-          return false;
-        }
-      }),
-    );
-    return labelled.every(Boolean) ? label : undefined;
+    const add = async (machine: Candidate) => {
+      const { runner, scope } = listed.get(machine.id)!;
+      if (hasLabels(runner.labels, [label])) return true;
+      try {
+        token ??= appInstallationToken(this.env, job.installationId);
+        await addRunnerLabels(await token, scope, runner.id, [label]);
+        // The cached list shows it from now on, so the next queued job doesn't add it again.
+        runner.labels.push(label);
+        return true;
+      } catch (error) {
+        this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
+          machineId: machine.id,
+          error,
+        });
+        return false;
+      }
+    };
+    // GitHub answers 500 "Failed to create label" when several runners are given a label it hasn't
+    // seen at the same time, so the first one creates it.
+    const [first, ...rest] = ready;
+    if (!(await add(first!))) return false;
+    return (await Promise.all(rest.map(add))).every(Boolean);
   }
 
   // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a

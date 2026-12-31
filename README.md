@@ -117,6 +117,13 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 ## Use with agents
 
+Ask your coding agent to [audit GitHub Actions costs](https://relayrunner.dev/docs/guides/ci-cost-audit), [plan automatic fallback](https://relayrunner.dev/docs/guides/self-hosted-fallback) or [compare hosted providers](https://relayrunner.dev/docs/guides/multiple-providers). You can start with a read-only review in a checkout.
+
+```text
+Use https://relayrunner.dev/docs/get-started/agents.md to review my GitHub Actions workflows.
+Show one change worth testing, how to verify it and how to undo it. Don't edit files or install anything.
+```
+
 Give your coding agent the RelayRunner skills, so it can set up machines, route your jobs and read your CI for you:
 
 ```sh

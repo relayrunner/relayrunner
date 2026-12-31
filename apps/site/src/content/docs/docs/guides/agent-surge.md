@@ -12,15 +12,21 @@ Coding agents open pull requests all day, and each push runs CI. A month's inclu
 
 This guide uses every machine you have first, and sends only the overflow to a hosted provider.
 
-## 1. Connect what you have
+## Ask an agent to review the workflow
 
-Run `relayrunner connect` on every spare computer: the Mac mini, the old laptop, the home server. Each one runs a job or two at once (more with `--concurrency`), so more machines means more jobs at once. Share them with **anyone** in the workspace so jobs from agents and teammates can use them:
-
-```sh
-relayrunner share anyone
+```text
+Read https://relayrunner.dev/docs/guides/agent-surge.md.
+Compare recent pushes, cancellations, queue time and runtime. Separate
+redundant checks from useful parallel work. Show which jobs could use
+extra capacity without expanding who can run code on a machine.
+Use read-only evidence. Don't change settings, edit files or start jobs.
 ```
 
-Jobs started by a bot only run on machines shared with anyone.
+## 1. Connect what you have
+
+Start with a trusted private repository and one personal machine. Run `relayrunner connect` and [route a portable test job](/docs/get-started/quickstart). Keep deployment credentials on approved runners. Public repositories can use hosted providers only.
+
+A bot's jobs need a machine shared with **anyone**. Leave a personal laptop private and keep those jobs hosted unless you've reviewed [who can run code](/docs/guides/private-repo-routing) on a dedicated machine. An agent pushing under your own account can still trigger your personal runner.
 
 ## 2. Burst to hosted runners
 
@@ -34,7 +40,7 @@ When every machine is busy, the next job goes to the next step straight away, in
 
 ## 3. Cap the hosted spend
 
-Put a minutes limit on GitHub so overflow stops billing at a point you choose. See [Spend controls](/docs/guides/spend-controls). With no unlimited step after it, a job that finds every machine busy fails fast with the reason, and the agent can retry.
+Set [spend controls](/docs/guides/spend-controls) on each paid step. Usage can lag, so use provider budgets to enforce a hard limit. When the only remaining machines are busy, a job can wait for a slot. Check **Activity** before retrying.
 
 ## 4. Take the cheap jobs off runners
 

@@ -2224,6 +2224,21 @@ describe("Router: runners added from a repo", () => {
       expect(github.addRunnerLabels).not.toHaveBeenCalled();
     });
 
+    test("the first runner gets a new label before the others, since GitHub can't create it twice at once", async () => {
+      let created = false;
+      let creating = false;
+      github.addRunnerLabels.mockImplementation(async () => {
+        if (!created && creating) throw new Error("Failed to create label");
+        creating = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        created = true;
+      });
+      const [one, other] = await Promise.all([router.route(job(13)), router.route(job(14))]);
+      expect(one.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      expect(other.runner).toBe(one.runner);
+      expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
+    });
+
     test("when GitHub refuses the label, the job queues on one runner's own label", async () => {
       github.addRunnerLabels.mockRejectedValue(new Error("nope"));
       vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -2253,6 +2268,7 @@ describe("Router: runners added from a repo", () => {
       repo: "leonel/cabal",
       reason: "paused",
       label,
+      machineId: "gh1",
     });
     expect(await paused.claimRunner("gh1", queued(14, 140))).toBeNull();
   });
@@ -2276,7 +2292,6 @@ describe("Router: runners added from a repo", () => {
       },
     ];
     const endJob = vi.fn(async (_work: { jobId: number; reason: string }) => true);
-    const moveJob = vi.fn(async (_work: { jobId: number }) => true);
     // The StrandedJobs asked for, by name.
     let names: string[] = [];
     let watching: InstanceType<typeof Router>;
@@ -2288,7 +2303,6 @@ describe("Router: runners added from a repo", () => {
           DB: db,
           MACHINE_LINK: { getByName: () => ({ setSkipped }) },
           STRANDED_JOB: { getByName: (name: string) => (names.push(name), { start: endJob }) },
-          PROVIDER_TAKEOVER: { getByName: () => ({ start: moveJob }) },
         } as never,
       );
 
@@ -2322,7 +2336,6 @@ describe("Router: runners added from a repo", () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] });
       endJob.mockClear();
-      moveJob.mockClear();
       names = [];
       watching = open();
     });
@@ -2351,16 +2364,8 @@ describe("Router: runners added from a repo", () => {
         repo: "leonel/cabal",
         reason: "not_started",
         label,
+        machineId: "gh1",
       });
-      expect(moveJob).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          jobId: 300,
-          runId: 30,
-          key: "machine",
-          label,
-          moved: { routeId: expect.any(String), machineId: "gh1", machineName: "mighty-m1" },
-        }),
-      );
       // Its `completed` webhook ends the watch.
       await watching.releaseRunnerJob("gh1", queued(30, 300));
       await pass(10);
@@ -2435,7 +2440,6 @@ describe("Router: runners added from a repo", () => {
         .run();
       await pass(10);
       expect(endJob).not.toHaveBeenCalled();
-      expect(moveJob).not.toHaveBeenCalled();
       await db.prepare("update job_timing set started_at = ?1").bind(Date.now()).run();
       await pass(1);
       expect(endJob).toHaveBeenCalledOnce();
@@ -2803,6 +2807,7 @@ describe("Router: a machine that goes offline after the pick", () => {
       installationId: 7,
       repo: "leonel/cabal",
       reason: "runner_failed",
+      machineId: "m1",
     });
     // Only the kept answer (asked:) is left.
     expect([`route:${routeId}`, `wait:${routeId}`].filter((key) => state.data.has(key))).toEqual(

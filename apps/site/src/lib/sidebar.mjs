@@ -60,6 +60,8 @@ export const SIDEBAR = [
     collapsed: true,
     items: [
       { label: "All guides", link: "/docs/guides" },
+      "docs/guides/ci-cost-audit",
+      "docs/guides/multiple-providers",
       "docs/guides/self-hosted-fallback",
       "docs/guides/waiting-for-runner",
       "docs/guides/private-repo-routing",

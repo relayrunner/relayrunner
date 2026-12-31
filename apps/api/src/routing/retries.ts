@@ -32,14 +32,14 @@ import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { failureCauseOf } from "../ai/failure-cause.ts";
 import { aiAccess } from "../ai/settings.ts";
-import { attemptJobs, jobAnnotations, rerunJob } from "../github/actions-api.ts";
+import { type AttemptJob, attemptJobs, jobAnnotations, rerunJob } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor, relayNameOf } from "./route-decisions.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
-import { strandedJob } from "./stranded-jobs.ts";
+import { runnerAtFault, strandedReason } from "./stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 
 import { failedStep } from "../ingest/job-timings.ts";
@@ -154,14 +154,8 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   const [first] = routed.legs;
   if (!enabled && !bypassed) return;
 
-  const jobs = await failedRoutedJobs(
-    db,
-    token,
-    repository.fullName,
-    run.id,
-    run.runAttempt,
-    routed.legs,
-  );
+  const listed = await attemptJobs(token, repository.fullName, run.id, run.runAttempt);
+  const jobs = await failedRoutedJobs(db, listed, run.runAttempt, routed.legs);
   const annotations = annotationsOf(token, repository.fullName, jobs);
   let skipped: Found = null;
   if (bypassed)
@@ -188,8 +182,11 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
       : null);
   if (!found) return;
   // A full disk fails the retry too if it goes back to the same machine, and so does a runner
-  // the Router skips.
-  const runner = skipped || found.kind === "disk_full" ? "other" : settings.runner;
+  // the Router skips. A job no runner took waits there again, as in ProviderTakeover.rerun.
+  const stranded = strandedReason((await annotations)[jobs.indexOf(found.job)] ?? []);
+  const leaves =
+    skipped || found.kind === "disk_full" || (stranded !== null && runnerAtFault(stranded));
+  const runner = leaves ? "other" : settings.runner;
   const max = enabled ? settings.max : SKIPPED_RUNNER_MAX;
   // The pick that sent the job where it failed: in a relay that routed several jobs, its own.
   const leg = found.job.leg ?? first;
@@ -205,8 +202,50 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     runner,
     failedStep: leg.step,
     label: leg.label,
-    rerun: () => rerunJob(token, repository.fullName, routed.relay.id),
+    rerun: () => rerunEarlierJob(token, repository.fullName, run.runAttempt, routed.relay, listed),
   });
+}
+
+/** A job to re-run, as the attempt that ran it listed it. */
+type EarlierJob = Pick<AttemptJob, "id" | "name"> & {
+  runAttempt: number;
+  runnerName: string | null;
+};
+
+/**
+ * Re-runs a job that the run's current attempt (`runAttempt`) or an earlier one ran. GitHub refuses
+ * a job id of an earlier attempt, and lists a job a re-run left alone again under a new id, with the
+ * runner it had. Several jobs can share a name, so without one clear match the earlier id goes to
+ * GitHub, which refuses it, rather than another job's. `listed`: the current attempt's jobs.
+ */
+export async function rerunEarlierJob(
+  token: string,
+  repo: string,
+  runAttempt: number,
+  job: EarlierJob,
+  listed: AttemptJob[],
+): Promise<string | null> {
+  if (job.runAttempt === runAttempt) return rerunJob(token, repo, job.id);
+  const named = listed.filter((each) => each.name === job.name);
+  const same = named.filter((each) => (each.runner_name || null) === job.runnerName);
+  const [current, ...others] = named.length > 1 ? same : named;
+  return rerunJob(token, repo, current && others.length === 0 ? current.id : job.id);
+}
+
+/** A relay by its job id, or null when it isn't stored. */
+export async function relayJob(db: Db, id: number): Promise<EarlierJob | null> {
+  const { workflowJob } = schema;
+  const [relay] = await db
+    .select({
+      id: workflowJob.id,
+      name: workflowJob.name,
+      runAttempt: workflowJob.runAttempt,
+      runnerName: workflowJob.runnerName,
+    })
+    .from(workflowJob)
+    .where(eq(workflowJob.id, id))
+    .limit(1);
+  return relay ?? null;
 }
 
 /** A retry to ask GitHub for: the job that failed, where it ran, and the relay to pick again. */
@@ -304,6 +343,7 @@ async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt:
         runAttempt: schema.workflowJob.runAttempt,
         conclusion: schema.workflowJob.conclusion,
         name: schema.workflowJob.name,
+        runnerName: schema.workflowJob.runnerName,
       })
       .from(schema.workflowJob)
       .where(
@@ -452,41 +492,38 @@ export async function missedRelay(
   runId: number,
   runAttempt: number,
   label: string,
-): Promise<{ id: number } | null> {
+): Promise<EarlierJob | null> {
   const all = await runPicks(db, repositoryId, runId, runAttempt);
   const several = new Set(all.relays.map((job) => job.name)).size > 1;
-  if (several && all.decisions.every((pick) => pick.relay !== null)) {
-    const relay = relayByName(all, label);
-    return relay && { id: relay.id };
-  }
+  if (several && all.decisions.every((pick) => pick.relay !== null)) return relayByName(all, label);
   const picks = newestPicks(all);
   const single = singleRelay(picks);
-  if (single) return { id: single.relay.id };
+  // A job can also name a runner's label itself, in a run whose relay sent another job elsewhere.
+  if (single)
+    return single.legs[0].label.toLowerCase() === label.toLowerCase() ? single.relay : null;
   const batch = reusedBatch(picks, runAttempt);
-  if (batch) return batch.legs.some((leg) => leg.label === label) ? { id: batch.relay.id } : null;
+  if (batch) return batch.legs.some((leg) => leg.label === label) ? batch.relay : null;
   const answered = picks.relays.filter((job) => job.conclusion === "success");
   const routed = picks.decisions.filter((pick) => pick.runner !== null);
   if (answered.length !== 1 || routed.length !== 1 || routed[0]!.runner !== label) return null;
   if (picks.decisions.some(isBatchPick)) return null;
-  return { id: answered[0]!.id };
+  return answered[0]!;
 }
 
 /**
- * The attempt's failed jobs that the pick placed, read from GitHub: the run's `completed` webhook
+ * The attempt's failed jobs that the pick placed, as GitHub lists them: the run's `completed` webhook
  * can be handled before the failed job's own, so the jobs table may not have it yet. A job on a
  * machine's route carries its `rr-` label; the machine comes from the jobs table, which has it
  * since the job started.
  */
 async function failedRoutedJobs(
   db: Db,
-  token: string,
-  repo: string,
-  runId: number,
+  listed: AttemptJob[],
   runAttempt: number,
   legs: Leg[],
 ): Promise<FailedJob[]> {
   const legOf = (labels: string[]) => legs.find((leg) => labels.includes(leg.label));
-  const failed = (await attemptJobs(token, repo, runId, runAttempt)).filter(
+  const failed = listed.filter(
     (job) =>
       job.run_attempt === runAttempt &&
       job.conclusion === "failure" &&
@@ -623,7 +660,7 @@ async function findRunnerFailure(
   // (src/routing/stranded-jobs.ts) never started, like a runner that failed setup.
   const kinds = annotations.map((messages): RetryKind | null => {
     if (!messages) return null;
-    if (strandedJob(messages)) return "runner_start";
+    if (strandedReason(messages)) return "runner_start";
     return lostRunner(messages) ? "runner_lost" : null;
   });
   const index = kinds.findIndex(Boolean);
