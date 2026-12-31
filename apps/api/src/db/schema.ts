@@ -555,7 +555,8 @@ export const workflowJob = sqliteTable(
     repositoryFullName: text("repository_full_name").notNull(),
     runId: integer("run_id").notNull(),
     runAttempt: integer("run_attempt").notNull(),
-    // 'pick' (asked for the relayrunner label) or 'job' (another job in a pick's run).
+    // 'pick' (asked for the relayrunner label: a relay, or a native check when native_check_job has
+    // it) or 'job' (another job in a pick's run).
     kind: text("kind", { enum: ["pick", "job"] }).notNull(),
     workflowName: text("workflow_name"),
     name: text("name").notNull(),
@@ -600,6 +601,22 @@ export const workflowJob = sqliteTable(
       .on(table.machineId, table.status)
       .where(sql`${table.machineId} is not null`),
   ],
+);
+
+// The 'pick' jobs that were native checks and not relays (src/routing/native-check-jobs.ts), noted
+// when a pick runner claims one. A table of its own so workflow_job's writes don't depend on its
+// migration, and with no foreign key because a job can be claimed before its webhook is stored. Rows
+// go after 90 days (src/ingest/retention.ts).
+export const nativeCheckJob = sqliteTable(
+  "native_check_job",
+  {
+    // GitHub's job id.
+    jobId: integer("job_id").primaryKey({ autoIncrement: false }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("native_check_job_created_idx").on(table.createdAt)],
 );
 
 // Every job in a connected repo, whatever runner took it (src/ingest/job-timings.ts). While a job is

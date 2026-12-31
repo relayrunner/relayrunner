@@ -11,6 +11,8 @@ import { blockedReason, pickAccessCheckRun } from "../routing/pick-access.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import {
   type ClaimedJob,
+  CompletionError,
+  type Conclusion,
   latestRunnerVersion,
   RunnerClient,
   decodeJitConfig,
@@ -29,7 +31,8 @@ import {
 import { isOverloaded } from "../db/errors.ts";
 import { outlastOverload, retryDeadline, retryObjectCall } from "../db/retry.ts";
 import { isTransient } from "../transient.ts";
-import { recordPick, recordRelays, type PickRecord } from "../routing/route-decisions.ts";
+import { recordPick, recordPicks, type PickRecord } from "../routing/route-decisions.ts";
+import { type Handoff, handOff, newHandoff, nextTry } from "../routing/pick-handoff.ts";
 import { evaluationRunner } from "../reports/evaluations.ts";
 import { findInstallationAndWorkspace, installationRunnerScope } from "../github/installations.ts";
 import { findRepo } from "../github/repositories.ts";
@@ -56,9 +59,11 @@ import {
   type CheckResult,
   jobSteps,
   nativeFreeCheck,
+  nativeJob,
   nativeVerdict,
 } from "../checks/native-checks.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
+import { recordNativeCheckJob } from "../routing/native-check-jobs.ts";
 import { annotate, traced } from "../tracing.ts";
 import { dashboardUrl } from "../email.ts";
 import {
@@ -139,6 +144,10 @@ export type RescueResult = "rescued" | "active" | "blocked" | "settled";
  */
 type PickState = "running" | "scheduled" | "idle" | "blocked" | "settled";
 
+// A handoff's storage key, followed by its relay job's id: a runner that took another job than its
+// own is followed by one more, so an object can have several.
+const HANDOFF = "handoff:";
+
 // One per queued `pick` job, addressed by job id. Acts as a one-job runner: registers a JIT runner
 // on the `relayrunner` label, claims a job, and reports the route as its `runner` output without
 // running any steps. GitHub hands a runner any pending job with its label, so the job it claims
@@ -155,12 +164,15 @@ type PickState = "running" | "scheduled" | "idle" | "blocked" | "settled";
 // Activity and to a failed check run on the commit, and the object stops trying. The 15-minute sweep
 // (src/routing/pick-sweep.ts) catches runs a deploy cut off, gives a job that used up its
 // replacements one more runner each time, and removes pick runners left registered on GitHub.
+//
+// A relay it answered with a runner leaves a handoff (src/routing/pick-handoff.ts): its decision still
+// has to be kept, and the jobs it sent to a hosted provider watched. That's stored before the answer
+// and tried again until it's done. The object has one alarm for that and its next runner (`wake`).
 export class PickRunner extends AppObject {
   // Idempotent: a redelivered or retried `queued` webhook for the same job does nothing.
   async start(work: PickWork): Promise<void> {
     if (await this.ctx.storage.get("started")) return;
-    await this.ctx.storage.put({ started: true, work, attempt: 1 });
-    await this.ctx.storage.setAlarm(Date.now());
+    await this.schedule({ started: true, work, attempt: 1 }, Date.now());
   }
 
   /** Whether a runner for this job is waiting to start or still running. */
@@ -191,13 +203,78 @@ export class PickRunner extends AppObject {
     if (await this.ctx.storage.get("blocked")) return "blocked";
     if (await this.active()) return "active";
     const attempt = ((await this.ctx.storage.get<number>("attempt")) ?? 1) + 1;
-    await this.ctx.storage.put({ started: true, work, attempt });
     await this.ctx.storage.delete("runningSince");
-    await this.ctx.storage.setAlarm(Date.now());
+    await this.schedule({ started: true, work, attempt }, Date.now());
     return "rescued";
   }
 
   async alarm() {
+    const now = Date.now();
+    const handoffs = await this.handoffs();
+    const workAt = (await this.ctx.storage.get<number>("workAt")) ?? 0;
+    // Woken for a handoff, the next runner may not be due yet.
+    const early = handoffs.size > 0 && workAt > now;
+    try {
+      await Promise.all([
+        ...[...handoffs]
+          .filter(([, handoff]) => handoff.retryAt <= now)
+          .map(([key, handoff]) => this.finishHandoff(key, handoff)),
+        early ? null : this.runWork(),
+      ]);
+    } finally {
+      await this.wake();
+    }
+  }
+
+  private handoffs(): Promise<Map<string, Handoff>> {
+    return this.ctx.storage.list<Handoff>({ prefix: HANDOFF });
+  }
+
+  // Stores what the next runner needs, and wakes for it at `at`, or before when a handoff is due.
+  private async schedule(next: { work: PickWork } & Record<string, unknown>, at: number) {
+    await this.ctx.storage.put({ ...next, workAt: at });
+    await this.wake();
+  }
+
+  // Sets the alarm for whatever is due first, or none.
+  private async wake() {
+    const saved = await this.ctx.storage.get<unknown>(["work", "workAt"]);
+    const due = [...(await this.handoffs()).values()].map((handoff) => handoff.retryAt);
+    if (saved.get("work")) due.push(Number(saved.get("workAt") ?? Date.now()));
+    if (due.length) await this.ctx.storage.setAlarm(Math.min(...due));
+    else await this.ctx.storage.deleteAlarm();
+  }
+
+  // Tries a handoff, and stores it for a later try when it isn't done. A null `key` wasn't stored.
+  private async finishHandoff(key: string | null, handoff: Handoff) {
+    const { repo, runId, relayJobId, tries } = handoff;
+    const ids = { repo, runId, relayJobId, tries };
+    let failure: { error?: unknown } = {};
+    try {
+      const { result, watched } = await handOff(this.env, handoff);
+      if (result !== "waiting") {
+        if (key) await this.ctx.storage.delete(key);
+        if (watched || tries || result !== "done")
+          log.info("pick.handed_off", "pick handed off", { ...ids, result, watched });
+        return;
+      }
+    } catch (error) {
+      failure = { error };
+    }
+    const next = key && nextTry(handoff, rateLimitWaitMs(failure.error) ?? 0);
+    if (next) {
+      await this.ctx.storage.put(key, next);
+      log.warn("pick.handoff_retrying", "pick's decision not handed off yet; trying again", {
+        ...ids,
+        ...failure,
+      });
+      return;
+    }
+    if (key) await this.ctx.storage.delete(key);
+    log.error("pick.not_recorded", "pick not recorded", { ...ids, ...failure });
+  }
+
+  private async runWork() {
     const work = await this.ctx.storage.get<PickWork>("work");
     if (!work) return;
     const attempt = (await this.ctx.storage.get<number>("attempt")) ?? 1;
@@ -240,9 +317,13 @@ export class PickRunner extends AppObject {
     let scope: RunnerScope | undefined;
     let runnerId: number | undefined;
     let client: RunnerClient | undefined;
+    // The note that the claimed job is a native check, while it saves.
+    let noted: Promise<void> | undefined;
     let stage: PickStage = "token";
     // Set when GitHub answered the pick with its rate limit: every call is refused until it resets.
     let rateLimitWait: number | null = null;
+    // Whether the runner claimed the job it was made for. Unset until it claims one.
+    let claimed: "own" | "other" | "unknown" | undefined;
     try {
       [token, scope] = await Promise.all([
         workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
@@ -329,7 +410,13 @@ export class PickRunner extends AppObject {
         // GitHub hands a job over once, and only this run can answer it. Whatever goes wrong while
         // working out the answer has to end the job as failed, or it stays in progress.
         stage = "answer";
+        const claimedId = claimedJobId(job.message.contextData);
+        claimed = claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other";
         const startedAt = new Date();
+        // While the check runs, so it's known by the time the run finishes or another of its jobs
+        // gets stuck.
+        if (claimedId !== null && nativeJob(job.message.steps))
+          noted = recordNativeCheckJob(createDb(this.env.DB), claimedId);
         let lintLog: Record<string, unknown> | undefined;
         // What each step logged, for the job's step logs.
         let stepLines: string[] = [];
@@ -379,7 +466,7 @@ export class PickRunner extends AppObject {
             ),
             startedAt,
           );
-          await client.complete(job, result.ok ? "succeeded" : "failed", {
+          await completeJob(this.env, work, client, job, result.ok ? "succeeded" : "failed", {
             error: result.ok ? undefined : result.reason,
             annotations: result.annotations,
           });
@@ -433,7 +520,33 @@ export class PickRunner extends AppObject {
             const steps = noRunnerLogs(jobSteps(job.message.steps), pick.reason, fix);
             logs = await sendJobLogs(job, steps, startedAt);
           }
-          await client.complete(
+          const relay = job.message.jobDisplayName || null;
+          const picks = record
+            ? [{ ...record, jobName: relay, pickJobId: job.message.jobId || null }]
+            : (records ?? []).map(({ name, record }) => ({
+                ...record,
+                jobName: name,
+                // One decision per routed job, apart from each other and from a relay of its own.
+                pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
+              }));
+          // Stored before the answer, since GitHub queues the routed jobs right after it.
+          const handoff = pick.runner
+            ? await newHandoff(createDb(this.env.DB), picks, {
+                name: relay,
+                jobId: claimedId,
+                own: claimed === "own",
+                installationId: work.installationId,
+              })
+            : null;
+          const handoffKey =
+            handoff && job.message.jobId
+              ? await this.keepHandoff(`${HANDOFF}${job.message.jobId}`, handoff)
+              : null;
+          // When this throws, GitHub may still have taken the answer: the stored handoff asks it.
+          await completeJob(
+            this.env,
+            work,
+            client,
             job,
             pick.runner ? "succeeded" : "failed",
             pick.runner
@@ -445,6 +558,7 @@ export class PickRunner extends AppObject {
                 }
               : { error: pick.reason },
           );
+          const confirmedAt = Date.now();
           outcome = {
             result: pick.runner ? "routed" : "no_runner",
             ...pick,
@@ -467,49 +581,19 @@ export class PickRunner extends AppObject {
                 repositoryId: (record ?? records?.[0]?.record)?.repositoryId ?? null,
               }).catch((error) => logCleanupError("route check", work, error)),
             );
-          // For the Activity page. The relay is already answered, so a failure here only loses the
-          // explanation.
-          const picks = record
-            ? [
-                {
-                  ...record,
-                  jobName: job.message.jobDisplayName || null,
-                  pickJobId: job.message.jobId || null,
-                },
-              ]
-            : (records ?? []).map(({ name, record }) => ({
-                ...record,
-                jobName: name,
-                // One decision per routed job, apart from each other and from a relay of its own.
-                pickJobId: job.message.jobId ? `${job.message.jobId}:${name}` : null,
-              }));
-          const db = createDb(this.env.DB);
-          const kept = await Promise.all(
-            picks.map(async (pick) => {
-              try {
-                const id = await recordPick(db, pick);
-                return id === null ? [] : [{ id, pickJobId: pick.pickJobId }];
-              } catch (error) {
-                log.error("pick.not_recorded", "pick not recorded", { jobId: work.jobId, error });
-                return [];
-              }
-            }),
-          );
-          await recordRelays(db, job.message.jobDisplayName || null, kept.flat()).catch((error) =>
-            log.warn("pick.relay_not_recorded", "pick's relay not recorded", {
-              jobId: work.jobId,
-              error,
-            }),
-          );
+          // The relay is already answered. A failed relay sent no job anywhere, so losing its decision
+          // only loses the Activity page's explanation.
+          if (handoff) await this.finishHandoff(handoffKey, { ...handoff, confirmedAt });
+          else
+            await recordPicks(createDb(this.env.DB), relay, picks).catch((error) =>
+              log.error("pick.not_recorded", "pick not recorded", { jobId: work.jobId, error }),
+            );
         }
-        // Whether the runner took the job it was made for: then nothing is left to start a
-        // replacement for. Unknown when the message doesn't say which job it is.
-        const claimedId = claimedJobId(job.message.contextData);
         outcome = {
           ...outcome,
           claimedJob: job.message.jobDisplayName,
           runnerLabels: jit.labels,
-          claimed: claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other",
+          claimed,
         };
         runnerId = undefined; // GitHub removes a JIT runner once its job is done.
       }
@@ -522,8 +606,13 @@ export class PickRunner extends AppObject {
         // D1 shedding load for a few seconds; the sweep picks up a job left waiting.
         ...(isOverloaded(error) ? { d1Overloaded: true } : {}),
         ...(isTransient(error) ? { transient: true } : {}),
+        ...(claimed && { claimed }),
+        // GitHub never confirmed the claimed job's answer, and nothing else can give it one.
+        ...(error instanceof CompletionError && !error.jobGone ? { unanswered: true } : {}),
       };
     } finally {
+      // Also when GitHub never confirmed the check's answer: it's still a check.
+      await noted;
       await client?.closeSession().catch((error) => logCleanupError("close session", work, error));
       // A runner left registered shows as idle on GitHub, and GitHub can hand it a job nobody will
       // take. Try twice; the sweep removes any that are still left.
@@ -546,13 +635,14 @@ export class PickRunner extends AppObject {
     // An error is only an error once nothing follows it. A replacement runner (`rearm`) tries the
     // job again and a finished job (`done`) needs nothing more; after a transient failure (GitHub
     // 5xx, D1 overloaded) the sweep picks up a job left waiting. Those are warnings. Giving up on
-    // the job is the error.
+    // the job is the error, and so is a claimed job whose answer didn't get through.
     const recovers =
-      next === "rearm" ||
-      next === "retry" ||
-      next === "held" ||
-      next === "done" ||
-      (next !== "give_up" && outcome.transient === true);
+      !outcome.unanswered &&
+      (next === "rearm" ||
+        next === "retry" ||
+        next === "held" ||
+        next === "done" ||
+        (next !== "give_up" && outcome.transient === true));
     const level = outcome.result !== "error" ? log.info : recovers ? log.warn : log.error;
     level("pick.finished", "pick finished", {
       ...outcome,
@@ -560,6 +650,21 @@ export class PickRunner extends AppObject {
       durationMs: Date.now() - startedAt,
       ...queuedFor(work),
     });
+  }
+
+  // Returns the key it's under, or null when it couldn't be stored: the relay still gets its answer.
+  private async keepHandoff(key: string, handoff: Handoff) {
+    try {
+      await this.ctx.storage.put(key, handoff);
+      await this.wake();
+      return key;
+    } catch (error) {
+      log.warn("pick.handoff_not_stored", "pick's handoff not stored", {
+        runId: handoff.runId,
+        error,
+      });
+      return null;
+    }
   }
 
   // What follows this pick. GitHub's rate limit refuses every call until it resets, so a retry
@@ -575,12 +680,12 @@ export class PickRunner extends AppObject {
   ): Promise<"rearm" | "retry" | "held" | "done" | "give_up" | undefined> {
     if (rateLimitWait !== null && (await this.holdForRateLimit(work, attempt, rateLimitWait)))
       return "held";
+    // The runner claimed its own job, so the job has started and no other runner can get it, even
+    // when its answer failed: no replacement, and no 10-second recheck keeping this object awake.
+    if (outcome.claimed === "own") return "done";
     if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
       return this.retryTransient(work, attempt, retries + 1);
     if (!token) return undefined;
-    // The runner answered its own job, so the job has started: no replacement, and no 10-second
-    // recheck keeping this object awake.
-    if (outcome.claimed === "own") return "done";
     try {
       return await this.rearmIfQueued(work, attempt, token);
     } catch (error) {
@@ -599,8 +704,10 @@ export class PickRunner extends AppObject {
   private async holdForRateLimit(work: PickWork, attempt: number, waitMs: number) {
     const holds = (await this.ctx.storage.get<number>("rateLimitHolds")) ?? 0;
     if (holds >= MAX_RATE_LIMIT_HOLDS) return false;
-    await this.ctx.storage.put({ work, attempt, rateLimitHolds: holds + 1 });
-    await this.ctx.storage.setAlarm(Date.now() + rateLimitHoldDelayMs(waitMs));
+    await this.schedule(
+      { work, attempt, rateLimitHolds: holds + 1 },
+      Date.now() + rateLimitHoldDelayMs(waitMs),
+    );
     log.warn("pick.rate_limited", "pick held while GitHub's API limit resets", {
       jobId: work.jobId,
       repo: work.repo,
@@ -630,8 +737,10 @@ export class PickRunner extends AppObject {
   // GitHub or D1 failed for a moment: try again with backoff, on the same attempt. The next runner
   // first checks the job is still queued, so this does nothing for a job already claimed.
   private async retryTransient(work: PickWork, attempt: number, retries: number) {
-    await this.ctx.storage.put({ work, attempt, transientRetries: retries });
-    await this.ctx.storage.setAlarm(Date.now() + transientRetryDelayMs(retries));
+    await this.schedule(
+      { work, attempt, transientRetries: retries },
+      Date.now() + transientRetryDelayMs(retries),
+    );
     return "retry" as const;
   }
 
@@ -670,8 +779,7 @@ export class PickRunner extends AppObject {
       });
       return next;
     }
-    await this.ctx.storage.put({ work, attempt: attempt + 1 });
-    await this.ctx.storage.setAlarm(Date.now() + RECHECK_AFTER_MS);
+    await this.schedule({ work, attempt: attempt + 1 }, Date.now() + RECHECK_AFTER_MS);
     return next;
   }
 }
@@ -698,6 +806,53 @@ function logCleanupError(step: string, work: PickWork, error: unknown) {
     repo: work.repo,
     error,
   });
+}
+
+// The waits before each look at a job whose completion went unconfirmed: GitHub can show one as in
+// progress for a moment after it ended.
+const CONFIRM_DELAYS_MS = [0, 2_000, 5_000];
+
+// Completes a claimed job, and throws unless GitHub is known to have it. When a try may have got
+// through with its answer lost, GitHub's own record of the job decides: nothing but this claim can
+// end it as succeeded.
+async function completeJob(
+  env: Env,
+  work: PickWork,
+  client: RunnerClient,
+  job: ClaimedJob,
+  conclusion: Conclusion,
+  options: Parameters<RunnerClient["complete"]>[2],
+) {
+  try {
+    await client.complete(job, conclusion, options);
+  } catch (error) {
+    if (!(error instanceof CompletionError && error.maybeCompleted)) throw error;
+    if (!(await endedAs(env, work, job, conclusion))) throw error;
+    log.info("pick.completion_confirmed", "GitHub has the completion whose answer was lost", {
+      jobId: work.jobId,
+      repo: work.repo,
+      reason: error.message,
+    });
+  }
+}
+
+// Whether GitHub says the claimed job completed with this conclusion.
+async function endedAs(env: Env, work: PickWork, job: ClaimedJob, conclusion: Conclusion) {
+  const jobId = claimedJobId(job.message.contextData);
+  const repo = jobContext(job.message.contextData)?.repo;
+  if (jobId === null || !repo) return false;
+  for (const delay of CONFIRM_DELAYS_MS) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const token = await workspaceInstallationToken(env, work.workspaceId, work.installationId);
+      const state = await workflowJobState(token, repo, jobId);
+      if (state?.status === "completed")
+        return state.conclusion === (conclusion === "succeeded" ? "success" : "failure");
+    } catch (error) {
+      logCleanupError("confirm completion", work, error);
+    }
+  }
+  return false;
 }
 
 type PickInfo = Omit<PickRecord, "jobName" | "pickJobId">;

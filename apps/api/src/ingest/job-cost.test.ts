@@ -1,3 +1,4 @@
+import type { WorkflowJob } from "@relayrunner/github-webhooks";
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
@@ -227,7 +228,11 @@ describe("estimateJobCost", () => {
 });
 
 describe("recordJobTiming", () => {
-  const deliver = async (id: number, status: "in_progress" | "completed") =>
+  const deliver = async (
+    id: number,
+    status: "in_progress" | "completed",
+    change: Partial<WorkflowJob> = {},
+  ) =>
     recordJobTiming(
       db,
       {
@@ -253,6 +258,7 @@ describe("recordJobTiming", () => {
           createdAt: startedAt.toISOString(),
           startedAt: startedAt.toISOString(),
           completedAt: status === "completed" ? completedAt.toISOString() : null,
+          ...change,
         },
       },
       await findInstallationAndWorkspace(db, INSTALLATION),
@@ -301,6 +307,20 @@ describe("recordJobTiming", () => {
     // A redelivered `completed` keeps it.
     await deliver(503, "completed");
     expect((await row(503)).costMicros).toBe(4321);
+  });
+
+  test("a Balance job that moved counts for the provider that ran it", async () => {
+    const label = "relayrunner-ubicloud-2cpu-0123456789ab";
+    const ran = "relayrunner-groundbox-2cpu-0123456789ab";
+    const balance = { labels: [label], runnerName: null, runnerGroupName: null };
+    await deliver(505, "in_progress", balance);
+    expect(await row(505)).toMatchObject({ labels: [label] });
+    await deliver(505, "completed", { ...balance, runnerName: `${ran}-2` });
+    expect(await row(505)).toMatchObject({
+      labels: [ran, label],
+      usageType: USAGE_TYPE.credits,
+      provider: "groundbox",
+    });
   });
 
   test("a receipt for a job with no row yet writes nothing", async () => {

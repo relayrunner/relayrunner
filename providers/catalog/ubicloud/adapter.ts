@@ -3,8 +3,9 @@
 // The VM is named after the lease id, which fits Ubicloud's rule for names, so every later call
 // finds it by that name and the adapter keeps nothing.
 //
-// The VM's init script installs Docker and GitHub's runner on plain Ubuntu, then runs the runner
-// with the lease's JIT config. The script can't hold the config: Ubicloud takes at most 2,000
+// The VM starts from our own image (image/), which has GitHub's runner, Docker and the tools jobs
+// expect. Its init script runs the runner with the lease's JIT config, after installing the runner
+// and Docker where the image isn't there. The script can't hold the config: Ubicloud takes at most 2,000
 // characters of it. The VM has to have an SSH public key though, and a key may end in a comment of
 // any length, so the config travels as that comment and the script reads it from authorized_keys.
 //
@@ -31,8 +32,10 @@ export const UBICLOUD_API = "https://api.ubicloud.com";
 
 // Leaseweb in Manassas, Virginia (https://www.ubicloud.com/docs/about/regions). prices.json has this
 // location's prices, which differ from Germany's.
-const LOCATION = "us-east-a2";
-const IMAGE = "ubuntu-noble";
+export const LOCATION = "us-east-a2";
+export const BASE_IMAGE = "ubuntu-noble";
+/** Our own image in the key's project, which image/build.ts makes: BASE_IMAGE with jobs' tools. */
+export const IMAGE = "relayrunner-ubuntu-2404";
 
 // Answer a start within this long: the pick waits on it.
 const TIMEOUT_MS = 10_000;
@@ -58,6 +61,9 @@ export function sizeFor(shape: LeaseShape) {
  * runner is its own systemd unit, so a job that waits for the VM's setup to finish doesn't hang.
  * Docker is Ubuntu's own package: the firewall in front of Ubicloud's API answers 403 to a body that
  * pipes a download into a shell, as Docker's install script needs.
+ * Packages come from the mirror GitHub's own runners use, then from Ubuntu's: from this location,
+ * several of archive.ubuntu.com's addresses take a connection and send nothing. The script sets this
+ * on every VM, for the job's own apt-get too.
  * The latest release's version comes from github.com's redirect, not GitHub's rate-limited API.
  */
 export const initScript = (maxRuntimeSeconds: number) => `cd /home/runner || exit 1
@@ -65,7 +71,11 @@ K=.ssh/authorized_keys
 JIT=$(awk '/^ssh-ed25519 /{print $3;exit}' $K)
 rm -f $K
 export DEBIAN_FRONTEND=noninteractive
-A="apt-get -yqo DPkg::Lock::Timeout=60"
+M=/etc/apt/mirrors.txt
+echo 'http://azure.archive.ubuntu.com/ubuntu/ priority:1
+http://archive.ubuntu.com/ubuntu/ priority:2' | tr ' ' '\\t' >$M
+sed -i "s|^URIs:.*|URIs: mirror+file:$M|" /etc/apt/sources.list.d/ubuntu.sources
+A="apt-get -yqo DPkg::Lock::Timeout=60 -o Acquire::http::Timeout=10"
 command -v docker >/dev/null || { $A update; $A install docker.io docker-buildx docker-compose-v2; } &
 if [ ! -x actions-runner/run.sh ]; then
   R=https://github.com/actions/runner/releases
@@ -83,12 +93,12 @@ systemd-run --unit=actions-runner -p User=runner -p WorkingDirectory=/home/runne
 `;
 
 /** The body of the VM's create call for a lease, or null when Ubicloud has no machine that fits. */
-export function vmBody(lease: Lease) {
+export function vmBody(lease: Lease, image = `${IMAGE}@latest`) {
   const size = sizeFor(lease.shape);
   if (!size) return null;
   return {
     size,
-    boot_image: IMAGE,
+    boot_image: image,
     unix_user: "runner",
     public_key: `${PUBLIC_KEY} ${lease.github.jitConfig}`,
     init_script: initScript(lease.maxRuntimeSeconds),
@@ -155,10 +165,17 @@ const CODES: Record<number, ErrorCode> = {
   503: "unavailable",
 };
 
+type ErrorBody = { error?: { type?: unknown; details?: unknown } } | null;
+
+/** Ubicloud's word on each field it refused. */
+const detailsOf = ({ body }: Pick<Answer, "body">) =>
+  ((body as ErrorBody)?.error?.details ?? {}) as Record<string, unknown>;
+
 /** The v1 error a Ubicloud answer to a start means. */
-export function startRefusal({ status, body, retryAfter }: Answer): Refusal {
-  const error = (body as { error?: { type?: unknown; details?: unknown } } | null)?.error;
-  const details = (error?.details ?? {}) as Record<string, unknown>;
+export function startRefusal(answer: Answer): Refusal {
+  const { status, retryAfter } = answer;
+  const error = (answer.body as ErrorBody)?.error;
+  const details = detailsOf(answer);
   const wait = retryAfter === null ? Number.NaN : Number(retryAfter);
   const refusal = (code: ErrorCode, detailCode: string | null, outcome: Refusal["outcome"]) => ({
     code,
@@ -261,6 +278,11 @@ const ubicloudAdapter: ProviderAdapter<AdapterAccount> = {
     let answer: Answer;
     try {
       answer = await call(ctx, account, "POST", pathOf(lease.leaseId), body);
+      // A project without our image, or without a ready version of it: plain Ubuntu, where the init
+      // script installs what's missing. The API names the first `boot_image`, the second `machine_image`.
+      const details = answer.status === 400 ? detailsOf(answer) : {};
+      if ("boot_image" in details || "machine_image" in details)
+        answer = await call(ctx, account, "POST", pathOf(lease.leaseId), vmBody(lease, BASE_IMAGE));
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
       return { ok: false, refusal: null, message: `no answer from Ubicloud: ${text}` };

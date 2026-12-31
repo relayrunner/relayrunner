@@ -65,6 +65,10 @@ The `verify` skill (`.agents/skills/verify`) says how to run the dashboard, site
 
 The skills in `skills/` are for people who use RelayRunner, not for working on this repo. When you change a CLI command or flag, the relay version, or the MCP tools, update the matching skill in the same PR, then run `pnpm plugin-skills:sync` to copy it into the plugin ([docs/agent-plugin.md](docs/agent-plugin.md)).
 
+## Code Review Rules
+
+Follow [REVIEW.md](REVIEW.md) when reviewing a pull request. In particular, flag changes that let one workspace read another's data, let jobs from public repositories run on connected machines, or require a new table before its migration has run.
+
 ## Preview URLs and admin views
 
 Dashboard preview URLs and the operator `/admin/*` views sit behind Cloudflare Access. To reach them, send the `CF-Access-Client-Id` and `CF-Access-Client-Secret` headers from `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET`. `GET /admin/access` confirms the token works. See [docs/cloudflare-access.md](docs/cloudflare-access.md).

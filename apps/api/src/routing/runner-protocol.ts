@@ -5,7 +5,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 import { type Db, schema } from "../db/index.ts";
-import { GitHubError } from "../github/github-api.ts";
+import { GitHubError, isRateLimited, retryAfterSeconds } from "../github/github-api.ts";
 
 export const userAgent = "relayrunner-gateway/0.1";
 
@@ -57,6 +57,8 @@ export interface ClaimedJob {
   message: JobMessage;
   token: string;
   serviceUrl: string;
+  // When GitHub handed the job over (epoch ms). It has to be answered within ANSWER_WITHIN_MS.
+  claimedAt: number;
   // The job's GITHUB_TOKEN: scoped to the job's repo and the workflow's `permissions`, and revoked
   // by GitHub when the job completes. Only ever held in memory.
   githubToken?: string;
@@ -79,6 +81,57 @@ export interface JobAnnotation {
 }
 
 export type Conclusion = "succeeded" | "failed";
+
+// GitHub ends a claimed job as failed after 10 minutes without a renewal, which we don't send. This
+// leaves time for a last try at the answer and for checking whether GitHub got it.
+const ANSWER_WITHIN_MS = 9 * 60_000;
+// A completion with no answer after this long counts as failed, and may still have reached GitHub.
+const COMPLETE_TIMEOUT_MS = 15_000;
+// The wait before each new try at a completion: this, doubling, up to the most.
+const COMPLETE_RETRY_MS = 500;
+const COMPLETE_RETRY_MAX_MS = 15_000;
+// How often a completion with annotations is sent before one with fewer is, when GitHub fails on it:
+// the annotations may be why.
+const ANNOTATED_TRIES = 4;
+
+/** A runner protocol call that GitHub answered with a failure. */
+class RunnerRequestError extends Error {
+  readonly status: number;
+  // Seconds until GitHub takes calls again, when it refused this one for its rate limit.
+  readonly retryAfter: number | undefined;
+  readonly rateLimited: boolean;
+
+  constructor(message: string, response: Response) {
+    super(message);
+    this.status = response.status;
+    this.rateLimited = isRateLimited(response);
+    this.retryAfter = this.rateLimited ? retryAfterSeconds(response) : undefined;
+  }
+}
+
+/** A claimed job GitHub never confirmed as completed. The cause is the last try's error. */
+export class CompletionError extends Error {
+  // Whether a try may have completed the job without its answer reaching us: a timeout, a dropped
+  // connection or a 5xx. When false, GitHub refused every try.
+  readonly maybeCompleted: boolean;
+  // GitHub said it has no such job in progress, as when the run was cancelled.
+  readonly jobGone: boolean;
+
+  constructor(cause: unknown, maybeCompleted: boolean) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.maybeCompleted = maybeCompleted;
+    this.jobGone = cause instanceof RunnerRequestError && cause.status === 404;
+  }
+}
+
+// What a failed completion says. GitHub refusing it (a 4xx) is final for that body. Anything else
+// can pass, and unless it was the rate limit, GitHub may have completed the job all the same.
+function completionFailure(error: unknown) {
+  if (!(error instanceof RunnerRequestError)) return { retry: true, maybeCompleted: true };
+  if (error.rateLimited) return { retry: true, maybeCompleted: false };
+  const failed = error.status >= 500 || error.status === 408;
+  return { retry: failed, maybeCompleted: failed };
+}
 
 const decodeText = (bytes: ArrayBuffer | Uint8Array) =>
   new TextDecoder().decode(bytes).replace(/^﻿/, "");
@@ -181,9 +234,19 @@ export class RunnerClient {
   private async request<T>(
     method: string,
     url: string,
-    options: { body?: unknown; token?: string; signal?: AbortSignal } = {},
+    options: { body?: unknown; signal?: AbortSignal } = {},
   ) {
-    const { body, token = await this.token(), signal } = options;
+    const response = await this.send(method, url, { ...options, token: await this.token() });
+    const text = await response.text();
+    return (text ? JSON.parse(text.replace(/^﻿/, "")) : null) as T;
+  }
+
+  // Answers with GitHub's response once it's a success, its body unread.
+  private async send(
+    method: string,
+    url: string,
+    { body, token, signal }: { body?: unknown; token: string; signal?: AbortSignal },
+  ) {
     const response = await fetch(url, {
       method,
       signal,
@@ -195,12 +258,13 @@ export class RunnerClient {
       },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    const text = await response.text();
-    if (!response.ok)
-      throw new Error(
-        `${method} ${new URL(url).pathname} failed with status ${response.status}: ${text.slice(0, 300)}`,
-      );
-    return (text ? JSON.parse(text.replace(/^﻿/, "")) : null) as T;
+    if (response.ok) return response;
+    // The status decides what follows, so a body that can't be read doesn't hide it.
+    const text = await response.text().catch(() => "");
+    throw new RunnerRequestError(
+      `${method} ${new URL(url).pathname} failed with status ${response.status}: ${text.slice(0, 300)}`,
+      response,
+    );
   }
 
   private query() {
@@ -266,6 +330,7 @@ export class RunnerClient {
         body: { runnerRequestId: request.runner_request_id },
       });
     }
+    const claimedAt = Date.now();
     const message = await this.request<JobMessage>(
       "POST",
       join(request.run_service_url, "acquirejob"),
@@ -285,6 +350,7 @@ export class RunnerClient {
       message,
       token: connection.authorization.parameters.AccessToken,
       serviceUrl: connection.url,
+      claimedAt,
       githubToken: message.variables?.["system.github.token"]?.value || undefined,
       resultsUrl: message.variables?.["system.github.results_endpoint"]?.value || undefined,
     };
@@ -295,6 +361,10 @@ export class RunnerClient {
    * would, so the reason shows on the run's summary page. `annotations` follow it, such as a lint
    * problem per file and line. If GitHub turns the annotations down, the job still completes with
    * only the error, or with none, rather than being left running.
+   *
+   * Only this claim can finish the job, so the same request is sent again while GitHub is down,
+   * unreachable or limiting calls, until ANSWER_WITHIN_MS after the claim. Returns once GitHub
+   * confirms it, and throws a CompletionError when it never does.
    */
   async complete(
     job: ClaimedJob,
@@ -319,20 +389,48 @@ export class RunnerClient {
       ),
       billingOwnerId: job.message.billingOwnerId,
     };
-    const send = (annotations: JobAnnotation[]) =>
-      this.request("POST", url, {
-        token: job.token,
-        body: {
-          ...body,
-          annotations: annotations.length ? annotations : undefined,
-        },
-      });
-    // Each attempt sends less: everything, then only the error, then nothing.
+    // Each one sends less: everything, then only the error, then nothing.
     const reason = error ? [failureAnnotation(error)] : [];
-    let done = send([...reason, ...annotations]);
-    if (annotations.length) done = done.catch(() => send(reason));
-    if (reason.length) done = done.catch(() => send([]));
-    await done;
+    const less = [
+      ...(annotations.length ? [[...reason, ...annotations]] : []),
+      ...(reason.length ? [reason] : []),
+      undefined,
+    ];
+    const deadline = job.claimedAt + ANSWER_WITHIN_MS;
+    let maybeCompleted = false;
+    let last: unknown;
+    for (const annotations of less) {
+      for (let tries = 1; ; tries++) {
+        try {
+          return await this.sendCompletion(url, job.token, { ...body, annotations });
+        } catch (error) {
+          last = error;
+          const failure = completionFailure(error);
+          maybeCompleted ||= failure.maybeCompleted;
+          if (!failure.retry) break;
+          if (annotations && failure.maybeCompleted && tries >= ANNOTATED_TRIES) break;
+          const backoff = Math.min(COMPLETE_RETRY_MS * 2 ** (tries - 1), COMPLETE_RETRY_MAX_MS);
+          const limit = error instanceof RunnerRequestError ? (error.retryAfter ?? 0) * 1000 : 0;
+          const delay = Math.max(backoff * (0.75 + Math.random() / 2), limit);
+          if (Date.now() + delay >= deadline) break;
+          log.warn("runner.completion_retried", "job completion failed; retrying", {
+            tries,
+            waitMs: Math.round(delay),
+            error: errorMessage(error),
+          });
+          await new Promise((resolve) => setTimeout(resolve, delay));
+        }
+      }
+    }
+    throw new CompletionError(last, maybeCompleted);
+  }
+
+  private async sendCompletion(url: string, token: string, body: unknown) {
+    await withTimeout(COMPLETE_TIMEOUT_MS, async (signal) => {
+      const response = await this.send("POST", url, { body, token, signal });
+      // A success is all there is to know, so a body that breaks off changes nothing.
+      await response.body?.cancel().catch(() => {});
+    });
   }
 
   // A session left open makes the next attempt with this runner fail with a 409.
@@ -348,6 +446,21 @@ export class RunnerClient {
 
 const POLL_TIMEOUT_MS = 60_000;
 
+// Not AbortSignal.timeout: its timer can't be cancelled, so after a call that returns early it keeps
+// the Durable Object awake, and billed, for the rest of the time.
+async function withTimeout<T>(ms: number, call: (signal: AbortSignal) => Promise<T>) {
+  const controller = new AbortController();
+  const timer = setTimeout(
+    () => controller.abort(new DOMException("The request timed out.", "TimeoutError")),
+    ms,
+  );
+  try {
+    return await call(controller.signal);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** Long-polls until GitHub offers the runner a job, or `waitMs` passes (null). */
 export async function waitForJob(
   client: Pick<RunnerClient, "poll">,
@@ -356,20 +469,11 @@ export async function waitForJob(
 ) {
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
-    // Not AbortSignal.timeout: its timer can't be cancelled, so after a poll that returns early it
-    // keeps the Durable Object awake, and billed, for the rest of the minute.
-    const controller = new AbortController();
-    const timer = setTimeout(
-      () => controller.abort(new DOMException("The poll timed out.", "TimeoutError")),
-      pollTimeoutMs,
-    );
     try {
-      const request = await client.poll(controller.signal);
+      const request = await withTimeout(pollTimeoutMs, (signal) => client.poll(signal));
       if (request) return request;
     } catch (error) {
       if (!(error instanceof Error && error.name === "TimeoutError")) throw error;
-    } finally {
-      clearTimeout(timer);
     }
   }
   return null;

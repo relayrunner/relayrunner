@@ -1,14 +1,14 @@
 // The hourly cleanup of the Activity page's tables, which grow with every run: workflow_job,
-// activity_event, route_decision and its hourly counts keep JOB_TIMING_RETENTION_DAYS, as far back
-// as the Usage page reads (it sums free checks from activity_event). Each workspace's first machine
-// event and first run routed to a machine stay, because Admin › Workspaces shows when those first
-// happened.
+// native_check_job, activity_event, route_decision and its hourly counts keep
+// JOB_TIMING_RETENTION_DAYS, as far back as the Usage page reads (it sums free checks from
+// activity_event). Each workspace's first machine event and first run routed to a machine stay,
+// because Admin › Workspaces shows when those first happened.
 import { purgeBefore } from "./purge.ts";
 import { DAY_MS, JOB_TIMING_RETENTION_DAYS } from "../time.ts";
 import { inArray, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 
-const { activityEvent, routeDecision, routeDecisionHour, workflowJob } = schema;
+const { activityEvent, nativeCheckJob, routeDecision, routeDecisionHour, workflowJob } = schema;
 
 /** Drops Activity rows past retention. Returns how many rows went. */
 export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number> {
@@ -51,14 +51,18 @@ export async function purgeOldActivity(db: Db, now = Date.now()): Promise<number
       where ${routeDecision.step} = 'machine' and ${routeDecision.createdAt} < ${cutoff.getTime()}
       group by ${routeDecision.workspaceId})`,
   );
+  // A deploy ahead of its migration.
+  const noneIfMissing = (error: unknown) => {
+    if (isMissingTable(error)) return 0;
+    throw error;
+  };
   const hours = await purgeBefore(db, routeDecisionHour, routeDecisionHour.hour, cutoff).catch(
-    (error: unknown) => {
-      // A deploy ahead of its migration.
-      if (isMissingTable(error)) return 0;
-      throw error;
-    },
+    noneIfMissing,
   );
-  return jobs + events + decisions + hours;
+  const checks = await purgeBefore(db, nativeCheckJob, nativeCheckJob.createdAt, cutoff).catch(
+    noneIfMissing,
+  );
+  return jobs + events + decisions + hours + checks;
 }
 
 /** Drops cached AI answers past their expiry (src/ai/classify.ts). */

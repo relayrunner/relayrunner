@@ -5,6 +5,7 @@ import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import type { AttemptJob } from "../github/actions-api.ts";
+import { recordNativeCheckJob } from "./native-check-jobs.ts";
 import { canMove, maybeRefusedBy, rerunFor, retryRefusedRun } from "./refused-retries.ts";
 import * as testing from "../testing.ts";
 
@@ -284,6 +285,39 @@ describe("retryRefusedRun", () => {
     const github = stub([relayJob("relay-lint"), relayJob("relay-test"), job("L"), job("T")]);
     await retryRefusedRun(github.env, completed(ws));
     expect(github.posts).toEqual([`runs/${ws.runId}/rerun`]);
+  });
+
+  test.each([
+    ["in the attempt it ran in", true],
+    ["listed again under a new id", false],
+  ])("re-runs only the relay beside a native check %s", async (_, sameId) => {
+    const ws = await setup(["relay-test"]);
+    const runnerName = `relayrunner-pick-${ws.runId}`;
+    const check = passed("pr-title", { labels: ["relayrunner"], runner_name: runnerName });
+    const id = sameId ? check.id : ++jobIds;
+    const db = createDb(env.DB);
+    await db.insert(schema.workflowJob).values({
+      id,
+      installationId: ws.installationId,
+      repositoryId: ws.repositoryId,
+      repositoryFullName: "acme/app",
+      runId: ws.runId,
+      runAttempt: 1,
+      kind: "pick",
+      name: "pr-title",
+      labels: ["relayrunner"],
+      headSha: "abc",
+      status: "completed",
+      conclusion: "success",
+      runnerName,
+      githubCreatedAt: new Date(START),
+    });
+    await recordNativeCheckJob(db, id);
+    const relay = relayJob("relay-test");
+    const github = stub([check, relay, job("test")]);
+    await retryRefusedRun(github.env, completed(ws));
+    expect(github.posts).toEqual([`jobs/${relay.id}/rerun`]);
+    expect(await retries(ws)).toMatchObject([{ relayJobId: relay.id }]);
   });
 
   test("moves one relay per attempt when another job ran", async () => {

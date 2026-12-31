@@ -43,6 +43,11 @@ test("drops Activity rows past 90 days but keeps each workspace's first machine 
   });
   await db.insert(schema.workflowJob).values([job(1, old), job(2, recent)]);
 
+  await db.insert(schema.nativeCheckJob).values([
+    { jobId: 1, createdAt: old },
+    { jobId: 2, createdAt: recent },
+  ]);
+
   const event = (type: string, at: Date, jobId?: number) => ({
     workspaceId: workspace.id,
     type,
@@ -91,9 +96,10 @@ test("drops Activity rows past 90 days but keeps each workspace's first machine 
   });
   await db.insert(schema.routeDecisionHour).values([counted(old), counted(recent)]);
 
-  // The old job and its event, two old events, two old decisions and the old hour's counts.
+  // The old job and its event, two old events, two old decisions, the old hour's counts
+  // and the old native check.
   // Postgres doesn't count the job's event, since deleting the job deletes it.
-  expect(await purgeOldActivity(db, now)).toBeGreaterThanOrEqual(6);
+  expect(await purgeOldActivity(db, now)).toBeGreaterThanOrEqual(7);
 
   expect((await db.select().from(schema.workflowJob)).map((row) => row.id)).toEqual([2]);
   const events = await db.select().from(schema.activityEvent);
@@ -103,4 +109,6 @@ test("drops Activity rows past 90 days but keeps each workspace's first machine 
   expect(decisions.map((row) => row.runId)).toEqual([1, 4]);
   const hours = await db.select().from(schema.routeDecisionHour);
   expect(hours.map((row) => row.hour)).toEqual([recent]);
+  const checks = await db.select().from(schema.nativeCheckJob);
+  expect(checks.map((row) => row.jobId)).toEqual([2]);
 });

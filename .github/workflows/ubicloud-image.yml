@@ -1,0 +1,37 @@
+name: Ubicloud image
+
+# Rebuilds the image our Ubicloud VMs start from (providers/catalog/ubicloud/image). Weekly, so jobs
+# get Ubuntu's security updates and a runner GitHub still accepts without updating itself first.
+# Needs the UBICLOUD_KEY repo secret (providers/catalog/README.md).
+on:
+  schedule:
+    - cron: "0 8 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ubicloud-image
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      HUSKY: "0"
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @relayrunner/provider-catalog ubicloud-image
+        env:
+          UBICLOUD_KEY: ${{ secrets.UBICLOUD_KEY }}

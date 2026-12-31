@@ -547,16 +547,20 @@ describe("webhook queue consumer", () => {
       }
     });
 
-    test("a job whose machine went offline after the pick goes back in line", async () => {
-      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-      claim.mockResolvedValueOnce({ id: "0123456789ab", machineId: "m1" });
-      run.mockResolvedValueOnce("offline");
-      requeue.mockClear();
-      await consumer.processWebhook(routeEnv(), workflowJob(["rr-0123456789ab"]));
-      expect(requeue).toHaveBeenCalledWith("0123456789ab");
-      expect(JSON.parse(warn.mock.calls.at(-1)![0])).toMatchObject({ result: "offline" });
-      warn.mockRestore();
-    });
+    test.each(["offline", "wrong_place"])(
+      "a job whose machine answers %s after the pick goes back in line",
+      async (result) => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const sentFor = { machineId: "m1", createdAt: 5 };
+        claim.mockResolvedValueOnce({ id: "0123456789ab", ...sentFor });
+        run.mockResolvedValueOnce(result);
+        requeue.mockClear();
+        await consumer.processWebhook(routeEnv(), workflowJob(["rr-0123456789ab"]));
+        expect(requeue).toHaveBeenCalledWith("0123456789ab", { sentFor, result });
+        expect(JSON.parse(warn.mock.calls.at(-1)![0])).toMatchObject({ result });
+        warn.mockRestore();
+      },
+    );
 
     test("an unknown or mismatched route gets nothing, and only queued jobs claim", async () => {
       const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
