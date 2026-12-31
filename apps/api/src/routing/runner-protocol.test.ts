@@ -1,8 +1,9 @@
-import { afterEach, beforeAll, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import { createTestEnv } from "../testing.ts";
 import { overloadedD1 } from "../testing-d1.ts";
 import {
+  CompletionError,
   decodeJitConfig,
   latestRunnerVersion,
   RUNNER_RELEASES_SYNC,
@@ -13,6 +14,7 @@ import {
   waitForJob,
 } from "./runner-protocol.ts";
 import type { ClaimedJob, JitConfig, JobRequest } from "./runner-protocol.ts";
+import { testJitConfig } from "./testing-jit.ts";
 
 const broker = "https://broker.test/runner";
 const tokenUrl = "https://auth.test/token";
@@ -21,39 +23,10 @@ const service = "https://run.test/service";
 let jit: JitConfig;
 let publicKey: CryptoKey;
 
-const fromBase64Url = (value: string) => Buffer.from(value, "base64url").toString("base64");
-const encodeFile = (value: unknown) => Buffer.from(`﻿${JSON.stringify(value)}`).toString("base64");
-
 beforeAll(async () => {
-  const pair = (await crypto.subtle.generateKey(
-    {
-      name: "RSA-PSS",
-      hash: "SHA-256",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-    },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  publicKey = pair.publicKey;
-  const key = (await crypto.subtle.exportKey("jwk", pair.privateKey)) as JsonWebKey;
-  const encoded = Buffer.from(
-    JSON.stringify({
-      ".runner": encodeFile({ AgentId: "12", AgentName: "pick-1", ServerUrlV2: broker }),
-      ".credentials": encodeFile({ Data: { ClientId: "client", AuthorizationUrl: tokenUrl } }),
-      ".credentials_rsaparams": encodeFile({
-        d: fromBase64Url(key.d!),
-        dp: fromBase64Url(key.dp!),
-        dq: fromBase64Url(key.dq!),
-        exponent: fromBase64Url(key.e!),
-        inverseQ: fromBase64Url(key.qi!),
-        modulus: fromBase64Url(key.n!),
-        p: fromBase64Url(key.p!),
-        q: fromBase64Url(key.q!),
-      }),
-    }),
-  ).toString("base64");
-  jit = decodeJitConfig(encoded);
+  const config = await testJitConfig(broker, tokenUrl);
+  publicKey = config.publicKey;
+  jit = decodeJitConfig(config.encoded);
 });
 
 afterEach(() => vi.unstubAllGlobals());
@@ -259,6 +232,7 @@ describe("complete with annotations", () => {
     message: { jobId: "job-1", jobDisplayName: "lint", plan: { planId: "plan-1" } },
     token: "job-token",
     serviceUrl: `${service}/job`,
+    claimedAt: Date.now(),
   } as ClaimedJob;
   const problem = { level: "WARNING", message: "unused", path: "a.ts", startLine: 3 } as const;
 
@@ -282,6 +256,119 @@ describe("complete with annotations", () => {
       .filter((call) => call.url.endsWith("/completejob"))
       .map((call) => JSON.parse(call.body).annotations?.length ?? 0);
     expect(sent).toEqual([2, 1, 0]);
+  });
+});
+
+describe("complete when GitHub doesn't take it at once", () => {
+  const output = { outputs: { runner: "ubuntu-latest" } };
+  const problem = { level: "WARNING", message: "unused", path: "a.ts", startLine: 3 } as const;
+  const no = (status: number, headers?: Record<string, string>) =>
+    new Response("no", { status, headers });
+  const ok = () => new Response(null, { status: 204 });
+
+  beforeEach(() => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.useFakeTimers();
+  });
+  afterEach(() => vi.useRealTimers());
+
+  // Completes a job just claimed. `respond` answers the nth completion (from 0).
+  async function complete(
+    respond: (n: number) => Response | Promise<Response>,
+    options: Parameters<RunnerClient["complete"]>[2] = output,
+  ) {
+    const startedAt = Date.now();
+    const sent: { body: string; at: number }[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      sent.push({ body: String(init.body), at: Date.now() - startedAt });
+      return Promise.race([
+        respond(sent.length - 1),
+        new Promise<never>((_, reject) =>
+          init.signal?.addEventListener("abort", () => reject(init.signal!.reason)),
+        ),
+      ]);
+    });
+    const job = {
+      message: { jobId: "job-1", jobDisplayName: "relay", plan: { planId: "plan-1" } },
+      token: "job-token",
+      serviceUrl: `${service}/job`,
+      claimedAt: startedAt,
+    } as ClaimedJob;
+    const done = new RunnerClient(jit, "2.338.2").complete(
+      job,
+      options.error ? "failed" : "succeeded",
+      options,
+    );
+    const result = done.then(
+      () => null,
+      (error: CompletionError) => error,
+    );
+    await vi.runAllTimersAsync();
+    return { error: await result, sent };
+  }
+
+  test.each([
+    ["a 503", () => no(503)],
+    ["a rate limit", () => no(429)],
+    ["a dropped connection", () => Promise.reject(new TypeError("Network connection lost."))],
+    ["no response", () => new Promise<Response>(() => {})],
+  ])("sends the same request again after %s", async (_, fail) => {
+    const { error, sent } = await complete((n) => (n === 0 ? fail() : ok()));
+    expect(error).toBeNull();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]!.body).toBe(sent[0]!.body);
+  });
+
+  test("waits as long as a rate limit asks", async () => {
+    const { error, sent } = await complete((n) =>
+      n === 0 ? no(403, { "retry-after": "60" }) : ok(),
+    );
+    expect(error).toBeNull();
+    expect(sent.map(({ at }) => at)).toEqual([0, 60_000]);
+  });
+
+  test("gives up at once on a rate limit that outlasts the claim", async () => {
+    const { error, sent } = await complete(() => no(429, { "retry-after": "3600" }));
+    expect(sent).toHaveLength(1);
+    expect(error).toMatchObject({ maybeCompleted: false, jobGone: false });
+  });
+
+  test("gives up at once when GitHub refuses it", async () => {
+    const { error, sent } = await complete(() => no(400));
+    expect(sent).toHaveLength(1);
+    expect(error).toBeInstanceOf(CompletionError);
+    expect(error).toMatchObject({ maybeCompleted: false, jobGone: false });
+  });
+
+  test("says the job may have completed when a refusal follows a lost response", async () => {
+    const { error, sent } = await complete((n) =>
+      n === 0 ? new Promise<Response>(() => {}) : no(404),
+    );
+    expect(sent).toHaveLength(2);
+    expect(error).toMatchObject({ maybeCompleted: true, jobGone: true });
+  });
+
+  test("stops before GitHub ends the claim", async () => {
+    const { error, sent } = await complete(() => no(503));
+    expect(error).toMatchObject({ maybeCompleted: true });
+    expect(new Set(sent.map(({ body }) => body)).size).toBe(1);
+    expect(sent.at(-1)!.at).toBeGreaterThan(8 * 60_000);
+    expect(sent.at(-1)!.at).toBeLessThan(9 * 60_000);
+  });
+
+  const failed = { error: "Lint failed.", annotations: [problem] };
+  const annotationsIn = ({ body }: { body: string }) => JSON.parse(body).annotations?.length ?? 0;
+
+  test("keeps the annotations through a short outage", async () => {
+    const { error, sent } = await complete((n) => (n < 2 ? no(503) : ok()), failed);
+    expect(error).toBeNull();
+    expect(sent.map(annotationsIn)).toEqual([2, 2, 2]);
+  });
+
+  test("sends fewer annotations when GitHub keeps failing on them", async () => {
+    const { error, sent } = await complete((n) => (n < 8 ? no(500) : ok()), failed);
+    expect(error).toBeNull();
+    expect(sent.map(annotationsIn)).toEqual([2, 2, 2, 2, 1, 1, 1, 1, 0]);
   });
 });
 
