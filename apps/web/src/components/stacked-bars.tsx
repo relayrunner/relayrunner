@@ -153,6 +153,7 @@ export function StackedBars({
   defs,
   select,
   areas = false,
+  bare = false,
 }: {
   buckets: StackedBucket[];
   bucketMs: number;
@@ -170,6 +171,8 @@ export function StackedBars({
   select?: (bucket: StackedBucket) => { hint: string; go: () => void } | null;
   /** Draw filled areas, one on top of the other, instead of bars. */
   areas?: boolean;
+  /** Leave out the axes and grid, for a chart a few lines tall. */
+  bare?: boolean;
 }) {
   const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
   const totals = buckets.map((bucket) => valuesOf(bucket).reduce((n, v) => n + v, 0));
@@ -209,7 +212,7 @@ export function StackedBars({
       <Chart
         data={data}
         aria-label={label}
-        margin={{ top: 10, right: 0, bottom: 0, left: 0 }}
+        margin={{ top: bare ? 2 : 10, right: 0, bottom: 0, left: 0 }}
         {...(areas ? {} : { barCategoryGap: "25%" })}
         style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
         onClick={(state) => {
@@ -218,13 +221,14 @@ export function StackedBars({
         }}
       >
         {defs && <defs>{defs}</defs>}
-        <CartesianGrid vertical={false} stroke="var(--border)" />
+        {!bare && <CartesianGrid vertical={false} stroke="var(--border)" />}
         <XAxis
           {...INDEX_AXIS}
+          hide={bare}
           ticks={data.filter(({ i }) => labelled(buckets[i]!, i)).map(({ i }) => i)}
           tickFormatter={(i: number) => tick(buckets[i]!)}
         />
-        <YAxis {...countAxis(Math.max(...totals, 1))} />
+        <YAxis {...countAxis(Math.max(...totals, 1))} hide={bare} />
         <ChartTooltip
           cursor={areas ? LINE_CURSOR : BAR_CURSOR}
           isAnimationActive={false}

@@ -37,10 +37,13 @@ import {
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
-import { type ProtoVersion, ProvidersProto } from "@/features/providers-proto/views";
-import { Switcher } from "@/features/providers-proto/data";
-
-const VERSIONS = ["d", "e", "f", "today"] as const;
+import {
+  type ProtoVersion,
+  Switcher,
+  UsageShare,
+  UsageTrend,
+  VERSIONS,
+} from "@/features/providers-proto/headers";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -62,7 +65,7 @@ const PER_OPTIONS = [
   { value: "week", label: "Weekly" },
 ] as const;
 
-type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: ProtoVersion; funds?: "none" };
+type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: ProtoVersion };
 
 // Daily, with weekly to pick once a range holds two weeks to compare; hourly over a day or two,
 // where a point a day would say little.
@@ -83,7 +86,6 @@ const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
   // The default first: optionParam drops it, so the URL only ever holds `?per=week`.
   per: optionParam(search.per, ["day", "week"] as const),
   v: optionParam(search.v, VERSIONS),
-  funds: search.funds === "none" ? "none" : undefined,
 });
 
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
@@ -146,30 +148,59 @@ function ProvidersPage() {
     setSearch(toSearch(next));
   }
 
-  const v = search.v ?? "d";
-  const noFunds = search.funds === "none";
-  const switcher = (
-    <Switcher
-      v={v}
-      onPick={(next) => setSearch({ v: unlessDefault(next, "d") })}
-      noFunds={noFunds}
-      onFunds={() => setSearch({ funds: noFunds ? undefined : "none" })}
-    />
+  const v = search.v ?? "g";
+  const switcher = <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next, "g") })} />;
+  const picker = <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />;
+  const balanceLine = apiOn && balance && (
+    <span className="flex items-center gap-3 text-sm text-muted-foreground">
+      <span className="inline-flex items-center gap-2">
+        <WalletIcon aria-hidden className="size-4" />
+        Balance
+        <span className="font-mono text-foreground tabular-nums">
+          {balanceText(balance.balanceMicros)}
+        </span>
+      </span>
+      <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">
+        Add funds
+      </Link>
+    </span>
+  );
+  const table = (
+    <SectionBoundary>
+      <HostedRunnersTable
+        connected={connected}
+        extra={modalOn ? MODAL_ROW : undefined}
+        methods={methods}
+        operator={isOperator(user)}
+        status={
+          setup &&
+          ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
+        }
+      />
+    </SectionBoundary>
+  );
+  const footnote = (
+    <p className="max-w-3xl text-xs text-muted-foreground">
+      Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's cheapest
+      plan for real CI. Your own machines are on{" "}
+      <Link to="/runners" className="underline">
+        Runners
+      </Link>
+      .
+    </p>
   );
   if (v !== "today")
     return (
-      <>
-        <ProvidersProto
-          v={v}
-          setup={setup}
-          installed={installed}
-          ranOn={ranOn}
-          operator={isOperator(user)}
-          modal={modalOn}
-          balance={apiOn ? (noFunds ? 0 : (balance?.balanceMicros ?? null)) : undefined}
-        />
+      <section>
         {switcher}
-      </>
+        <PageHeader title="Providers" action={balanceLine} />
+        <div className="grid gap-8">
+          {v === "g" && <UsageShare overview={overview} picker={picker} />}
+          {v === "h" && <UsageTrend overview={overview} from={overview.from} picker={picker} />}
+          {table}
+          {footnote}
+        </div>
+      </section>
     );
 
   return (
@@ -183,7 +214,7 @@ function ProvidersPage() {
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold">In use</h2>
-            <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
+            {picker}
           </div>
           {overview.providers.length === 0 ? (
             <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
@@ -205,43 +236,12 @@ function ProvidersPage() {
         <div className="grid gap-3">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="font-semibold">Runner clouds</h2>
-            {apiOn && balance && (
-              <span className="flex items-center gap-3 text-sm text-muted-foreground">
-                <span className="inline-flex items-center gap-2">
-                  <WalletIcon aria-hidden className="size-4" />
-                  Balance
-                  <span className="font-mono text-foreground tabular-nums">
-                    {balanceText(balance.balanceMicros)}
-                  </span>
-                </span>
-                <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">
-                  Add funds
-                </Link>
-              </span>
-            )}
+            {balanceLine}
           </div>
-          <SectionBoundary>
-            <HostedRunnersTable
-              connected={connected}
-              extra={modalOn ? MODAL_ROW : undefined}
-              methods={methods}
-              operator={isOperator(user)}
-              status={
-                setup &&
-                ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
-              }
-            />
-          </SectionBoundary>
+          {table}
         </div>
 
-        <p className="max-w-3xl text-xs text-muted-foreground">
-          Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
-          cheapest plan for real CI. Your own machines are on{" "}
-          <Link to="/runners" className="underline">
-            Runners
-          </Link>
-          .
-        </p>
+        {footnote}
       </div>
     </section>
   );
