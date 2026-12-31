@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { GitHubError } from "../github/github-api.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
 import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
@@ -1395,6 +1396,42 @@ describe("ProviderRunner", () => {
         expect.objectContaining({ jobId: 42, provider: "mock" }),
       ]);
       expect(takeover).not.toHaveBeenCalled();
+    });
+
+    describe("GitHub fails to register its runner", () => {
+      let waits: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        waits = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => {
+          queueMicrotask(run);
+        }) as never);
+        github.mint.mockReset();
+      });
+      afterEach(() => waits.mockRestore());
+      const delays = () => waits.mock.calls.map((call: unknown[]) => call[1]);
+
+      test("once: it's registered under a new name", async () => {
+        github.mint
+          .mockRejectedValueOnce(new GitHubError(503, "unavailable"))
+          .mockResolvedValueOnce({ scope, jit: { runnerId: 6, encodedJitConfig: "jit" } });
+        await start();
+        expect(delays()).toEqual([1000]);
+        expect(github.mint.mock.calls.map((call) => call[2].name)).toEqual([label, `${label}-2`]);
+        expect(asked()).toEqual(["mock"]);
+        expect(await holds_()).toHaveLength(1);
+        expect(takeover).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ["every time", 503, [1000, 3000]],
+        ["for good", 403, []],
+      ])("%s (%i): the job is handed over", async (_, status, waited) => {
+        github.mint.mockRejectedValue(new GitHubError(status, "no"));
+        await start();
+        expect(delays()).toEqual(waited);
+        expect(asked()).toEqual([]);
+        expect(takeover).toHaveBeenCalledTimes(1);
+        expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+      });
     });
 
     test("a provider that said to wait isn't asked", async () => {

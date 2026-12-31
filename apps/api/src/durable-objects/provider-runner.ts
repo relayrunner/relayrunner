@@ -3,6 +3,7 @@ import { AppObject } from "./app-object.ts";
 import { createDb } from "../db/index.ts";
 import { errorMessage } from "../errors.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
+import { GitHubError } from "../github/github-api.ts";
 import { workflowJobRunner } from "../github/actions-api.ts";
 import { deleteRunner, runnerBusy, type RunnerScope } from "../github/runners-api.ts";
 import { log } from "../log.ts";
@@ -88,6 +89,9 @@ const BUSY_RETRIES = 4;
 // A start whose call never came back (the object restarted mid-call) is settled after this long:
 // past the 10-second answer budget, so the call can't still be running.
 const START_DEADMAN_MS = 30_000;
+// Waits between tries when GitHub fails (a 5xx) to register a runner. Together well inside the
+// dead-man timer, which runs from before the first try.
+const MINT_RETRY_DELAYS_MS = [1000, 3000];
 // A queued job with no runner on its way is picked up again after this long, in case the object
 // restarted. Past the dead-man timer, so a start it was on is settled first.
 const RESUME_MS = 60_000;
@@ -693,18 +697,27 @@ export class ProviderRunner extends AppObject {
     job: LabelJob,
     queued: QueuedOnLabel,
   ): Promise<(MintedRunner & { name: string }) | null> {
-    const name = await this.runnerName(job);
-    try {
-      const token = await this.token(job);
-      return { ...(await mintLabelRunner(createDb(this.env.DB), token, job, name)), name };
-    } catch (error) {
-      log.warn("provider_api.start", "couldn't register a runner for a queued job", {
-        provider: job.provider,
-        label: job.label,
-        jobId: queued.jobId,
-        error: errorMessage(error),
-      });
-      return null;
+    for (let tries = 0; ; tries++) {
+      // A new name each time: a failed try may still have registered its runner.
+      const name = await this.runnerName(job);
+      try {
+        const token = await this.token(job);
+        return { ...(await mintLabelRunner(createDb(this.env.DB), token, job, name)), name };
+      } catch (error) {
+        const delay =
+          error instanceof GitHubError && error.status >= 500
+            ? MINT_RETRY_DELAYS_MS[tries]
+            : undefined;
+        log.warn("provider_api.start", "couldn't register a runner for a queued job", {
+          provider: job.provider,
+          label: job.label,
+          jobId: queued.jobId,
+          retrying: delay !== undefined,
+          error: errorMessage(error),
+        });
+        if (delay === undefined) return null;
+        await new Promise((resolve) => setTimeout(resolve, delay));
+      }
     }
   }
 
