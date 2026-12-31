@@ -56,13 +56,17 @@ export function sizeFor(shape: LeaseShape) {
  * The init script, which runs as root once the VM is up. Docker and the runner download at the same
  * time, since the runner has to be online within 3 minutes; an image that has them skips that. The
  * runner is its own systemd unit, so a job that waits for the VM's setup to finish doesn't hang.
+ * Docker is Ubuntu's own package: the firewall in front of Ubicloud's API answers 403 to a body that
+ * pipes a download into a shell, as Docker's install script needs.
  * The latest release's version comes from github.com's redirect, not GitHub's rate-limited API.
  */
 export const initScript = (maxRuntimeSeconds: number) => `cd /home/runner || exit 1
 K=.ssh/authorized_keys
 JIT=$(awk '/^ssh-ed25519 /{print $3;exit}' $K)
 rm -f $K
-command -v docker >/dev/null || curl -fsSL --retry 3 https://get.docker.com | sh &
+export DEBIAN_FRONTEND=noninteractive
+A="apt-get -yqo DPkg::Lock::Timeout=60"
+command -v docker >/dev/null || { $A update; $A install docker.io docker-buildx docker-compose-v2; } &
 if [ ! -x actions-runner/run.sh ]; then
   R=https://github.com/actions/runner/releases
   V=$(curl -fsSLo /dev/null --retry 3 -w '%{url_effective}' $R/latest | sed 's|.*/v||')
