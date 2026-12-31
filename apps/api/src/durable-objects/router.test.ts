@@ -2507,6 +2507,36 @@ describe("Router: runners added from a repo", () => {
         );
       });
 
+      test("a job sent to it since holds off the end until that one waited 5 minutes too", async () => {
+        const pool = await sendToPool(53);
+        const offline = [pooled(21, "offline", [pool]), pooled(22, "offline", [pool])];
+        github.listRunners.mockResolvedValue(offline);
+        await pass(4);
+        // They came back for a moment, between two checks.
+        vi.setSystemTime(Date.now() + MINUTE / 2);
+        github.listRunners.mockResolvedValue([
+          { ...pooled(21, "online", [pool, label]), busy: false },
+          { ...pooled(22, "online", [pool, "rr-runner-1a2b3c4d"]), busy: false },
+        ]);
+        expect((await watching.route(withFallback(54))).runner).toBe(pool);
+        await watching.claimPool(pool, queued(54, 540));
+        github.listRunners.mockResolvedValue(offline);
+        await pass(4);
+        expect(endJob).not.toHaveBeenCalled();
+        await pass(2);
+        expect(endJob).toHaveBeenCalled();
+      });
+
+      test("only asks GitHub where its runners are registered", async () => {
+        const pool = await sendToPool(55);
+        github.listRunners.mockImplementation(async (_: string, scope: { kind: string }) => {
+          if (scope.kind === "org") throw new Error("Resource not accessible by integration");
+          return [pooled(21, "offline", [pool]), pooled(22, "offline", [pool])];
+        });
+        await pass(6);
+        expect(endJob).toHaveBeenCalledOnce();
+      });
+
       test("a runner without the label, such as a paused one, and one ending jobs don't count", async () => {
         const pool = await sendToPool(51);
         github.listRunners.mockResolvedValue([

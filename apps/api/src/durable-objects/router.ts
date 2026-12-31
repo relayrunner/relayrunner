@@ -328,8 +328,15 @@ interface Unstarted {
   queuedAt?: number;
   checkAt?: number;
   offlineSince?: number;
+  // On a pool label: where its runners are registered.
+  scopes?: RunnerScope[];
   // How many times StrandedJob was sent to end it.
   tries?: number;
+}
+// A label added runners share (poolRunners), and where they're registered.
+interface Pool {
+  label: string;
+  scopes: RunnerScope[];
 }
 // How long takeovers share a read of the account's jobs in line.
 const LINE_TTL_MS = 15_000;
@@ -1385,7 +1392,9 @@ export class Router extends AppObject {
           : undefined;
     const reason = (await this.shouldMove(workspaceId, route, now))
       ? "not_started"
-      : offline && now - offlineSince! >= NO_MACHINE_GIVE_UP_MS
+      : offline &&
+          now - offlineSince! >= NO_MACHINE_GIVE_UP_MS &&
+          !(await this.poolJustPicked(route, now))
         ? "no_machine"
         : null;
     const tries = unstarted.tries ?? 0;
@@ -1451,10 +1460,25 @@ export class Router extends AppObject {
     });
   }
 
+  // Whether another job was sent to the route's pool label too lately to end. StrandedJob's runner
+  // takes whichever job GitHub offers it on the label, so all of them have to have waited long enough.
+  private async poolJustPicked(route: StoredRoute, now: number) {
+    return (
+      onPool(route) &&
+      (await this.routes(now)).some(
+        (other) =>
+          other.id !== route.id &&
+          other.routingLabel === route.routingLabel &&
+          other.state !== "done" &&
+          now - (other.unstarted?.queuedAt ?? other.createdAt) < NO_MACHINE_GIVE_UP_MS,
+      )
+    );
+  }
+
   // Whether no runner that could take a job on added runners is online, as GitHub lists them. Null
   // when GitHub can't be asked.
-  private async addedOffline(route: Route): Promise<boolean | null> {
-    if (onPool(route)) return this.poolOffline(route);
+  private async addedOffline(route: StoredRoute): Promise<boolean | null> {
+    if (onPool(route)) return this.poolOffline(route, route.unstarted!.scopes!);
     const [machine] = await createDb(this.env.DB)
       .select({
         githubRunnerId: schema.machine.githubRunnerId,
@@ -1470,16 +1494,14 @@ export class Router extends AppObject {
     return list.runners.find((r) => r.id === machine.githubRunnerId)?.status !== "online";
   }
 
-  // As addedOffline, for a pool label. A pool can mix the org's runners and the repo's own. Pausing
+  // As addedOffline, for a pool label. Only where its runners are registered is asked, since GitHub
+  // may refuse to list the others: an org can leave out the permission for its repos' runners. Pausing
   // or removing a runner takes the label off it (machines.ts removeRelayLabels), so an online runner
   // without the label doesn't count, and neither does the one StrandedJob ends a job with.
-  private async poolOffline(route: Route): Promise<boolean | null> {
-    const { installationId, repo } = route;
-    const scope = await installationRunnerScope(createDb(this.env.DB), installationId, repo);
-    const scopes: RunnerScope[] = scope.kind === "repo" ? [scope] : [scope, { kind: "repo", repo }];
+  private async poolOffline(route: Route, scopes: RunnerScope[]): Promise<boolean | null> {
     let unknown = false;
     for (const each of scopes) {
-      const list = await this.githubRunners(installationId, each);
+      const list = await this.githubRunners(route.installationId, each);
       const serves = (r: GitHubRunner) =>
         r.status === "online" &&
         !isStrandedRunner(r.name) &&
@@ -2186,7 +2208,9 @@ export class Router extends AppObject {
     const routingLabels = new Map(fits.map((m) => [m.id, m.routingLabel ?? undefined]));
     // The OS of each machine's two places, for the route to say where its job goes.
     const places = new Map(fits.map((m) => [m.id, { host: m.os, vm: m.isolatedOs }]));
-    const shared = await this.poolRunners(job, candidates, listed);
+    const label = await this.poolRunners(job, candidates, listed);
+    const scopes = new Map([...listed.values()].map(({ scope }) => [scopeKey(scope), scope]));
+    const shared = label ? { label, scopes: [...scopes.values()] } : undefined;
     const reserved = await this.reserve(
       job,
       candidates,
@@ -2312,8 +2336,8 @@ export class Router extends AppObject {
     // Machines due a trial job: the one chosen is marked as having its trial out.
     trials?: Map<string, MachineHealth>,
     queue = false,
-    // The pool label the added runners that fit the job share (poolRunners).
-    shared?: string,
+    // The pool of the added runners that fit the job (poolRunners).
+    shared?: Pool,
     fallback = false,
   ): Promise<MachinePick | null> {
     return this.ctx.blockConcurrencyWhile(async () => {
@@ -2380,7 +2404,7 @@ export class Router extends AppObject {
       // hands it to whichever is free first: an idle runner can still go to a job queued on its
       // plain labels first. The route holds the one chosen, to spread jobs across the pool.
       const own = routingLabels.get(machine.id);
-      const routingLabel = own && (shared ?? own);
+      const routingLabel = own && (shared?.label ?? own);
       const isolated = runsIsolated(machine, machineWant(job), job.github);
       const os = places.get(machine.id)?.[isolated ? "vm" : "host"];
       const route: StoredRoute = {
@@ -2400,7 +2424,11 @@ export class Router extends AppObject {
         }),
         ...(routingLabel ? { routingLabel } : { job }),
         ...(routingLabel && {
-          unstarted: { runAttempt: job.runAttempt ?? 1, fallback: fallback && !shared },
+          unstarted: {
+            runAttempt: job.runAttempt ?? 1,
+            fallback: fallback && !shared,
+            ...(shared && { scopes: shared.scopes }),
+          },
         }),
         ...(waitingNow?.requeues && { requeues: waitingNow.requeues }),
         ...(os ? { os } : {}),
