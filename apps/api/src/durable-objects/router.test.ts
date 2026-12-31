@@ -2233,7 +2233,9 @@ describe("Router: runners added from a repo", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
         created = true;
       });
-      expect((await router.route(job(13))).runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      const [one, other] = await Promise.all([router.route(job(13)), router.route(job(14))]);
+      expect(one.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      expect(other.runner).toBe(one.runner);
       expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
     });
 

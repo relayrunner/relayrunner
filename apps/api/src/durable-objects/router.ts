@@ -416,6 +416,8 @@ export class Router extends AppObject {
   private ownerAccess = new Recent<string, boolean>();
   private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
+  // Each pool label being added to its runners now (poolRunners).
+  private labelling = new Map<string, Promise<boolean>>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
   private githubBudgets = new Recent<number, GitHubBudget | null>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
@@ -2255,6 +2257,21 @@ export class Router extends AppObject {
       job.installationId,
       ready.map((machine) => machine.id),
     );
+    // Picks that ask at once share one try, for the same reason `first` goes before the rest.
+    const labelling =
+      this.labelling.get(label) ??
+      this.labelRunners(job, label, ready, listed).finally(() => this.labelling.delete(label));
+    this.labelling.set(label, labelling);
+    return (await labelling) ? label : undefined;
+  }
+
+  // Adds a pool label to its runners. False when GitHub refuses it on any of them.
+  private async labelRunners(
+    job: PickedJob,
+    label: string,
+    ready: Candidate[],
+    listed: Map<string, ListedRunner>,
+  ): Promise<boolean> {
     let token: Promise<string> | undefined;
     const add = async (machine: Candidate) => {
       const { runner, scope } = listed.get(machine.id)!;
@@ -2276,8 +2293,8 @@ export class Router extends AppObject {
     // GitHub answers 500 "Failed to create label" when several runners are given a label it hasn't
     // seen at the same time, so the first one creates it.
     const [first, ...rest] = ready;
-    if (!(await add(first))) return undefined;
-    return (await Promise.all(rest.map(add))).every(Boolean) ? label : undefined;
+    if (!(await add(first!))) return false;
+    return (await Promise.all(rest.map(add))).every(Boolean);
   }
 
   // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a
