@@ -92,6 +92,9 @@ export interface TakeoverWork {
   // Another takeover's runner ended this job by mistake, and it has no takeover of its own (its
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
+  // With `mistaken`, the relay that sent the job, when its own message told it (senderOf). Nothing
+  // else may be able to once the job has ended.
+  relayId?: number;
   // A StrandedJob is ending this job, which no runner took: once its run finishes, its relay is
   // re-run if it did. `machineId`: the machine that didn't start it, when one had it. `relayId`: the
   // relay, which only the claimed job's own message may tell (senderOf).
@@ -119,6 +122,7 @@ export class ProviderTakeover extends AppObject {
   // then, when its own runner was offered another job in turn.
   async start(work: TakeoverWork): Promise<boolean> {
     const watched = await this.ctx.storage.get<TakeoverWork>("work");
+    if (work.relayId !== undefined) await this.ctx.storage.put("relay", work.relayId);
     if (watched && (work.mistaken || !watched.mistaken)) {
       const told = work.mistaken && !watched.mistaken;
       if (told && (await this.ctx.storage.get<Phase>("phase")) === "takeover") {
@@ -527,6 +531,17 @@ const relayToRerun = (env: Env, work: TakeoverWork, sender?: Sender) =>
       )
     : Promise.resolve(null);
 
+// A claimed job has to be ended and re-run even when its relay can't be read.
+const relayOfClaimed = (env: Env, work: TakeoverWork, sender: Sender) =>
+  relayToRerun(env, work, sender).catch((error) => {
+    log.warn("takeover.relay_unread", "relay of a claimed job not read", {
+      jobId: work.jobId,
+      runId: work.runId,
+      error,
+    });
+    return null;
+  });
+
 // `known`: the relay to re-run, or null when it can't be told until the job is claimed. Answers with
 // the one the job's message says is re-run.
 async function endJob(
@@ -576,17 +591,7 @@ async function endJob(
       return "took_other";
     }
     const sender = senderOf(job.message.contextData, work.jobName, work.label);
-    // The job is claimed, so it has to end even when its relay can't be read.
-    const relay =
-      known ??
-      (await relayToRerun(env, work, sender).catch((error) => {
-        log.warn("takeover.relay_unread", "relay of a claimed job not read", {
-          jobId: work.jobId,
-          runId: work.runId,
-          error,
-        });
-        return null;
-      }));
+    const relay = known ?? (await relayOfClaimed(env, work, sender));
     const rerun = relay !== null;
     const error = work.failed
       ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
@@ -634,7 +639,7 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
   const repositoryId =
     context.repo === work.repo ? work.repositoryId : await repositoryIdOf(env, work, context.repo);
   if (repositoryId === null) throw new Error("repository not found");
-  await startMistaken(env, {
+  const taken: TakeoverWork = {
     ...work,
     jobId: ended.id,
     jobName: ended.name,
@@ -646,7 +651,11 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
     queuedAt: Date.now(),
     failed: undefined,
     mistaken: true,
-  });
+  };
+  const sender = senderOf(job.message.contextData, ended.name, work.label);
+  // A job that needs no relay named the label itself, whatever the run's relays answered.
+  const relay = sender.needs.length === 1 ? await relayOfClaimed(env, taken, sender) : null;
+  await startMistaken(env, { ...taken, ...(relay && { relayId: relay.id }) });
 }
 
 // Nothing else re-runs the job if this fails, and `start` is safe to call twice.

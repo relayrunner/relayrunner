@@ -332,6 +332,56 @@ describe("ProviderTakeover", () => {
         expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 43);
       });
 
+      describe("another of the jobs offered in its place", () => {
+        const swapped = async (needs: Record<string, string>) => {
+          await addRelay("success", "groundbox-2vcpu");
+          await nameRelays();
+          const { contextData } = needing(needs);
+          const lintJob = offered(9, "lint");
+          runner.message = {
+            ...lintJob,
+            contextData: { ...contextData, ...lintJob.contextData },
+          };
+          github.attemptJobs.mockResolvedValue([
+            { id: 77, name: "lint", runner_name: "relayrunner-move-42", run_attempt: 1 },
+          ]);
+          github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+          await takeover.start(work);
+          await takeover.alarm();
+          return startTakeover.mock.calls[0]![1];
+        };
+        const lint = { ...work, jobId: 77, jobName: "lint" };
+
+        test.each([
+          ["before its own takeover looked", false],
+          ["after its own takeover saw it had ended", true],
+        ])("has its own relay re-run, told %s", async (_, looked) => {
+          const told = await swapped({ "relay-2": "groundbox-2vcpu" });
+          expect(told).toMatchObject({ jobId: 77, mistaken: true, relayId: 43 });
+
+          const own = new ProviderTakeover(memoryState().ctx as never, env);
+          await own.start(lint);
+          const runnerName = "relayrunner-move-42";
+          github.workflowJobRunner.mockResolvedValue({ status: "completed", runnerName });
+          if (looked) await own.alarm();
+          await own.start(told);
+          github.runAttemptStatus.mockResolvedValue("completed");
+          github.rerunJob.mockResolvedValue(null);
+          await own.alarm();
+          expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 43);
+          expect(github.rerunFailedJobs).not.toHaveBeenCalled();
+          const retry = await env.DB.prepare("select relay_job_id, runner from job_retry").first();
+          expect(retry).toEqual({ relay_job_id: 43, runner: "other" });
+        });
+
+        test.each([
+          ["needs both relays", { relay: "groundbox-2vcpu", "relay-2": "groundbox-2vcpu" }],
+          ["names the label itself", {}],
+        ])("is re-run by itself when it %s", async (_, needs) => {
+          expect(await swapped(needs)).not.toHaveProperty("relayId");
+        });
+      });
+
       test("re-runs neither when the job needs both", async () => {
         await addRelay("success", "groundbox-2vcpu");
         await nameRelays();
