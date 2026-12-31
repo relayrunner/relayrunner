@@ -146,7 +146,7 @@ const SAMPLE_CATALOG = import.meta.env.DEMO
         ? { methods: { balance: false }, methodOverrides: { balance: false } }
         : {}),
       // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
-      ...(p.id === "groundbox" || p.id === "boat"
+      ...(["groundbox", "boat", "ubicloud", "pcplace"].includes(p.id)
         ? { methods: { ...p.methods, balance: true }, methodOverrides: { balance: true } }
         : {}),
     }));
@@ -503,9 +503,7 @@ const ANSWERS: [RegExp, Answer][] = [
           : sampleParam() === "personal"
             ? null
             : // A handful, as a real workspace has.
-              HOSTED_PROVIDER_IDS.filter((id) =>
-                ["blacksmith", "depot", "ubicloud", "boat"].includes(id),
-              ),
+              HOSTED_PROVIDER_IDS.filter((id) => ["blacksmith", "depot", "boat"].includes(id)),
     }),
   ],
   // A provider page's Disconnect dialog: in the runner order and one repo's own, with a job that

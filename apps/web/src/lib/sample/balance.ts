@@ -218,11 +218,11 @@ export function sampleBalance(): Balance {
 
 const SAMPLE_SPEND_ROWS: SpendRow[] = [
   { provider: "blacksmith", method: "subscription", jobs: 1_284, costMicros: 38_420_000 },
-  { provider: "groundbox", method: "balance", jobs: 412, costMicros: 12_870_000 },
-  { provider: "groundbox", method: "subscription", jobs: 318, costMicros: 7_150_000 },
-  { provider: "modal", method: "byok", jobs: 96, costMicros: 4_310_000 },
   { provider: "depot", method: "subscription", jobs: 157, costMicros: 3_960_000 },
-  { provider: "mock", method: "balance", jobs: 38, costMicros: 760_000 },
+  { provider: "ubicloud", method: "balance", jobs: 638, costMicros: 6_120_000 },
+  { provider: "groundbox", method: "balance", jobs: 412, costMicros: 4_870_000 },
+  { provider: "boat", method: "subscription", jobs: 96, costMicros: 2_310_000 },
+  { provider: "boat", method: "balance", jobs: 74, costMicros: 1_410_000 },
 ];
 
 /** A month's sample spend: this month's rows, scaled for earlier months. `?sample=empty-spend` has none. */

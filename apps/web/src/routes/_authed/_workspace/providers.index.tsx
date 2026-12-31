@@ -37,11 +37,10 @@ import {
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
-import { splitProviders, Switcher } from "@/features/providers-proto/data";
-import { DirectionA, DirectionB, DirectionC } from "@/features/providers-proto/views";
+import { type ProtoVersion, ProvidersProto } from "@/features/providers-proto/views";
+import { Switcher } from "@/features/providers-proto/data";
 
-const VERSIONS = ["a", "b", "c", "today"] as const;
-type Version = (typeof VERSIONS)[number];
+const VERSIONS = ["d", "e", "f", "today"] as const;
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -63,7 +62,7 @@ const PER_OPTIONS = [
   { value: "week", label: "Weekly" },
 ] as const;
 
-type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: Version };
+type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: ProtoVersion; funds?: "none" };
 
 // Daily, with weekly to pick once a range holds two weeks to compare; hourly over a day or two,
 // where a point a day would say little.
@@ -84,6 +83,7 @@ const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
   // The default first: optionParam drops it, so the URL only ever holds `?per=week`.
   per: optionParam(search.per, ["day", "week"] as const),
   v: optionParam(search.v, VERSIONS),
+  funds: search.funds === "none" ? "none" : undefined,
 });
 
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
@@ -146,33 +146,31 @@ function ProvidersPage() {
     setSearch(toSearch(next));
   }
 
-  const v = search.v ?? "a";
+  const v = search.v ?? "d";
+  const noFunds = search.funds === "none";
   const switcher = (
-    <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next as Version, "a") })} />
+    <Switcher
+      v={v}
+      onPick={(next) => setSearch({ v: unlessDefault(next, "d") })}
+      noFunds={noFunds}
+      onFunds={() => setSearch({ funds: noFunds ? undefined : "none" })}
+    />
   );
-  if (v !== "today") {
-    const Direction = { a: DirectionA, b: DirectionB, c: DirectionC }[v];
+  if (v !== "today")
     return (
       <>
-        <Direction
-          {...splitProviders({
-            overview,
-            connected,
-            setup,
-            operator: isOperator(user),
-            modal: modalOn,
-            balance: apiOn,
-          })}
-          overview={overview}
+        <ProvidersProto
+          v={v}
           setup={setup}
-          rangePicker={
-            <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
-          }
+          installed={installed}
+          ranOn={ranOn}
+          operator={isOperator(user)}
+          modal={modalOn}
+          balance={apiOn ? (noFunds ? 0 : (balance?.balanceMicros ?? null)) : undefined}
         />
         {switcher}
       </>
     );
-  }
 
   return (
     <section>
