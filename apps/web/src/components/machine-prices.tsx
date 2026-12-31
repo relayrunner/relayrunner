@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 // ran on are marked.
 
 // One colour per system, the same in both views' legends.
-const PLATFORM_COLORS: Record<CatalogRow["platform"], string> = {
+export const PLATFORM_COLORS: Record<CatalogRow["platform"], string> = {
   linux: "var(--job-test)",
   arm: "var(--job-lint)",
   windows: "var(--job-build)",
@@ -60,12 +60,12 @@ function jobsByKey(provider: string, runners: ProviderRunner[]) {
   return jobs;
 }
 
-interface Cell extends CatalogRunner {
+export interface Cell extends CatalogRunner {
   jobs: number;
 }
 
 /** The catalog with each runner's jobs, and the vCPU columns the grid shows. */
-function layout(provider: string, catalog: CatalogRow[], runners: ProviderRunner[]) {
+export function layout(provider: string, catalog: CatalogRow[], runners: ProviderRunner[]) {
   const jobs = jobsByKey(provider, runners);
   const rows = catalog.map((row) => ({
     ...row,
@@ -94,7 +94,7 @@ function layout(provider: string, catalog: CatalogRow[], runners: ProviderRunner
 }
 
 /** Where each of a row's runners goes in the grid, by column. */
-function placed(cells: Cell[], columns: number[]) {
+export function placed(cells: Cell[], columns: number[]) {
   const slots: (Cell | null)[] = columns.map(() => null);
   const sizes = cells.map((cell) => cell.size?.vcpus);
   const bySize =

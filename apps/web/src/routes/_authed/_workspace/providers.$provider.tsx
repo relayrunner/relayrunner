@@ -75,11 +75,25 @@ import {
 import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { UsageMethods } from "@/features/provider/usage-methods";
+import { DirectionA } from "@/features/provider-proto/a";
+import { DirectionB } from "@/features/provider-proto/b";
+import { DirectionC } from "@/features/provider-proto/c";
+import { EvaluateButton, type ProtoProps } from "@/features/provider-proto/shared";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
+// The prototype's directions (?v=), and today's page to compare with.
+const DIRECTIONS = [
+  { value: "a", label: "A", body: DirectionA },
+  { value: "b", label: "B", body: DirectionB },
+  { value: "c", label: "C", body: DirectionC },
+  { value: "today", label: "Today", body: null },
+] as const;
+type Direction = (typeof DIRECTIONS)[number]["value"];
+
 type ProviderSearch = RangeSearch & {
+  v?: Direction;
   view?: ProviderView;
   prices?: PriceView;
   chart?: TrendMetric;
@@ -102,6 +116,10 @@ type ProviderView = (typeof TABS)[number]["value"];
 // The tab (`?view=`, Overview without), the range, `?prices=chart` when Machine prices shows its
 // chart, and the trend chart's metric and percentile when they aren't queue wait at P50.
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
+  v: optionParam(
+    search.v,
+    DIRECTIONS.map((d) => d.value),
+  ),
   view: viewOf(TABS, search.view),
   ...rangeParams.validateSearch(search),
   prices: optionParam(
@@ -189,6 +207,102 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
+  }
+
+  // Kept for the tab, so another provider's page opens in the same direction.
+  if (search.v) sessionStorage.setItem("proto-direction", search.v);
+  const picked = search.v ?? sessionStorage.getItem("proto-direction") ?? "a";
+  const direction = DIRECTIONS.find((d) => d.value === picked) ?? DIRECTIONS[0];
+  const switcher = (
+    <nav
+      aria-label="Prototype direction"
+      className="fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 gap-1 rounded-full border bg-popover p-1 text-sm shadow-lg"
+    >
+      {DIRECTIONS.map((d) => (
+        <Link
+          key={d.value}
+          to="."
+          search={{ v: d.value } as never}
+          resetScroll={false}
+          className={cn(
+            "rounded-full px-3 py-1",
+            d === direction ? "bg-foreground text-background" : "text-muted-foreground",
+          )}
+        >
+          {d.label}
+        </Link>
+      ))}
+    </nav>
+  );
+  if (direction.body) {
+    const Body = direction.body;
+    const manager = canManage(current.role);
+    const proto: ProtoProps = {
+      report,
+      catalog,
+      range,
+      rangePicker: <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />,
+      fresh: notSetUp,
+      evaluable,
+      manager,
+      status,
+      stepCount: setup?.steps.length ?? 0,
+      keyConnected: setup?.modal?.connected ?? false,
+      os: relayOs(catalog),
+      reconnect: status?.rejected ? (
+        <ReconnectBanner
+          provider={provider}
+          status={status}
+          signIn={!!setup && (setup.signIn as string[]).includes(provider)}
+          manager={manager}
+        />
+      ) : null,
+      connection: (
+        <ConnectionTab
+          workspaceId={current.workspace.id}
+          provider={provider}
+          setup={setup}
+          ran={report.jobs > 0 || !unused}
+          manager={manager}
+          account={current.installations[0]}
+          onConnection={update}
+          onModal={updateModal}
+          onDisconnected={reload}
+        />
+      ),
+      managing: search.view === "connection",
+      onManage: (open) => setSearch({ view: open ? "connection" : undefined }),
+    };
+    return (
+      <section className="@container/provider grid grid-cols-1 gap-8 pb-12">
+        <Link
+          to="/providers"
+          className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground"
+        >
+          <ArrowLeftIcon aria-hidden className="size-4" />
+          Providers
+        </Link>
+        <header
+          className={cn(
+            "flex items-center justify-between gap-3",
+            direction.value === "b" && "max-w-4xl",
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-3">
+            <span className={cn(TILE, "size-11 rounded-[10px] [&_svg]:scale-150", tile)}>
+              {icon}
+            </span>
+            <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+            <span className="max-sm:hidden">
+              <TrustLabel provider={info} />
+            </span>
+          </div>
+          {evaluable && manager && <EvaluateButton provider={provider} />}
+        </header>
+        <Body {...proto} />
+        {switcher}
+      </section>
+    );
   }
 
   return (
@@ -361,6 +475,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           </div>
         )}
       </div>
+      {switcher}
     </section>
   );
 }
