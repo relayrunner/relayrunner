@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/hero-dark.png">
-  <img alt="GitHub Actions jobs go through relayrunner to the first free runner in your order: your machines, self-hosted runners, Blacksmith, then GitHub-hosted." src=".github/readme/hero-light.png">
+  <img alt="GitHub Actions jobs go through relayrunner to your own machines, GitHub-hosted runners and the runner clouds you connect, such as Blacksmith, Depot and Boat." src=".github/readme/hero-light.png">
 </picture>
 
 <h1>RelayRunner</h1>
@@ -80,6 +80,13 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 ## The dashboard
 
+**Overview.** See how many jobs ran, how long they took and waited, what they cost and where they went.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/readme/overview-dark.png">
+  <img alt="The Overview page for the past 30 days: jobs, median job time and queue wait, CI spend and what routing saved, with charts, each provider's share of jobs and spend, and the top signals." src=".github/readme/overview-light.png">
+</picture>
+
 **Runners.** See what's running and queued right now, which runners are busy, and anything that needs you, like an offline machine with a job waiting.
 
 <picture>
@@ -91,7 +98,7 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/router-dark.png">
-  <img alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith, Groundbox and Checklane each with a $0 spend cap so they stop at their included or free minutes, then BerryBox, pay as you go, with a $10 spend cap." src=".github/readme/router-light.png">
+  <img alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith and Groundbox each with a $0 cap so they stop at their included or free minutes, then BerryBox with a $10 cap, then Depot with no cap." src=".github/readme/router-light.png">
 </picture>
 
 **History.** See every run and job, where it ran and how long it waited. A failed job shows the failing step, its log and whether a re-run will likely help.
@@ -105,7 +112,7 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/performance-dark.png">
-  <img alt="The Performance page's runner table: jobs, median wait and run time per runner, with a MacBook Pro 2.7 times faster than ubuntu-latest." src=".github/readme/performance-light.png">
+  <img alt="The Performance page's runner table: jobs, median wait and run time per runner, with a self-hosted Linux machine 1.8 times faster than ubuntu-latest." src=".github/readme/performance-light.png">
 </picture>
 
 **Signals.** Find what makes your CI slow or costly, such as long runner waits and flaky jobs.
