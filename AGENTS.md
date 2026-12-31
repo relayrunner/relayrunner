@@ -33,6 +33,10 @@ Test files share one module graph per Vitest worker (`vitest.config.ts`), so a t
 
 The API answers every failure with a code from `@relayrunner/errors`: `throw new AppError("CODE")` in a route, and add new codes to `packages/errors/src/codes.ts` rather than returning a string. See [packages/errors/README.md](packages/errors/README.md).
 
+## API changes
+
+The dashboard and the API deploy apart, and an open tab keeps its old code until its next page change, so the API always answers some older dashboards. Keep a change to a route the dashboard calls working with the dashboard that's live before it: add a field rather than rename or remove one, and accept a request without a new one. Remove the old shape in a later PR, once the dashboard has stopped using it. The CLI and the Mac app stay old for longer, so the same goes for their routes, with more time.
+
 ## Feature flags
 
 Ship changes on for everyone, without a flag. Each flag adds friction: someone has to create it, turn it on and retire it. Changing what people see or how their CI behaves isn't a reason by itself. Add a Cloudflare Flagship flag only for a specific reason, such as a feature that takes several PRs and would look broken until the last one, a trial with a few workspaces first, or a change you must be able to turn off faster than a deploy. Say the reason in the PR. Then guard both the API and the dashboard, following [docs/feature-flags.md](docs/feature-flags.md). Don't create or change flags in Flagship unless a maintainer asks.

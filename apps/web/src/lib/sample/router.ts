@@ -146,12 +146,17 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
-  // A workspace with no runner cloud's GitHub App, using them through the balance only
-  // (?sample=balance-only).
-  if (sample === "balance-only")
+  // The Balance step between the free minutes and GitHub's paid ones (?sample=balance).
+  if (sample === "balance")
     return {
       order: {
-        steps: [{ key: "groundbox" }, { key: "boat" }, { key: "machine" }, { key: "github" }],
+        steps: [
+          { key: "machine" },
+          { key: "blacksmith", limit: { percent: 100 } },
+          { key: "github", limit: { percent: 100 } },
+          { key: "balance" },
+          { key: "github" },
+        ],
       },
       isDefault: false,
     };
@@ -230,10 +235,10 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
       },
       isDefault: false,
     };
-  // A partner provider step whose hold the balance doesn't cover (lib/sample/balance.ts).
+  // A Balance step whose hold the balance doesn't cover (lib/sample/balance.ts).
   if (sample === "low-balance")
     return {
-      order: { steps: [{ key: "machine" }, { key: "mock" }, { key: "github" }] },
+      order: { steps: [{ key: "machine" }, { key: "balance" }, { key: "github" }] },
       isDefault: false,
     };
   if (sample === "enterprise" || sample === "personal")
@@ -274,7 +279,7 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
     };
   const free = sampleFreeMinutes(
     provider,
-    sample !== `no-${provider}` && sample !== "balance-only",
+    sample !== `no-${provider}`,
     reportedDays[provider] ?? resetDays[provider],
   );
   if (provider !== "blacksmith" || free.status !== "ok") return free;

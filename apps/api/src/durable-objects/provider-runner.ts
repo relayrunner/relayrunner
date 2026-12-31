@@ -28,7 +28,11 @@ import {
   providerLeasePrice,
   newRequestId,
 } from "../providers/compute/provider-api.ts";
-import { providerConnection, type ProviderConnection } from "../providers/compute/adapters.ts";
+import {
+  adapterOf,
+  providerConnection,
+  type ProviderConnection,
+} from "../providers/compute/adapters.ts";
 import {
   recordRequest,
   requestPrice,
@@ -181,6 +185,8 @@ interface State {
   // Oldest first. Usually one; a job that queues after the first runner was cancelled, or a
   // re-run of a job on the same label, adds another.
   requests: Request[];
+  // How many runners were named on the label, so jobs that queue together get a runner name each.
+  named?: number;
   // The route (route()): the hold placed at the pick, until the first request takes it.
   routeHold?: string;
   // Jobs on the label that ended before their `queued` reached us (the webhook queue can deliver
@@ -197,6 +203,9 @@ export const cancelRetryMs = (tries: number) =>
 /** When to read usage again, `sinceDone` after the runner was done. */
 export const usageRetryMs = (sinceDone: number) =>
   sinceDone < 60 * 60_000 ? 5 * 60_000 : 60 * 60_000;
+
+/** The runner hasn't taken a job yet, as far as we know. */
+const pending = (request: Request) => request.phase === "starting" || request.phase === "waiting";
 
 const sameName = (a: string | null | undefined, b: string) =>
   !!a && a.toLowerCase() === b.toLowerCase();
@@ -238,7 +247,7 @@ export class ProviderRunner extends AppObject {
       { holdId: routeHold, requestId: null },
       priced.price,
       at,
-      false,
+      true,
     );
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     await this.write({ job, requests: [], routeHold });
@@ -288,7 +297,7 @@ export class ProviderRunner extends AppObject {
     if (this.lateStarts.has(queued.jobId)) return;
     this.lateStarts.add(queued.jobId);
     try {
-      await this.lateStart(state, queued);
+      await this.lateStart(state.job, queued);
     } finally {
       this.lateStarts.delete(queued.jobId);
     }
@@ -296,9 +305,10 @@ export class ProviderRunner extends AppObject {
 
   /** GitHub handed a runner on the label its job. */
   async inProgress(jobId: number, runnerName: string | null): Promise<void> {
-    const request = await this.find(jobId, runnerName);
+    const { request, unserved } = await this.taken(jobId, runnerName);
     if (request && (request.phase === "waiting" || request.phase === "starting"))
       await this.online(request, Date.now());
+    if (unserved) await this.queued(unserved);
   }
 
   /** A job on the label finished, or was cancelled before it started. */
@@ -308,9 +318,20 @@ export class ProviderRunner extends AppObject {
     runnerName: string | null,
     times: JobTimes = { startedAt: null, completedAt: null },
   ) {
+    const { request, unserved } = await this.taken(jobId, runnerName);
+    await this.finished(request, jobId, conclusion, runnerName, times);
+    if (unserved) await this.queued(unserved);
+  }
+
+  private async finished(
+    request: Request | null,
+    jobId: number,
+    conclusion: string | null,
+    runnerName: string | null,
+    times: JobTimes,
+  ) {
     const state = await this.read();
     if (!state) return;
-    const request = await this.find(jobId, runnerName);
     // Its `queued` hasn't reached us yet: remember the job, so that `queued` starts nothing.
     if (!request) {
       if (runnerName || state.ended?.includes(jobId)) return;
@@ -454,7 +475,7 @@ export class ProviderRunner extends AppObject {
     const { price } = priced;
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
-    const hold = await this.leaseHold(job, requestId, price, startedAt, !!queued);
+    const hold = await this.leaseHold(job, requestId, price, startedAt);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     let listedPriceId: string;
     try {
@@ -516,9 +537,14 @@ export class ProviderRunner extends AppObject {
     const state = (await this.read()) ?? { job, requests: [] };
     // A cancellation can arrive while GitHub registers the runner or D1 records the lease.
     // Until this write, completed() records the job in ended instead of cancelling a request.
-    if (state.ended?.includes(queued.jobId)) {
+    // Another job's runner on the label can take this one in that time too (taken()).
+    const ended = state.ended?.includes(queued.jobId);
+    if (ended || state.requests.some((r) => r.job?.jobId === queued.jobId)) {
       await this.releaseHold(requestId, Date.now());
-      await updateRequest(db, requestId, { state: "cancelled", cancelReason: "job_cancelled" });
+      await updateRequest(db, requestId, {
+        state: "cancelled",
+        cancelReason: ended ? "job_cancelled" : "job_taken",
+      });
       return null;
     }
     await this.write({ ...state, requests: [...state.requests, request] });
@@ -568,12 +594,13 @@ export class ProviderRunner extends AppObject {
     // Every answer but a 202 is followed by a DELETE, so a start the provider half made is
     // stopped; only a lease it already cancelled isn't. No answer: it may have started anyway.
     const unanswered = refused.outcome === "no_answer";
-    await this.patch(requestId, () => ({
+    await this.patch(requestId, (current) => ({
       phase: "done",
       deadlineAt: undefined,
       ...(!leaseCancelled(result) && {
         cancel: {
-          reason: unanswered ? ("not_online" as const) : ("not_needed" as const),
+          // The job can end before the provider answers, which is then why it's cancelled.
+          reason: current.cancel?.reason ?? (unanswered ? "not_online" : "not_needed"),
           firstAt: answeredAt,
           nextAt: answeredAt,
           tries: 0,
@@ -598,13 +625,7 @@ export class ProviderRunner extends AppObject {
 
   // The request's hold: the route's, linked to the request, when the route still has one; else a
   // new one, placed only if the balance covers it.
-  private async leaseHold(
-    job: LabelJob,
-    requestId: string,
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
-    at: number,
-    late: boolean,
-  ) {
+  private async leaseHold(job: LabelJob, requestId: string, price: MachinePrice, at: number) {
     const state = await this.read();
     if (state?.routeHold) {
       const routeHold = state.routeHold;
@@ -612,7 +633,7 @@ export class ProviderRunner extends AppObject {
       const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
       if (linked) return { amountMicros: 0 };
     }
-    return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at, late);
+    return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at);
   }
 
   // The price a lease for the job gets now: the cheapest listed price in the provider's price file
@@ -641,12 +662,13 @@ export class ProviderRunner extends AppObject {
   }
 
   // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
+  // Only a pick checks the provider's room: a job already queued on the label can't go elsewhere.
   private async placeLeaseHold(
     job: LabelJob,
     keys: { holdId: string; requestId: string | null },
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
+    price: MachinePrice,
     at: number,
-    late: boolean,
+    atPick = false,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
     const hold = await placeHold(createDb(this.env.DB), {
       ...keys,
@@ -654,7 +676,9 @@ export class ProviderRunner extends AppObject {
       provider: job.provider,
       label: job.label,
       amountMicros: holdMicros(price),
+      vcpus: price.shape.cpus ?? job.cpus,
       at,
+      ...(atPick && { maxVcpus: adapterOf(job.provider)?.maxVcpus }),
     }).catch((error: unknown) => {
       log.warn("provider_api.hold_failed", "couldn't place a hold", {
         provider: job.provider,
@@ -668,23 +692,27 @@ export class ProviderRunner extends AppObject {
     // more than it held), so placing one, or finding it doesn't fit, is when a refill may be due.
     autoTopUpSoon(this.env, (promise) => this.ctx.waitUntil(promise), job.workspaceId);
     if (hold.placed) return { amountMicros: hold.amountMicros };
-    log.info("provider_api.hold", "the balance can't cover a hold", {
+    log.info("provider_api.hold", "couldn't place a hold", {
       provider: job.provider,
       label: job.label,
       workspaceId: job.workspaceId,
-      late,
+      why: hold.why,
+      late: !atPick,
     });
-    return { refused: { outcome: "balance_low" } };
+    return {
+      refused:
+        hold.why === "balance_low"
+          ? { outcome: "balance_low" }
+          : { outcome: "full", code: "vcpu_limit" },
+    };
   }
 
   // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
   // the label: asks the provider for a runner for it now. One it can't get is ended and its relay
   // re-run on the next runner in the order.
-  private async lateStart(state: State, queued: QueuedOnLabel) {
-    const { job } = state;
+  private async lateStart(job: LabelJob, queued: QueuedOnLabel) {
     const db = createDb(this.env.DB);
-    // A route's first runner takes the label's own name; a re-run's gets a numbered one.
-    const name = state.requests.length ? `${job.label}-${state.requests.length + 1}` : job.label;
+    const name = await this.runnerName(job.label);
     let token: string | undefined;
     let runner: MintedRunner | undefined;
     let answer: StartAnswer;
@@ -725,6 +753,16 @@ export class ProviderRunner extends AppObject {
       queued,
       `the provider refused a runner for the job (${answer.refused.outcome})`,
     );
+  }
+
+  // The label's first runner takes its name and later ones, for a re-run or a matrix whose legs share
+  // the label, a numbered one. Counted before the runner is made, since GitHub refuses a second
+  // runner with the same name.
+  private async runnerName(label: string) {
+    const state = (await this.read())!;
+    const named = state.named ?? state.requests.length;
+    await this.write({ ...state, named: named + 1 });
+    return named ? `${label}-${named + 1}` : label;
   }
 
   // The start call never came back: settle it as unanswered.
@@ -1167,14 +1205,31 @@ export class ProviderRunner extends AppObject {
       );
   }
 
-  // The request a webhook is about: by its job, else by the runner GitHub named.
-  private async find(jobId: number, runnerName: string | null) {
+  // The request a webhook is about: the runner GitHub named, else the one started for the job.
+  // Jobs that share the label can get each other's runners, since GitHub gives a job to any runner
+  // with its label. The two requests then swap jobs. When the job has no runner of its own to swap,
+  // the one this runner was started for is left without: `unserved`, for the caller to start one.
+  private async taken(
+    jobId: number,
+    runnerName: string | null,
+  ): Promise<{ request: Request | null; unserved?: QueuedOnLabel }> {
     const state = await this.read();
-    return (
-      state?.requests.find((r) => r.job?.jobId === jobId) ??
-      state?.requests.find((r) => sameName(runnerName, r.runnerName)) ??
-      null
-    );
+    const own = state?.requests.find((r) => r.job?.jobId === jobId);
+    const ran = state?.requests.find((r) => sameName(runnerName, r.runnerName));
+    if (!state || !ran || ran === own || !pending(ran)) return { request: ran ?? own ?? null };
+    const before = ran.job;
+    const swap = own && pending(own) ? own : null;
+    const request = { ...ran, job: { ...(own?.job ?? before!), jobId } };
+    await this.write({
+      ...state,
+      requests: state.requests.map((r) =>
+        r === ran ? request : r === swap ? { ...r, job: before } : r,
+      ),
+    });
+    const db = createDb(this.env.DB);
+    await updateRequest(db, request.requestId, { jobId });
+    if (swap) await updateRequest(db, swap.requestId, { jobId: before?.jobId ?? null });
+    return { request, ...(!swap && before && { unserved: before }) };
   }
 
   private async read() {

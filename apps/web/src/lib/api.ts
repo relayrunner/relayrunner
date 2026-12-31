@@ -1,4 +1,5 @@
 import { AppError, parseError } from "@relayrunner/errors";
+import { noteBuild } from "@/lib/build";
 
 let errorListener: ((error: AppError, path: string) => void) | undefined;
 
@@ -27,6 +28,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
     ...init,
     headers: { "content-type": "application/json", ...init?.headers },
   });
+  noteBuild(res);
   if (res.type === "opaqueredirect") {
     const error = new AppError("ACCESS_REQUIRED");
     errorListener?.(error, path);

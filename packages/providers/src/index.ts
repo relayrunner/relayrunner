@@ -339,6 +339,7 @@ export {
   twoVcpuMinute,
 } from "./plans.ts";
 export {
+  BALANCE_KEY,
   isApiProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,

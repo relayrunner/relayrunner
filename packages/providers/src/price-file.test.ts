@@ -17,7 +17,7 @@ import {
   type StoredPriceFile,
   withListedPrices,
 } from "./price-file.ts";
-import { BASE_BOOK, dayMs, listRate } from "./prices.ts";
+import { BASE_BOOK, dayMs, listRate, ratePrices } from "./prices.ts";
 import { cheapestFit } from "./lease-price.ts";
 
 // The machine prices a file lists on `day`, stored from one read: null when it isn't version 2 or
@@ -434,6 +434,14 @@ describe("our own copy of a price file", () => {
     const file = priceFileOf(CATALOG[id].prices!)!;
     expect(listedPrices(JSON.stringify(file))).toHaveLength((file.prices as unknown[]).length);
     expect(catalogPriceFile(id)?.prices).toHaveLength((file.prices as unknown[]).length);
+  });
+
+  test("keeps the machines Ubicloud only leases off its price pages, not from leases", () => {
+    const stored = catalogPriceFile("ubicloud")!;
+    const vms = machinePricesOf(stored.prices.map(({ price }) => price));
+    expect(vms.map(({ shape }) => shape.cpus)).toEqual([2, 4, 8, 16, 30, 60]);
+    const pages = [listedRatePrices(stored), ratePrices(BASE_BOOK, "ubicloud")];
+    for (const page of pages) expect(page.map(({ per }) => per)).toEqual(["vcpu", "vcpu"]);
   });
 
   test.each(copies)("%s's copy prices each rate as the book does", (id) => {

@@ -7,7 +7,6 @@ import {
   freeMinutesUnit,
 } from "./free-minutes";
 import { runsOutAt } from "./minutes-pace";
-import { viaBalance } from "./usage-methods";
 
 /** One provider's included or free minutes this month, or null `minutes` when they couldn't be read. */
 export type MinutesLeft = {
@@ -29,14 +28,13 @@ export type MinutesLeft = {
 const NOTHING_TO_COUNT: FreeMinutesReason[] = ["not_connected", "not_synced", "no_free_minutes"];
 
 /**
- * The included and free minutes of the providers in a runner order, in its order. A provider paid
- * from the balance is left out, since its free minutes don't apply, and so is one with none to count.
+ * The included and free minutes of the providers in a runner order, in its order.
+ * A provider with none to count is left out.
  */
 export function minutesLeft(
   keys: RunnerKey[],
   free: FreeMinutesByProvider,
   accounts: AccountUsage[],
-  installedApps: readonly string[] | null,
   now: number,
 ): MinutesLeft[] {
   return [...new Set(keys)].flatMap((key): MinutesLeft[] => {
@@ -56,7 +54,7 @@ export function minutesLeft(
         const outAt = runsOutAt(used, quota, cycleStart, resetsAt, now, projection?.runsOutAt);
         return { ...row, minutes: { used, quota, outAt, resetsAt } };
       });
-    if (!isFreeMinutesProvider(key) || viaBalance(key, installedApps)) return [];
+    if (!isFreeMinutesProvider(key)) return [];
     const minutes = free[key];
     const unit = freeMinutesUnit(key);
     const row = { id: key, key, label, unit: unit === "min" ? null : unit };

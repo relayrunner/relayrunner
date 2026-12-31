@@ -1230,8 +1230,15 @@
     {
       "idx": 175,
       "version": "6",
-      "when": 1800144000001,
-      "tag": "20270117010000_rollup_usage_sent",
+      "when": 1800230400000,
+      "tag": "20270118000000_balance_hold_vcpus",
+      "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "6",
+      "when": 1800230400001,
+      "tag": "20270118010000_rollup_usage_sent",
       "breakpoints": true
     }
   ]

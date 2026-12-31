@@ -315,3 +315,20 @@ describe("jobNames", () => {
     expect(jobNames(["a", "b", "c", "d", "e"])).toBe("a, b and 3 more");
   });
 });
+
+test("a GitHub account past its minutes and budget says so", () => {
+  const spent = walk({
+    step: "depot",
+    skipped: [
+      {
+        key: "github",
+        reason: "github_budget_spent",
+        githubBudget: { account: "acme", usedMinutes: 2004, quotaMinutes: 2000, budgetUsd: 0 },
+      },
+    ],
+  });
+  expect(walkSummary(spent)?.text).toContain("GitHub minutes and budget used up");
+  expect(walkLines(spent, "depot-ubuntu-24.04")[0]?.text).toBe(
+    "acme has used its 2,000 included minutes, and its $0 GitHub budget stops more",
+  );
+});

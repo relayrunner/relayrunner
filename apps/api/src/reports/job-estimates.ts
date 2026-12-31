@@ -39,6 +39,7 @@ import {
   SKIPS_PUBLIC_REPOS,
 } from "@relayrunner/providers";
 import {
+  BALANCE_KEY,
   isLeaseProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,
@@ -684,6 +685,8 @@ function runnerOn(
   const labels = job.inputs?.[key] ?? [];
   if (key === "machine")
     return labels.length === 0 || isPublic ? null : laneOf(MACHINE_LABELS, null, isPublic);
+  // Balance chooses its provider at the pick, so there's no one runner to estimate from.
+  if (key === BALANCE_KEY) return null;
   if (isSandboxProvider(key)) {
     if (labels.length === 0 || isPublic) return null;
     return ranOn() ?? sandboxFor(job, key, size);

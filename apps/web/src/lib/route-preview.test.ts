@@ -147,12 +147,6 @@ describe("previewRoute", () => {
       previewRoute(blacksmith, [], [], { blacksmith: { ...synced, readAt } }, { now }).steps[0];
     expect(behind("2026-11-30T11:00:00Z")?.state).toBe("next");
     expect(behind("2026-11-30T03:00:00Z")?.skip).toBe("Skipped · usage unknown");
-    // Paid from the balance, the provider's own free minutes don't count.
-    const groundbox = [
-      { key: "groundbox" as const, limit: { percent: 80, strict: true as const } },
-    ];
-    const paid = previewRoute(groundbox, [], [], {}, { viaBalance: () => true });
-    expect(paid.steps[0]?.state).toBe("next");
   });
 
   test("nothing takes the job when every step passes it on", () => {

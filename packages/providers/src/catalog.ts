@@ -12,7 +12,7 @@ import {
   type ProviderInfo,
 } from "./index.ts";
 import { ADAPTER_IDS } from "@relayrunner/provider-catalog";
-import { isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
+import { BALANCE_KEY, isApiProvider, isSandboxProvider } from "./sandbox-ids.ts";
 
 /**
  * Whether users are offered a provider. Live: listed on the Providers page. Hidden: recognised
@@ -84,6 +84,16 @@ export const usageMethodOn = (
   provider: Pick<CatalogProvider, "methods"> | undefined,
   method: UsageMethod,
 ) => provider?.methods[method] === true;
+
+/**
+ * The providers the Balance step sends jobs to, in the order the Router tries them: every one whose
+ * Balance method is on (Admin › Providers), in the list's order, with the mock last since it's only
+ * for testing.
+ */
+export function balanceStepProviders(catalog: readonly CatalogProvider[]): CatalogProvider[] {
+  const on = catalog.filter((p) => p.status !== "off" && usageMethodOn(p, "balance"));
+  return [...on.filter((p) => p.id !== "mock"), ...on.filter((p) => p.id === "mock")];
+}
 
 /** A year and month, as YYYY-MM. */
 export const YEAR_MONTH = /^(19|20)\d\d-(0[1-9]|1[0-2])$/;
@@ -333,13 +343,12 @@ export function prefixProblem(
 }
 
 /**
- * The method a runner order step uses its provider: a Provider API provider runs on RelayRunner's
- * account and the balance, a sandbox provider on the workspace's connected key, and a hosted one
- * on the workspace's own subscription through its labels. Machines and GitHub have none.
+ * The method a runner order step uses its provider: a sandbox provider runs on the workspace's
+ * connected key, and a hosted one on the workspace's own subscription through its labels. Machines
+ * and GitHub have none, and neither does Balance, which checks each of its providers at the pick.
  */
 export function stepMethod(key: string): UsageMethod | null {
-  if (key === "machine" || key === "github") return null;
-  if (isApiProvider(key)) return "balance";
+  if (key === "machine" || key === "github" || key === BALANCE_KEY) return null;
   if (isSandboxProvider(key)) return "byok";
   return "subscription";
 }

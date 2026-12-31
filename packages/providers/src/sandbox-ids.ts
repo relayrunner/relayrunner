@@ -18,5 +18,11 @@ export const isSandboxProvider = (key: string): key is SandboxProviderId =>
 export const API_PROVIDER_IDS = ["mock", "pcplace"] as const satisfies readonly SandboxProviderId[];
 export type ApiProviderId = (typeof API_PROVIDER_IDS)[number];
 
+/**
+ * The Balance step: jobs paid from the workspace's balance, where RelayRunner chooses the provider.
+ * It's a step in the runner order, not a provider: its jobs' labels name the provider they went to.
+ */
+export const BALANCE_KEY = "balance";
+
 export const isApiProvider = (key: string): key is ApiProviderId =>
   (API_PROVIDER_IDS as readonly string[]).includes(key);

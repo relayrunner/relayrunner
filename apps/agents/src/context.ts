@@ -31,8 +31,8 @@ export const workspaceArg = z
     "Which workspace, by id or name (see list_workspaces). Needed only when this connection reads more than one.",
   );
 
-/** A runner cloud: every provider but self-hosted and GitHub-hosted, which have nothing to connect. */
-export const cloudArg = z.enum(RUNNER_KEYS).exclude(["machine", "github"]);
+/** A runner cloud: every provider but self-hosted, GitHub-hosted and Balance, which have nothing to connect. */
+export const cloudArg = z.enum(RUNNER_KEYS).exclude(["machine", "github", "balance"]);
 
 export const repositoryArg = z
   .string()

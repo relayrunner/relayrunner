@@ -188,7 +188,7 @@ describe("ProviderAccounts", () => {
       expect(readAccount).toHaveBeenCalledTimes(3);
     });
 
-    test("what was in use counts for 2 minutes, credit for 10, and the limit for good", async () => {
+    test("what was in use counts for 2 minutes, credit for 10, and the limit for a day", async () => {
       readAccount.mockRejectedValue(new ProviderApiError("503 from depot"));
       at(119);
       expect((await limits())?.rooms).toEqual([jobs(18), account.rooms![1]]);
@@ -196,10 +196,27 @@ describe("ProviderAccounts", () => {
       expect((await limits())?.rooms).toEqual([account.rooms![1], jobs()]);
       at(601);
       expect(await limits()).toEqual({ rooms: [jobs()], old: true });
-      at(7 * 86_400);
+      at(86_399);
       accounts = new ProviderAccounts(env, state.ctx.storage as never);
       expect(await limits()).toEqual({ rooms: [jobs()], old: true });
       expect(withoutAccount).not.toHaveBeenCalled();
+      at(86_400);
+      accounts = new ProviderAccounts(env, state.ctx.storage as never);
+      expect(await limits()).toEqual(oneJob);
+    });
+
+    test("an unchanged limit's day starts again when it's read, stored once an hour", async () => {
+      const put = vi.spyOn(state.ctx.storage, "put");
+      at(3_599);
+      await limits();
+      expect(put).not.toHaveBeenCalled();
+      at(3_700);
+      await limits();
+      expect(put).toHaveBeenCalledOnce();
+      readAccount.mockRejectedValue(new ProviderApiError("503 from depot"));
+      at(86_401);
+      accounts = new ProviderAccounts(env, state.ctx.storage as never);
+      expect(await limits()).toEqual({ rooms: [jobs()], old: true });
     });
 
     test("a limit on only some repos isn't kept past what was in use", async () => {

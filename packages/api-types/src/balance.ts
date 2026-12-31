@@ -6,13 +6,8 @@ export interface Balance {
   balanceMicros: number;
   /** Millionths of a US dollar set aside for partner runners that haven't finished yet. */
   heldMicros: number;
-  /** What a new runner can use: the balance minus what's held. */
+  /** What a new runner can use: the balance minus what's held. At zero the Router skips Balance. */
   spendableMicros: number;
-  /**
-   * Partner providers whose hold the spendable balance doesn't cover right now, so the Router
-   * skips their steps.
-   */
-  lowFor: string[];
   /** The smallest and largest top-up, in whole US dollars. */
   minTopUpUsd: number;
   maxTopUpUsd: number;

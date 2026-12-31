@@ -89,6 +89,34 @@ describe("provider GitHub Apps", () => {
     ).toEqual(["starsling", "latchkey", "berrybox", "celesto", "instabox"]);
   });
 
+  // Each slug read off the App's own page at github.com/apps/<slug>, Dec 30 2026.
+  test.each([
+    ["avrea-organizations", "avrea"],
+    ["bead-run-ci", "bead"],
+    ["beam-runners", "beam"],
+    ["berrybox-ci", "berrybox"],
+    ["celesto-ci", "celesto"],
+    ["checklane", "checklane"],
+    ["depot-managed-runners", "depot"],
+    ["flamewill", "flamewill"],
+    ["heaven-runners", "heaven"],
+    ["homemade-for-github", "homemade"],
+    ["jog-ci", "jog"],
+    ["latchkey-app", "latchkey"],
+    ["luxor-runner", "luxor"],
+    ["monk-ci-runners", "monkci"],
+    ["namespace-managed-runners", "namespace"],
+    ["quiet-robot-runners", "quietrobot"],
+    ["runloft", "runloft"],
+    ["starslingdev", "starsling"],
+    ["tuist", "tuist"],
+    ["ubicloud-managed-runners", "ubicloud"],
+    ["warpbuildbot", "warpbuild"],
+    ["zipline-ci-cd", "zipline"],
+  ])("the App %s is %s's", (slug, provider) => {
+    expect(providersOfAppSlugs([slug])).toEqual([provider]);
+  });
+
   test("no provider apps, no providers", () => {
     expect(providersOfAppSlugs(["beam-runners"])).toEqual(["beam"]);
     expect(providersOfAppSlugs(["quiet-robot-runners"])).toEqual(["quietrobot"]);

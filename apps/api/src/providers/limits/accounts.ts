@@ -27,9 +27,16 @@ const MAX_WAIT_MS = 10 * 60_000;
 const LAST_READING_MS = 10 * 60_000;
 // How long a part that rarely changes is reused.
 const LASTING_MS = 10 * 60_000;
+// How long a stored limit is used after it was last read. The plan can change in the meantime.
+const SAVED_MS = 24 * 60 * 60_000;
+// How often an unchanged limit is stored again, to say it was still read then.
+const SAVE_AGAIN_MS = 60 * 60_000;
 const SAVED_KEY = "provider-limits:";
 
 type CountedRoom = Pick<Exclude<AccountRoom, { unit: "usd" }>, "unit" | "limit">;
+
+/** `at` is when it was last read. */
+type SavedRoom = CountedRoom & { at: number };
 
 interface GoodReading {
   ok: true;
@@ -48,7 +55,7 @@ type Reading =
 /** The job and vCPU limits an account last had, stored so they outlive the Router's memory. */
 interface SavedLimits {
   keySavedAt: number;
-  rooms: CountedRoom[];
+  rooms: SavedRoom[];
 }
 
 /** What's kept of one provider between readings. */
@@ -93,7 +100,7 @@ export class ProviderAccounts {
       if (age < LAST_READING_MS) return { ...withoutOldUse(found, age), old: true };
     }
     const rooms = await this.savedRooms(kept, provider, reading.keySavedAt);
-    if (rooms.length > 0) return { rooms, old: true };
+    if (rooms.length > 0) return { rooms: countedRooms(rooms), old: true };
     return without(
       "read_failed",
       reading.ok ? (limits.planOf?.(reading.account) ?? null) : reading.lastPlan,
@@ -164,22 +171,22 @@ export class ProviderAccounts {
     return shared.reading;
   }
 
-  /** Stores the account's job and vCPU limits when they changed. */
+  /** Stores the account's job and vCPU limits when they changed, or were last stored a while ago. */
   private async save(
     kept: Kept,
     provider: HostedProviderId,
-    { keySavedAt, whole }: GoodReading,
+    { keySavedAt, whole, at }: GoodReading,
     { rooms }: AccountLimits,
   ) {
     // A provider that holds every job doesn't say what room there'd be.
     if (!rooms) return;
-    const now = countedRooms(rooms);
+    const now: SavedRoom[] = countedRooms(rooms).map((room) => ({ ...room, at }));
     // A part that couldn't be read may be the one with a limit.
     if (!whole)
       for (const room of await this.savedRooms(kept, provider, keySavedAt))
         if (!now.some(({ unit }) => unit === room.unit)) now.push(room);
     const saved: SavedLimits = { keySavedAt, rooms: now };
-    if (JSON.stringify(saved) === JSON.stringify(kept.saved)) return;
+    if (kept.saved && sameLimits(saved, kept.saved)) return;
     if (now.length === 0 && !kept.saved) return;
     kept.saved = saved;
     try {
@@ -189,19 +196,23 @@ export class ProviderAccounts {
     }
   }
 
-  /** The limits last stored for the key saved at `keySavedAt`, or for any key when that's unknown. */
+  /**
+   * The limits last stored for the key saved at `keySavedAt`, or for any key when that's unknown,
+   * without those read too long ago.
+   */
   private async savedRooms(
     kept: Kept,
     provider: HostedProviderId,
     keySavedAt: number | null,
-  ): Promise<CountedRoom[]> {
+  ): Promise<SavedRoom[]> {
     try {
       kept.saved ??= await this.storage.get<SavedLimits>(SAVED_KEY + provider);
     } catch (error) {
       log.warn("provider.limits_unsaved", "provider limits not read", { provider, error });
     }
     const { saved } = kept;
-    return saved && [saved.keySavedAt, null].includes(keySavedAt) ? saved.rooms : [];
+    if (!saved || ![saved.keySavedAt, null].includes(keySavedAt)) return [];
+    return saved.rooms.filter(({ at }) => Date.now() - at < SAVED_MS);
   }
 }
 
@@ -209,6 +220,14 @@ const countedRooms = (rooms: AccountRoom[]): CountedRoom[] =>
   rooms.flatMap((room) =>
     room.unit === "usd" || room.someRepos ? [] : [{ unit: room.unit, limit: room.limit }],
   );
+
+const sameLimits = (now: SavedLimits, before: SavedLimits) =>
+  now.keySavedAt === before.keySavedAt &&
+  now.rooms.length === before.rooms.length &&
+  now.rooms.every(({ unit, limit, at }, i) => {
+    const old = before.rooms[i];
+    return unit === old.unit && limit === old.limit && at - old.at < SAVE_AGAIN_MS;
+  });
 
 /**
  * An old reading's limits. Past HOLD_MS the Router no longer adds the jobs it sent since to what the

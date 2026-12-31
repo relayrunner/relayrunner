@@ -8,7 +8,7 @@ import {
   usedPercent,
 } from "@relayrunner/activity";
 import { billsPastQuota } from "@relayrunner/api-types";
-import { type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
+import { BALANCE_KEY, type HostedProviderId, isSandboxProvider } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isFreeMinutesProvider,
@@ -151,8 +151,6 @@ export type PreviewContext = {
   spend?: ProviderSpend | null;
   /** The providers whose GitHub App the org has installed, or null when we can't tell. */
   installedApps?: HostedProviderId[] | null;
-  /** Whether the Router pays for a provider from the balance instead (lib/usage-methods viaBalance). */
-  viaBalance?: (key: string) => boolean;
   now?: Date;
 };
 
@@ -161,12 +159,7 @@ export function previewRoute(
   machines: Machine[] | null,
   accounts: AccountUsage[],
   free: FreeMinutesByProvider = {},
-  {
-    spend = null,
-    installedApps = null,
-    viaBalance = () => false,
-    now = new Date(),
-  }: PreviewContext = {},
+  { spend = null, installedApps = null, now = new Date() }: PreviewContext = {},
 ): RoutePreview {
   const worst = mostUsed(accounts);
   const many = accounts.filter(hasQuota).length > 1;
@@ -179,11 +172,10 @@ export function previewRoute(
   const appMissing = (step: RunnerStep) =>
     step.key !== "machine" &&
     step.key !== "github" &&
+    step.key !== BALANCE_KEY &&
     !isSandboxProvider(step.key) &&
     !!installedApps &&
-    !installedApps.includes(step.key) &&
-    // Without its app, the Router can still lease a machine there and pay from the balance.
-    !viaBalance(step.key);
+    !installedApps.includes(step.key);
   // What sends jobs past a step whether or not one above takes them: turned off, its GitHub App
   // missing, or its own cap used up until the month resets.
   const standingSkip = (step: RunnerStep) =>
@@ -262,12 +254,7 @@ export function previewRoute(
         : "Past the trial's included minutes, so GitHub may refuse jobs";
     } else if (isFreeMinutesProvider(step.key) && "limit" in step && step.limit) {
       const count = free[step.key];
-      if (
-        isStrictLimit(step) &&
-        // Paid from the balance, the provider's own free minutes don't count.
-        !viaBalance(step.key) &&
-        !isUsableCount(count, true, now.getTime())
-      ) {
+      if (isStrictLimit(step) && !isUsableCount(count, true, now.getTime())) {
         takes = false;
         reason = unknownText(label);
         skip = USAGE_UNKNOWN;

@@ -61,6 +61,7 @@ import {
 import { recordInstaller } from "../github/memberships.ts";
 import { recordSpendInstallation } from "../github/spend-app.ts";
 import { recordWorkflowRun } from "../reports/runs.ts";
+import { retryRefusedRun } from "../routing/refused-retries.ts";
 import { retryFailedRun } from "../routing/retries.ts";
 import { noteLongWait } from "../routing/long-waits.ts";
 import { noteUnstartedMatrices } from "../routing/unstarted-matrix.ts";
@@ -358,11 +359,12 @@ export async function processWebhook(
       const stored = await storesRun(db, message);
       // And a finished run's root span, for workspaces that export traces.
       await Promise.all([stored && recordWorkflowRun(db, message), exportRun(env, db, message)]);
-      // A failed run whose runner failed one of its routed jobs gets one more go.
+      // A failed run whose runner failed one of its routed jobs gets one more go, and so do jobs
+      // GitHub refused for billing.
       // And its failing tests go in the pull request's comment, which never throws.
       // And a matrix GitHub never started shows in Activity and on the Router page.
       await Promise.all([
-        retryFailedRun(env, message),
+        retryRun(env, message),
         updateFailingTestsComment(env, message),
         noteUnstartedMatrices(env, message),
       ]);
@@ -484,6 +486,11 @@ async function jobEnded(db: Db, jobId: number) {
       .where(and(eq(timing.id, jobId), isNotNull(timing.completedAt))),
   ]);
   return jobs.length + timings.length > 0;
+}
+
+// One re-run per finished attempt: off a runner that refused its jobs, or else by the retry rules.
+async function retryRun(env: Env, message: Extract<WebhookMessage, { event: "workflow_run" }>) {
+  if (!(await retryRefusedRun(env, message))) await retryFailedRun(env, message);
 }
 
 // A job the run's pick sent to a hosted provider's label: on `queued`, a ProviderTakeover checks a

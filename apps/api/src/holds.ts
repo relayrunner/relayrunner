@@ -4,6 +4,9 @@
 // and a receipt never takes the balance below zero. The hold is linked to its lease's request once
 // GitHub queues the job; the lease's receipt settles it and charges at most its amount; a lease
 // that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
+//
+// The active holds are also every Balance job picked or running, in all workspaces, so placing a
+// pick's hold is where a provider's room is checked.
 import { type LeasePrice, leaseCostMicros, sellMicros } from "@relayrunner/providers";
 import { and, eq, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { type Db, schema } from "./db/index.ts";
@@ -26,6 +29,17 @@ export const LEASE_HOLD_SWEEP_MS = USAGE_FOR_MS + 24 * 60 * 60_000;
 /** What to hold for a lease: HOLD_MINUTES at the sell price of the row it's priced at. */
 export const holdMicros = (price: Pick<LeasePrice, "priceUsd" | "unit">) =>
   sellMicros(leaseCostMicros(String(HOLD_MINUTES * 60), price));
+
+// Holds whose job is picked or running. A lease that's over keeps its hold until its usage is final,
+// which can take days, but its machine is gone.
+const inUse = sql`${table.state} = 'active' and not exists (
+  select 1 from ${schema.runnerRequest}
+  where ${schema.runnerRequest.requestId} = ${table.requestId}
+    and ${schema.runnerRequest.state} in ('refused', 'ended', 'cancelled'))`;
+
+const providerVcpusSql = (provider: string) =>
+  sql<number>`(select coalesce(sum(${table.vcpus}), 0) from ${table}
+    where ${table.provider} = ${provider} and ${inUse})`;
 
 /** Active holds on the workspace, in micros. */
 export async function heldMicros(db: Db, workspaceId: string): Promise<number> {
@@ -71,12 +85,15 @@ export async function spendableMicros(db: Db, workspaceId: string): Promise<numb
   return row?.spendable ?? 0;
 }
 
-export type PlaceHold = { placed: true; amountMicros: number } | { placed: false };
+export type PlaceHold =
+  | { placed: true; amountMicros: number }
+  | { placed: false; why: "balance_low" | "provider_full" };
 
 /**
- * Places a hold when the workspace's spendable balance covers it, in one statement so two holds
- * can't both fit the same money. Placing the same hold id again answers what it placed. A hold
- * placed with its lease names the request; a route's hold names none until linkHold.
+ * Places a hold when the workspace's spendable balance covers it and the provider has room, in one
+ * statement so two holds can't both fit the same money or the same room. Placing the same hold id
+ * again answers what it placed. A hold placed with its lease names the request; a route's hold names
+ * none until linkHold.
  */
 export async function placeHold(
   db: Db,
@@ -87,23 +104,39 @@ export async function placeHold(
     provider: string;
     label: string;
     amountMicros: number;
+    vcpus: number;
     at: number;
+    /**
+     * The vCPUs the provider runs at once, for all workspaces together. Left out when there's no
+     * limit, or GitHub already queued the job on the label: it can't take another step any more.
+     */
+    maxVcpus?: number;
   },
 ): Promise<PlaceHold> {
   const amount = input.amountMicros;
+  const fits = [
+    sql`${spendableSql(input.workspaceId)} >= ${amount}`,
+    ...(input.maxVcpus === undefined
+      ? []
+      : [sql`${providerVcpusSql(input.provider)} + ${input.vcpus} <= ${input.maxVcpus}`]),
+  ];
   await db.run(sql`
     insert into ${table}
-      (hold_id, request_id, workspace_id, provider, label, amount_micros, state, created_at)
+      (hold_id, request_id, workspace_id, provider, label, amount_micros, vcpus, state,
+        created_at)
     select ${input.holdId}, ${input.requestId}, ${input.workspaceId}, ${input.provider},
-      ${input.label}, ${amount}, 'active', ${input.at}
-    where ${spendableSql(input.workspaceId)} >= ${amount}
+      ${input.label}, ${amount}, ${input.vcpus}, 'active', ${input.at}
+    where ${sql.join(fits, sql` and `)}
     on conflict (hold_id) do nothing`);
   const [row] = await db
     .select({ amountMicros: table.amountMicros })
     .from(table)
     .where(eq(table.holdId, input.holdId))
     .limit(1);
-  return row ? { placed: true, amountMicros: row.amountMicros } : { placed: false };
+  if (row) return { placed: true, amountMicros: row.amountMicros };
+  if (input.maxVcpus === undefined) return { placed: false, why: "balance_low" };
+  const broke = (await spendableMicros(db, input.workspaceId)) < amount;
+  return { placed: false, why: broke ? "balance_low" : "provider_full" };
 }
 
 /** The lease's hold amount, whatever its state, or null when it has none. */

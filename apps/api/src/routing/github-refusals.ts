@@ -7,9 +7,15 @@
 // a trial job goes through after the same waits as an unhealthy hosted runner type
 // (provider-health.ts), and a new billing month starts clean. Standard runners cost public repos
 // nothing, so a public repo's job on one never waits out, or uses up the trial of, a refusal.
+//
+// When GitHub's billing already says the account can't pay for more (budgetSpent), the GitHub step
+// passes jobs on before one is refused. That count can be wrong (GitHub doesn't say how many minutes
+// a plan includes), so GitHub still takes a job no other step can.
 
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
 import { isStandardGitHubLabel } from "../providers/catalog/cloud-providers.ts";
+import type { AccountUsage } from "@relayrunner/api-types";
+import type { GitHubBudget } from "@relayrunner/activity";
 import type { RouteRequest, WalkOrder } from "./routing.ts";
 
 // What GitHub's annotation on a refused job says.
@@ -85,5 +91,26 @@ export function refusedOrder(order: WalkOrder, refused: RefusedWindow): WalkOrde
     steps: order.steps.map((step) =>
       step.key === "github" ? { ...step, githubRefused: refused } : step,
     ),
+  };
+}
+
+/**
+ * The account's minutes and budget once both are used up and the budget stops more usage, so GitHub
+ * refuses its next job. Null when GitHub may still run it, or its usage isn't known. A personal
+ * account has no budget we can read, so it's always null there.
+ */
+export function budgetSpent(usage: AccountUsage | null): GitHubBudget | null {
+  if (usage?.status !== "ok" || !usage.quotaMinutes || !usage.budget?.preventFurtherUsage)
+    return null;
+  const { accountLogin: account, usedMinutes, quotaMinutes, netAmount, budget } = usage;
+  if (usedMinutes < quotaMinutes || netAmount < budget.amountUsd) return null;
+  return { account, usedMinutes, quotaMinutes, budgetUsd: budget.amountUsd };
+}
+
+/** The order with its GitHub steps passing jobs on while another step can take them. */
+export function budgetSpentOrder(order: WalkOrder, githubBudget: GitHubBudget): WalkOrder {
+  return {
+    ...order,
+    steps: order.steps.map((step) => (step.key === "github" ? { ...step, githubBudget } : step)),
   };
 }

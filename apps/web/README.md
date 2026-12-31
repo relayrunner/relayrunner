@@ -69,6 +69,10 @@ Add components with `pnpm dlx shadcn@latest add <name>` from `apps/web`
 
 `wrangler.jsonc` pins the RelayRunner Cloudflare account (`account_id`); run
 `pnpm run deploy:web` from the repo root.
+It copies the built files to R2 (`relayrunner-dashboard-files`, created by the
+first deploy) before it deploys, and the Worker serves a file from there when
+the live version no longer has it. A tab opened before a deploy therefore keeps
+working for 30 days. Deploying with `wrangler deploy` alone skips the copy.
 Deploy `apps/api` first: the `API` service binding needs `relayrunner-api` to
 exist. In production `app.relayrunner.dev` and `app.relayrunner.app` (kept for older CLIs) are this
 Worker's custom domains, and

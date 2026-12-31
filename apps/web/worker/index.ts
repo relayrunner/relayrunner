@@ -15,23 +15,32 @@
  * /evaluate/<provider> is the public Evaluate page, served with its share tags written in
  * (evaluate-meta.ts) so link previews show the provider's share image.
  *
- * `run_worker_first` in wrangler.jsonc sends /api/*, /admin/*, /.well-known/*, /ingest/* and
- * /evaluate/* here before the assets layer; every other path is answered by assets (with the SPA
- * fallback).
+ * `run_worker_first` in wrangler.jsonc lists the paths that come here before the assets layer. Any
+ * other path comes here only when no file has it (`not_found_handling: "none"`): an earlier build's
+ * file, for a tab opened before a deploy (build-files.ts), or a page of the SPA, which gets
+ * index.html.
  */
 import { gateAdmin, isAdminPath, type AccessEnv } from "@relayrunner/access";
 import { isPostHogPath, proxyPostHog } from "@relayrunner/posthog-proxy";
+import { buildFile, isBuildFile } from "./build-files";
 import { evaluatePage } from "./evaluate-meta";
+import { BUILD_HEADER } from "../src/lib/build-header";
 
 interface Env extends AccessEnv {
   API: Fetcher;
   WEBHOOKS: Fetcher;
   ASSETS: Fetcher;
+  /** Previews have none: each keeps its own address, so its files are never replaced. */
+  BUILD_FILES?: R2Bucket;
 }
+
+/** This build's id, which index.html carries too (vite.config.ts). */
+declare const DASHBOARD_BUILD: string;
 
 export default {
   async fetch(request, env) {
     const { pathname } = new URL(request.url);
+    if (isBuildFile(pathname)) return buildFile(request, env.BUILD_FILES);
     if (isPostHogPath(pathname)) return proxyPostHog(request);
     if (pathname.startsWith("/api/webhooks/")) {
       return env.WEBHOOKS.fetch(request);
@@ -48,8 +57,17 @@ export default {
       pathname.startsWith("/api/") ||
       pathname.startsWith("/.well-known/")
     ) {
-      return env.API.fetch(request);
+      const response = await env.API.fetch(request);
+      // Only browsers send this header. CLIs and machines, with their WebSockets, pass straight through.
+      if (!request.headers.has("sec-fetch-mode")) return response;
+      const answer = new Response(response.body, response);
+      answer.headers.set(BUILD_HEADER, DASHBOARD_BUILD);
+      return answer;
     }
-    return (await evaluatePage(request, env.ASSETS)) ?? env.ASSETS.fetch(request);
+    const page = await evaluatePage(request, env.ASSETS);
+    if (page) return page;
+    const file = await env.ASSETS.fetch(request);
+    if (file.status !== 404 || !["GET", "HEAD"].includes(request.method)) return file;
+    return env.ASSETS.fetch(new Request(new URL("/", request.url), request));
   },
 } satisfies ExportedHandler<Env>;

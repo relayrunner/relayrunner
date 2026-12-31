@@ -1,9 +1,7 @@
 import { relayInputs } from "@relayrunner/runner-order";
-import { LEASED_HOSTED_IDS } from "@relayrunner/providers/sandbox";
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
-import { APP_CHECKED } from "../routing/provider-takeover.ts";
 import { createTestEnv } from "../testing.ts";
 import { createDb, schema } from "../db/index.ts";
 import { ProviderBusyError } from "../providers/connections/billing/types.ts";
@@ -19,6 +17,8 @@ import { jog } from "../providers/limits/jog.ts";
 import { quietrobot } from "../providers/limits/quietrobot.ts";
 import { runloft } from "../providers/limits/runloft.ts";
 import type { AccountLimits } from "../providers/limits/types.ts";
+import { forgetCatalog } from "../providers/catalog/provider-catalog.ts";
+import { saveProviderApiSettings } from "../providers/connections/provider-api-config.ts";
 import { memoryState } from "./test-state.ts";
 import { outlastOverload } from "../db/retry.ts";
 import { overloadedD1 } from "../testing-d1.ts";
@@ -266,6 +266,109 @@ describe("Router: jobs wait for a full machine", () => {
     });
   });
 
+  describe("the Balance step", () => {
+    const route = vi.fn();
+    const hosted = { ...job(1), ...relayInputs({ github: ["ubuntu-latest"] }), cpus: 4 };
+    const balanceRouter = (flag: "on" | "off" = "on") =>
+      new Router(
+        state.ctx as never,
+        {
+          ...env,
+          MOCK_PROVIDER_API_URL: "https://mock.example.com",
+          MOCK_PROVIDER_API_KEY: "test-key",
+          PROVIDER_RUNNER: { getByName: () => ({ route }) },
+          FLAGS_ALL_ON: flag,
+        } as unknown as Env,
+      );
+    const github = (reason: object) => ({
+      step: "github",
+      skipped: [{ key: "balance", ...reason }],
+    });
+    beforeEach(async () => {
+      route.mockReset().mockResolvedValue({ ok: true });
+      await env.DB.prepare("update workspace set runner_order = ?1")
+        .bind(JSON.stringify({ steps: [{ key: "balance" }, { key: "github" }] }))
+        .run();
+      await env.DB.prepare(
+        "insert into balance_credit (id, workspace_id, github_account_id, amount_micros, source, idempotency_key, created_at) values ('c1', 'w1', 10, 5000000, 'stripe', 'pi_1', ?1)",
+      )
+        .bind(Date.now())
+        .run();
+    });
+
+    test("takes a job on one of its providers, whatever the relay's inputs", async () => {
+      const decision = await balanceRouter().route(hosted);
+      expect(decision).toMatchObject({ step: "balance", skipped: [] });
+      expect(decision.runner).toMatch(/^relayrunner-mock-4cpu-[0-9a-f]{12}$/);
+      expect(route).toHaveBeenCalledWith(expect.objectContaining({ provider: "mock", cpus: 4 }));
+    });
+
+    test("tries the providers whose Balance switch is on, before the mock", async () => {
+      const db = createDb(env.DB);
+      const base = { labels: "x", prefixes: [], updatedBy: "op", updatedAt: new Date() };
+      const listing = { ...base, name: "Groundbox", summary: "Runners." };
+      const switched = async (balanceMethodEnabled: boolean) => {
+        await db
+          .insert(schema.provider)
+          .values({ ...listing, id: "groundbox", balanceMethodEnabled })
+          .onConflictDoUpdate({ target: schema.provider.id, set: { balanceMethodEnabled } });
+        forgetCatalog();
+      };
+      const asked = () => route.mock.calls.map(([lease]) => lease.provider);
+      try {
+        // On, but no key saved: passed over.
+        await switched(true);
+        await balanceRouter().route(hosted);
+        expect(asked()).toEqual(["mock"]);
+
+        await saveProviderApiSettings(db, env, "groundbox", { apiKey: "gbx_test" }, "op");
+        route.mockClear().mockResolvedValueOnce({ ok: false, refused: { outcome: "full" } });
+        expect((await balanceRouter().route({ ...hosted, runId: 2 })).runner).toMatch(
+          /^relayrunner-mock-4cpu-/,
+        );
+        expect(asked()).toEqual(["groundbox", "mock"]);
+
+        await switched(false);
+        route.mockClear();
+        await balanceRouter().route({ ...hosted, runId: 3 });
+        expect(asked()).toEqual(["mock"]);
+      } finally {
+        forgetCatalog();
+      }
+    });
+
+    test("is skipped without the workspace's flag, even when it's saved in the order", async () => {
+      expect(await balanceRouter("off").route(hosted)).toMatchObject(
+        github({ reason: "not_configured" }),
+      );
+      expect(route).not.toHaveBeenCalled();
+    });
+
+    test("passes a job on when its provider refuses or the balance is empty", async () => {
+      const refused = { outcome: "full", code: "no_room" };
+      route.mockResolvedValue({ ok: false, refused });
+      expect(await balanceRouter().route(hosted)).toMatchObject(
+        github({ reason: "provider_refused", refused }),
+      );
+      route.mockClear();
+      await env.DB.prepare("delete from balance_credit").run();
+      expect(await balanceRouter().route(hosted)).toMatchObject(
+        github({ reason: "provider_refused", refused: { outcome: "balance_low" } }),
+      );
+      expect(route).not.toHaveBeenCalled();
+    });
+
+    test("never takes a public repo's job, a Mac job or one too big for it", async () => {
+      for (const [change, reason] of [
+        [{ private: false }, { reason: "public_repo" }],
+        [{ platform: "macos" }, { reason: "no_size" }],
+        [{ cpus: 64 }, { reason: "provider_refused", refused: { outcome: "cannot_serve" } }],
+      ] as const)
+        expect(await balanceRouter().route({ ...hosted, ...change })).toMatchObject(github(reason));
+      expect(route).not.toHaveBeenCalled();
+    });
+  });
+
   test("past the workspace's relay limit, a job runs on GitHub-hosted and says why", async () => {
     const { setUsageLimits } = await import("../routing/usage-limits.ts");
     const { createDb } = await import("../db/index.ts");
@@ -507,6 +610,21 @@ describe("Router: jobs wait for a full machine", () => {
       expect(await router.route(hosted(1, []))).toMatchObject({ runner: null });
     });
 
+    test("a job bigger than all the account has isn't sent when the jobs can't be counted", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await env.DB.prepare("alter table job_timing rename to job_timing_gone").run();
+      limited({ rooms: [{ unit: "vcpus", limit: 4 }] });
+      expect(await router.route(hosted(1, []))).toMatchObject({
+        runner: null,
+        skipped: [
+          { reason: "running_limit", running: { limit: 4, plan: true } },
+          { reason: "not_configured" },
+        ],
+      });
+      limited({ rooms: [{ unit: "vcpus", limit: 64 }] });
+      expect(await router.route(hosted(2, []))).toMatchObject({ step: "depot" });
+    });
+
     test("fails a job bigger than all the account has when nothing else takes it", async () => {
       await setOrder({ maxRunning: { vcpus: 4 } });
       limited({ rooms: [{ unit: "vcpus", limit: 4, used: 0 }] });
@@ -636,7 +754,7 @@ describe("Router: jobs wait for a full machine", () => {
       const [{ createdAt }] = await createDb(env.DB).select().from(schema.providerConnection);
       state.data.set("provider-limits:beam", {
         keySavedAt: createdAt.getTime(),
-        rooms: [{ unit: "jobs", limit: 2 }],
+        rooms: [{ unit: "jobs", limit: 2, at: Date.now() }],
       });
       readAccount.mockRejectedValue(new ProviderBusyError("429 from Beam", 90));
       vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -890,6 +1008,36 @@ describe("Router: jobs wait for a full machine", () => {
       readAccount.mockRejectedValue(new Error("503"));
       const sent = await Promise.all([1, 2, 3].map((id) => router.route(hosted(id))));
       expect(new Set(sent.map(({ runner }) => runner))).toEqual(new Set(["bead"]));
+    });
+  });
+
+  test("skips GitHub once the account's minutes and budget are used up, with no cap set", async () => {
+    const now = Date.now();
+    const cycle = monthOf(now).getTime();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into actions_billing (installation_id, plan, budget_amount, budget_prevent_further_usage, checked_at, read_at, created_at, updated_at) values (7, 'free', 0, true, ?1, ?1, ?1, ?1)",
+      ).bind(now),
+      // 2,000 minutes at $0.006, all of them included.
+      env.DB.prepare(
+        "insert into actions_usage (installation_id, cycle_start, repository_name, sku, unit_type, quantity, gross_amount, net_amount, created_at, updated_at) values (7, ?1, 'app', 'Actions Linux', 'Minutes', 2000, 12, 0, ?2, ?2)",
+      ).bind(cycle, now),
+      env.DB.prepare("update workspace set runner_order = ?1").bind(
+        JSON.stringify({ steps: [{ key: "github" }, { key: "depot" }] }),
+      ),
+    ]);
+    const asks = (runId: number, depot: string[]) => ({
+      ...job(runId),
+      ...relayInputs({ github: ["ubuntu-latest"], depot }),
+    });
+    expect(await router.route(asks(1, ["depot-ubuntu-24.04"]))).toMatchObject({
+      step: "depot",
+      skipped: [{ key: "github", reason: "github_budget_spent" }],
+    });
+    // Nothing else is set up for this one.
+    expect(await router.route(asks(2, []))).toMatchObject({
+      step: "github",
+      skipped: [{ reason: "github_budget_spent", lastResort: true }, { key: "depot" }],
     });
   });
 
@@ -2757,11 +2905,6 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
-  test("every hosted provider with an adapter has its App checked, so it can fall to the balance", () => {
-    for (const id of LEASED_HOSTED_IDS) expect(APP_CHECKED).toContain(id);
-    expect(APP_CHECKED).toContain("boat");
-  });
-
   test("a Boat job is skipped on the org without Boat's App", async () => {
     await env.DB.prepare(
       `update workspace set runner_order = '{"steps":[{"key":"boat"},{"key":"github"}]}' where id = 'w1'`,
@@ -2773,6 +2916,18 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect(await router.route(boatJob)).toMatchObject({
       runner: "ubuntu-latest",
       skipped: [{ key: "boat", reason: "provider_no_access", access: { cause: "not_installed" } }],
+    });
+  });
+
+  test("a provider that ran the repo's jobs lately isn't skipped for a missing App until it misses one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    github.orgAppSlugs.mockResolvedValue([]);
+    await router.providerPicked("groundbox", 1, Date.now());
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+    await router.providerMissed("groundbox", 1, true, Date.now());
+    expect(await router.route(groundboxJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "groundbox", access: { cause: "not_installed" } }],
     });
   });
 

@@ -132,6 +132,9 @@ const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">
   },
 };
 // The demo keeps the catalog's own values, since these say things about real providers.
+// Read while this file loads, which tests do without a page.
+const BALANCE_SAMPLE =
+  typeof window !== "undefined" && ["balance", "low-balance"].includes(sampleParam() ?? "");
 const SAMPLE_CATALOG = import.meta.env.DEMO
   ? BASE_CATALOG
   : BASE_CATALOG.map((p) => ({
@@ -140,7 +143,8 @@ const SAMPLE_CATALOG = import.meta.env.DEMO
       // Modal is live in the sample workspace's catalog, as an operator sets it.
       ...(p.id === "modal" ? { status: "live" as const } : {}),
       // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
-      ...(p.id === "mock"
+      // `?sample=balance` keeps it on, for the Balance step.
+      ...(p.id === "mock" && !BALANCE_SAMPLE
         ? { methods: { balance: false }, methodOverrides: { balance: false } }
         : {}),
       // Groundbox and Boat take the balance too, as an operator turns on a finished adapter.
@@ -496,7 +500,7 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/workspaces\/[^/]+\/provider-apps$/,
     () => ({
       installed:
-        sampleParam() === "connect" || sampleParam() === "balance-only"
+        sampleParam() === "connect"
           ? []
           : sampleParam() === "personal"
             ? null

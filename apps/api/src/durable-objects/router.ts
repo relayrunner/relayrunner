@@ -97,12 +97,15 @@ import {
   type StrandedReason,
   strandedJobName,
 } from "../routing/stranded-jobs.ts";
+import { isWorkspaceFlagOn } from "../flags.ts";
 import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
+import { balanceStepProviders } from "@relayrunner/providers/catalog";
 import {
-  isLeaseProvider,
+  BALANCE_KEY,
   isSandboxProvider,
+  sandboxCpus,
   type SandboxProviderId,
   sandboxLabel,
 } from "@relayrunner/providers/sandbox";
@@ -134,6 +137,8 @@ import {
   type RefusedWindow,
   refusalGate,
   refusedOrder,
+  budgetSpent,
+  budgetSpentOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
 import { methodDisabledOrder } from "../routing/provider-methods.ts";
@@ -142,7 +147,7 @@ import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { addWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
 import { leaveInLine, type LineJob, lineJobs, tookRepoJob } from "../routing/provider-line.ts";
-import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
+import { type GitHubBudget, type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
@@ -203,6 +208,7 @@ import {
   ROUTE_TTL_MS,
   type Candidate,
   type FreeMinutesCheck,
+  type SandboxPick,
   type HeldSlots,
   type JobStarters,
   type MachinePick,
@@ -410,6 +416,7 @@ export class Router extends AppObject {
   private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
+  private githubBudgets = new Recent<number, GitHubBudget | null>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
   private spendMinutes = new Recent<string, SpendMinutes>();
   // The accounts of the providers in src/providers/limits.
@@ -701,14 +708,19 @@ export class Router extends AppObject {
   ): Promise<Omit<SkippedStep, "key"> | null> {
     const busy = account?.busy;
     const rooms = account?.rooms ?? [];
-    if (busy || backedUp) {
-      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+    // Whether the job is bigger than the whole account, which no count of its jobs changes.
+    const neverFits = () => {
       for (const room of rooms) {
         const check = accountCheck(key as HostedProviderId, label, room, [], { seen: [] });
         const full = check?.limitOn([]);
         if (full && exceedsAccount(full)) return full;
       }
-      if (!busy) return null;
+      return null;
+    };
+    if (busy || backedUp) {
+      // The job would already wait. Check the plan without reading jobs or reserving capacity.
+      const full = neverFits();
+      if (full || !busy) return full;
       return "backlog" in busy
         ? { reason: "backed_up", backlog: busy.backlog }
         : { reason: "provider_full", room: busy.room };
@@ -723,8 +735,10 @@ export class Router extends AppObject {
         const sized = counted.some(({ unit }) => unit === "vcpus");
         jobs = await withoutOutlasting(() => this.runningRoom.count(db, job, key, sized));
       } catch (error) {
-        // Uncounted, the job fits.
         this.log.warn("router.running_jobs_unread", "running jobs not read", { error });
+        // Uncounted, the job fits unless it never could.
+        const full = neverFits();
+        if (full) return full;
       }
     const checks = rooms.flatMap(
       (room) => accountCheck(key as HostedProviderId, label, room, account?.seen ?? [], jobs) ?? [],
@@ -753,31 +767,35 @@ export class Router extends AppObject {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, spendLimits, catalog] = await Promise.all([
-      db
-        .select({
-          skipUnhealthy: schema.workspace.skipUnhealthyRunners,
-          accountType: schema.githubInstallation.accountType,
-          accountLogin: schema.githubInstallation.accountLogin,
-        })
-        .from(schema.workspace)
-        .leftJoin(
-          schema.githubInstallation,
-          eq(schema.githubInstallation.id, schema.workspace.installationId),
-        )
-        .where(eq(schema.workspace.id, job.workspaceId))
-        .limit(1),
-      routingOrder(db, job.workspaceId, job.repositoryId, job.router),
-      // Jobs already waiting get a free slot before this one can.
-      this.drain(),
-      // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
-      this.countRelay(db, job),
-      // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
-      freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
-      this.spendLimits(),
-      // Cached per isolate, so this reads D1 at most once a minute.
-      loadCatalog(db),
-    ]);
+    const [[workspace], resolved, , over, refusal, budget, spendLimits, catalog] =
+      await Promise.all([
+        db
+          .select({
+            skipUnhealthy: schema.workspace.skipUnhealthyRunners,
+            accountType: schema.githubInstallation.accountType,
+            accountLogin: schema.githubInstallation.accountLogin,
+          })
+          .from(schema.workspace)
+          .leftJoin(
+            schema.githubInstallation,
+            eq(schema.githubInstallation.id, schema.workspace.installationId),
+          )
+          .where(eq(schema.workspace.id, job.workspaceId))
+          .limit(1),
+        routingOrder(db, job.workspaceId, job.repositoryId, job.router),
+        // Jobs already waiting get a free slot before this one can.
+        this.drain(),
+        // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
+        this.countRelay(db, job),
+        // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
+        freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
+        job.github.length === 0 || freeOnGitHub(job)
+          ? null
+          : this.githubBudget(db, job.installationId),
+        this.spendLimits(),
+        // Cached per isolate, so this reads D1 at most once a minute.
+        loadCatalog(db),
+      ]);
     // A relay that asks for a router config the workspace doesn't have fails rather than walk
     // another order: the config may be there to keep its jobs off steps the others have.
     if ("missing" in resolved)
@@ -794,7 +812,10 @@ export class Router extends AppObject {
       spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
       catalog,
     );
-    const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
+    const refused =
+      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
+    // Holds back a trial due after a refusal too: it would only be refused again.
+    const walk = budget ? budgetSpentOrder(refused, budget) : refused;
     const fallback = hasLaterStep(walk, job);
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
     // sync lands; Groundbox's, Avrea's and a connected Jog's come from their accounts.
@@ -901,13 +922,8 @@ export class Router extends AppObject {
       await this.markTrial(refusedKey(job.installationId), refusal.state!);
     const spendTrial = decision.runner !== null && spendLimits.trials.get(decision.step ?? "");
     if (spendTrial) await this.markTrial(spendLimitKey(decision.step!), spendTrial);
-    // An API provider's runners are counted by the provider itself, which says full with a 429.
-    if (
-      decision.runner !== null &&
-      decision.step !== null &&
-      isSandboxProvider(decision.step) &&
-      !isLeaseProvider(decision.step)
-    )
+    // Balance's runners are counted by the provider itself, which says full with a 429.
+    if (decision.runner !== null && decision.step !== null && isSandboxProvider(decision.step))
       await this.ctx.storage.put(SANDBOX_KEY + decision.runner, {
         provider: decision.step,
         at: Date.now(),
@@ -1494,7 +1510,9 @@ export class Router extends AppObject {
   // Null when a hosted provider may take the repo's job or is due its trial (not on a `peek`); else
   // why it can't. The installed-apps check only covers orgs (GitHub lists an org's
   // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
-  // skips.
+  // skips, and neither does a missing App while the provider keeps picking up the repo's jobs: it may
+  // have a second App under a name we don't know. If it was removed, the first job left waiting there
+  // is a miss, and from then on it skips.
   private async checkAccess(
     key: HostedProviderId,
     job: PickedJob,
@@ -1502,6 +1520,7 @@ export class Router extends AppObject {
     accountLogin: string | null,
     peek: boolean,
   ): Promise<ProviderAccess | null> {
+    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
     if (accountType === "Organization" && accountLogin && APP_CHECKED.includes(key)) {
       const installed = await this.providerApps.get(
         job.installationId,
@@ -1520,9 +1539,15 @@ export class Router extends AppObject {
         },
         (apps) => apps !== null,
       );
-      if (installed && !installed.includes(key)) return { cause: "not_installed" };
+      if (installed && !installed.includes(key)) {
+        if (state || !(await this.providerSeen(key, job.repositoryId)))
+          return { cause: "not_installed" };
+        this.log.warn("provider.app_unmatched", "provider takes jobs without an App we know", {
+          provider: key,
+          installationId: job.installationId,
+        });
+      }
     }
-    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
     const gate = missGate(state, Date.now(), peek);
     return gate === "ok" || gate === "trial" ? null : gate;
   }
@@ -1648,6 +1673,19 @@ export class Router extends AppObject {
     if (!tookRepoJob(await this.jobsInLine(installationId), key, repositoryId)) return false;
     await this.ctx.storage.put(id, Date.now());
     return true;
+  }
+
+  // The account's minutes and budget on GitHub once they're used up, or null. The billing poll only
+  // reads GitHub every 15 minutes, so a minute-old answer will do.
+  private async githubBudget(db: Db, installationId: number): Promise<GitHubBudget | null> {
+    try {
+      return await this.githubBudgets.get(installationId, SPEND_TTL_MS, () =>
+        withoutOutlasting(async () => budgetSpent(await accountUsage(db, installationId))),
+      );
+    } catch (error) {
+      this.log.warn("router.github_budget_unread", "GitHub budget not read", { error });
+      return null;
+    }
   }
 
   // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.
@@ -2723,22 +2761,43 @@ export class Router extends AppObject {
   // workspace's pool is full, or null when the workspace hasn't connected the provider.
   private async sandboxPick(db: Db, job: PickedJob, key: string, cpus: number) {
     const { workspaceId } = job;
-    if (isLeaseProvider(key)) {
-      const runners = this.env.PROVIDER_RUNNER;
-      if (job.batch || !runners) return null;
-      return apiProviderPick(this.env, db, key, { ...job, runAttempt: job.runAttempt ?? 1 }, cpus, {
-        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
-        route: (picked) => runners.getByName(picked.label).route(picked),
-        backoff: this.providerBackoff,
-        fits: (_provider, workspace) => holdFits(db, workspace),
-      });
-    }
+    if (key === BALANCE_KEY) return this.balancePick(db, job, cpus);
     if (!isSandboxProvider(key)) return null;
     const max = await sandboxAdapter(key).limit(db, workspaceId, this.env);
     if (max === null) return null;
     const label = sandboxLabel(key, cpus, job.routeId ?? newRouteId());
     const running = await this.sandboxesHeld(key);
     return running >= max ? { label, full: { running, max } } : label;
+  }
+
+  // The Balance step's pick: the first of its providers that takes the job, else why they
+  // couldn't, or null when RelayRunner can reach none or the workspace doesn't have the `provider-api`
+  // flag, so turning the flag off stops a saved step too. Turning off a provider's Balance method (Admin ›
+  // Providers) takes it out.
+  private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
+    if (!(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
+    const runners = this.env.PROVIDER_RUNNER;
+    if (job.batch || !runners) return null;
+    const catalog = await loadCatalog(db);
+    let refused: Awaited<ReturnType<SandboxPick>> = null;
+    for (const { id } of balanceStepProviders(catalog)) {
+      // Too big for this provider. A hosted one's sizes are in its prices, which the route checks.
+      const size = isSandboxProvider(id) ? sandboxCpus(id, cpus) : Math.max(2, cpus);
+      if (size === null) {
+        refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
+        continue;
+      }
+      const picked = { ...job, runAttempt: job.runAttempt ?? 1 };
+      const pick = await apiProviderPick(this.env, db, id, picked, cpus, {
+        // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
+        route: (route) => runners.getByName(route.label).route(route),
+        backoff: this.providerBackoff,
+        fits: (_provider, workspace) => holdFits(db, workspace),
+      });
+      if (typeof pick === "string") return pick;
+      refused = pick ?? refused;
+    }
+    return refused;
   }
 
   // The sandboxes this workspace's picks have sent to a provider that haven't ended yet. A hold its

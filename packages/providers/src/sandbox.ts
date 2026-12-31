@@ -18,6 +18,7 @@ import {
 export {
   API_PROVIDER_IDS,
   type ApiProviderId,
+  BALANCE_KEY,
   isApiProvider,
   isSandboxProvider,
   SANDBOX_PROVIDER_IDS,

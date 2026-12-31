@@ -26,6 +26,11 @@ describe("spendLimitProvider", () => {
 });
 
 test("spendLimitRefused reads the provider's refusal, and nothing else", () => {
+  expect(
+    spendLimitRefused("blacksmith", [
+      "##[error]Blacksmith didn't run this job because Blacksmith services are paused.",
+    ]),
+  ).toBe(true);
   expect(spendLimitRefused("blacksmith", ["Not run: spend limit reached"])).toBe(true);
   expect(spendLimitRefused("blacksmith", ["Your organization's Spend Limit was reached."])).toBe(
     true,
@@ -60,7 +65,7 @@ describe("decideRoute while a provider refuses jobs at its spend limit", () => {
     const decision = await decideRoute(only, job, async () => null);
     expect(decision.runner).toBeNull();
     expect(noRunnerReason(job, decision.skipped)).toContain(
-      "Blacksmith is refusing new jobs because the spend limit set in Blacksmith was reached",
+      "Blacksmith is refusing this account's jobs, usually because its spend limit was reached",
     );
   });
 

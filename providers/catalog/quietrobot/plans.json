@@ -20,10 +20,10 @@
       "limits": "125 jobs at once"
     }
   ],
-  "note": "Billed per second. Pro takes 25% off Eco and Performance runners; Ultra costs the same on every plan. Until an organization has paid $20 in total, up to 10 jobs at once can be on Performance, Ultra or more than 2 vCPUs. Quiet Robot sandboxes count toward the same limits. Jobs past a limit or out of credit wait in the queue. Linux x64 only, for organizations and personal accounts.",
+  "note": "Billed per second. Pro takes 25% off Eco runners and 11% off Performance runners; Ultra costs the same on every plan. Until an organization has paid $20 in total, up to 10 jobs at once can be on Performance, Ultra or more than 2 vCPUs. Quiet Robot sandboxes count toward the same limits. Jobs past a limit or out of credit wait in the queue. Linux x64 only, for organizations and personal accounts.",
   "platforms": ["x64"],
   "connectUrl": "https://www.quietrobot.ai/docs/sandboxes/github-runners",
   "free": "$1 once",
   "source": "https://www.quietrobot.ai/pricing",
-  "checked": "2026-12-29"
+  "checked": "2026-12-31"
 }
