@@ -1,5 +1,5 @@
 {
-  "overview": { "path": "/overview", "height": 948, "site": false },
+  "overview": { "path": "/overview", "height": 948 },
   "runners": { "path": "/runners", "height": 1090 },
   "router": { "path": "/router?sample=site", "height": 714 },
   "history": { "path": "/history", "height": 900 },

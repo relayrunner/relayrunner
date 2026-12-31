@@ -131,10 +131,8 @@ try {
       await Promise.all([
         shot.readme !== false &&
           image.clone().png({ palette: true, colors: 256 }).toFile(`${README_DIR}/${file}.png`),
-        shot.site !== false &&
-          image.clone().webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}.webp`),
-        shot.site !== false &&
-          image.clone().resize(1440).webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}-1440.webp`),
+        image.clone().webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}.webp`),
+        image.clone().resize(1440).webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}-1440.webp`),
       ]);
       await page.close();
       console.log(file);
