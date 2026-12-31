@@ -1016,7 +1016,7 @@ describe("Router: jobs wait for a full machine", () => {
     const cycle = monthOf(now).getTime();
     await env.DB.batch([
       env.DB.prepare(
-        "insert into actions_billing (installation_id, plan, budget_amount, budget_prevent_further_usage, checked_at, read_at, created_at, updated_at) values (7, 'free', 0, 1, ?1, ?1, ?1, ?1)",
+        "insert into actions_billing (installation_id, plan, budget_amount, budget_prevent_further_usage, checked_at, read_at, created_at, updated_at) values (7, 'free', 0, true, ?1, ?1, ?1, ?1)",
       ).bind(now),
       // 2,000 minutes at $0.006, all of them included.
       env.DB.prepare(
