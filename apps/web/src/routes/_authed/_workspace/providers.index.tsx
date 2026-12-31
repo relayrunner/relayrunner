@@ -14,7 +14,7 @@ import { DAY_MS } from "@/lib/job-times";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
-import { BilledMinutes } from "@/features/providers/minutes";
+import { ProviderMinutes } from "@/features/providers/minutes";
 import { SetupChip } from "@/features/provider/connection";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { type RangeSearch, rangeSearch, useSetSearch } from "@/lib/search-params";
@@ -145,7 +145,7 @@ function ProvidersPage() {
           </div>
         ) : (
           <SectionBoundary>
-            <BilledMinutes overview={overview} from={overview.from} picker={picker} />
+            <ProviderMinutes overview={overview} from={overview.from} picker={picker} />
           </SectionBoundary>
         )}
 

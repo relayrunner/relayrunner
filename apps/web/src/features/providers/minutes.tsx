@@ -1,5 +1,6 @@
-// The Providers page's header: the range's billed minutes, a chart a few lines tall of how they
-// split by provider, and each provider's share.
+// The Providers page's header: the range's minutes, a chart a few lines tall of how they split by
+// provider, and each provider's share. They're rounded as each provider bills them, but aren't
+// called billed: a plan's included minutes and GitHub's free ones for public repos count too.
 import { type ReactNode, useMemo } from "react";
 import { ShareChart } from "@/components/chart-card";
 import { countScale } from "@/components/chart-parts";
@@ -20,7 +21,7 @@ function share(part: number, total: number) {
   return percent < 1 ? "<1%" : `${Math.round(percent)}%`;
 }
 
-export function BilledMinutes({
+export function ProviderMinutes({
   overview,
   from,
   picker,
@@ -46,11 +47,11 @@ export function BilledMinutes({
   const total = series.reduce((sum, s) => sum + s.minutes, 0);
   const last = overview.buckets.at(-1);
   return (
-    <section {...CHART_CARD} aria-label="Billed minutes by provider" className="grid gap-3">
+    <section {...CHART_CARD} aria-label="Minutes by provider" className="grid gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="flex items-baseline gap-2">
           <span className="text-xl font-semibold tabular-nums">{minutes(total)}</span>
-          <span className="text-sm text-muted-foreground">billed minutes</span>
+          <span className="text-sm text-muted-foreground">minutes</span>
         </h2>
         <div {...SHARE_HIDE}>{picker}</div>
       </div>
@@ -75,7 +76,7 @@ export function BilledMinutes({
               <span className="tabular-nums">
                 {shortDate(from)} – {shortDate(last.start)}
               </span>
-              <ShareChart name="billed-minutes-by-provider" />
+              <ShareChart name="minutes-by-provider" />
             </div>
           </div>
         </>
@@ -117,7 +118,7 @@ function MinutesStrip({
         bucketMs={overview.bucketMs}
         series={series}
         format={(value) => `${minutes(value)} min`}
-        label="Billed minutes by provider"
+        label="Minutes by provider"
         totalText={(sum) => `${minutes(sum)} min`}
         select={select}
         height={HEIGHT}
