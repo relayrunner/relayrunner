@@ -14,7 +14,7 @@ import { hostedProviderOf } from "@relayrunner/providers";
 import { and, eq, gte } from "drizzle-orm";
 import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { attemptJobs, workflowJobState } from "../github/actions-api.ts";
+import { attemptJobs, type WorkflowJobState, workflowJobState } from "../github/actions-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { runHasPick } from "../ingest/jobs.ts";
 import { takeoverName } from "./provider-takeover.ts";
@@ -40,11 +40,11 @@ export interface Handoff {
   // run's other jobs don't store them, and only GitHub can list them.
   relayStored: boolean;
   picks: PickRecord[];
-  // Just before the relay was answered (epoch ms). A job that needs the relay queues after it.
+  // Just before the relay was first answered (epoch ms). A job that needs the relay queues after it.
   answeredAt: number;
-  // Whether GitHub took the answer. False when the pick runner was cut off, or the call failed,
-  // before it could tell.
-  answered: boolean;
+  // When GitHub was known to have the answer, which can be minutes later: it's sent again until
+  // GitHub confirms it. Null when the pick runner was cut off, or gave up, before it could tell.
+  confirmedAt: number | null;
   tries: number;
   retryAt: number;
 }
@@ -73,7 +73,7 @@ export async function newHandoff(
     relayStored,
     picks,
     answeredAt: now,
-    answered: false,
+    confirmedAt: null,
     tries: 0,
     retryAt: now + HANDOFF_RETRY_MS,
   };
@@ -90,34 +90,29 @@ export function nextTry(handoff: Handoff, waitMs = 0): Handoff | null {
 /**
  * Keeps the relay's decisions and watches the jobs that queued before they were kept. Safe to run
  * again after any part of it failed. `unanswered`: GitHub never took the answer, so there's nothing
- * to keep. `waiting`: GitHub can't say yet.
+ * to keep. `waiting`: GitHub can't say yet whether it did, or when.
  */
 export async function handOff(
   env: Env,
   handoff: Handoff,
 ): Promise<{ result: "done" | "unanswered" | "waiting"; watched: number }> {
-  if (!handoff.answered) {
-    const answer = await answerOf(env, handoff);
-    if (answer !== "answered") return { result: answer, watched: 0 };
+  // Without the relay's id there's no asking. A decision too many does less harm than a stuck job.
+  if (handoff.confirmedAt === null && handoff.relayJobId !== null) {
+    const relay = await relayState(env, handoff);
+    if (relay && relay.status !== "completed") return { result: "waiting", watched: 0 };
+    if (relay?.conclusion !== "success") return { result: "unanswered", watched: 0 };
   }
   const db = createDb(env.DB);
   await recordPicks(db, handoff.relay, handoff.picks);
-  return { result: "done", watched: await watchQueuedJobs(env, db, handoff) };
+  return watchQueuedJobs(env, db, handoff);
 }
 
 const tokenOf = (env: Env, { workspaceId, installationId }: Handoff) =>
   workspaceInstallationToken(env, workspaceId, installationId);
 
-async function answerOf(env: Env, handoff: Handoff) {
-  // Without the relay's id there's no asking. A decision too many does less harm than a stuck job.
-  if (handoff.relayJobId === null) return "answered";
-  const relay = await workflowJobState(
-    await tokenOf(env, handoff),
-    handoff.repo,
-    handoff.relayJobId,
-  );
-  if (relay && relay.status !== "completed") return "waiting";
-  return relay?.conclusion === "success" ? "answered" : "unanswered";
+async function relayState(env: Env, handoff: Handoff): Promise<WorkflowJobState | null> {
+  if (handoff.relayJobId === null) return null;
+  return workflowJobState(await tokenOf(env, handoff), handoff.repo, handoff.relayJobId);
 }
 
 interface QueuedJob {
@@ -130,22 +125,46 @@ interface QueuedJob {
 }
 
 // Starts a ProviderTakeover for each job still queued on a hosted label the relay answered.
-async function watchQueuedJobs(env: Env, db: Db, handoff: Handoff) {
+async function watchQueuedJobs(
+  env: Env,
+  db: Db,
+  handoff: Handoff,
+): Promise<{ result: "done" | "waiting"; watched: number }> {
   const labels = new Set(
     handoff.picks.flatMap(({ decision }) =>
       decision?.runner && hostedProviderOf(decision.runner) ? [decision.runner] : [],
     ),
   );
-  if (labels.size === 0) return 0;
+  if (labels.size === 0) return { result: "done", watched: 0 };
   // A job that names the label itself may be in the run too, and usually queued with the relay. One
   // from before the answer can't need the relay. GitHub's times are in whole seconds.
-  const since = Math.floor(handoff.answeredAt / 1000) * 1000;
+  const second = (time: number) => Math.floor(time / 1000) * 1000;
   const queued = handoff.relayStored
     ? await storedJobs(db, handoff)
     : await listedJobs(env, handoff);
   const jobs = queued.filter(
-    (job) => job.labels.length === 1 && labels.has(job.labels[0]!) && job.queuedAt >= since,
+    (job) =>
+      job.labels.length === 1 &&
+      labels.has(job.labels[0]!) &&
+      job.queuedAt >= second(handoff.answeredAt),
   );
+  // One that queued while the answer was still being sent may be from before GitHub took it, which
+  // only GitHub can tell.
+  const confirmed = second(handoff.confirmedAt ?? Infinity);
+  const after = jobs.filter((job) => job.queuedAt >= confirmed);
+  await startTakeovers(env, handoff, after);
+  if (after.length === jobs.length) return { result: "done", watched: after.length };
+  const relay = await relayState(env, handoff);
+  if (relay && relay.status !== "completed") return { result: "waiting", watched: after.length };
+  const completedAt = relay?.completedAt ? Date.parse(relay.completedAt) : handoff.answeredAt;
+  const during = jobs.filter(
+    (job) => job.queuedAt < confirmed && job.queuedAt >= second(completedAt),
+  );
+  await startTakeovers(env, handoff, during);
+  return { result: "done", watched: after.length + during.length };
+}
+
+async function startTakeovers(env: Env, handoff: Handoff, jobs: QueuedJob[]) {
   await Promise.all(
     jobs.map((job) =>
       env.PROVIDER_TAKEOVER.getByName(takeoverName(job.id)).start({
@@ -164,7 +183,6 @@ async function watchQueuedJobs(env: Env, db: Db, handoff: Handoff) {
       }),
     ),
   );
-  return jobs.length;
 }
 
 // Later attempts count too: "Re-run failed jobs" reuses the relay's answer.

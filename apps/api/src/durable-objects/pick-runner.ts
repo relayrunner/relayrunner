@@ -11,6 +11,8 @@ import { blockedReason, pickAccessCheckRun } from "../routing/pick-access.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import {
   type ClaimedJob,
+  CompletionError,
+  type Conclusion,
   latestRunnerVersion,
   RunnerClient,
   decodeJitConfig,
@@ -316,6 +318,8 @@ export class PickRunner extends AppObject {
     let stage: PickStage = "token";
     // Set when GitHub answered the pick with its rate limit: every call is refused until it resets.
     let rateLimitWait: number | null = null;
+    // Whether the runner claimed the job it was made for. Unset until it claims one.
+    let claimed: "own" | "other" | "unknown" | undefined;
     try {
       [token, scope] = await Promise.all([
         workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
@@ -402,9 +406,8 @@ export class PickRunner extends AppObject {
         // GitHub hands a job over once, and only this run can answer it. Whatever goes wrong while
         // working out the answer has to end the job as failed, or it stays in progress.
         stage = "answer";
-        // Whether the runner took the job it was made for: then nothing is left to start a
-        // replacement for. Unknown when the message doesn't say which job it is.
         const claimedId = claimedJobId(job.message.contextData);
+        claimed = claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other";
         const startedAt = new Date();
         let lintLog: Record<string, unknown> | undefined;
         // What each step logged, for the job's step logs.
@@ -455,7 +458,7 @@ export class PickRunner extends AppObject {
             ),
             startedAt,
           );
-          await client.complete(job, result.ok ? "succeeded" : "failed", {
+          await completeJob(this.env, work, client, job, result.ok ? "succeeded" : "failed", {
             error: result.ok ? undefined : result.reason,
             annotations: result.annotations,
           });
@@ -523,7 +526,7 @@ export class PickRunner extends AppObject {
             ? await newHandoff(createDb(this.env.DB), picks, {
                 name: relay,
                 jobId: claimedId,
-                own: claimedId === work.jobId,
+                own: claimed === "own",
                 installationId: work.installationId,
               })
             : null;
@@ -532,7 +535,10 @@ export class PickRunner extends AppObject {
               ? await this.keepHandoff(`${HANDOFF}${job.message.jobId}`, handoff)
               : null;
           // When this throws, GitHub may still have taken the answer: the stored handoff asks it.
-          await client.complete(
+          await completeJob(
+            this.env,
+            work,
+            client,
             job,
             pick.runner ? "succeeded" : "failed",
             pick.runner
@@ -544,6 +550,7 @@ export class PickRunner extends AppObject {
                 }
               : { error: pick.reason },
           );
+          const confirmedAt = Date.now();
           outcome = {
             result: pick.runner ? "routed" : "no_runner",
             ...pick,
@@ -568,7 +575,7 @@ export class PickRunner extends AppObject {
             );
           // The relay is already answered. A failed relay sent no job anywhere, so losing its decision
           // only loses the Activity page's explanation.
-          if (handoff) await this.finishHandoff(handoffKey, { ...handoff, answered: true });
+          if (handoff) await this.finishHandoff(handoffKey, { ...handoff, confirmedAt });
           else
             await recordPicks(createDb(this.env.DB), relay, picks).catch((error) =>
               log.error("pick.not_recorded", "pick not recorded", { jobId: work.jobId, error }),
@@ -578,7 +585,7 @@ export class PickRunner extends AppObject {
           ...outcome,
           claimedJob: job.message.jobDisplayName,
           runnerLabels: jit.labels,
-          claimed: claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other",
+          claimed,
         };
         runnerId = undefined; // GitHub removes a JIT runner once its job is done.
       }
@@ -591,6 +598,9 @@ export class PickRunner extends AppObject {
         // D1 shedding load for a few seconds; the sweep picks up a job left waiting.
         ...(isOverloaded(error) ? { d1Overloaded: true } : {}),
         ...(isTransient(error) ? { transient: true } : {}),
+        ...(claimed && { claimed }),
+        // GitHub never confirmed the claimed job's answer, and nothing else can give it one.
+        ...(error instanceof CompletionError && !error.jobGone ? { unanswered: true } : {}),
       };
     } finally {
       await client?.closeSession().catch((error) => logCleanupError("close session", work, error));
@@ -615,13 +625,14 @@ export class PickRunner extends AppObject {
     // An error is only an error once nothing follows it. A replacement runner (`rearm`) tries the
     // job again and a finished job (`done`) needs nothing more; after a transient failure (GitHub
     // 5xx, D1 overloaded) the sweep picks up a job left waiting. Those are warnings. Giving up on
-    // the job is the error.
+    // the job is the error, and so is a claimed job whose answer didn't get through.
     const recovers =
-      next === "rearm" ||
-      next === "retry" ||
-      next === "held" ||
-      next === "done" ||
-      (next !== "give_up" && outcome.transient === true);
+      !outcome.unanswered &&
+      (next === "rearm" ||
+        next === "retry" ||
+        next === "held" ||
+        next === "done" ||
+        (next !== "give_up" && outcome.transient === true));
     const level = outcome.result !== "error" ? log.info : recovers ? log.warn : log.error;
     level("pick.finished", "pick finished", {
       ...outcome,
@@ -659,12 +670,12 @@ export class PickRunner extends AppObject {
   ): Promise<"rearm" | "retry" | "held" | "done" | "give_up" | undefined> {
     if (rateLimitWait !== null && (await this.holdForRateLimit(work, attempt, rateLimitWait)))
       return "held";
+    // The runner claimed its own job, so the job has started and no other runner can get it, even
+    // when its answer failed: no replacement, and no 10-second recheck keeping this object awake.
+    if (outcome.claimed === "own") return "done";
     if (outcome.transient === true && retries < MAX_TRANSIENT_RETRIES)
       return this.retryTransient(work, attempt, retries + 1);
     if (!token) return undefined;
-    // The runner answered its own job, so the job has started: no replacement, and no 10-second
-    // recheck keeping this object awake.
-    if (outcome.claimed === "own") return "done";
     try {
       return await this.rearmIfQueued(work, attempt, token);
     } catch (error) {
@@ -785,6 +796,53 @@ function logCleanupError(step: string, work: PickWork, error: unknown) {
     repo: work.repo,
     error,
   });
+}
+
+// The waits before each look at a job whose completion went unconfirmed: GitHub can show one as in
+// progress for a moment after it ended.
+const CONFIRM_DELAYS_MS = [0, 2_000, 5_000];
+
+// Completes a claimed job, and throws unless GitHub is known to have it. When a try may have got
+// through with its answer lost, GitHub's own record of the job decides: nothing but this claim can
+// end it as succeeded.
+async function completeJob(
+  env: Env,
+  work: PickWork,
+  client: RunnerClient,
+  job: ClaimedJob,
+  conclusion: Conclusion,
+  options: Parameters<RunnerClient["complete"]>[2],
+) {
+  try {
+    await client.complete(job, conclusion, options);
+  } catch (error) {
+    if (!(error instanceof CompletionError && error.maybeCompleted)) throw error;
+    if (!(await endedAs(env, work, job, conclusion))) throw error;
+    log.info("pick.completion_confirmed", "GitHub has the completion whose answer was lost", {
+      jobId: work.jobId,
+      repo: work.repo,
+      reason: error.message,
+    });
+  }
+}
+
+// Whether GitHub says the claimed job completed with this conclusion.
+async function endedAs(env: Env, work: PickWork, job: ClaimedJob, conclusion: Conclusion) {
+  const jobId = claimedJobId(job.message.contextData);
+  const repo = jobContext(job.message.contextData)?.repo;
+  if (jobId === null || !repo) return false;
+  for (const delay of CONFIRM_DELAYS_MS) {
+    if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
+    try {
+      const token = await workspaceInstallationToken(env, work.workspaceId, work.installationId);
+      const state = await workflowJobState(token, repo, jobId);
+      if (state?.status === "completed")
+        return state.conclusion === (conclusion === "succeeded" ? "success" : "failure");
+    } catch (error) {
+      logCleanupError("confirm completion", work, error);
+    }
+  }
+  return false;
 }
 
 type PickInfo = Omit<PickRecord, "jobName" | "pickJobId">;

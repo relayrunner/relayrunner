@@ -283,6 +283,9 @@ interface WaitingTold {
 // How often the Router looks for a free slot while jobs wait. A machine finishing a job also
 // wakes it (release).
 const WAIT_POLL_MS = 10_000;
+// How long a job given a machine counts as on its way there before the orphaned job sweep asks the
+// machine's object (Router.holds). Outlasts the retries of the webhook that hands it over.
+const HAND_OFF_MS = 35 * 60_000;
 
 /** How many jobs Router.line answers. The email only words the newest reason for each step. */
 const LINE_MAX = 50;
@@ -316,6 +319,10 @@ interface StoredRoute extends Route {
   requeues?: number;
   unstarted?: Unstarted;
 }
+// One time a route's job was given to a machine: a job back in line gets a new route under its old id.
+type Dispatched = Pick<Route, "machineId" | "createdAt">;
+const sameDispatch = (a: Dispatched, b: Dispatched) =>
+  a.machineId === b.machineId && a.createdAt === b.createdAt;
 // On a route to runners added from GitHub: what decides when its job stops waiting for them
 // (Router.checkAdded).
 interface Unstarted {
@@ -1161,7 +1168,7 @@ export class Router extends AppObject {
         sendMs: Date.now() - startedAt,
         waitMs: Date.now() - entry.queuedAt,
       });
-      if (result !== "offline") return true;
+      if (result === "sent" || result === "already_sent") return true;
     } catch (error) {
       logDispatch({
         ...dispatch,
@@ -1170,28 +1177,52 @@ export class Router extends AppObject {
         error,
         waitMs: Date.now() - entry.queuedAt,
       });
+      // A machine's object that restarted on the way may have sent the job already. Then it checks
+      // on the job itself, and another machine would be a second runner for it. The same goes for
+      // one that can't say: `holds` lets go of the job if it never had it.
+      const inHand = await this.env.MACHINE_LINK.getByName(route.machineId)
+        .connecting(route.id, route.jobId)
+        .catch(() => true);
+      if (inHand) return true;
     }
-    await this.backInLine(route, entry);
-    return false;
+    return !(await this.undispatch(route.id, route, () => entry));
+  }
+
+  // Puts a job in line again when its machine didn't take it, unless its route is no longer the one
+  // it was sent for: a redelivered webhook may have put it back and given it another machine.
+  private undispatch(
+    routeId: string,
+    sentFor: Dispatched | undefined,
+    entryOf: (route: StoredRoute, job: PickedJob) => WaitingJob,
+  ): Promise<boolean> {
+    return this.ctx.blockConcurrencyWhile(async () => {
+      const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
+      if (!route?.job || route.jobId === undefined || route.state === "done") return false;
+      if (sentFor && !sameDispatch(route, sentFor)) return false;
+      await this.backInLine(route, entryOf(route, route.job));
+      return true;
+    });
   }
 
   /**
-   * Puts a claimed job back in line when its machine went offline before the job reached it
-   * (MachineLink.run said "offline"), so it doesn't sit queued on a label nobody serves (#71). The
-   * next machine with room takes it, or the same one once it reconnects; until then it waits like
-   * a job for a full machine. The job keeps its place in line and its label.
+   * Puts a claimed job back in line when its machine didn't take it (MachineLink.run): it went
+   * offline before the job reached it (#71), or reconnected without the place the job was routed to
+   * (`wrong_place`). Otherwise the job would sit queued on a label nobody serves. The next machine
+   * with room takes it, or the same one once it can; until then it waits like a job for a full
+   * machine. The job keeps its place in line and its label. `sentFor` is the route that was sent, so
+   * a late answer about it can't undo a later pick.
    */
-  async requeue(routeId: string): Promise<void> {
-    const queued = await this.ctx.blockConcurrencyWhile(async () => {
-      const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
-      if (!route?.job || route.jobId === undefined || route.state === "done") return false;
-      await this.backInLine(route, waitingFrom(route, route.job));
-      return true;
-    });
-    if (!queued) return;
-    this.log.info("router.requeued", "job back in line: machine went offline", {
+  async requeue(
+    routeId: string,
+    {
+      sentFor,
+      result = "offline",
+    }: { sentFor?: Dispatched; result?: "offline" | "wrong_place" } = {},
+  ): Promise<void> {
+    if (!(await this.undispatch(routeId, sentFor, waitingFrom))) return;
+    this.log.info("router.requeued", "job back in line: its machine couldn't take it", {
       routeId,
-      reason: "machine_offline",
+      reason: result === "offline" ? "machine_offline" : "machine_wrong_place",
     });
     await this.drain();
   }
@@ -1201,19 +1232,30 @@ export class Router extends AppObject {
    * reported its runner failed, or went offline and its runner isn't connected to GitHub
    * (MachineLink). The machine's runner is already removed, so the next machine with room mints
    * another on the same label. The machine it was sent to goes last. After MAX_REQUEUES the job
-   * ends instead (StrandedJob). A machine that was `removed` doesn't count towards that.
+   * ends instead (StrandedJob). A machine that was `removed` doesn't count towards that, nor does one
+   * whose runner was never sent because our side restarted (`interrupted`), which isn't put last
+   * either. `routedAt` is the route's `createdAt`, so handing back a job twice can't undo a later pick.
    */
   async requeueSent(
     routeId: string,
     jobId: number,
     machineId: string,
-    { removed = false }: { removed?: boolean } = {},
+    {
+      removed = false,
+      interrupted = false,
+      routedAt,
+    }: { removed?: boolean; interrupted?: boolean; routedAt?: number } = {},
   ): Promise<void> {
     const moved = await this.ctx.blockConcurrencyWhile(async () => {
       const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
       if (!route?.job || route.jobId !== jobId || route.machineId !== machineId) return null;
-      const requeues = (route.requeues ?? 0) + (removed ? 0 : 1);
-      const entry: WaitingJob = { ...waitingFrom(route, route.job), requeues, avoid: machineId };
+      if (routedAt !== undefined && route.createdAt !== routedAt) return null;
+      const requeues = (route.requeues ?? 0) + (removed || interrupted ? 0 : 1);
+      const entry: WaitingJob = {
+        ...waitingFrom(route, route.job),
+        requeues,
+        ...(!interrupted && { avoid: machineId }),
+      };
       if (requeues > MAX_REQUEUES) await this.ctx.storage.delete(ROUTE_KEY + route.id);
       else await this.backInLine(route, entry);
       return { entry, requeues };
@@ -1224,7 +1266,7 @@ export class Router extends AppObject {
       routeId,
       machineId,
       jobId,
-      reason: removed ? "machine_removed" : "not_started",
+      reason: removed ? "machine_removed" : interrupted ? "send_interrupted" : "not_started",
       requeues: moved.requeues,
     });
     if (moved.requeues > MAX_REQUEUES) await this.endWaiting(moved.entry, "runner_failed");
@@ -1295,15 +1337,26 @@ export class Router extends AppObject {
 
   // Ends a route whose job didn't reach its machine and puts the job back in line under the same
   // id, giving back the machine's slot. A machine took it just now, so its wait for one starts over.
+  // The alarm comes first and the machine last, so neither a restart nor a machine that doesn't
+  // answer leaves the job in line with nothing to look at it.
   private async backInLine(route: StoredRoute, entry: WaitingJob) {
-    await this.ctx.storage.delete(ROUTE_KEY + route.id);
+    await this.wakeIn(WAIT_POLL_MS);
     await this.ctx.storage.put(WAIT_KEY + route.id, {
       ...entry,
       jobId: route.jobId,
       noMachineSince: undefined,
     });
-    await this.env.MACHINE_LINK.getByName(route.machineId).dropHold(route.id);
-    await this.wakeIn(WAIT_POLL_MS);
+    await this.ctx.storage.delete(ROUTE_KEY + route.id);
+    try {
+      await this.env.MACHINE_LINK.getByName(route.machineId).dropHold(route.id);
+    } catch (error) {
+      // The hold ends by itself after ROUTE_HOLD_MS.
+      this.log.warn("router.hold_not_dropped", "machine's hold for a requeued job not dropped", {
+        routeId: route.id,
+        machineId: route.machineId,
+        error,
+      });
+    }
   }
 
   // Tells each machine which of this workspace's jobs wait on it, when that changed since it was
@@ -2818,8 +2871,8 @@ export class Router extends AppObject {
   /**
    * Whether the Router still has `job` in hand on its `rr-<routeId>` label, for the orphaned job
    * sweep (src/routing/orphaned-jobs.ts): it waits in line for a machine slot (full machines are not stuck),
-   * a live route was claimed by it or can still be, or its machine started a runner that may still
-   * be connecting to GitHub.
+   * a live route can still be claimed by it or just was, or its machine has a runner for it that may
+   * still be connecting to GitHub.
    */
   async holds(routeId: string, job: QueuedJob): Promise<boolean> {
     const now = Date.now();
@@ -2829,8 +2882,9 @@ export class Router extends AppObject {
     ]);
     if (waiting && now - waiting.queuedAt <= ROUTE_TTL_MS && canClaim(waiting, job)) return true;
     if (!route || now - route.createdAt > ROUTE_TTL_MS || !canClaim(route, job)) return false;
+    if (route.state === "reserved") return true;
     return (
-      route.state !== "done" ||
+      (route.state === "dispatched" && now - route.createdAt <= HAND_OFF_MS) ||
       this.env.MACHINE_LINK.getByName(route.machineId).connecting(routeId, job.jobId)
     );
   }

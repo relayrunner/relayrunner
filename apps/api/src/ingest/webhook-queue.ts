@@ -610,8 +610,11 @@ async function dispatchRoute(
     workspaceId,
     sendMs: Date.now() - startedAt,
   });
-  // The machine went offline after the pick chose it: the job goes back in line for another.
-  if (result === "offline") await router.requeue(route.id);
+  // The machine went offline or changed after the pick chose it: the job goes back in line.
+  if (result === "offline" || result === "wrong_place") {
+    const { machineId, createdAt } = route;
+    await router.requeue(route.id, { sentFor: { machineId, createdAt }, result });
+  }
   return { ...handled, result, machineId: route.machineId };
 }
 
