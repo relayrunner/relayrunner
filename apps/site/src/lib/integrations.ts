@@ -289,7 +289,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
   },
   quietrobot: {
     priceNote:
-      "List prices, billed per second. Quiet Robot's $20 Pro plan takes 25% off Eco and Performance runners. Ultra costs the same on every plan, and when no Ultra machine is free the job runs on Performance at Performance's price.",
+      "List prices, billed per second. Quiet Robot's $20 Pro plan takes 25% off Eco runners and 11% off Performance runners. Ultra costs the same on every plan, and when no Ultra machine is free the job runs on Performance at Performance's price.",
     faqs: [
       {
         q: "Is there a free tier?",
