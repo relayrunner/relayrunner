@@ -40,7 +40,6 @@ import { ChartCard } from "@/components/chart-card";
 import {
   type ProtoVersion,
   Switcher,
-  UsageShare,
   UsageTrend,
   VERSIONS,
 } from "@/features/providers-proto/headers";
@@ -148,8 +147,10 @@ function ProvidersPage() {
     setSearch(toSearch(next));
   }
 
-  const v = search.v ?? "g";
-  const switcher = <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next, "g") })} />;
+  const v = search.v ?? "h1";
+  const switcher = (
+    <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next, "h1") })} />
+  );
   const picker = <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />;
   const balanceLine = apiOn && balance && (
     <span className="flex items-center gap-3 text-sm text-muted-foreground">
@@ -195,8 +196,7 @@ function ProvidersPage() {
         {switcher}
         <PageHeader title="Providers" action={balanceLine} />
         <div className="grid gap-8">
-          {v === "g" && <UsageShare overview={overview} picker={picker} />}
-          {v === "h" && <UsageTrend overview={overview} from={overview.from} picker={picker} />}
+          <UsageTrend v={v} overview={overview} from={overview.from} picker={picker} />
           {table}
           {footnote}
         </div>

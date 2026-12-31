@@ -1,16 +1,18 @@
-// PROTOTYPE, not for merging: slimmer headers (?v=g|h|i) over the Providers page's own table.
+// PROTOTYPE, not for merging: slimmer headers (?v=h|h1|h2|h3) over the Providers page's own table.
 import { type ReactNode, useMemo } from "react";
-import { ShareBar } from "@/components/share-bar";
+import { ShareChart } from "@/components/chart-card";
+import { countScale } from "@/components/chart-parts";
 import { StackedBars, Swatch } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
 import { providerColors } from "@/lib/provider-colors";
 import { providerInfo } from "@/lib/provider-catalog";
 import type { ProvidersOverview } from "@/lib/providers";
-import { startOfDay } from "@/lib/time-zone";
+import { CHART_CARD, SHARE_HIDE } from "@/lib/chart-share";
+import { shortDate, startOfDay } from "@/lib/time-zone";
 import { minutes } from "@/lib/usage";
-import { cn } from "@/lib/utils";
+import { cn, count } from "@/lib/utils";
 
-export const VERSIONS = ["g", "h", "i", "today"] as const;
+export const VERSIONS = ["h1", "h2", "h3", "h", "today"] as const;
 export type ProtoVersion = (typeof VERSIONS)[number];
 
 function useUsage(overview: ProvidersOverview) {
@@ -65,74 +67,149 @@ function Split({ series, total }: Used) {
   );
 }
 
-/** G: the total and one thin bar of how it splits. */
-export function UsageShare({
+type Axis = "none" | "ticks" | "top" | "peak";
+const AXIS: Record<Exclude<ProtoVersion, "today">, Axis> = {
+  h: "none",
+  h1: "ticks",
+  h2: "top",
+  h3: "peak",
+};
+const LABEL = "pointer-events-none absolute text-[10px] leading-none text-muted-foreground";
+// StackedBars' own top margin when it's bare.
+const TOP = 2;
+
+/** The strip chart, with as much of a Y axis as `axis` asks for. */
+function Strip({
   overview,
-  picker,
+  from,
+  used,
+  axis,
 }: {
   overview: ProvidersOverview;
-  picker: ReactNode;
+  from: number;
+  used: Used;
+  axis: Axis;
 }) {
-  const used = useUsage(overview);
+  const select = useHistoryDrill(overview.bucketMs);
+  const height = axis === "ticks" ? 80 : 64;
+  const totals = overview.buckets.map((b) =>
+    used.series.reduce((n, s) => n + (b.minutes[s.key] ?? 0), 0),
+  );
+  const max = Math.max(...totals);
+  const { y, ticks } = countScale(max, TOP, height);
+  const peak = totals.indexOf(max);
+  const peakAt = (peak / (totals.length - 1)) * 100;
+  const lines = axis === "ticks" ? ticks : axis === "top" ? ticks.slice(-1) : [];
   return (
-    <div className="grid gap-3">
-      <Total total={used.total} picker={picker} />
-      {used.total > 0 && (
-        <>
-          <ShareBar
-            label="Billed minutes by provider"
-            parts={used.series.map((s) => ({
-              key: s.key,
-              value: s.minutes,
-              fill: s.color,
-              tip: `${s.label}: ${minutes(s.minutes)} min`,
-            }))}
-          />
-          <Split {...used} />
-        </>
-      )}
+    <div className={cn(axis === "ticks" && "pl-9", (axis === "top" || axis === "peak") && "pt-4")}>
+      <div className="relative">
+        {lines.map((tick) => (
+          <div
+            key={tick}
+            aria-hidden
+            className="pointer-events-none absolute inset-x-0 border-t"
+            style={{ top: y(tick) }}
+          >
+            <span
+              className={cn(
+                LABEL,
+                axis === "ticks" ? "right-full mr-2 -translate-y-1/2" : "bottom-full left-0 mb-1",
+              )}
+            >
+              {count(tick)}
+              {axis === "top" && " min"}
+            </span>
+          </div>
+        ))}
+        <StackedBars
+          buckets={overview.buckets.map((b) => ({
+            start: Math.max(b.start, startOfDay(from)),
+            values: b.minutes,
+          }))}
+          bucketMs={overview.bucketMs}
+          series={used.series}
+          format={(value) => `${minutes(value)} min`}
+          label="Billed minutes by provider"
+          totalText={(total) => `${minutes(total)} min`}
+          select={select}
+          height={height}
+          areas
+          bare
+        />
+        {axis === "peak" && (
+          <>
+            <span
+              aria-hidden
+              className="pointer-events-none absolute size-1.5 -translate-1/2 rounded-full bg-foreground"
+              style={{ left: `${peakAt}%`, top: y(max) }}
+            />
+            <span
+              className={cn(LABEL, "-translate-y-full whitespace-nowrap")}
+              style={{
+                top: y(max) - 7,
+                // Kept inside the chart near either end.
+                ...(peakAt > 85
+                  ? { right: 0 }
+                  : peakAt < 15
+                    ? { left: 0 }
+                    : { left: `${peakAt}%`, translate: "-50% -100%" }),
+              }}
+            >
+              <span className="text-foreground">{minutes(max)} min</span>{" "}
+              {shortDate(overview.buckets[peak]!.start)}
+            </span>
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-/** H: the total, with the chart cut down to a strip a few lines tall. */
+/** The total, the chart cut down to a strip, and each provider's share. */
 export function UsageTrend({
+  v,
   overview,
   from,
   picker,
 }: {
+  v: Exclude<ProtoVersion, "today">;
   overview: ProvidersOverview;
   from: number;
   picker: ReactNode;
 }) {
   const used = useUsage(overview);
-  const select = useHistoryDrill(overview.bucketMs);
+  const share = v !== "h" && used.total > 0 && <ShareChart name="billed-minutes-by-provider" />;
+  const last = overview.buckets.at(-1);
   return (
-    <div className="grid gap-3">
-      <Total total={used.total} picker={picker} />
+    <section {...CHART_CARD} className="grid gap-3">
+      <Total
+        total={used.total}
+        picker={
+          <div className="flex items-center gap-2">
+            <div {...SHARE_HIDE}>{picker}</div>
+            {v !== "h3" && share}
+          </div>
+        }
+      />
       {used.total > 0 && (
         <>
           {overview.buckets.length > 1 && (
-            <StackedBars
-              buckets={overview.buckets.map((b) => ({
-                start: Math.max(b.start, startOfDay(from)),
-                values: b.minutes,
-              }))}
-              bucketMs={overview.bucketMs}
-              series={used.series}
-              format={(value) => `${minutes(value)} min`}
-              label="Billed minutes by provider"
-              totalText={(total) => `${minutes(total)} min`}
-              select={select}
-              height={64}
-              areas
-              bare
-            />
+            <Strip overview={overview} from={from} used={used} axis={AXIS[v]} />
           )}
-          <Split {...used} />
+          <div className="flex items-center justify-between gap-4">
+            <Split {...used} />
+            <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {v !== "h" && last && (
+                <span className="tabular-nums">
+                  {shortDate(from)} – {shortDate(last.start)}
+                </span>
+              )}
+              {v === "h3" && share}
+            </div>
+          </div>
         </>
       )}
-    </div>
+    </section>
   );
 }
 
