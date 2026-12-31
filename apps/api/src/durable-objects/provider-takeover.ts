@@ -40,10 +40,12 @@ import {
   TAKEOVER_AFTER_MS,
   TAKEOVER_WAIT_MS,
   takenByMistakeMessage,
+  type TakeoverCause,
   takeoverMessage,
   takeoverName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
+import { hasOtherRunner } from "../routing/route-decisions.ts";
 import {
   type EarlierJob,
   missedRelay,
@@ -111,8 +113,9 @@ const RETRY_MS = 30_000;
 // One per routed job on a hosted provider's label (src/routing/provider-takeover.ts), addressed by
 // takeoverName. A minute after the job queued it asks GitHub whether a runner took it. If one did,
 // the provider can see the repo. If not, and the provider ran a job of the repo lately, it asks
-// again every minute up to SLOW_START_MS. Past that, a job in line on a full provider may stay
-// there (Router.staysInLine), checked again every SLOW_START_MS. Otherwise it acts as a one-job
+// again every minute up to SLOW_START_MS, unless the provider has run nothing there since a miss and
+// the job has another runner to go to (movesEarly). Past that, a job in line on a full provider may
+// stay there (Router.staysInLine), checked again every SLOW_START_MS. Otherwise it acts as a one-job
 // runner on the job's label, claims the job and fails it with the reason, tells the Router the
 // provider missed the repo, and once the run finishes re-runs its relay so the pick goes elsewhere.
 export class ProviderTakeover extends AppObject {
@@ -226,7 +229,7 @@ export class ProviderTakeover extends AppObject {
     }
     if (work.failed) {
       const relay = await relayToRerun(this.env, work);
-      const ended = await endJob(this.env, token, work, false, relay);
+      const ended = await endJob(this.env, token, work, "unseen", relay);
       return typeof ended === "string" ? ended : this.toRerun(work, ended.relay);
     }
     // Only hosted providers get here: a sandbox provider's job is only taken over once it failed.
@@ -234,7 +237,8 @@ export class ProviderTakeover extends AppObject {
     // A provider that ran a job of this repo lately can see it: give it longer to start.
     const waited = Date.now() - work.queuedAt;
     const slow = await router.providerSeen(key, work.repositoryId, work.installationId);
-    if (slow && waited < SLOW_START_MS) {
+    const early = slow && waited < SLOW_START_MS && (await this.movesEarly(router, key, work));
+    if (slow && !early && waited < SLOW_START_MS) {
       await this.ctx.storage.setAlarm(
         Math.min(Date.now() + SLOW_CHECK_MS, work.queuedAt + SLOW_START_MS),
       );
@@ -252,7 +256,8 @@ export class ProviderTakeover extends AppObject {
       await this.ctx.storage.setAlarm(Date.now() + SLOW_START_MS);
       return "in_line";
     }
-    const ended = await endJob(this.env, token, work, slow, relay);
+    const cause = early ? "still_missing" : slow ? "slow" : "unseen";
+    const ended = await endJob(this.env, token, work, cause, relay);
     if (ended === "took_other") {
       // Two takeovers can end each other's jobs at once. When this one was told so meanwhile (start),
       // its alarm is already set for the re-run.
@@ -260,11 +265,13 @@ export class ProviderTakeover extends AppObject {
       // GitHub offered the runner a job that queued since, not this one, and that job is re-run
       // once its run finishes (watchMistaken). Try again, a few times at most. A provider that can
       // see the repo may be busy with a burst on this label, so give it the slow-start wait again
-      // rather than end more of it.
+      // rather than end more of it. One that's still missing isn't starting any of them.
       const tries = ((await this.ctx.storage.get<number>("tries")) ?? 0) + 1;
       await this.ctx.storage.put("tries", tries);
       if (tries >= MAX_TAKEOVER_TRIES) return "took_other_stopped";
-      await this.ctx.storage.setAlarm(Date.now() + (slow ? SLOW_START_MS : SLOW_CHECK_MS));
+      await this.ctx.storage.setAlarm(
+        Date.now() + (cause === "slow" ? SLOW_START_MS : SLOW_CHECK_MS),
+      );
       return "took_other";
     }
     if (typeof ended === "string") return ended;
@@ -272,6 +279,18 @@ export class ProviderTakeover extends AppObject {
     if (ended.relay) await this.ctx.storage.put("relay", ended.relay.id);
     await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
     return this.toRerun(work, ended.relay);
+  }
+
+  // Whether the job skips the slow-start wait: the provider has run nothing in the repo since a miss,
+  // and ending the job sends it to another runner instead of only failing it.
+  private async movesEarly(
+    router: ReturnType<Env["ROUTER"]["getByName"]>,
+    key: HostedProviderId,
+    work: TakeoverWork,
+  ) {
+    if (!(await router.providerStillMissing(key, work.repositoryId, work.queuedAt))) return false;
+    if (!(await hasOtherRunner(createDb(this.env.DB), work))) return false;
+    return (await relayToRerun(this.env, work)) !== null;
   }
 
   // `relay`: the relay the ended job's message said would be re-run (null: none), kept so the
@@ -551,7 +570,7 @@ async function endJob(
   env: Env,
   token: string,
   work: TakeoverWork,
-  slow: boolean,
+  cause: TakeoverCause,
   known: EarlierJob | null,
 ): Promise<"no_job" | "took_other" | { relay: EarlierJob | null }> {
   const db = createDb(env.DB);
@@ -598,7 +617,7 @@ async function endJob(
     const rerun = relay !== null;
     const error = work.failed
       ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
-      : takeoverMessage(work.key as HostedProviderId, slow, rerun);
+      : takeoverMessage(work.key as HostedProviderId, cause, rerun);
     await client.complete(job, "failed", { error });
     return { relay };
   } finally {

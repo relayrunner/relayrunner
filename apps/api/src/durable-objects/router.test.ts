@@ -3184,6 +3184,18 @@ describe("Router: hosted providers that can't see the repo", () => {
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
+  test("a provider is still missing the repo until it runs one of its jobs", async () => {
+    const later = () => Date.now() + 1_000;
+    expect(await router.providerStillMissing("groundbox", 1, later())).toBe(false);
+    await router.providerPicked("groundbox", 1, Date.now() - 60_000);
+    await router.providerMissed("groundbox", 1, true, Date.now());
+    expect(await router.providerStillMissing("groundbox", 1, later())).toBe(true);
+    expect(await router.providerStillMissing("groundbox", 1, Date.now() - 60_000)).toBe(false);
+    expect(await router.providerStillMissing("groundbox", 2, later())).toBe(false);
+    await router.providerPicked("groundbox", 1, later());
+    expect(await router.providerStillMissing("groundbox", 1, later())).toBe(false);
+  });
+
   describe("once the provider's trial for the repo is due", () => {
     // Misses a job, then waits out the first backoff.
     const miss = async () => {

@@ -166,6 +166,35 @@ export async function recordRelays(
   }
 }
 
+/**
+ * Whether the relay that sent a job to `label` could send it to another runner: one its inputs name,
+ * in the order, that the pick wasn't already skipping. Only a hint, since the steps after the one
+ * that took the job weren't tried.
+ */
+export async function hasOtherRunner(
+  db: Db,
+  { repositoryId, runId, key, label }: Omit<JobKey, "runAttempt"> & { key: string; label: string },
+): Promise<boolean> {
+  const [pick] = await db
+    .select({
+      skipped: table.skipped,
+      notInOrder: table.notInOrder,
+      machine: table.machine,
+      github: table.github,
+      hosted: table.hosted,
+    })
+    .from(table)
+    .where(
+      and(eq(table.repositoryId, repositoryId), eq(table.runId, runId), eq(table.runner, label)),
+    )
+    .orderBy(desc(table.id))
+    .limit(1);
+  if (!pick) return false;
+  const out = new Set([key, ...pick.notInOrder, ...pick.skipped.map((step) => step.key)]);
+  const named = Object.entries({ machine: pick.machine, github: pick.github, ...pick.hosted });
+  return named.some(([step, labels]) => labels.length > 0 && !out.has(step));
+}
+
 // The walk as the Activity page reads it.
 function walkOf(decision: RouteDecision, context: JobContext): RouteWalk {
   return {

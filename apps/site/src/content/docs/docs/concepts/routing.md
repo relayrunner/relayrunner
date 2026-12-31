@@ -106,6 +106,8 @@ While the Router moves a stuck job, GitHub sometimes gives it another job that's
 
 The Router then skips that provider for that repo until a later job tries it and a runner picks it up. A provider that has already run jobs in the repo, or is running one now, gets up to 10 minutes before the Router moves the job. If it still hasn't started it by then, the Router skips the provider for that repo the same way, and only a job sent there afterward puts it back in use. Jobs that were already waiting there and start late don't count, since a provider that starts jobs one at a time can keep a few going while others wait.
 
+Until the provider runs a job in the repo again, the jobs that try it wait only a minute there, as long as the Router can re-run the job's relay and your runner order has another step for the job. If the provider is the only one that can take the job, it still gets the 10 minutes.
+
 When the Router re-runs a job that got stuck and no other step can take it, it doesn't send the job back to that provider, where it would get stuck again. The job fails with the reason each step couldn't take it. It does go back if the provider is starting or running your other jobs, or if you re-run it yourself.
 
 A job stays in line past 10 minutes when the provider is only full and ending the job would do harm:

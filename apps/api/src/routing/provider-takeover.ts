@@ -10,10 +10,14 @@
 // A provider that ran a job of the repo lately can see it, so a job still queued there after a
 // minute is a slow start (a burst of jobs, a cold pool), not a missing App: the takeover waits up
 // to SLOW_START_MS for it before ending it, and only then skips the provider for the repo. That
-// skip is a slow one: the provider still sees the repo (its next job gets the slow-start wait
-// too), and its runners starting jobs that queued before it don't end it, since a provider working
-// through a backlog one job at a time starts some jobs while others wait. Only a job sent after the
-// miss (the trial, or one that names the label itself) starting there does.
+// skip is a slow one: the provider still sees the repo, and its runners starting jobs that queued
+// before it don't end it, since a provider working through a backlog one job at a time starts some
+// jobs while others wait. Only a job sent after the miss (the trial, or one that names the label
+// itself) starting there does.
+//
+// A provider that hasn't run any job of the repo since such a miss may have stopped for good, so the
+// jobs sent after it get only the minute (stillMissing), as long as the relay's re-run has another
+// runner to go to. Otherwise ending one early would only fail it.
 //
 // A provider that's only full isn't stuck: it's starting or running the account's other jobs, and this
 // one is in line. Ending it is worth it only when the relay re-run then moves it, and when our
@@ -33,7 +37,7 @@ import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, TRIAL_TIMEOUT_MS } from "./backoff.ts
 // How long a routed job may wait on a provider's label before it's taken over.
 export const TAKEOVER_AFTER_MS = 60_000;
 // How long a job may wait on a provider that ran a job of the repo within SEEN_TTL_MS, checked
-// every SLOW_CHECK_MS, before it's taken over all the same.
+// every SLOW_CHECK_MS, before it's taken over all the same. Not after a miss (stillMissing).
 export const SLOW_START_MS = 10 * 60_000;
 export const SLOW_CHECK_MS = 60_000;
 export const SEEN_TTL_MS = 14 * 24 * 60 * 60_000;
@@ -92,12 +96,25 @@ const nextStep = (rerun: boolean) =>
     : 'so RelayRunner ended it. Use "Re-run all jobs" so the relay picks another runner.';
 
 /**
- * The error the taken-over job shows on its run. `slow`: the provider can see the repo. `rerun`:
- * RelayRunner re-runs the relay once the run finishes.
+ * Why a job is taken over: the provider may not see the repo ("unseen"), it does but didn't start
+ * the job within SLOW_START_MS ("slow"), or it has run nothing in the repo since a slow miss
+ * ("still_missing").
  */
-export function takeoverMessage(key: HostedProviderId, slow: boolean, rerun: boolean): string {
+export type TakeoverCause = "unseen" | "slow" | "still_missing";
+
+/**
+ * The error the taken-over job shows on its run. `rerun`: RelayRunner re-runs the relay once the run
+ * finishes.
+ */
+export function takeoverMessage(
+  key: HostedProviderId,
+  cause: TakeoverCause,
+  rerun: boolean,
+): string {
   const name = RUNNER_LABELS[key];
-  if (slow)
+  if (cause === "still_missing")
+    return `${name} didn't start this job within a minute, and hasn't run a job in this repository since it last missed one, ${nextStep(rerun)}`;
+  if (cause === "slow")
     return `${name} didn't start this job within ${SLOW_START_MS / 60_000} minutes, ${nextStep(rerun)}`;
   return `${name} didn't pick up this job within a minute, ${nextStep(rerun)} ${name}'s GitHub App may not have access to this repository: check the repositories it can access in your GitHub settings.`;
 }
@@ -134,6 +151,8 @@ export const seenId = (key: string, repositoryId: number) => `${key}:${repositor
 /** A provider that missed a job of one repo: skipped there until `retryAt`, then one trial. */
 export interface RepoMiss {
   missedAt: number;
+  // The first miss since the provider last recovered. Absent before Dec 31, 2026.
+  since?: number;
   // It could see the repo but didn't start the job within SLOW_START_MS. Absent before Dec 2026.
   slow?: boolean;
   retryAt: number;
@@ -155,8 +174,24 @@ export function missed(
 ): RepoMiss {
   if (state && slow && !pickupEnds(state, queuedAt)) return state;
   const backoffMs = state ? Math.min(state.backoffMs * 2, MAX_BACKOFF_MS) : FIRST_BACKOFF_MS;
-  return { missedAt: now, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
+  const since = state ? (state.since ?? state.missedAt) : now;
+  return { missedAt: now, since, slow, retryAt: now + backoffMs, backoffMs, trialAt: null };
 }
+
+/**
+ * Whether the provider has run no job of the repo since its last miss, for a job that queued at
+ * `queuedAt`. `seenAt`: when it last picked one up. A job that queued before the first miss is from
+ * the backlog that missed, so it keeps the slow-start wait. The first miss counts rather than the
+ * last, so a trial's jobs that queued together all get the minute.
+ */
+export const stillMissing = (
+  state: RepoMiss | undefined,
+  seenAt: number | undefined,
+  queuedAt: number,
+) =>
+  state !== undefined &&
+  queuedAt >= (state.since ?? state.missedAt) &&
+  (seenAt === undefined || seenAt <= state.missedAt);
 
 /**
  * Whether a runner picking up a job of the repo that queued at `queuedAt` ends a miss: always for

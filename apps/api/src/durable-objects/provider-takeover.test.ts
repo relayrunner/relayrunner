@@ -81,6 +81,7 @@ describe("ProviderTakeover", () => {
   const providerMissed = vi.fn();
   const providerPicked = vi.fn();
   const providerSeen = vi.fn();
+  const providerStillMissing = vi.fn();
   const staysInLine = vi.fn();
   const startTakeover = vi.fn();
 
@@ -92,6 +93,7 @@ describe("ProviderTakeover", () => {
       providerMissed,
       providerPicked,
       providerSeen,
+      providerStillMissing,
       staysInLine,
       startTakeover,
     ])
@@ -99,6 +101,7 @@ describe("ProviderTakeover", () => {
     runner.request = {};
     runner.message = {};
     providerSeen.mockResolvedValue(false);
+    providerStillMissing.mockResolvedValue(false);
     staysInLine.mockResolvedValue(false);
     github.currentRunAttempt.mockResolvedValue(1);
     github.runAttemptTriggeringActor.mockResolvedValue({ id: 1, login: "atticoos" });
@@ -114,7 +117,15 @@ describe("ProviderTakeover", () => {
       await testEnv.DB.prepare(sql).bind(now).run();
     env = {
       ...testEnv,
-      ROUTER: { getByName: () => ({ providerMissed, providerPicked, providerSeen, staysInLine }) },
+      ROUTER: {
+        getByName: () => ({
+          providerMissed,
+          providerPicked,
+          providerSeen,
+          providerStillMissing,
+          staysInLine,
+        }),
+      },
       PROVIDER_TAKEOVER: {
         getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
       },
@@ -626,6 +637,74 @@ describe("ProviderTakeover", () => {
     });
     expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true, expect.any(Number));
     expect(state.data.get("phase")).toBe("rerun");
+  });
+
+  describe("a job sent to a provider that has run nothing in the repo since it missed a job", () => {
+    const names = (inputs: { github?: string[]; skipped?: object[]; notInOrder?: string[] }) =>
+      env.DB.prepare(
+        'update route_decision set hosted = \'{"groundbox":["groundbox-2vcpu"]}\', github = ?1, skipped = ?2, not_in_order = ?3',
+      )
+        .bind(
+          JSON.stringify(inputs.github ?? []),
+          JSON.stringify(inputs.skipped ?? []),
+          JSON.stringify(inputs.notInOrder ?? []),
+        )
+        .run();
+    const check = async () => {
+      providerSeen.mockResolvedValue(true);
+      providerStillMissing.mockResolvedValue(true);
+      github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+      const queuedAt = Date.now() - 60_000;
+      await takeover.start({ ...work, queuedAt });
+      await takeover.alarm();
+      expect(providerStillMissing).toHaveBeenCalledWith("groundbox", 1, queuedAt);
+    };
+
+    test("is moved after a minute when another runner can take it", async () => {
+      await names({ github: ["ubuntu-latest"] });
+      await check();
+      expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+        error: expect.stringMatching(
+          /^Groundbox didn't start this job within a minute, and hasn't run a job in this repository since it last missed one.*re-running the relay/,
+        ),
+      });
+      expect(providerMissed).toHaveBeenCalledWith("groundbox", 1, true, expect.any(Number));
+      expect(state.data.get("phase")).toBe("rerun");
+    });
+
+    test.each([
+      ["names no other runner", {}],
+      ["names one the pick was skipping", { github: ["x"], skipped: [{ key: "github" }] }],
+      ["names one that isn't in the order", { github: ["x"], notInOrder: ["github"] }],
+    ])("keeps the 10 minutes when its relay %s", async (_, inputs) => {
+      await names(inputs);
+      await check();
+      expect(runner.complete).not.toHaveBeenCalled();
+      expect(state.data.get("phase")).toBe("takeover");
+    });
+
+    test("keeps the 10 minutes when its relay can't be re-run", async () => {
+      await names({ github: ["ubuntu-latest"] });
+      await addRelay("success", "checklane-2vcpu");
+      await check();
+      expect(runner.complete).not.toHaveBeenCalled();
+    });
+
+    test("stays when it's only in line there", async () => {
+      await names({ github: ["ubuntu-latest"] });
+      staysInLine.mockResolvedValue(true);
+      await check();
+      expect(runner.complete).not.toHaveBeenCalled();
+      expect(state.data.get("inLine")).toBe(true);
+    });
+
+    test("is tried again after a minute when GitHub offers another job", async () => {
+      await names({ github: ["ubuntu-latest"] });
+      runner.message = offered(9, "lint");
+      await check();
+      expect(providerMissed).not.toHaveBeenCalled();
+      expect(state.alarm()).toBeLessThanOrEqual(Date.now() + 60_000);
+    });
   });
 
   describe("a job in line on a full provider", () => {

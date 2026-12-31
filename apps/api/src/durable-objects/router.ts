@@ -159,6 +159,7 @@ import {
   pickupEnds,
   SEEN_TTL_MS,
   seenId,
+  stillMissing,
   missId,
   type RepoMiss,
 } from "../routing/provider-takeover.ts";
@@ -1705,6 +1706,22 @@ export class Router extends AppObject {
     if (!tookRepoJob(await this.jobsInLine(installationId), key, repositoryId)) return false;
     await this.ctx.storage.put(id, Date.now());
     return true;
+  }
+
+  /**
+   * Whether the provider has run no job of the repo since it missed one, so a job that queued at
+   * `queuedAt` doesn't get the slow-start wait (stillMissing).
+   */
+  async providerStillMissing(
+    key: HostedProviderId,
+    repositoryId: number,
+    queuedAt: number,
+  ): Promise<boolean> {
+    const [state, seenAt] = await Promise.all([
+      this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, repositoryId)),
+      this.ctx.storage.get<number>(SEEN_KEY + seenId(key, repositoryId)),
+    ]);
+    return stillMissing(state, seenAt, queuedAt);
   }
 
   // The account's minutes and budget on GitHub once they're used up, or null. The billing poll only
