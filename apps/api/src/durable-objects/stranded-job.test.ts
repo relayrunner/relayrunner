@@ -277,6 +277,19 @@ describe("StrandedJob", () => {
       expect(error()).toBe(strandedMessage("paused"));
     });
 
+    test("re-runs nothing for a job that names the label itself, beside the job the relay sent there", async () => {
+      await store();
+      const message = offered(9, "build");
+      runner.message = {
+        ...message,
+        contextData: { ...message.contextData, needs: { t: 2 }, inputs: { t: 2 } },
+      };
+      await stranded.start({ ...work, reason: "paused" });
+      await run();
+      expect(startTakeover).not.toHaveBeenCalled();
+      expect(error()).toBe(strandedMessage("paused"));
+    });
+
     test("re-runs nothing when the job GitHub handed over isn't stored yet", async () => {
       await store();
       runner.message = offered(9, "lint");

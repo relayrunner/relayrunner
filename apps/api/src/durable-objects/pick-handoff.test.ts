@@ -68,6 +68,7 @@ describe("a hosted job whose queued webhook and decision race", () => {
   >;
   const starts = vi.fn();
   const route = vi.fn();
+  const providerMissed = vi.fn();
   // The database turns away what `refused` matches.
   let refused: RegExp | null;
 
@@ -75,7 +76,13 @@ describe("a hosted job whose queued webhook and decision race", () => {
     vi.useFakeTimers({ toFake: ["Date"], now: START });
     for (const method of ["log", "warn", "error"] as const)
       vi.spyOn(console, method).mockImplementation(() => {});
-    for (const fn of [...Object.values(github), ...Object.values(runner), starts, route])
+    for (const fn of [
+      ...Object.values(github),
+      ...Object.values(runner),
+      starts,
+      route,
+      providerMissed,
+    ])
       fn.mockReset();
     refused = null;
     takeovers = new Map();
@@ -101,7 +108,7 @@ describe("a hosted job whose queued webhook and decision race", () => {
           route,
           providerSeen: async () => false,
           staysInLine: async () => false,
-          providerMissed: async () => {},
+          providerMissed,
           providerPicked: async () => {},
         }),
       },
@@ -296,6 +303,80 @@ describe("a hosted job whose queued webhook and decision race", () => {
     });
     await pick.alarm();
     expect(watched()).toEqual([`takeover:${BUILD}`]);
+  });
+
+  // Jobs that name the label themselves, beside the routed one (src/routing/direct-jobs.ts).
+  describe("beside a stuck job that names the label itself", () => {
+    // The takeover of `id` finds its job still queued, and GitHub hands it that job.
+    async function takeOver(id: number, name: string, needs: object) {
+      github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+      runner.claim.mockResolvedValue({ message: { jobDisplayName: name, contextData: { needs } } });
+      runner.complete.mockReset();
+      const { state, object } = takeover(`takeover:${id}`);
+      vi.setSystemTime(Math.max(Date.now(), state.alarm()!));
+      await object.alarm();
+      return state;
+    }
+    const said = () => runner.complete.mock.lastCall![2].error as string;
+    const text = (k: string, v: string) => ({ k, v });
+    const relayNeeded = {
+      t: 2,
+      d: [
+        {
+          k: "relay",
+          v: {
+            t: 2,
+            d: [
+              text("result", "success"),
+              { k: "outputs", v: { t: 2, d: [text("runner", LABEL)] } },
+            ],
+          },
+        },
+      ],
+    };
+
+    test("moves with the relay, and the other is re-run by itself", async () => {
+      await relayQueued();
+      wait(1_500);
+      // Both queue after the answer, so only their own messages tell them apart.
+      runner.complete.mockImplementationOnce(async () => {
+        wait(700);
+        await buildQueued();
+        await webhook(SIBLING, "test", [LABEL]);
+      });
+      await pick.alarm();
+      expect(watched().sort()).toEqual([`takeover:${BUILD}`, `takeover:${SIBLING}`]);
+
+      const sibling = await takeOver(SIBLING, "test", { t: 2 });
+      expect(said()).toContain("took this job by mistake");
+      expect(sibling.data.get("direct")).toBe(true);
+      expect(sibling.data.get("relay")).toBeUndefined();
+      expect(sibling.data.get("phase")).toBe("rerun");
+      expect(providerMissed).not.toHaveBeenCalled();
+
+      const build = await takeOver(BUILD, "build", relayNeeded);
+      expect(said()).toContain("is re-running the relay to pick another runner");
+      expect(build.data.get("relay")).toBe(RELAY);
+      expect(providerMissed).toHaveBeenCalledOnce();
+    });
+
+    test("leaves the other queued when it's from before the relay, however late its webhook", async () => {
+      await relayQueued();
+      wait(1_500);
+      runner.complete.mockImplementationOnce(async () => {
+        wait(700);
+        await buildQueued();
+      });
+      await pick.alarm();
+      expect(watched()).toEqual([`takeover:${BUILD}`]);
+      // By now the run has a decision for the label, so its webhook starts a watch.
+      expect(await webhook(SIBLING, "test", [LABEL], { createdAt: START - 1_000 })).toMatchObject({
+        watched: true,
+      });
+      await takeOver(SIBLING, "test", { t: 2 });
+      expect(runner.complete).not.toHaveBeenCalled();
+      expect(providerMissed).not.toHaveBeenCalled();
+    });
   });
 
   test("isn't watched once it started", async () => {

@@ -15,6 +15,7 @@ import {
   retryOf,
   type FailedJob,
 } from "./retries.ts";
+import { sandboxFailedMessage, takenDirectMessage, takeoverMessage } from "./provider-takeover.ts";
 import { strandedMessage } from "./stranded-jobs.ts";
 import * as testing from "../testing.ts";
 
@@ -307,6 +308,31 @@ describe("retryFailedRun", () => {
 
   const retries = (runId: number) =>
     createDb(env.DB).select().from(schema.jobRetry).where(eq(schema.jobRetry.runId, runId));
+
+  test.each([
+    ["claimed by mistake", takenDirectMessage("groundbox", true)],
+    [
+      "whose sandbox didn't start",
+      sandboxFailedMessage("mock", "out of room", { rerun: false, direct: true }),
+    ],
+  ])("leaves the relay alone for a job a takeover ended %s with no relay", async (_, ended) => {
+    const ws = await setup();
+    const label = "groundbox-2vcpu";
+    const runId = await failedRun(ws, { ranSteps: false, labels: [label], routedTo: label });
+    const calls = stubGithub({ annotations: [ended] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    expect(await retries(runId)).toEqual([]);
+  });
+
+  test("still re-runs the relay for a routed job a takeover ended", async () => {
+    const ws = await setup();
+    const label = "groundbox-2vcpu";
+    const runId = await failedRun(ws, { ranSteps: false, labels: [label], routedTo: label });
+    const calls = stubGithub({ annotations: [takeoverMessage("groundbox", "unseen", true)] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+  });
 
   test("re-runs the relay once when the runner never started the job", async () => {
     const ws = await setup();
