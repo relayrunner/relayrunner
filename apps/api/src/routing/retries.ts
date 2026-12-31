@@ -40,6 +40,7 @@ import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor, relayNameOf } from "./route-decisions.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
+import { nativeCheckJobs } from "./native-check-jobs.ts";
 import { runnerAtFault, strandedReason } from "./stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 
@@ -335,9 +336,12 @@ export async function requestRetry(
   });
 }
 
-/** The run's relays (pick jobs) and decisions, of every attempt at or before `runAttempt`. */
+/**
+ * The run's relays and decisions, of every attempt at or before `runAttempt`. The relays are its pick
+ * jobs without the native checks, which route nothing and never have a decision.
+ */
 async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt: number) {
-  const [relays, decisions] = await Promise.all([
+  const [picks, checks, decisions] = await Promise.all([
     db
       .select({
         id: schema.workflowJob.id,
@@ -355,6 +359,7 @@ async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt:
           lte(schema.workflowJob.runAttempt, runAttempt),
         ),
       ),
+    nativeCheckJobs(db, repositoryId, runId),
     db
       .select({
         step: schema.routeDecision.step,
@@ -378,7 +383,8 @@ async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt:
       )
       .orderBy(schema.routeDecision.id),
   ]);
-  return { relays, decisions };
+  const checkIds = new Set(checks.map((check) => check.id));
+  return { relays: picks.filter((job) => !checkIds.has(job.id)), decisions };
 }
 
 /**

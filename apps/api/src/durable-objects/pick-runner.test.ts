@@ -5,6 +5,7 @@ import { createTestEnv } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
 import { overloadedD1 } from "../testing-d1.ts";
+import { missedRelay } from "../routing/retries.ts";
 
 const github = vi.hoisted(() => ({
   mint: vi.fn(),
@@ -218,7 +219,7 @@ describe("a claimed relay while D1 is overloaded", () => {
   let endsAt: number;
 
   // The relay's job as the runner protocol sends it, with `auto` for its runner.
-  const dictionary = (values: Record<string, string>) => ({
+  const dictionary = (values: Record<string, unknown>) => ({
     t: 2,
     d: Object.entries(values).map(([k, v]) => ({ k, v })),
   });
@@ -285,7 +286,10 @@ describe("a claimed relay while D1 is overloaded", () => {
   }
 
   // The same, to look at it midway: the runner waits `waitMs` for its job, and the result finishes it.
-  function start(outageMs: number, { steps = [] as unknown[], waitMs = 0 } = {}) {
+  function start(
+    outageMs: number,
+    { steps = [] as unknown[], waitMs = 0, context = {} as Record<string, unknown> } = {},
+  ) {
     runner.claim.mockImplementation(async () => {
       if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
       endsAt = Date.now() + outageMs;
@@ -295,7 +299,7 @@ describe("a claimed relay while D1 is overloaded", () => {
           jobDisplayName: "relay-test / RelayRunner",
           plan: { planId: "plan-1" },
           steps,
-          contextData,
+          contextData: { ...contextData, ...context },
         },
       };
     });
@@ -375,6 +379,71 @@ describe("a claimed relay while D1 is overloaded", () => {
     expect(runner.complete).toHaveBeenCalledTimes(1);
     expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
       error: expect.stringContaining("couldn't run this check"),
+    });
+  });
+
+  describe("telling a native check from a relay", () => {
+    const titleStep = {
+      type: "action",
+      reference: { type: "repository", name: "relayrunner/actions", path: "checks/pr-title" },
+    };
+    // The runner was made for job 42, and GitHub gave it job 77.
+    const claimed = (title: string) => ({
+      job: dictionary({ check_run_id: "77" }),
+      github: dictionary({
+        repository: "acme/app",
+        run_id: "9001",
+        run_attempt: "1",
+        sha: "a".repeat(40),
+        event: dictionary({ pull_request: dictionary({ title }) }),
+      }),
+    });
+    const noted = async () =>
+      (await env.DB.prepare("select job_id from native_check_job").all()).results;
+
+    test.each([
+      ["passed", "feat: add checks", "succeeded"],
+      ["failed", "Add checks", "failed"],
+    ])("notes the job it claimed when the check %s", async (_, title, result) => {
+      await start(0, { steps: [titleStep], context: claimed(title) })();
+      expect(runner.complete.mock.calls.map(([, conclusion]) => conclusion)).toEqual([result]);
+      expect(await noted()).toEqual([{ job_id: 77 }]);
+    });
+
+    test("notes it once an overload ends", async () => {
+      await start(10_000, { steps: [titleStep], context: claimed("feat: add checks") })();
+      expect(await noted()).toEqual([{ job_id: 77 }]);
+    });
+
+    test("notes nothing for a relay, or for a check whose job it can't tell", async () => {
+      await start(0, { context: { job: dictionary({ check_run_id: "77" }) } })();
+      expect(await noted()).toEqual([]);
+      await pick.rescue(work);
+      github.jobStatus.mockResolvedValue("queued");
+      await start(0, { steps: [titleStep] })();
+      expect(runner.complete).toHaveBeenCalledTimes(2);
+      expect(await noted()).toEqual([]);
+    });
+
+    test("a check it answered doesn't hide the run's relay from a re-run", async () => {
+      const job = (id: number, name: string) =>
+        env.DB.prepare(
+          "insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, labels, head_sha, github_created_at, created_at, updated_at) values (?2, 7, 70, 'acme/app', 9001, 1, ?3, 'pick', 'queued', '[\"relayrunner\"]', 'abc', ?1, ?1, ?1)",
+        ).bind(Date.now(), id, name);
+      await env.DB.batch([job(42, "relay-test / RelayRunner"), job(77, "pr-title")]);
+      await run(0);
+      await pick.rescue(work);
+      github.jobStatus.mockResolvedValue("queued");
+      await start(0, { steps: [titleStep], context: claimed("feat: add checks") })();
+      expect(runner.complete).toHaveBeenCalledTimes(2);
+      await env.DB.prepare(
+        "update workflow_job set status = 'completed', conclusion = 'success'",
+      ).run();
+      const relay = () => missedRelay(createDb(env.DB), 70, 9001, 1, "ubuntu-latest");
+      expect(await relay()).toMatchObject({ id: 42 });
+      // Without its mark, the check could be a relay whose decision was lost.
+      await env.DB.prepare("delete from native_check_job").run();
+      expect(await relay()).toBeNull();
     });
   });
 

@@ -56,9 +56,11 @@ import {
   type CheckResult,
   jobSteps,
   nativeFreeCheck,
+  nativeJob,
   nativeVerdict,
 } from "../checks/native-checks.ts";
 import { recordRepoCheck } from "../checks/free-checks.ts";
+import { recordNativeCheckJob } from "../routing/native-check-jobs.ts";
 import { annotate, traced } from "../tracing.ts";
 import { dashboardUrl } from "../email.ts";
 import {
@@ -330,6 +332,14 @@ export class PickRunner extends AppObject {
         // working out the answer has to end the job as failed, or it stays in progress.
         stage = "answer";
         const startedAt = new Date();
+        // Which job the runner took. Unknown when the message doesn't say.
+        const claimedId = claimedJobId(job.message.contextData);
+        // Noted while the check runs, so it's known by the time the run finishes or another of its
+        // jobs gets stuck.
+        const noted =
+          claimedId !== null && nativeJob(job.message.steps)
+            ? recordNativeCheckJob(createDb(this.env.DB), claimedId)
+            : null;
         let lintLog: Record<string, unknown> | undefined;
         // What each step logged, for the job's step logs.
         let stepLines: string[] = [];
@@ -401,6 +411,7 @@ export class PickRunner extends AppObject {
                   error,
                 }),
             );
+          await noted;
         } else {
           const picked = await outlastOverload(() =>
             pickRunner(
@@ -503,8 +514,7 @@ export class PickRunner extends AppObject {
           );
         }
         // Whether the runner took the job it was made for: then nothing is left to start a
-        // replacement for. Unknown when the message doesn't say which job it is.
-        const claimedId = claimedJobId(job.message.contextData);
+        // replacement for.
         outcome = {
           ...outcome,
           claimedJob: job.message.jobDisplayName,

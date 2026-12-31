@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { recordNativeCheckJob } from "../routing/native-check-jobs.ts";
 import { strandedMessage } from "../routing/stranded-jobs.ts";
 import { createTestEnv } from "../testing.ts";
 import { memoryState } from "./test-state.ts";
@@ -221,6 +222,23 @@ describe("StrandedJob", () => {
         expect(error()).toBe(strandedMessage(reason, true));
       },
     );
+
+    test.each([
+      ["re-runs the relay beside a native check", true],
+      ["re-runs nothing beside a relay whose decision is missing", false],
+    ])("%s", async (_, native) => {
+      await store({ relays: 2 });
+      await env.DB.prepare(
+        "delete from route_decision where run_id = 9 and id = (select max(id) from route_decision)",
+      ).run();
+      if (native) await recordNativeCheckJob(createDb(env.DB), 45);
+      await stranded.start(work);
+      await run();
+      expect(startTakeover.mock.calls.map(([, told]) => told.moved.relayId)).toEqual(
+        native ? [41] : [],
+      );
+      expect(error()).toBe(strandedMessage("orphaned", native));
+    });
 
     test("follows the job GitHub handed over, though another one was asked for", async () => {
       await store();

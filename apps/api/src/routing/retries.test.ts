@@ -15,6 +15,7 @@ import {
   retryOf,
   type FailedJob,
 } from "./retries.ts";
+import { recordNativeCheckJob } from "./native-check-jobs.ts";
 import { strandedMessage } from "./stranded-jobs.ts";
 import * as testing from "../testing.ts";
 
@@ -355,6 +356,58 @@ describe("retryFailedRun", () => {
     });
     expect(await retryOf(db, ws.repositoryId, runId, 1)).toBeNull();
     expect(await retryOf(db, ws.repositoryId, runId, 3)).toBeNull();
+  });
+
+  // Another job of the run that asked for `relayrunner` and has no routing decision.
+  async function addPickJob(ws: Setup, runId: number, conclusion = "success") {
+    const id = runId + 3;
+    const labels = ["relayrunner"];
+    await createDb(env.DB)
+      .insert(schema.workflowJob)
+      .values({
+        id,
+        installationId: ws.installationId,
+        repositoryId: ws.repositoryId,
+        repositoryFullName: "acme/app",
+        runId,
+        runAttempt: 1,
+        kind: "pick",
+        name: "pr-title",
+        labels,
+        headSha: "abc",
+        status: "completed",
+        conclusion,
+        githubCreatedAt: at(20),
+      });
+    githubJobs.get(runId)!.push({ id, name: "pr-title", run_attempt: 1, conclusion, labels });
+    return id;
+  }
+
+  test.each(["success", "failure"])(
+    "re-runs the relay beside a native check that ended in %s",
+    async (conclusion) => {
+      const ws = await setup();
+      const runId = await failedRun(ws);
+      await recordNativeCheckJob(createDb(env.DB), await addPickJob(ws, runId, conclusion));
+      const calls = stubGithub();
+      await retryFailedRun(env, completed(ws, runId));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+        `POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`,
+      ]);
+      expect(await retries(runId)).toMatchObject([
+        { jobId: runId + 2, relayJobId: runId + 1, status: "requested" },
+      ]);
+    },
+  );
+
+  test("re-runs nothing beside a relay whose decision is missing", async () => {
+    const ws = await setup();
+    const runId = await failedRun(ws);
+    await addPickJob(ws, runId);
+    const calls = stubGithub();
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    expect(await retries(runId)).toEqual([]);
   });
 
   test("stops at the run's cap", async () => {

@@ -4,6 +4,7 @@ import { createTestEnv } from "../testing.ts";
 import { GitHubRateLimitError } from "../github/github-api.ts";
 import { memoryState } from "./test-state.ts";
 import { createDb } from "../db/index.ts";
+import { recordNativeCheckJob } from "../routing/native-check-jobs.ts";
 import { missedRelay, senderOf } from "../routing/retries.ts";
 
 const github = vi.hoisted(() => ({
@@ -257,16 +258,72 @@ describe("ProviderTakeover", () => {
     expect(providerMissed).not.toHaveBeenCalled();
   });
 
-  describe("a run with two relays", () => {
-    const endAndRerun = async () => {
-      await takeover.start(work);
-      github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
-      await takeover.alarm();
-      github.runAttemptStatus.mockResolvedValue("completed");
-      github.rerunJob.mockResolvedValue(null);
-      await takeover.alarm();
-    };
+  const endAndRerun = async () => {
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    github.runAttemptStatus.mockResolvedValue("completed");
+    github.rerunJob.mockResolvedValue(null);
+    await takeover.alarm();
+  };
 
+  describe.each([
+    ["whose pick names it", true],
+    ["whose pick doesn't name it", false],
+  ])("a relay %s, beside another job that asked for relayrunner", (_, named) => {
+    const LABEL = "groundbox-2vcpu";
+    const relayFor = (runAttempt = 1) =>
+      missedRelay(createDb(env.DB), 1, 9, runAttempt, LABEL).then((relay) => relay?.id ?? null);
+    // A second pick job that succeeded with no decision: a native check, or a relay that lost its own.
+    const addPickJob = (runAttempt = 1) =>
+      env.DB.prepare(
+        "insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, conclusion, labels, head_sha, github_created_at, created_at, updated_at) select 43, installation_id, repository_id, repository_full_name, run_id, ?1, 'pr-title', kind, status, 'success', labels, head_sha, github_created_at, created_at, updated_at from workflow_job where id = 41",
+      )
+        .bind(runAttempt)
+        .run();
+    beforeEach(async () => {
+      await env.DB.prepare("update workflow_job set conclusion = 'success' where id = 41").run();
+      if (named)
+        await env.DB.prepare(
+          "insert into route_decision_relay (decision_id, job) select id, 'relay' from route_decision",
+        ).run();
+    });
+
+    test("has the relay re-run when the other was a native check", async () => {
+      await addPickJob();
+      await recordNativeCheckJob(createDb(env.DB), 43);
+      await endAndRerun();
+      expect(runner.complete).toHaveBeenCalledWith(expect.anything(), "failed", {
+        error: expect.stringContaining("is re-running the relay"),
+      });
+      expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 41);
+    });
+
+    test("finds the relay after only the check ran again", async () => {
+      await addPickJob(2);
+      await recordNativeCheckJob(createDb(env.DB), 43);
+      expect(await relayFor(2)).toBe(41);
+    });
+
+    test("re-runs nothing when the other was a relay whose decision is missing", async () => {
+      await addPickJob();
+      expect(await relayFor()).toBeNull();
+      await endAndRerun();
+      expect(github.rerunJob).not.toHaveBeenCalled();
+    });
+
+    test("answers as before until the table of native checks is there", async () => {
+      await env.DB.prepare("drop table native_check_job").run();
+      const warned = vi.spyOn(console, "warn").mockImplementation(() => {});
+      expect(await relayFor()).toBe(41);
+      await addPickJob();
+      await recordNativeCheckJob(createDb(env.DB), 43);
+      expect(await relayFor()).toBeNull();
+      warned.mockRestore();
+    });
+  });
+
+  describe("a run with two relays", () => {
     test("re-runs the one relay that routed, when the other found no runner", async () => {
       await addRelay("failure", null);
       await endAndRerun();
