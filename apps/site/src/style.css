@@ -390,19 +390,21 @@ label.lane-usage > span,
   margin-top: 8px;
 }
 .order-actions .add-provider {
-  display: inline-flex;
-  align-items: center;
   gap: 6px;
   color: var(--go-text);
 }
 .order-actions button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 40px;
   min-height: 40px;
 }
 .add-provider:disabled {
   opacity: 0.5;
   cursor: default;
 }
-.add-provider svg,
+.order-actions svg,
 #provider-picker svg {
   width: 18px;
   height: 18px;

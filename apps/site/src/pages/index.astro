@@ -235,7 +235,11 @@ const structuredData = {
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 Add provider
               </button>
-              <button type="button" data-reset-order>Reset demo</button>
+              <button type="button" data-reset-order aria-label="Reset demo" title="Reset demo">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 9a9 9 0 1 1 2 9M3 4v5h5" />
+                </svg>
+              </button>
             </div>
             <div id="provider-picker" popover role="group" aria-label="Choose a provider">
               <label class="provider-search">
