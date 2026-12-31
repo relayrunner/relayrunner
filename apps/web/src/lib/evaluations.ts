@@ -8,19 +8,10 @@ import type {
   EvaluationReport,
   EvaluationState,
   EvaluationWorkflow,
-  RecentEvaluation,
   Split,
 } from "@relayrunner/api-types";
 export { ACTIVE_STATES, EVALUATION_RUNS, RECENT_DAYS } from "@relayrunner/api-types";
-export type {
-  Attempt,
-  AttemptJob,
-  EvaluationReport,
-  EvaluationState,
-  EvaluationWorkflow,
-  RecentEvaluation,
-  Split,
-};
+export type { Attempt, AttemptJob, EvaluationReport, EvaluationState, EvaluationWorkflow, Split };
 
 export interface EvaluationSummary {
   id: string;
@@ -55,16 +46,6 @@ export const listEvaluations = (provider: string) =>
   api<{ evaluations: EvaluationSummary[] }>(
     `/evaluations?provider=${encodeURIComponent(provider)}`,
   ).then((r) => r.evaluations);
-
-/** Every evaluation of a provider, newest first, a page at a time: those started before `before`. */
-export const getAllEvaluations = (provider: string, before?: number) =>
-  api<{ evaluations: RecentEvaluation[]; more: boolean }>(
-    `/evaluations/recent?${new URLSearchParams({
-      provider,
-      all: "1",
-      ...(before ? { before: String(before) } : {}),
-    })}`,
-  );
 
 export const getEvaluation = (id: string) =>
   api<EvaluationReport>(`/evaluations/${encodeURIComponent(id)}`);

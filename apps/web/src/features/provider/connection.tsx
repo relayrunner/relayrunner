@@ -1,4 +1,4 @@
-// A provider page's Connection tab: its GitHub App, the account link that reads its billing and
+// A provider page's Connection panel: its GitHub App, the account link that reads its billing and
 // limits, its included minutes and its Router steps.
 import { isApiProvider, providerPlans } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
@@ -37,7 +37,7 @@ const CHIP =
 
 /**
  * "Connected", or how many of its setup steps are done, beside the provider's name. When the
- * provider stopped accepting its token, "Reconnect" instead, linking to the Connection tab.
+ * provider stopped accepting its token, "Reconnect" instead, linking to the Connection panel.
  */
 export function SetupChip({ provider, status }: { provider: string; status: SetupStatus }) {
   if (status.rejected)
@@ -63,7 +63,7 @@ export function SetupChip({ provider, status }: { provider: string; status: Setu
 }
 
 /**
- * Above the Connection tab when an agent's link to it (connect_provider on the agents MCP server)
+ * At the top of the Connection panel when an agent's link to it (connect_provider on the agents MCP server)
  * was made for another account, so a person sent someone else's link doesn't set up a provider for
  * them by mistake.
  */
@@ -71,7 +71,7 @@ export function OtherAccountNotice() {
   return (
     <div
       role="alert"
-      className="mt-6 flex items-start gap-3 rounded-xl border border-run/40 bg-run/10 px-4 py-3 text-sm"
+      className="flex items-start gap-3 rounded-xl border border-run/40 bg-run/10 px-4 py-3 text-sm"
     >
       <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
       <div className="grid min-w-0 gap-0.5">
@@ -86,8 +86,8 @@ export function OtherAccountNotice() {
 }
 
 /**
- * Across the top of a provider's Overview while the provider refuses its token, so nobody has to
- * find the Connection tab to fix it. Null otherwise.
+ * Across the top of a provider's page while the provider refuses its token, so nobody has to
+ * find the Connection panel to fix it. Null otherwise.
  */
 export function ReconnectBanner({
   provider,
@@ -155,7 +155,7 @@ function ExternalButton({ href, children }: { href: string; children: ReactNode 
 }
 
 /** A step's caps, in words, or null when it has none. */
-function limitsText(step: RunnerStep) {
+export function limitsText(step: RunnerStep) {
   const parts = [
     "limit" in step && step.limit
       ? `up to ${step.limit.minutes?.toLocaleString("en-US") ?? `${step.limit.percent}%`} of ${step.key === "github" ? "included" : "free"} minutes`
@@ -165,7 +165,7 @@ function limitsText(step: RunnerStep) {
   return parts.length ? parts.join(", ") : null;
 }
 
-export function ConnectionTab({
+export function ConnectionSettings({
   workspaceId,
   provider,
   setup,
@@ -203,7 +203,7 @@ export function ConnectionTab({
   const inUse =
     status.steps.length > 0 || !!status.account?.connected || !!status.sandbox?.connected;
   return (
-    <div className="grid max-w-4xl">
+    <div className="grid">
       {status.sandbox && (
         <SectionBoundary>
           <ModalSettings connection={setup.modal} manager={manager} onChange={onModal} />
