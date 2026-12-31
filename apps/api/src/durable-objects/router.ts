@@ -2768,7 +2768,8 @@ export class Router extends AppObject {
       findRepo(db, installationId, fullName),
       resolveRunnerOrder(db, queued.workspaceId, queued.repositoryId),
     ]);
-    if (!pick || !repo) return null;
+    // The old label can outlive a change in visibility or a new repo taking the same name.
+    if (!pick || !repo?.private || repo.id !== queued.repositoryId) return null;
     // A re-run keeps to the kind of machine the order its pick walked takes now, when it takes only
     // one: its relay's router config's, else the usual one. A router config removed since
     // takes any.

@@ -2993,6 +2993,17 @@ describe("Router: a machine that goes offline after the pick", () => {
     state: "dispatched",
   };
 
+  test.each([
+    ["the repository becomes public", "update github_repository set private = false where id = 1"],
+    ["a different repository takes its name", "update github_repository set id = 2 where id = 1"],
+  ])("a re-run cannot reuse a private machine route after %s", async (_, change) => {
+    await twoPicks();
+    await env.DB.prepare(change).run();
+    expect(await router.reroute("bbbbbbbbbbbb", rerun)).toBeNull();
+    expect(state.data.has("route:bbbbbbbbbbbb")).toBe(false);
+    expect(state.data.has("wait:bbbbbbbbbbbb")).toBe(false);
+  });
+
   test("a re-run of the job the second relay routed goes to a machine again", async () => {
     await twoPicks();
     expect(await router.reroute("bbbbbbbbbbbb", rerun)).toMatchObject({
