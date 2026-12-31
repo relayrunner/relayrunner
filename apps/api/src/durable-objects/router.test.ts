@@ -2507,9 +2507,10 @@ describe("Router: runners added from a repo", () => {
         );
       });
 
-      test("an online runner that lost the label, such as a paused one, doesn't count", async () => {
+      test("a runner without the label, such as a paused one, and one ending jobs don't count", async () => {
         const pool = await sendToPool(51);
         github.listRunners.mockResolvedValue([
+          { ...pooled(23, "online", [pool]), name: "relayrunner-end-0123456789ab-m1" },
           pooled(21, "online", []),
           pooled(22, "offline", [pool]),
         ]);

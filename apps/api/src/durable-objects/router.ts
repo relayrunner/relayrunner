@@ -93,6 +93,7 @@ import {
   MAX_REQUEUES,
   NO_MACHINE_GIVE_UP_MS,
   NOT_STARTED_MS,
+  isStrandedRunner,
   jobStillQueued,
   type StrandedReason,
   strandedJobName,
@@ -1471,7 +1472,7 @@ export class Router extends AppObject {
 
   // As addedOffline, for a pool label. A pool can mix the org's runners and the repo's own. Pausing
   // or removing a runner takes the label off it (machines.ts removeRelayLabels), so an online runner
-  // without the label doesn't count.
+  // without the label doesn't count, and neither does the one StrandedJob ends a job with.
   private async poolOffline(route: Route): Promise<boolean | null> {
     const { installationId, repo } = route;
     const scope = await installationRunnerScope(createDb(this.env.DB), installationId, repo);
@@ -1480,7 +1481,9 @@ export class Router extends AppObject {
     for (const each of scopes) {
       const list = await this.githubRunners(installationId, each);
       const serves = (r: GitHubRunner) =>
-        r.status === "online" && hasLabels(r.labels, [route.routingLabel!]);
+        r.status === "online" &&
+        !isStrandedRunner(r.name) &&
+        hasLabels(r.labels, [route.routingLabel!]);
       if (list?.runners.some(serves)) return false;
       if (!list) unknown = true;
     }
