@@ -15,8 +15,6 @@ import {
   isProviderLabel,
   SHAPE_ARCHES,
   SHAPE_OSES,
-  type ShapeArch,
-  type ShapeOs,
   type ShapePlatform,
   SKIPS_PERSONAL_ACCOUNTS,
   SKIPS_PUBLIC_REPOS,
@@ -50,22 +48,49 @@ import {
   type RetryRunner,
   type RunnerKey,
   type RunnerOrder,
+  type RunnerStep,
   type FreeMinutesProvider,
   MACHINE_RUNNER_NOUNS,
   maxRunningOf,
   type RunningMax,
   maxWaitOf,
+  queuesJobs,
   type MachineRunners,
 } from "@relayrunner/runner-order";
-import type {
-  RouteWalk,
-  FullMachine,
-  GithubActor,
-  MachineSharing,
-  MachineUnhealthy,
-  NotSharedMachine,
+import {
+  type RouteWalk,
+  type FullMachine,
+  type GithubActor,
+  type MachineSharing,
+  type MachineUnhealthy,
+  type NotSharedMachine,
+  accessText,
+  backedUpText,
+  type Backlog,
+  providerFullText,
+  runningLimitText,
+  fullText,
+  heldText,
+  minutesText,
+  minutesUnknownText,
+  MOVE_REASONS,
+  notSharedText,
+  type MoveReason,
+  type ProviderAccess,
+  type ProviderHeld,
+  spendText,
+  startLimitText,
+  turnedOffText,
+  unhealthyMachinesText,
+  usageLimitText,
+  type GitHubBudget,
+  githubBudgetText,
+  type SkipReason,
+  type UsageOver,
 } from "@relayrunner/activity";
-import { freeOnGitHub } from "./github-refusals.ts";
+import { type CatalogProvider, stepMethod } from "@relayrunner/providers/catalog";
+import type { NoRoom } from "./running-limits.ts";
+import { type RefusedWindow, freeOnGitHub } from "./github-refusals.ts";
 import {
   minutesCheck,
   type MinutesSkip,
@@ -161,23 +186,6 @@ export function takeHold(
   const renews = live.some((hold) => hold.routeId === want.routeId);
   if (!renews && live.length + capacity.running >= capacity.slots) return null;
   return { ...want, until: now + ROUTE_HOLD_MS };
-}
-
-/**
- * Chooses a machine and takes its hold, trying the next choice while another workspace's route
- * holds the one chosen. Null when no candidate is left.
- */
-export async function chooseAndHold<M extends { id: string }>(
-  choose: (taken: Set<string>) => M | null,
-  hold: (machine: M) => Promise<boolean>,
-): Promise<M | null> {
-  const taken = new Set<string>();
-  for (;;) {
-    const machine = choose(taken);
-    if (!machine) return null;
-    if (await hold(machine)) return machine;
-    taken.add(machine.id);
-  }
 }
 
 export interface Candidate {
@@ -416,36 +424,39 @@ export function hasFreeSlot(machine: Candidate, held: HeldSlots) {
   return machine.online && used < slots;
 }
 
-/**
- * Of the machines with every wanted label whose sharing takes the job, the online, unpaused one
- * with a free slot (hasFreeSlot), or null. The job starter's own machines come first; then the
- * least recently picked (never picked first), ties keeping the candidates' order. No wanted labels
- * means none is required; a job that names no machine labels doesn't get here. No starters means
- * nobody's job: only `anyone` machines take it.
- */
-export function chooseMachine(
-  candidates: Candidate[],
+// Stable order breaks ties. A re-run prefers its previous machine, a retry on
+// another runner tries its failed machine last, and owners go before other members.
+export function machineChoices<C extends Candidate>(
+  ready: C[],
   held: HeldSlots,
-  picked: Map<string, number> = new Map(),
-  wanted: string[] | MachineWant = [],
-  starters: JobStarters = { startedBy: null, triggeredBy: null },
-): Candidate | null {
+  picked: Map<string, number>,
+  starters: JobStarters,
+  { prefer, avoid }: { prefer?: string | null; avoid?: string | null } = {},
+): C[] {
   const starter = starterId(starters);
-  let best: Candidate | null = null;
-  let bestOwn = false;
-  let bestAt = Infinity;
-  for (const machine of candidates) {
-    if (machine.paused || !hasFreeSlot(machine, held)) continue;
-    if (!fits(machine, wanted) || !admits(machine, starters)) continue;
-    const own = starter !== null && machine.ownerGithubId === starter;
-    const at = picked.get(machine.id) ?? -Infinity;
-    if ((own && !bestOwn) || (own === bestOwn && at < bestAt)) {
-      best = machine;
-      bestOwn = own;
-      bestAt = at;
-    }
+  const rank = (machine: C) => {
+    if (machine.id === prefer) return 0;
+    if (machine.id === avoid) return 3;
+    return starter !== null && machine.ownerGithubId === starter ? 1 : 2;
+  };
+  const last = (machine: C) => picked.get(machine.id) ?? -1;
+  return ready
+    .filter((machine) => hasFreeSlot(machine, held))
+    .sort((a, b) => rank(a) - rank(b) || last(a) - last(b));
+}
+
+// A machine shared by workspaces can fill up between reading its status and taking
+// a hold. Count it as full here and try the next machine, once each.
+export async function chooseAndHold<M extends { id: string }>(
+  choices: M[],
+  held: Map<string, number>,
+  hold: (machine: M) => Promise<boolean>,
+): Promise<M | null> {
+  for (const machine of choices) {
+    if (await hold(machine)) return machine;
+    held.set(machine.id, Infinity);
   }
-  return best;
+  return null;
 }
 
 /** The online, unpaused machines that fit the job (labels and sharing). */
@@ -460,18 +471,8 @@ export function readyMachines<C extends Candidate>(
   );
 }
 
-/**
- * When chooseMachine found nothing but some online, unpaused machine fits the job (labels and
- * sharing), and every such machine is full: each one's slots in use, counting held routes (at most
- * its slots). Null otherwise, so offline-only or no fitting machine reads as no_machine.
- */
-export function fullMachines(
-  candidates: Candidate[],
-  held: HeldSlots,
-  wanted: string[] | MachineWant = [],
-  starters: JobStarters = { startedBy: null, triggeredBy: null },
-): FullMachine[] | null {
-  const fitting = readyMachines(candidates, wanted, starters);
+/** Slots in use when every eligible machine is full, including refused holds. */
+export function fullMachines(fitting: Candidate[], held: HeldSlots): FullMachine[] | null {
   if (fitting.length === 0 || fitting.some((machine) => hasFreeSlot(machine, held))) return null;
   return fitting.map((machine) => {
     const { slots, used } = slotsInUse(machine, held.get(machine.id) ?? 0);
@@ -536,19 +537,20 @@ export function unavailableMachines(
   machines: PoolMachine[],
   wanted: string[] | MachineWant,
   starters: JobStarters,
-): { paused: string[] } | { notShared: NotSharedMachine[] } | null {
+): MachinePick {
   const matching = machines.filter((machine) => fits(machine, wanted));
   if (matching.length === 0) return null;
   const admitted = matching.filter((machine) => admits(machine, starters));
   if (admitted.length === 0)
     return {
+      reason: "machine_not_shared",
       notShared: matching.map((machine) => ({
         machine: machine.name,
         owner: machine.ownerName ?? null,
       })),
     };
   const paused = pausedMatches(admitted, wanted);
-  return paused.length > 0 ? { paused } : null;
+  return paused.length > 0 ? { reason: "machine_paused", paused } : null;
 }
 
 export interface QueuedJob {
@@ -624,13 +626,27 @@ export function relayShape(inputs: Map<string, unknown> | null | undefined): Rel
     const value = scalar(inputs?.get(key));
     return typeof value === "string" ? value.trim().toLowerCase() : undefined;
   };
-  const os = text("os");
-  const arch = text("arch");
+  const rawOs = text("os");
+  const rawArch = text("arch");
+  const os = SHAPE_OSES.find((value) => value === rawOs);
+  const arch = SHAPE_ARCHES.find((value) => value === rawArch);
   const cpus = Number(scalar(inputs?.get("cpus")));
   return {
-    ...(SHAPE_OSES.includes(os as ShapeOs) && { os: os as ShapeOs }),
-    ...(SHAPE_ARCHES.includes(arch as ShapeArch) && { arch: arch as ShapeArch }),
+    ...(os && { os }),
+    ...(arch && { arch }),
     ...(Number.isSafeInteger(cpus) && cpus > 0 && cpus <= 1_024 && { cpus }),
+  };
+}
+
+function relayFields(contextData: unknown, entryInputs?: Map<string, unknown>) {
+  const relay = context(contextData, "inputs");
+  const inputs = entryInputs ?? relay;
+  const shape = relayShape(inputs);
+  const router = scalar(entryInputs?.get(ROUTER_INPUT) ?? relay?.get(ROUTER_INPUT));
+  return {
+    ...byRunnerKey((key) => parseLabels(scalar(inputs?.get(key)))),
+    ...(hasShape(shape) && { shape }),
+    ...(typeof router === "string" && router.trim() && { router: router.trim() }),
   };
 }
 
@@ -648,10 +664,6 @@ export function jobContext(
   const runId = Number(scalar(github.get("run_id")));
   if (typeof repo !== "string" || !repo.includes("/") || !Number.isSafeInteger(runId) || runId <= 0)
     return null;
-  const relay = context(contextData, "inputs");
-  const inputs = entryInputs ?? relay;
-  const shape = relayShape(inputs);
-  const router = scalar(entryInputs?.get(ROUTER_INPUT) ?? relay?.get(ROUTER_INPUT));
   const runAttempt = Number(scalar(github.get("run_attempt")));
   const workflow = scalar(github.get("workflow"));
   const startedBy = actorOf(scalar(github.get("actor")), scalar(github.get("actor_id")));
@@ -670,12 +682,10 @@ export function jobContext(
     runAttempt: Number.isSafeInteger(runAttempt) && runAttempt > 0 ? runAttempt : 1,
     workflow: typeof workflow === "string" && workflow ? workflow : null,
     workflowPath: workflowPathOf(scalar(github.get("workflow_ref")), repo),
-    ...byRunnerKey((key) => parseLabels(scalar(inputs?.get(key)))),
+    ...relayFields(contextData, entryInputs),
     startedBy,
     triggeredBy,
     ...(typeof sha === "string" && /^[0-9a-f]{40}$/i.test(sha) && { sha: sha.toLowerCase() }),
-    ...(hasShape(shape) && { shape }),
-    ...(typeof router === "string" && router.trim() && { router: router.trim() }),
     ...(onDefaultBranch(github) && { onDefaultBranch: true as const }),
   };
 }
@@ -723,139 +733,24 @@ export const sameLogin = (a: string, b: string) => a.toLowerCase() === b.toLower
 // input names a label that provider doesn't serve, so the job would sit queued). Shared with the
 // Activity page, which explains each.
 export type { SkipReason } from "@relayrunner/activity";
-import {
-  accessText,
-  backedUpText,
-  type Backlog,
-  type ProviderRoom,
-  type RunningLimit,
-  providerFullText,
-  runningLimitText,
-  fullText,
-  heldText,
-  minutesText,
-  minutesUnknownText,
-  MOVE_REASONS,
-  notSharedText,
-  type MoveReason,
-  type ProviderAccess,
-  type ProviderHeld,
-  spendText,
-  startLimitText,
-  turnedOffText,
-  unhealthyMachinesText,
-  usageLimitText,
-  type GitHubBudget,
-  githubBudgetText,
-  type SkipReason,
-  type SpendUsage,
-  type StartLimit,
-  type UsageOver,
-} from "@relayrunner/activity";
 
-export interface SkippedStep {
-  // A Self-hosted step narrowed to personal or shared runners.
-  runners?: MachineRunners;
-  // no_size: the platform a shaped relay asked for (RouteRequest.platform).
-  platform?: ShapePlatform;
-  key: RunnerKey;
-  reason: SkipReason;
-  // The step that took the job anyway, because no other step could.
-  lastResort?: true;
-  // machine_paused: the paused machines' names.
-  paused?: string[];
-  // machine_not_shared: the machines that fit but only run their owner's jobs.
-  notShared?: NotSharedMachine[];
-  // machine_full: the machines that fit, each with its slots in use.
-  full?: FullMachine[];
-  // minutes_limit and minutes_runway: the job's GitHub account and its usage at the pick, or for
-  // Blacksmith the workspace's Blacksmith organization and its free minutes.
-  minutes?: Omit<MinutesSkip, "reason">;
-  // minutes_unknown: whose usage a strict limit couldn't read, and when it last was.
-  unknownMinutes?: Omit<MinutesUnknown, "reason">;
-  // spend_limit: the job's GitHub account's spend on the provider this month, or against its
-  // one-time limit (`once`).
-  spend?: SpendUsage;
-  // start_limit: the provider plan's window with no job starts left.
-  starts?: StartLimit;
-  // provider_held: why the provider would hold the job.
-  held?: ProviderHeld;
-  // provider_no_access: why the provider can't run the job's repo.
-  access?: ProviderAccess;
-  // sandbox_full: the sandboxes the workspace's pool runs, and its limit.
-  sandbox?: { running: number; max: number };
-  // provider_refused: what the provider's API answered when the Router asked for a runner.
-  refused?: {
-    // balance_low: the workspace's spendable balance can't cover the hold, so it was never asked.
-    outcome:
-      | "full"
-      | "cannot_serve"
-      | "payment_required"
-      | "unauthorized"
-      | "no_answer"
-      | "failed"
-      | "balance_low";
-    code?: string;
-  };
-  unhealthy?: Unhealthy;
-  // machine_unhealthy: the machines that fit but keep failing jobs in setup.
-  unhealthyMachines?: MachineUnhealthy[];
-  // backed_up: how many jobs had waited past the step's `maxWait`, and that wait.
-  backlog?: Backlog;
-  // running_limit: what was in use on the provider, and the limit it reached.
-  running?: RunningLimit;
-  // provider_full: what the provider had no room in.
-  room?: ProviderRoom;
-  // no_size: the job's size, in vCPUs.
-  vcpus?: number;
-  // usage_limit: the workspace's relay limit it passed.
-  usage?: UsageOver;
-  // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
-  githubRefused?: { at: number; retryAt: number };
-  // github_budget_spent: the account's minutes and budget at the pick.
-  githubBudget?: GitHubBudget;
-  // provider_spend_limit: when the provider first refused a job for its spend limit, and when the
-  // next trial goes.
-  providerSpendLimit?: { at: number; retryAt: number };
+// The decision stored for Activity and the one the Router returns have the same shape.
+export type SkippedStep = RouteWalk["skipped"][number];
+export type Unhealthy = NonNullable<SkippedStep["unhealthy"]>;
+export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
+type QueueKey = HostedProviderId | "github";
+export type Busy = NoRoom | { reason: "backed_up"; backlog: Backlog };
+
+export interface RouteLimits {
+  over: UsageOver | null;
+  catalog: readonly CatalogProvider[];
+  githubRefused: RefusedWindow | null;
+  githubBudget: GitHubBudget | null;
+  spendLimits: ReadonlyMap<string, RefusedWindow>;
 }
 
-/**
- * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
- * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
- * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
- * (src/routing/github-refusals.ts), or `githubBudget`, set on them while its minutes and budget there
- * are used up, or `providerSpendLimit`, set on a hosted provider's steps while
- * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts), or
- * `methodDisabled`, set on a provider's steps while operators have that method to use it turned off
- * (src/routing/provider-methods.ts).
- */
-export type WalkOrder = Omit<RunnerOrder, "steps"> & {
-  steps: (RunnerOrder["steps"][number] & {
-    limited?: UsageOver;
-    githubRefused?: { at: number; retryAt: number };
-    githubBudget?: GitHubBudget;
-    providerSpendLimit?: { at: number; retryAt: number };
-    methodDisabled?: boolean;
-  })[];
-};
-
-// What the job's GitHub account has spent on a hosted provider this month, or with `once` against
-// its one-time limit (src/providers/prices/provider-spend.ts).
-export type SpendCheck = (
-  key: HostedProviderId,
-  limit: SpendLimit,
-) => Promise<{ account: string; spentUsd: number }>;
-
-// Whether a hosted provider would hold the job rather than run it (src/providers/limits): null
-// when it would run it or can't be read. Only providers whose connection says so ever say no.
-export type HeldCheck = (key: HostedProviderId) => Promise<ProviderHeld | null>;
-
-// Whether a sandbox provider (packages/providers/src/sandbox.ts) can take the job: the label its
-// step answers, made for this job; that label with the pool's count when the workspace's pool is
-// full; or null when the workspace hasn't connected it. `refused` says why a lease provider's step
-// is skipped (src/routing/api-provider-pick.ts).
 export type SandboxPick = (
-  key: string,
+  key: SandboxProviderId | typeof BALANCE_KEY,
   cpus: number,
 ) => Promise<
   | string
@@ -863,98 +758,56 @@ export type SandboxPick = (
   | { refused: ProviderRefusal }
   | null
 >;
-export type ProviderRefusal = NonNullable<SkippedStep["refused"]>;
 
-// Whether a hosted provider can run the job's repo (src/routing/provider-takeover.ts): null when it
-// can, that can't be told, or the repo's trial is due, or why it can't. With `peek`, a provider
-// whose trial is due says why it's skipped.
-export type AccessCheck = (key: HostedProviderId, peek: boolean) => Promise<ProviderAccess | null>;
-
-// Takes the repo's trial on a provider for a job about to go there, if one is due: null when the job
-// may go, or why it can't, such as another pick having taken it since.
-export type TrialClaim = (key: HostedProviderId) => Promise<ProviderAccess | null>;
-
-// Whether a provider that refuses public repos by default (SKIPS_PUBLIC_REPOS) would take this
-// public repo's job, by its account's setting (src/providers/limits/boat.ts).
-export type PublicRepoCheck = (key: HostedProviderId) => Promise<boolean>;
-
-// A provider's free minutes this month, from the workspace's connection, for its step's limit.
-export type FreeMinutesCheck = (key: FreeMinutesProvider) => Promise<MinutesUsage | null>;
-
-// provider_unhealthy: how many jobs in a row didn't start, and when the next trial goes.
-export type Unhealthy = NonNullable<RouteWalk["skipped"][number]["unhealthy"]>;
-
-// Whether a hosted provider's runner type may take the job (src/routing/provider-health.ts): null, or
-// why it's skipped. Asking may let the job through as the runner type's trial, unless it's a `peek`.
-export type HealthCheck = (
-  key: HostedProviderId,
-  label: string,
-  peek: boolean,
-) => Promise<Unhealthy | null>;
-
-// Whether the account's jobs on a provider are waiting past a step's `maxWait`
-// (src/routing/provider-backlog.ts): null when they aren't or that can't be read. `label` is the
-// job's own label there.
-export type BacklogCheck = (
-  key: HostedProviderId | "github",
-  label: string,
-  minutes: number,
-) => Promise<Backlog | null>;
-
-// What stops the provider from starting a job on this label yet: the step's `maxRunning`, or what the
-// provider's own account has room for (src/providers/limits). Null when the job fits or that can't be
-// read. A job that fits holds its place, so another pick at the same moment can't be given it too.
-export type RoomCheck = (
-  key: HostedProviderId | "github",
-  label: string,
-  max: RunningMax | undefined,
-  // Already past maxWait. Check only whether the job could ever start, without holding a place.
-  backedUp?: boolean,
-) => Promise<Omit<SkippedStep, "key"> | null>;
+// Required even when a provider is disabled. Omitting a check must never silently admit a job.
+export interface RouteChecks extends RouteLimits {
+  pickMachine(ignoreHealth: boolean, runners?: MachineRunners): Promise<MachinePick>;
+  githubUsage(): Promise<AccountUsage | null>;
+  providerMinutes(key: FreeMinutesProvider): Promise<MinutesUsage | null>;
+  spend(key: HostedProviderId, limit: SpendLimit): Promise<{ account: string; spentUsd: number }>;
+  held(key: HostedProviderId): Promise<ProviderHeld | null>;
+  publicRepos(key: HostedProviderId): Promise<boolean>;
+  sandbox: SandboxPick;
+  backlog(key: QueueKey, label: string, minutes: number): Promise<Backlog | null>;
+  room(
+    key: QueueKey,
+    label: string,
+    max: RunningMax | undefined,
+    backedUp?: boolean,
+  ): Promise<Busy | null>;
+  releaseRunning(): void;
+  // Peeking at a busy provider must not consume its trial.
+  health(key: HostedProviderId, label: string, peek: boolean): Promise<Unhealthy | null>;
+  access(key: HostedProviderId, peek: boolean): Promise<ProviderAccess | null>;
+  claimTrial(key: HostedProviderId): Promise<ProviderAccess | null>;
+  stuck(key: HostedProviderId, label: string): Promise<boolean>;
+}
 
 /** Waiting won't help a job bigger than the provider's whole plan or total credit. */
-export function exceedsAccount({ running, room }: Pick<SkippedStep, "running" | "room">) {
+export function exceedsAccount({
+  running,
+  room,
+}: Pick<SkippedStep, "reason" | "running" | "room">) {
   return Boolean(
     (running?.plan && running.needs > running.limit) ||
     (room?.cause === "credit" && room.needsUsd > (room.totalUsd ?? Infinity)),
   );
 }
 
-// What the machine step's pick found: a route label, every matching machine paused, no matching
-// machine taking this job's starter, every online one that fits full, GitHub's API limit keeping
-// machines out, or nothing.
+// A connected machine or GitHub runner returns its label. Other results carry the
+// exact reason the step passed, including the busy machines the Router must notify.
 export type MachinePick =
   | string
-  | { paused: string[] }
-  | { notShared: NotSharedMachine[] }
-  // `machineIds`: the full machines' ids, for counting the jobs waiting on each (Router.drain).
-  | { full: FullMachine[]; machineIds?: string[] }
-  | { rateLimited: true }
-  // Every machine that fits and was free keeps failing jobs in setup (src/routing/machine-health.ts).
-  | { unhealthy: MachineUnhealthy[] }
-  // Only for a re-run (Router.reroute): no machine took it, but one that fits it and admits it is
-  // offline or paused, so it may yet.
-  | { offline: true }
-  | null;
+  | null
+  | { reason: "machine_paused"; paused: string[] }
+  | { reason: "machine_not_shared"; notShared: NotSharedMachine[] }
+  | { reason: "machine_full"; full: FullMachine[]; machineIds: string[] }
+  | { reason: "github_rate_limited" }
+  | { reason: "machine_unhealthy"; unhealthyMachines: MachineUnhealthy[] }
+  | { reason: "offline" }; // Only a re-run can wait for an offline machine.
 
-// `notInOrder` lists providers the job configured that the order leaves out, either way, so an
-// ignored input is never silent. `ownOrder` when the walk was the repo's own order rather than the
-// workspace's, and `router` the router config the relay asked for, found or not
-// (src/routing/runner-orders.ts).
-export type RouteDecision =
-  // `step` answered with `runner`, after skipping `skipped` (in order). `waited` when the job
-  // queued for a full machine's slot (waitingDecision) rather than getting a runner right away.
-  (
-    | {
-        runner: string;
-        step: RunnerKey;
-        skipped: SkippedStep[];
-        notInOrder: RunnerKey[];
-        waited?: true;
-      }
-    // Nothing fits: fail the relay with `reason`.
-    | { runner: null; reason: string; skipped: SkippedStep[]; notInOrder: RunnerKey[] }
-  ) & { ownOrder?: true; router?: string };
+export type RouteDecision = Pick<RouteWalk, "skipped" | "notInOrder" | "ownOrder" | "router"> &
+  ({ runner: string; step: RunnerKey; waited?: true } | { runner: null; reason: string });
 
 export interface RouteRequest extends RelayInputs {
   private: boolean;
@@ -1040,33 +893,42 @@ export function retryOrder(
   order: RunnerOrder,
   retry: { runner: RetryRunner; failedStep: string | null } | null | undefined,
 ): RunnerOrder {
-  if (!retry?.failedStep || retry.runner === "any") return order;
-  const failed = order.steps.filter((step) => stepRunsOn(step, retry.failedStep!));
-  const rest = order.steps.filter((step) => !stepRunsOn(step, retry.failedStep!));
+  const provider = retry?.failedStep;
+  if (!provider || retry.runner === "any") return order;
+  const failed = order.steps.filter((step) => stepRunsOn(step, provider));
+  const rest = order.steps.filter((step) => !stepRunsOn(step, provider));
   return { ...order, steps: retry.runner === "same" ? [...failed, ...rest] : [...rest, ...failed] };
 }
 
-/**
- * Whether a step after the last Self-hosted one is set up for the job and would take it: not turned
- * off or refused, with a size for the job. A step with a limit doesn't count, since the limit may
- * be used up.
- */
-export function hasLaterStep(order: WalkOrder, job: RelayInputs): boolean {
-  const machine = order.steps.findLastIndex((step) => step.key === "machine");
-  return order.steps
+function disabled(
+  { key, skipped }: RunnerStep,
+  { over, catalog }: RouteLimits,
+): SkippedStep | null {
+  if (skipped) return { key, reason: "turned_off" };
+  if (over && key !== "github") return { key, reason: "usage_limit", usage: over };
+  const method = stepMethod(key);
+  if (method && catalog.find((p) => p.id === key)?.methods[method] === false)
+    return { key, reason: "method_disabled" };
+  return null;
+}
+
+// A job stuck on one added runner can move only to an enabled, uncapped step after the last machine.
+export function hasLaterStep(
+  { steps }: RunnerOrder,
+  job: RelayInputs,
+  limits: RouteLimits,
+): boolean {
+  const machine = steps.findLastIndex((step) => step.key === "machine");
+  return steps
     .slice(machine + 1)
     .some(
       (step) =>
-        step.key !== "machine" &&
         job[step.key].length === 1 &&
         !unsized(job[step.key]) &&
         !("limit" in step && step.limit) &&
         !("spendLimit" in step && step.spendLimit) &&
-        !step.limited &&
-        !step.skipped &&
-        !step.methodDisabled &&
-        !step.githubRefused &&
-        !step.githubBudget,
+        !disabled(step, limits) &&
+        !(step.key === "github" && (limits.githubRefused || limits.githubBudget)),
     );
 }
 
@@ -1080,317 +942,237 @@ function minutesSkip(key: RunnerKey, over: MinutesSkip | MinutesUnknown): Skippe
   return { key, reason, minutes };
 }
 
-// Whether RelayRunner re-ran the job because it waited on the provider without starting, and the
-// provider isn't starting or running the account's other jobs either.
-type StuckCheck = (key: HostedProviderId, label: string) => Promise<boolean>;
+type StepResult = string | SkippedStep;
+
+async function machineStep(
+  job: RouteRequest,
+  checks: RouteChecks,
+  runners?: MachineRunners,
+): Promise<StepResult> {
+  const step = { key: "machine" as const, ...(runners && { runners }) };
+  if (!job.machine.length) return { ...step, reason: "not_configured" };
+  if (job.batch) return { ...step, reason: "batch_relay" };
+  if (!job.private) return { ...step, reason: "public_repo" };
+  const pick = await checks.pickMachine(false, runners);
+  if (typeof pick === "string") return pick;
+  if (!pick || pick.reason === "offline") return { ...step, reason: "no_machine" };
+  // Internal slot accounting stays in the Router.
+  if (pick.reason === "machine_full") return { ...step, reason: pick.reason, full: pick.full };
+  return { ...step, ...pick };
+}
+
+async function busyAt(
+  checks: RouteChecks,
+  step: RunnerStep,
+  key: QueueKey,
+  label: string,
+): Promise<SkippedStep | null> {
+  const minutes = maxWaitOf(step);
+  const waiting = minutes === undefined ? null : await checks.backlog(key, label, minutes);
+  if (waiting) {
+    // Don't reserve a slot for a job already waiting, but rule out jobs too large ever to start.
+    const full = key === "github" ? null : await checks.room(key, label, undefined, true);
+    if (full && exceedsAccount(full)) return { key, ...full };
+    return { key, reason: "backed_up", backlog: waiting };
+  }
+  const full = await checks.room(key, label, maxRunningOf(step));
+  return full && { key, ...full };
+}
+
+type GitHubStep = Extract<RunnerStep, { key: "github" }>;
+async function githubStep(
+  step: GitHubStep,
+  job: RouteRequest,
+  checks: RouteChecks,
+  usage: RouteChecks["githubUsage"],
+): Promise<StepResult> {
+  const { key, limit, spendLimit } = step;
+  const { githubRefused, githubBudget } = checks;
+  if (unsized(job.github)) return noSize(key, job);
+  if (job.github.length > 1) return { key, reason: "too_many_labels" };
+  if (githubRefused) return { key, reason: "github_refused", githubRefused };
+  const account = limit || spendLimit ? await usage() : null;
+  const over = limit && minutesCheck(account, limit);
+  if (over && !(over.reason === "minutes_unknown" && freeOnGitHub(job)))
+    return minutesSkip(key, over);
+  if (spendLimit && account?.readAt && account.netAmount >= spendLimit.usd)
+    return {
+      key,
+      reason: "spend_limit",
+      spend: {
+        account: account.accountLogin,
+        spentUsd: account.netAmount,
+        limitUsd: spendLimit.usd,
+      },
+    };
+  // Only the billing estimate can be a last resort. An explicit cap always holds.
+  if (githubBudget) return { key, reason: "github_budget_spent", githubBudget };
+  const [label] = job.github;
+  return (await busyAt(checks, step, key, label)) ?? label;
+}
+
+const sandboxStep = (step: RunnerStep): step is Extract<RunnerStep, { key: SandboxProviderId }> =>
+  isSandboxProvider(step.key);
+
+async function hostedLabel(
+  key: HostedProviderId,
+  job: RouteRequest,
+  checks: RouteChecks,
+): Promise<StepResult> {
+  const labels = job[key];
+  if (!job.private && SKIPS_PUBLIC_REPOS.includes(key) && !(await checks.publicRepos(key)))
+    return { key, reason: "public_repo" };
+  if (job.personal && SKIPS_PERSONAL_ACCOUNTS.includes(key))
+    return { key, reason: "personal_account" };
+  if (unsized(labels)) return noSize(key, job);
+  if (labels.length > 1) return { key, reason: "too_many_labels" };
+  const [label] = labels;
+  if (!isProviderLabel(key, label)) return { key, reason: "not_provider_label" };
+  return label;
+}
+
+type HostedStep = Extract<RunnerStep, { key: HostedProviderId }>;
+async function hostedStep(
+  step: HostedStep,
+  job: RouteRequest,
+  checks: RouteChecks,
+  minutesOf: RouteChecks["providerMinutes"],
+): Promise<StepResult> {
+  const { key, spendLimit } = step;
+  const label = await hostedLabel(key, job, checks);
+  if (typeof label !== "string") return label;
+  const providerSpendLimit = checks.spendLimits.get(key);
+  if (providerSpendLimit) return { key, reason: "provider_spend_limit", providerSpendLimit };
+
+  const busy = await busyAt(checks, step, key, label);
+  const access = await checks.access(key, busy !== null);
+  if (access?.cause === "not_installed") return { key, reason: "provider_no_access", access };
+  if ("limit" in step && step.limit) {
+    const over = minutesCheck(await minutesOf(step.key), step.limit);
+    if (over) return minutesSkip(key, over);
+  }
+  if (spendLimit) {
+    const { usd: limitUsd, once } = spendLimit;
+    const spend = await checks.spend(key, spendLimit);
+    if (spend.spentUsd >= limitUsd)
+      return { key, reason: "spend_limit", spend: { ...spend, limitUsd, once } };
+  }
+  const held = await checks.held(key);
+  if (held) return { key, reason: "provider_held", held };
+  if (busy && exceedsAccount(busy)) return busy;
+  if (access) return { key, reason: "provider_no_access", access };
+  const unhealthy = await checks.health(key, label, busy !== null);
+  if (unhealthy) return { key, reason: "provider_unhealthy", unhealthy };
+  if (busy) return busy;
+  // Claim only after every check that could send the job elsewhere.
+  const taken = await checks.claimTrial(key);
+  return taken ? { key, reason: "provider_no_access", access: taken } : label;
+}
 
 /**
- * Walks the order top to bottom. A step whose provider the job didn't configure is skipped, and a
- * provider the job configures but the order leaves out is never tried. `pickMachine` is only
- * called when the machine step is reached and may run; it returns the route label, the paused
- * machines when every one that fits is paused, or null. `githubUsage` reads the job's GitHub
- * account's Actions minutes, and is only called when a GitHub step with a minutes limit is reached
- * (once per pick, however many such steps there are). `health` says whether a hosted provider's
- * runner type is skipped for not picking up jobs; when every step that could run the job was
- * skipped that way, the first of them takes it anyway, since a job with nowhere else to go is
- * better off waiting there. `spend` reads the job's account's spend this month on a provider, and
- * is only called when a hosted step with a spend limit is reached. `providerMinutes` reads the
- * workspace's free minutes on Blacksmith or Groundbox, and is only called when that provider's
- * step with a minutes limit is reached. `held` asks whether a hosted provider would
- * hold the job (Groundbox's connection says), once its step is about to take the job. `publicRepos` says whether a provider that refuses public
- * repos by default allows this one's job (Boat's account setting does). `backlog` reads how many of
- * the account's jobs have waited past a step's `maxWait`, and is only called when a step with one is
- * about to take the job. `room` says whether the job fits under the step's `maxRunning` and the
- * provider's own limits when the step is about to take it; `releaseRunning` gives back the room it held
- * once the walk moves past that step. A backed-up or full step still takes the job
- * when no other step can. `stuck` says whether this re-run's job just got stuck on a provider: then
- * that provider doesn't take it when no other step can, and the relay fails with the reasons.
- * `claimTrial` is only called once a hosted step is about to take the job, after every check that
- * can skip it.
+ * Try configured steps in order. A machine pick can take a slot, so call it only
+ * when the walk reaches an eligible machine step. Read usage only as a limit needs it.
+ *
+ * `room` can reserve capacity. Release the previous step's hold before trying the
+ * next step. For a busy provider, `peek` checks access and health without spending
+ * a trial on a job that might go elsewhere. Call `claimTrial` last, after all other
+ * checks have passed. The Router settles the final hold even if a check throws.
  */
 export async function decideRoute(
-  order: WalkOrder,
+  { steps }: RunnerOrder,
   job: RouteRequest,
-  // `ignoreHealth`: when nothing else can take the job, a machine skipped for failing jobs in setup
-  // may still take it.
-  // `runners`: only that kind of machine, for a Self-hosted step narrowed to one.
-  pickMachine: (ignoreHealth?: boolean, runners?: MachineRunners) => Promise<MachinePick>,
-  githubUsage: () => Promise<AccountUsage | null> = async () => null,
-  health: HealthCheck = async () => null,
-  spend: SpendCheck = async () => ({ account: "", spentUsd: 0 }),
-  providerMinutes: FreeMinutesCheck = async () => null,
-  held: HeldCheck = async () => null,
-  access: AccessCheck = async () => null,
-  sandbox: SandboxPick = async () => null,
-  publicRepos: PublicRepoCheck = async () => false,
-  backlog: BacklogCheck = async () => null,
-  room: RoomCheck = async () => null,
-  releaseRunning: () => void = () => {},
-  stuck: StuckCheck = async () => false,
-  claimTrial: TrialClaim = async () => null,
+  checks: RouteChecks,
 ): Promise<RouteDecision> {
   const skipped: SkippedStep[] = [];
-  let usage: Promise<AccountUsage | null> | undefined;
-  // Read once per provider per pick, however many of its steps have a limit.
-  const freeMinutes = new Map<FreeMinutesProvider, Promise<MinutesUsage | null>>();
-  const minutesOf = (key: FreeMinutesProvider) => {
-    if (!freeMinutes.has(key)) freeMinutes.set(key, providerMinutes(key));
-    return freeMinutes.get(key)!;
-  };
-  // Why a step passes new jobs on while the provider is busy: jobs waiting past its `maxWait`, or no
-  // room left under its `maxRunning` or in the provider's own account. Null when it isn't.
-  const busyAt = async (
-    step: WalkOrder["steps"][number],
-    label: string,
-  ): Promise<SkippedStep | null> => {
-    const key = step.key as HostedProviderId | "github";
-    const minutes = maxWaitOf(step);
-    const waiting = minutes === undefined ? null : await backlog(key, label, minutes);
-    if (waiting) {
-      const full = key === "github" ? null : await room(key, label, undefined, true);
-      if (full && exceedsAccount(full)) return { key, ...full };
-      return { key, reason: "backed_up", backlog: waiting };
-    }
-    const full = await room(key, label, maxRunningOf(step));
-    return full && { key, ...full };
-  };
-  // The first sandbox step that was full, to wait on when no later step takes the job.
-  let waitOn: { key: SandboxProviderId; label: string; at: number } | undefined;
-  const inOrder = new Set<RunnerKey>(order.steps.map((step) => step.key));
+  const inOrder = new Set<RunnerKey>(steps.map((step) => step.key));
   const notInOrder = RUNNER_KEYS.filter((key) => !inOrder.has(key) && job[key].length > 0);
-  for (const step of order.steps) {
+  let usage: Promise<AccountUsage | null> | undefined;
+  const githubUsage = () => (usage ??= checks.githubUsage());
+  const minutes: Partial<Record<FreeMinutesProvider, Promise<MinutesUsage | null>>> = {};
+  const minutesOf = (key: FreeMinutesProvider) => (minutes[key] ??= checks.providerMinutes(key));
+
+  let pool: { label: string; at: number } | undefined;
+  async function tryStep(step: RunnerStep): Promise<StepResult> {
     const { key } = step;
-    // The step before passed the job on, so it needs no room there.
-    releaseRunning();
-    if (step.limited) skipped.push({ key, reason: "usage_limit", usage: step.limited });
-    else if (step.skipped) skipped.push({ key, reason: "turned_off" });
-    else if (step.methodDisabled) skipped.push({ key, reason: "method_disabled" });
-    else if (key === "machine") {
-      const { runners } = step;
-      const skip = (skip: Omit<SkippedStep, "key">) =>
-        skipped.push({ key, ...skip, ...(runners && { runners }) });
-      if (job.machine.length === 0) skip({ reason: "not_configured" });
-      else if (job.batch) skip({ reason: "batch_relay" });
-      else if (!job.private) skip({ reason: "public_repo" });
-      else {
-        const pick = await pickMachine(false, runners);
-        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-        if (pick && "notShared" in pick && pick.notShared.length > 0)
-          skip({ reason: "machine_not_shared", notShared: pick.notShared });
-        else if (pick && "paused" in pick && pick.paused.length > 0)
-          skip({ reason: "machine_paused", paused: pick.paused });
-        else if (pick && "full" in pick && pick.full.length > 0)
-          skip({ reason: "machine_full", full: pick.full });
-        else if (pick && "rateLimited" in pick) skip({ reason: "github_rate_limited" });
-        else if (pick && "unhealthy" in pick)
-          skip({ reason: "machine_unhealthy", unhealthyMachines: pick.unhealthy });
-        else skip({ reason: "no_machine" });
-      }
-    } else if (key === "github") {
-      if (job.github.length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (unsized(job.github)) skipped.push(noSize(key, job));
-      else if (job.github.length > 1) skipped.push({ key, reason: "too_many_labels" });
-      else if (step.githubRefused)
-        skipped.push({ key, reason: "github_refused", githubRefused: step.githubRefused });
-      else {
-        const over = step.limit ? minutesCheck(await (usage ??= githubUsage()), step.limit) : null;
-        // A public repo's standard runner uses no included minutes, so not knowing them is no reason to
-        // pass its jobs on.
-        if (over && !(over.reason === "minutes_unknown" && freeOnGitHub(job))) {
-          skipped.push(minutesSkip(key, over));
-          continue;
-        }
-        if (step.spendLimit) {
-          // What GitHub billed the job's account for Actions this month, as its billing reports
-          // it. An account whose billing we can't read takes the job, as with the minutes limit.
-          const account = await (usage ??= githubUsage());
-          const limitUsd = step.spendLimit.usd;
-          if (account?.readAt && account.netAmount >= limitUsd) {
-            const spend = { account: account.accountLogin, spentUsd: account.netAmount, limitUsd };
-            skipped.push({ key, reason: "spend_limit", spend });
-            continue;
-          }
-        }
-        // After the caps, so a step over one is never the last resort below.
-        if (step.githubBudget) {
-          skipped.push({ key, reason: "github_budget_spent", githubBudget: step.githubBudget });
-          continue;
-        }
-        const busy = await busyAt(step, job.github[0]);
-        if (busy) {
-          skipped.push(busy);
-          continue;
-        }
-        return { runner: job.github[0], step: key, skipped, notInOrder };
-      }
-    } else if (key === BALANCE_KEY) {
-      // A machine leased on RelayRunner's account with a provider's adapter, on a label made for this
-      // job. Takes any private Linux job, since no relay input names it. Never for public repos, as
-      // with sandboxes: a fork's pull request would spend the balance.
-      if (!job.private) skipped.push({ key, reason: "public_repo" });
-      else if (job.platform && job.platform !== "linux") skipped.push(noSize(key, job));
-      else {
-        const pick = await sandbox(key, Math.max(2, job.cpus ?? job.size ?? 2));
-        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-        if (pick && "refused" in pick)
-          skipped.push({ key, reason: "provider_refused", refused: pick.refused });
-        else skipped.push({ key, reason: "not_configured" });
-      }
-    } else if (isSandboxProvider(key)) {
-      // RelayRunner starts the runner itself, in the workspace's own account, on a label made for
-      // this job. Like machines, never for public repos: a fork's pull request would run in the
-      // workspace's account. A start that fails ends the job and re-runs the relay, which tries
-      // this step last (src/durable-objects/sandbox-runner.ts).
-      const cpus = sandboxCpus(key, job.cpus ?? job.size, job.platform);
-      if (job[key].length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (!job.private) skipped.push({ key, reason: "public_repo" });
-      else if (cpus === null) skipped.push(noSize(key, job));
-      else {
-        const pick = await sandbox(key, cpus);
-        if (typeof pick === "string") return { runner: pick, step: key, skipped, notInOrder };
-        if (pick && "refused" in pick) {
-          skipped.push({ key, reason: "provider_refused", refused: pick.refused });
-        } else if (pick) {
-          // A full pool spills the job to a later step. When none takes it, it waits here (below).
-          skipped.push({ key, reason: "sandbox_full", sandbox: pick.full });
-          waitOn ??= { key, label: pick.label, at: skipped.length - 1 };
-        } else skipped.push({ key, reason: "not_configured" });
-      }
-    } else {
-      // A hosted provider has no API to ask whether it can take a job, so its step takes any job
-      // that names one of its labels; another label would queue forever.
-      const labels = job[key];
-      if (labels.length === 0) skipped.push({ key, reason: "not_configured" });
-      else if (!job.private && SKIPS_PUBLIC_REPOS.includes(key) && !(await publicRepos(key)))
-        skipped.push({ key, reason: "public_repo" });
-      else if (job.personal && SKIPS_PERSONAL_ACCOUNTS.includes(key))
-        skipped.push({ key, reason: "personal_account" });
-      else if (unsized(labels)) skipped.push(noSize(key, job));
-      else if (labels.length > 1) skipped.push({ key, reason: "too_many_labels" });
-      else if (!isProviderLabel(key, labels[0]))
-        skipped.push({ key, reason: "not_provider_label" });
-      // The provider would fail the job at once, so it's never a fallback either (below).
-      else if (step.providerSpendLimit)
-        skipped.push({
-          key,
-          reason: "provider_spend_limit",
-          providerSpendLimit: step.providerSpendLimit,
-        });
-      else {
-        // A provider that can't see the repo would leave the job queued until RelayRunner moves it.
-        // A provider that only missed the repo lately (or was slow to start its job) is checked
-        // against its limits too, so it can still take the job when nothing else can (below).
-        // Read first: while a step is busy, a provider due its trial is still skipped for the miss.
-        const busy = await busyAt(step, labels[0]);
-        const cannot = await access(key, busy !== null);
-        if (cannot && cannot.cause === "not_installed") {
-          skipped.push({ key, reason: "provider_no_access", access: cannot });
-          continue;
-        }
-        if ("limit" in step && step.limit) {
-          const over = minutesCheck(await minutesOf(step.key), step.limit);
-          if (over) {
-            skipped.push(minutesSkip(key, over));
-            continue;
-          }
-        }
-        if ("spendLimit" in step && step.spendLimit) {
-          const { usd: limitUsd, once } = step.spendLimit;
-          const { account, spentUsd } = await spend(key, step.spendLimit);
-          if (spentUsd >= limitUsd) {
-            const usage = { account, spentUsd, limitUsd, once };
-            skipped.push({ key, reason: "spend_limit", spend: usage });
-            continue;
-          }
-        }
-        // A job Groundbox holds waits there until the account can pay for it again.
-        const hold = await held(key);
-        if (hold) {
-          skipped.push({ key, reason: "provider_held", held: hold });
-          continue;
-        }
-        // A recent miss or unhealthy runner can be tried as a last resort. A job that can't
-        // fit even with every other job finished must never be sent there.
-        if (busy && exceedsAccount(busy)) {
-          skipped.push(busy);
-          continue;
-        }
-        if (cannot) {
-          skipped.push({ key, reason: "provider_no_access", access: cannot });
-          continue;
-        }
-        const unhealthy = await health(key, labels[0], busy !== null);
-        if (unhealthy) skipped.push({ key, reason: "provider_unhealthy", unhealthy });
-        else if (busy) skipped.push(busy);
-        else {
-          // Claimed last, so a step skipped above leaves the repo's trial for a later one.
-          const taken = await claimTrial(key);
-          if (taken) skipped.push({ key, reason: "provider_no_access", access: taken });
-          else return { runner: labels[0], step: key, skipped, notInOrder };
-        }
-      }
+    if (key === "machine") return machineStep(job, checks, step.runners);
+    // Balance is the only step that does not need an input.
+    if (key !== BALANCE_KEY && !job[key].length) return { key, reason: "not_configured" };
+    if (key === "github") return githubStep(step, job, checks, githubUsage);
+    if (key === BALANCE_KEY || sandboxStep(step)) {
+      const { key } = step;
+      if (!job.private) return { key, reason: "public_repo" };
+      const size = job.cpus ?? job.size;
+      const cpus =
+        key === BALANCE_KEY
+          ? job.platform && job.platform !== "linux"
+            ? null
+            : Math.max(2, size ?? 2)
+          : sandboxCpus(key, size, job.platform);
+      if (cpus === null) return noSize(key, job);
+      const pick = await checks.sandbox(key, cpus);
+      if (typeof pick === "string") return pick;
+      if (pick && "refused" in pick)
+        return { key, reason: "provider_refused", refused: pick.refused };
+      if (!pick || key === BALANCE_KEY) return { key, reason: "not_configured" };
+      pool ??= { label: pick.label, at: skipped.length };
+      return { key, reason: "sandbox_full", sandbox: pick.full };
     }
+    return hostedStep(step, job, checks, minutesOf);
   }
-  // Nothing else took a job a backed-up or full step passed on: it waits in that provider's queue,
-  // as it would without the step's `maxWait` or `maxRunning`. Not a job bigger than all the provider
-  // allows the account or its credit covers, which would never start there.
+
+  for (const step of steps) {
+    checks.releaseRunning();
+    const result = disabled(step, checks) ?? (await tryStep(step));
+    if (typeof result === "string") return { runner: result, step: step.key, skipped, notInOrder };
+    skipped.push(result);
+  }
+
+  // Wait for capacity before trying a degraded runner. Only show skips preceding the queue.
   const queued = skipped.findIndex(
-    (step) =>
-      (step.reason === "backed_up" ||
-        step.reason === "provider_full" ||
-        step.reason === "running_limit") &&
-      !exceedsAccount(step),
+    (s) =>
+      (s.reason === "backed_up" || s.reason === "provider_full" || s.reason === "running_limit") &&
+      !exceedsAccount(s),
   );
-  if (queued >= 0) {
-    const { key } = skipped[queued];
-    return { runner: job[key][0], step: key, skipped: skipped.slice(0, queued), notInOrder };
-  }
-  // Nothing later took a job a full sandbox pool passed on: it waits for a free sandbox there, as
-  // the provider's runner retries the start until one frees up (src/durable-objects/sandbox-runner.ts).
-  if (waitOn)
+  const wait = queued >= 0 ? { at: queued, label: job[skipped[queued].key][0] } : pool;
+  if (wait)
     return {
-      runner: waitOn.label,
-      step: waitOn.key,
-      skipped: skipped.slice(0, waitOn.at),
+      runner: wait.label,
+      step: skipped[wait.at].key,
+      skipped: skipped.slice(0, wait.at),
       notInOrder,
     };
-  // Nothing fits: a step skipped only for how it's been going (slow pickups, jobs failing in setup
-  // on a machine, a recent miss in this repo) still beats failing the relay. A provider's takeover
-  // moves the job on if it misses again; a machine's job is its trial.
-  // `stuck` can read the database, so it's only asked about a step that would take the job.
-  const lastResort = async (fits: (step: SkippedStep) => boolean) => {
-    for (const [index, step] of skipped.entries()) {
-      if (!fits(step)) continue;
+
+  const last = await lastResort(skipped, job, checks);
+  if (!last) return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
+  last.step.lastResort = true;
+  return { runner: last.runner, step: last.step.key, skipped, notInOrder };
+}
+
+// A failed machine trial may fall back to a provider. Never retry a provider the job just got stuck on.
+async function lastResort(skipped: SkippedStep[], job: RouteRequest, checks: RouteChecks) {
+  const first = async (matches: (step: SkippedStep) => boolean) => {
+    for (const step of skipped) {
+      if (!matches(step)) continue;
       const { key } = step;
-      if (key === "machine" || !(await stuck(key as HostedProviderId, job[key][0]))) return index;
+      if (key === "machine") return step;
+      if (key !== "github" && queuesJobs(key) && !(await checks.stuck(key, job[key][0])))
+        return step;
     }
-    return -1;
   };
-  // The whole walk, since what kept the other steps from the job is why this one got it.
-  const walked = (at: number) =>
-    skipped.map((step, index) => (index === at ? { ...step, lastResort: true as const } : step));
-  let fallback = await lastResort(
-    (step) => step.reason === "provider_unhealthy" || step.reason === "machine_unhealthy",
+  const unhealthy = (step: SkippedStep) => step.reason === "provider_unhealthy";
+  let step = await first((s) => unhealthy(s) || s.reason === "machine_unhealthy");
+  if (step?.key === "machine") {
+    const runner = await checks.pickMachine(true, step.runners);
+    if (typeof runner === "string") return { step, runner };
+    step = await first(unhealthy);
+  }
+  step ??= await first(
+    (s) => s.reason === "provider_no_access" && s.access?.cause !== "not_installed",
   );
-  if (fallback >= 0 && skipped[fallback].key === "machine") {
-    const pick = await pickMachine(true, skipped[fallback].runners);
-    if (typeof pick === "string")
-      return { runner: pick, step: "machine", skipped: walked(fallback), notInOrder };
-    fallback = await lastResort((step) => step.reason === "provider_unhealthy");
-  }
-  if (fallback < 0)
-    fallback = await lastResort(
-      (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
-    );
-  // GitHub likely refuses the job, so it's the very last, after waiting for a full machine
-  // (waitsForMachine).
-  if (fallback < 0 && !skipped.some((step) => step.reason === "machine_full"))
-    fallback = skipped.findIndex((step) => step.reason === "github_budget_spent");
-  if (fallback >= 0) {
-    const { key } = skipped[fallback];
-    return { runner: job[key][0], step: key, skipped: walked(fallback), notInOrder };
-  }
-  return { runner: null, reason: noRunnerReason(job, skipped), skipped, notInOrder };
+  // A full machine waits in the Router's line in preference to GitHub refusing the job.
+  if (!step && !skipped.some((s) => s.reason === "machine_full"))
+    step = skipped.find((s) => s.reason === "github_budget_spent");
+  return step && { step, runner: job[step.key][0] };
 }
 
 // An `auto` input that no label of the job's size replaced (resolveAutoInputs).
@@ -1409,6 +1191,52 @@ function noSize(key: RunnerKey, job: RouteRequest): SkippedStep {
   };
 }
 
+const skipText: Record<SkipReason, (step: SkippedStep, job: RouteRequest) => string> = {
+  not_configured: ({ key }) => `\`${key}\` isn't set on this relay`,
+  public_repo: ({ key }) => publicRepoText(key),
+  batch_relay: () => BATCH_RELAY_TEXT,
+  personal_account: ({ key }) => personalAccountText(key),
+  no_machine: ({ runners }, job) => {
+    const labels = job.machine.filter((label) => label.toLowerCase() !== "self-hosted");
+    const wants = [...labels, ...(job.cpus ? [`${job.cpus}+ CPUs`] : [])];
+    const kind = runners ? MACHINE_RUNNER_NOUNS[runners] : "self-hosted machine";
+    return wants.length === 0
+      ? `no ${kind} is online and idle`
+      : `no ${kind} with ${wants.join(", ")} is online and idle`;
+  },
+  machine_paused: ({ paused = [] }) =>
+    paused.length === 1
+      ? `the only machine that fits, ${paused[0]}, is paused`
+      : `every machine that fits is paused (${paused.join(", ")})`,
+  machine_not_shared: ({ notShared = [] }) => notSharedText(notShared),
+  machine_full: ({ full = [] }) => fullText(full),
+  machine_unhealthy: ({ unhealthyMachines = [] }) => unhealthyMachinesText(unhealthyMachines),
+  github_rate_limited: () =>
+    "GitHub's API limit for this org was reached, so no machine could be checked",
+  too_many_labels: ({ key }, job) => `\`${key}\` takes one label, not ${job[key].join(", ")}`,
+  not_provider_label: ({ key }, job) => `\`${key}\` ${notProviderLabelText(key, job[key])}`,
+  minutes_limit: ({ key, minutes }) => minutesText("minutes_limit", minutes, key),
+  minutes_runway: ({ key, minutes }) => minutesText("minutes_runway", minutes, key),
+  minutes_unknown: ({ key, unknownMinutes }) => minutesUnknownText(unknownMinutes, key),
+  spend_limit: ({ key, spend }) => spendText(RUNNER_LABELS[key], spend),
+  start_limit: ({ key, starts }) => startLimitText(RUNNER_LABELS[key], starts),
+  provider_held: ({ key, held }) => heldText(RUNNER_LABELS[key], held),
+  provider_no_access: ({ key, access }) => accessText(RUNNER_LABELS[key], access),
+  provider_unhealthy: ({ key }) => `${RUNNER_LABELS[key]} isn't starting jobs`,
+  no_size: ({ key, vcpus, platform }) => noSizeText(key, vcpus, platform),
+  turned_off: ({ key }) => turnedOffText(RUNNER_LABELS[key]),
+  usage_limit: ({ usage }) => usageLimitText(usage),
+  sandbox_full: ({ key }) => `${RUNNER_LABELS[key]} is running all its sandboxes`,
+  provider_refused: ({ key, refused }) => refusedText(RUNNER_LABELS[key], refused),
+  github_refused: () => GITHUB_REFUSED_TEXT,
+  github_budget_spent: ({ githubBudget }) => githubBudgetText(githubBudget),
+  provider_spend_limit: ({ key }) => providerSpendLimitText(RUNNER_LABELS[key]),
+  method_disabled: ({ key }) => methodDisabledText(RUNNER_LABELS[key]),
+  backed_up: ({ key, backlog }) => backedUpText(RUNNER_LABELS[key], backlog),
+  running_limit: ({ key, running }) => runningLimitText(RUNNER_LABELS[key], running),
+  provider_full: ({ key, room }) => providerFullText(RUNNER_LABELS[key], room),
+};
+
 /**
  * The message a relay fails with when nothing fits, naming why each provider couldn't take it. The
  * reason someone can act on comes first: a cap or limit that was reached, then busy or unreachable
@@ -1418,111 +1246,7 @@ function noSize(key: RunnerKey, job: RouteRequest): SkippedStep {
 export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): string {
   if (RUNNER_KEYS.every((key) => job[key].length === 0))
     return `${NO_RUNNER}: the relay sets no provider, such as \`machine\` or \`github\`.`;
-  const ranked = skipped.toSorted(bySkipRank);
-  const parts = ranked.map(
-    ({
-      key,
-      runners,
-      reason,
-      paused = [],
-      notShared = [],
-      full = [],
-      unhealthyMachines = [],
-      githubBudget,
-      minutes,
-      unknownMinutes,
-      spend,
-      starts,
-      held,
-      access: cannot,
-      vcpus,
-      platform,
-      usage,
-      refused,
-      backlog,
-      running,
-      room,
-    }) => {
-      switch (reason) {
-        case "not_configured":
-          return `\`${key}\` isn't set on this relay`;
-        case "public_repo":
-          return publicRepoText(key);
-        case "batch_relay":
-          return BATCH_RELAY_TEXT;
-        case "personal_account":
-          return personalAccountText(key);
-        case "no_machine": {
-          const labels = job.machine.filter((label) => label.toLowerCase() !== "self-hosted");
-          const wants = [...labels, ...(job.cpus ? [`${job.cpus}+ CPUs`] : [])];
-          const kind = runners ? MACHINE_RUNNER_NOUNS[runners] : "self-hosted machine";
-          return wants.length === 0
-            ? `no ${kind} is online and idle`
-            : `no ${kind} with ${wants.join(", ")} is online and idle`;
-        }
-        case "machine_paused":
-          return paused.length === 1
-            ? `the only machine that fits, ${paused[0]}, is paused`
-            : `every machine that fits is paused (${paused.join(", ")})`;
-        case "machine_not_shared":
-          return notSharedText(notShared);
-        case "machine_full":
-          return fullText(full);
-        case "machine_unhealthy":
-          return unhealthyMachinesText(unhealthyMachines);
-        case "github_rate_limited":
-          return "GitHub's API limit for this org was reached, so no machine could be checked";
-        case "too_many_labels":
-          return `\`${key}\` takes one label, not ${job[key].join(", ")}`;
-        case "not_provider_label":
-          return `\`${key}\` ${notProviderLabelText(key, job[key])}`;
-        case "minutes_limit":
-        case "minutes_runway":
-          return minutesText(reason, minutes, key);
-        case "minutes_unknown":
-          return minutesUnknownText(unknownMinutes, key);
-        case "spend_limit":
-          return spendText(RUNNER_LABELS[key], spend);
-        case "start_limit":
-          return startLimitText(RUNNER_LABELS[key], starts);
-        case "provider_held":
-          return heldText(RUNNER_LABELS[key], held);
-        case "provider_no_access":
-          return accessText(RUNNER_LABELS[key], cannot);
-        // Only on a re-run whose job got stuck there: otherwise the step takes a job no other can.
-        case "provider_unhealthy":
-          return `${RUNNER_LABELS[key]} isn't starting jobs`;
-        case "no_size":
-          return noSizeText(key, vcpus, platform);
-        case "turned_off":
-          return turnedOffText(RUNNER_LABELS[key]);
-        case "usage_limit":
-          return usageLimitText(usage);
-        // Never the reason nothing fit: a full pool takes the job when no other step can.
-        case "sandbox_full":
-          return `${RUNNER_LABELS[key]} is running all its sandboxes`;
-        case "provider_refused":
-          return refusedText(RUNNER_LABELS[key], refused);
-        case "github_refused":
-          return GITHUB_REFUSED_TEXT;
-        case "github_budget_spent":
-          return githubBudgetText(githubBudget);
-        case "provider_spend_limit":
-          return providerSpendLimitText(RUNNER_LABELS[key]);
-        case "method_disabled":
-          return methodDisabledText(RUNNER_LABELS[key]);
-        // Never the reason nothing fit: a backed-up step takes the job when no other step can.
-        case "backed_up":
-          return backedUpText(RUNNER_LABELS[key], backlog);
-        // Nor a full one, unless the job is bigger than the provider allows.
-        case "running_limit":
-          return runningLimitText(RUNNER_LABELS[key], running);
-        // Nor this, unless the account's whole credit wouldn't cover the job.
-        case "provider_full":
-          return providerFullText(RUNNER_LABELS[key], room);
-      }
-    },
-  );
+  const parts = skipped.toSorted(bySkipRank).map((step) => skipText[step.reason](step, job));
   // Two steps for one provider (GitHub-hosted with a cap, then without) can skip for one reason.
   // Providers left out of the order aren't set up, so they only say so when nothing else does.
   const unique = [...new Set(parts)];
@@ -1582,7 +1306,8 @@ function refusedText(name: string, refused: ProviderRefusal | undefined) {
       return `${name} didn't answer in 10 seconds`;
     case "balance_low":
       return `the workspace's balance is too low for ${name}`;
-    default:
+    case undefined:
+    case "failed":
       return `${name} couldn't start a runner${code}`;
   }
 }

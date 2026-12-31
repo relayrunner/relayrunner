@@ -1,12 +1,8 @@
+import { testRoute } from "./testing-route.ts";
 import { describe, expect, test } from "vitest";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
-import {
-  refusesForSpend,
-  spendLimitedOrder,
-  spendLimitProvider,
-  spendLimitRefused,
-} from "./provider-spend-limits.ts";
-import { decideRoute, noRunnerReason } from "./routing.ts";
+import { refusesForSpend, spendLimitProvider, spendLimitRefused } from "./provider-spend-limits.ts";
+import { noRunnerReason } from "./routing.ts";
 
 const LABEL = "blacksmith-2vcpu-ubuntu-2404";
 
@@ -46,10 +42,10 @@ describe("decideRoute while a provider refuses jobs at its spend limit", () => {
   };
   const window = { at: 1, retryAt: 2 };
   const order: RunnerOrder = { steps: [{ key: "blacksmith" }, { key: "github" }] };
-  const limited = spendLimitedOrder(order, new Map([["blacksmith", window]]));
+  const spendLimits = new Map([["blacksmith", window]]);
 
   test("the provider's steps pass the job to the next step", async () => {
-    const decision = await decideRoute(limited, job, async () => null);
+    const decision = await testRoute(order, job, { spendLimits });
     expect(decision).toMatchObject({
       runner: "ubuntu-latest",
       step: "github",
@@ -58,18 +54,18 @@ describe("decideRoute while a provider refuses jobs at its spend limit", () => {
   });
 
   test("with nowhere else to go, the job fails with why instead of going back", async () => {
-    const only = spendLimitedOrder(
-      { steps: [{ key: "blacksmith" }] },
-      new Map([["blacksmith", window]]),
-    );
-    const decision = await decideRoute(only, job, async () => null);
+    const only: RunnerOrder = { steps: [{ key: "blacksmith" }] };
+    const decision = await testRoute(only, job, { spendLimits });
     expect(decision.runner).toBeNull();
     expect(noRunnerReason(job, decision.skipped)).toContain(
       "Blacksmith is refusing this account's jobs, usually because its spend limit was reached",
     );
   });
 
-  test("an order with no limited provider is left as it is", () => {
-    expect(spendLimitedOrder(order, new Map())).toBe(order);
+  test("with no limited provider the first step takes the job", async () => {
+    expect(await testRoute(order, job, { spendLimits: new Map() })).toMatchObject({
+      runner: LABEL,
+      skipped: [],
+    });
   });
 });
