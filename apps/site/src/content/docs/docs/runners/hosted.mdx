@@ -184,7 +184,7 @@ Zipline runs Linux x64 on Ubuntu 24.04 with Docker in nine sizes: `zipline-2vcpu
 
 <Provider id="house" />
 
-House runs Linux x64 on Ubuntu 24.04 with Docker, each job in a fresh VM that's deleted when the job ends, billed by the second. The sizes are `house-small` (2 vCPU), bare `house` (4), `house-large` (8) and `house-xlarge` (16), with 2 GB of memory a vCPU. CI needs the $20 plan or higher, whose price comes back as credit, and isn't part of the free trial. `house-large` needs the $100 plan and `house-xlarge` the $250 plan. Add `/from=<snapshot>` to start from a saved snapshot, or `/debug` to keep the VM for 30 minutes after a job fails. Organizations and personal accounts. House leaves public repos' jobs waiting unless you turn them on there, so the Router skips it for public repos.
+House runs Linux x64 on Ubuntu 24.04 with Docker, each job in a fresh VM that's deleted when the job ends, billed by the second. The sizes are `house-small` (2 vCPU), bare `house` (4), `house-large` (8) and `house-xlarge` (16), with 2 GB of memory a vCPU. CI needs the $20 plan or higher, whose price comes back as credit, and isn't part of the free trial. `house-large` needs the $100 plan and `house-xlarge` the $250 plan. Add `/from=<snapshot>` to start from a saved snapshot (saving one needs the $100 plan or higher), or `/debug` to keep the VM for 30 minutes after a job fails. Organizations and personal accounts. House leaves public repos' jobs waiting unless you turn them on there, so the Router skips it for public repos.
 
 ## Good to know
 
