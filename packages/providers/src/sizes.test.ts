@@ -64,6 +64,8 @@ describe("runnerSize", () => {
     ["jog", "jog-16vcpu", "16 vCPU · 64 GB"],
     ["jog", "jog-max", "2 vCPU · 8 GB"],
     ["jog", "jog-max-32vcpu", "32 vCPU · 128 GB"],
+    ["heaven", "heaven-small", "2 vCPU · 4 GB"],
+    ["heaven", "heaven-large", "8 vCPU · 16 GB"],
     ["heaven", "heaven-4vcpu-ubuntu-2404", "4 vCPU · 8 GB"],
     ["heaven", "heaven-16vcpu-ubuntu-2404", "16 vCPU · 64 GB"],
     ["tuist", "tuist-linux", "2 vCPU · 8 GB"],

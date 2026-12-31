@@ -60,7 +60,7 @@ const INTROS: Record<IntegrationId, string> = {
     "Homemade runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Homemade account.",
   jog: "Jog runs each GitHub Actions job in a fresh Ubuntu 24.04 VM, under your Jog account.",
   heaven:
-    "Heaven runs each GitHub Actions job on a fresh Computer, deleted when the job ends, and bills only while jobs run.",
+    "Heaven runs each GitHub Actions job in a fresh VM that's deleted when the job ends, under your Heaven account.",
   tuist:
     "Tuist runs GitHub Actions jobs on Apple silicon Macs and Linux machines next to its build cache, with 100 free macOS minutes a month.",
   beam: "Beam runs each GitHub Actions job in a fresh Ubuntu 24.04 VM on AMD Ryzen, under your Beam account.",
@@ -181,15 +181,15 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "How does Heaven bill runners?",
-        a: "Per job, while it runs. Each job runs in a pool Heaven makes for it and deletes when the job ends, at $0.04 an hour per 2 vCPU and 8 GB, billed per second with a minute at least. Your balance must hold an hour of a job's price when it starts. You can also keep a pool of your own with runners waiting, so jobs start in about a second, and pay for that pool whether jobs run or not.",
+        a: "By the second while a job runs, at its size's rate, from prepaid credit. Waiting in the queue is free. A job that your credit can't cover waits up to 24 hours and starts once you add funds.",
       },
       {
         q: "How do I set Heaven up?",
-        a: "Run heaven runner connect with your GitHub organization and have an owner approve the link it shows, which installs the Heaven Runners GitHub App. For a personal account, connect GitHub to Heaven, install the Heaven GitHub App on your repos, and run heaven runner connect with your username. Add funds first if the $5 welcome credit runs low.",
+        a: "In a Heaven project, open GitHub Actions, then GitHub Access. Choose Run CI jobs on Heaven, connect GitHub and pick the repositories. It works with organizations and personal accounts. An organization needs an administrator's approval and a GitHub plan with custom runner groups.",
       },
       {
         q: "What's on a Heaven runner?",
-        a: "Ubuntu 24.04 on x64 with Docker, in four sizes: 2, 4, 8 or 16 vCPU with 4 GB of memory and 50 GB of disk a vCPU. There's one image, and a job can run for 6 hours.",
+        a: "Ubuntu 24.04 on x64 with Docker, Node.js, Python, Go, Java, Ruby, Rust and browsers, in three sizes: heaven-small (2 vCPU, 4 GB of memory, 25 GB of disk), heaven-medium (4 vCPU, 8 GB, 50 GB) and heaven-large (8 vCPU, 16 GB, 100 GB).",
       },
     ],
   },
