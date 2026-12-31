@@ -18,6 +18,8 @@ Start with a checkout and the problem you want to solve. A coding agent can read
 | Use a laptop or Mac mini                    | [Laptop CI](/docs/guides/laptop-ci) or [Xcode builds](/docs/guides/mac-builds) | A compatible job and a hosted runner for when the Mac sleeps       |
 | Keep jobs moving when local runners fill up | [Automatic fallback](/docs/guides/self-hosted-fallback)                        | A diff for one job and a test with the machine paused              |
 | Understand a stuck run                      | [Waiting for a runner](/docs/guides/waiting-for-runner)                        | The requested labels and evidence of the first blocker             |
+| GitHub is at capacity                       | [Configure overflow](/docs/guides/github-actions-capacity)                     | A limit or wait rule for new jobs and a tested fallback label      |
+| Recover a queued job                        | [Check the queue](/docs/guides/queue-recovery)                                 | The selected provider, relay and retry eligibility                 |
 | Try another hosted runner                   | [Use two providers](/docs/guides/multiple-providers)                           | An isolated trial with the same revision on each runner            |
 | Handle parallel agent pushes                | [Agent CI surges](/docs/guides/agent-surge)                                    | A breakdown of duplicate work and time in the queue                |
 | Stay within the monthly allowance           | [Spend controls](/docs/guides/spend-controls)                                  | A proposed order with a clear outcome if every step hits its limit |

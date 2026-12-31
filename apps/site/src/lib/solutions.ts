@@ -20,6 +20,12 @@ export const SOLUTIONS: Solution[] = [
     icon: "M8.5 6h2a4 4 0 0 1 4 4v.5M8.5 18h2a4 4 0 0 0 4-4v-.5M3.5 6a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M3.5 18a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M15.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0",
   },
   {
+    slug: "github-actions-runner-failover",
+    name: "Runner failover",
+    blurb: "Send new GitHub Actions jobs to another runner when GitHub is at capacity.",
+    icon: "M3 5h6l6 14h6m-4-4 4 4-4 4M3 19h6l2-5m2-5 2-4h6m-4-4 4 4-4 4",
+  },
+  {
     slug: "mac-runner",
     name: "Your Mac as a runner",
     blurb: "Run jobs on your Mac, each in a fresh Linux VM.",

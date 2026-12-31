@@ -124,6 +124,8 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 ## Use with agents
 
+When GitHub-hosted runners reach your limit or the queue backs up, [send new jobs to another runner](https://relayrunner.dev/solutions/github-actions-runner-failover). Jobs already queued on GitHub-hosted runners stay there.
+
 Ask your coding agent to [audit GitHub Actions costs](https://relayrunner.dev/docs/guides/ci-cost-audit), [plan automatic fallback](https://relayrunner.dev/docs/guides/self-hosted-fallback) or [compare hosted providers](https://relayrunner.dev/docs/guides/multiple-providers). You can start with a read-only review in a checkout.
 
 ```text
