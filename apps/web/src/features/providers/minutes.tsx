@@ -86,9 +86,8 @@ export function ProviderMinutes({
           {overview.buckets.length > 1 && (
             <MinutesStrip overview={overview} from={from} named={named} rest={rest} />
           )}
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-muted-foreground">
-            {/* `contents` lets the dates share the names' last line when they wrap. */}
-            <ul className="contents">
+          <div className="flex items-end justify-between gap-4 text-xs text-muted-foreground">
+            <ul className="flex min-w-0 flex-wrap gap-x-4 gap-y-1 sm:gap-x-5">
               {named.map((s) => (
                 <li key={s.key} className="inline-flex items-center gap-1.5">
                   <Swatch color={s.color} />
@@ -102,12 +101,12 @@ export function ProviderMinutes({
                 </li>
               )}
             </ul>
-            <div className="ml-auto flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               {/* The image leaves the picker out, so this says what it covers. */}
               <span className="tabular-nums">
                 {shortDate(from)} – {shortDate(last.start)}
               </span>
-              <div className="max-sm:hidden">
+              <div className="-my-1.5 max-sm:hidden">
                 <ShareChart name="minutes-by-provider" />
               </div>
             </div>
