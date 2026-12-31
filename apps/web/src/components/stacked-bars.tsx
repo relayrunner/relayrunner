@@ -1,16 +1,7 @@
-// A bar per hour, day or week stacked by series, or filled areas with `areas`. The Providers page
-// stacks billed minutes by provider in areas, the Router page runs by how they were routed in bars.
+// A bar per hour, day or week stacked by series. The Providers page stacks minutes by provider, the
+// Router page runs by how they were routed.
 import { type ReactNode, useState } from "react";
-import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  type BarShapeProps,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-} from "recharts";
+import { Bar, BarChart, type BarShapeProps, CartesianGrid, XAxis, YAxis } from "recharts";
 import {
   BAR_CURSOR,
   countAxis,
@@ -18,7 +9,6 @@ import {
   dayHeading,
   dayTick,
   INDEX_AXIS,
-  LINE_CURSOR,
   TIP_CARD,
   TipHead,
   TipNote,
@@ -140,10 +130,7 @@ export function useSeriesPick<S extends { key: string }>(series: S[]) {
 /** The space over a `bare` chart, for placing lines and labels on it. */
 export const BARE_TOP = 2;
 
-/**
- * Bars stacked bottom up in `series` order, or filled areas with `areas`. `format` writes a value
- * for the tooltip.
- */
+/** Bars stacked bottom up in `series` order. `format` writes a value for the tooltip. */
 export function StackedBars({
   buckets,
   bucketMs,
@@ -155,7 +142,6 @@ export function StackedBars({
   segmentGap = 2,
   defs,
   select,
-  areas = false,
   bare = false,
 }: {
   buckets: StackedBucket[];
@@ -172,9 +158,7 @@ export function StackedBars({
   defs?: ReactNode;
   /** Where a click on a bar goes, with a line for its hover card, or null when it goes nowhere. */
   select?: (bucket: StackedBucket) => { hint: string; go: () => void } | null;
-  /** Draw filled areas, one on top of the other, instead of bars. */
-  areas?: boolean;
-  /** Leave out the axes and grid, for a chart a few lines tall. */
+  /** Leave out the axes and grid, for a chart a few lines tall. Its top is the highest total. */
   bare?: boolean;
 }) {
   const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
@@ -208,15 +192,13 @@ export function StackedBars({
       return <path d={d} fill={series[index]!.color} />;
     };
 
-  const Chart = areas ? AreaChart : BarChart;
-
   return (
     <ChartContainer config={{}} className="aspect-auto w-full" style={{ height }}>
-      <Chart
+      <BarChart
         data={data}
         aria-label={label}
         margin={{ top: bare ? BARE_TOP : 10, right: 0, bottom: 0, left: 0 }}
-        {...(areas ? {} : { barCategoryGap: "25%" })}
+        barCategoryGap={bare ? "15%" : "25%"}
         style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
         onClick={(state) => {
           const bucket = buckets[Number(state.activeTooltipIndex)];
@@ -231,9 +213,12 @@ export function StackedBars({
           ticks={data.filter(({ i }) => labelled(buckets[i]!, i)).map(({ i }) => i)}
           tickFormatter={(i: number) => tick(buckets[i]!)}
         />
-        <YAxis {...countAxis(Math.max(...totals, 1))} hide={bare} />
+        <YAxis
+          {...countAxis(Math.max(...totals, 1))}
+          {...(bare && { domain: [0, Math.max(...totals, 1)], hide: true })}
+        />
         <ChartTooltip
-          cursor={areas ? LINE_CURSOR : BAR_CURSOR}
+          cursor={BAR_CURSOR}
           isAnimationActive={false}
           content={({ active, payload }) => {
             const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
@@ -259,33 +244,18 @@ export function StackedBars({
             );
           }}
         />
-        {series.map((s, index) =>
-          areas ? (
-            <Area
-              key={s.key}
-              type="monotone"
-              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
-              stackId="areas"
-              stroke={s.color}
-              strokeWidth={1.5}
-              fill={s.color}
-              fillOpacity={0.35}
-              activeDot={false}
-              isAnimationActive={false}
-            />
-          ) : (
-            <Bar
-              key={s.key}
-              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
-              stackId="bars"
-              fill={s.color}
-              maxBarSize={72}
-              shape={segment(index)}
-              isAnimationActive={false}
-            />
-          ),
-        )}
-      </Chart>
+        {series.map((s, index) => (
+          <Bar
+            key={s.key}
+            dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
+            stackId="bars"
+            fill={s.color}
+            maxBarSize={72}
+            shape={segment(index)}
+            isAnimationActive={false}
+          />
+        ))}
+      </BarChart>
     </ChartContainer>
   );
 }
