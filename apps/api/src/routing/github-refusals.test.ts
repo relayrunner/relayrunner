@@ -1,7 +1,10 @@
 import { describe, expect, test } from "vitest";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
+import type { AccountUsage } from "@relayrunner/api-types";
 import {
   billingRefused,
+  budgetSpent,
+  budgetSpentOrder,
   freeOnGitHub,
   noteRefusal,
   REFUSAL_TRIAL_MS,
@@ -9,7 +12,7 @@ import {
   refusedOrder,
 } from "./github-refusals.ts";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS } from "./backoff.ts";
-import { decideRoute, noRunnerReason } from "./routing.ts";
+import { decideRoute, type MachinePick, noRunnerReason, waitsForMachine } from "./routing.ts";
 
 const MESSAGE =
   "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section of your settings";
@@ -105,5 +108,72 @@ describe("decideRoute while GitHub refuses the account's jobs", () => {
     const decision = await decideRoute(refusedOrder(order, refused), job, async () => null);
     expect(decision.runner).toBeNull();
     expect(noRunnerReason(job, decision.skipped)).toContain("GitHub is refusing");
+  });
+});
+
+describe("a GitHub account past its minutes and budget", () => {
+  const usage = (over: Partial<AccountUsage> = {}) =>
+    ({
+      accountLogin: "acme",
+      status: "ok",
+      quotaMinutes: 2000,
+      usedMinutes: 2004,
+      netAmount: 0,
+      budget: { amountUsd: 0, preventFurtherUsage: true },
+      ...over,
+    }) as AccountUsage;
+  const spent = budgetSpent(usage())!;
+
+  test("is known only when both are used up and the budget stops more", () => {
+    expect(spent).toEqual({ account: "acme", usedMinutes: 2004, quotaMinutes: 2000, budgetUsd: 0 });
+    expect(budgetSpent(null)).toBeNull();
+    expect(budgetSpent(usage({ usedMinutes: 1999 }))).toBeNull();
+    expect(budgetSpent(usage({ budget: null }))).toBeNull();
+    expect(budgetSpent(usage({ status: "not_available" }))).toBeNull();
+    expect(budgetSpent(usage({ quotaMinutes: null }))).toBeNull();
+    const alerts = { amountUsd: 0, preventFurtherUsage: false };
+    expect(budgetSpent(usage({ budget: alerts }))).toBeNull();
+    const budget = { amountUsd: 20, preventFurtherUsage: true };
+    expect(budgetSpent(usage({ budget, netAmount: 12 }))).toBeNull();
+    expect(budgetSpent(usage({ budget, netAmount: 20 }))).toMatchObject({ budgetUsd: 20 });
+  });
+
+  const job = {
+    ...relayInputs({ machine: ["self-hosted"], github: ["ubuntu-latest"] }),
+    private: true,
+  };
+  const walk = (pick: MachinePick, github: object = {}) =>
+    decideRoute(
+      budgetSpentOrder({ steps: [{ key: "github", ...github }, { key: "machine" }] }, spent),
+      job,
+      async () => pick,
+      async () => usage(),
+    );
+  const skip = { key: "github", reason: "github_budget_spent", githubBudget: spent };
+
+  test("passes its jobs to another runner that can take them", async () => {
+    expect(await walk("rr-1")).toMatchObject({ runner: "rr-1", step: "machine", skipped: [skip] });
+  });
+
+  test("waits for a full machine rather than go to GitHub", async () => {
+    const decision = await walk({ full: [{ machine: "mini", running: 1, slots: 1 }] });
+    expect(waitsForMachine(decision)).toBe(true);
+    expect(noRunnerReason(job, decision.skipped)).toContain(
+      "acme has used its 2,000 included minutes, and its $0 GitHub budget stops more",
+    );
+  });
+
+  test("still goes to GitHub when no other runner can take the job", async () => {
+    expect(await walk(null)).toMatchObject({
+      runner: "ubuntu-latest",
+      step: "github",
+      skipped: [{ ...skip, lastResort: true }, { key: "machine" }],
+    });
+  });
+
+  test("never goes past the workspace's own cap", async () => {
+    const decision = await walk(null, { limit: { percent: 80 } });
+    expect(decision.runner).toBeNull();
+    expect(decision.skipped[0]).toMatchObject({ reason: "minutes_limit" });
   });
 });

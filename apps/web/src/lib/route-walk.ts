@@ -3,6 +3,7 @@ import {
   accessText,
   backedUpText,
   fullText,
+  githubBudgetText,
   minutesText,
   minutesUnknownText,
   notSharedText,
@@ -124,6 +125,8 @@ function shortSkip(walk: RouteWalk, step: SkippedStep): string | null {
       return `${RUNNER_LABELS[key]} turned off`;
     case "github_refused":
       return "GitHub refusing jobs for billing";
+    case "github_budget_spent":
+      return "GitHub minutes and budget used up";
     case "provider_spend_limit":
       return `${RUNNER_LABELS[key]} refusing this account's jobs`;
     case "method_disabled":
@@ -213,6 +216,8 @@ function longSkip(walk: RouteWalk, step: SkippedStep): string {
       return usageLimitText(step.usage);
     case "github_refused":
       return `${GITHUB_REFUSED_TEXT}, so the Router skips GitHub until a trial job goes through`;
+    case "github_budget_spent":
+      return githubBudgetText(step.githubBudget);
     case "provider_spend_limit":
       return `${providerSpendLimitText(RUNNER_LABELS[key])}, so the Router skips it until a trial job goes through`;
     case "method_disabled":

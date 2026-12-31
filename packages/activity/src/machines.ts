@@ -1,7 +1,14 @@
 // How a skipped step's machines and minutes read, shared by the Router's failure message (the API)
 // and the Activity page's explanations (the dashboard).
 import { RUNNER_LABELS, type RunnerKey, STALE_MINUTES_HOURS } from "@relayrunner/runner-order";
-import type { FullMachine, MinutesUnknown, MinutesUsage, NotSharedMachine } from "./events.ts";
+import { dollars } from "./spend.ts";
+import type {
+  FullMachine,
+  GitHubBudget,
+  MinutesUnknown,
+  MinutesUsage,
+  NotSharedMachine,
+} from "./events.ts";
 
 /** "a, b and c". */
 const list = (names: string[]) => `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
@@ -57,6 +64,14 @@ export function minutesUnknownText(
   return unknown?.readAt
     ? `${who} ${kind} were last read over ${STALE_MINUTES_HOURS} hours ago, so the strict limit skips ${RUNNER_LABELS[key]} until they're read again`
     : `${who} ${kind} aren't known yet, so the strict limit skips ${RUNNER_LABELS[key]} until they are`;
+}
+
+/** "acme has used its 2,000 included minutes, and its $0 GitHub budget stops more". */
+export function githubBudgetText(budget: GitHubBudget | undefined): string {
+  if (!budget)
+    return "The account's included minutes are used up, and its GitHub budget stops more";
+  const { account, quotaMinutes, budgetUsd } = budget;
+  return `${account} has used its ${count(quotaMinutes)} included minutes, and its ${dollars(budgetUsd)} GitHub budget stops more`;
 }
 
 /** A minutes limit's size, before "limit": "80%", "1,500-minute". */

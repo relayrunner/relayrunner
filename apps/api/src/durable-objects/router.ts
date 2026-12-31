@@ -137,6 +137,8 @@ import {
   type RefusedWindow,
   refusalGate,
   refusedOrder,
+  budgetSpent,
+  budgetSpentOrder,
 } from "../routing/github-refusals.ts";
 import { SPEND_LIMIT_PROVIDERS, spendLimitedOrder } from "../routing/provider-spend-limits.ts";
 import { methodDisabledOrder } from "../routing/provider-methods.ts";
@@ -145,7 +147,7 @@ import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import { sandboxAdapter } from "../sandboxes/index.ts";
 import { addWait, longWaits, type WaitDays } from "../routing/long-waits.ts";
 import { leaveInLine, type LineJob, lineJobs, tookRepoJob } from "../routing/provider-line.ts";
-import { type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
+import { type GitHubBudget, type ProviderAccess, unhealthyCauseText } from "@relayrunner/activity";
 import {
   APP_CHECKED,
   APPS_TTL_MS,
@@ -414,6 +416,7 @@ export class Router extends AppObject {
   private skipSetting = new Recent<string, boolean>();
   private spend = new Recent<string, { account: string; spentUsd: number }>();
   private freeMinutes = new Recent<string, BlacksmithMinutes>();
+  private githubBudgets = new Recent<number, GitHubBudget | null>();
   // Checklane's and Jog's free minutes, by `<installation>:<provider>`.
   private spendMinutes = new Recent<string, SpendMinutes>();
   // The accounts of the providers in src/providers/limits.
@@ -764,31 +767,35 @@ export class Router extends AppObject {
     // The full machines the Self-hosted steps found, if the walk got that far, to tell them when a
     // later step takes the job.
     const spilled: string[] = [];
-    const [[workspace], resolved, , over, refusal, spendLimits, catalog] = await Promise.all([
-      db
-        .select({
-          skipUnhealthy: schema.workspace.skipUnhealthyRunners,
-          accountType: schema.githubInstallation.accountType,
-          accountLogin: schema.githubInstallation.accountLogin,
-        })
-        .from(schema.workspace)
-        .leftJoin(
-          schema.githubInstallation,
-          eq(schema.githubInstallation.id, schema.workspace.installationId),
-        )
-        .where(eq(schema.workspace.id, job.workspaceId))
-        .limit(1),
-      routingOrder(db, job.workspaceId, job.repositoryId, job.router),
-      // Jobs already waiting get a free slot before this one can.
-      this.drain(),
-      // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
-      this.countRelay(db, job),
-      // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
-      freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
-      this.spendLimits(),
-      // Cached per isolate, so this reads D1 at most once a minute.
-      loadCatalog(db),
-    ]);
+    const [[workspace], resolved, , over, refusal, budget, spendLimits, catalog] =
+      await Promise.all([
+        db
+          .select({
+            skipUnhealthy: schema.workspace.skipUnhealthyRunners,
+            accountType: schema.githubInstallation.accountType,
+            accountLogin: schema.githubInstallation.accountLogin,
+          })
+          .from(schema.workspace)
+          .leftJoin(
+            schema.githubInstallation,
+            eq(schema.githubInstallation.id, schema.workspace.installationId),
+          )
+          .where(eq(schema.workspace.id, job.workspaceId))
+          .limit(1),
+        routingOrder(db, job.workspaceId, job.repositoryId, job.router),
+        // Jobs already waiting get a free slot before this one can.
+        this.drain(),
+        // A relay that routes several jobs counts once, on its first leg (RouteRequest.uncounted).
+        this.countRelay(db, job),
+        // A public repo's standard runner is free, so GitHub's billing refusal doesn't hold it up.
+        freeOnGitHub(job) ? NO_REFUSAL : this.githubRefusal(job.installationId),
+        job.github.length === 0 || freeOnGitHub(job)
+          ? null
+          : this.githubBudget(db, job.installationId),
+        this.spendLimits(),
+        // Cached per isolate, so this reads D1 at most once a minute.
+        loadCatalog(db),
+      ]);
     // A relay that asks for a router config the workspace doesn't have fails rather than walk
     // another order: the config may be there to keep its jobs off steps the others have.
     if ("missing" in resolved)
@@ -805,7 +812,10 @@ export class Router extends AppObject {
       spendLimitedOrder(over ? limitedOrder(ordered, over) : ordered, spendLimits.skip),
       catalog,
     );
-    const walk = typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
+    const refused =
+      typeof refusal.gate === "object" ? refusedOrder(limited, refusal.gate) : limited;
+    // Holds back a trial due after a refusal too: it would only be refused again.
+    const walk = budget ? budgetSpentOrder(refused, budget) : refused;
     const fallback = hasLaterStep(walk, job);
     // A provider's free minutes, for its step's cap. Blacksmith's count only changes when the hourly
     // sync lands; Groundbox's, Avrea's and a connected Jog's come from their accounts.
@@ -1654,6 +1664,19 @@ export class Router extends AppObject {
     if (!tookRepoJob(await this.jobsInLine(installationId), key, repositoryId)) return false;
     await this.ctx.storage.put(id, Date.now());
     return true;
+  }
+
+  // The account's minutes and budget on GitHub once they're used up, or null. The billing poll only
+  // reads GitHub every 15 minutes, so a minute-old answer will do.
+  private async githubBudget(db: Db, installationId: number): Promise<GitHubBudget | null> {
+    try {
+      return await this.githubBudgets.get(installationId, SPEND_TTL_MS, () =>
+        withoutOutlasting(async () => budgetSpent(await accountUsage(db, installationId))),
+      );
+    } catch (error) {
+      this.log.warn("router.github_budget_unread", "GitHub budget not read", { error });
+      return null;
+    }
   }
 
   // Whether GitHub refuses the account's GitHub-hosted jobs now, for a pick, with the state it read.

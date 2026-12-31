@@ -745,6 +745,8 @@ import {
   turnedOffText,
   unhealthyMachinesText,
   usageLimitText,
+  type GitHubBudget,
+  githubBudgetText,
   type SkipReason,
   type SpendUsage,
   type StartLimit,
@@ -810,6 +812,8 @@ export interface SkippedStep {
   usage?: UsageOver;
   // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
   githubRefused?: { at: number; retryAt: number };
+  // github_budget_spent: the account's minutes and budget at the pick.
+  githubBudget?: GitHubBudget;
   // provider_spend_limit: when the provider first refused a job for its spend limit, and when the
   // next trial goes.
   providerSpendLimit?: { at: number; retryAt: number };
@@ -819,7 +823,8 @@ export interface SkippedStep {
  * The order a pick walks: a runner order whose steps may also be `limited`, set when the workspace
  * passed its relay limit (src/routing/usage-limits.ts), so the step sits the job out, or
  * `githubRefused`, set on GitHub steps while GitHub refuses the job's account's jobs
- * (src/routing/github-refusals.ts), or `providerSpendLimit`, set on a hosted provider's steps while
+ * (src/routing/github-refusals.ts), or `githubBudget`, set on them while its minutes and budget there
+ * are used up, or `providerSpendLimit`, set on a hosted provider's steps while
  * the provider refuses jobs for the spend limit set there (src/routing/provider-spend-limits.ts), or
  * `methodDisabled`, set on a provider's steps while operators have that method to use it turned off
  * (src/routing/provider-methods.ts).
@@ -828,6 +833,7 @@ export type WalkOrder = Omit<RunnerOrder, "steps"> & {
   steps: (RunnerOrder["steps"][number] & {
     limited?: UsageOver;
     githubRefused?: { at: number; retryAt: number };
+    githubBudget?: GitHubBudget;
     providerSpendLimit?: { at: number; retryAt: number };
     methodDisabled?: boolean;
   })[];
@@ -1059,7 +1065,8 @@ export function hasLaterStep(order: WalkOrder, job: RelayInputs): boolean {
         !step.limited &&
         !step.skipped &&
         !step.methodDisabled &&
-        !step.githubRefused,
+        !step.githubRefused &&
+        !step.githubBudget,
     );
 }
 
@@ -1203,6 +1210,11 @@ export async function decideRoute(
             skipped.push({ key, reason: "spend_limit", spend });
             continue;
           }
+        }
+        // After the caps, so a step over one is never the last resort below.
+        if (step.githubBudget) {
+          skipped.push({ key, reason: "github_budget_spent", githubBudget: step.githubBudget });
+          continue;
         }
         const busy = await busyAt(step, job.github[0]);
         if (busy) {
@@ -1370,6 +1382,10 @@ export async function decideRoute(
     fallback = await lastResort(
       (step) => step.reason === "provider_no_access" && step.access?.cause !== "not_installed",
     );
+  // GitHub likely refuses the job, so it's the very last, after waiting for a full machine
+  // (waitsForMachine).
+  if (fallback < 0 && !skipped.some((step) => step.reason === "machine_full"))
+    fallback = skipped.findIndex((step) => step.reason === "github_budget_spent");
   if (fallback >= 0) {
     const { key } = skipped[fallback];
     return { runner: job[key][0], step: key, skipped: walked(fallback), notInOrder };
@@ -1412,6 +1428,7 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
       notShared = [],
       full = [],
       unhealthyMachines = [],
+      githubBudget,
       minutes,
       unknownMinutes,
       spend,
@@ -1488,6 +1505,8 @@ export function noRunnerReason(job: RouteRequest, skipped: SkippedStep[]): strin
           return refusedText(RUNNER_LABELS[key], refused);
         case "github_refused":
           return GITHUB_REFUSED_TEXT;
+        case "github_budget_spent":
+          return githubBudgetText(githubBudget);
         case "provider_spend_limit":
           return providerSpendLimitText(RUNNER_LABELS[key]);
         case "method_disabled":

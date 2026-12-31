@@ -123,6 +123,10 @@ export const SKIP_REASONS = [
   // the Router skips GitHub until a trial job goes through or a new billing month starts
   // (apps/api/src/routing/github-refusals.ts; in the step's `githubRefused`).
   "github_refused",
+  // The job's account used its included minutes and its GitHub budget, and the budget stops more, so
+  // GitHub would refuse the job (in the step's `githubBudget`). GitHub still takes it when no other
+  // step can.
+  "github_budget_spent",
   // A hosted provider (Blacksmith) refused a job because the account is capped there (its spend
   // limit, used-up free minutes), so the Router skips that provider until a trial job goes through
   // (apps/api/src/routing/provider-spend-limits.ts; in the step's `providerSpendLimit`).
@@ -176,6 +180,7 @@ export const MOVE_REASONS: Record<SkipReason, MoveReason | null> = {
   sandbox_full: "limit",
   provider_refused: "limit",
   github_refused: "limit",
+  github_budget_spent: "limit",
   provider_spend_limit: "limit",
   method_disabled: null,
   backed_up: "backlog",
@@ -223,6 +228,15 @@ export const MinutesUsage = z.object({
   burnRatePerHour: z.number().nullable(),
 });
 export type MinutesUsage = z.infer<typeof MinutesUsage>;
+
+// github_budget_spent: the account's included minutes, and its GitHub budget for Actions in USD.
+export const GitHubBudget = z.object({
+  account: z.string(),
+  usedMinutes: z.number(),
+  quotaMinutes: z.number(),
+  budgetUsd: z.number(),
+});
+export type GitHubBudget = z.infer<typeof GitHubBudget>;
 
 // Whose minutes a strict limit couldn't go by (blank when they were never read), and when they were
 // last read (ISO), if ever.
@@ -420,6 +434,8 @@ export const RouteWalk = z.object({
       access: ProviderAccess.optional(),
       // github_refused: when GitHub first refused the account's jobs, and when the next trial goes.
       githubRefused: z.object({ at: z.number(), retryAt: z.number() }).optional(),
+      // github_budget_spent: the account's minutes and budget at the pick.
+      githubBudget: GitHubBudget.optional(),
       // provider_spend_limit: when the provider first refused a job for its spend limit, and when
       // the next trial goes.
       providerSpendLimit: z.object({ at: z.number(), retryAt: z.number() }).optional(),

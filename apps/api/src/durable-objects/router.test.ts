@@ -1011,6 +1011,36 @@ describe("Router: jobs wait for a full machine", () => {
     });
   });
 
+  test("skips GitHub once the account's minutes and budget are used up, with no cap set", async () => {
+    const now = Date.now();
+    const cycle = monthOf(now).getTime();
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into actions_billing (installation_id, plan, budget_amount, budget_prevent_further_usage, checked_at, read_at, created_at, updated_at) values (7, 'free', 0, 1, ?1, ?1, ?1, ?1)",
+      ).bind(now),
+      // 2,000 minutes at $0.006, all of them included.
+      env.DB.prepare(
+        "insert into actions_usage (installation_id, cycle_start, repository_name, sku, unit_type, quantity, gross_amount, net_amount, created_at, updated_at) values (7, ?1, 'app', 'Actions Linux', 'Minutes', 2000, 12, 0, ?2, ?2)",
+      ).bind(cycle, now),
+      env.DB.prepare("update workspace set runner_order = ?1").bind(
+        JSON.stringify({ steps: [{ key: "github" }, { key: "depot" }] }),
+      ),
+    ]);
+    const asks = (runId: number, depot: string[]) => ({
+      ...job(runId),
+      ...relayInputs({ github: ["ubuntu-latest"], depot }),
+    });
+    expect(await router.route(asks(1, ["depot-ubuntu-24.04"]))).toMatchObject({
+      step: "depot",
+      skipped: [{ key: "github", reason: "github_budget_spent" }],
+    });
+    // Nothing else is set up for this one.
+    expect(await router.route(asks(2, []))).toMatchObject({
+      step: "github",
+      skipped: [{ reason: "github_budget_spent", lastResort: true }, { key: "depot" }],
+    });
+  });
+
   describe("a Jog step", () => {
     const hosted = (runId: number) => ({
       ...job(runId),
