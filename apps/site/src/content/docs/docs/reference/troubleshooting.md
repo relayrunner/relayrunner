@@ -73,4 +73,4 @@ Someone removed it from the Runners page. Run `relayrunner connect` again to sig
 
 ## Still stuck
 
-Ask in [GitHub issues](https://github.com/relayrunner/relayrunner/issues), or send feedback. See [Feedback](/docs/contribute/feedback).
+Ask in [GitHub Discussions](https://github.com/relayrunner/relayrunner/discussions/categories/q-a), or send feedback. See [Feedback](/docs/contribute/feedback).

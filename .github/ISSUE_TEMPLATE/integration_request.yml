@@ -1,0 +1,38 @@
+name: Integration request
+description: Ask for a runner provider that isn't supported yet.
+title: "Integration request: "
+labels:
+  - integrations:ci-providers
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If you run the service, [Get listed](https://relayrunner.dev/docs/providers/get-listed) explains what to send and how to add it yourself.
+  - type: input
+    id: provider
+    attributes:
+      label: Provider
+      description: The service's name and a link to its website.
+    validations:
+      required: true
+  - type: input
+    id: label
+    attributes:
+      label: Example label
+      description: What you put in `runs-on` to use it.
+      placeholder: acme-4vcpu-ubuntu-2404
+  - type: dropdown
+    id: relationship
+    attributes:
+      label: How do you know this provider?
+      options:
+        - I use it today
+        - I'd like to try it
+        - I work there
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Anything else?
+      description: Links to its docs and prices help, and so does anything it can't run, such as jobs from public repositories.
