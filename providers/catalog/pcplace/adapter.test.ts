@@ -1,5 +1,5 @@
 import type { AdapterAccount, AdapterContext, Lease } from "@relayrunner/provider-adapter";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import pcplace, {
   leaseStatus,
   PCPLACE_API,
@@ -220,6 +220,43 @@ describe("cancel and release", () => {
     expect(await cancel(json(500, {}), lease.leaseId)).toBe(false);
     expect(await cancel(new Error("reset"))).toBe(false);
     expect(await release(json(503, {}))).toBe(false);
+  });
+
+  // Cancels against the answers in turn, and says how many calls it made before and after a second.
+  const cancelTwice = async (...answers: (Response | Error)[]) => {
+    vi.useFakeTimers();
+    try {
+      const { calls, ctx } = fake(...answers);
+      const result = pcplace.cancel(ctx, account, lease.leaseId, "not_needed");
+      await vi.advanceTimersByTimeAsync(999);
+      const atFirst = calls.length;
+      await vi.advanceTimersByTimeAsync(1);
+      return { result: await result, atFirst, calls: calls.length };
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("cancels again a second after a 503, since the start may still be arriving", async () => {
+    expect(await cancelTwice(json(503, {}), json(202, {}))).toEqual({
+      result: "cancelled",
+      atFirst: 1,
+      calls: 2,
+    });
+  });
+
+  it("leaves a second 503 to RelayRunner's own retries", async () => {
+    expect(await cancelTwice(json(503, {}), json(503, {}))).toMatchObject({
+      result: false,
+      calls: 2,
+    });
+  });
+
+  it("doesn't cancel again at once when the machine's server can't be reached", async () => {
+    expect(await cancelTwice(json(503, { status: "unreachable" }))).toMatchObject({
+      result: false,
+      calls: 1,
+    });
   });
 });
 

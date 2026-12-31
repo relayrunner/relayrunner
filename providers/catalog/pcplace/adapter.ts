@@ -30,6 +30,9 @@ export const PCPLACE_API = "https://api.pc.place/v1";
 // Answer a start within this long: the pick waits on it. PC Place answers as soon as the PC is
 // assigned (`Prefer: respond-async`).
 const TIMEOUT_MS = 10_000;
+// A cancel that arrives while PC Place is still taking in the start is answered 503, and works about a
+// second later (https://pc.place/docs/ci-adapters).
+const CANCEL_RETRY_MS = 1000;
 // A job runs for at most 60 minutes there. The PC gets 5 more, since downloading and starting the
 // runner count too.
 const MAX_JOB_SECONDS = 3600;
@@ -164,13 +167,12 @@ async function call(
 
 const pathOf = (leaseId: string) => `/pcs/${encodeURIComponent(leaseId)}`;
 
-/** Deletes the lease's PC. "unknown" when PC Place has none by that name. */
-async function deletePc(
-  ctx: AdapterContext,
-  account: AdapterAccount,
-  leaseId: string,
-): Promise<CancelResult> {
-  const answer = await call(ctx, account, "DELETE", pathOf(leaseId)).catch(() => null);
+/** Asks PC Place to delete the lease's PC. Null when it didn't answer. */
+const requestDelete = (ctx: AdapterContext, account: AdapterAccount, leaseId: string) =>
+  call(ctx, account, "DELETE", pathOf(leaseId)).catch(() => null);
+
+/** Whether the lease's PC is deleted. "unknown" when PC Place has none by that name. */
+function deleteResult(answer: Answer | null): CancelResult {
   if (answer?.status === 200 || answer?.status === 202) return "cancelled";
   return answer?.status === 404 ? "unknown" : false;
 }
@@ -251,12 +253,20 @@ const pcplaceAdapter: ProviderAdapter<AdapterAccount> = {
   },
 
   async cancel(ctx, account, leaseId, _reason, ref) {
-    const result = await deletePc(ctx, account, leaseId);
+    let answer = await requestDelete(ctx, account, leaseId);
+    // Its server not answering ("unreachable") takes longer to pass, so RelayRunner's own retries
+    // cover that, as they do a second 503.
+    const { status } = (answer?.body ?? {}) as { status?: unknown };
+    if (answer?.status === 503 && status !== "unreachable") {
+      await new Promise((resolve) => setTimeout(resolve, CANCEL_RETRY_MS));
+      answer = await requestDelete(ctx, account, leaseId);
+    }
+    const result = deleteResult(answer);
     return result === "unknown" && ref ? "cancelled" : result;
   },
 
   async release(ctx, account, leaseId) {
-    return (await deletePc(ctx, account, leaseId)) !== false;
+    return deleteResult(await requestDelete(ctx, account, leaseId)) !== false;
   },
 
   // Final one to two minutes after the PC was deleted, and readable for 90 days. A 404 or 409 has no
