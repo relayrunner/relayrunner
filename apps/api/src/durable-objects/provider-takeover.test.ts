@@ -738,6 +738,19 @@ describe("ProviderTakeover", () => {
     expect(state.data.get("phase")).toBe("takeover");
   });
 
+  test("two takeovers that end each other's jobs at once both re-run theirs right away", async () => {
+    runner.message = offered(9, "lint");
+    providerSeen.mockResolvedValue(true);
+    await takeover.start({ ...work, queuedAt: Date.now() - 11 * 60_000 });
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    runner.complete.mockImplementationOnce(async () => {
+      await takeover.start({ ...work, mistaken: true });
+    });
+    await takeover.alarm();
+    expect(state.data.get("phase")).toBe("rerun");
+    expect(state.alarm()).toBeLessThanOrEqual(Date.now() + 30_000);
+  });
+
   test("a job ended by mistake on a third attempt says it isn't re-run", async () => {
     runner.message = offered(10, "lint", 3);
     await takeover.start(work);

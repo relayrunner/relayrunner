@@ -254,6 +254,9 @@ export class ProviderTakeover extends AppObject {
     }
     const ended = await endJob(this.env, token, work, slow, relay);
     if (ended === "took_other") {
+      // Two takeovers can end each other's jobs at once. When this one was told so meanwhile (start),
+      // its alarm is already set for the re-run.
+      if ((await this.ctx.storage.get<Phase>("phase")) === "rerun") return "took_other";
       // GitHub offered the runner a job that queued since, not this one, and that job is re-run
       // once its run finishes (watchMistaken). Try again, a few times at most. A provider that can
       // see the repo may be busy with a burst on this label, so give it the slow-start wait again
