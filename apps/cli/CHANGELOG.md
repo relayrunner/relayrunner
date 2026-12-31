@@ -1,5 +1,11 @@
 # relayrunner
 
+## 0.48.0
+
+### Minor Changes
+
+- 86bbb60: Recognize House's runner labels, such as `house` and `house-large`, in `init` and the runner order.
+
 ## 0.47.0
 
 ### Minor Changes
