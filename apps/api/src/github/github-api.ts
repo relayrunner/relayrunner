@@ -208,9 +208,11 @@ export class GitHubRateLimitError extends AppError {
   }
 }
 
-// Seconds until GitHub takes calls again: its `retry-after` (secondary limits), else the time to
-// `x-ratelimit-reset` (the hourly limit).
-function retryAfterSeconds(response: Response): number | undefined {
+/**
+ * Seconds until GitHub takes calls again: its `retry-after` (secondary limits), else the time to
+ * `x-ratelimit-reset` (the hourly limit).
+ */
+export function retryAfterSeconds(response: Response): number | undefined {
   const retryAfter = Number(response.headers.get("retry-after"));
   if (Number.isFinite(retryAfter) && retryAfter > 0) return Math.ceil(retryAfter);
   const reset = Number(response.headers.get("x-ratelimit-reset"));
@@ -243,9 +245,11 @@ export function pathPattern(path: string) {
     .replace(/\/\d+(?=\/|$)/g, "/:id");
 }
 
-// GitHub answers a spent limit with 429, or with 403 and either no calls remaining or a
-// `retry-after` (a secondary limit). A 403 without either is a missing permission.
-function isRateLimited(response: Response) {
+/**
+ * GitHub answers a spent limit with 429, or with 403 and either no calls remaining or a
+ * `retry-after` (a secondary limit). A 403 without either is a missing permission.
+ */
+export function isRateLimited(response: Response) {
   if (response.status === 429) return true;
   return (
     response.status === 403 &&

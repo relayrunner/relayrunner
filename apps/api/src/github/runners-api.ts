@@ -1,7 +1,14 @@
 // Self-hosted runners on GitHub: one-job (JIT) runner configs, runner state and labels, and an org's
 // runner groups.
 
-import { deleteIfPresent, getJson, getJsonOrNull, listAll, sendJson } from "./github-api.ts";
+import {
+  deleteIfPresent,
+  getJson,
+  getJsonOrNull,
+  GitHubAccessError,
+  listAll,
+  sendJson,
+} from "./github-api.ts";
 
 // The org's "Default" runner group. GitHub always gives it id 1.
 export const DEFAULT_RUNNER_GROUP_ID = 1;
@@ -77,6 +84,27 @@ export async function runnerBusy(token: string, scope: RunnerScope, runnerId: nu
 /** Whether a runner is connected to GitHub now. False once it's gone (removed, or never made). */
 export async function runnerOnline(token: string, scope: RunnerScope, runnerId: number) {
   return (await runner(token, scope, runnerId))?.status === "online";
+}
+
+/**
+ * The id of the runner with exactly this name, or null when there's none. Also null where GitHub
+ * won't let the installation see runners, since it couldn't have registered one there.
+ */
+export async function runnerNamed(
+  token: string,
+  scope: RunnerScope,
+  name: string,
+): Promise<number | null> {
+  try {
+    const path = `${runnersPath(scope)}?name=${encodeURIComponent(name)}`;
+    const found = await listAll<{ id: number; name: string }>(token, path, "runners", {
+      cache: false,
+    });
+    return found.find((runner) => runner.name === name)?.id ?? null;
+  } catch (error) {
+    if (error instanceof GitHubAccessError) return null;
+    throw error;
+  }
 }
 
 /** A self-hosted runner registered in an org or on a repo, as GitHub lists it. */
