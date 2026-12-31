@@ -495,7 +495,9 @@ async function retryRun(env: Env, message: Extract<WebhookMessage, { event: "wor
 
 // A job the run's pick sent to a hosted provider's label: on `queued`, a ProviderTakeover checks a
 // minute later that the provider picked it up, and moves it if not (src/routing/provider-takeover.ts).
-// Jobs that name a provider's label themselves, with no relay, are left alone.
+// Jobs that name a provider's label themselves, with no relay, are left alone. The job can queue
+// before its decision is kept, and looks the same then: the pick finds it once it's kept
+// (src/routing/pick-handoff.ts), which is why the job is stored before this looks.
 async function watchProviderJob(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,

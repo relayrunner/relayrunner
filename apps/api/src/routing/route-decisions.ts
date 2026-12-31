@@ -53,8 +53,8 @@ const untilSaved = <T>(pickJobId: string | null, insert: () => PromiseLike<T>) =
 /**
  * Keeps how a pick walked the runner order, so the run's jobs can say why they went where they did,
  * and logs a `job.unroutable` event when the relay failed. Each relay job of a run attempt keeps its
- * own decision; a redelivered pick for the same relay job keeps the first. Answers the decision's id
- * when it's a new one, for recordRelays.
+ * own decision; a redelivered pick for the same relay job keeps the first. Answers the kept decision's
+ * id, for recordRelays, or null when there's none to keep.
  */
 export async function recordPick(db: Db, pick: PickRecord) {
   const { context, decision, repositoryId } = pick;
@@ -125,7 +125,42 @@ export async function recordPick(db: Db, pick: PickRecord) {
         triggeredBy: context.triggeredBy,
       },
     });
-  return kept?.[0]?.id ?? null;
+  if (!kept) return null;
+  return kept[0]?.id ?? keptId(db, pick);
+}
+
+// The decision an earlier try kept: its insert can land without the answer reaching us.
+async function keptId(db: Db, { context, repositoryId, pickJobId }: PickRecord) {
+  if (repositoryId === null || pickJobId === null) return null;
+  const [row] = await db
+    .select({ id: table.id })
+    .from(table)
+    .where(
+      and(
+        eq(table.repositoryId, repositoryId),
+        eq(table.runId, context.runId),
+        eq(table.runAttempt, context.runAttempt),
+        eq(table.pickJobId, pickJobId),
+      ),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
+/**
+ * recordPick for each job one relay routed, and which relay that was (its name on GitHub). Keeps what
+ * it can, then throws if any part failed.
+ */
+export async function recordPicks(db: Db, relay: string | null, picks: PickRecord[]) {
+  const results = await Promise.allSettled(picks.map((pick) => recordPick(db, pick)));
+  const kept = results.flatMap((result, i) =>
+    result.status === "fulfilled" && result.value !== null
+      ? [{ id: result.value, pickJobId: picks[i]!.pickJobId }]
+      : [],
+  );
+  await recordRelays(db, relay, kept);
+  const failed = results.find((result) => result.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 /**
@@ -145,6 +180,7 @@ export function relayNameOf(displayName: string | null, pickJobId: string | null
 /**
  * Keeps which relay the decisions of one pick runner were for, in one statement however many jobs
  * the relay routed. The job estimates and missedRelay (retries.ts) read it; the picks themselves are recorded first.
+ * A decision that has its relay keeps it.
  */
 export async function recordRelays(
   db: Db,
@@ -158,7 +194,8 @@ export async function recordRelays(
   if (rows.length === 0) return;
   try {
     await db.run(sql`insert into ${schema.routeDecisionRelay} (decision_id, job)
-      select cast(value ->> 'id' as bigint), value ->> 'job' from json_each(${JSON.stringify(rows)})`);
+      select cast(value ->> 'id' as bigint), value ->> 'job' from json_each(${JSON.stringify(rows)})
+      where true on conflict do nothing`);
     copyToHistory({ routeDecision: rows.map((row) => row.id) });
   } catch (error) {
     // Until the table's migration has run.
