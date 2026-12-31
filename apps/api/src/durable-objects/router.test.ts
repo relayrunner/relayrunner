@@ -1505,16 +1505,48 @@ describe("Router: jobs wait for a full machine", () => {
     expect([...state.data.keys()].filter((key) => key.startsWith("wait:"))).toEqual([]);
   });
 
-  test("a job whose machine went offline as it was sent waits for a machine afresh", async () => {
-    const waiting = (await router.route(job(1))).runner!.slice(3);
-    await router.claim(waiting, queued(1, 41));
-    // It waited a long time with no machine online before this one came back.
-    const key = `wait:${waiting}`;
-    state.data.set(key, { ...(state.data.get(key) as object), noMachineSince: 0 });
-    running = 0;
-    run.mockResolvedValueOnce("offline");
-    await router.alarm();
-    expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
+  test.each(["offline", "wrong_place"])(
+    "a job whose machine answers %s as it's sent waits for a machine afresh",
+    async (result) => {
+      const waiting = (await router.route(job(1))).runner!.slice(3);
+      await router.claim(waiting, queued(1, 41));
+      // It waited a long time with no machine online before this one came back.
+      const key = `wait:${waiting}`;
+      state.data.set(key, { ...(state.data.get(key) as object), noMachineSince: 0 });
+      running = 0;
+      run.mockResolvedValueOnce(result);
+      await router.alarm();
+      expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
+      // And goes out again.
+      await router.alarm();
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(state.data.has(key)).toBe(false);
+    },
+  );
+
+  test("a job whose send failed stays with a machine that may have it, or can't say", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const [runId, answer] of [
+      [1, async () => true],
+      [2, async () => Promise.reject(new Error("overloaded"))],
+    ] as const) {
+      running = 1;
+      const waiting = (await router.route(job(runId))).runner!.slice(3);
+      await router.claim(waiting, queued(runId, 40 + runId));
+      running = 0;
+      run.mockClear().mockRejectedValueOnce(new Error("Durable Object reset"));
+      connecting.mockImplementationOnce(answer);
+      await router.alarm();
+      await router.alarm();
+      expect(run).toHaveBeenCalledOnce();
+      expect(state.data.has(`wait:${waiting}`)).toBe(false);
+      // The sweep takes over if the machine turns out not to have it.
+      vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 40 * 60_000 });
+      expect(await router.holds(waiting, queued(runId, 40 + runId))).toBe(false);
+      vi.useRealTimers();
+      state.data.delete(`route:${waiting}`);
+    }
   });
 
   // A MachineLink error arrives over RPC as a plain Error that keeps its own fields, not its class.
@@ -1928,8 +1960,13 @@ describe("Router: jobs wait for a full machine", () => {
       await router.claim(routed, queued(3, 44));
       expect(await router.holds(routed, queued(3, 44))).toBe(true);
       expect(await router.holds(routed, queued(3, 45))).toBe(false);
+      // Once its machine had time to get it, only the machine can say.
+      vi.advanceTimersByTime(36 * 60_000);
+      expect(await router.holds(routed, queued(3, 44))).toBe(false);
+      connecting.mockResolvedValueOnce(true);
+      expect(await router.holds(routed, queued(3, 44))).toBe(true);
       // Past a day the route is gone.
-      vi.advanceTimersByTime(25 * 60 * 60_000);
+      vi.advanceTimersByTime(24 * 60 * 60_000);
       expect(await router.holds(routed, queued(3, 44))).toBe(false);
     } finally {
       vi.useRealTimers();
@@ -2736,6 +2773,42 @@ describe("Router: a machine that goes offline after the pick", () => {
     expect(run).toHaveBeenCalledOnce();
     expect(run.mock.calls[0]![0].route).toMatchObject({ id: routeId, jobId: 42 });
     expect(state.data.has(`wait:${routeId}`)).toBe(false);
+  });
+
+  test("a late answer about a machine doesn't take the job from the one that has it now", async () => {
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    const route = await router.claim(routeId, queued(1, 42));
+    const { machineId, createdAt } = route as { machineId: string; createdAt: number };
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 1_000 });
+    try {
+      // Two deliveries found the machine changed. The first one's requeue sends the job again.
+      const answer = { sentFor: { machineId, createdAt }, result: "wrong_place" as const };
+      await router.requeue(routeId, answer);
+      await router.requeue(routeId, answer);
+      await router.requeueSent(routeId, 42, machineId, { interrupted: true, routedAt: createdAt });
+      expect(run).toHaveBeenCalledOnce();
+      expect(state.data.has(`route:${routeId}`)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a job goes back in line with an alarm even when its machine's object fails", async () => {
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(routeId, queued(1, 42));
+    online = false;
+    dropHold.mockRejectedValueOnce(new Error("Durable Object reset"));
+    await router.requeue(routeId);
+    expect(state.data.get(`wait:${routeId}`)).toMatchObject({ jobId: 42 });
+    expect(state.alarm()).not.toBeNull();
+  });
+
+  test("a job whose send our restart cut off isn't counted as a try, however often", async () => {
+    const routeId = (await router.route(job(1))).runner!.slice(3);
+    await router.claim(routeId, queued(1, 42));
+    for (let i = 0; i < 4; i++) await router.requeueSent(routeId, 42, "m1", { interrupted: true });
+    expect(run).toHaveBeenCalledTimes(4);
+    expect(endJob).not.toHaveBeenCalled();
   });
 
   test("duplicate cancellation while disconnected frees the slot for the next job", async () => {
