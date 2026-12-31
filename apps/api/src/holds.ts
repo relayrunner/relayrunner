@@ -2,8 +2,8 @@
 // ProviderRunner (src/durable-objects/provider-runner.ts) places one at the pick, under a hold id of
 // its own, and only when the spendable balance covers it, so two picks can't spend the same money
 // and a receipt never takes the balance below zero. The hold is linked to its lease's request once
-// GitHub queues the job; the lease's receipt settles it and charges at most its amount; a lease
-// that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
+// GitHub queues the job, and grows while a long job runs (growHold); the lease's receipt settles it
+// and charges at most its amount; a lease that ends without a charge releases it. sweepHolds releases holds whose lease never closed them.
 //
 // The active holds are also every Balance job picked or running, in all workspaces, so placing a
 // pick's hold is where a provider's room is checked.
@@ -14,8 +14,14 @@ import { type Db, schema } from "./db/index.ts";
 
 const table = schema.balanceHold;
 
-/** The longest lease a hold covers, in minutes: the runner's max runtime. */
-export const HOLD_MINUTES = 60;
+/** What a hold covers at first, and how much it grows by, in minutes. Most jobs end within it. */
+export const HOLD_MINUTES = 15;
+// The most a hold covers: the runner's max runtime.
+const HOLD_MAX_MINUTES = 60;
+// A hold grows this long before the job reaches the end of what it covers.
+const GROW_BEFORE_MINUTES = 5;
+/** How often a hold the balance couldn't grow is tried again. */
+export const GROW_RETRY_MS = 5 * 60_000;
 /** An active route hold (no request yet) older than this is released by the sweep. */
 export const HOLD_SWEEP_MS = 24 * 60 * 60_000;
 /** How long after a runner ends ProviderRunner keeps reading its usage until it's final. */
@@ -27,9 +33,22 @@ export const USAGE_FOR_MS = 7 * 24 * 60 * 60_000;
  */
 export const LEASE_HOLD_SWEEP_MS = USAGE_FOR_MS + 24 * 60 * 60_000;
 
-/** What to hold for a lease: HOLD_MINUTES at the sell price of the row it's priced at. */
-export const holdMicros = (price: Pick<LeasePrice, "priceUsd" | "unit">) =>
-  sellMicros(leaseCostMicros(String(HOLD_MINUTES * 60), price));
+/** What to hold for a lease: `minutes` at the sell price of the row it's priced at. */
+export const holdMicros = (price: Pick<LeasePrice, "priceUsd" | "unit">, minutes = HOLD_MINUTES) =>
+  sellMicros(leaseCostMicros(String(minutes * 60), price));
+
+/**
+ * The minutes the hold of a lease that has run for `ranMs` should cover, and after how long a run it
+ * has to grow again: null once it covers the longest run.
+ */
+export function holdCover(ranMs: number): { minutes: number; growAfterMs: number | null } {
+  const steps = Math.floor((ranMs / 60_000 + GROW_BEFORE_MINUTES) / HOLD_MINUTES) + 1;
+  const minutes = Math.min(steps * HOLD_MINUTES, HOLD_MAX_MINUTES);
+  return {
+    minutes,
+    growAfterMs: minutes < HOLD_MAX_MINUTES ? (minutes - GROW_BEFORE_MINUTES) * 60_000 : null,
+  };
+}
 
 // Holds whose job is picked or running. A lease that's over keeps its hold until its usage is final,
 // which can take days, but its machine is gone.
@@ -159,6 +178,36 @@ export async function placeHold(
   if (!room.length) return { placed: false, why: "balance_low" };
   const broke = (await spendableMicros(db, input.workspaceId)) < amount;
   return { placed: false, why: broke ? "balance_low" : "provider_full" };
+}
+
+/**
+ * Grows a lease's active hold to `amountMicros` when the spendable balance covers the difference, in
+ * one statement like placeHold. A hold already that big stays as it is. Null when the lease has no
+ * active hold.
+ */
+export async function growHold(
+  db: Db,
+  input: { requestId: string; workspaceId: string; amountMicros: number },
+): Promise<"held" | "balance_low" | null> {
+  const { requestId, workspaceId, amountMicros } = input;
+  const active = and(eq(table.requestId, requestId), eq(table.state, "active"));
+  await db
+    .update(table)
+    .set({ amountMicros })
+    .where(
+      and(
+        active,
+        lt(table.amountMicros, amountMicros),
+        sql`${spendableSql(workspaceId)} + ${table.amountMicros} >= ${amountMicros}`,
+      ),
+    );
+  const [row] = await db
+    .select({ amountMicros: table.amountMicros })
+    .from(table)
+    .where(active)
+    .limit(1);
+  if (!row) return null;
+  return row.amountMicros >= amountMicros ? "held" : "balance_low";
 }
 
 /** The lease's hold amount, whatever its state, or null when it has none. */

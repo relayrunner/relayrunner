@@ -576,7 +576,7 @@ describe("ProviderRunner", () => {
   describe("holds", () => {
     const held = () => holdMicros(MOCK_PRICE);
 
-    test("holds 60 minutes at the lease's row before asking, and keeps it while the runner waits", async () => {
+    test("holds 15 minutes at the lease's row before asking, and keeps it while the runner waits", async () => {
       await start();
       expect(await holds_()).toEqual([
         expect.objectContaining({
@@ -587,7 +587,74 @@ describe("ProviderRunner", () => {
           state: "active",
         }),
       ]);
-      expect(held()).toBe(216_000);
+      expect(held()).toBe(54_000);
+    });
+
+    const minute = 60_000;
+    // The alarms that are due up to `end`, each at its own time.
+    const alarmsUntil = async (end: number) => {
+      const times: number[] = [];
+      while (state.alarm() !== null && state.alarm()! <= end) {
+        times.push((state.alarm()! - now) / minute);
+        at(state.alarm()!);
+        await runner.alarm();
+      }
+      return times;
+    };
+    const finishAt = async (end: number) => {
+      api.runnerUsage.mockResolvedValue(usage("final", (end - now) / 1000));
+      at(end);
+      await runner.completed(42, "success", label, { startedAt: now, completedAt: end });
+      at(end + 30_000);
+      await runner.alarm();
+    };
+
+    test("a long job's hold grows 15 minutes at a time, up to an hour, and pays for all of it", async () => {
+      await start();
+      await runner.inProgress(42, label);
+      expect(await alarmsUntil(now + 10 * minute)).toEqual([10]);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ amountMicros: holdMicros(MOCK_PRICE, 30) }),
+      ]);
+      expect(await alarmsUntil(now + 59 * minute)).toEqual([25, 40]);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ amountMicros: holdMicros(MOCK_PRICE, 60) }),
+      ]);
+      await finishAt(now + 59 * minute);
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({ amountMicros: holdMicros(MOCK_PRICE, 59), preCapMicros: null }),
+      ]);
+    });
+
+    test("a long job the balance can't cover runs on, and is charged what's held", async () => {
+      await createDb(env.DB)
+        .update(schema.balanceCredit)
+        .set({ amountMicros: held() + 1 });
+      await start();
+      await runner.inProgress(42, label);
+      expect(await alarmsUntil(now + 20 * minute)).toEqual([10, 15, 20]);
+      expect(api.cancelRunner).not.toHaveBeenCalled();
+      await finishAt(now + 22 * minute);
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({
+          amountMicros: held(),
+          preCapMicros: holdMicros(MOCK_PRICE, 22),
+        }),
+      ]);
+    });
+
+    test("a hold that couldn't grow does once there's money", async () => {
+      const credit = (amountMicros: number) =>
+        createDb(env.DB).update(schema.balanceCredit).set({ amountMicros });
+      await credit(held() + 1);
+      await start();
+      await runner.inProgress(42, label);
+      await alarmsUntil(now + 10 * minute);
+      await credit(1_000_000);
+      expect(await alarmsUntil(now + 30 * minute)).toEqual([15, 25]);
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ amountMicros: holdMicros(MOCK_PRICE, 45) }),
+      ]);
     });
 
     test("two labels can't hold the same money", async () => {
@@ -1637,8 +1704,13 @@ describe("ProviderRunner", () => {
   test("checks with the provider when an online runner's job never reports completed", async () => {
     await start();
     await runner.inProgress(42, label);
+    // Its hold grows first (holds).
+    while (state.alarm()! <= now + 60 * 60_000) {
+      at(state.alarm()!);
+      await runner.alarm();
+    }
+    expect(api.runnerStatus).not.toHaveBeenCalled();
     const checkAt = state.alarm()!;
-    expect(checkAt).toBeGreaterThan(now + 60 * 60_000);
 
     api.runnerStatus.mockResolvedValue("ended");
     at(checkAt);

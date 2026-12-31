@@ -3,6 +3,8 @@ import { createDb, schema } from "./db/index.ts";
 import { readBalance } from "./balance.ts";
 import {
   closeHold,
+  growHold,
+  holdCover,
   HOLD_SWEEP_MS,
   holdAmount,
   holdFits,
@@ -45,10 +47,44 @@ const hold = (requestId: string, when = at) => ({
 });
 
 describe("holds", () => {
-  test("a hold is 60 minutes at the sell price of the lease's row", () => {
+  test("a hold is 15 minutes at the sell price of the lease's row", () => {
     // $0.0036 a minute.
-    expect(amount).toBe(216_000);
-    expect(holdMicros({ priceUsd: "0.00006", unit: "machine_second" })).toBe(216_000);
+    expect(amount).toBe(54_000);
+    expect(holdMicros({ priceUsd: "0.00006", unit: "machine_second" })).toBe(54_000);
+    expect(holdMicros(MOCK_PRICE, 60)).toBe(216_000);
+  });
+
+  test.each([
+    [0, 15, 10],
+    [9.9, 15, 10],
+    [10, 30, 25],
+    [25, 45, 40],
+    [40, 60, null],
+    [90, 60, null],
+  ])("after %d minutes a hold covers %d, and grows again at %s", (ran, minutes, next) => {
+    expect(holdCover(ran * 60_000)).toEqual({
+      minutes,
+      growAfterMs: next === null ? null : next * 60_000,
+    });
+  });
+
+  test("a hold grows only by money that isn't held or spent, and never shrinks", async () => {
+    const db = await setup(amount * 3);
+    await placeHold(db, hold("a"));
+    await placeHold(db, hold("b"));
+    const grow = (requestId: string, amountMicros: number) =>
+      growHold(db, { requestId, workspaceId: "w-holds", amountMicros });
+    expect(await grow("a", amount * 2 + 1)).toBe("balance_low");
+    expect(await holdAmount(db, "a")).toBe(amount);
+    expect(await grow("a", amount * 2)).toBe("held");
+    expect(await spendableMicros(db, "w-holds")).toBe(0);
+    expect(await grow("a", amount)).toBe("held");
+    expect(await holdAmount(db, "a")).toBe(amount * 2);
+    expect(await holdAmount(db, "b")).toBe(amount);
+
+    await closeHold(db, "a", "settled", at);
+    expect(await grow("a", amount * 3)).toBeNull();
+    expect(await holdAmount(db, "a")).toBe(amount * 2);
   });
 
   test("places holds while the spendable balance covers them, and placing again changes nothing", async () => {

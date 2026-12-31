@@ -69,6 +69,9 @@ import {
   closeHold,
   closeHoldQuery,
   holdAmount,
+  GROW_RETRY_MS,
+  growHold,
+  holdCover,
   holdMicros,
   linkHold,
   placeHold,
@@ -168,6 +171,8 @@ interface Request {
   busyTries?: number;
   // online: when to ask the provider about a job that never reported completed.
   checkAt?: number;
+  // online: when its hold has to grow to cover a longer run. Unset once it covers the longest.
+  growAt?: number;
   cancel?: {
     reason: CancelReason;
     firstAt: number;
@@ -470,6 +475,9 @@ export class ProviderRunner extends AppObject {
         await this.deadline(job, request, now);
       else if (request.phase === "online" && due(request.checkAt, now))
         await this.check(job, request, now);
+      request = await this.request(requestId);
+      if (request?.phase === "online" && due(request.growAt, now))
+        await this.grow(job, request, now);
       request = await this.request(requestId);
       if (request?.cancel && due(request.cancel.nextAt, now))
         await this.tryCancel(job, request, now);
@@ -1078,15 +1086,52 @@ export class ProviderRunner extends AppObject {
 
   // Kept here before the record, so a deadline under way sees it.
   private async online(request: Request, now: number) {
+    const from = request.acceptedAt ?? now;
+    const { growAfterMs } = holdCover(0);
     await this.patch(request.requestId, () => ({
       phase: "online",
       deadlineAt: undefined,
-      checkAt: (request.acceptedAt ?? now) + ONLINE_CHECK_AFTER_MS,
+      checkAt: from + ONLINE_CHECK_AFTER_MS,
+      ...(growAfterMs !== null && { growAt: from + growAfterMs }),
     }));
     await updateRequest(createDb(this.env.DB), request.requestId, {
       state: "online",
       onlineAt: new Date(now),
     });
+  }
+
+  // The job is still running near the end of what its hold covers. When the balance can't cover more,
+  // the job keeps running and the hold is tried again later: the receipt charges what's held by then.
+  private async grow(job: LabelJob, request: Request, now: number) {
+    const ranMs = now - (request.acceptedAt ?? request.startedAt);
+    const { minutes, growAfterMs } = holdCover(ranMs);
+    let outcome: Awaited<ReturnType<typeof growHold>> | "failed" = "failed";
+    try {
+      const price = await this.priceOf(request);
+      if (price)
+        outcome = await growHold(createDb(this.env.DB), {
+          requestId: request.requestId,
+          workspaceId: job.workspaceId,
+          amountMicros: holdMicros(price, minutes),
+        });
+    } catch (error) {
+      log.warn("provider_api.hold_failed", "couldn't grow a hold", {
+        ...ids(job, request),
+        error: errorMessage(error),
+      });
+    }
+    if (outcome === "balance_low")
+      log.info("provider_api.hold", "the balance can't cover a longer run", {
+        ...ids(job, request),
+        workspaceId: job.workspaceId,
+        minutes,
+      });
+    autoTopUpSoon(this.env, (promise) => this.ctx.waitUntil(promise), job.workspaceId);
+    const again = outcome === "balance_low" || outcome === "failed";
+    let growAt: number | undefined;
+    if (again && ranMs < SANDBOX_TIMEOUT_MS) growAt = now + GROW_RETRY_MS;
+    else if (outcome === "held" && growAfterMs !== null) growAt = now - ranMs + growAfterMs;
+    await this.patch(request.requestId, () => ({ growAt }));
   }
 
   private async tryCancel(job: LabelJob, request: Request, now: number) {
@@ -1492,6 +1537,7 @@ export class ProviderRunner extends AppObject {
       [
         r.phase === "starting" || r.phase === "waiting" ? r.deadlineAt : undefined,
         r.phase === "online" ? r.checkAt : undefined,
+        r.phase === "online" ? r.growAt : undefined,
         r.cancel?.nextAt,
         r.release?.nextAt,
         r.usage?.nextAt,
