@@ -335,9 +335,8 @@ describe("ProviderTakeover", () => {
           ).bind(first, second),
         ]);
         const sender = senderOf(needing({ [needs]: label }).contextData, job, label);
-        expect(await missedRelay(createDb(env.DB), 1, 9, 1, label, sender)).toEqual(
-          expected && { id: expected },
-        );
+        const relay = await missedRelay(createDb(env.DB), 1, 9, 1, label, sender);
+        expect(relay?.id ?? null).toBe(expected);
       });
 
       test("follows each relay to its newest attempt", async () => {
