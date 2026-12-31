@@ -107,6 +107,10 @@ describe("vmBody", () => {
     expect(initScript(999_999).length).toBeLessThanOrEqual(2000);
     expect(initScript(1800)).toContain("RuntimeMaxSec=1800 ");
   });
+
+  it("pipes no download into a shell, which the firewall in front of Ubicloud's API blocks", () => {
+    expect(initScript(1800)).not.toMatch(/(curl|wget)[^|\n]*\|\s*(ba)?sh\b/);
+  });
 });
 
 describe("start", () => {
