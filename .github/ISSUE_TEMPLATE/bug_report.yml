@@ -1,0 +1,54 @@
+name: Bug report
+description: Report something that's broken or behaves differently than you expected.
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This issue is public. Remove tokens, secrets and private repository names before you submit it.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Routing (a job waited, failed or ran on the wrong runner)
+        - Dashboard
+        - CLI
+        - Mac app
+        - Docs or website
+        - API or MCP server
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Include what you expected instead, and any error message you saw.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps. For a routing problem, paste the job from your workflow file.
+    validations:
+      required: true
+  - type: textarea
+    id: routing
+    attributes:
+      label: Why the job ran where it did
+      description: For a routing problem, open the job on the dashboard's Activity page, choose **Show why** and paste the text here.
+  - type: input
+    id: version
+    attributes:
+      label: Version and system
+      description: For the CLI or Mac app, run `relayrunner --version` and add your operating system.
+      placeholder: relayrunner 1.0.0 on macOS 26
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Paste the lines around the problem.
+      render: text

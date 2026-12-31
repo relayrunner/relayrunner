@@ -73,58 +73,221 @@ function setupHeader() {
 
 /* ---------- Runner order demo ---------- */
 
-const JOB_EVERY_MS = 4200;
-
 function setupOrder() {
   const list = document.querySelector<HTMLOListElement>("[data-lanes]");
-  const nextName = document.querySelector<HTMLElement>("[data-next-name]");
-  const nextWhy = document.querySelector<HTMLElement>("[data-next-why]");
-  const nextLogo = document.querySelector<HTMLImageElement>("[data-next-logo]");
-  const pr = document.querySelector<HTMLElement>("[data-pr]");
-  if (!list || !nextName || !nextWhy || !nextLogo) return;
+  if (!list) return;
 
-  const lanes = () => [...list.querySelectorAll<HTMLLIElement>("[data-lane]")];
+  const trigger = document.querySelector<HTMLButtonElement>(".add-provider")!;
+  const reset = document.querySelector<HTMLButtonElement>("[data-reset-order]")!;
+  const picker = document.getElementById("provider-picker")!;
+  const search = picker.querySelector("input")!;
+  const results = picker.querySelector<HTMLElement>(".provider-options")!;
+  const options = [...results.querySelectorAll("button")];
+  const available = options.filter((option) => !option.disabled);
+  const dialog = document.querySelector<HTMLDialogElement>(".spend-dialog")!;
+  const amount = dialog.querySelector("input")!;
+  const clear = dialog.querySelector<HTMLButtonElement>("[data-clear-limit]")!;
 
-  // The first lane takes the next job; the rest show where it falls through to.
-  const render = () => {
-    lanes().forEach((lane, i) => {
-      lane.classList.toggle("on", i === 0);
-      const state = lane.querySelector(".lane-state");
-      if (state) state.textContent = i === 0 ? "Next job" : i === 1 ? "Standby" : "Fallback";
-      const up = lane.querySelector<HTMLButtonElement>(".lane-up");
-      if (up) up.disabled = i === 0;
-    });
-    const first = lanes()[0];
-    nextName.textContent = first.dataset.next ?? "";
-    nextWhy.textContent = first.dataset.why ?? "";
-    nextLogo.src = first.querySelector("img")?.src ?? nextLogo.src;
+  const rowsInOrder = () => [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
+  const updateReset = (rows = rowsInOrder()) => {
+    reset.hidden =
+      rows.length === initial.children.length &&
+      rows.every((row, index) => {
+        const original = initial.children[index] as HTMLLIElement;
+        const slider = row.querySelector("input");
+        const start = original.querySelector("input");
+        return (
+          row.dataset.runner === original.dataset.runner &&
+          row.dataset.spent === original.dataset.spent &&
+          slider?.value === start?.value &&
+          slider?.max === start?.max
+        );
+      });
   };
 
-  list.addEventListener("click", (event) => {
-    const button = (event.target as Element).closest<HTMLButtonElement>(".lane-up");
-    const lane = button?.closest<HTMLLIElement>("[data-lane]");
-    const above = lane?.previousElementSibling;
-    if (!button || !lane || !above) return;
-    above.before(lane);
-    render();
-    announce(`Next job goes to ${lanes()[0].dataset.next}`);
-    // Keep focus on the moved lane's button, or the next one up once it reaches the top.
-    (button.disabled ? lanes()[1]?.querySelector<HTMLButtonElement>(".lane-up") : button)?.focus();
+  const updateOrder = () => {
+    const rows = rowsInOrder();
+    updateReset(rows);
+    // Self-hosted always has capacity in this example.
+    const next = rows.find((row) => !row.hasAttribute("data-full"))!;
+    rows.forEach((item, index) => {
+      item.toggleAttribute("data-next", item === next);
+      item.querySelector<HTMLElement>(".lane-state")!.textContent =
+        item === next ? "Next job" : item.hasAttribute("data-full") ? "At limit" : "";
+      item.querySelector<HTMLButtonElement>('[data-move="up"]')!.disabled = index === 0;
+      item.querySelector<HTMLButtonElement>('[data-move="down"]')!.disabled =
+        index === rows.length - 1;
+    });
+    return { rows, next };
+  };
+
+  const dollars = (value: number) => "$" + value.toLocaleString("en-US");
+
+  function updateUsage(row: HTMLLIElement, used: number) {
+    const slider = row.querySelector("input")!;
+    const limit = Number(slider.max);
+    const value = row.querySelector<HTMLElement>("[data-used]")!;
+    const edit = row.querySelector<HTMLButtonElement>("[data-limit]");
+    if (edit) {
+      // Keep actual spend even when a new cap is lower than the amount already spent.
+      row.dataset.spent = String(used);
+      slider.hidden = !limit;
+      slider.value = String(used);
+      value.hidden = !!limit;
+      value.textContent = dollars(used) + " spent";
+      const usage = dollars(used) + " / " + dollars(limit);
+      edit.textContent = limit ? usage : "Set spend limit";
+      edit.setAttribute(
+        "aria-label",
+        limit
+          ? `Edit spend limit for ${row.dataset.runner}, ${usage}`
+          : `Set spend limit for ${row.dataset.runner}`,
+      );
+      slider.setAttribute("aria-valuetext", `${dollars(used)} spent this month`);
+    } else {
+      value.textContent = used.toLocaleString("en-US");
+      slider.setAttribute("aria-valuetext", `${used} of ${limit} included minutes used`);
+    }
+    slider.style.setProperty("--used", limit ? `${Math.min(100, (used / limit) * 100)}%` : "0%");
+    row.toggleAttribute("data-full", limit > 0 && used >= limit);
+  }
+
+  for (const slider of list.querySelectorAll("input")) {
+    updateUsage(slider.closest("li")!, slider.valueAsNumber);
+  }
+  const initial = list.cloneNode(true) as HTMLOListElement;
+  list.addEventListener("input", (event) => {
+    const slider = event.target as HTMLInputElement;
+    const row = slider.closest("li")!;
+    const wasFull = row.hasAttribute("data-full");
+    updateUsage(row, slider.valueAsNumber);
+    const full = row.hasAttribute("data-full");
+    if (full === wasFull) return updateReset();
+    const { next } = updateOrder();
+    announce(
+      `${row.dataset.runner} ${full ? "reached its limit" : "is available again"}. Next job goes to ${next.dataset.runner}.`,
+    );
   });
 
-  render();
+  let editing: HTMLLIElement | undefined;
+  function saveLimit(limit: string) {
+    if (!editing) return;
+    editing.querySelector("input")!.max = limit;
+    updateUsage(editing, Number(editing.dataset.spent));
+    const { next } = updateOrder();
+    dialog.close();
+    announce(
+      `${editing.dataset.runner} spend limit ${limit ? "set to $" + limit : "removed"}. Next job goes to ${next.dataset.runner}.`,
+    );
+  }
+  dialog.querySelector("form")!.addEventListener("submit", (event) => {
+    event.preventDefault();
+    saveLimit(String(amount.valueAsNumber));
+  });
+  clear.addEventListener("click", () => saveLimit(""));
+  dialog.querySelector("[data-cancel]")!.addEventListener("click", () => dialog.close());
 
-  // A new job arrives every few seconds and lands on the first lane.
-  if (reducedMotion.matches || !pr) return;
-  let n = Number(pr.textContent) || 482;
-  window.setInterval(() => {
-    if (document.hidden) return;
-    pr.textContent = String(++n);
-    const first = lanes()[0];
-    first.classList.remove("took");
-    void first.offsetWidth;
-    first.classList.add("took");
-  }, JOB_EVERY_MS);
+  list.addEventListener("click", (event) => {
+    const button = (event.target as Element).closest("button");
+    const row = button?.closest("li");
+    if (!button || !row) return;
+    if (button.hasAttribute("data-limit")) {
+      editing = row;
+      const limit = row.querySelector("input")!.max;
+      amount.value = limit || amount.defaultValue;
+      clear.hidden = !limit;
+      dialog.querySelector("[data-spend-summary]")!.textContent =
+        `This demo shows ${dollars(Number(row.dataset.spent))} spent on ${row.dataset.runner} this month.`;
+      dialog.showModal();
+      amount.select();
+      return;
+    }
+
+    if (button.dataset.move === "up") row.previousElementSibling?.before(row);
+    else row.nextElementSibling?.after(row);
+    const { rows, next } = updateOrder();
+    // Keep keyboard focus on the same runner when it reaches either end.
+    (button.disabled
+      ? row.querySelector<HTMLButtonElement>("[data-move]:enabled")
+      : button
+    )?.focus();
+    announce(
+      `${row.dataset.runner} moved to position ${rows.indexOf(row) + 1}. Next job goes to ${next.dataset.runner}.`,
+    );
+  });
+
+  function filterProviders() {
+    const query = search.value.trim().toLowerCase();
+    for (const option of options) {
+      option.hidden =
+        !option.dataset.name!.toLowerCase().includes(query) && !option.value.includes(query);
+    }
+    results.querySelector("p")!.hidden = options.some((option) => !option.hidden);
+    results.scrollTop = 0;
+  }
+
+  search.addEventListener("input", filterProviders);
+  picker.addEventListener("beforetoggle", (event) => {
+    if (event.newState !== "open") return;
+    search.value = "";
+    filterProviders();
+    // Keep the on-screen keyboard closed until someone taps the search field.
+    search.autofocus = !window.matchMedia("(pointer: coarse)").matches;
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    const submit = event.key === "Enter" && event.target === search;
+    if (!submit && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const choices = available.filter((option) => !option.hidden && !option.disabled);
+    if (submit) {
+      choices[0]?.click();
+      return;
+    }
+    const index = choices.findIndex((option) => option === event.target);
+    if (event.key === "ArrowDown") choices[index + 1]?.focus();
+    else if (index === 0) search.focus();
+    else choices.at(index < 0 ? -1 : index - 1)?.focus();
+  });
+
+  results.addEventListener("click", (event) => {
+    const option = (event.target as Element).closest("button");
+    if (!option || option.disabled) return;
+    const name = option.dataset.name!;
+    picker.hidePopover();
+    // Start with the original Depot row, independent of any changes in the demo.
+    const row = initial
+      .querySelector("[data-spend]")!
+      .closest("li")!
+      .cloneNode(true) as HTMLLIElement;
+    row.dataset.runner = name;
+    row.querySelector("b")!.textContent = name;
+    row.querySelector("img")!.src = `/providers/${option.value}.svg`;
+    for (const button of row.querySelectorAll<HTMLButtonElement>("[data-move]")) {
+      button.setAttribute("aria-label", `Move ${name} ${button.dataset.move}`);
+    }
+    if (option.hasAttribute("data-spendable")) {
+      row.querySelector("input")!.setAttribute("aria-label", `${name} monthly spend`);
+      updateUsage(row, 0);
+    } else {
+      row.querySelector("[data-spend]")!.remove();
+    }
+    list.append(row);
+    option.disabled = true;
+    trigger.disabled = available.every((item) => item.disabled);
+    const { rows, next } = updateOrder();
+    row.querySelector<HTMLButtonElement>("button:enabled")!.focus();
+    announce(`${name} added at position ${rows.length}. Next job goes to ${next.dataset.runner}.`);
+  });
+
+  reset.addEventListener("click", () => {
+    list.replaceChildren(...(initial.cloneNode(true) as HTMLOListElement).children);
+    for (const option of available) option.disabled = false;
+    trigger.disabled = false;
+    reset.hidden = true;
+    trigger.focus();
+    announce("Runner order and usage reset. Next job goes to Self-hosted.");
+  });
 }
 
 /* ---------- Minutes meter ---------- */
