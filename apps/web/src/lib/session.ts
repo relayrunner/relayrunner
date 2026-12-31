@@ -9,7 +9,7 @@
 // `no_active_workspace`). If the answer changed, the router re-runs the guards, which redirect as
 // before: to /login when signed out, to /agree for new terms, to /welcome without a workspace.
 import type { AccountDeletionPlan } from "@relayrunner/api-types";
-import { resetAnalytics, stopAnalytics } from "@/lib/analytics";
+import { resetAnalytics, resumeAnalytics, stopAnalytics } from "@/lib/analytics";
 import { AppError } from "@relayrunner/errors";
 import { api, onApiError } from "@/lib/api";
 import { forgetFlags } from "@/lib/flags";
@@ -111,7 +111,8 @@ export async function saveAnalytics(enabled: boolean) {
   if (!authDisabled) {
     await api("/me/analytics", { method: "PUT", body: JSON.stringify({ enabled }) });
   }
-  if (!enabled) stopAnalytics();
+  if (enabled) resumeAnalytics();
+  else stopAnalytics();
   forgetSession();
 }
 
