@@ -129,12 +129,11 @@ describe("start", () => {
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual(vmBody(lease));
   });
 
-  it("starts from plain Ubuntu in a project without our image", async () => {
-    const missing = 'Machine image with name "relayrunner-ubuntu-2404" does not exist';
-    const { calls, ctx } = fake(
-      invalid({ machine_image: missing }),
-      json(200, { id: "vm1", state: "creating" }),
-    );
+  it.each([
+    ["our image", { boot_image: "Selected machine image is not available" }],
+    ["a ready version of it", { machine_image: 'Version "latest" does not exist' }],
+  ])("starts from plain Ubuntu in a project without %s", async (_missing, details) => {
+    const { calls, ctx } = fake(invalid(details), json(200, { id: "vm1", state: "creating" }));
     expect(await ubicloud.start(ctx, account, lease)).toMatchObject({ ok: true });
     expect(calls.map(({ url }) => url)).toEqual([VM_URL, VM_URL]);
     expect(JSON.parse(calls[1]!.init.body as string)).toEqual(vmBody(lease, "ubuntu-noble"));

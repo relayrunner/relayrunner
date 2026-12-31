@@ -278,8 +278,10 @@ const ubicloudAdapter: ProviderAdapter<AdapterAccount> = {
     let answer: Answer;
     try {
       answer = await call(ctx, account, "POST", pathOf(lease.leaseId), body);
-      // A project without our image: plain Ubuntu, where the init script installs what's missing.
-      if (answer.status === 400 && "machine_image" in detailsOf(answer))
+      // A project without our image, or without a ready version of it: plain Ubuntu, where the init
+      // script installs what's missing. The API names the first `boot_image`, the second `machine_image`.
+      const details = answer.status === 400 ? detailsOf(answer) : {};
+      if ("boot_image" in details || "machine_image" in details)
         answer = await call(ctx, account, "POST", pathOf(lease.leaseId), vmBody(lease, BASE_IMAGE));
     } catch (error) {
       const text = error instanceof Error ? error.message : String(error);
