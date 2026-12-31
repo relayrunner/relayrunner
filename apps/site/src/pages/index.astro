@@ -231,23 +231,41 @@ const structuredData = {
               }
             </ol>
             <div class="order-actions">
-              <label class="add-provider">
+              <button type="button" class="add-provider" popovertarget="provider-picker">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
                 Add provider
-                <select data-add-provider aria-label="Add provider">
-                  <option value="" disabled selected>Add provider</option>
-                  {providers.map((id) => (
-                    <option
+              </button>
+              <button type="button" data-reset-order>Reset demo</button>
+            </div>
+            <div id="provider-picker" popover role="group" aria-label="Choose a provider">
+              <label class="provider-search">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <circle cx="10.5" cy="10.5" r="7.5" /><path d="m16 16 5 5" />
+                </svg>
+                <input type="search" placeholder="Search providers" aria-label="Search providers" autocomplete="off" />
+              </label>
+              <div class="provider-options">
+                {
+                  providers.map((id) => (
+                    <button
+                      type="button"
                       value={id}
+                      data-name={RUNNER_LABELS[id]}
                       disabled={RUNNER_ORDER.some((key) => key === id)}
                       data-spendable={hasSpendLimit(id) ? "" : undefined}
                     >
+                      <img src={`/providers/${id}.svg`} alt="" width="26" height="26" loading="lazy" />
                       {RUNNER_LABELS[id]}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <button type="button" data-reset-order>Reset demo</button>
+                      <span>Added</span>
+                      <svg viewBox="0 0 24 24" aria-hidden="true">
+                        <path d="M12 5v14M5 12h14" />
+                        <path d="m5 12 4 4L19 6" />
+                      </svg>
+                    </button>
+                  ))
+                }
+                <p role="status" hidden>No matching providers</p>
+              </div>
             </div>
             <dialog class="spend-dialog" aria-labelledby="spend-title">
               <form>

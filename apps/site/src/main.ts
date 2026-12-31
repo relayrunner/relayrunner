@@ -77,11 +77,15 @@ function setupOrder() {
   const list = document.querySelector<HTMLOListElement>("[data-lanes]");
   if (!list) return;
 
-  const picker = document.querySelector<HTMLSelectElement>("[data-add-provider]")!;
+  const trigger = document.querySelector<HTMLButtonElement>(".add-provider")!;
+  const picker = document.getElementById("provider-picker")!;
+  const search = picker.querySelector("input")!;
+  const results = picker.querySelector<HTMLElement>(".provider-options")!;
+  const options = [...results.querySelectorAll("button")];
+  const available = options.filter((option) => !option.disabled);
   const dialog = document.querySelector<HTMLDialogElement>(".spend-dialog")!;
   const amount = dialog.querySelector("input")!;
   const clear = dialog.querySelector<HTMLButtonElement>("[data-clear-limit]")!;
-  const options = [...picker.options].filter((option) => !option.disabled);
 
   const updateOrder = () => {
     const rows = [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
@@ -194,10 +198,45 @@ function setupOrder() {
     );
   });
 
-  picker.addEventListener("change", () => {
-    const option = picker.selectedOptions[0];
+  function filterProviders() {
+    const query = search.value.trim().toLowerCase();
+    for (const option of options) {
+      option.hidden =
+        !option.dataset.name!.toLowerCase().includes(query) && !option.value.includes(query);
+    }
+    results.querySelector("p")!.hidden = options.some((option) => !option.hidden);
+    results.scrollTop = 0;
+  }
+
+  search.addEventListener("input", filterProviders);
+  picker.addEventListener("beforetoggle", (event) => {
+    if (event.newState !== "open") return;
+    search.value = "";
+    filterProviders();
+    // Keep the on-screen keyboard closed until someone taps the search field.
+    search.autofocus = !window.matchMedia("(pointer: coarse)").matches;
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
+    const submit = event.key === "Enter" && event.target === search;
+    if (!submit && event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const choices = available.filter((option) => !option.hidden && !option.disabled);
+    if (submit) {
+      choices[0]?.click();
+      return;
+    }
+    const index = choices.findIndex((option) => option === event.target);
+    if (event.key === "ArrowDown") choices[index + 1]?.focus();
+    else if (index === 0) search.focus();
+    else choices.at(index < 0 ? -1 : index - 1)?.focus();
+  });
+
+  results.addEventListener("click", (event) => {
+    const option = (event.target as Element).closest("button");
     if (!option || option.disabled) return;
-    const name = option.label;
+    const name = option.dataset.name!;
+    picker.hidePopover();
     // Start with the original Depot row, independent of any changes in the demo.
     const row = initial
       .querySelector("[data-spend]")!
@@ -217,8 +256,7 @@ function setupOrder() {
     }
     list.append(row);
     option.disabled = true;
-    picker.selectedIndex = 0;
-    picker.disabled = options.every((item) => item.disabled);
+    trigger.disabled = available.every((item) => item.disabled);
     const { rows, next } = updateOrder();
     row.querySelector<HTMLButtonElement>("button:enabled")!.focus();
     announce(`${name} added at position ${rows.length}. Next job goes to ${next.dataset.runner}.`);
@@ -226,8 +264,8 @@ function setupOrder() {
 
   document.querySelector("[data-reset-order]")!.addEventListener("click", () => {
     list.replaceChildren(...(initial.cloneNode(true) as HTMLOListElement).children);
-    for (const option of options) option.disabled = false;
-    picker.disabled = false;
+    for (const option of available) option.disabled = false;
+    trigger.disabled = false;
     announce("Runner order and usage reset. Next job goes to Self-hosted.");
   });
 }
