@@ -8,7 +8,23 @@ head:
     content: "Audit GitHub Actions costs by job | RelayRunner"
 ---
 
-Start with your busiest workflow. Separate how often it runs from how much work each run does. A second trigger can double the cost of a perfectly fast test suite.
+## Which workflow raised our GitHub Actions bill?
+
+If you already know which repository or workflow to check, [look for repeated work](#find-repeated-work). Otherwise, ask the billing owner for a [detailed usage report](https://docs.github.com/en/billing/how-tos/products/view-productlicense-use#downloading-usage-reports) covering two equal periods. Keep the report private and out of agent prompts.
+
+1. Filter to Actions compute and set storage charges aside.
+2. Group rows by repository and workflow path. Keep rows without a path separate.
+3. Sum [`net_amount`](https://docs.github.com/en/billing/reference/billing-reports) for each group in each period. Subtract the earlier total from the later one and sort by the largest increase first. Check whether discounts changed before assuming jobs ran longer.
+
+For example, if tests rose from $200 to $210 and Docker builds rose from $20 to $100, investigate Docker first. Tests still cost more, but builds explain $80 of the $90 increase.
+
+### What if both periods show zero net charges?
+
+To see which workflows used more of your allowance, sum `quantity` for each compute SKU within each group. Compare the same SKU across periods. Keep different SKUs and units separate. Gross usage can increase even when you owe nothing.
+
+### Check what changed in the workflow
+
+Check how often the workflow ran and what each run did. If a push triggered duplicate work, fix the trigger first. If the same build still costs too much, [compare that job on two runners](/docs/guides/multiple-providers#compare-the-actual-workflow) and check both cost per successful build and time to a green pull request.
 
 You can do the first pass with a checkout, GitHub CLI and jq. You don't need a new GitHub App or a workflow change.
 

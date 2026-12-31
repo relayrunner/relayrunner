@@ -15,6 +15,8 @@ If GitHub says you've used 100% of your included Actions minutes, check the bill
 
 A standard GitHub-hosted runner in a public repository doesn't use included compute. If a public job stops, check whether it requested a larger runner. For a queued job without a billing error, see [Waiting for a runner](/docs/guides/waiting-for-runner).
 
+If you used your allowance sooner than expected, [find which workflows used more compute](/docs/guides/ci-cost-audit) and check for repeated runs.
+
 ## Ask an agent to review the workflow
 
 ```text
