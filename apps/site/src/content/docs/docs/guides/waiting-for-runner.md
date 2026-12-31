@@ -34,7 +34,7 @@ If the summary says **Review deployments**, check the environment approval first
 ## Get a self-hosted job moving
 
 - **Offline.** Wake the machine and check the runner service. A matching runner that comes online can pick up the queued job.
-- **Active.** Look for a job starting as another finishes. If that happens consistently, check capacity before adding machines.
+- **Active.** Look for a job starting as another finishes. If this happens often and your private repo's tests can run on either runner, [use GitHub-hosted runners when your own are busy](/docs/guides/self-hosted-fallback) for future runs.
 - **Idle.** Check the runner group allows this repository and workflow. For an older image, check its runner version.
 
 GitHub [fails a self-hosted job after 24 hours in the queue](https://docs.github.com/en/actions/reference/runners/self-hosted-runners). If you fix the workflow file, start a new run from the corrected commit. [Re-running the old workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) uses its original commit.
