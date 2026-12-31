@@ -152,14 +152,18 @@ const API_EVENTS = [
   "pick.blocked",
   "pick.check_saving_not_recorded",
   "pick.cleanup_failed",
+  "pick.completion_confirmed",
   "pick.rate_limited",
   "pick.errored",
   "pick.evaluation",
   "pick.gave_up",
+  "pick.handed_off",
+  "pick.handoff_not_stored",
+  "pick.handoff_retrying",
   "pick.matrix_unchecked",
   "pick.matrix_unstarted",
+  "pick.native_check_not_recorded",
   "pick.not_recorded",
-  "pick.relay_not_recorded",
   "pick.pinned_job",
   "provider.account_busy",
   "provider.account_unreadable",
@@ -184,6 +188,7 @@ const API_EVENTS = [
   "retry.annotations_unavailable",
   "retry.cap_reached",
   "retry.decision",
+  "runner.completion_retried",
   "runner.poll_message_dropped",
   "runner.saved_release_unreadable",
   "runner.version_lookup_failed",
@@ -192,6 +197,7 @@ const API_EVENTS = [
   "stranded.cleanup_failed",
   "stranded.ended",
   "stranded.not_ended",
+  "stranded.rerun_not_started",
   "sweep.long_waits_line_not_read",
   "sweep.long_waits_not_confirmed",
   "sweep.orphaned_job_ended",
@@ -205,8 +211,10 @@ const API_EVENTS = [
   "sweep.unfinished_jobs",
   "takeover.checked",
   "takeover.cleanup_failed",
+  "takeover.earlier_unread",
   "takeover.failed",
   "takeover.mistaken_unwatched",
+  "takeover.relay_unread",
   "takeover.rate_limited",
   "takeover.retrying",
   "telemetry.batch_failed",
@@ -272,6 +280,7 @@ const API_EVENTS = [
   "provider_api.cancel",
   "provider_api.release",
   "provider_api.not_online",
+  "provider_api.no_provider",
   "provider_api.record_failed",
   "provider_api.stale",
   "provider_api.receipt",
@@ -318,7 +327,8 @@ export const log = createLogger<ApiEvent>(() => {
 
 /**
  * One `machine.dispatch` line: a job handed to a machine, from its `queued` webhook or from the
- * line of jobs waiting for a slot. `error` when sending threw.
+ * line of jobs waiting for a slot. `error` when sending threw, unless the failure is `transient`: the
+ * job is sent again, so that's a warning.
  */
 export function logDispatch(fields: {
   source: "webhook" | "waiting_line";
@@ -330,10 +340,12 @@ export function logDispatch(fields: {
   sendMs?: number;
   waitMs?: number;
   error?: unknown;
+  transient?: boolean;
 }) {
-  const { result } = fields;
+  const { result, transient } = fields;
   if (result === "sent" || result === "already_sent")
     log.info("machine.dispatch", "job sent to machine", fields);
-  else if (result === "error") log.error("machine.dispatch", "job not sent to machine", fields);
+  else if (result === "error" && !transient)
+    log.error("machine.dispatch", "job not sent to machine", fields);
   else log.warn("machine.dispatch", "job not sent to machine", fields);
 }

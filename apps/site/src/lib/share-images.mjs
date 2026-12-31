@@ -744,9 +744,23 @@ export function docsCard({ section, title, description, url }) {
   );
 }
 
-/** The README hero: jobs going through relayrunner to a runner order, in either theme. */
+/** Runner clouds whose logos the README hero shows, by name. */
+const README_CLOUDS = [
+  "avrea",
+  "berrybox",
+  "blacksmith",
+  "boat",
+  "depot",
+  "groundbox",
+  "namespace",
+  "ubicloud",
+  "warpbuild",
+];
+
+/** The README's hero: GitHub Actions jobs going through the router to every kind of runner. */
 export function readmeHero(theme) {
   const c = theme === "dark" ? dark : light;
+  const height = 480;
   const job = (name) =>
     h(
       "div",
@@ -759,14 +773,57 @@ export function readmeHero(theme) {
       },
       name,
     );
-  const wire = h("div", { flexGrow: 1, height: 2, margin: "0 20px", background: c.go });
+  // The middle of each runner card, from the top, for the wires that reach them.
+  const cards = { height: 112, gap: 18 };
+  const middles = [-1, 0, 1].map((n) => height / 2 + n * (cards.height + cards.gap));
+  const wires = (width, ends) => ({
+    type: "img",
+    props: {
+      width,
+      height,
+      src: `data:image/svg+xml;base64,${Buffer.from(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" fill="none" stroke="${c.go}" stroke-width="2" stroke-linecap="round">${ends
+          .map(([from, to]) => {
+            const x = width - 12;
+            return `<path d="M12 ${from}C${width / 2} ${from} ${width / 2} ${to} ${x} ${to}"/>`;
+          })
+          .join("")}</svg>`,
+      ).toString("base64")}`,
+    },
+  });
+  const card = (logos, name, note) =>
+    h(
+      "div",
+      {
+        flexDirection: "column",
+        justifyContent: "center",
+        gap: 12,
+        height: cards.height,
+        padding: "0 20px",
+        borderRadius: 12,
+        border: `1px solid ${c.line}`,
+        background: c.lane,
+      },
+      h(
+        "div",
+        { alignItems: "center", gap: 12 },
+        h("div", { fontSize: 20, fontWeight: 700 }, name),
+        h("div", { marginLeft: "auto", color: c.mute, fontSize: 16, fontWeight: 500 }, note),
+      ),
+      h(
+        "div",
+        { gap: 8 },
+        logos.map((id) => img(logoOf(id), 32, { borderRadius: 7 })),
+      ),
+    );
+  const middle = height / 2;
   return h(
     "div",
     {
       width: 1280,
-      height: 480,
+      height,
       alignItems: "center",
-      padding: "0 72px",
+      padding: "0 64px",
       borderRadius: 24,
       border: `1px solid ${c.line}`,
       background: c.bg,
@@ -775,28 +832,43 @@ export function readmeHero(theme) {
     },
     h(
       "div",
-      { flexDirection: "column", gap: 12, width: 290, flexShrink: 0 },
-      h("div", { ...caps(c), marginBottom: 2 }, "GitHub Actions"),
+      { flexDirection: "column", gap: 14, width: 250, flexShrink: 0 },
       job("ci / test"),
       job("ci / lint"),
       job("release / build"),
     ),
-    wire,
-    h(
-      "div",
-      { flexDirection: "column", alignItems: "center", gap: 10, width: 170, flexShrink: 0 },
-      img(logo, 84),
-      h("div", { fontSize: 22, fontWeight: 700 }, "relayrunner"),
+    wires(
+      150,
+      [-64, 0, 64].map((from) => [middle + from, middle]),
     ),
-    wire,
     h(
       "div",
-      { flexDirection: "column", gap: 10, width: 400, flexShrink: 0 },
-      h("div", { ...caps(c), marginBottom: 4 }, "Your runner order"),
-      lane(c, { n: 1, id: "machines", name: "Personal runners", state: "on" }),
-      lane(c, { n: 2, id: "self-hosted", name: "Self-hosted runners" }),
-      lane(c, { n: 3, id: "blacksmith", name: "Blacksmith" }),
-      lane(c, { n: 4, id: "github", name: "GitHub-hosted" }),
+      { position: "relative", justifyContent: "center", width: 150, flexShrink: 0 },
+      img(logo, 96),
+      h(
+        "div",
+        {
+          position: "absolute",
+          top: 108,
+          left: 0,
+          width: 150,
+          justifyContent: "center",
+          fontSize: 22,
+          fontWeight: 700,
+        },
+        "relayrunner",
+      ),
+    ),
+    wires(
+      150,
+      middles.map((to) => [middle, to]),
+    ),
+    h(
+      "div",
+      { flexDirection: "column", gap: cards.gap, flex: 1 },
+      card(["machines", "self-hosted"], "Your machines", "When they're online"),
+      card(["github"], "GitHub-hosted", "Your included minutes"),
+      card(README_CLOUDS, "Runner clouds", "The accounts you connect"),
     ),
   );
 }

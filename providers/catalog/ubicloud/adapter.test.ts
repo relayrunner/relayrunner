@@ -95,7 +95,7 @@ describe("vmBody", () => {
     const body = vmBody(lease)!;
     expect(body).toMatchObject({
       size: "standard-2",
-      boot_image: "ubuntu-noble",
+      boot_image: "relayrunner-ubuntu-2404@latest",
       unix_user: "runner",
       enable_ip4: true,
     });
@@ -127,6 +127,16 @@ describe("start", () => {
       init: { method: "POST", headers: { authorization: "Bearer pat-test-secret" } },
     });
     expect(JSON.parse(calls[0]!.init.body as string)).toEqual(vmBody(lease));
+  });
+
+  it.each([
+    ["our image", { boot_image: "Selected machine image is not available" }],
+    ["a ready version of it", { machine_image: 'Version "latest" does not exist' }],
+  ])("starts from plain Ubuntu in a project without %s", async (_missing, details) => {
+    const { calls, ctx } = fake(invalid(details), json(200, { id: "vm1", state: "creating" }));
+    expect(await ubicloud.start(ctx, account, lease)).toMatchObject({ ok: true });
+    expect(calls.map(({ url }) => url)).toEqual([VM_URL, VM_URL]);
+    expect(JSON.parse(calls[1]!.init.body as string)).toEqual(vmBody(lease, "ubuntu-noble"));
   });
 
   it("refuses a shape, or a key without its project, without calling Ubicloud", async () => {

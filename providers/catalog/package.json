@@ -11,7 +11,8 @@
   "scripts": {
     "generate": "node generate.ts",
     "try": "node try-adapter.ts",
-    "boat-environment": "node boat/setup-environment.ts"
+    "boat-environment": "node boat/setup-environment.ts",
+    "ubicloud-image": "node ubicloud/image/build.ts"
   },
   "dependencies": {
     "@relayrunner/provider-adapter": "workspace:*"

@@ -73,12 +73,13 @@ Any input can say `auto` instead of a label. The Router then picks that provider
 | `flamewill`  | none    | One FlameWill label, such as `flamewill-4vcpu-16gb-ubuntu-2404`. Linux Arm only, organizations' repos only.                                                                                                  |
 | `homemade`   | none    | One Homemade label, such as `homemade-small`. Organizations' repos only.                                                                                                                                     |
 | `jog`        | none    | One Jog label, such as `jog-4vcpu` or `jog-max`. Private repos only.                                                                                                                                         |
-| `heaven`     | none    | A Heaven label, such as `heaven-4vcpu-ubuntu-2404`: 2, 4 or 8 vCPU.                                                                                                                                          |
+| `heaven`     | none    | One Heaven label: `heaven-small`, `heaven-medium` or `heaven-large`.                                                                                                                                         |
 | `tuist`      | none    | One Tuist profile label, such as `tuist-macos` or `tuist-linux`. Organizations' repos only.                                                                                                                  |
 | `beam`       | none    | One Beam label, such as `beam-4vcpu-ubuntu-2404`: 2, 4, 8, 16 or 32 vCPU.                                                                                                                                    |
 | `bead`       | none    | One bead label, such as `bead` or `bead-large`. Skipped for public repos.                                                                                                                                    |
 | `quietrobot` | none    | One Quiet Robot label, such as `quietrobot-4cpu`, `quietrobot-performance-4cpu` or `quietrobot-ultra`.                                                                                                       |
 | `zipline`    | none    | One Zipline label, such as `zipline-4vcpu`: 2 to 64 vCPU. Organizations' repos only.                                                                                                                         |
+| `house`      | none    | One House label, such as `house` or `house-large`. Skipped for public repos.                                                                                                                                 |
 | `runs-on`    | none    | One RunsOn label, such as `runs-on=${{ github.run_id }}/runner=2cpu-linux-x64`.                                                                                                                              |
 
 ## Auto sizes

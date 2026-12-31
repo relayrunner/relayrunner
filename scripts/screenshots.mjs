@@ -3,7 +3,7 @@
 //   pnpm screenshots            all shots, light and dark
 //   pnpm screenshots router     just the named shots
 //
-// The shots, their pages and heights are in apps/site/src/lib/screenshots.json. The script starts
+// The shots, their pages and sizes are in apps/site/src/lib/screenshots.json. The script starts
 // the dashboard with VITE_AUTH_DISABLED=true (no API, sample data). README shots go to
 // .github/readme/ as PNG; site shots go to apps/site/public/screenshots/ as WebP, full size and
 // 1440 wide. SITE_SHOTS below are README-only shots of one element on the site's own pages, taken
@@ -78,8 +78,6 @@ const start = (filter, args, env = {}) =>
   });
 
 function prepare() {
-  // Operator pages show in dev builds but not to anyone using the dashboard.
-  document.querySelector('nav[aria-label="Admin"]')?.style.setProperty("display", "none");
   // The dashboard's own footer links are noise in a screenshot.
   document.querySelector("footer")?.style.setProperty("display", "none");
 }
@@ -88,6 +86,8 @@ const servers = [
   names.length &&
     start("@relayrunner/web", ["--port", String(PORT), "--strictPort"], {
       VITE_AUTH_DISABLED: "true",
+      // The dev preview's user is an operator, who sees pages and controls nobody else does.
+      VITE_SAMPLE_OPERATOR: "false",
     }),
   // Without --ignore-lock, Astro moves to the background under a coding agent, or defers to a dev
   // server that's already running.
@@ -102,17 +102,23 @@ try {
   await mkdir(SITE_DIR, { recursive: true });
   const browser = await chromium.launch();
   for (const scheme of ["light", "dark"]) {
-    const context = await browser.newContext({
-      baseURL: BASE,
-      deviceScaleFactor: 2,
-      colorScheme: scheme,
-    });
-    // The dashboard's theme key (apps/web/src/lib/theme.ts).
-    await context.addInitScript((theme) => localStorage.setItem("rr-theme", theme), scheme);
-    const page = await context.newPage();
-    for (const name of names) {
+    const newPage = async (viewport, deviceScaleFactor) => {
+      const page = await browser.newPage({
+        baseURL: BASE,
+        viewport,
+        deviceScaleFactor,
+        colorScheme: scheme,
+      });
+      // The dashboard's theme key (apps/web/src/lib/theme.ts).
+      await page.addInitScript((theme) => localStorage.setItem("rr-theme", theme), scheme);
+      return page;
+    };
+    const capture = async (name) => {
       const shot = SHOTS[name];
-      await page.setViewportSize({ width: 1440, height: shot.height });
+      // A shot with a `width` fits a wider window into the same 2880 pixels as the rest.
+      const width = shot.width ?? 1440;
+      const height = Math.round((shot.height * width) / 1440);
+      const page = await newPage({ width, height }, 2880 / width);
       await page.goto(shot.path);
       await STEPS[name]?.(page);
       await page.waitForLoadState("networkidle");
@@ -127,11 +133,19 @@ try {
         image.clone().webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}.webp`),
         image.clone().resize(1440).webp({ quality: 82 }).toFile(`${SITE_DIR}/${file}-1440.webp`),
       ]);
+      await page.close();
       console.log(file);
-    }
+    };
+    // Three at a time, so the dev server and the browser keep up.
+    const queue = [...names];
+    await Promise.all(
+      Array.from({ length: 3 }, async () => {
+        for (let name = queue.shift(); name; name = queue.shift()) await capture(name);
+      }),
+    );
     for (const name of siteNames) {
       const shot = SITE_SHOTS[name];
-      await page.setViewportSize({ width: shot.width, height: 900 });
+      const page = await newPage({ width: shot.width, height: 900 }, 2);
       await page.goto(SITE_BASE + shot.path);
       await page.waitForLoadState("networkidle");
       // Leaves the element's rounded corners see-through on GitHub's light and dark pages.
@@ -141,9 +155,9 @@ try {
       const image = sharp(await page.locator(shot.selector).screenshot({ omitBackground: true }));
       const file = `${name}-${scheme}`;
       await image.png({ palette: true, colors: 256 }).toFile(`${README_DIR}/${file}.png`);
+      await page.close();
       console.log(file);
     }
-    await context.close();
   }
   await browser.close();
 } finally {

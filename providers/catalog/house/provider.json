@@ -1,0 +1,20 @@
+{
+  "$schema": "../schema/provider.json",
+  "id": "house",
+  "name": "House",
+  "summary": "Linux x64 runners for GitHub Actions, a fresh VM per job that's deleted when the job ends, billed by the second.",
+  "labels": "house-small, house, house-large, house-xlarge",
+  "example": "house",
+  "setup": "Pay for a House plan ($20 a month or more; the trial doesn't include CI), then open CI in its dashboard and choose Connect GitHub to install its GitHub App on your organization or personal account.",
+  "dashboardUrl": "https://app.house.dev/dashboard/ci",
+  "docsUrl": "https://docs.house.dev/ci",
+  "hidden": true,
+  "billedBySecond": {
+    "source": "https://docs.house.dev/ci#sizes-and-prices"
+  },
+  "routing": {
+    "labelPrefixes": ["house-", "house/"],
+    "appSlug": "^house-dev-ci(-for-organizations)?$",
+    "skipsPublicRepos": true
+  }
+}

@@ -102,7 +102,7 @@ export async function estimateJobCost(
         costMicros: charged,
         costBasis: COST_BASIS.receipt,
       };
-    const price = await labelPrice(db, sandbox.label);
+    const price = await labelPrice(db, labels, sandbox.provider);
     const seconds = price ? billableSeconds(Math.ceil(runMs / 1000), price) : 0;
     return {
       usageType: USAGE_TYPE.credits,

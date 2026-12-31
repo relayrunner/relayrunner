@@ -29,6 +29,7 @@
     "beam": ["beam-"],
     "bead": ["bead-"],
     "quietrobot": ["quietrobot-"],
-    "zipline": ["zipline-"]
+    "zipline": ["zipline-"],
+    "house": ["house-", "house/"]
   }
 }

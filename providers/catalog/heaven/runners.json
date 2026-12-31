@@ -6,13 +6,13 @@
       "platform": "linux",
       "runners": [
         {
-          "label": "heaven-2vcpu-ubuntu-2404"
+          "label": "heaven-small"
         },
         {
-          "label": "heaven-4vcpu-ubuntu-2404"
+          "label": "heaven-medium"
         },
         {
-          "label": "heaven-8vcpu-ubuntu-2404"
+          "label": "heaven-large"
         }
       ]
     }
@@ -37,10 +37,10 @@
   },
   "auto": {
     "linux": {
-      "2": "heaven-2vcpu-ubuntu-2404",
-      "4": "heaven-4vcpu-ubuntu-2404",
-      "8": "heaven-8vcpu-ubuntu-2404"
+      "2": "heaven-small",
+      "4": "heaven-medium",
+      "8": "heaven-large"
     }
   },
-  "quote": "heaven-2vcpu-ubuntu-2404"
+  "quote": "heaven-small"
 }

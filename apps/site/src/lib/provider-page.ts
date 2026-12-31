@@ -354,4 +354,5 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   jog: "Needs prepaid credit and a private repo",
   bead: "Needs prepaid credit",
   zipline: "Needs a GitHub organization",
+  house: "Needs House's $20 plan or higher and a private repo",
 };

@@ -37,6 +37,7 @@ import {
   spendLimitedJob,
   spendLimitProvider,
 } from "./provider-spend-limits.ts";
+import { nativeCheckJobs } from "./native-check-jobs.ts";
 import {
   isBatchPick,
   requestRetry,
@@ -207,8 +208,7 @@ export async function retryRefusedRun(env: Env, message: WorkflowRunMessage): Pr
   const repo = repository.fullName;
   const listed = await attemptJobs(token, repo, run.id, run.runAttempt);
   // GitHub lists the jobs a re-run left alone too, under new ids.
-  const relays = listed.filter(isRelay);
-  const jobs = listed.filter((job) => !isRelay(job));
+  const jobs = listed.filter((job) => !onPickRunner(job));
   const suspects = Map.groupBy(jobs, maybeRefusedBy);
   suspects.delete(null);
   if (suspects.size === 0) return false;
@@ -251,6 +251,8 @@ export async function retryRefusedRun(env: Env, message: WorkflowRunMessage): Pr
   if (ours && picks.some((pick) => pick.runAttempt === run.runAttempt && pick.runner === null))
     return stop("no_runner");
 
+  const checks = await nativeCheckJobs(db, repository.id, run.id);
+  const relays = listed.filter((job) => onPickRunner(job) && !isOneOf(checks, job));
   const names = new Set(relays.map((job) => relayNameOf(job.name, null)));
   const movable: RefusedRelay[] = [];
   let batch = false;
@@ -294,7 +296,19 @@ export async function retryRefusedRun(env: Env, message: WorkflowRunMessage): Pr
   return true;
 }
 
-const isRelay = (job: AttemptJob) => usesRelayRunner(job.labels);
+// A relay or a native check.
+const onPickRunner = (job: AttemptJob) => usesRelayRunner(job.labels);
+
+// Whether a listed job is one of the native checks. One a re-run left alone has a new id, but the
+// name and the one-job runner it had.
+const isOneOf = (checks: Awaited<ReturnType<typeof nativeCheckJobs>>, job: AttemptJob) =>
+  checks.some(
+    (check) =>
+      check.id === job.id ||
+      (check.runnerName !== null &&
+        check.runnerName === job.runner_name &&
+        check.name === job.name),
+  );
 
 type Decision = Awaited<ReturnType<typeof runDecisions>>[number];
 

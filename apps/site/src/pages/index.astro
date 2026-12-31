@@ -243,19 +243,19 @@ const structuredData = {
       <!-- Dashboard: the picture opens the same page in the public demo -->
       <section class="section wrap" id="dashboard" aria-labelledby="dashboard-h">
         <div class="split-head">
-          <h2 id="dashboard-h">See every runner and queued job <span class="hl">in one place.</span></h2>
+          <h2 id="dashboard-h">See all your CI <span class="hl">on one page.</span></h2>
           <div>
             <p class="body">
-              Know what's running and waiting right now, how busy each runner is, and what needs
-              you.
+              Your own machines, GitHub and every runner cloud you use, with the jobs and spend
+              for each.
             </p>
             <a class="feature-link" href="/demo">Explore the demo →</a>
           </div>
         </div>
-        <a class="shot-link" href="/demo/runners" aria-label="Open the Runners page in the demo">
+        <a class="shot-link" href="/demo/overview" aria-label="Open the Overview page in the demo">
           <Screenshot
-            name="runners"
-            alt="The Runners page: running, idle and offline counts, a Needs attention list, jobs running now and queued, and each self-hosted runner."
+            name="overview"
+            alt="The Overview page for the past 30 days: jobs, median job time and queue wait, CI spend and what routing saved, with charts, each provider's share of jobs and spend, and the top signals."
           />
         </a>
       </section>
@@ -582,10 +582,10 @@ const structuredData = {
         <div class="feature-copy">
           <h2>Ask your agent <span class="hl">about your CI.</span></h2>
           <p class="body">
-            Connect the MCP server to Claude, Cursor or VS Code. Your agent sees your runners, runs,
+            Connect the <a href="/docs/reference/mcp">MCP server</a> to Claude, Cursor or VS Code. Your agent sees your runners, runs,
             failures and usage. Where you allow it, it can also change the runner order, pause a runner or set a job's size.
           </p>
-          <a class="feature-link" href="/docs/reference/mcp">MCP server →</a>
+          <a class="feature-link" href="/docs/get-started/agents">Choose a task for your agent →</a>
         </div>
       </section>
 

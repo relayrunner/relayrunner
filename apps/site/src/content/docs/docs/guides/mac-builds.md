@@ -8,7 +8,17 @@ head:
     content: "Run macOS and iOS builds on your own Mac | RelayRunner"
 ---
 
-macOS minutes on GitHub cost about ten times Linux minutes, so iOS and Mac builds are often most of a CI bill. A Mac mini or the MacBook you already use can run the same jobs for free.
+macOS minutes on GitHub cost about ten times Linux minutes, so iOS and Mac builds are often most of a CI bill. A Mac mini or MacBook can run compatible jobs from trusted private repositories without consuming GitHub-hosted minutes.
+
+## Ask an agent to review the workflow
+
+```text
+Read https://relayrunner.dev/docs/guides/mac-builds.md.
+Find an unsigned simulator test that could run on my Mac mini. Compare
+Xcode, SDK, simulator runtime and architecture with the hosted Mac.
+Leave signing, keychain access and deployment jobs out of the trial.
+Use read-only evidence. Don't change settings, edit files or start jobs.
+```
 
 ## 1. Connect the Mac
 

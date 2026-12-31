@@ -154,6 +154,8 @@ export function llmsIndex(all: DocsEntry[], site: URL) {
     "",
     "It isn't a CI system or a runner host itself: workflows stay on GitHub Actions.",
     "",
+    `Before installing anything, [choose a task](${abs("/docs/get-started/agents.md")}), [audit CI costs](${abs("/docs/guides/ci-cost-audit.md")}) or [compare hosted runners](${abs("/docs/guides/multiple-providers.md")}). For [automatic fallback](${abs("/docs/guides/self-hosted-fallback.md")}), first confirm the repository is private and both targets can safely run the job.`,
+    "",
     "**How an agent should use it:**",
     "",
     "- Install the agent skills with `npx skills add relayrunner/relayrunner`: one for the CLI, one for routing a repo's jobs, one for the MCP server.",

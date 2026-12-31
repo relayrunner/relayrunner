@@ -82,7 +82,7 @@
         "cpus": 2,
         "memory_gib": 4
       },
-      "labels": ["heaven-2vcpu", "heaven-2vcpu-ubuntu-2404"],
+      "labels": ["heaven-small", "heaven-2vcpu", "heaven-2vcpu-ubuntu-2404"],
       "from": "2026-12-16",
       "source": "https://heaven.dev/docs/spending",
       "note": "Heaven Runtime, billed per second. List price $0.018 an hour."
@@ -99,7 +99,7 @@
         "cpus": 4,
         "memory_gib": 8
       },
-      "labels": ["heaven-4vcpu", "heaven-4vcpu-ubuntu-2404"],
+      "labels": ["heaven-medium", "heaven-4vcpu", "heaven-4vcpu-ubuntu-2404"],
       "from": "2026-12-16",
       "source": "https://heaven.dev/docs/spending",
       "note": "List price $0.0324 an hour."
@@ -116,10 +116,27 @@
         "cpus": 8,
         "memory_gib": 16
       },
-      "labels": ["heaven-8vcpu", "heaven-8vcpu-ubuntu-2404"],
+      "labels": ["heaven-large", "heaven-8vcpu", "heaven-8vcpu-ubuntu-2404"],
       "from": "2026-12-16",
       "source": "https://heaven.dev/docs/spending",
       "note": "List price $0.0648 an hour."
+    },
+    {
+      "rate": "heaven-2vcpu",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00027",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["heaven-small", "heaven-2vcpu", "heaven-2vcpu-ubuntu-2404"],
+      "from": "2026-12-20",
+      "source": "https://heaven.dev/docs/spending",
+      "note": "List price $0.0162 an hour."
     }
   ]
 }

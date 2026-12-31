@@ -9,7 +9,7 @@ import { and, eq, isNull, ne, or, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { workflowJobStatus } from "../github/actions-api.ts";
 import { startedJobStatus } from "../ingest/jobs.ts";
-import { routeLabel } from "./labels.ts";
+import { routeLabel, sameJobName } from "./labels.ts";
 
 // How long a machine may be gone before a job sent to it and not yet started goes elsewhere. A
 // deploy reconnects every machine within seconds, and a short Wi-Fi drop keeps the runner itself
@@ -41,6 +41,9 @@ export const MAX_END_TRIES = 3;
 // could take it (Router.checkAdded).
 // `shared_relay`: a `not_routable` or `orphaned` job that isn't the only one in its run on its label.
 // The label's one runner went to another job (endReason).
+//
+// A job ended for any other reason has its relay re-run once its run finishes (ProviderTakeover), so
+// it picks a runner again.
 export type StrandedReason =
   | "no_machine"
   | "runner_failed"
@@ -50,41 +53,62 @@ export type StrandedReason =
   | "not_started"
   | "shared_relay";
 
-// The error the ended job shows on its run. Retries read it back (strandedJob) as a runner failure:
+// The error the ended job shows on its run. Retries read it back (strandedReason) as a runner failure:
 // a retry re-runs the run's relay, which picks a runner again, so it doesn't hit the same dead end.
-// Most messages end with how to recover: "Re-run failed jobs" reuses the run's old relay pick,
-// while "Re-run all jobs" runs the relay again so it picks a runner that can take the job now.
-// Jobs that share a relay need a workflow change instead.
-const RECOVER =
-  'To recover, use "Re-run all jobs" so the relay picks a new runner. "Re-run failed jobs" can hit the same problem.';
-
-export const STRANDED_MESSAGES: Record<StrandedReason, string> = {
-  no_machine: `No machine that can take this job was online for 5 minutes, so it stopped waiting. ${RECOVER}`,
-  runner_failed: `This job's runner failed to start on the machines it was sent to. ${RECOVER}`,
-  not_routable: `RelayRunner couldn't route this job again. ${RECOVER}`,
-  orphaned: `RelayRunner lost track of this job before a runner took it. ${RECOVER}`,
-  paused: `The runner this job was sent to was paused before the job started. ${RECOVER}`,
-  not_started:
-    "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it and is re-running the relay to pick another runner.",
-  shared_relay:
-    "Several jobs in this run share one relay's output, but the runner it picked takes only one job. Give each job its own relay. For a matrix, see https://relayrunner.dev/docs/reference/troubleshooting#only-the-first-job-ran",
+const ENDED: Record<Exclude<StrandedReason, "shared_relay">, string> = {
+  no_machine: "No machine that can take this job was online for 5 minutes, so it stopped waiting.",
+  runner_failed: "This job's runner failed to start on the machines it was sent to.",
+  not_routable: "RelayRunner couldn't route this job again.",
+  orphaned: "RelayRunner lost track of this job before a runner took it.",
+  paused: "The runner this job was sent to was paused before the job started.",
+  not_started: "The runner this job was sent to didn't start it within 5 minutes.",
 };
 
-// Messages earlier versions wrote, so retries still recognize jobs ended before the wording changed.
-const EARLIER_MESSAGES = [
-  `No machine could take this job. The machine it was sent to went offline before the job started. ${RECOVER}`,
-  "No machine could take this job. The machine it was sent to went offline before the job started.",
-  "This job's runner failed to start on the machines it was sent to.",
-  "RelayRunner couldn't route this job again. Re-run all jobs so the relay picks a runner.",
-  "RelayRunner lost track of this job before a runner took it. Re-run all jobs so the relay picks a runner.",
+// "Re-run failed jobs" reuses the run's old relay pick, while "Re-run all jobs" runs the relay again
+// so it picks a runner that can take the job now.
+const RECOVER =
+  'To recover, use "Re-run all jobs" so the relay picks a new runner. "Re-run failed jobs" can hit the same problem.';
+const RERUNS =
+  "Once the run finishes, RelayRunner re-runs the relay to pick another runner, so you don't need to do anything.";
+
+// Jobs that share a relay need a workflow change instead.
+const SHARED_RELAY =
+  "Several jobs in this run share one relay's output, but the runner it picked takes only one job. Give each job its own relay. For a matrix, see https://relayrunner.dev/docs/reference/troubleshooting#only-the-first-job-ran";
+
+/** The error a job ends with. `rerun`: its relay is re-run once the run finishes. */
+export const strandedMessage = (reason: StrandedReason, rerun = false) =>
+  reason === "shared_relay" ? SHARED_RELAY : `${ENDED[reason]} ${rerun ? RERUNS : RECOVER}`;
+
+// How messages earlier versions wrote start, so retries still recognize jobs ended before the wording
+// changed.
+const EARLIER: [StrandedReason, string][] = [
+  ["no_machine", "No machine could take this job."],
+  [
+    "not_started",
+    "The runner this job was sent to didn't start it within 5 minutes, so RelayRunner ended it",
+  ],
 ];
 
-/** Whether GitHub's annotations on a job say it ended here because no runner could take it. */
-export const strandedJob = (messages: string[]) =>
-  messages.some(
-    (message) =>
-      Object.values(STRANDED_MESSAGES).includes(message) || EARLIER_MESSAGES.includes(message),
-  );
+/**
+ * Why a job ended here because no runner could take it, from GitHub's annotations on it. Null when
+ * they don't say it did.
+ */
+export function strandedReason(messages: string[]): StrandedReason | null {
+  const starts = [
+    ...(Object.entries(ENDED) as [StrandedReason, string][]),
+    ...EARLIER,
+    ["shared_relay", SHARED_RELAY] as const,
+  ];
+  const said = starts.find(([, start]) => messages.some((message) => message.startsWith(start)));
+  return said?.[0] ?? null;
+}
+
+/**
+ * Whether a job ended for this reason should try another runner first. The Router losing track of a
+ * job, or jobs sharing a relay, says nothing about the runner it was meant for.
+ */
+export const runnerAtFault = (reason: StrandedReason) =>
+  !["not_routable", "orphaned", "shared_relay"].includes(reason);
 
 /**
  * Whether a job is still waiting for a runner: not started by its webhooks, and queued as GitHub
@@ -147,6 +171,54 @@ export async function endReason(
  */
 export function strandedJobName(routeId: string, jobId: number, tries = 1) {
   return tries > 1 ? `${routeId}:${jobId}:${tries}` : `${routeId}:${jobId}`;
+}
+
+/** What StrandedJob needs to know of the job its runner took to re-run its relay. */
+export interface TakenJob {
+  id: number;
+  name: string;
+  workflow: string | null;
+  repo: string;
+  repositoryId: number;
+  runId: number;
+  runAttempt: number;
+}
+
+/**
+ * The job a StrandedJob's runner took. GitHub can hand it any job on the label, and an added
+ * runner's label can have jobs of several runs, so the claimed job's own run and name decide. Null
+ * when it isn't stored yet, or its name fits several.
+ */
+export async function takenJob(
+  db: Db,
+  { jobId, label }: { jobId: number; label: string },
+  claimed: { runId: number; runAttempt: number; name: string } | null,
+): Promise<TakenJob | null> {
+  const table = schema.workflowJob;
+  const jobs = await db
+    .select({
+      id: table.id,
+      name: table.name,
+      workflow: table.workflowName,
+      repo: table.repositoryFullName,
+      repositoryId: table.repositoryId,
+      runId: table.runId,
+      runAttempt: table.runAttempt,
+    })
+    .from(table)
+    .where(
+      claimed
+        ? and(
+            eq(table.runId, claimed.runId),
+            eq(table.kind, "job"),
+            eq(table.runAttempt, claimed.runAttempt),
+            sql`lower(${table.labels}) like ${`%"${label.toLowerCase()}"%`}`,
+          )
+        : eq(table.id, jobId),
+    );
+  const named = claimed ? jobs.filter((job) => sameJobName(claimed.name, job.name)) : jobs;
+  const [job, ...others] = named;
+  return job && others.length === 0 ? job : null;
 }
 
 const STRANDED_RUNNER_PREFIX = "relayrunner-end-";

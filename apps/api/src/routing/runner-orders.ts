@@ -15,8 +15,11 @@ import {
   type RunnerOrder,
   type RunnerKey,
 } from "@relayrunner/runner-order";
+import { BALANCE_KEY } from "@relayrunner/providers";
+import { isLeaseProvider } from "@relayrunner/providers/sandbox";
 import { and, asc, count, eq, inArray, type SQL } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
+import { isInternalWorkspace } from "../operator/internal-workspaces.ts";
 import { sha256Hex } from "../sha256.ts";
 
 /** Where an order came from: the workspace's, the repository's own, or a router config's. */
@@ -36,13 +39,29 @@ export interface MissingRouterConfig {
   missing: string;
 }
 
+// `router: balance:<provider>`. A router config's name can't hold a colon, so it's never one of those.
+const BALANCE_TEST = "balance:";
+
+/**
+ * The one Balance provider a relay's `router: balance:<provider>` sends its job to, or null for any
+ * other name. Operators try a provider this way before its Balance switch is on. Only our own
+ * workspaces may ask (jobRunnerOrder).
+ */
+export function balanceTestProvider(name: string | null | undefined): string | null {
+  const asked = name?.trim().toLowerCase();
+  if (!asked?.startsWith(BALANCE_TEST)) return null;
+  const provider = asked.slice(BALANCE_TEST.length);
+  return isLeaseProvider(provider) ? provider : null;
+}
+
 const own = schema.repoRunnerOrder;
 const named = schema.routerConfig;
 
 /**
  * The order a job walks: its relay's router config's (`router: <name>`), or else its
  * repository's own, or else the workspace's. `{ missing }` when it asked for a name the workspace
- * doesn't have, since walking another order could put its jobs where they were kept from.
+ * doesn't have, since walking another order could put its jobs where they were kept from. In our own
+ * workspaces, `balance:<provider>` walks only the Balance step (balanceTestProvider).
  */
 export async function jobRunnerOrder(
   db: Db,
@@ -51,6 +70,14 @@ export async function jobRunnerOrder(
   name?: string | null,
 ): Promise<ResolvedRunnerOrder | MissingRouterConfig> {
   if (!name) return resolveRunnerOrder(db, workspaceId, repositoryId);
+  const tested = balanceTestProvider(name);
+  if (tested && (await isInternalWorkspace(db, workspaceId)))
+    return {
+      order: { steps: [{ key: BALANCE_KEY }] },
+      scope: "router",
+      stored: null,
+      name: BALANCE_TEST + tested,
+    };
   // A name no order can have is missing without a lookup.
   const valid = routerNameOf(name);
   return (valid && (await routerConfigOrder(db, workspaceId, valid))) || { missing: name };

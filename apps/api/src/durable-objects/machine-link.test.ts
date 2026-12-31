@@ -41,7 +41,8 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
 
 // The runner minted for a job sent to the machine: tests can act while it's minted.
 const minting = vi.hoisted(() => ({ during: vi.fn() }));
-vi.mock("../routing/machine-runner.ts", () => ({
+vi.mock("../routing/machine-runner.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../routing/machine-runner.ts")>()),
   mintMachineRunner: async () => {
     await minting.during();
     return {
@@ -178,6 +179,18 @@ describe("MachineLink: jobs that never reach their runner", () => {
     expect(await connecting({ jobId: 43 })).toBe(false);
     expect(await connecting({ ended: true })).toBe(false);
     expect(await connecting({ runnerGone: true })).toBe(false);
+  });
+
+  test("a job being registered or handed back counts as here only while it is", async () => {
+    const registering = (at: number) => ({ at, machineId: "m1", installationId: 7 });
+    const connecting = (marker: object) => {
+      state.data.set("sent:r1", { workspaceId: "w1", jobId: 42, ...marker });
+      return link.connecting("r1", 42);
+    };
+    expect(await connecting({ registering: registering(Date.now()) })).toBe(true);
+    expect(await connecting({ registering: registering(0) })).toBe(false);
+    expect(await connecting(sent({ returning: true }))).toBe(false);
+    expect(await link.stillSent("r1", 42)).toBe(false);
   });
 
   test("a runner still connected to GitHub keeps the job", async () => {
@@ -872,6 +885,18 @@ describe("MachineLink: jobs GitHub says are over", () => {
       expect(told).toEqual(["requeued"]);
       // It never stops the runner, so the job doesn't wait for that.
       expect(await link.reserve({ routeId: "r1", workspaceId: "w1" })).toBe(true);
+    });
+
+    test("the CLI saying it started confirms a send whose confirmation was lost", async () => {
+      const ws = socket(true);
+      const checkAt = Date.now() + 30_000;
+      const { link, state } = await hung(ws, { checkAt, claimAt: checkAt + 60_000 });
+      const started = { ...failed, state: "started" };
+      await link.webSocketMessage(ws as never, JSON.stringify(started));
+      expect(state.data.get("sent:r1")).toMatchObject({
+        checkAt: undefined,
+        claimAt: expect.any(Number),
+      });
     });
 
     test("a runner that never connects gives up its job and is stopped, with the machine online", async () => {
