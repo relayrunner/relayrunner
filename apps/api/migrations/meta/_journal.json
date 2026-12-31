@@ -1233,6 +1233,13 @@
       "when": 1800230400000,
       "tag": "20270118000000_balance_hold_vcpus",
       "breakpoints": true
+    },
+    {
+      "idx": 176,
+      "version": "6",
+      "when": 1800316800000,
+      "tag": "20270119000000_receipt_amount_index",
+      "breakpoints": true
     }
   ]
 }
