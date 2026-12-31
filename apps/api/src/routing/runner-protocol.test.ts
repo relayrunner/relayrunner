@@ -270,7 +270,10 @@ describe("complete when GitHub doesn't take it at once", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     vi.useFakeTimers();
   });
-  afterEach(() => vi.useRealTimers());
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
 
   // Completes a job just claimed. `respond` answers the nth completion (from 0).
   async function complete(
