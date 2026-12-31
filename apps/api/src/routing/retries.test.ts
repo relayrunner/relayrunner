@@ -562,6 +562,18 @@ describe("retryFailedRun", () => {
       return { runId, machineId };
     }
 
+    test("doesn't re-run another job with the relay's name", async () => {
+      const ws = await setup(null);
+      const { runId } = await rerunOnAddedRunner(ws);
+      const [relay, ...jobs] = githubJobs.get(runId)!;
+      githubJobs.set(runId, [{ ...relay, id: runId + 9, runner_name: "gbx-1" }, relay!, ...jobs]);
+      const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
+      await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
+      // The run's jobs are only read once: a second read that failed would leave the job as it is.
+      expect(calls.filter((call) => call.endsWith("/jobs"))).toHaveLength(1);
+    });
+
     test("re-runs the relay on another runner when the runner's disk is full, retries off", async () => {
       const ws = await setup(null);
       const { runId, machineId } = await rerunOnAddedRunner(ws);

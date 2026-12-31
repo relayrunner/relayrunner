@@ -749,6 +749,43 @@ describe("ProviderTakeover", () => {
       },
     );
 
+    // Attempt 2, started by another re-run, lists the jobs it left alone again under new ids.
+    const inNextAttempt = async (jobs: { name: string; runner_name: string }[]) => {
+      await env.DB.prepare(
+        `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id, run_attempt, name, kind, status, labels, head_sha, github_created_at, created_at, updated_at) values (50, 7, 1, 'acme/app', 9, 1, 'build', 'job', 'completed', '["groundbox-2vcpu"]', 'abc', ?1, ?1, ?1)`,
+      )
+        .bind(Date.now())
+        .run();
+      github.rerunJob.mockResolvedValue(null);
+      github.currentRunAttempt.mockResolvedValue(2);
+      github.workflowJobRunner.mockResolvedValue({
+        status: "completed",
+        runnerName: "relayrunner-move-77",
+      });
+      await takeover.alarm();
+      github.attemptJobs.mockResolvedValue(
+        jobs.map((job, index) => ({ id: 60 + index, run_attempt: 2, ...job })),
+      );
+      await takeover.alarm();
+    };
+
+    test("leaves the jobs their own takeover ended, in a later attempt too", async () => {
+      await inNextAttempt([
+        { name: "build", runner_name: "relayrunner-move-50" },
+        { name: "test", runner_name: "relayrunner-move-77" },
+      ]);
+      expect(github.rerunFailedJobs).not.toHaveBeenCalled();
+      expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 61);
+    });
+
+    test("isn't mixed up with another job of the same name", async () => {
+      await inNextAttempt([
+        { name: "test", runner_name: "gbx-1" },
+        { name: "test", runner_name: "relayrunner-move-77" },
+      ]);
+      expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 61);
+    });
+
     test("tries again when GitHub answers 5xx", async () => {
       github.rerunJob.mockResolvedValueOnce("502: Bad gateway").mockResolvedValueOnce(null);
       await takeover.alarm();

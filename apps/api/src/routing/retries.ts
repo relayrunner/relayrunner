@@ -154,14 +154,8 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   const [first] = routed.legs;
   if (!enabled && !bypassed) return;
 
-  const jobs = await failedRoutedJobs(
-    db,
-    token,
-    repository.fullName,
-    run.id,
-    run.runAttempt,
-    routed.legs,
-  );
+  const listed = await attemptJobs(token, repository.fullName, run.id, run.runAttempt);
+  const jobs = await failedRoutedJobs(db, listed, run.runAttempt, routed.legs);
   const annotations = annotationsOf(token, repository.fullName, jobs);
   let skipped: Found = null;
   if (bypassed)
@@ -205,35 +199,46 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     runner,
     failedStep: leg.step,
     label: leg.label,
-    rerun: () => rerunEarlierJob(token, repository.fullName, run.id, run.runAttempt, routed.relay),
+    rerun: () => rerunEarlierJob(token, repository.fullName, run.runAttempt, routed.relay, listed),
   });
 }
 
 /** A job to re-run, as the attempt that ran it listed it. */
-type EarlierJob = Pick<AttemptJob, "id" | "name"> & { runAttempt: number };
+type EarlierJob = Pick<AttemptJob, "id" | "name"> & {
+  runAttempt: number;
+  runnerName: string | null;
+};
 
 /**
  * Re-runs a job that the run's current attempt (`runAttempt`) or an earlier one ran. GitHub refuses
- * a job id of an earlier attempt, and lists a job a re-run left alone again under a new id.
+ * a job id of an earlier attempt, and lists a job a re-run left alone again under a new id, with the
+ * runner it had. Several jobs can share a name, so without one clear match the earlier id goes to
+ * GitHub, which refuses it, rather than another job's. `listed`: the current attempt's jobs.
  */
 export async function rerunEarlierJob(
   token: string,
   repo: string,
-  runId: number,
   runAttempt: number,
   job: EarlierJob,
+  listed: AttemptJob[],
 ): Promise<string | null> {
   if (job.runAttempt === runAttempt) return rerunJob(token, repo, job.id);
-  const listed = await attemptJobs(token, repo, runId, runAttempt);
-  const current = listed.find((each) => each.name === job.name);
-  return rerunJob(token, repo, current?.id ?? job.id);
+  const named = listed.filter((each) => each.name === job.name);
+  const same = named.filter((each) => (each.runner_name || null) === job.runnerName);
+  const [current, ...others] = named.length > 1 ? same : named;
+  return rerunJob(token, repo, current && others.length === 0 ? current.id : job.id);
 }
 
 /** A relay by its job id, or null when it isn't stored. */
 export async function relayJob(db: Db, id: number): Promise<EarlierJob | null> {
   const { workflowJob } = schema;
   const [relay] = await db
-    .select({ id: workflowJob.id, name: workflowJob.name, runAttempt: workflowJob.runAttempt })
+    .select({
+      id: workflowJob.id,
+      name: workflowJob.name,
+      runAttempt: workflowJob.runAttempt,
+      runnerName: workflowJob.runnerName,
+    })
     .from(workflowJob)
     .where(eq(workflowJob.id, id))
     .limit(1);
@@ -335,6 +340,7 @@ async function runPicks(db: Db, repositoryId: number, runId: number, runAttempt:
         runAttempt: schema.workflowJob.runAttempt,
         conclusion: schema.workflowJob.conclusion,
         name: schema.workflowJob.name,
+        runnerName: schema.workflowJob.runnerName,
       })
       .from(schema.workflowJob)
       .where(
@@ -500,21 +506,19 @@ export async function missedRelay(
 }
 
 /**
- * The attempt's failed jobs that the pick placed, read from GitHub: the run's `completed` webhook
+ * The attempt's failed jobs that the pick placed, as GitHub lists them: the run's `completed` webhook
  * can be handled before the failed job's own, so the jobs table may not have it yet. A job on a
  * machine's route carries its `rr-` label; the machine comes from the jobs table, which has it
  * since the job started.
  */
 async function failedRoutedJobs(
   db: Db,
-  token: string,
-  repo: string,
-  runId: number,
+  listed: AttemptJob[],
   runAttempt: number,
   legs: Leg[],
 ): Promise<FailedJob[]> {
   const legOf = (labels: string[]) => legs.find((leg) => labels.includes(leg.label));
-  const failed = (await attemptJobs(token, repo, runId, runAttempt)).filter(
+  const failed = listed.filter(
     (job) =>
       job.run_attempt === runAttempt &&
       job.conclusion === "failure" &&
