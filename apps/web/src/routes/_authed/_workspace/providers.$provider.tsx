@@ -76,18 +76,14 @@ import { EvaluationsTab } from "@/features/provider/evaluations-tab";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { UsageMethods } from "@/features/provider/usage-methods";
 import { DirectionA } from "@/features/provider-proto/a";
-import { DirectionB } from "@/features/provider-proto/b";
-import { DirectionC } from "@/features/provider-proto/c";
 import { EvaluateButton, type ProtoProps } from "@/features/provider-proto/shared";
 
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
-// The prototype's directions (?v=), and today's page to compare with.
+// The prototype (?v=a), and today's page to compare with.
 const DIRECTIONS = [
-  { value: "a", label: "A", body: DirectionA },
-  { value: "b", label: "B", body: DirectionB },
-  { value: "c", label: "C", body: DirectionC },
+  { value: "a", label: "New", body: DirectionA },
   { value: "today", label: "Today", body: null },
 ] as const;
 type Direction = (typeof DIRECTIONS)[number]["value"];
@@ -243,7 +239,6 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
       range,
       rangePicker: <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />,
       fresh: notSetUp,
-      evaluable,
       manager,
       status,
       stepCount: setup?.steps.length ?? 0,
@@ -282,12 +277,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
           <ArrowLeftIcon aria-hidden className="size-4" />
           Providers
         </Link>
-        <header
-          className={cn(
-            "flex items-center justify-between gap-3",
-            direction.value === "b" && "max-w-4xl",
-          )}
-        >
+        <header className="flex items-center justify-between gap-3">
           <div className="flex min-w-0 items-center gap-3">
             <span className={cn(TILE, "size-11 rounded-[10px] [&_svg]:scale-150", tile)}>
               {icon}

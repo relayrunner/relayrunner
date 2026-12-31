@@ -1,115 +1,42 @@
-// Prototype lists shared by the three directions: workflows with their evaluations, machines, plans.
+// Prototype lists: workflows, machines, plans.
 import { providerPlans } from "@relayrunner/providers";
 import { minuteText } from "@relayrunner/providers/runner-table";
-import { Link } from "@tanstack/react-router";
-import { LoaderCircleIcon } from "lucide-react";
 import { useState } from "react";
 import { PLATFORM_COLORS } from "@/components/machine-prices";
 import { WorkflowLink } from "@/components/workflow-link";
-import { ACTIVE_STATES, type RecentEvaluation } from "@/lib/evaluations";
 import { medianText } from "@/lib/job-times";
 import type { ProviderReport } from "@/lib/providers";
 import { costText } from "@/lib/providers";
 import { cn, count } from "@/lib/utils";
-import { Change, machineTitle, reportRow, type Used } from "./shared";
+import { machineTitle, reportRow, type Used } from "./shared";
 
 const TH =
   "py-2 pl-4 text-right whitespace-nowrap text-xs font-normal text-muted-foreground first:pl-0 first:text-left";
 const TD = "py-2.5 pl-4 text-right whitespace-nowrap tabular-nums first:pl-0 first:text-left";
 const PHONE = "hidden @min-[34rem]/list:table-cell";
 
-type Row = {
-  repository: string;
-  workflow: string | null;
-  jobs: number;
-  evaluation?: RecentEvaluation;
-};
-
-/** The workflows that ran here and the ones evaluated here, as one list. */
-function workflowRows(report: ProviderReport, evaluations: RecentEvaluation[]): Row[] {
-  const rows = new Map<string, Row>();
-  for (const w of report.workflows) rows.set(`${w.repository}/${w.workflow}`, { ...w });
-  // Newest first, so the first one kept is the latest.
-  for (const e of evaluations) {
-    const workflow = e.workflow ?? e.workflowPath.split("/").pop()!;
-    const key = `${e.repository}/${workflow}`;
-    const row = rows.get(key) ?? { repository: e.repository, workflow, jobs: 0 };
-    if (!row.evaluation) rows.set(key, { ...row, evaluation: e });
-  }
-  return [...rows.values()];
-}
-
-export function Workflows({
-  report,
-  evaluations,
-  evaluable,
-}: {
-  report: ProviderReport;
-  evaluations: RecentEvaluation[];
-  evaluable: boolean;
-}) {
-  const rows = workflowRows(report, evaluations);
-  if (!rows.length) return null;
-  const any = evaluable && rows.some((r) => r.evaluation);
+/** The workflows whose jobs ran here most. */
+export function Workflows({ report }: { report: ProviderReport }) {
   return (
-    <div className="@container/list">
-      <table className="w-full text-sm">
-        <thead>
-          <tr className="border-b">
-            <th className={TH}>Workflow</th>
-            <th className={TH}>Jobs</th>
-            {any && <th className={TH}>Evaluated time</th>}
-            {any && <th className={cn(TH, PHONE)}>Evaluated cost</th>}
+    <table className="w-full text-sm">
+      <thead>
+        <tr className="border-b">
+          <th className={TH}>Workflow</th>
+          <th className={TH}>Jobs</th>
+        </tr>
+      </thead>
+      <tbody>
+        {report.workflows.map(({ repository, workflow, jobs }) => (
+          <tr key={`${repository}/${workflow}`} className="border-b last:border-0">
+            <td className={cn(TD, "w-full max-w-0 truncate")}>
+              <WorkflowLink repository={repository} workflow={workflow} />
+              <span className="ml-2 text-xs text-muted-foreground">{repository}</span>
+            </td>
+            <td className={TD}>{count(jobs)}</td>
           </tr>
-        </thead>
-        <tbody>
-          {rows.map(({ repository, workflow, jobs, evaluation: e }) => {
-            const running = e && ACTIVE_STATES.includes(e.state);
-            return (
-              <tr key={`${repository}/${workflow}`} className="border-b last:border-0">
-                <td className={cn(TD, "w-full max-w-0 truncate")}>
-                  <WorkflowLink repository={repository} workflow={workflow} />
-                  <span className="ml-2 text-xs text-muted-foreground">{repository}</span>
-                </td>
-                <td className={cn(TD, "text-muted-foreground")}>{jobs ? count(jobs) : "—"}</td>
-                {any && (
-                  <td className={TD}>
-                    {!e ? (
-                      <span className="text-muted-foreground">—</span>
-                    ) : (
-                      <Link
-                        to="/providers/$provider/evaluate"
-                        params={{ provider: e.provider }}
-                        search={{ id: e.id }}
-                        className="hover:underline"
-                      >
-                        {running ? (
-                          <span className="inline-flex items-center gap-1.5 text-run">
-                            <LoaderCircleIcon aria-hidden className="size-3.5 animate-spin" />
-                            Run {e.attempt} of {e.runs}
-                          </span>
-                        ) : (
-                          <Change now={e.ms} before={e.baselineMs} />
-                        )}
-                      </Link>
-                    )}
-                  </td>
-                )}
-                {any && (
-                  <td className={cn(TD, PHONE)}>
-                    {e && !running ? (
-                      <Change now={e.usd} before={e.baselineUsd} />
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </td>
-                )}
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-    </div>
+        ))}
+      </tbody>
+    </table>
   );
 }
 

@@ -19,18 +19,15 @@ import {
   type ProtoProps,
   SetupSteps,
   UsageChart,
-  useEvaluations,
   useFacts,
   useTrends,
 } from "./shared";
 
 export function DirectionA(props: ProtoProps) {
-  const { report, range, rangePicker, fresh, evaluable, catalog, reconnect, manager } = props;
+  const { report, range, rangePicker, fresh, catalog, reconnect, manager } = props;
   const { provider } = report;
   const machines = machinesOf({ report, catalog });
-  const evaluations = useEvaluations(provider, evaluable);
   const facts = useFacts(props);
-  const rows = report.workflows.length + evaluations.length;
   return (
     <div className="grid items-start gap-x-12 gap-y-10 @min-[60rem]/provider:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="grid min-w-0 gap-10">
@@ -53,9 +50,9 @@ export function DirectionA(props: ProtoProps) {
             <MachineList report={report} machines={machines} />
           </Section>
         )}
-        {rows > 0 && (
+        {report.workflows.length > 0 && (
           <Section title="Workflows">
-            <Workflows report={report} evaluations={evaluations} evaluable={evaluable} />
+            <Workflows report={report} />
           </Section>
         )}
       </div>

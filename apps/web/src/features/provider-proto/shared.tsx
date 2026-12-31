@@ -1,6 +1,5 @@
-// Prototype parts for the provider page without tabs (?v=a|b|c). Not for merging as is.
+// Prototype parts for the provider page without tabs (?v=a). Not for merging as is.
 import { providerPlans, runnerPlatform, runnerSize } from "@relayrunner/providers";
-import { minuteText } from "@relayrunner/providers/runner-table";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRightIcon, CheckIcon, CircleDashedIcon, FlaskConicalIcon } from "lucide-react";
@@ -13,7 +12,6 @@ import { StackedBars } from "@/components/stacked-bars";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import type { SetupStatus } from "@/features/provider/setup";
-import { getAllEvaluations, type RecentEvaluation } from "@/lib/evaluations";
 import { clock } from "@/lib/job-times";
 import { providerInfo } from "@/lib/provider-catalog";
 import { getProviderTrends, type ProviderTrends } from "@/lib/provider-trends";
@@ -30,7 +28,6 @@ export type ProtoProps = {
   rangePicker: ReactNode;
   /** Nothing ran here in the widest range. */
   fresh: boolean;
-  evaluable: boolean;
   manager: boolean;
   status: SetupStatus | undefined;
   stepCount: number;
@@ -92,13 +89,6 @@ export function reportRow(report: ReportOf, machine: Used) {
 
 export const machineTitle = (m: Used) => (m.size ? `${m.size.vcpus} vCPU` : (m.name ?? m.label));
 
-export function priceRange(machines: Used[]) {
-  const prices = machines.flatMap((m) => (m.usd ? [m.usd] : []));
-  if (!prices.length) return null;
-  const [low, high] = [Math.min(...prices), Math.max(...prices)];
-  return low === high ? minuteText(low) : `${minuteText(low)} to ${minuteText(high)}`;
-}
-
 export function useTrends(provider: string, range: TimeRange) {
   const [trends, setTrends] = useState<ProviderTrends | null>(null);
   useEffect(() => {
@@ -112,22 +102,6 @@ export function useTrends(provider: string, range: TimeRange) {
     };
   }, [provider, range]);
   return trends;
-}
-
-export function useEvaluations(provider: string, on: boolean) {
-  const [list, setList] = useState<RecentEvaluation[]>([]);
-  useEffect(() => {
-    if (!on) return;
-    let live = true;
-    getAllEvaluations(provider).then(
-      (page) => live && setList(page.evaluations),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [provider, on]);
-  return list;
 }
 
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200].map(
@@ -472,17 +446,5 @@ export function SetupSteps(props: ProtoProps & { wide?: boolean }) {
         </li>
       ))}
     </ol>
-  );
-}
-
-/** "17% less" than the workflow took before, with the direction coloured. */
-export function Change({ now, before }: { now: number | null; before: number | null }) {
-  if (now === null || !before) return <span className="text-muted-foreground">—</span>;
-  const pct = Math.round(((now - before) / before) * 100);
-  if (pct === 0) return <span className="text-muted-foreground">Same</span>;
-  return (
-    <span className={pct < 0 ? "text-go" : "text-run"}>
-      {Math.abs(pct)}% {pct < 0 ? "less" : "more"}
-    </span>
   );
 }
