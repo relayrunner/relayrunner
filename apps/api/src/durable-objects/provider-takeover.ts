@@ -14,7 +14,6 @@ import {
   attemptJobs,
   currentRunAttempt,
   rerunFailedJobs,
-  rerunJob,
   runAttemptStatus,
   runAttemptTriggeringActor,
   workflowJobRunner,
@@ -38,7 +37,7 @@ import {
   takeoverName,
 } from "../routing/provider-takeover.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
-import { missedRelay, retryOf } from "../routing/retries.ts";
+import { missedRelay, relayJob, rerunEarlierJob, retryOf } from "../routing/retries.ts";
 import { strandedRunnerName } from "../routing/stranded-jobs.ts";
 import { jobContext } from "../routing/routing.ts";
 import {
@@ -285,15 +284,26 @@ export class ProviderTakeover extends AppObject {
     }
     const endedIn = await this.ctx.storage.get<number>("endedIn");
     if (endedIn !== undefined) {
-      const jobs = await attemptJobs(token, work.repo, work.runId, work.runAttempt);
-      // GitHub lists a job the attempt didn't run again with its earlier attempt.
-      if (jobs.some((job) => job.name === work.jobName && job.run_attempt > endedIn))
+      const [ended, jobs] = await Promise.all([
+        workflowJobRunner(token, work.repo, work.jobId),
+        attemptJobs(token, work.repo, work.runId, work.runAttempt),
+      ]);
+      // GitHub also lists a job the attempt didn't run again: a new id, but the runner it had.
+      if (
+        jobs.some(
+          (job) => job.name === work.jobName && (job.runner_name || null) !== ended?.runnerName,
+        )
+      )
         return "already_rerun";
     }
     const kind = work.moved ? "runner_start" : "provider_missed";
     const db = createDb(this.env.DB);
     const kept = await this.ctx.storage.get<number>("relay");
-    const relay = kept ? { id: kept } : work.mistaken ? null : await relayToRerun(this.env, work);
+    const relay = kept
+      ? await relayJob(db, kept)
+      : work.mistaken
+        ? null
+        : await relayToRerun(this.env, work);
     // Which relay routed the job can't be told, or it routed several: no relay to re-run.
     if (!relay)
       return work.mistaken || (await this.ctx.storage.get<boolean>("endedByAnother"))
@@ -358,7 +368,7 @@ export class ProviderTakeover extends AppObject {
     let error: string | null;
     let down = false;
     try {
-      error = await rerunJob(token, work.repo, relay.id);
+      error = await rerunEarlierJob(token, work.repo, work.runId, work.runAttempt, relay);
     } catch (caught) {
       error = errorMessage(caught);
       down = isTransient(caught);
@@ -429,7 +439,11 @@ export class ProviderTakeover extends AppObject {
     const error =
       mistaken.length > 1
         ? await rerunFailedJobs(token, work.repo, work.runId)
-        : await rerunJob(token, work.repo, work.jobId);
+        : await rerunEarlierJob(token, work.repo, work.runId, work.runAttempt, {
+            id: work.jobId,
+            name: work.jobName,
+            runAttempt: (await this.ctx.storage.get<number>("endedIn")) ?? work.runAttempt,
+          });
     if (!error) return "rerun";
     if (isDown(error)) throw new Error(error);
     current = await currentAttempt(token, work);

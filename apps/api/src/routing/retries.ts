@@ -32,7 +32,7 @@ import { createDb, type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
 import { failureCauseOf } from "../ai/failure-cause.ts";
 import { aiAccess } from "../ai/settings.ts";
-import { attemptJobs, jobAnnotations, rerunJob } from "../github/actions-api.ts";
+import { type AttemptJob, attemptJobs, jobAnnotations, rerunJob } from "../github/actions-api.ts";
 import { appInstallationToken } from "../github/github-app.ts";
 import { failureDetails } from "../reports/job-failures.ts";
 import { loadRepoConfig } from "../checks/repo-config.ts";
@@ -205,8 +205,39 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     runner,
     failedStep: leg.step,
     label: leg.label,
-    rerun: () => rerunJob(token, repository.fullName, routed.relay.id),
+    rerun: () => rerunEarlierJob(token, repository.fullName, run.id, run.runAttempt, routed.relay),
   });
+}
+
+/** A job to re-run, as the attempt that ran it listed it. */
+type EarlierJob = Pick<AttemptJob, "id" | "name"> & { runAttempt: number };
+
+/**
+ * Re-runs a job that the run's current attempt (`runAttempt`) or an earlier one ran. GitHub refuses
+ * a job id of an earlier attempt, and lists a job a re-run left alone again under a new id.
+ */
+export async function rerunEarlierJob(
+  token: string,
+  repo: string,
+  runId: number,
+  runAttempt: number,
+  job: EarlierJob,
+): Promise<string | null> {
+  if (job.runAttempt === runAttempt) return rerunJob(token, repo, job.id);
+  const listed = await attemptJobs(token, repo, runId, runAttempt);
+  const current = listed.find((each) => each.name === job.name);
+  return rerunJob(token, repo, current?.id ?? job.id);
+}
+
+/** A relay by its job id, or null when it isn't stored. */
+export async function relayJob(db: Db, id: number): Promise<EarlierJob | null> {
+  const { workflowJob } = schema;
+  const [relay] = await db
+    .select({ id: workflowJob.id, name: workflowJob.name, runAttempt: workflowJob.runAttempt })
+    .from(workflowJob)
+    .where(eq(workflowJob.id, id))
+    .limit(1);
+  return relay ?? null;
 }
 
 /** A retry to ask GitHub for: the job that failed, where it ran, and the relay to pick again. */
@@ -452,23 +483,20 @@ export async function missedRelay(
   runId: number,
   runAttempt: number,
   label: string,
-): Promise<{ id: number } | null> {
+): Promise<EarlierJob | null> {
   const all = await runPicks(db, repositoryId, runId, runAttempt);
   const several = new Set(all.relays.map((job) => job.name)).size > 1;
-  if (several && all.decisions.every((pick) => pick.relay !== null)) {
-    const relay = relayByName(all, label);
-    return relay && { id: relay.id };
-  }
+  if (several && all.decisions.every((pick) => pick.relay !== null)) return relayByName(all, label);
   const picks = newestPicks(all);
   const single = singleRelay(picks);
-  if (single) return { id: single.relay.id };
+  if (single) return single.relay;
   const batch = reusedBatch(picks, runAttempt);
-  if (batch) return batch.legs.some((leg) => leg.label === label) ? { id: batch.relay.id } : null;
+  if (batch) return batch.legs.some((leg) => leg.label === label) ? batch.relay : null;
   const answered = picks.relays.filter((job) => job.conclusion === "success");
   const routed = picks.decisions.filter((pick) => pick.runner !== null);
   if (answered.length !== 1 || routed.length !== 1 || routed[0]!.runner !== label) return null;
   if (picks.decisions.some(isBatchPick)) return null;
-  return { id: answered[0]!.id };
+  return answered[0]!;
 }
 
 /**
