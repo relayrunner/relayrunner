@@ -48,10 +48,10 @@ import { Textarea } from "@/components/ui/textarea";
 import { timeAgo } from "@/lib/activity";
 import {
   addProvider,
+  type BalanceLimits,
   linkProviderWorkspace,
   listProviders,
   providerFields,
-  type ProviderBalance,
   type ProviderFields,
   type ProviderFlags,
   type ProviderWorkspace,
@@ -129,7 +129,6 @@ function ProvidersAdminPage() {
   const loaded = Route.useLoaderData();
   const [providers, setProviders] = useState(loaded.providers);
   const [workspaces, setWorkspaces] = useState(loaded.workspaces);
-  const [balance, setBalance] = useState(loaded.balance);
   const [editing, setEditing] = useState<Editing>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [filter, setFilter] = useState<Filter>("all");
@@ -142,10 +141,9 @@ function ProvidersAdminPage() {
   const shown = filter === "all" ? providers : providers.filter((p) => p.status === filter);
 
   async function reload(message: string) {
-    const { providers, workspaces, balance } = await listProviders();
+    const { providers, workspaces } = await listProviders();
     setProviders(providers);
     setWorkspaces(workspaces);
-    setBalance(balance);
     setProviderCatalog(providers);
     setNotice(message);
   }
@@ -207,7 +205,15 @@ function ProvidersAdminPage() {
         </p>
       )}
 
-      <ProviderActions value={{ edit: setEditing, remove, setFlags, workspaces, balance }}>
+      <ProviderActions
+        value={{
+          edit: setEditing,
+          remove,
+          setFlags,
+          workspaces,
+          balanceLimits: loaded.balanceLimits,
+        }}
+      >
         <DataTable columns={columns} data={shown} getRowId={(provider) => provider.id} />
       </ProviderActions>
 
@@ -229,7 +235,7 @@ const [ProviderActions, useProviderActions] = createCellContext<{
   remove: (provider: CatalogProvider) => Promise<void>;
   setFlags: (provider: CatalogProvider, flags: ProviderFlags) => Promise<void>;
   workspaces: Record<string, ProviderWorkspace>;
-  balance: Record<string, ProviderBalance>;
+  balanceLimits: Record<string, BalanceLimits>;
 }>("Providers");
 
 const TOP = { className: "py-3 align-top" };
@@ -396,27 +402,18 @@ function MethodIconsCell({ provider }: { provider: CatalogProvider }) {
   );
 }
 
-const LIMITS = [
-  { key: "vcpus", unit: "vCPUs" },
-  { key: "jobs", unit: "jobs" },
-  { key: "startsPerHour", unit: "starts in the last hour" },
-] as const;
-
-// What Balance jobs use of our account's limits there. Blank when Balance can't use the provider.
+// Our account's limits there, set in code. Blank when Balance can't use the provider.
 function LimitsCell({ provider }: { provider: CatalogProvider }) {
-  const balance = useProviderActions().balance[provider.id];
-  if (!balance) return null;
-  const set = LIMITS.filter(({ key }) => balance.limits[key] !== undefined);
+  const limits = useProviderActions().balanceLimits[provider.id];
+  if (!limits) return null;
+  const { vcpus, jobs, startsPerHour } = limits;
+  const set = [
+    vcpus !== undefined && `${vcpus} vCPUs at once`,
+    jobs !== undefined && `${jobs} jobs at once`,
+    startsPerHour !== undefined && `${startsPerHour} starts an hour`,
+  ].filter(Boolean);
   if (!set.length) return <span className="text-muted-foreground">No limit</span>;
-  return set.map(({ key, unit }) => {
-    const used = balance.used?.[key] ?? 0;
-    const limit = balance.limits[key]!;
-    return (
-      <div key={key} className={cn("tabular-nums", used >= limit && "text-run")}>
-        {used} of {limit} {unit}
-      </div>
-    );
-  });
+  return set.join(", ");
 }
 
 function TrustCell({ provider }: { provider: CatalogProvider }) {

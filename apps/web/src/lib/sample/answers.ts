@@ -287,12 +287,12 @@ const ANSWERS: [RegExp, Answer][] = [
     () => ({
       providers: SAMPLE_CATALOG,
       workspaces: {},
-      balance: {
-        ubicloud: { limits: { vcpus: 32 }, used: { vcpus: 12, jobs: 4, startsPerHour: 9 } },
-        groundbox: { limits: { jobs: 20 }, used: { vcpus: 60, jobs: 20, startsPerHour: 41 } },
-        boat: { limits: { startsPerHour: 60 }, used: { vcpus: 4, jobs: 2, startsPerHour: 14 } },
-        pcplace: { limits: { vcpus: 8 }, used: { vcpus: 0, jobs: 0, startsPerHour: 0 } },
-        mock: { limits: {}, used: null },
+      balanceLimits: {
+        ubicloud: { vcpus: 32 },
+        groundbox: { jobs: 20 },
+        boat: { startsPerHour: 60 },
+        pcplace: { vcpus: 8 },
+        mock: {},
       },
     }),
   ],

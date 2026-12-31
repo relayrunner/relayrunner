@@ -163,17 +163,14 @@ export const providerFields = (provider: CatalogProvider): ProviderFields => ({
 /** The workspace that manages a provider's listing, by provider id. */
 export type ProviderWorkspace = { id: string; slug: string; name: string };
 
-/** What a provider's account may run for the Balance step. A limit left out isn't checked. */
-type BalanceLimits = { vcpus?: number; jobs?: number; startsPerHour?: number };
-
-/** A Balance provider's limits, and what Balance jobs use of them now (null when it has none). */
-export type ProviderBalance = { limits: BalanceLimits; used: BalanceLimits | null };
+/** What our account at a Balance provider may run. A limit left out isn't checked. */
+export type BalanceLimits = { vcpus?: number; jobs?: number; startsPerHour?: number };
 
 export function listProviders() {
   return api<{
     providers: CatalogProvider[];
     workspaces: Record<string, ProviderWorkspace>;
-    balance: Record<string, ProviderBalance>;
+    balanceLimits: Record<string, BalanceLimits>;
   }>("/admin/providers");
 }
 

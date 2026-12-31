@@ -27,8 +27,8 @@ export const adapterOf = (provider: string): ProviderAdapter<unknown> | null =>
     : null;
 
 /** The limits of every provider the Balance step can use, by provider id. Empty when it has none. */
-export const adapterLimits = (): [AdapterId, ProviderLimits][] =>
-  ADAPTER_IDS.map((id) => [id, adapterOf(id)?.limits ?? {}]);
+export const adapterLimits = (): Record<string, ProviderLimits> =>
+  Object.fromEntries(ADAPTER_IDS.map((id) => [id, adapterOf(id)?.limits ?? {}]));
 
 /**
  * How a provider's compute is called, which decides what its console asks for: `api` (the Provider
