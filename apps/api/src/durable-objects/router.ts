@@ -2256,26 +2256,28 @@ export class Router extends AppObject {
       ready.map((machine) => machine.id),
     );
     let token: Promise<string> | undefined;
-    const labelled = await Promise.all(
-      ready.map(async (machine) => {
-        const { runner, scope } = listed.get(machine.id)!;
-        if (hasLabels(runner.labels, [label])) return true;
-        try {
-          token ??= appInstallationToken(this.env, job.installationId);
-          await addRunnerLabels(await token, scope, runner.id, [label]);
-          // The cached list shows it from now on, so the next queued job doesn't add it again.
-          runner.labels.push(label);
-          return true;
-        } catch (error) {
-          this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
-            machineId: machine.id,
-            error,
-          });
-          return false;
-        }
-      }),
-    );
-    return labelled.every(Boolean) ? label : undefined;
+    const add = async (machine: Candidate) => {
+      const { runner, scope } = listed.get(machine.id)!;
+      if (hasLabels(runner.labels, [label])) return true;
+      try {
+        token ??= appInstallationToken(this.env, job.installationId);
+        await addRunnerLabels(await token, scope, runner.id, [label]);
+        // The cached list shows it from now on, so the next queued job doesn't add it again.
+        runner.labels.push(label);
+        return true;
+      } catch (error) {
+        this.log.warn("router.pool_label_not_added", "pool label not added to runner", {
+          machineId: machine.id,
+          error,
+        });
+        return false;
+      }
+    };
+    // GitHub answers 500 "Failed to create label" when several runners are given a label it hasn't
+    // seen at the same time, so the first one creates it.
+    const [first, ...rest] = ready;
+    if (!(await add(first))) return undefined;
+    return (await Promise.all(rest.map(add))).every(Boolean) ? label : undefined;
   }
 
   // Chooses among the candidates and stores the route that holds the chosen machine, one pick at a
