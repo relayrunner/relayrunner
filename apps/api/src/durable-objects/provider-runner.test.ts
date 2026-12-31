@@ -167,6 +167,7 @@ describe("ProviderRunner", () => {
   let runner: InstanceType<typeof ProviderRunner>;
   const takeover = vi.fn();
   const providerAnswered = vi.fn();
+  const providerBackingOff = vi.fn();
   const now = 1_000_000;
 
   beforeEach(async () => {
@@ -202,10 +203,11 @@ describe("ProviderRunner", () => {
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
     providerAnswered.mockReset().mockResolvedValue(undefined);
+    providerBackingOff.mockReset().mockResolvedValue(false);
     env = {
       ...(await createTestEnv()),
       PROVIDER_TAKEOVER: { getByName: () => ({ start: takeover }) },
-      ROUTER: { getByName: () => ({ providerAnswered }) },
+      ROUTER: { getByName: () => ({ providerAnswered, providerBackingOff }) },
     } as unknown as Env;
     await createDb(env.DB).insert(schema.githubInstallation).values({
       id: 7,
@@ -1306,6 +1308,101 @@ describe("ProviderRunner", () => {
       expect((await byProvider()).groundbox).toMatchObject({ cancelReason: "not_needed" });
       expect(api.startRunner).toHaveBeenCalledTimes(2);
       expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("goes on after a restart while the providers are read", async () => {
+      // The catalog read never comes back.
+      const never = () => new Promise(() => {});
+      const pending = { bind: () => pending, all: never, raw: never, run: never, first: never };
+      const reads = vi.fn(() => pending);
+      const DB = {
+        prepare: (sql: string) => (sql.includes('from "provider"') ? reads() : env.DB.prepare(sql)),
+        batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+      };
+      await runner.route(job);
+      void new ProviderRunner(state.ctx as never, { ...env, DB } as never).queued(queued);
+      await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+      expect(api.startRunner).not.toHaveBeenCalled();
+      forgetCatalog();
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(state.alarm()!);
+      await restarted.alarm();
+      expect(asked()).toEqual(["mock"]);
+      expect(await row()).toMatchObject({ state: "accepted", jobId: 42 });
+    });
+
+    test("a restart once a provider accepted starts no second machine", async () => {
+      providerAnswered.mockImplementationOnce(() => new Promise(() => {}));
+      await runner.route(job);
+      void runner.queued(queued);
+      await vi.waitFor(() => expect(providerAnswered).toHaveBeenCalled());
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(now + 65_000);
+      await restarted.alarm();
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      expect(await holds_()).toHaveLength(1);
+      // The next thing due is the runner's own deadline.
+      expect(state.alarm()).toBeGreaterThan(now + 65_000);
+    });
+
+    test.each(["in_progress", "cancelled"])(
+      "a job that is %s while its late runner is removed starts no other",
+      async (event) => {
+        await start();
+        github.deleteRunner.mockImplementationOnce(async () => {
+          if (event === "in_progress") await runner.inProgress(42, label);
+          else await runner.completed(42, "cancelled", null);
+        });
+        at(now + ONLINE_DEADLINE_MS);
+        await runner.alarm();
+        expect(asked()).toEqual(["mock"]);
+        expect(api.cancelRunner.mock.calls.map((call) => call[2])).toEqual(
+          event === "in_progress" ? [] : ["job_cancelled"],
+        );
+        expect(await row()).toMatchObject({
+          state: event === "in_progress" ? "online" : "cancelled",
+        });
+        expect(takeover).not.toHaveBeenCalled();
+      },
+    );
+
+    test("a runner GitHub names on the job counts as online, though it isn't listed busy", async () => {
+      await start();
+      github.job.mockResolvedValue({ status: "in_progress", runnerName: label, runnerId: 6 });
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(api.cancelRunner).not.toHaveBeenCalled();
+      expect(await row()).toMatchObject({ state: "online" });
+    });
+
+    test("a job given another's runner goes on when that one is refused", async () => {
+      await start();
+      // Job 43 is refused, and takes 42's runner while its next provider is asked.
+      api.startRunner.mockResolvedValueOnce(full).mockImplementationOnce(async () => {
+        await runner.inProgress(43, label);
+        return full;
+      });
+      await runner.queued({ ...queued, jobId: 43, jobName: "build (2)" });
+      expect(asked()).toEqual(["mock", "mock", "groundbox"]);
+      expect(state.alarm()).toBeLessThanOrEqual(now + 60_000);
+      at(state.alarm()!);
+      await runner.alarm();
+      at(now + 60_000);
+      await runner.alarm();
+      // 42 was refused by Groundbox, so it goes back to the mock, which hasn't refused it.
+      expect(asked()).toEqual(["mock", "mock", "groundbox", "mock"]);
+      expect((await rows()).filter(({ state }) => state === "accepted")).toEqual([
+        expect.objectContaining({ jobId: 42, provider: "mock" }),
+      ]);
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("a provider that said to wait isn't asked", async () => {
+      providerBackingOff.mockImplementation(async (provider: string) => provider === "groundbox");
+      api.startRunner.mockResolvedValue(full);
+      await start();
+      expect(asked()).toEqual(["mock"]);
+      expect(takeover).toHaveBeenCalledTimes(1);
     });
 
     test("moves a job whose runner was started before jobs could move", async () => {

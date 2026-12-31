@@ -1910,6 +1910,11 @@ export class Router extends AppObject {
     this.providerBackoff.record(provider, refused, Date.now(), retryAfterSeconds);
   }
 
+  /** Whether the pick skips an API provider now, for a job already queued that needs another one. */
+  async providerBackingOff(provider: string): Promise<boolean> {
+    return this.providerBackoff.blocked(provider);
+  }
+
   /**
    * What the jobs in line wait for: the full machines, and each job's steps that couldn't take it
    * either (unknown for a re-run or one sent back in line), newest first.

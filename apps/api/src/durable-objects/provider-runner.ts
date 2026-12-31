@@ -88,8 +88,8 @@ const BUSY_RETRIES = 4;
 // A start whose call never came back (the object restarted mid-call) is settled after this long:
 // past the 10-second answer budget, so the call can't still be running.
 const START_DEADMAN_MS = 30_000;
-// A job between two providers is picked up again after this long if the object restarted. Past the
-// dead-man timer, so a start it was on is settled first.
+// A queued job with no runner on its way is picked up again after this long, in case the object
+// restarted. Past the dead-man timer, so a start it was on is settled first.
 const RESUME_MS = 60_000;
 // A runner that came online but whose job never reported completed is checked with the provider
 // once it would have hit its max runtime, then every 30 minutes for a day.
@@ -198,9 +198,10 @@ interface Request {
 interface Search {
   job: QueuedOnLabel;
   tried: { provider: string; why: string }[];
-  // The request being started, and when to go on without it if the object restarted. Unset while a
-  // provider's runner is on its way.
-  starting?: { requestId: string; resumeAt: number };
+  // When to go on finding a provider, unless one's runner is on its way (onItsWay).
+  resumeAt: number;
+  // The request being started. It may hold money before it's recorded in `requests`.
+  requestId?: string;
 }
 
 interface State {
@@ -239,6 +240,10 @@ const leaseJob = (job: LabelJob, request: Pick<Request, "provider">): LabelJob =
 
 /** The runner hasn't taken a job yet, as far as we know. */
 const pending = (request: Request) => request.phase === "starting" || request.phase === "waiting";
+
+/** Whether a provider was asked for a runner for the job and hasn't failed it. */
+const onItsWay = (state: State, jobId: number) =>
+  state.requests.some((r) => r.job?.jobId === jobId && r.phase !== "done");
 
 const sameName = (a: string | null | undefined, b: string) =>
   !!a && a.toLowerCase() === b.toLowerCase();
@@ -329,16 +334,19 @@ export class ProviderRunner extends AppObject {
     if (state.searches?.some((search) => search.job.jobId === queued.jobId)) return;
     // Its job already ended (the cancel's `completed` reached us first): nothing to start.
     if (state.ended?.includes(queued.jobId)) return;
+    await this.startSearch(queued);
     await this.place(queued);
   }
 
   /** GitHub handed a runner on the label its job. */
   async inProgress(jobId: number, runnerName: string | null): Promise<void> {
     const { request, unserved } = await this.taken(jobId, runnerName);
-    if (request && (request.phase === "waiting" || request.phase === "starting"))
-      await this.online(request, Date.now());
     await this.stopSearch(jobId);
-    if (unserved) await this.place(unserved);
+    if (request && pending(request)) await this.online(request, Date.now());
+    if (unserved) {
+      await this.startSearch(unserved);
+      await this.place(unserved);
+    }
   }
 
   /** A job on the label finished, or was cancelled before it started. */
@@ -349,9 +357,12 @@ export class ProviderRunner extends AppObject {
     times: JobTimes = { startedAt: null, completedAt: null },
   ) {
     const { request, unserved } = await this.taken(jobId, runnerName);
-    await this.finished(request, jobId, conclusion, runnerName, times);
-    await this.stopSearch(jobId);
-    if (unserved) await this.place(unserved);
+    const searching = await this.stopSearch(jobId);
+    await this.finished(request, jobId, conclusion, runnerName, times, searching);
+    if (unserved) {
+      await this.startSearch(unserved);
+      await this.place(unserved);
+    }
   }
 
   private async finished(
@@ -360,6 +371,7 @@ export class ProviderRunner extends AppObject {
     conclusion: string | null,
     runnerName: string | null,
     times: JobTimes,
+    searching: boolean,
   ) {
     const state = await this.read();
     if (!state) return;
@@ -388,7 +400,6 @@ export class ProviderRunner extends AppObject {
     }
     if (request.phase === "done") {
       // Cancelled between two providers: a late `queued` or resume() starts nothing for it.
-      const searching = state.searches?.some((search) => search.job.jobId === jobId);
       if (searching && !runnerName)
         await this.write({ ...state, ended: [...(state.ended ?? []), jobId].slice(-ENDED_KEPT) });
       return;
@@ -798,7 +809,6 @@ export class ProviderRunner extends AppObject {
     if (this.placing.has(jobId)) return;
     this.placing.add(jobId);
     try {
-      await this.startSearch(queued);
       const { job } = (await this.read())!;
       const providers = await this.providers(job);
       for (const limited of [true, false])
@@ -806,9 +816,9 @@ export class ProviderRunner extends AppObject {
           const search = await this.search(jobId);
           if (!search) return;
           if (search.tried.some((each) => each.provider === provider)) continue;
+          if (provider !== job.provider && (await this.backingOff(job, provider))) continue;
           const requestId = newRequestId();
-          const resumeAt = Date.now() + RESUME_MS;
-          await this.setSearch(jobId, { starting: { requestId, resumeAt } });
+          await this.setSearch(jobId, { requestId, resumeAt: Date.now() + RESUME_MS });
           const answer = await this.launch({ ...job, provider }, queued, requestId, limited).catch(
             (error: unknown): StartAnswer => {
               // A request it got as far as recording is settled by the dead-man timer.
@@ -822,11 +832,13 @@ export class ProviderRunner extends AppObject {
             },
           );
           if (!answer) return;
-          if (answer.ok) return this.setSearch(jobId, { starting: undefined });
+          if (answer.ok) return;
           const { outcome, code } = answer.refused;
           if (limited && code === PROVIDER_LIMIT) continue;
+          // Another job may have been given this request (taken()): it goes on in resume().
+          const owner = (await this.request(requestId))?.job?.jobId ?? jobId;
           await this.gaveUp(
-            jobId,
+            owner,
             provider,
             `the provider refused a runner for the job (${outcome})`,
           );
@@ -837,6 +849,13 @@ export class ProviderRunner extends AppObject {
     } finally {
       this.placing.delete(jobId);
     }
+  }
+
+  // Whether the Router skips the provider now: it said to wait, or keeps failing.
+  private backingOff(job: LabelJob, provider: string) {
+    return this.env.ROUTER.getByName(job.workspaceId)
+      .providerBackingOff(provider)
+      .catch(() => false);
   }
 
   // The providers a job on the label can go to, in the order they're asked: the pick's, then the
@@ -856,7 +875,10 @@ export class ProviderRunner extends AppObject {
   private async startSearch(job: QueuedOnLabel) {
     const state = await this.read();
     if (!state || state.searches?.some((search) => search.job.jobId === job.jobId)) return;
-    await this.write({ ...state, searches: [...(state.searches ?? []), { job, tried: [] }] });
+    await this.write({
+      ...state,
+      searches: [...(state.searches ?? []), { job, tried: [], resumeAt: Date.now() + RESUME_MS }],
+    });
   }
 
   private async setSearch(jobId: number, change: Partial<Search>) {
@@ -876,26 +898,29 @@ export class ProviderRunner extends AppObject {
   }
 
   // A runner took the job, it ended, or a takeover has it: no provider is asked for it any more.
-  private async stopSearch(jobId: number) {
+  // Whether one was still being found for it.
+  private async stopSearch(jobId: number): Promise<boolean> {
     const state = await this.read();
-    if (!state?.searches?.some((search) => search.job.jobId === jobId)) return;
+    if (!state?.searches?.some((search) => search.job.jobId === jobId)) return false;
     const searches = state.searches.filter((search) => search.job.jobId !== jobId);
     await this.write({ ...state, searches });
+    return true;
   }
 
-  // Goes on with the jobs that were between two providers when the object restarted.
+  // Goes on with the jobs that have no runner on its way: the object restarted between two
+  // providers, or the runner they were given failed after another job took theirs.
   private async resume() {
     const now = Date.now();
-    for (const { job, starting } of (await this.read())?.searches ?? []) {
-      if (!starting || !due(starting.resumeAt, now)) continue;
+    for (const { job, requestId, resumeAt } of (await this.read())?.searches ?? []) {
+      const state = (await this.read())!;
+      if (!due(resumeAt, now) || onItsWay(state, job.jobId)) continue;
       // Still under way, on slow calls: look again later.
       if (this.placing.has(job.jobId)) {
-        await this.setSearch(job.jobId, { starting: { ...starting, resumeAt: now + RESUME_MS } });
+        await this.setSearch(job.jobId, { resumeAt: now + RESUME_MS });
         continue;
       }
       // It may have held the money without getting as far as asking.
-      if (!(await this.request(starting.requestId)))
-        await this.releaseHold(starting.requestId, now);
+      if (requestId && !(await this.request(requestId))) await this.releaseHold(requestId, now);
       await this.place(job);
     }
   }
@@ -914,32 +939,24 @@ export class ProviderRunner extends AppObject {
   // The start call never came back: settle it as unanswered. The job goes on in resume().
   private async deadman(job: LabelJob, request: Request, now: number) {
     await this.dropGithubRunner(job, request);
+    const current = await this.request(request.requestId);
+    if (current?.phase !== "starting") return;
+    if (current.job)
+      await this.gaveUp(current.job.jobId, job.provider, "the provider didn't answer");
+    await this.patch(request.requestId, () => ({
+      phase: "done",
+      deadlineAt: undefined,
+      cancel: { reason: "not_online", firstAt: now, nextAt: now, tries: 0, unanswered: true },
+    }));
     await updateRequest(createDb(this.env.DB), request.requestId, {
       state: "refused",
       refusal: "no_answer",
     });
     await this.releaseHold(request.requestId, now);
-    await this.patch(request.requestId, (current) =>
-      current.phase === "starting"
-        ? {
-            phase: "done",
-            deadlineAt: undefined,
-            cancel: {
-              reason: "not_online",
-              firstAt: now,
-              nextAt: now,
-              tries: 0,
-              unanswered: true,
-            },
-          }
-        : {},
-    );
-    if (request.job)
-      await this.gaveUp(request.job.jobId, job.provider, "the provider didn't answer");
   }
 
-  // The online deadline: a runner GitHub lists busy counts as online (a late webhook). Otherwise
-  // it's cancelled, and its job goes to the next provider if it's still waiting for a runner.
+  // The online deadline: a runner GitHub lists busy, or names on the job, counts as online (a late
+  // webhook). Otherwise it's cancelled, and its job goes to the next provider if it's still waiting.
   private async deadline(job: LabelJob, request: Request, now: number) {
     const jobId = request.job?.jobId;
     const [busy, found] = await this.token(job)
@@ -951,16 +968,24 @@ export class ProviderRunner extends AppObject {
         ]),
       )
       .catch(() => [null, undefined] as const);
-    // A webhook may have moved it on while GitHub answered.
-    const current = await this.request(request.requestId);
-    if (!current || current.phase !== "waiting") return;
-    if (busy) return this.online(current, now);
-    if (busy === null && (current.busyTries ?? 0) < BUSY_RETRIES)
-      return this.patch(current.requestId, () => ({
-        busyTries: (current.busyTries ?? 0) + 1,
+    // A webhook may have moved it on while GitHub answered, here and below.
+    const asked = await this.request(request.requestId);
+    if (!asked || asked.phase !== "waiting") return;
+    const named =
+      found?.runnerId === asked.runnerId || sameName(found?.runnerName, asked.runnerName);
+    if (busy || named) {
+      if (named && jobId) await this.stopSearch(jobId);
+      return this.online(asked, now);
+    }
+    if (busy === null && (asked.busyTries ?? 0) < BUSY_RETRIES)
+      return this.patch(asked.requestId, () => ({
+        busyTries: (asked.busyTries ?? 0) + 1,
         deadlineAt: now + BUSY_RETRY_MS,
       }));
-    // It can have been given another runner's job meanwhile (taken()), which `found` isn't about.
+    await this.dropGithubRunner(job, asked);
+    const current = await this.request(request.requestId);
+    if (!current || current.phase !== "waiting") return;
+    // Another job may have been given this request meanwhile (taken()): `found` isn't about that one.
     const waiting =
       current.job?.jobId !== jobId || found === undefined || found?.status === "queued";
     if (current.job && !waiting) await this.stopSearch(current.job.jobId);
@@ -968,34 +993,36 @@ export class ProviderRunner extends AppObject {
     if (current.job && waiting && !current.provider) await this.startSearch(current.job);
     const queued = current.job && (await this.search(current.job.jobId)) ? current.job : null;
     const reason: CancelReason = queued ? "not_online" : "not_needed";
-    await this.dropGithubRunner(job, current);
-    await updateRequest(createDb(this.env.DB), current.requestId, {
-      state: "cancelled",
-      cancelReason: reason,
-    });
-    await this.releaseHold(current.requestId, now);
-    if (queued) {
-      log.warn("provider_api.not_online", "provider runner didn't come online in time", {
-        ...ids(job, current),
-        jobId: queued.jobId,
-      });
-      // Kept before the request is done, so a restart in between still moves the job.
-      await this.setSearch(queued.jobId, {
-        starting: { requestId: current.requestId, resumeAt: now + RESUME_MS },
-      });
+    if (queued)
       await this.gaveUp(
         queued.jobId,
         job.provider,
         "the provider's runner didn't come online in 3 minutes",
       );
-    } else log.info("provider_api.cancel", "no job queued on the label in time", ids(job, current));
+    // Settled here before the record, so no webhook lands in between. A restart from now on moves
+    // the job in resume(), and the usage read releases the hold.
     await this.patch(current.requestId, () => ({
       phase: "done",
       deadlineAt: undefined,
       cancel: { reason, firstAt: now, nextAt: now, tries: 0 },
       usage: { doneAt: now, nextAt: now + USAGE_FIRST_MS, tries: 0 },
     }));
-    if (queued) await this.place(queued);
+    await updateRequest(createDb(this.env.DB), current.requestId, {
+      state: "cancelled",
+      cancelReason: reason,
+    });
+    await this.releaseHold(current.requestId, now);
+    if (!queued)
+      return log.info(
+        "provider_api.cancel",
+        "no job queued on the label in time",
+        ids(job, current),
+      );
+    log.warn("provider_api.not_online", "provider runner didn't come online in time", {
+      ...ids(job, current),
+      jobId: queued.jobId,
+    });
+    await this.place(queued);
   }
 
   // A runner online past its max runtime whose job never reported completed: the provider says
@@ -1036,16 +1063,17 @@ export class ProviderRunner extends AppObject {
     }));
   }
 
+  // Kept here before the record, so a deadline under way sees it.
   private async online(request: Request, now: number) {
-    await updateRequest(createDb(this.env.DB), request.requestId, {
-      state: "online",
-      onlineAt: new Date(now),
-    });
     await this.patch(request.requestId, () => ({
       phase: "online",
       deadlineAt: undefined,
       checkAt: (request.acceptedAt ?? now) + ONLINE_CHECK_AFTER_MS,
     }));
+    await updateRequest(createDb(this.env.DB), request.requestId, {
+      state: "online",
+      onlineAt: new Date(now),
+    });
   }
 
   private async tryCancel(job: LabelJob, request: Request, now: number) {
@@ -1457,7 +1485,8 @@ export class ProviderRunner extends AppObject {
         r.receipt?.nextAt,
       ].filter((at): at is number => at !== undefined),
     );
-    due.push(...(current?.searches ?? []).flatMap(({ starting }) => starting?.resumeAt ?? []));
+    for (const { job, resumeAt } of current?.searches ?? [])
+      if (!onItsWay(current!, job.jobId)) due.push(resumeAt);
     if (due.length > 0) await this.ctx.storage.setAlarm(Math.min(...due));
     else await this.ctx.storage.deleteAlarm();
   }
