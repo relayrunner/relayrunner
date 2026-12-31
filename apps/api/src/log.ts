@@ -319,7 +319,8 @@ export const log = createLogger<ApiEvent>(() => {
 
 /**
  * One `machine.dispatch` line: a job handed to a machine, from its `queued` webhook or from the
- * line of jobs waiting for a slot. `error` when sending threw.
+ * line of jobs waiting for a slot. `error` when sending threw, unless the failure is `transient`: the
+ * job is sent again, so that's a warning.
  */
 export function logDispatch(fields: {
   source: "webhook" | "waiting_line";
@@ -331,10 +332,12 @@ export function logDispatch(fields: {
   sendMs?: number;
   waitMs?: number;
   error?: unknown;
+  transient?: boolean;
 }) {
-  const { result } = fields;
+  const { result, transient } = fields;
   if (result === "sent" || result === "already_sent")
     log.info("machine.dispatch", "job sent to machine", fields);
-  else if (result === "error") log.error("machine.dispatch", "job not sent to machine", fields);
+  else if (result === "error" && !transient)
+    log.error("machine.dispatch", "job not sent to machine", fields);
   else log.warn("machine.dispatch", "job not sent to machine", fields);
 }

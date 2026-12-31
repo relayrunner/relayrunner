@@ -1517,6 +1517,32 @@ describe("Router: jobs wait for a full machine", () => {
     expect(state.data.get(key)).toMatchObject({ jobId: 41, noMachineSince: undefined });
   });
 
+  // A MachineLink error arrives over RPC as a plain Error that keeps its own fields, not its class.
+  test.each([
+    ["GitHub's 503 as a warning", 503, "warn"],
+    ["GitHub's refusal as an error", 422, "error"],
+  ] as const)(
+    "a job whose send failed goes back in line and out again, logging %s",
+    async (_, status, level) => {
+      const lines = { warn: [] as string[], error: [] as string[] };
+      vi.spyOn(console, "warn").mockImplementation((line) => void lines.warn.push(line));
+      vi.spyOn(console, "error").mockImplementation((line) => void lines.error.push(line));
+      const waiting = (await router.route(job(1))).runner!.slice(3);
+      await router.claim(waiting, queued(1, 41));
+      running = 0;
+      run.mockRejectedValueOnce(Object.assign(new Error(`failed with ${status}`), { status }));
+      await router.alarm();
+      expect(state.data.get(`wait:${waiting}`)).toMatchObject({ jobId: 41 });
+      const dispatches = (at: "warn" | "error") =>
+        lines[at].map((line) => JSON.parse(line)).filter((l) => l.event === "machine.dispatch");
+      expect(dispatches(level)).toEqual([expect.objectContaining({ result: "error", jobId: 41 })]);
+      expect(dispatches(level === "warn" ? "error" : "warn")).toEqual([]);
+      await router.alarm();
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(state.data.has(`wait:${waiting}`)).toBe(false);
+    },
+  );
+
   test("a machine is noted as gone when it's seen gone, not when a slow drain began", async () => {
     const waiting = (await router.route(job(1))).runner!.slice(3);
     await router.claim(waiting, queued(1, 41));

@@ -100,6 +100,7 @@ import {
 import { isWorkspaceFlagOn } from "../flags.ts";
 import { addLogContext, log as baseLog, logDispatch, withLogContext } from "../log.ts";
 import { traced } from "../tracing.ts";
+import { isTransientOverRpc } from "../transient.ts";
 import { providersOfAppSlugs, type HostedProviderId } from "@relayrunner/providers";
 import { balanceStepProviders } from "@relayrunner/providers/catalog";
 import {
@@ -1152,7 +1153,13 @@ export class Router extends AppObject {
       });
       if (result !== "offline") return true;
     } catch (error) {
-      logDispatch({ ...dispatch, result: "error", error, waitMs: Date.now() - entry.queuedAt });
+      logDispatch({
+        ...dispatch,
+        result: "error",
+        transient: isTransientOverRpc(error),
+        error,
+        waitMs: Date.now() - entry.queuedAt,
+      });
     }
     await this.backInLine(route, entry);
     return false;
