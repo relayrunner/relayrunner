@@ -29,6 +29,8 @@ export interface LabelJob {
   repo: string;
   runId: number;
   runAttempt: number;
+  /** The relay named this provider (balanceTestProvider), so the job never moves to another. */
+  only?: true;
 }
 
 /** A one-job GitHub runner minted for the label. The JIT config is never stored. */

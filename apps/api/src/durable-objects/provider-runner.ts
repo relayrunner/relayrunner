@@ -872,8 +872,9 @@ export class ProviderRunner extends AppObject {
   }
 
   // The providers a job on the label can go to, in the order they're asked: the pick's, then the
-  // Balance step's others with a machine that size.
+  // Balance step's others with a machine that size, unless its relay named the one to try.
   private async providers(job: LabelJob): Promise<string[]> {
+    if (job.only) return [job.provider];
     const catalog = await loadCatalog(createDb(this.env.DB)).catch(() => []);
     const others = balanceStepProviders(catalog)
       .map(({ id }) => id)
@@ -1416,6 +1417,7 @@ export class ProviderRunner extends AppObject {
         label: job.label,
         queuedAt: queued.queuedAt,
         failed,
+        ...(job.only && { only: true as const }),
       })
       .catch((error: unknown) =>
         log.error("provider_api.not_online", "couldn't hand the job to a takeover", {

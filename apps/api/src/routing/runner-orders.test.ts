@@ -113,6 +113,19 @@ describe("jobRunnerOrder", () => {
     expect(await jobRunnerOrder(db, id, 42, "free only!")).toEqual({ missing: "free only!" });
     expect(await jobRunnerOrder(db, id, 42)).toMatchObject({ scope: "repository" });
   });
+
+  test("only our own workspaces can send a job to one Balance provider", async () => {
+    const db = createDb(env.DB);
+    const id = await workspace(saved);
+    expect(await jobRunnerOrder(db, id, 42, "balance:mock")).toEqual({ missing: "balance:mock" });
+    await db.update(schema.user).set({ role: "operator" });
+    expect(await jobRunnerOrder(db, id, 42, " Balance:mock ")).toMatchObject({
+      order: { steps: [{ key: "balance" }] },
+      name: "balance:mock",
+    });
+    // Not a provider the Balance step can lease from.
+    expect(await jobRunnerOrder(db, id, 42, "balance:depot")).toEqual({ missing: "balance:depot" });
+  });
 });
 
 describe("presentRunnerOrder", () => {

@@ -16,7 +16,11 @@ import {
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
 import { accountSpend } from "../providers/prices/provider-spend.ts";
-import { routerConfigOrder, resolveRunnerOrder } from "../routing/runner-orders.ts";
+import {
+  balanceTestProvider,
+  resolveRunnerOrder,
+  routerConfigOrder,
+} from "../routing/runner-orders.ts";
 import {
   blacksmithMinutes,
   type BlacksmithMinutes,
@@ -2907,19 +2911,26 @@ export class Router extends AppObject {
   // flag, so turning the flag off stops a saved step too. Turning off a provider's Balance method (Admin ›
   // Providers) takes it out. Each job of a relay that routes several (`batch`) is picked on its own; one
   // no provider takes once it's queued stays failed, since re-running the relay would re-run them all.
+  // A relay that names one provider (balanceTestProvider) gets only that one, whatever its switch or the
+  // flag says: the Balance step is only in its order in our own workspaces.
   private async balancePick(db: Db, job: PickedJob, cpus: number): ReturnType<SandboxPick> {
-    if (!(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
+    const only = balanceTestProvider(job.router);
+    if (!only && !(await isWorkspaceFlagOn(this.env, "provider-api", job.workspaceId))) return null;
     const runners = this.env.PROVIDER_RUNNER;
     if (!runners) return null;
-    const catalog = await loadCatalog(db);
+    const providers = only ? [only] : balanceStepProviders(await loadCatalog(db)).map((p) => p.id);
     let refused: Awaited<ReturnType<SandboxPick>> = null;
-    for (const { id } of balanceStepProviders(catalog)) {
+    for (const id of providers) {
       const size = leaseCpus(id, cpus);
       if (size === null) {
         refused ??= { refused: { outcome: "cannot_serve", code: "no_size" } };
         continue;
       }
-      const picked = { ...job, runAttempt: job.runAttempt ?? 1 };
+      const picked = {
+        ...job,
+        runAttempt: job.runAttempt ?? 1,
+        ...(only && { only: true as const }),
+      };
       const pick = await apiProviderPick(this.env, db, id, picked, cpus, {
         // The provider is asked once GitHub queues the job, by the label's ProviderRunner.
         route: (route) => runners.getByName(route.label).route(route),

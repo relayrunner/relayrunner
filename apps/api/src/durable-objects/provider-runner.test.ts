@@ -1219,6 +1219,16 @@ describe("ProviderRunner", () => {
       expect(api.startRunner).toHaveBeenCalledTimes(2);
     });
 
+    test("a test job of one provider never moves, and its takeover is told so", async () => {
+      api.startRunner.mockResolvedValue(full);
+      await runner.route({ ...job, only: true });
+      await runner.queued(queued);
+      expect(asked()).toEqual(["mock"]);
+      expect(takeover).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ key: "mock", only: true }),
+      );
+    });
+
     test("a provider with no room is asked last, once the others refused", async () => {
       room.limits = { vcpus: 0 };
       room.of = "groundbox";
