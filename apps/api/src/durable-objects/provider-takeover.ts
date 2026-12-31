@@ -41,9 +41,11 @@ import {
   TAKEOVER_WAIT_MS,
   takenByMistakeMessage,
   type TakeoverCause,
+  takenDirectMessage,
   takeoverMessage,
   takeoverName,
 } from "../routing/provider-takeover.ts";
+import { namedLabelItself } from "../routing/direct-jobs.ts";
 import { mintRepoFirst } from "../routing/repo-runner.ts";
 import { hasOtherRunner } from "../routing/route-decisions.ts";
 import {
@@ -97,6 +99,8 @@ export interface TakeoverWork {
   // With `mistaken`, the relay that sent the job, when its own message told it (senderOf). Nothing
   // else may be able to once the job has ended.
   relayId?: number;
+  // With `mistaken`, the job's own message said it names its label itself (Sender.direct).
+  direct?: true;
   // A StrandedJob is ending this job, which no runner took: once its run finishes, its relay is
   // re-run if it did. `machineId`: the machine that didn't start it, when one had it. `relayId`: the
   // relay, which only the claimed job's own message may tell (senderOf).
@@ -126,6 +130,7 @@ export class ProviderTakeover extends AppObject {
   async start(work: TakeoverWork): Promise<boolean> {
     const watched = await this.ctx.storage.get<TakeoverWork>("work");
     if (work.relayId !== undefined) await this.ctx.storage.put("relay", work.relayId);
+    if (work.direct) await this.ctx.storage.put("direct", true);
     if (watched && (work.mistaken || !watched.mistaken)) {
       const told = work.mistaken && !watched.mistaken;
       if (told && (await this.ctx.storage.get<Phase>("phase")) === "takeover") {
@@ -143,6 +148,19 @@ export class ProviderTakeover extends AppObject {
     await this.ctx.storage.setAlarm(
       work.failed ? Date.now() : Math.max(Date.now(), work.queuedAt + TAKEOVER_AFTER_MS),
     );
+    return true;
+  }
+
+  /** Whether this takeover learned that its job names its label itself, with no relay. */
+  async isDirect(): Promise<boolean> {
+    return (await this.ctx.storage.get<boolean>("direct")) ?? false;
+  }
+
+  // isDirect, or what's stored of the run says so (namedLabelItself). Kept, since a job stays one.
+  private async knownDirect(work: TakeoverWork): Promise<boolean> {
+    if (await this.isDirect()) return true;
+    if (!(await namedLabelItself(this.env, work))) return false;
+    await this.ctx.storage.put("direct", true);
     return true;
   }
 
@@ -227,9 +245,12 @@ export class ProviderTakeover extends AppObject {
         await router.providerPicked(work.key as HostedProviderId, work.repositoryId, work.queuedAt);
       return job ? "picked_up" : "gone";
     }
+    const learned = () => this.ctx.storage.put("direct", true);
     if (work.failed) {
-      const relay = await relayToRerun(this.env, work);
-      const ended = await endJob(this.env, token, work, "unseen", relay);
+      // Nothing will run it, so it's ended even when it names the label itself.
+      const direct = await this.knownDirect(work);
+      const relay = direct ? null : await relayToRerun(this.env, work);
+      const ended = await endJob(this.env, token, work, "unseen", { relay, direct, learned });
       return typeof ended === "string" ? ended : this.toRerun(work, ended.relay);
     }
     // Only hosted providers get here: a sandbox provider's job is only taken over once it failed.
@@ -244,6 +265,8 @@ export class ProviderTakeover extends AppObject {
       );
       return "slow_start";
     }
+    // No relay sent it here, so it isn't ours to end.
+    if (await this.knownDirect(work)) return "not_routed";
     const relay = await relayToRerun(this.env, work);
     if (slow && (await router.staysInLine(key, work, relay !== null))) {
       // New jobs go elsewhere, as after any slow start.
@@ -257,7 +280,7 @@ export class ProviderTakeover extends AppObject {
       return "in_line";
     }
     const cause = early ? "still_missing" : slow ? "slow" : "unseen";
-    const ended = await endJob(this.env, token, work, cause, relay);
+    const ended = await endJob(this.env, token, work, cause, { relay, direct: false, learned });
     if (ended === "took_other") {
       // Two takeovers can end each other's jobs at once. When this one was told so meanwhile (start),
       // its alarm is already set for the re-run.
@@ -275,6 +298,8 @@ export class ProviderTakeover extends AppObject {
       return "took_other";
     }
     if (typeof ended === "string") return ended;
+    // Claimed by mistake: it's re-run by itself, and the provider didn't miss a job we sent it.
+    if (ended.direct) return this.toRerun(work);
     // Kept first: if the Router can't be told, the alarm tries again without the job's message.
     if (ended.relay) await this.ctx.storage.put("relay", ended.relay.id);
     await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
@@ -349,14 +374,18 @@ export class ProviderTakeover extends AppObject {
     const runner = work.moved && !runnerAtFault(work.moved.reason) ? "any" : "other";
     const db = createDb(this.env.DB);
     const kept = (await this.ctx.storage.get<number>("relay")) ?? work.moved?.relayId;
+    const direct = !kept && !work.mistaken && (await this.knownDirect(work));
     const relay = kept
       ? await relayJob(db, kept)
-      : work.mistaken
+      : work.mistaken || direct
         ? null
         : await relayToRerun(this.env, work);
-    // Which relay routed the job can't be told, or it routed several: no relay to re-run.
+    // Which relay routed the job can't be told, it routed several, or none did: no relay to re-run.
+    // A job whose sandbox failed was ended on purpose, unless another takeover did it.
     if (!relay)
-      return work.mistaken || (await this.ctx.storage.get<boolean>("endedByAnother"))
+      return work.mistaken ||
+        (direct && !work.failed) ||
+        (await this.ctx.storage.get<boolean>("endedByAnother"))
         ? this.rerunMistaken(token, work, endedOn, listed)
         : "no_relay";
     if (!kept) await this.ctx.storage.put("relay", relay.id);
@@ -474,10 +503,11 @@ export class ProviderTakeover extends AppObject {
     return "waiting_turn";
   }
 
-  // Re-runs a job another takeover ended by mistake, without a relay, on the label it had. It isn't
-  // written to job_retry, whose rows count toward the workspace's own retry limits. GitHub takes one
-  // re-run per attempt, so several jobs ended by mistake go together, with the run's other failed
-  // jobs, and the first of their takeovers to get here re-runs them all.
+  // Re-runs a job a takeover ended by mistake (another job's, or its own when the job names its label
+  // itself), without a relay, on the label it had. It isn't written to job_retry, whose rows count
+  // toward the workspace's own retry limits. GitHub takes one re-run per attempt, so several jobs ended
+  // by another's takeover go together, with the run's other failed jobs, and the first of their
+  // takeovers to get here re-runs them all.
   // `endedOn` (the runner that ended it) and `listed` (the attempt's jobs) are known once a later
   // attempt is the one to re-run.
   private async rerunMistaken(
@@ -564,15 +594,22 @@ const relayOfClaimed = (env: Env, work: TakeoverWork, sender: Sender) =>
     return null;
   });
 
-// `known`: the relay to re-run, or null when it can't be told until the job is claimed. Answers with
-// the one the job's message says is re-run.
+// What's known of the job before it's claimed: the relay to re-run (null when it can't be told until
+// then), and whether it names its label itself. `learned` keeps that it does, once its message says so.
+interface Known {
+  relay: EarlierJob | null;
+  direct: boolean;
+  learned: () => Promise<void>;
+}
+
+// Answers with the relay the job's message says is re-run, or that it names its label itself.
 async function endJob(
   env: Env,
   token: string,
   work: TakeoverWork,
   cause: TakeoverCause,
-  known: EarlierJob | null,
-): Promise<"no_job" | "took_other" | { relay: EarlierJob | null }> {
+  known: Known,
+): Promise<"no_job" | "took_other" | { relay: EarlierJob | null; direct: boolean }> {
   const db = createDb(env.DB);
   const [{ jit, scope }, version] = await Promise.all([
     mintRepoFirst(
@@ -596,9 +633,12 @@ async function endJob(
     const job = await client.claim(request);
     registered = false;
     if (!isJob(job, work)) {
-      const attempt = jobContext(job.message.contextData)?.runAttempt ?? 1;
+      const { contextData, jobDisplayName } = job.message;
+      const attempt = jobContext(contextData)?.runAttempt ?? 1;
+      const { direct } = senderOf(contextData, jobDisplayName, work.label);
+      const taken = direct ? takenDirectMessage : takenByMistakeMessage;
       await client.complete(job, "failed", {
-        error: takenByMistakeMessage(
+        error: taken(
           work.key as HostedProviderId | SandboxProviderId,
           attempt < MAX_TAKEOVER_ATTEMPT,
         ),
@@ -613,13 +653,19 @@ async function endJob(
       return "took_other";
     }
     const sender = senderOf(job.message.contextData, work.jobName, work.label);
-    const relay = known ?? (await relayOfClaimed(env, work, sender));
+    const direct = known.direct || sender.direct;
+    // Before the job ends, so a reset right after still re-runs the job and not a relay.
+    if (direct) await known.learned();
+    const relay = direct ? null : (known.relay ?? (await relayOfClaimed(env, work, sender)));
     const rerun = relay !== null;
-    const error = work.failed
-      ? sandboxFailedMessage(work.key as SandboxProviderId, work.failed, rerun)
-      : takeoverMessage(work.key as HostedProviderId, cause, rerun);
+    const key = work.key as HostedProviderId;
+    let error: string;
+    if (work.failed)
+      error = sandboxFailedMessage(work.key as SandboxProviderId, work.failed, { rerun, direct });
+    else if (direct) error = takenDirectMessage(key, work.runAttempt < MAX_TAKEOVER_ATTEMPT);
+    else error = takeoverMessage(key, cause, rerun);
     await client.complete(job, "failed", { error });
-    return { relay };
+    return { relay, direct };
   } finally {
     await client.closeSession().catch((error) => logCleanup("close session", work, error));
     // A runner left registered could take a job nobody answers, so try twice.
@@ -677,7 +723,11 @@ async function watchMistaken(env: Env, token: string, work: TakeoverWork, job: C
   const sender = senderOf(job.message.contextData, ended.name, work.label);
   // A job that needs no relay named the label itself, whatever the run's relays answered.
   const relay = sender.needs.length === 1 ? await relayOfClaimed(env, taken, sender) : null;
-  await startMistaken(env, { ...taken, ...(relay && { relayId: relay.id }) });
+  await startMistaken(env, {
+    ...taken,
+    ...(relay && { relayId: relay.id }),
+    ...(sender.direct && { direct: true }),
+  });
 }
 
 // Nothing else re-runs the job if this fails, and `start` is safe to call twice.

@@ -495,7 +495,9 @@ async function retryRun(env: Env, message: Extract<WebhookMessage, { event: "wor
 
 // A job the run's pick sent to a hosted provider's label: on `queued`, a ProviderTakeover checks a
 // minute later that the provider picked it up, and moves it if not (src/routing/provider-takeover.ts).
-// Jobs that name a provider's label themselves, with no relay, are left alone.
+// Jobs that name a provider's label themselves, in a run no relay sent there, are left alone. One
+// beside a routed job on that label is watched too, and the takeover leaves it queued once it can
+// tell, so only a job that's stuck costs the reads for it.
 async function watchProviderJob(
   env: Env,
   message: Extract<WebhookMessage, { event: "workflow_job" }>,

@@ -25,6 +25,12 @@
 // Otherwise the job stays in line (leaveInLine in provider-line.ts), checked now and then in case the provider stops,
 // and only new jobs skip the provider.
 //
+// A job can also name the provider's label itself, beside one the relay sent there. No re-run of the
+// relay would move it, so it isn't ours to end: it's left alone when it queued before the run's
+// relays started (direct-jobs.ts). Otherwise only its own message tells, once it's
+// claimed (Sender.direct): then it's re-run by itself, the provider isn't counted as missing it, and
+// later attempts leave it alone.
+//
 // Before a job ever goes there, the Router also skips a provider whose GitHub App isn't installed
 // on the job's account at all (Router.checkAccess).
 
@@ -134,9 +140,38 @@ export function takenByMistakeMessage(
     : `${took}. This run was already re-run several times, so use "Re-run all jobs" to run it again.`;
 }
 
-/** The error on a job whose sandbox provider couldn't start a sandbox for it. */
-export function sandboxFailedMessage(key: SandboxProviderId, reason: string, rerun = true): string {
-  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), ${nextStep(rerun)}`;
+const TOOK_DIRECT = "RelayRunner took this job by mistake. Its runs-on names";
+const RERUN_DIRECT = "so RelayRunner ended it. Re-run the job to try again.";
+
+/**
+ * The error on a job a takeover claimed that names the provider's label itself, with no relay.
+ * `rerun`: it's re-run by itself once the run finishes. False on a run that was re-run too often.
+ */
+export function takenDirectMessage(
+  key: HostedProviderId | SandboxProviderId,
+  rerun: boolean,
+): string {
+  const took = `${TOOK_DIRECT} ${RUNNER_LABELS[key]} directly, so no relay can move it`;
+  return rerun
+    ? `${took}. RelayRunner re-runs it once the run finishes.`
+    : `${took}. This run was already re-run several times, so use "Re-run all jobs" to run it again.`;
+}
+
+/** Whether GitHub's annotations on a job say a takeover ended it and that no relay routed it. */
+export const endedDirectJob = (messages: string[]) =>
+  messages.some((message) => message.startsWith(TOOK_DIRECT) || message.endsWith(RERUN_DIRECT));
+
+/**
+ * The error on a job whose sandbox provider couldn't start a sandbox for it. `direct`: the job names
+ * the provider's label itself, so there's no relay to pick another runner.
+ */
+export function sandboxFailedMessage(
+  key: SandboxProviderId,
+  reason: string,
+  { rerun, direct }: { rerun: boolean; direct: boolean },
+): string {
+  const next = direct ? RERUN_DIRECT : nextStep(rerun);
+  return `${RUNNER_LABELS[key]} couldn't start a sandbox for this job (${reason}), ${next}`;
 }
 
 /** The ProviderTakeover for a job. One per job, so a redelivered webhook can't take it twice. */
