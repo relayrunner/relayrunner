@@ -22,7 +22,7 @@
 // runner before any of this, in refused-retries.ts.
 
 import { routeIdFromLabels } from "./labels.ts";
-import { context, dictionary, scalar } from "./pipeline-context.ts";
+import { context, dictionary, isRecord, scalar } from "./pipeline-context.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
 import { DAY_MS } from "../time.ts";
 import { type GithubActor, type RetryKind } from "@relayrunner/activity";
@@ -40,6 +40,7 @@ import { loadRepoConfig } from "../checks/repo-config.ts";
 import { actor, relayNameOf } from "./route-decisions.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
+import { endedDirectJob } from "./provider-takeover.ts";
 import { runnerAtFault, strandedReason } from "./stranded-jobs.ts";
 import { hostedProviderOf } from "@relayrunner/providers";
 
@@ -156,17 +157,16 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   if (!enabled && !bypassed) return;
 
   const listed = await attemptJobs(token, repository.fullName, run.id, run.runAttempt);
-  const jobs = await failedRoutedJobs(db, listed, run.runAttempt, routed.legs);
-  const annotations = annotationsOf(token, repository.fullName, jobs);
+  const failed = await failedRoutedJobs(db, listed, run.runAttempt, routed.legs);
+  const read = await annotationsOf(token, repository.fullName, failed);
+  // A takeover ended these, and they name the relay's label themselves: the relay didn't send them
+  // there, so its re-run wouldn't run them again.
+  const direct = read.map((messages) => messages !== null && endedDirectJob(messages));
+  const jobs = failed.filter((_, index) => !direct[index]);
+  const annotations = read.filter((_, index) => !direct[index]);
   let skipped: Found = null;
   if (bypassed)
-    skipped = await rerunOffSkippedRunner(
-      env,
-      workspace.id,
-      repository.id,
-      jobs,
-      await annotations,
-    );
+    skipped = await rerunOffSkippedRunner(env, workspace.id, repository.id, jobs, annotations);
   const found =
     skipped ??
     (enabled
@@ -184,7 +184,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   if (!found) return;
   // A full disk fails the retry too if it goes back to the same machine, and so does a runner
   // the Router skips. A job no runner took waits there again, as in ProviderTakeover.rerun.
-  const stranded = strandedReason((await annotations)[jobs.indexOf(found.job)] ?? []);
+  const stranded = strandedReason(annotations[jobs.indexOf(found.job)] ?? []);
   const leaves =
     skipped || found.kind === "disk_full" || (stranded !== null && runnerAtFault(stranded));
   const runner = leaves ? "other" : settings.runner;
@@ -453,6 +453,9 @@ export interface Sender {
   job: string;
   // The jobs it needs that answered its label, by their ids in its workflow.
   needs: string[];
+  // Its message shows it names the label itself: nothing it was given holds the label. False when
+  // the message doesn't say.
+  direct: boolean;
 }
 
 /** The Sender of a claimed job, from its message's `needs` context. */
@@ -462,16 +465,48 @@ export function senderOf(contextData: unknown, job: string, label: string): Send
       (output) => String(scalar(output)).toLowerCase() === label.toLowerCase(),
     );
   const needs = [...(context(contextData, "needs") ?? [])];
-  return { job, needs: needs.flatMap(([id, need]) => (answered(need) ? [id] : [])) };
+  return {
+    job,
+    needs: needs.flatMap(([id, need]) => (answered(need) ? [id] : [])),
+    direct: namesLabel(contextData, job, label),
+  };
 }
+
+// A dictionary of a message, or null when it's missing or unreadable. GitHub leaves `d` out of an
+// empty one.
+const entriesOf = (value: unknown) =>
+  isRecord(value) && value.t === 2 && value.d === undefined
+    ? new Map<string, unknown>()
+    : dictionary(value);
+
+// Whether a claimed job's message shows that no relay gave it its label. A job reads a relay's answer
+// from the outputs of the jobs it needs, on its own or inside JSON (`runners`). In a called workflow
+// it only sees that workflow's needs, and the caller passes the answer as an input. So a missing
+// context says nothing, and neither does an input with the label, which could be the relay's answer.
+function namesLabel(contextData: unknown, job: string, label: string) {
+  if (!isRecord(contextData)) return false;
+  const holds = (value: unknown) =>
+    JSON.stringify(value).toLowerCase().includes(label.toLowerCase());
+  const needs = entriesOf(contextData.needs);
+  if (!needs) return false;
+  for (const need of needs.values()) {
+    const outputs = entriesOf(entriesOf(need)?.get("outputs"));
+    if (!outputs || holds([...outputs.values()])) return false;
+  }
+  const inputs = entriesOf(contextData.inputs);
+  if (inputs) return !holds([...inputs.values()]);
+  return !callerOf(job);
+}
+
+// The caller of a called workflow's job, from the name GitHub lists: `ci / ` of `ci / test (a / b)`.
+const callerOf = (job: string) => /^.* \/ /.exec(job.replace(/ \([^()]*\)$/, ""))?.[0] ?? "";
 
 // Whether a relay (relayNameOf) is the job the sender needs. GitHub shows a job that needs it under
 // the same caller, and a relay in a matrix or a workflow of its own with more after its id. A relay
 // can have a name that hides its id, so when the sender needs several, none can be ruled out.
 function sentBy(relay: string, { job, needs }: Sender) {
   if (needs.length !== 1) return false;
-  const caller = /^.* \/ /.exec(job.replace(/ \([^()]*\)$/, ""))?.[0] ?? "";
-  const name = caller + needs[0]!;
+  const name = callerOf(job) + needs[0]!;
   return relay === name || [" / ", " ("].some((more) => relay.startsWith(name + more));
 }
 
@@ -514,7 +549,8 @@ function relayByName({ relays, decisions }: Picks, label: string, sender?: Sende
  * relays answered with a runner and its pick sent jobs to `label`: the others failed, so nothing
  * else could have routed the job. A relay that routed several jobs (`jobs`) is re-run only in an
  * attempt that reused it ("Re-run failed jobs"), since its re-run re-runs all of them. `sender` tells
- * apart relays that sent jobs to the same label. Null when that can't be told.
+ * apart relays that sent jobs to the same label. Null when that can't be told, or when `sender` says
+ * the job names the label itself.
  */
 export async function missedRelay(
   db: Db,
@@ -524,6 +560,7 @@ export async function missedRelay(
   label: string,
   sender?: Sender,
 ): Promise<EarlierJob | null> {
+  if (sender?.direct) return null;
   const all = await runPicks(db, repositoryId, runId, runAttempt);
   const several = new Set(all.relays.map((job) => job.name)).size > 1;
   if (several && all.decisions.every((pick) => pick.relay !== null))
@@ -657,14 +694,14 @@ async function findRunnerFailure(
   db: Db,
   workspaceId: string,
   jobs: FailedJob[],
-  annotationsRead: Promise<(string[] | null)[]>,
+  annotations: (string[] | null)[],
 ) {
   // The disconnects of every machine the failed jobs ran on, from the first one's start.
   const machineIds = [...new Set(jobs.flatMap((job) => (job.machineId ? [job.machineId] : [])))];
   const starts = jobs.flatMap((job) => (job.machineId && job.startedAt ? [job.startedAt] : []));
-  const [disconnects, annotations] = await Promise.all([
+  const disconnects =
     starts.length > 0
-      ? db
+      ? await db
           .select({
             machineId: schema.activityEvent.machineId,
             at: schema.activityEvent.occurredAt,
@@ -678,9 +715,7 @@ async function findRunnerFailure(
               inArray(schema.activityEvent.machineId, machineIds),
             ),
           )
-      : [],
-    annotationsRead,
-  ]);
+      : [];
   const full = annotations.findIndex((messages) => messages && diskFull(messages));
   if (full !== -1) return { job: jobs[full]!, kind: "disk_full" as const };
   for (const job of jobs) {

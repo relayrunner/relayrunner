@@ -206,6 +206,7 @@ const API_EVENTS = [
   "sweep.unfinished_jobs",
   "takeover.checked",
   "takeover.cleanup_failed",
+  "takeover.earlier_unread",
   "takeover.failed",
   "takeover.mistaken_unwatched",
   "takeover.relay_unread",
