@@ -73,7 +73,9 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
+const room = vi.hoisted(() => ({ maxVcpus: undefined as number | undefined }));
 vi.mock("../providers/compute/adapters.ts", () => ({
+  adapterOf: () => room,
   // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
   providerConnection: async () => {
     const account = await api.account();
@@ -183,6 +185,7 @@ describe("ProviderRunner", () => {
     receipts.fail = 0;
     purchases.fail = 0;
     releasing.on = false;
+    room.maxVcpus = undefined;
     api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
@@ -728,6 +731,34 @@ describe("ProviderRunner", () => {
       });
       expect(await holds_()).toEqual([]);
       expect(state.alarm()).toBeNull();
+    });
+
+    test("a burst fills the provider's room, and the next job gets a machine once one ends", async () => {
+      room.maxVcpus = 20;
+      const leg = (n: number) => {
+        const labelled = { ...job, label: `${label}-${n}` };
+        const on = new ProviderRunner(memoryState().ctx as never, env);
+        return { on, label: labelled.label, route: () => on.route(labelled) };
+      };
+      const legs = Array.from({ length: 12 }, (_, n) => leg(n));
+      const answers = await Promise.all(legs.map(({ route }) => route()));
+      const refused = { outcome: "full", code: "vcpu_limit" };
+      expect(answers.filter((answer) => answer.ok)).toHaveLength(10);
+      expect(answers.filter((answer) => !answer.ok)).toEqual([
+        { ok: false, refused },
+        { ok: false, refused },
+      ]);
+      expect((await holds_()).map((hold) => hold.vcpus)).toEqual(Array(10).fill(2));
+
+      // Its usage isn't read yet, so its hold is still there.
+      const first = legs[answers.findIndex((answer) => answer.ok)]!;
+      await first.on.queued(queued);
+      await first.on.inProgress(42, first.label);
+      expect(await leg(12).route()).toEqual({ ok: false, refused });
+      await first.on.completed(42, "success", first.label);
+      expect((await holds_()).every((hold) => hold.state === "active")).toBe(true);
+      expect(await leg(13).route()).toEqual({ ok: true });
+      expect(await leg(14).route()).toEqual({ ok: false, refused });
     });
 
     test("the queued job starts the runner on the label, and its request takes the route's hold", async () => {

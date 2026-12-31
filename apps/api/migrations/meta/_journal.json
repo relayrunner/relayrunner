@@ -1226,6 +1226,13 @@
       "when": 1800144000000,
       "tag": "20270117000000_ops_audit_outcome",
       "breakpoints": true
+    },
+    {
+      "idx": 175,
+      "version": "6",
+      "when": 1800230400000,
+      "tag": "20270118000000_balance_hold_vcpus",
+      "breakpoints": true
     }
   ]
 }

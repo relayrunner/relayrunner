@@ -28,7 +28,11 @@ import {
   providerLeasePrice,
   newRequestId,
 } from "../providers/compute/provider-api.ts";
-import { providerConnection, type ProviderConnection } from "../providers/compute/adapters.ts";
+import {
+  adapterOf,
+  providerConnection,
+  type ProviderConnection,
+} from "../providers/compute/adapters.ts";
 import {
   recordRequest,
   requestPrice,
@@ -243,7 +247,7 @@ export class ProviderRunner extends AppObject {
       { holdId: routeHold, requestId: null },
       priced.price,
       at,
-      false,
+      true,
     );
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     await this.write({ job, requests: [], routeHold });
@@ -471,7 +475,7 @@ export class ProviderRunner extends AppObject {
     const { price } = priced;
     // The lease's money is set aside before anything starts, so the provider is never asked for a
     // runner the workspace can't pay for. A route's first request takes the hold its pick placed.
-    const hold = await this.leaseHold(job, requestId, price, startedAt, !!queued);
+    const hold = await this.leaseHold(job, requestId, price, startedAt);
     if ("refused" in hold) return { ok: false, refused: hold.refused };
     let listedPriceId: string;
     try {
@@ -621,13 +625,7 @@ export class ProviderRunner extends AppObject {
 
   // The request's hold: the route's, linked to the request, when the route still has one; else a
   // new one, placed only if the balance covers it.
-  private async leaseHold(
-    job: LabelJob,
-    requestId: string,
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
-    at: number,
-    late: boolean,
-  ) {
+  private async leaseHold(job: LabelJob, requestId: string, price: MachinePrice, at: number) {
     const state = await this.read();
     if (state?.routeHold) {
       const routeHold = state.routeHold;
@@ -635,7 +633,7 @@ export class ProviderRunner extends AppObject {
       const linked = await linkHold(createDb(this.env.DB), routeHold, requestId).catch(() => false);
       if (linked) return { amountMicros: 0 };
     }
-    return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at, late);
+    return this.placeLeaseHold(job, { holdId: requestId, requestId }, price, at);
   }
 
   // The price a lease for the job gets now: the cheapest listed price in the provider's price file
@@ -664,12 +662,13 @@ export class ProviderRunner extends AppObject {
   }
 
   // Places a hold for the lease, or says why it can't. A hold that can't be read is a refusal too.
+  // Only a pick checks the provider's room: a job already queued on the label can't go elsewhere.
   private async placeLeaseHold(
     job: LabelJob,
     keys: { holdId: string; requestId: string | null },
-    price: Pick<LeasePrice, "priceUsd" | "unit">,
+    price: MachinePrice,
     at: number,
-    late: boolean,
+    atPick = false,
   ): Promise<{ amountMicros: number } | { refused: ProviderRefusal }> {
     const hold = await placeHold(createDb(this.env.DB), {
       ...keys,
@@ -677,7 +676,9 @@ export class ProviderRunner extends AppObject {
       provider: job.provider,
       label: job.label,
       amountMicros: holdMicros(price),
+      vcpus: price.shape.cpus ?? job.cpus,
       at,
+      ...(atPick && { maxVcpus: adapterOf(job.provider)?.maxVcpus }),
     }).catch((error: unknown) => {
       log.warn("provider_api.hold_failed", "couldn't place a hold", {
         provider: job.provider,
@@ -691,13 +692,19 @@ export class ProviderRunner extends AppObject {
     // more than it held), so placing one, or finding it doesn't fit, is when a refill may be due.
     autoTopUpSoon(this.env, (promise) => this.ctx.waitUntil(promise), job.workspaceId);
     if (hold.placed) return { amountMicros: hold.amountMicros };
-    log.info("provider_api.hold", "the balance can't cover a hold", {
+    log.info("provider_api.hold", "couldn't place a hold", {
       provider: job.provider,
       label: job.label,
       workspaceId: job.workspaceId,
-      late,
+      why: hold.why,
+      late: !atPick,
     });
-    return { refused: { outcome: "balance_low" } };
+    return {
+      refused:
+        hold.why === "balance_low"
+          ? { outcome: "balance_low" }
+          : { outcome: "full", code: "vcpu_limit" },
+    };
   }
 
   // A job that queued on a route, after the label's runner was cancelled, or a re-run of a job on
