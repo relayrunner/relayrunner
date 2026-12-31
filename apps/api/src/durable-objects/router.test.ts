@@ -2224,6 +2224,21 @@ describe("Router: runners added from a repo", () => {
       expect(github.addRunnerLabels).not.toHaveBeenCalled();
     });
 
+    test("the first runner gets a new label before the others, since GitHub can't create it twice at once", async () => {
+      let created = false;
+      let creating = false;
+      github.addRunnerLabels.mockImplementation(async () => {
+        if (!created && creating) throw new Error("Failed to create label");
+        creating = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        created = true;
+      });
+      const [one, other] = await Promise.all([router.route(job(13)), router.route(job(14))]);
+      expect(one.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      expect(other.runner).toBe(one.runner);
+      expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
+    });
+
     test("when GitHub refuses the label, the job queues on one runner's own label", async () => {
       github.addRunnerLabels.mockRejectedValue(new Error("nope"));
       vi.spyOn(console, "warn").mockImplementation(() => {});

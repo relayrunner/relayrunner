@@ -159,7 +159,7 @@ describe("retryFailedRun", () => {
       ...base,
       id: runId + 1,
       kind: "pick",
-      name: "relay",
+      name: "relay / RelayRunner",
       labels: ["relayrunner"],
       conclusion: "success",
     });
@@ -292,11 +292,17 @@ describe("retryFailedRun", () => {
     return calls;
   }
 
-  // "Re-run failed jobs": the run's jobs ran again as attempt 2, reusing attempt 1's relay.
+  // "Re-run failed jobs": the run's jobs ran again as attempt 2, reusing attempt 1's relay, which
+  // GitHub lists again under a new id (RELISTED on from the one it ran under).
+  const RELISTED = 5;
   const asRerun = (runId: number) =>
     githubJobs.set(
       runId,
-      githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 2 })),
+      githubJobs.get(runId)!.map((job, index) => ({
+        ...job,
+        run_attempt: 2,
+        ...(index === 0 && { id: runId + 1 + RELISTED }),
+      })),
     );
 
   const retries = (runId: number) =>
@@ -571,12 +577,24 @@ describe("retryFailedRun", () => {
       return { runId, machineId };
     }
 
+    test("doesn't re-run another job with the relay's name", async () => {
+      const ws = await setup(null);
+      const { runId } = await rerunOnAddedRunner(ws);
+      const [relay, ...jobs] = githubJobs.get(runId)!;
+      githubJobs.set(runId, [{ ...relay, id: runId + 9, runner_name: "gbx-1" }, relay!, ...jobs]);
+      const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
+      await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
+      // The run's jobs are only read once: a second read that failed would leave the job as it is.
+      expect(calls.filter((call) => call.endsWith("/jobs"))).toHaveLength(1);
+    });
+
     test("re-runs the relay on another runner when the runner's disk is full, retries off", async () => {
       const ws = await setup(null);
       const { runId, machineId } = await rerunOnAddedRunner(ws);
       const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
       await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect((await retries(runId))[0]).toMatchObject({
         runAttempt: 2,
         kind: "disk_full",
@@ -684,7 +702,7 @@ describe("retryFailedRun", () => {
       const router = skipping(true);
       const calls = stubGithub();
       await retryFailedRun(router.env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect(router.asked).toEqual([["blacksmith", label, ws.repositoryId]]);
       expect((await retries(runId))[0]).toMatchObject({
         runAttempt: 2,
@@ -700,7 +718,7 @@ describe("retryFailedRun", () => {
       const runId = await batchRerunOnProvider(ws);
       const calls = stubGithub();
       await retryFailedRun(skipping(true).env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect((await retries(runId))[0]).toMatchObject({ failedStep: "blacksmith" });
     });
 
@@ -728,7 +746,9 @@ describe("retryFailedRun", () => {
       const ws = await setup(null);
       const runId = await batchRerunOnProvider(ws);
       const db = createDb(env.DB);
-      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toEqual({ id: runId + 1 });
+      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toMatchObject({
+        id: runId + 1,
+      });
       expect(await missedRelay(db, ws.repositoryId, runId, 2, "depot-ubuntu-24.04")).toBeNull();
       expect(await missedRelay(db, ws.repositoryId, runId, 1, label)).toBeNull();
     });
