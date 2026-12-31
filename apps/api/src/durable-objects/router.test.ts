@@ -358,6 +358,23 @@ describe("Router: jobs wait for a full machine", () => {
       expect(route).not.toHaveBeenCalled();
     });
 
+    test("takes a matrix's legs one by one, and passes on the ones that don't fit", async () => {
+      const refused = { outcome: "full", code: "no_room" };
+      const ok = { ok: true };
+      route.mockResolvedValue({ ok: false, refused }).mockResolvedValueOnce(ok);
+      route.mockResolvedValueOnce(ok);
+      const router = balanceRouter();
+      const legs = [];
+      for (let leg = 0; leg < 4; leg++)
+        legs.push(
+          await router.route({ ...hosted, batch: true, ...(leg > 0 && { uncounted: true }) }),
+        );
+      const placed = { step: "balance", runner: expect.stringMatching(/^relayrunner-mock-4cpu-/) };
+      const passed = github({ reason: "provider_refused", refused });
+      expect(legs).toMatchObject([placed, placed, passed, passed]);
+      expect(legs[0]!.runner).not.toBe(legs[1]!.runner);
+    });
+
     test("never takes a public repo's job, a Mac job or one too big for it", async () => {
       for (const [change, reason] of [
         [{ private: false }, { reason: "public_repo" }],

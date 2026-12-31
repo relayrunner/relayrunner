@@ -198,6 +198,28 @@ describe("ProviderTakeover", () => {
       .run();
   };
 
+  test("a refused leg of a matrix is ended with the reason, and the other legs aren't re-run", async () => {
+    // One relay sent both legs to a label of their own.
+    await env.DB.batch([
+      env.DB.prepare(
+        "update route_decision set pick_job_id = 'relay-a:0', step = 'balance', runner = 'relayrunner-mock-2cpu-0123456789ab'",
+      ),
+      env.DB.prepare(
+        "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, created_at) select workspace_id, repository_id, run_id, run_attempt, 'relay-a:1', step, 'relayrunner-mock-2cpu-ba9876543210', skipped, not_in_order, machine, github, hosted, created_at from route_decision",
+      ),
+    ]);
+    const label = "relayrunner-mock-2cpu-ba9876543210";
+    await takeover.start({ ...work, key: "mock", label, failed: "the provider refused it" });
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    const { error } = runner.complete.mock.lastCall![2];
+    expect(error).toContain("the provider refused it");
+    expect(error).toContain('Use "Re-run all jobs"');
+    expect(state.data.get("phase")).toBe("takeover");
+    expect(github.rerunJob).not.toHaveBeenCalled();
+    expect(providerMissed).not.toHaveBeenCalled();
+  });
+
   describe("a run with two relays", () => {
     const endAndRerun = async () => {
       await takeover.start(work);
