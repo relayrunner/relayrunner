@@ -307,8 +307,43 @@ describe("ProviderTakeover", () => {
         expect(github.rerunJob).not.toHaveBeenCalled();
       });
 
+      test("remembers it when the Router can't be told of the miss", async () => {
+        await addRelay("success", "groundbox-2vcpu");
+        await nameRelays();
+        runner.message = needing({ "relay-2": "groundbox-2vcpu" });
+        providerMissed.mockRejectedValueOnce(new Error("overloaded"));
+        await takeover.start(work);
+        github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+        await takeover.alarm();
+        github.workflowJobRunner.mockResolvedValue({
+          status: "completed",
+          runnerName: "relayrunner-move-42",
+        });
+        await takeover.alarm();
+        github.runAttemptStatus.mockResolvedValue("completed");
+        github.rerunJob.mockResolvedValue(null);
+        await takeover.alarm();
+        expect(github.rerunJob).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 43);
+      });
+
+      test("re-runs neither when the job needs both and only one shows its id", async () => {
+        const label = "groundbox-2vcpu";
+        await addRelay("success", label);
+        await nameRelays();
+        await env.DB.prepare(
+          "update route_decision_relay set job = 'Pick A' where job = 'relay'",
+        ).run();
+        await env.DB.prepare("update workflow_job set name = 'Pick A' where id = 41").run();
+        const needs = needing({ relay: label, "relay-2": label }).contextData;
+        const sender = senderOf(needs, "test", label);
+        expect(await missedRelay(createDb(env.DB), 1, 9, 1, label, sender)).toBeNull();
+      });
+
       test.each([
         ["in a called workflow", "ci / relay", "relay-b", "ci / test", "relay", 41],
+        ["for a matrix job", "ci / relay", "relay", "ci / test (a / b)", "relay", 41],
+        ["beside one of the same id outside it", "relay", "ci / relay", "ci / test", "relay", 43],
+        ["outside its workflow", "relay", "ci / Pick A", "ci / test", "relay", null],
         [
           "that calls a workflow of its own",
           "route-a / own",

@@ -246,6 +246,8 @@ export class ProviderTakeover extends AppObject {
       return "took_other";
     }
     if (typeof ended === "string") return ended;
+    // Kept first: if the Router can't be told, the alarm tries again without the job's message.
+    if (ended.relay) await this.ctx.storage.put("relay", ended.relay.id);
     await router.providerMissed(key, work.repositoryId, slow, work.queuedAt);
     return this.toRerun(work, ended.relay);
   }

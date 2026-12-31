@@ -425,13 +425,14 @@ export function senderOf(contextData: unknown, job: string, label: string): Send
   return { job, needs: needs.flatMap(([id, need]) => (answered(need) ? [id] : [])) };
 }
 
-// Whether a relay (relayNameOf) is one of the jobs the sender needs. GitHub shows a job that needs
-// it under the same caller, and a relay in a matrix or a workflow of its own with more after its id.
+// Whether a relay (relayNameOf) is the job the sender needs. GitHub shows a job that needs it under
+// the same caller, and a relay in a matrix or a workflow of its own with more after its id. A relay
+// can have a name that hides its id, so when the sender needs several, none can be ruled out.
 function sentBy(relay: string, { job, needs }: Sender) {
-  const caller = /^.* \/ /.exec(job)?.[0] ?? "";
-  return needs
-    .flatMap((id) => [id, caller + id])
-    .some((name) => relay === name || [" / ", " ("].some((more) => relay.startsWith(name + more)));
+  if (needs.length !== 1) return false;
+  const caller = /^.* \/ /.exec(job.replace(/ \([^()]*\)$/, ""))?.[0] ?? "";
+  const name = caller + needs[0]!;
+  return relay === name || [" / ", " ("].some((more) => relay.startsWith(name + more));
 }
 
 /**
