@@ -74,7 +74,7 @@ describe("holds", () => {
   test("a provider's room is what's picked or running there, across workspaces", async () => {
     const db = await setup(10_000_000);
     const place = (id: string, change: object = {}) =>
-      placeHold(db, { ...hold(id), vcpus: 4, maxVcpus: 8, ...change });
+      placeHold(db, { ...hold(id), vcpus: 4, limits: { vcpus: 8 }, ...change });
     const placed = { placed: true };
     const full = { placed: false, why: "provider_full" };
     expect(await place("a")).toMatchObject(placed);
@@ -113,11 +113,40 @@ describe("holds", () => {
     await closeHold(db, "b", "released", at);
     expect(await place("d")).toMatchObject(placed);
     // A job already queued on its label isn't held back.
-    expect(await place("late", { maxVcpus: undefined })).toMatchObject(placed);
-    expect(await place("poor", { maxVcpus: 100, amountMicros: 99_000_000 })).toEqual({
+    expect(await place("late", { limits: undefined })).toMatchObject(placed);
+    expect(await place("poor", { limits: { vcpus: 100 }, amountMicros: 99_000_000 })).toEqual({
       placed: false,
       why: "balance_low",
     });
+  });
+
+  test("a provider that limits jobs has room for that many, whatever their size", async () => {
+    const db = await setup(10_000_000);
+    const place = async (id: string, vcpus: number) =>
+      (await placeHold(db, { ...hold(id), vcpus, limits: { jobs: 2 } })).placed;
+    expect(await place("a", 2)).toBe(true);
+    expect(await place("b", 16)).toBe(true);
+    expect(await place("c", 2)).toBe(false);
+    await closeHold(db, "a", "settled", at);
+    expect(await place("c", 2)).toBe(true);
+  });
+
+  test("a provider that limits starts counts the last hour's, ended ones too", async () => {
+    const db = await setup(10_000_000);
+    const minutes = (n: number) => at + n * 60_000;
+    const place = async (id: string, when: number, change: object = {}) =>
+      (await placeHold(db, { ...hold(id, when), limits: { startsPerHour: 2 }, ...change })).placed;
+    expect(await place("a", at)).toBe(true);
+    await closeHold(db, "a", "settled", minutes(5));
+    // Its job never queued, so it started nothing.
+    expect(await place("route:b", minutes(10), { requestId: null })).toBe(true);
+    expect(await place("c", minutes(11))).toBe(false);
+    await closeHold(db, "route:b", "released", minutes(12));
+    expect(await place("c", minutes(13))).toBe(true);
+    expect(await place("d", minutes(59))).toBe(false);
+    // An hour after the first.
+    expect(await place("d", minutes(60))).toBe(true);
+    expect(await place("e", minutes(61))).toBe(false);
   });
 
   test("a closed hold stays closed", async () => {

@@ -678,7 +678,7 @@ export class ProviderRunner extends AppObject {
       amountMicros: holdMicros(price),
       vcpus: price.shape.cpus ?? job.cpus,
       at,
-      ...(atPick && { maxVcpus: adapterOf(job.provider)?.maxVcpus }),
+      ...(atPick && { limits: adapterOf(job.provider)?.limits }),
     }).catch((error: unknown) => {
       log.warn("provider_api.hold_failed", "couldn't place a hold", {
         provider: job.provider,
@@ -703,7 +703,7 @@ export class ProviderRunner extends AppObject {
       refused:
         hold.why === "balance_low"
           ? { outcome: "balance_low" }
-          : { outcome: "full", code: "vcpu_limit" },
+          : { outcome: "full", code: "provider_limit" },
     };
   }
 

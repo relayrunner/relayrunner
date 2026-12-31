@@ -70,26 +70,29 @@ describe.skipIf(!onPostgres)("requests at the same time", () => {
 });
 
 describe.skipIf(!onPostgres)("picks at the same time", () => {
-  test("never pass the provider's limit, across workspaces", async () => {
-    await createTestEnv();
-    const connections = await Promise.all(Array.from({ length: 10 }, connectAgain));
-    const holds = await Promise.all(
-      connections.map((connection, n) =>
-        placeHold(createDb(connection), {
-          holdId: `h-${n}`,
-          requestId: null,
-          workspaceId: `w-${n}`,
-          provider: "mock",
-          label: "label",
-          amountMicros: 0,
-          vcpus: 4,
-          at: 0,
-          maxVcpus: 16,
-        }),
-      ),
-    );
-    expect(holds.filter((hold) => hold.placed)).toHaveLength(4);
-  });
+  test.each([{ vcpus: 16 }, { jobs: 4 }, { startsPerHour: 4 }])(
+    "never pass %o, across workspaces",
+    async (limits) => {
+      await createTestEnv();
+      const connections = await Promise.all(Array.from({ length: 10 }, connectAgain));
+      const holds = await Promise.all(
+        connections.map((connection, n) =>
+          placeHold(createDb(connection), {
+            holdId: `h-${n}`,
+            requestId: null,
+            workspaceId: `w-${n}`,
+            provider: "mock",
+            label: "label",
+            amountMicros: 0,
+            vcpus: 4,
+            at: 0,
+            limits,
+          }),
+        ),
+      );
+      expect(holds.filter((hold) => hold.placed)).toHaveLength(4);
+    },
+  );
 });
 
 // What the layer gives pg for each trip (one-trip.ts).
