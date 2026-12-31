@@ -14,6 +14,9 @@ latest() { fetch -o /dev/null -w '%{url_effective}' "https://github.com/$1/relea
 
 # Ubuntu's own updates would hold apt's lock while a job wants it. The image is rebuilt weekly instead.
 systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service || true
+# The mirror GitHub's own runners use, then Ubuntu's, as the adapter's init script sets on every VM.
+printf '%s\tpriority:%d\n' http://azure.archive.ubuntu.com/ubuntu/ 1 http://archive.ubuntu.com/ubuntu/ 2 >/etc/apt/mirrors.txt
+sed -i 's|^URIs:.*|URIs: mirror+file:/etc/apt/mirrors.txt|' /etc/apt/sources.list.d/ubuntu.sources
 apt-get -yqo DPkg::Lock::Timeout=300 update
 apt-get -yq install ca-certificates curl gnupg
 
