@@ -1510,7 +1510,9 @@ export class Router extends AppObject {
   // Null when a hosted provider may take the repo's job or is due its trial (not on a `peek`); else
   // why it can't. The installed-apps check only covers orgs (GitHub lists an org's
   // installed Apps, not a personal account's) and the providers in APP_CHECKED. Unknown never
-  // skips.
+  // skips, and neither does a missing App while the provider keeps picking up the repo's jobs: it may
+  // have a second App under a name we don't know. If it was removed, the first job left waiting there
+  // is a miss, and from then on it skips.
   private async checkAccess(
     key: HostedProviderId,
     job: PickedJob,
@@ -1518,6 +1520,7 @@ export class Router extends AppObject {
     accountLogin: string | null,
     peek: boolean,
   ): Promise<ProviderAccess | null> {
+    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
     if (accountType === "Organization" && accountLogin && APP_CHECKED.includes(key)) {
       const installed = await this.providerApps.get(
         job.installationId,
@@ -1536,9 +1539,15 @@ export class Router extends AppObject {
         },
         (apps) => apps !== null,
       );
-      if (installed && !installed.includes(key)) return { cause: "not_installed" };
+      if (installed && !installed.includes(key)) {
+        if (state || !(await this.providerSeen(key, job.repositoryId)))
+          return { cause: "not_installed" };
+        this.log.warn("provider.app_unmatched", "provider takes jobs without an App we know", {
+          provider: key,
+          installationId: job.installationId,
+        });
+      }
     }
-    const state = await this.ctx.storage.get<RepoMiss>(MISS_KEY + missId(key, job.repositoryId));
     const gate = missGate(state, Date.now(), peek);
     return gate === "ok" || gate === "trial" ? null : gate;
   }

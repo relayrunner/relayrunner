@@ -64,6 +64,7 @@ const API_EVENTS = [
   "provider.repo_trial",
   "provider.repo_missed",
   "provider.repo_recovered",
+  "provider.app_unmatched",
   "machine.health_trial",
   "machine.health_changed",
   "machine.health_not_recorded",

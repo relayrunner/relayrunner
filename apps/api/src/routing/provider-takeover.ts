@@ -51,10 +51,38 @@ export const MAX_TAKEOVER_ATTEMPT = 3;
 // How long a provider's GitHub App installations are trusted for an account.
 export const APPS_TTL_MS = 5 * 60_000;
 // The providers whose GitHub App the Router checks is installed before sending a job there: the
-// ones whose slug APP_SLUG_PATTERNS is known to match from a real install. A pattern that missed a
-// provider's real slug would skip it for every job, so the others are left to the takeover until
-// their slug is confirmed.
-export const APP_CHECKED: readonly HostedProviderId[] = ["blacksmith", "boat", "groundbox"];
+// ones whose slug APP_SLUG_PATTERNS is known to match, from a real install or from the App's page at
+// github.com/apps/<slug>. A pattern that missed a provider's real slug would skip it for every job, so
+// a provider isn't added before its slug is confirmed. Left to the takeover: Lizard, whose slug isn't
+// known; RunsOn, whose App each customer creates and names; and InstaBox, whose App only wakes a
+// paused runner.
+export const APP_CHECKED: readonly HostedProviderId[] = [
+  "avrea",
+  "bead",
+  "beam",
+  "berrybox",
+  "blacksmith",
+  "boat",
+  "celesto",
+  "checklane",
+  "depot",
+  "flamewill",
+  "groundbox",
+  "heaven",
+  "homemade",
+  "jog",
+  "latchkey",
+  "luxor",
+  "monkci",
+  "namespace",
+  "quietrobot",
+  "runloft",
+  "starsling",
+  "tuist",
+  "ubicloud",
+  "warpbuild",
+  "zipline",
+];
 
 // What RelayRunner does next with a job it ended: re-run the run's relay itself, or, when it can't
 // (it can't tell which relay routed the job, or the run was re-run too often), say how to.

@@ -2919,6 +2919,18 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("a provider that ran the repo's jobs lately isn't skipped for a missing App until it misses one", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    github.orgAppSlugs.mockResolvedValue([]);
+    await router.providerPicked("groundbox", 1, Date.now());
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+    await router.providerMissed("groundbox", 1, true, Date.now());
+    expect(await router.route(groundboxJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      skipped: [{ key: "groundbox", access: { cause: "not_installed" } }],
+    });
+  });
+
   test("GitHub not saying which Apps are installed never skips one", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     github.orgAppSlugs.mockRejectedValue(new Error("GET /orgs/acme/installations failed with 403"));
