@@ -137,6 +137,9 @@ export function useSeriesPick<S extends { key: string }>(series: S[]) {
   };
 }
 
+/** The space over a `bare` chart, for placing lines and labels on it. */
+export const BARE_TOP = 2;
+
 /**
  * Bars stacked bottom up in `series` order, or filled areas with `areas`. `format` writes a value
  * for the tooltip.
@@ -212,7 +215,7 @@ export function StackedBars({
       <Chart
         data={data}
         aria-label={label}
-        margin={{ top: bare ? 2 : 10, right: 0, bottom: 0, left: 0 }}
+        margin={{ top: bare ? BARE_TOP : 10, right: 0, bottom: 0, left: 0 }}
         {...(areas ? {} : { barCategoryGap: "25%" })}
         style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
         onClick={(state) => {

@@ -8,25 +8,16 @@ import { useQuery } from "@tanstack/react-query";
 import { WalletIcon } from "lucide-react";
 import { USAGE_METHODS } from "@relayrunner/providers/catalog";
 import { balanceQuery, balanceText } from "@/lib/usage-methods";
-import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
-import { Legend, StackedBars, useSeriesPick } from "@/components/stacked-bars";
-import { useHistoryDrill } from "@/lib/history-link";
+import { TimeRangePicker } from "@/components/range-picker";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { DAY_MS } from "@/lib/job-times";
-import { providerColors } from "@/lib/provider-colors";
 import { useProviderApps } from "@/lib/provider-apps";
 import { providerInfo } from "@/lib/provider-catalog";
 import { isOperator } from "@/lib/roles";
-import { minutes } from "@/lib/usage";
+import { BilledMinutes } from "@/features/providers/minutes";
 import { SetupChip } from "@/features/provider/connection";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
-import {
-  optionParam,
-  type RangeSearch,
-  rangeSearch,
-  unlessDefault,
-  useSetSearch,
-} from "@/lib/search-params";
+import { type RangeSearch, rangeSearch, useSetSearch } from "@/lib/search-params";
 import {
   type ChartPer,
   getProvidersOverview,
@@ -34,15 +25,7 @@ import {
   PROVIDER_RANGES,
   type ProvidersOverview,
 } from "@/lib/providers";
-import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
-import { startOfDay } from "@/lib/time-zone";
-import { ChartCard } from "@/components/chart-card";
-import {
-  type ProtoVersion,
-  Switcher,
-  UsageTrend,
-  VERSIONS,
-} from "@/features/providers-proto/headers";
+import { rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
 type LoadedOverview = ProvidersOverview & { from: number };
@@ -59,39 +42,17 @@ const overviewQuery = (range: TimeRange, per: ChartPer) =>
 const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
-const PER_OPTIONS = [
-  { value: "day", label: "Daily" },
-  { value: "week", label: "Weekly" },
-] as const;
-
-type ProvidersSearch = RangeSearch & { per?: ChartPer; v?: ProtoVersion };
-
-// Daily, with weekly to pick once a range holds two weeks to compare; hourly over a day or two,
-// where a point a day would say little.
-const offersWeeks = (range: TimeRange) => rangeDays(range) >= 14;
-const hourly = (range: TimeRange) => {
+// A point a day, or an hour over a day or two, where a point a day would say little.
+function perOf(range: TimeRange): ChartPer {
   const { from, to } = resolveRange(range);
-  return to - from <= 2 * DAY_MS;
-};
-function perOf(search: ProvidersSearch): ChartPer {
-  const range = rangeOf(search);
-  if (offersWeeks(range)) return search.per ?? "day";
-  return hourly(range) ? "hour" : "day";
+  return to - from <= 2 * DAY_MS ? "hour" : "day";
 }
 
-// The range, and `?per=week` for weekly points over a range that offers them.
-const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
-  ...rangeParams.validateSearch(search),
-  // The default first: optionParam drops it, so the URL only ever holds `?per=week`.
-  per: optionParam(search.per, ["day", "week"] as const),
-  v: optionParam(search.v, VERSIONS),
-});
-
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
-  validateSearch,
+  validateSearch: rangeParams.validateSearch,
   loader: ({ location }) => {
-    const search = validateSearch(location.search);
-    return loadPage(overviewQuery(rangeOf(search), perOf(search)));
+    const range = rangeOf(rangeParams.validateSearch(location.search));
+    return loadPage(overviewQuery(range, perOf(range)));
   },
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
@@ -102,11 +63,12 @@ export const Route = createFileRoute("/_authed/_workspace/providers/")({
 const MODAL_ROW = [{ id: "modal", why: "Runs in your own Modal account" }];
 
 function ProvidersPage() {
-  const search = Route.useSearch();
-  const range = rangeOf(search);
-  const per = perOf(search);
-  const setSearch = useSetSearch<ProvidersSearch>();
-  const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
+  const range = rangeOf(Route.useSearch());
+  const setSearch = useSetSearch<RangeSearch>();
+  const { report: overview } = usePageReport(
+    overviewQuery(range, perOf(range)),
+    Route.useLoaderData(),
+  );
   const { current, user } = Route.useRouteContext();
   const installed = useProviderApps(current.workspace.id);
   const { setup } = useProviderSetup(current.workspace.id);
@@ -143,168 +105,72 @@ function ProvidersPage() {
     : undefined;
   const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
 
-  function chooseRange(next: TimeRange) {
-    setSearch(toSearch(next));
-  }
-
-  const v = search.v ?? "h1";
-  const switcher = (
-    <Switcher v={v} onPick={(next) => setSearch({ v: unlessDefault(next, "h1") })} />
+  const picker = (
+    <TimeRangePicker
+      {...PROVIDER_RANGES}
+      value={range}
+      onChange={(next: TimeRange) => setSearch(toSearch(next))}
+    />
   );
-  const picker = <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />;
-  const balanceLine = apiOn && balance && (
-    <span className="flex items-center gap-3 text-sm text-muted-foreground">
-      <span className="inline-flex items-center gap-2">
-        <WalletIcon aria-hidden className="size-4" />
-        Balance
-        <span className="font-mono text-foreground tabular-nums">
-          {balanceText(balance.balanceMicros)}
-        </span>
-      </span>
-      <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">
-        Add funds
-      </Link>
-    </span>
-  );
-  const table = (
-    <SectionBoundary>
-      <HostedRunnersTable
-        connected={connected}
-        extra={modalOn ? MODAL_ROW : undefined}
-        methods={methods}
-        operator={isOperator(user)}
-        status={
-          setup &&
-          ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
-        }
-      />
-    </SectionBoundary>
-  );
-  const footnote = (
-    <p className="max-w-3xl text-xs text-muted-foreground">
-      Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's cheapest
-      plan for real CI. Your own machines are on{" "}
-      <Link to="/runners" className="underline">
-        Runners
-      </Link>
-      .
-    </p>
-  );
-  if (v !== "today")
-    return (
-      <section>
-        {switcher}
-        <PageHeader title="Providers" action={balanceLine} />
-        <div className="grid gap-8">
-          <UsageTrend v={v} overview={overview} from={overview.from} picker={picker} />
-          {table}
-          {footnote}
-        </div>
-      </section>
-    );
 
   return (
     <section>
-      {switcher}
-      <PageHeader title="Providers">
-        Where your jobs run, and what each place costs. Add a runner cloud by connecting its GitHub
-        App, then use its label in <code>runs-on</code>.
-      </PageHeader>
+      <PageHeader
+        title="Providers"
+        action={
+          apiOn &&
+          balance && (
+            <span className="flex items-center gap-3 text-sm text-muted-foreground">
+              <span className="inline-flex items-center gap-2">
+                <WalletIcon aria-hidden className="size-4" />
+                Balance
+                <span className="font-mono text-foreground tabular-nums">
+                  {balanceText(balance.balanceMicros)}
+                </span>
+              </span>
+              <Link to="/billing" className="text-foreground underline-offset-4 hover:underline">
+                Add funds
+              </Link>
+            </span>
+          )
+        }
+      />
       <div className="grid gap-8">
-        <div className="grid gap-3">
+        {overview.providers.length === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold">In use</h2>
-            {picker}
-          </div>
-          {overview.providers.length === 0 ? (
-            <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground">
               No jobs in this workspace ran on a provider in {rangePhrase(range)}.
             </p>
-          ) : (
-            <>
-              <SectionBoundary>
-                <MinutesChart
-                  overview={overview}
-                  per={offersWeeks(range) ? per : null}
-                  onPer={(next) => setSearch({ per: unlessDefault(next, "day") })}
-                />
-              </SectionBoundary>
-            </>
-          )}
-        </div>
-
-        <div className="grid gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="font-semibold">Runner clouds</h2>
-            {balanceLine}
+            {picker}
           </div>
-          {table}
-        </div>
+        ) : (
+          <SectionBoundary>
+            <BilledMinutes overview={overview} from={overview.from} picker={picker} />
+          </SectionBoundary>
+        )}
 
-        {footnote}
+        <SectionBoundary>
+          <HostedRunnersTable
+            connected={connected}
+            extra={modalOn ? MODAL_ROW : undefined}
+            methods={methods}
+            operator={isOperator(user)}
+            status={
+              setup &&
+              ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
+            }
+          />
+        </SectionBoundary>
+
+        <p className="max-w-3xl text-xs text-muted-foreground">
+          Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
+          cheapest plan for real CI. Your own machines are on{" "}
+          <Link to="/runners" className="underline">
+            Runners
+          </Link>
+          .
+        </p>
       </div>
     </section>
-  );
-}
-
-/** What a bar of `bucketMs` covers, for the chart's title. */
-const perText = (bucketMs: number) =>
-  bucketMs > DAY_MS ? "per week" : bucketMs < DAY_MS ? "per hour" : "per day";
-
-/**
- * Each provider's billed minutes an hour, a day or a week at a time, stacked biggest first, so the
- * areas show the volume and how it splits. `per` is null when the range is too short for weeks.
- */
-function MinutesChart({
-  overview,
-  per,
-  onPer,
-}: {
-  /** Its `from` is the range's start: a first bar that began before it is only counted from there. */
-  overview: LoadedOverview;
-  per: ChartPer | null;
-  onPer: (per: ChartPer) => void;
-}) {
-  const series = useMemo(() => {
-    const keys = overview.providers
-      .filter((p) => p.billedMinutes > 0)
-      .toSorted((a, b) => b.billedMinutes - a.billedMinutes)
-      .map((p) => p.provider);
-    const colors = providerColors(keys);
-    return keys.map((key) => ({
-      key,
-      label: providerInfo(key).name,
-      color: colors.get(key)!,
-    }));
-  }, [overview]);
-  const { shown, legend } = useSeriesPick(series);
-  const select = useHistoryDrill(overview.bucketMs);
-  // One bar says nothing a table row doesn't.
-  if (overview.buckets.length < 2 || series.length === 0) return null;
-  const title = `Billed minutes ${perText(overview.bucketMs)}`;
-  return (
-    <ChartCard
-      heading="h3"
-      title={title}
-      name="billed-minutes-by-provider"
-      actions={
-        per && <OptionPicker label="Bars" options={PER_OPTIONS} value={per} onChange={onPer} />
-      }
-    >
-      <StackedBars
-        buckets={overview.buckets.map((b) => ({
-          start: Math.max(b.start, startOfDay(overview.from)),
-          values: b.minutes,
-        }))}
-        bucketMs={overview.bucketMs}
-        series={shown}
-        format={(value) => `${minutes(value)} min`}
-        label={`${title} by provider`}
-        totalText={(total) => `${minutes(total)} min`}
-        select={select}
-        areas
-      />
-      <Legend series={series} {...legend} />
-    </ChartCard>
   );
 }

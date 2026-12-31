@@ -40,7 +40,7 @@ export const SAMPLE_ORDER: RunnerOrder = {
     { key: "github", limit: { percent: 100 } },
     { key: "blacksmith", spendLimit: { usd: 250 } },
     { key: "depot", spendLimit: { usd: 100 } },
-    { key: "balance" },
+    { key: "ubicloud", spendLimit: { usd: 20 } },
     { key: "github" },
   ],
 };
