@@ -78,6 +78,7 @@ function setupOrder() {
   if (!list) return;
 
   const trigger = document.querySelector<HTMLButtonElement>(".add-provider")!;
+  const reset = document.querySelector<HTMLButtonElement>("[data-reset-order]")!;
   const picker = document.getElementById("provider-picker")!;
   const search = picker.querySelector("input")!;
   const results = picker.querySelector<HTMLElement>(".provider-options")!;
@@ -87,8 +88,26 @@ function setupOrder() {
   const amount = dialog.querySelector("input")!;
   const clear = dialog.querySelector<HTMLButtonElement>("[data-clear-limit]")!;
 
+  const rowsInOrder = () => [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
+  const updateReset = (rows = rowsInOrder()) => {
+    reset.hidden =
+      rows.length === initial.children.length &&
+      rows.every((row, index) => {
+        const original = initial.children[index] as HTMLLIElement;
+        const slider = row.querySelector("input");
+        const start = original.querySelector("input");
+        return (
+          row.dataset.runner === original.dataset.runner &&
+          row.dataset.spent === original.dataset.spent &&
+          slider?.value === start?.value &&
+          slider?.max === start?.max
+        );
+      });
+  };
+
   const updateOrder = () => {
-    const rows = [...list.querySelectorAll<HTMLLIElement>("[data-runner]")];
+    const rows = rowsInOrder();
+    updateReset(rows);
     // Self-hosted always has capacity in this example.
     const next = rows.find((row) => !row.hasAttribute("data-full"))!;
     rows.forEach((item, index) => {
@@ -143,12 +162,11 @@ function setupOrder() {
     const wasFull = row.hasAttribute("data-full");
     updateUsage(row, slider.valueAsNumber);
     const full = row.hasAttribute("data-full");
-    if (full !== wasFull) {
-      const { next } = updateOrder();
-      announce(
-        `${row.dataset.runner} ${full ? "reached its limit" : "is available again"}. Next job goes to ${next.dataset.runner}.`,
-      );
-    }
+    if (full === wasFull) return updateReset();
+    const { next } = updateOrder();
+    announce(
+      `${row.dataset.runner} ${full ? "reached its limit" : "is available again"}. Next job goes to ${next.dataset.runner}.`,
+    );
   });
 
   let editing: HTMLLIElement | undefined;
@@ -262,10 +280,12 @@ function setupOrder() {
     announce(`${name} added at position ${rows.length}. Next job goes to ${next.dataset.runner}.`);
   });
 
-  document.querySelector("[data-reset-order]")!.addEventListener("click", () => {
+  reset.addEventListener("click", () => {
     list.replaceChildren(...(initial.cloneNode(true) as HTMLOListElement).children);
     for (const option of available) option.disabled = false;
     trigger.disabled = false;
+    reset.hidden = true;
+    trigger.focus();
     announce("Runner order and usage reset. Next job goes to Self-hosted.");
   });
 }

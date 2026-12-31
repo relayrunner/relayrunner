@@ -393,7 +393,7 @@ label.lane-usage > span,
   gap: 6px;
   color: var(--go-text);
 }
-.order-actions button {
+.order-actions button:not([hidden]) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
