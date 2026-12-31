@@ -1671,6 +1671,18 @@ describe("ProviderRunner", () => {
     expect((await row())?.cancelledAt).not.toBeNull();
   });
 
+  test("counts the wait for the next cancel from the provider's answer", async () => {
+    const answeredAt = now + ONLINE_DEADLINE_MS + 5_000;
+    api.cancelRunner.mockImplementationOnce(async () => {
+      at(answeredAt);
+      return false;
+    });
+    await start();
+    at(now + ONLINE_DEADLINE_MS);
+    await runner.alarm();
+    expect(state.alarm()).toBe(answeredAt + 1000);
+  });
+
   test("a job cancelled before the runner took it cancels the runner", async () => {
     await start();
     await runner.completed(42, "cancelled", null);
@@ -1715,7 +1727,7 @@ describe("ProviderRunner", () => {
 });
 
 describe("cancelRetryMs", () => {
-  test("doubles from 30 s up to an hour", () => {
-    expect([1, 2, 3, 20].map(cancelRetryMs)).toEqual([30_000, 60_000, 120_000, 3_600_000]);
+  test("tries again after a second, then doubles from 30 s up to an hour", () => {
+    expect([1, 2, 3, 4, 20].map(cancelRetryMs)).toEqual([1000, 30_000, 60_000, 120_000, 3_600_000]);
   });
 });

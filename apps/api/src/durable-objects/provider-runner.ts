@@ -100,8 +100,11 @@ const RESUME_MS = 60_000;
 const ONLINE_CHECK_AFTER_MS = SANDBOX_TIMEOUT_MS + 10 * 60_000;
 const ONLINE_CHECK_EVERY_MS = 30 * 60_000;
 const ONLINE_CHECK_FOR_MS = 24 * 60 * 60_000;
-// Cancels are retried with backoff until the provider confirms (200 or 404), for at most a day.
-const CANCEL_FIRST_RETRY_MS = 30_000;
+// Cancels are retried until the provider confirms (200 or 404), for at most a day: once after a
+// second, since one sent right after a start can reach the provider before the start is done there,
+// then with backoff.
+const CANCEL_FIRST_RETRY_MS = 1000;
+const CANCEL_BACKOFF_MS = 30_000;
 const CANCEL_MAX_RETRY_MS = 60 * 60_000;
 const CANCEL_FOR_MS = 24 * 60 * 60_000;
 // A cancel for a start the provider never answered treats "no such runner" as final only after
@@ -232,7 +235,9 @@ const RUNNER_UNAVAILABLE: ProviderRefusal = { outcome: "failed", code: "runner_u
 
 /** When to try a cancel again after `tries` failed tries. */
 export const cancelRetryMs = (tries: number) =>
-  Math.min(CANCEL_FIRST_RETRY_MS * 2 ** Math.max(0, tries - 1), CANCEL_MAX_RETRY_MS);
+  tries <= 1
+    ? CANCEL_FIRST_RETRY_MS
+    : Math.min(CANCEL_BACKOFF_MS * 2 ** (tries - 2), CANCEL_MAX_RETRY_MS);
 
 /** When to read usage again, `sinceDone` after the runner was done. */
 export const usageRetryMs = (sinceDone: number) =>
@@ -1132,7 +1137,8 @@ export class ProviderRunner extends AppObject {
       return this.patch(request.requestId, () => ({ cancel: undefined }));
     }
     await this.patch(request.requestId, () => ({
-      cancel: { ...cancel, tries, nextAt: now + cancelRetryMs(tries) },
+      // From the provider's answer, which can take longer than the first wait.
+      cancel: { ...cancel, tries, nextAt: Date.now() + cancelRetryMs(tries) },
     }));
   }
 
