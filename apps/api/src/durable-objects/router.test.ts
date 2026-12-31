@@ -2460,6 +2460,75 @@ describe("Router: runners added from a repo", () => {
       );
     });
 
+    describe("on a label two runners share", () => {
+      const pooled = (id: number, status: string, labels: string[]) => ({
+        ...runner(status, status === "online")[0],
+        id,
+        name: `mighty-m${id - 20}`,
+        labels: ["self-hosted", "macOS", "ARM64", ...labels],
+      });
+
+      // Queues a job on the pool label, with a later step that could take it, and returns the label.
+      async function sendToPool(runId: number) {
+        await db
+          .prepare(
+            `insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, routing_label, github_labels, created_at, updated_at) values ('gh2', 'w1', 'mighty-m2', 'macos', 'arm64', 'github', 'anyone', 7, 22, 1, 'rr-runner-1a2b3c4d', '["self-hosted","macOS","ARM64","rr-runner-1a2b3c4d"]', ?1, ?1)`,
+          )
+          .bind(Date.now())
+          .run();
+        github.addRunnerLabels.mockReset().mockResolvedValue(undefined);
+        github.listRunners.mockResolvedValue([
+          { ...pooled(21, "online", [label]), busy: false },
+          { ...pooled(22, "online", ["rr-runner-1a2b3c4d"]), busy: false },
+        ]);
+        const pool = (await watching.route(withFallback(runId))).runner!;
+        expect(pool).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+        await watching.claimPool(pool, queued(runId, runId * 10));
+        return pool;
+      }
+
+      test("waits while either is online, then ends once both were offline for 5 minutes", async () => {
+        const pool = await sendToPool(50);
+        github.listRunners.mockResolvedValue([
+          pooled(21, "offline", [pool]),
+          pooled(22, "online", [pool]),
+        ]);
+        await pass(20);
+        expect(endJob).not.toHaveBeenCalled();
+        github.listRunners.mockResolvedValue([
+          pooled(21, "offline", [pool]),
+          pooled(22, "offline", [pool]),
+        ]);
+        await pass(5);
+        expect(endJob).not.toHaveBeenCalled();
+        await pass(1);
+        expect(endJob).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ jobId: 500, reason: "no_machine", label: pool }),
+        );
+      });
+
+      test("an online runner that lost the label, such as a paused one, doesn't count", async () => {
+        const pool = await sendToPool(51);
+        github.listRunners.mockResolvedValue([
+          pooled(21, "online", []),
+          pooled(22, "offline", [pool]),
+        ]);
+        await pass(6);
+        expect(endJob).toHaveBeenCalledOnce();
+      });
+
+      test("isn't ended while GitHub can't be asked, or once it started", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const pool = await sendToPool(52);
+        github.listRunners.mockRejectedValue(new Error("down"));
+        await pass(10);
+        await watching.releasePoolJob(pool, queued(52, 520));
+        github.listRunners.mockResolvedValue([]);
+        await pass(10);
+        expect(endJob).not.toHaveBeenCalled();
+      });
+    });
+
     test("isn't ended when GitHub can't be asked, or once it started", async () => {
       vi.spyOn(console, "warn").mockImplementation(() => {});
       await send(35, job(35));

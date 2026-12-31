@@ -137,7 +137,7 @@ The job keeps waiting for the runner instead when:
 - The Router can't tell which relay to re-run, or the run has already been re-run twice.
 - Other jobs are queued for the same runner through the Router.
 
-A job that keeps waiting ends once the runner has been offline for 5 minutes. None of this applies to a job queued on a shared `rr-pool-` label, since any runner in the group can take it.
+A job that keeps waiting ends once the runner has been offline for 5 minutes. A job queued on a shared `rr-pool-` label can start on any runner in the group, so it keeps waiting while one of them is online, and ends once all of them have been offline or paused for 5 minutes.
 
 ### Turn skipping off
 

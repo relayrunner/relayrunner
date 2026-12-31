@@ -315,15 +315,15 @@ interface StoredRoute extends Route {
   requeues?: number;
   unstarted?: Unstarted;
 }
-// On a route to one added runner's own label: what decides when its job stops waiting for that
-// runner (Router.checkAdded).
+// On a route to runners added from GitHub: what decides when its job stops waiting for them
+// (Router.checkAdded).
 interface Unstarted {
   // The attempt its relay answered.
   runAttempt: number;
-  // The runner was idle, and a later step could have taken the job.
+  // The job is on one idle runner's own label, and a later step could have taken it.
   fallback: boolean;
-  // When the job queued on the label, when it's next checked, and since when the runner has been
-  // offline.
+  // When the job queued on the label, when it's next checked, and since when no runner that could
+  // take it has been online.
   queuedAt?: number;
   checkAt?: number;
   offlineSince?: number;
@@ -1325,15 +1325,14 @@ export class Router extends AppObject {
   }
 
   /**
-   * Ends jobs still queued on one added runner's own label that shouldn't keep waiting for it. The
-   * runner takes any job queued on its plain labels, so it can start another one first, and only
-   * it serves the label, so nothing else can take the job meanwhile.
+   * Ends jobs still queued for runners added from GitHub that shouldn't keep waiting for them. An
+   * added runner takes any job queued on its plain labels, so it can start another one first. Only
+   * the runners carrying a job's label can take it, so nothing else does meanwhile.
    *
-   * After NOT_STARTED_MS, a job another step could take is ended and its relay re-run
-   * (ProviderTakeover), so it goes there. A job with nowhere else to go, or whose relay can't be
-   * re-run, keeps waiting while the runner is online, and ends once it's been offline for
-   * NO_MACHINE_GIVE_UP_MS, like a job for a connected machine. Jobs on a pool label aren't checked:
-   * any of its runners can take them.
+   * After NOT_STARTED_MS, a job on one runner's own label that another step could take is ended and
+   * its relay re-run (ProviderTakeover), so it goes there. A job with nowhere else to go, whose
+   * relay can't be re-run, or on a pool label keeps waiting while a runner with its label is online,
+   * and ends once none has been for NO_MACHINE_GIVE_UP_MS, like a job for a connected machine.
    *
    * A job stays watched until its webhooks say it started or ended, so one that StrandedJob
    * couldn't end is tried again.
@@ -1451,9 +1450,10 @@ export class Router extends AppObject {
     });
   }
 
-  // Whether GitHub lists an added runner as offline, or no longer lists it. Null when GitHub can't
-  // be asked.
+  // Whether no runner that could take a job on added runners is online, as GitHub lists them. Null
+  // when GitHub can't be asked.
   private async addedOffline(route: Route): Promise<boolean | null> {
+    if (onPool(route)) return this.poolOffline(route);
     const [machine] = await createDb(this.env.DB)
       .select({
         githubRunnerId: schema.machine.githubRunnerId,
@@ -1467,6 +1467,24 @@ export class Router extends AppObject {
     const list = await this.githubRunners(route.installationId, scope);
     if (!list) return null;
     return list.runners.find((r) => r.id === machine.githubRunnerId)?.status !== "online";
+  }
+
+  // As addedOffline, for a pool label. A pool can mix the org's runners and the repo's own. Pausing
+  // or removing a runner takes the label off it (machines.ts removeRelayLabels), so an online runner
+  // without the label doesn't count.
+  private async poolOffline(route: Route): Promise<boolean | null> {
+    const { installationId, repo } = route;
+    const scope = await installationRunnerScope(createDb(this.env.DB), installationId, repo);
+    const scopes: RunnerScope[] = scope.kind === "repo" ? [scope] : [scope, { kind: "repo", repo }];
+    let unknown = false;
+    for (const each of scopes) {
+      const list = await this.githubRunners(installationId, each);
+      const serves = (r: GitHubRunner) =>
+        r.status === "online" && hasLabels(r.labels, [route.routingLabel!]);
+      if (list?.runners.some(serves)) return false;
+      if (!list) unknown = true;
+    }
+    return unknown ? null : true;
   }
 
   // Looks for free slots again within `ms`, unless an earlier look is already set.
@@ -2378,8 +2396,9 @@ export class Router extends AppObject {
           runAttempt: (rerun ?? waitingNow)!.runAttempt,
         }),
         ...(routingLabel ? { routingLabel } : { job }),
-        ...(routingLabel &&
-          !shared && { unstarted: { runAttempt: job.runAttempt ?? 1, fallback } }),
+        ...(routingLabel && {
+          unstarted: { runAttempt: job.runAttempt ?? 1, fallback: fallback && !shared },
+        }),
         ...(waitingNow?.requeues && { requeues: waitingNow.requeues }),
         ...(os ? { os } : {}),
         ...(isolated ? { isolated: true } : {}),
