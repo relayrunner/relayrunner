@@ -2224,6 +2224,21 @@ describe("Router: runners added from a repo", () => {
       expect(github.addRunnerLabels).not.toHaveBeenCalled();
     });
 
+    test("the first runner gets a new label before the others, since GitHub can't create it twice at once", async () => {
+      let created = false;
+      let creating = false;
+      github.addRunnerLabels.mockImplementation(async () => {
+        if (!created && creating) throw new Error("Failed to create label");
+        creating = true;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        created = true;
+      });
+      const [one, other] = await Promise.all([router.route(job(13)), router.route(job(14))]);
+      expect(one.runner).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+      expect(other.runner).toBe(one.runner);
+      expect(github.addRunnerLabels).toHaveBeenCalledTimes(2);
+    });
+
     test("when GitHub refuses the label, the job queues on one runner's own label", async () => {
       github.addRunnerLabels.mockRejectedValue(new Error("nope"));
       vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -2253,6 +2268,7 @@ describe("Router: runners added from a repo", () => {
       repo: "leonel/cabal",
       reason: "paused",
       label,
+      machineId: "gh1",
     });
     expect(await paused.claimRunner("gh1", queued(14, 140))).toBeNull();
   });
@@ -2276,7 +2292,6 @@ describe("Router: runners added from a repo", () => {
       },
     ];
     const endJob = vi.fn(async (_work: { jobId: number; reason: string }) => true);
-    const moveJob = vi.fn(async (_work: { jobId: number }) => true);
     // The StrandedJobs asked for, by name.
     let names: string[] = [];
     let watching: InstanceType<typeof Router>;
@@ -2288,7 +2303,6 @@ describe("Router: runners added from a repo", () => {
           DB: db,
           MACHINE_LINK: { getByName: () => ({ setSkipped }) },
           STRANDED_JOB: { getByName: (name: string) => (names.push(name), { start: endJob }) },
-          PROVIDER_TAKEOVER: { getByName: () => ({ start: moveJob }) },
         } as never,
       );
 
@@ -2322,7 +2336,6 @@ describe("Router: runners added from a repo", () => {
     beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] });
       endJob.mockClear();
-      moveJob.mockClear();
       names = [];
       watching = open();
     });
@@ -2351,16 +2364,8 @@ describe("Router: runners added from a repo", () => {
         repo: "leonel/cabal",
         reason: "not_started",
         label,
+        machineId: "gh1",
       });
-      expect(moveJob).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({
-          jobId: 300,
-          runId: 30,
-          key: "machine",
-          label,
-          moved: { routeId: expect.any(String), machineId: "gh1", machineName: "mighty-m1" },
-        }),
-      );
       // Its `completed` webhook ends the watch.
       await watching.releaseRunnerJob("gh1", queued(30, 300));
       await pass(10);
@@ -2435,7 +2440,6 @@ describe("Router: runners added from a repo", () => {
         .run();
       await pass(10);
       expect(endJob).not.toHaveBeenCalled();
-      expect(moveJob).not.toHaveBeenCalled();
       await db.prepare("update job_timing set started_at = ?1").bind(Date.now()).run();
       await pass(1);
       expect(endJob).toHaveBeenCalledOnce();
@@ -2458,6 +2462,106 @@ describe("Router: runners added from a repo", () => {
       expect(endJob).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({ jobId: 340, reason: "no_machine", label }),
       );
+    });
+
+    describe("on a label two runners share", () => {
+      const pooled = (id: number, status: string, labels: string[]) => ({
+        ...runner(status, status === "online")[0],
+        id,
+        name: `mighty-m${id - 20}`,
+        labels: ["self-hosted", "macOS", "ARM64", ...labels],
+      });
+
+      // Queues a job on the pool label, with a later step that could take it, and returns the label.
+      async function sendToPool(runId: number) {
+        await db
+          .prepare(
+            `insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, routing_label, github_labels, created_at, updated_at) values ('gh2', 'w1', 'mighty-m2', 'macos', 'arm64', 'github', 'anyone', 7, 22, 1, 'rr-runner-1a2b3c4d', '["self-hosted","macOS","ARM64","rr-runner-1a2b3c4d"]', ?1, ?1)`,
+          )
+          .bind(Date.now())
+          .run();
+        github.addRunnerLabels.mockReset().mockResolvedValue(undefined);
+        github.listRunners.mockResolvedValue([
+          { ...pooled(21, "online", [label]), busy: false },
+          { ...pooled(22, "online", ["rr-runner-1a2b3c4d"]), busy: false },
+        ]);
+        const pool = (await watching.route(withFallback(runId))).runner!;
+        expect(pool).toMatch(/^rr-pool-[0-9a-f]{8}$/);
+        await watching.claimPool(pool, queued(runId, runId * 10));
+        return pool;
+      }
+
+      test("waits while either is online, then ends once both were offline for 5 minutes", async () => {
+        const pool = await sendToPool(50);
+        github.listRunners.mockResolvedValue([
+          pooled(21, "offline", [pool]),
+          pooled(22, "online", [pool]),
+        ]);
+        await pass(20);
+        expect(endJob).not.toHaveBeenCalled();
+        github.listRunners.mockResolvedValue([
+          pooled(21, "offline", [pool]),
+          pooled(22, "offline", [pool]),
+        ]);
+        await pass(5);
+        expect(endJob).not.toHaveBeenCalled();
+        await pass(1);
+        expect(endJob).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ jobId: 500, reason: "no_machine", label: pool }),
+        );
+      });
+
+      test("a job sent to it since holds off the end until that one waited 5 minutes too", async () => {
+        const pool = await sendToPool(53);
+        const offline = [pooled(21, "offline", [pool]), pooled(22, "offline", [pool])];
+        github.listRunners.mockResolvedValue(offline);
+        await pass(4);
+        // They came back for a moment, between two checks.
+        vi.setSystemTime(Date.now() + MINUTE / 2);
+        github.listRunners.mockResolvedValue([
+          { ...pooled(21, "online", [pool, label]), busy: false },
+          { ...pooled(22, "online", [pool, "rr-runner-1a2b3c4d"]), busy: false },
+        ]);
+        expect((await watching.route(withFallback(54))).runner).toBe(pool);
+        await watching.claimPool(pool, queued(54, 540));
+        github.listRunners.mockResolvedValue(offline);
+        await pass(4);
+        expect(endJob).not.toHaveBeenCalled();
+        await pass(2);
+        expect(endJob).toHaveBeenCalled();
+      });
+
+      test("only asks GitHub where its runners are registered", async () => {
+        const pool = await sendToPool(55);
+        github.listRunners.mockImplementation(async (_: string, scope: { kind: string }) => {
+          if (scope.kind === "org") throw new Error("Resource not accessible by integration");
+          return [pooled(21, "offline", [pool]), pooled(22, "offline", [pool])];
+        });
+        await pass(6);
+        expect(endJob).toHaveBeenCalledOnce();
+      });
+
+      test("a runner without the label, such as a paused one, and one ending jobs don't count", async () => {
+        const pool = await sendToPool(51);
+        github.listRunners.mockResolvedValue([
+          { ...pooled(23, "online", [pool]), name: "relayrunner-end-0123456789ab-m1" },
+          pooled(21, "online", []),
+          pooled(22, "offline", [pool]),
+        ]);
+        await pass(6);
+        expect(endJob).toHaveBeenCalledOnce();
+      });
+
+      test("isn't ended while GitHub can't be asked, or once it started", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const pool = await sendToPool(52);
+        github.listRunners.mockRejectedValue(new Error("down"));
+        await pass(10);
+        await watching.releasePoolJob(pool, queued(52, 520));
+        github.listRunners.mockResolvedValue([]);
+        await pass(10);
+        expect(endJob).not.toHaveBeenCalled();
+      });
     });
 
     test("isn't ended when GitHub can't be asked, or once it started", async () => {
@@ -2703,6 +2807,7 @@ describe("Router: a machine that goes offline after the pick", () => {
       installationId: 7,
       repo: "leonel/cabal",
       reason: "runner_failed",
+      machineId: "m1",
     });
     // Only the kept answer (asked:) is left.
     expect([`route:${routeId}`, `wait:${routeId}`].filter((key) => state.data.has(key))).toEqual(

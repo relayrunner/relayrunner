@@ -137,7 +137,7 @@ The job keeps waiting for the runner instead when:
 - The Router can't tell which relay to re-run, or the run has already been re-run twice.
 - Other jobs are queued for the same runner through the Router.
 
-A job that keeps waiting ends once the runner has been offline for 5 minutes. None of this applies to a job queued on a shared `rr-pool-` label, since any runner in the group can take it.
+A job that keeps waiting ends once the runner has been offline for 5 minutes. A job queued on a shared `rr-pool-` label can start on any runner in the group, so it keeps waiting while one of them is online, and ends once all of them have been offline or paused for 5 minutes.
 
 ### Turn skipping off
 
@@ -155,7 +155,7 @@ If a job is cancelled or runs somewhere else before the runner started for it pi
 
 When every machine that fits is a runner you added from GitHub, GitHub holds the job instead. The Router adds a shared `rr-pool-` label to those runners and queues the job on it, so whichever runner finishes first takes the job. Pausing or removing a runner takes the label off it, so the job goes to one of the others.
 
-If no machine that fits comes back within 5 minutes, or the job's runner fails to start three times, the job fails with the reason instead of waiting 24 hours. With [automatic retries](#automatic-retries) on, the Router re-runs it and routes it again.
+If no machine that fits comes back within 5 minutes, or the job's runner fails to start three times, the job ends with the reason instead of waiting 24 hours. So does a job queued on a runner you added from GitHub when you pause that runner. Once the run finishes, the Router re-runs the relay, so the job tries the other steps in your runner order first. This happens whether or not [automatic retries](#automatic-retries) are on. You re-run the job yourself, with **Re-run all jobs**, when the Router can't tell which relay sent it or the run has already been re-run twice.
 
 To send jobs elsewhere instead of waiting, add a step after your machines, such as `github` or a hosted provider.
 

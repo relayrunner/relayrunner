@@ -8,48 +8,73 @@ head:
     content: 'Fix "Waiting for a runner to pick up this job" | RelayRunner'
 ---
 
-"Waiting for a runner to pick up this job" means GitHub has queued the job and no runner has taken it. GitHub doesn't say why, and cancels the job after 24 hours.
+“Waiting for a runner to pick up this job” means GitHub queued the job and a runner hasn't started it yet. In **Actions**, open the run and select the waiting job. Find **Requested labels** above the log. Those labels tell you which pool to check first.
+
+## Ask an agent to review the workflow
+
+```text
+Read https://relayrunner.dev/docs/guides/waiting-for-runner.md.
+Check this run's requested labels, runner group access, approvals and
+capacity. Explain what could unblock this run separately from how to
+prevent the next one from waiting.
+Use read-only evidence. Don't change settings, edit files or start jobs.
+```
 
 ## Why the job is waiting
 
-- **No matching runner is online.** The self-hosted runner is stopped, asleep or disconnected. Start it again.
-- **Every runner is busy.** Each runner takes one job at a time, so the job waits for one to finish.
-- **The labels don't match.** A runner needs every label in `runs-on`. Check for a typo, or a label the runner doesn't have.
-- **The runner group leaves the repo out.** An org's runner group lists the repos that may use its runners. Add the repo in the org's Actions settings.
+| What GitHub shows                                                                                        | What to check                                                                                                        |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `ubuntu-latest`, `windows-latest`, `macos-latest` or “Job is waiting for a hosted runner to come online” | Check [GitHub Status](https://www.githubstatus.com/) and compare another run on the same hosted image.               |
+| `self-hosted` with OS, CPU or custom labels                                                              | Open **Settings → Actions → Runners** in the repository. Look for one machine with all the requested labels.         |
+| A provider label such as `depot-ubuntu-24.04`                                                            | Confirm that the provider's app can access this repository and that the account has capacity.                        |
+| `relayrunner` on the relay itself                                                                        | Check the [GitHub App installation and allowed actions](/docs/reference/troubleshooting#the-relay-job-stays-queued). |
 
-The steps below stop the next job from waiting the same way.
+If the summary says **Review deployments**, check the environment approval first. A protected deployment can wait before it needs a runner.
+
+## Get a self-hosted job moving
+
+- **Offline.** Wake the machine and check the runner service. A matching runner that comes online can pick up the queued job.
+- **Active.** Look for a job starting as another finishes. If that happens consistently, check capacity before adding machines.
+- **Idle.** Check the runner group allows this repository and workflow. For an older image, check its runner version.
+
+GitHub [fails a self-hosted job after 24 hours in the queue](https://docs.github.com/en/actions/reference/runners/self-hosted-runners). If you fix the workflow file, start a new run from the corrected commit. [Re-running the old workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs) uses its original commit.
 
 ## 1. Route the job through RelayRunner
 
-Add the runners you already have from the **Runners** page, or run `npx relayrunner connect` on a Mac or Linux computer. Then give the job a relay, which picks its runner:
+For a recurring wait in a private repository, [configure a hosted fallback](/docs/guides/self-hosted-fallback). This helps future runs of jobs that can run on either machine. It won't move a job that's already waiting.
+
+Add an existing Linux x64 runner from the **Runners** page, or run `npx relayrunner connect` on an x64 Linux computer. On Apple silicon, the Linux VM has an [Arm64 label](/docs/runners/self-hosted#labels) and won't match this example. Save this example on the default branch and dispatch it from **Actions** to test a Linux x64 pool.
 
 ```yaml
+on: workflow_dispatch
+permissions: {}
 jobs:
   relay-test:
     uses: relayrunner/actions/.github/workflows/relay.yml@v1
     with:
-      machine: self-hosted
+      machine: Linux, X64
       github: ubuntu-latest
 
   test:
     needs: relay-test
     runs-on: ${{ needs.relay-test.outputs.runner }}
-    steps: ...
+    steps:
+      - run: uname -sm
 ```
 
 See the [Quickstart](/docs/get-started/quickstart) for the full setup.
 
 ## 2. Give it somewhere else to go
 
-On the **Router** page, keep **GitHub-hosted** or a hosted provider after **Self-hosted** in the [runner order](/docs/concepts/runner-order). A job whose runner is busy, offline or paused then goes to the next step straight away.
+On the **Router** page, keep **GitHub-hosted** after **Self-hosted** in the [runner order](/docs/concepts/runner-order). When your machines are busy, offline or paused, the relay can choose GitHub. To use a different hosted provider, [name its label on the relay](/docs/reference/relay-inputs#exact-labels) and add it to the runner order.
 
 ## What you see when no runner can take the job
 
-The relay fails straight away and names the reason, such as:
+If no step fits, the relay fails and names the reason. For example, a job configured without a GitHub fallback might report this error.
 
 > No runner available: no self-hosted machine is online and idle; `github` isn't set on this relay.
 
-The reason you can fix comes first. It shows in:
+The reason you can fix comes first. Look in these places.
 
 - The relay's log and the run's summary page, with a link to the dashboard page that fixes it.
 - A failed **RelayRunner: couldn't route** check on the pull request. It turns green once a re-run routes.
