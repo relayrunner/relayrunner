@@ -16,7 +16,7 @@ import { workflowJobRunner } from "../github/actions-api.ts";
 import { isUninstalled, installationRunnerScope } from "../github/installations.ts";
 import { setJobUsage } from "../ingest/jobs.ts";
 import { runJob } from "../reports/run-job.ts";
-import { mintMachineRunner } from "../routing/machine-runner.ts";
+import { mintMachineRunner, registeredRunner, runnerName } from "../routing/machine-runner.ts";
 import { originFromJson, type RequestOrigin } from "../machines/device-origin.ts";
 import { sendEmail } from "../email.ts";
 import {
@@ -55,16 +55,29 @@ import { log } from "../log.ts";
 // "wrong_place": the machine reconnected without the place the job was routed to (placeNow).
 export type RunResult = "sent" | "already_sent" | "offline" | "wrong_place";
 
-// What MachineLink keeps for a route it handed to the machine, until the machine says the job is
-// over. Its presence stops a redelivered webhook from minting a second runner.
 // What a workspace's Router says when it skips this machine; the name is read when sent.
 export type StoredSkip = Omit<Skip, "workspace">;
 
+// What MachineLink keeps for a route it hands to the machine, until the machine says the job is
+// over. Its presence stops a redelivered webhook from minting a second runner.
 interface SentRoute {
   workspaceId: string;
   // The job it was sent for. A re-run routed again on the same route is another job.
   jobId?: number;
-  // Unset while the JIT config is being minted.
+  // When the Router gave the job this machine (Route.createdAt), so handing it back can't undo a
+  // later pick.
+  routedAt?: number;
+  // Set while the job's runner is registered with GitHub, before anything goes to the CLI. A restart
+  // leaves it behind, and `name` finds what GitHub registered by then (recover).
+  registering?: {
+    // Also tells this registration apart from a later one on the route.
+    at: number;
+    machineId: string;
+    installationId: number;
+    repo: string;
+    name: string;
+  };
+  // Unset while the runner is being registered. Stored with `runner` just before the job is sent.
   sentAt?: number;
   // The job's runner and where it's registered, so a job that never reached it can go elsewhere
   // (src/routing/stranded-jobs.ts). Missing from routes sent before this was kept.
@@ -75,11 +88,15 @@ interface SentRoute {
     id: number;
     scope: RunnerScope;
   };
-  // When to check that the job reached its runner, set when the machine drops (watchSent).
+  // When to check that the job reached its runner. Set until the send is confirmed, so a restart
+  // before that is noticed, and again when the machine drops (watchSent).
   checkAt?: number;
-  // When to check that the runner the machine started got the job, set while the machine is online
-  // (checkClaim). Unset once it did, or once the runner was removed because the job went elsewhere.
+  // When to check that the runner got the job, set when it's sent (checkClaim). Unset once it did, or
+  // once the runner was removed because the job went elsewhere.
   claimAt?: number;
+  // The job is going back to the Router (recover), which may send it here again before it answers.
+  // Kept until it answers, so a restart hands the job back again.
+  returning?: boolean;
   // The machine said the runner is over (finished or failed), so it can't take the job.
   runnerGone?: boolean;
   // The runner should stop, but the machine hasn't said it has: GitHub said the job is over
@@ -88,6 +105,8 @@ interface SentRoute {
 }
 
 const SENT_KEY = "sent:";
+// When a job was handed over, for how long it's kept and checked.
+const handedAt = (sent: SentRoute) => sent.sentAt ?? sent.registering?.at;
 // Set once the machine is removed (revoke), for good: a job sent to it that hasn't started goes
 // elsewhere even while its runner is connected to GitHub.
 const REVOKED_KEY = "revoked";
@@ -299,7 +318,7 @@ export class MachineLink extends AppObject {
   // older than any job could still be queued.
   private async watchSent(now: number, removed = false) {
     const sent = [...(await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY }))];
-    const live = (r: SentRoute) => now - (r.sentAt ?? now) <= ROUTE_TTL_MS;
+    const live = (r: SentRoute) => now - (handedAt(r) ?? now) <= ROUTE_TTL_MS;
     const expired = sent.filter(([, r]) => !live(r)).map(([key]) => key);
     const gone = await this.ctx.storage.list<GoneRunner>({ prefix: GONE_KEY });
     for (const [key, { at }] of gone) if (now - at > ROUTE_TTL_MS) expired.push(key);
@@ -307,7 +326,9 @@ export class MachineLink extends AppObject {
     const checkAt = removed ? now : now + LOST_GRACE_MS;
     const watch = Object.fromEntries(
       sent
-        .filter(([, r]) => r.runner && (removed || r.checkAt === undefined) && live(r))
+        .filter(
+          ([, r]) => (r.runner || r.registering) && (removed || r.checkAt === undefined) && live(r),
+        )
         .map(([key, r]) => [key, { ...r, checkAt }]),
     );
     if (Object.keys(watch).length === 0) return;
@@ -319,7 +340,10 @@ export class MachineLink extends AppObject {
   private async checkSent(now: number): Promise<number | undefined> {
     const sent = await this.ctx.storage.list<SentRoute>({ prefix: SENT_KEY });
     let next = Infinity;
-    for (const [key, route] of sent) {
+    for (const key of sent.keys()) {
+      // Read again: the checks before it waited on GitHub, and the job may have moved on meanwhile.
+      const route = await this.ctx.storage.get<SentRoute>(key);
+      if (!route) continue;
       // A machine that dropped is checked first; the claim check waits until it's back.
       const due = route.checkAt ?? route.claimAt;
       if (due === undefined) continue;
@@ -334,24 +358,32 @@ export class MachineLink extends AppObject {
     return next === Infinity ? undefined : next;
   }
 
-  // Checks one sent job now (recover). When GitHub couldn't say, returns when to look again, until
-  // the job is too old to still be queued or its installation is gone.
+  // Checks one sent job now (recover), and returns when to look at it again, if ever. When GitHub
+  // couldn't say, that's soon, until the job is too old to still be queued or its installation is gone.
   private async checkOne(key: string, route: SentRoute, now: number) {
     const routeId = key.slice(SENT_KEY.length);
-    // Cleared first, so a check that runs meanwhile (another job report) leaves it alone.
-    await this.ctx.storage.put<SentRoute>(key, { ...route, checkAt: undefined });
+    // Due again until it's done, so a check a restart cuts off is made again, while one that runs
+    // meanwhile (another job report) leaves it alone.
+    const retryAt = now + LOST_GRACE_MS;
+    await this.armAlarm(retryAt);
+    await this.ctx.storage.put<SentRoute>(key, { ...route, checkAt: retryAt });
+    const settle = async () => {
+      const current = await this.ctx.storage.get<SentRoute>(key);
+      // Removing the machine meanwhile asked for a check of its own (watchSent).
+      if (current?.checkAt !== retryAt) return current?.checkAt;
+      await this.ctx.storage.put<SentRoute>(key, { ...current, checkAt: undefined });
+      return current.claimAt;
+    };
     try {
-      await this.recover(routeId, route);
-      return undefined;
+      return (await this.recover(routeId, route)) ? undefined : await settle();
     } catch (error) {
-      if (now - (route.sentAt ?? now) > ROUTE_TTL_MS || (await this.uninstalled(route))) {
+      if (now - (handedAt(route) ?? now) > ROUTE_TTL_MS || (await this.uninstalled(route))) {
         if (route.runnerGone) await this.ctx.storage.delete(key);
+        else await settle();
         return undefined;
       }
-      const checkAt = now + LOST_GRACE_MS;
-      await this.ctx.storage.put<SentRoute>(key, { ...route, checkAt });
       log.warn("machine.sent_job_not_checked", "sent job not checked", { routeId, error });
-      return checkAt;
+      return retryAt;
     }
   }
 
@@ -418,21 +450,23 @@ export class MachineLink extends AppObject {
   async stillSent(routeId: string, jobId: number): Promise<boolean> {
     const key = SENT_KEY + routeId;
     const sent = await this.ctx.storage.get<SentRoute>(key);
-    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone) return false;
+    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone || sent.returning) return false;
     if (sent.runner && sent.claimAt === undefined && sent.checkAt === undefined)
       await this.watchClaim(key, sent);
     return true;
   }
 
   /**
-   * Whether the runner the machine started for a job may still be connecting to GitHub, so the
-   * orphaned job sweep leaves the job alone (Router.holds). Two more checks than it gets to connect,
-   * so checkClaim can send the job elsewhere first.
+   * Whether the job is in hand here: its runner is being registered, or may still be connecting to
+   * GitHub. Its checks send it elsewhere if that fails, so the Router doesn't (Router.handOff) and
+   * the orphaned job sweep leaves it alone (Router.holds). Two more checks than the runner gets to
+   * connect, so checkClaim can send the job elsewhere first.
    */
   async connecting(routeId: string, jobId: number): Promise<boolean> {
     const sent = await this.ctx.storage.get<SentRoute>(SENT_KEY + routeId);
-    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone) return false;
-    return Date.now() - (sent.sentAt ?? 0) < CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS;
+    // One going back to the Router is no longer here, and says nothing of a later try to send it.
+    if (sent?.jobId !== jobId || sent.ended || sent.runnerGone || sent.returning) return false;
+    return Date.now() - (handedAt(sent) ?? 0) < CONNECT_WITHIN_MS + 2 * CLAIM_CHECK_MS;
   }
 
   // Sets when to check that a job came to its runner (checkClaim).
@@ -450,7 +484,12 @@ export class MachineLink extends AppObject {
     const key = SENT_KEY + routeId;
     const sent = await this.ctx.storage.get<SentRoute>(key);
     await this.ctx.storage.delete([key, HOLD_KEY + routeId]);
-    if (!sent || sent.runnerGone) return;
+    if (sent) await this.stopRunner(routeId, sent);
+  }
+
+  // Tells the CLI to stop the runner sent for a route, unless it's over or none was sent.
+  private async stopRunner(routeId: string, sent: SentRoute) {
+    if (sent.runnerGone || sent.registering) return;
     const at = Date.now();
     const told = this.tellJobEnded(routeId);
     await this.ctx.storage.put<GoneRunner>(GONE_KEY + routeId, { at, ...(told && { toldAt: at }) });
@@ -458,9 +497,10 @@ export class MachineLink extends AppObject {
 
   // Whether the App was uninstalled since the job was sent, so GitHub will never answer about it.
   // Only our own record says so: GitHub's errors can pass.
-  private async uninstalled({ runner }: SentRoute) {
-    if (!runner) return false;
-    return isUninstalled(createDb(this.env.DB), runner.installationId).catch(() => false);
+  private async uninstalled({ runner, registering }: SentRoute) {
+    const installationId = (runner ?? registering)?.installationId;
+    if (installationId === undefined) return false;
+    return isUninstalled(createDb(this.env.DB), installationId).catch(() => false);
   }
 
   /**
@@ -468,50 +508,81 @@ export class MachineLink extends AppObject {
    * it queued, and the runner is over, not connected to GitHub, or on a machine that was
    * removed. The runner is removed first, so a machine that wakes up later can't take the job too;
    * if GitHub won't remove it, it may have just taken the job, and this throws to look again later.
-   * The CLI is told to stop the runner. A job that started stays. Returns whether the job went
-   * back.
+   * The CLI is told to stop the runner. A job that started stays. So does one whose runner a restart
+   * cut off while it was registered, if that runner turns out to be connected. Returns whether the
+   * job went back.
    */
   private async recover(routeId: string, sent: SentRoute): Promise<boolean> {
     const key = SENT_KEY + routeId;
-    const { runner, jobId } = sent;
+    const { jobId, registering, workspaceId } = sent;
+    const target = sent.runner ?? registering;
     const revoked = (await this.ctx.storage.get<boolean>(REVOKED_KEY)) ?? false;
+    const db = createDb(this.env.DB);
     let token: string | undefined;
     const getToken = async () =>
-      (token ??= await workspaceInstallationToken(
-        this.env,
-        sent.workspaceId,
-        runner!.installationId,
-      ));
-    const stays =
-      !runner ||
-      jobId === undefined ||
-      !(await jobStillQueued(createDb(this.env.DB), getToken, runner.repo, jobId)) ||
-      (!sent.runnerGone &&
-        !revoked &&
-        (await runnerOnline(await getToken(), runner.scope, runner.id)));
-    // The job may have been sent again meanwhile (Router.queuedAgain): that runner stays.
-    const moved = async () =>
-      (await this.ctx.storage.get<SentRoute>(key))?.runner?.id !== runner?.id;
-    if (stays) {
+      (token ??= await workspaceInstallationToken(this.env, workspaceId, target!.installationId));
+    const queued =
+      target !== undefined &&
+      jobId !== undefined &&
+      (await jobStillQueued(db, getToken, target.repo, jobId));
+    let runner = sent.runner;
+    if (queued && !runner && registering) {
+      const found = await registeredRunner(await getToken(), registering, () =>
+        installationRunnerScope(db, registering.installationId, registering.repo),
+      );
+      const { machineId, installationId, repo } = registering;
+      if (found) runner = { machineId, installationId, repo, ...found };
+    }
+    const connected =
+      queued &&
+      !sent.runnerGone &&
+      !revoked &&
+      runner !== undefined &&
+      (await runnerOnline(await getToken(), runner.scope, runner.id));
+    // What's kept now, unless the job was sent again meanwhile (Router.queuedAgain) or its slow
+    // registration went through: that runner stays.
+    const unmoved = async () => {
+      const current = await this.ctx.storage.get<SentRoute>(key);
+      const same =
+        current?.jobId === jobId &&
+        current?.runner?.id === sent.runner?.id &&
+        current?.registering?.at === registering?.at;
+      return same ? current : undefined;
+    };
+    if (!queued || connected) {
       // It started, or its runner is still there to take it. Kept for a redelivered webhook until
       // the machine says the runner is over.
-      if (sent.runnerGone && !(await moved())) await this.ctx.storage.delete(key);
+      const current = await unmoved();
+      if (current && (sent.runnerGone || current.returning)) await this.ctx.storage.delete(key);
+      else if (current && runner && !sent.runner)
+        await this.ctx.storage.put<SentRoute>(key, {
+          ...current,
+          registering: undefined,
+          sentAt: handedAt(sent),
+          runner,
+          claimAt: Date.now() + CLAIM_CHECK_MS,
+        });
       return false;
     }
-    await deleteRunner(await getToken(), runner.scope, runner.id);
-    if (await moved()) return true;
-    await this.forgetSent(routeId);
+    if (runner) await deleteRunner(await getToken(), runner.scope, runner.id);
+    const current = await unmoved();
+    if (!current) return true;
+    await this.ctx.storage.put<SentRoute>(key, { ...current, returning: true });
+    await this.ctx.storage.delete(HOLD_KEY + routeId);
+    await this.stopRunner(routeId, sent);
     log.warn("machine.job_not_reached_runner", "job never reached its runner", {
       routeId,
       jobId,
       runnerGone: Boolean(sent.runnerGone),
+      ...(registering && { interrupted: true }),
     });
-    await this.env.ROUTER.getByName(sent.workspaceId).requeueSent(
-      routeId,
-      jobId,
-      runner.machineId,
-      { removed: revoked },
-    );
+    await this.env.ROUTER.getByName(workspaceId).requeueSent(routeId, jobId, target.machineId, {
+      removed: revoked,
+      ...(registering && { interrupted: true }),
+      ...(sent.routedAt !== undefined && { routedAt: sent.routedAt }),
+    });
+    // The Router may have sent the job here again already.
+    if ((await this.ctx.storage.get<SentRoute>(key))?.returning) await this.ctx.storage.delete(key);
     return true;
   }
 
@@ -566,7 +637,9 @@ export class MachineLink extends AppObject {
    * Hands a claimed route's job to the machine: mints a one-job runner on the route's label, on
    * the job's own repo (src/routing/machine-runner.ts), named after the machine, and sends it in a `run`
    * message. Safe to call again for the same route and job (a redelivered webhook): only the
-   * first call mints. A re-run routed again on the route is a new job, and is sent again.
+   * first call mints. A re-run routed again on the route is a new job, and is sent again. Each step is
+   * stored with a time to check on it (checkOne), so a job a restart cuts off here is found and
+   * handed back without another webhook.
    * "offline" means the machine has no live socket: the Router puts the job back in line
    * (Router.requeue).
    */
@@ -593,13 +666,22 @@ export class MachineLink extends AppObject {
     const { route, workspaceId } = work;
     const key = SENT_KEY + route.id;
     const sent = await this.ctx.storage.get<SentRoute>(key);
-    if (sent && sent.jobId === route.jobId) return "already_sent";
+    if (sent && sent.jobId === route.jobId && !sent.returning) {
+      // Left by a version that stored no more than the job: checked like any cut-off registration.
+      if (!sent.runner && !sent.registering) await this.register(key, work);
+      return "already_sent";
+    }
     const socket = this.onlineSocket();
     if (!socket) return "offline";
     if (!placeOn(socket, route)) return "wrong_place";
     // Telling the CLI again to stop the route's earlier runner would stop this one.
     await this.ctx.storage.delete(GONE_KEY + route.id);
-    await this.ctx.storage.put<SentRoute>(key, { workspaceId, jobId: route.jobId });
+    const started = await this.register(key, work);
+    // Whether the job is still this call's to send. A registration that outlasts its check loses it.
+    const mine = async () => {
+      const current = await this.ctx.storage.get<SentRoute>(key);
+      return current?.registering?.at === started.at && !current.returning;
+    };
 
     // Read while the runner is minted. A job the machine can't name still runs.
     const job =
@@ -624,14 +706,11 @@ export class MachineLink extends AppObject {
       ));
     } catch (error) {
       // Let a retry of the webhook try again.
-      await this.ctx.storage.delete(key);
+      if (await mine()) await this.ctx.storage.delete(key);
       throw error;
     }
     const details = await job;
-    // Nothing reached the machine: forget the send, so the job's next try isn't "already_sent",
-    // and remove the runner minted for it, so a machine that wakes up later can't take the job too.
-    const unsent = async (result: "offline" | "wrong_place") => {
-      await this.ctx.storage.delete(key);
+    const removeRunner = async () => {
       try {
         await deleteRunner(token, scope, jit.runnerId);
       } catch (error) {
@@ -641,6 +720,17 @@ export class MachineLink extends AppObject {
           error,
         });
       }
+    };
+    if (!(await mine())) {
+      // Its check handed the job back, so another runner takes it.
+      await removeRunner();
+      return "already_sent";
+    }
+    // Nothing reached the machine: forget the send, so the job's next try isn't "already_sent",
+    // and remove the runner minted for it, so a machine that wakes up later can't take the job too.
+    const unsent = async (result: "offline" | "wrong_place") => {
+      await this.ctx.storage.delete(key);
+      await removeRunner();
       return result;
     };
     // The socket may have closed while minting: the job goes back in line (#71).
@@ -650,6 +740,25 @@ export class MachineLink extends AppObject {
     // machine that would run it on itself.
     const place = placeOn(live, route);
     if (!place) return unsent("wrong_place");
+    // Stored first, since a restart right after the send would otherwise forget which runner the CLI
+    // has. Until the send is confirmed below, the job is checked soon (recover).
+    const sentAt = Date.now();
+    const sending: SentRoute = {
+      workspaceId,
+      jobId: route.jobId,
+      routedAt: route.createdAt,
+      sentAt,
+      runner: {
+        machineId: route.machineId,
+        installationId: route.installationId,
+        repo: route.repo,
+        id: jit.runnerId,
+        scope,
+      },
+      checkAt: sentAt + LOST_GRACE_MS,
+      claimAt: sentAt + CLAIM_CHECK_MS,
+    };
+    await this.ctx.storage.put<SentRoute>(key, sending);
     try {
       live.send(
         encodeMessage({
@@ -665,19 +774,28 @@ export class MachineLink extends AppObject {
       // Closed since: send() throws on a socket that's closing.
       return unsent("offline");
     }
+    await this.ctx.storage.put<SentRoute>(key, { ...sending, checkAt: undefined });
+    await this.armAlarm(sentAt + CLAIM_CHECK_MS);
+    return "sent";
+  }
+
+  // Notes that a route's runner is about to be registered, and when to check that it was sent. The
+  // alarm is set first, so there's no moment when the note has none.
+  private async register(key: string, work: { route: Route; workspaceId: string }) {
+    const { route, workspaceId } = work;
+    const { machineId, installationId, repo } = route;
+    const at = Date.now();
+    const checkAt = at + LOST_GRACE_MS;
+    await this.armAlarm(checkAt);
+    const registering = { at, machineId, installationId, repo, name: runnerName(route) };
     await this.ctx.storage.put<SentRoute>(key, {
       workspaceId,
       jobId: route.jobId,
-      sentAt: Date.now(),
-      runner: {
-        machineId: route.machineId,
-        installationId: route.installationId,
-        repo: route.repo,
-        id: jit.runnerId,
-        scope,
-      },
+      routedAt: route.createdAt,
+      registering,
+      checkAt,
     });
-    return "sent";
+    return registering;
   }
 
   /**
@@ -862,13 +980,19 @@ export class MachineLink extends AppObject {
     if (!sent) return;
     const jobId = await this.env.ROUTER.getByName(sent.workspaceId).release(job.routeId);
     if (job.usage && jobId) await setJobUsage(createDb(this.env.DB), jobId, job.usage);
+    // Read again: the job may have gone back to the Router meanwhile, or been sent here once more.
+    const current = await this.ctx.storage.get<SentRoute>(key);
+    if (!current || current.jobId !== sent.jobId || current.runner?.id !== sent.runner?.id) return;
     if (job.state === "started") {
-      // The runner is up; make sure the job comes to it (checkClaim).
-      if (sent.runner && sent.claimAt === undefined) await this.watchClaim(key, sent);
+      // The runner is up, so the send got there; make sure the job comes to it (checkClaim). A check
+      // asked for since, as when the machine is removed, still runs.
+      const confirms = current.checkAt !== undefined && current.checkAt === sent.checkAt;
+      if (current.runner && !current.returning && (confirms || current.claimAt === undefined))
+        await this.watchClaim(key, { ...current, ...(confirms && { checkAt: undefined }) });
       return;
     }
     // The runner is over. If it never got the job, the job goes elsewhere now.
-    const next = await this.checkOne(key, { ...sent, runnerGone: true }, Date.now());
+    const next = await this.checkOne(key, { ...current, runnerGone: true }, Date.now());
     if (next !== undefined) await this.armAlarm(next);
   }
 

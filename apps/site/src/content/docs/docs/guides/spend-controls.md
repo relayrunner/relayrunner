@@ -1,47 +1,55 @@
 ---
 title: What to do when GitHub Actions minutes run out
-description: GitHub Actions minutes exceeded, or overage adding up? Use your included minutes first, then run jobs on your own machines to cut the cost.
+description: Check why GitHub stopped a job, find the account that used its included compute and route private jobs to another runner before you reach the limit.
 sidebar:
   label: Spend controls
 ---
 
-When an account uses up its plan's included GitHub Actions minutes, GitHub either bills overage or stops starting jobs. This guide uses the included minutes first, then moves jobs to your own machines before overage starts.
+If GitHub says you've used 100% of your included Actions minutes, check the billing account that owns the repository. GitHub can keep running paid jobs if the account has a valid payment method and its budgets allow more usage. Otherwise, new jobs that need paid compute can stop.
 
-## 1. Order the runners
+## Get a blocked job running
 
-On the **Router** page, set:
+1. Open the failed run's summary. If GitHub mentions a failed payment or spending limit, ask the billing owner to check **Billing and licensing** for the account that owns the repo.
+2. Check **Metered usage** for Actions and **Budgets and alerts** for a budget that stops usage. Check the payment method too. A failed payment can block a job even when the budget has room.
+3. If you accept the extra cost, resolve the payment issue or [adjust the applicable budget](https://docs.github.com/en/billing/how-tos/set-up-budgets). Then rerun the failed jobs. Otherwise, wait for the billing cycle to reset or use another eligible runner.
 
-1. **GitHub-hosted**, capped at 80% of included minutes
-2. **Self-hosted**
-3. **GitHub-hosted**, no cap
+A standard GitHub-hosted runner in a public repository doesn't use included compute. If a public job stops, check whether it requested a larger runner. For a queued job without a billing error, see [Waiting for a runner](/docs/guides/waiting-for-runner).
 
-Jobs use GitHub while the account is under 80% of its included minutes. Past that, they go to your machines. If no machine is free, the last step still sends them to GitHub, so nothing stalls.
+## Ask an agent to review the workflow
 
-Drop step 3 if you'd rather a job fail than ever bill overage. A job that finds no free machine then fails fast with the reason. The same holds past your workspace's [relay limits](/docs/concepts/runner-order#relay-limits): RelayRunner never adds GitHub-hosted on its own.
+```text
+Read https://relayrunner.dev/docs/guides/spend-controls.md.
+Distinguish a billing block from an unavailable runner. Propose an
+order that uses included compute first and explain what happens if
+no machine is free. Flag any path that could still incur charges.
+Use read-only evidence. Don't change settings, edit files or start jobs.
+```
 
-## 2. Pick the cap
+## Use your included compute first
 
-Open the cap on the GitHub-hosted card, choose **Minutes** and enter how many of the plan's included minutes to use each month. Stopping at about 80% of them, such as 2,400 of 3,000, leaves room for jobs you haven't routed.
+For a private repo, [connect a machine and route a job](/docs/get-started/quickstart) or [add a runner you already use](/docs/runners/self-hosted#runners-your-org-already-has). Make sure the job can use both that machine and a GitHub-hosted runner. Share the machine if teammates should be able to use it.
 
-If you'd rather cap what GitHub bills you past the included minutes, choose **Dollars** instead. It reads what GitHub has billed the account for Actions this month, which includes artifact and cache storage past what the plan includes.
+On the **Router** page, put these steps in order.
 
-Each GitHub account is checked on its own.
+1. **GitHub-hosted** with a minutes limit of 80%.
+2. **Self-hosted** for jobs that reach the limit.
+3. Optionally, **GitHub-hosted** without a cap if you're willing to pay for overflow when your machines are unavailable.
 
-## 3. Have somewhere to go
+Leave out the last step to avoid sending overflow back to GitHub. When every matching machine is busy, the job can [wait for a slot](/docs/concepts/routing#when-every-machine-is-busy). If no eligible runner is available, the relay fails and explains why.
 
-The cap only helps if there's a next step. Connect at least one machine, share it with the workspace if teammates push too, and route the jobs that use the most minutes. The **Usage** page shows which repos those are.
+A change to the order applies to new routing decisions. If GitHub already refused a routed job, choose **Re-run all jobs** so the relay makes a new decision. **Re-run failed jobs** can reuse the original runner choice. [How routing works](/docs/concepts/routing#re-running-a-job) explains which jobs to rerun.
 
-## Cap other providers too
+## Choose a minutes or dollar limit
 
-Hosted provider steps, apart from RunsOn, can have a monthly spend cap the same way. On a provider with free minutes, a dollar cap you set there counts what you spend after they run out. You can cap those minutes instead, and a provider can come back later in the order with a higher cap. A cap can also be a [one-time limit](/docs/concepts/runner-order#one-time-limits), for a provider's sign-up credit. If a provider's billing month doesn't start on the 1st, set its [reset day](/docs/concepts/runner-order#reset-days). Connected Groundbox, Avrea, Depot and Ubicloud accounts report theirs, so their caps follow it already. See [Spend limits](/docs/concepts/runner-order#spend-limits).
+Open the cap on the **GitHub-hosted** step.
 
-## Watch it
+- **Minutes** lets you switch runners early. For example, 80% of a 3,000-minute estimate switches jobs at 2,400 minutes, leaving a buffer for other work. Check [how the Router estimates included minutes](/docs/concepts/runner-order#the-minutes-limit) and choose a [strict limit](/docs/concepts/runner-order#strict-minutes-limits) if you want to skip that step when the usage reading is missing or too old.
+- **Dollars** uses GitHub's reported Actions spend for the account this month. It includes other repos and charges for Actions storage beyond the allowance. It can lag by hours. If GitHub won't share billing, a dollar cap lets jobs through.
 
-- **Router**: each step's minutes or spend this month, with a tick at its cap.
-- **Activity**: jobs that passed GitHub by, marked with the account's usage at the time.
-- **Usage**: minutes and cost per repo, and how much went on jobs that finished in seconds but billed a whole minute.
+[GitHub's included compute](https://docs.github.com/en/billing/concepts/product-billing/github-actions) has a dollar value. For example, Team's $18 covers 3,000 standard two-core Linux x64 minutes if nothing else draws on it. A mix of runner types can use that value sooner. Treat the minutes cap as a routing estimate. Use a budget in GitHub to enforce a spending limit.
 
-## Cut minutes you don't need
+## Check the next run
 
-- **Short jobs** bill a whole minute each. An optimized check bills nothing. Move PR title checks and lint to [optimized checks](/docs/concepts/optimized-checks).
-- **macOS minutes** cost about ten times Linux. Run macOS jobs on a Mac first. See [macOS builds on your own Mac](/docs/guides/mac-builds).
+Open **Activity** and look at the job's routing decision. If GitHub was skipped, check the account and usage that triggered the skip. In [Usage](/docs/dashboard/usage), look for repos with frequent short jobs or repeated macOS builds. Try [optimized checks](/docs/concepts/optimized-checks) for PR titles or [run macOS jobs on your own Mac](/docs/guides/mac-builds).
+
+You can also [cap a hosted provider](/docs/concepts/runner-order#spend-limits) other than RunsOn. Check its billing reset day and put another eligible step after it if jobs should keep running.

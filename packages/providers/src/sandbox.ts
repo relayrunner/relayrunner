@@ -121,6 +121,39 @@ export function sandboxOfLabels(
 }
 
 /**
+ * The name of a runner on `label` that `provider` starts: the label itself, naming that provider in
+ * place of the one the label was made for. A Balance job keeps its label when it moves to another
+ * provider, so its runner's name is what says where it ran (ranOnLabels).
+ */
+export function leasedRunnerName(label: string, provider: string): string {
+  const asked = sandboxOfLabels([label]);
+  return asked && asked.provider !== provider
+    ? sandboxLabel(provider, asked.cpus, label.slice(label.lastIndexOf("-") + 1))
+    : label;
+}
+
+/**
+ * A finished or running job's labels, for telling where it ran: when a Balance job moved to another
+ * provider than its label names, that provider's label goes first. Any other job's labels as they are.
+ */
+export function ranOnLabels(labels: string[], runnerName: string | null | undefined): string[] {
+  const asked = sandboxOfLabels(labels);
+  if (!asked || !runnerName || !isLeaseProvider(asked.provider)) return labels;
+  // A label's later runners end in a number of their own.
+  const ran = sandboxOfLabels([runnerName]) ?? sandboxOfLabels([runnerName.replace(/-\d+$/, "")]);
+  return ran && isLeaseProvider(ran.provider) && ran.provider !== asked.provider
+    ? [ran.label, ...labels]
+    : labels;
+}
+
+/**
+ * The vCPUs a provider's leased machine has for a job asking for `vcpus`, or null when it has none
+ * that big. A hosted provider's sizes are in its prices, which are checked when the lease is priced.
+ */
+export const leaseCpus = (provider: string, vcpus: number): number | null =>
+  isSandboxProvider(provider) ? sandboxCpus(provider, vcpus) : Math.max(2, vcpus);
+
+/**
  * The vCPUs a sandbox provider gives a job asking for `vcpus` on `platform`: the ask, at least 2,
  * or null when it has no sandbox that big or none on the platform.
  */

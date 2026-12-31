@@ -3,8 +3,9 @@
 // places its balance hold, and a hold that doesn't fit skips the step right away.
 //
 // Once GitHub queues the job on the label, the ProviderRunner mints the one-job runner, asks the
-// provider to start it, and owns it from then on. A start the provider refuses then ends the job
-// and re-runs its relay on the next runner in the order.
+// provider to start it, and owns it from then on. A start the provider refuses then moves the
+// job to the Balance step's next provider; when none takes it, the job is ended and its relay re-run
+// on the next runner in the order.
 import { sandboxLabel } from "@relayrunner/providers/sandbox";
 import type { Db } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -37,10 +38,7 @@ export interface MintedRunner {
   jitConfig: string;
 }
 
-export type StartAnswer =
-  | { ok: true; priceKey: string }
-  // retryAfterSeconds: how long the provider said to wait before asking again, when it said.
-  | { ok: false; refused: ProviderRefusal; retryAfterSeconds?: number | null };
+export type StartAnswer = { ok: true; priceKey: string } | { ok: false; refused: ProviderRefusal };
 
 /** A queue-time route's answer: the hold fits and the label is kept, or why not. */
 export type RouteAnswer = { ok: true } | { ok: false; refused: ProviderRefusal };

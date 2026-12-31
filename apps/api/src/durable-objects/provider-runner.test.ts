@@ -3,6 +3,7 @@ import { asc, eq } from "drizzle-orm";
 import { startAnswer } from "@relayrunner/provider-adapter/provider-api";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { GitHubError } from "../github/github-api.ts";
 import { processWebhook } from "../ingest/webhook-queue.ts";
 import { COST_BASIS, USAGE_TYPE } from "../ingest/job-cost.ts";
 import type { LeasePrice, MachinePrice } from "@relayrunner/providers";
@@ -14,6 +15,7 @@ const github = vi.hoisted(() => ({
   deleteRunner: vi.fn(async () => undefined),
   runnerBusy: vi.fn(async (): Promise<boolean | null> => false),
   mint: vi.fn(),
+  job: vi.fn(),
 }));
 const api = vi.hoisted(() => ({
   account: vi.fn(),
@@ -34,6 +36,10 @@ vi.mock("../github/runners-api.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/runners-api.ts")>()),
   deleteRunner: github.deleteRunner,
   runnerBusy: github.runnerBusy,
+}));
+vi.mock("../github/actions-api.ts", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../github/actions-api.ts")>()),
+  workflowJobRunner: github.job,
 }));
 vi.mock("../routing/repo-runner.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../routing/repo-runner.ts")>()),
@@ -73,12 +79,16 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
-const room = vi.hoisted(() => ({ limits: undefined as { vcpus: number } | undefined }));
+// `of`: the provider the limits are for, when not all of them.
+const room = vi.hoisted(() => ({
+  limits: undefined as { vcpus: number } | undefined,
+  of: undefined as string | undefined,
+}));
 vi.mock("../providers/compute/adapters.ts", () => ({
-  adapterOf: () => room,
+  adapterOf: (id: string) => (room.of && room.of !== id ? {} : room),
   // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
-  providerConnection: async () => {
-    const account = await api.account();
+  providerConnection: async (_env: unknown, _db: unknown, provider: string) => {
+    const account = await api.account(provider);
     return (
       account && {
         account,
@@ -109,6 +119,7 @@ vi.mock("../providers/compute/provider-api.ts", async (importOriginal) => ({
 
 const { ProviderRunner, ONLINE_DEADLINE_MS, cancelRetryMs } = await import("./provider-runner.ts");
 const { holdMicros } = await import("../holds.ts");
+const { forgetCatalog } = await import("../providers/catalog/provider-catalog.ts");
 
 const label = "relayrunner-mock-2cpu-a1b2c3d4e5f6";
 const scope = { kind: "repo" as const, repo: "acme/app" };
@@ -157,6 +168,7 @@ describe("ProviderRunner", () => {
   let runner: InstanceType<typeof ProviderRunner>;
   const takeover = vi.fn();
   const providerAnswered = vi.fn();
+  const providerBackingOff = vi.fn();
   const now = 1_000_000;
 
   beforeEach(async () => {
@@ -171,12 +183,13 @@ describe("ProviderRunner", () => {
       scope,
       jit: { runnerId: 6, encodedJitConfig: "jit2" },
     });
-    api.account.mockResolvedValue({
-      provider: "mock",
+    github.job.mockResolvedValue({ status: "queued", runnerName: null, runnerId: null });
+    api.account.mockImplementation(async (provider: string) => ({
+      provider,
       baseUrl: "https://m",
       key: "k",
       customer: "c",
-    });
+    }));
     api.startRunner.mockResolvedValue(accepted);
     api.cancelRunner.mockResolvedValue("cancelled");
     api.runnerUsage.mockResolvedValue(finalUsage);
@@ -186,14 +199,16 @@ describe("ProviderRunner", () => {
     purchases.fail = 0;
     releasing.on = false;
     room.limits = undefined;
+    room.of = undefined;
     api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
     providerAnswered.mockReset().mockResolvedValue(undefined);
+    providerBackingOff.mockReset().mockResolvedValue(false);
     env = {
       ...(await createTestEnv()),
       PROVIDER_TAKEOVER: { getByName: () => ({ start: takeover }) },
-      ROUTER: { getByName: () => ({ providerAnswered }) },
+      ROUTER: { getByName: () => ({ providerAnswered, providerBackingOff }) },
     } as unknown as Env;
     await createDb(env.DB).insert(schema.githubInstallation).values({
       id: 7,
@@ -1099,6 +1114,342 @@ describe("ProviderRunner", () => {
       await runner.queued(queued);
       expect(api.startRunner).toHaveBeenCalledTimes(1);
       expect((await holds_()).map((h) => h.state).sort()).toEqual(["active", "released"]);
+    });
+  });
+
+  describe("moving to the next provider", () => {
+    const moved = "relayrunner-groundbox-2cpu-a1b2c3d4e5f6-2";
+    const full = startAnswer(429, null);
+    const asked = () => api.startRunner.mock.calls.map(([account]) => account.provider);
+    const byProvider = async () =>
+      Object.fromEntries((await rows()).map((each) => [each.provider, each]));
+
+    afterEach(forgetCatalog);
+    beforeEach(async () => {
+      await createDb(env.DB).insert(schema.provider).values({
+        id: "groundbox",
+        name: "Groundbox",
+        summary: "",
+        labels: "x",
+        prefixes: [],
+        updatedBy: "op",
+        updatedAt: new Date(),
+        balanceMethodEnabled: true,
+      });
+      forgetCatalog();
+      github.mint.mockReset();
+      for (const runnerId of [6, 7, 8, 9])
+        github.mint.mockResolvedValueOnce({ scope, jit: { runnerId, encodedJitConfig: "jit" } });
+    });
+
+    test("a refused job runs on the next one, at that one's price, with no takeover", async () => {
+      const price = { ...MOCK_PRICE, priceUsd: "0.0072" };
+      api.providerLeasePrice.mockImplementation(async (_db: unknown, provider: string) => ({
+        price: listed(provider === "groundbox" ? price : MOCK_PRICE),
+      }));
+      api.startRunner.mockResolvedValueOnce(full);
+      await start();
+      expect(asked()).toEqual(["mock", "groundbox"]);
+      expect(github.mint.mock.calls[1]![2]).toEqual({ name: moved, labels: [label] });
+      expect(github.deleteRunner).toHaveBeenCalledExactlyOnceWith("ghs_test", scope, 6);
+      expect(await byProvider()).toMatchObject({
+        mock: { state: "refused", jobId: 42 },
+        groundbox: { state: "accepted", jobId: 42 },
+      });
+      expect(await holds_()).toEqual([
+        expect.objectContaining({ provider: "mock", state: "released" }),
+        expect.objectContaining({
+          provider: "groundbox",
+          state: "active",
+          amountMicros: holdMicros(price),
+        }),
+      ]);
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(2);
+
+      await runner.inProgress(42, moved);
+      at(now + 60_000);
+      await runner.completed(42, "success", moved);
+      at(now + 90_000);
+      await runner.alarm();
+      expect(await receipts_()).toEqual([
+        expect.objectContaining({ provider: "groundbox", amountMicros: 10_800, jobId: 42 }),
+      ]);
+      // The refused start is cancelled at the provider that refused it, and nowhere else.
+      expect(api.cancelRunner.mock.calls.map(([account]) => account.provider)).toEqual(["mock"]);
+      expect(takeover).not.toHaveBeenCalled();
+      expect(state.alarm()).toBeNull();
+    });
+
+    test("a job whose runner never comes online moves too, and only when it still waits", async () => {
+      await start();
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(asked()).toEqual(["mock", "groundbox"]);
+      expect(await byProvider()).toMatchObject({
+        mock: { state: "cancelled", cancelReason: "not_online" },
+        groundbox: { state: "accepted" },
+      });
+      expect(takeover).not.toHaveBeenCalled();
+      expect((await holds_()).map(({ state }) => state)).toEqual(["released", "active"]);
+
+      // GitHub says it's running, though its webhook never came.
+      github.job.mockResolvedValue({ status: "in_progress", runnerName: "x", runnerId: 1 });
+      at(now + 2 * ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(api.startRunner).toHaveBeenCalledTimes(2);
+      expect((await byProvider()).groundbox).toMatchObject({ cancelReason: "not_needed" });
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("when none takes it, one takeover ends the job and names them", async () => {
+      api.startRunner.mockResolvedValue(full);
+      await start();
+      expect(asked()).toEqual(["mock", "groundbox"]);
+      expect(takeover).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          jobId: 42,
+          key: "mock",
+          label,
+          failed: "the provider refused a runner for the job (full), and neither could Groundbox",
+        }),
+      );
+      expect((await holds_()).map(({ state }) => state)).toEqual(["released", "released"]);
+      await runner.queued(queued);
+      expect(api.startRunner).toHaveBeenCalledTimes(2);
+    });
+
+    test("a provider with no room is asked last, once the others refused", async () => {
+      room.limits = { vcpus: 0 };
+      room.of = "groundbox";
+      api.startRunner.mockResolvedValueOnce(full).mockResolvedValueOnce(accepted);
+      await start();
+      expect(asked()).toEqual(["mock", "groundbox"]);
+
+      // A job that shares the label had no hold at the pick, so its room is checked here.
+      room.of = "mock";
+      api.startRunner.mockClear();
+      await runner.queued({ ...queued, jobId: 43 });
+      expect(asked()).toEqual(["groundbox"]);
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("a job the balance can't cover at the next one's price is handed over", async () => {
+      await createDb(env.DB).update(schema.balanceCredit).set({ amountMicros: 216_000 });
+      api.providerLeasePrice.mockImplementation(async (_db: unknown, provider: string) => ({
+        price: listed({ ...MOCK_PRICE, ...(provider === "groundbox" && { priceUsd: "1" }) }),
+      }));
+      api.startRunner.mockResolvedValue(full);
+      await start();
+      expect(asked()).toEqual(["mock"]);
+      expect(github.mint).toHaveBeenCalledTimes(1);
+      expect(takeover).toHaveBeenCalledTimes(1);
+    });
+
+    test.each(["refused", "not online"])(
+      "a job cancelled between two providers (%s) goes nowhere",
+      async (how) => {
+        const cancel = () => runner.completed(42, "cancelled", null);
+        if (how === "refused") {
+          providerAnswered.mockImplementationOnce(cancel);
+          api.startRunner.mockResolvedValueOnce(full);
+          await start();
+        } else {
+          await start();
+          github.mint.mockReset().mockImplementationOnce(async () => {
+            await cancel();
+            return { scope, jit: { runnerId: 7, encodedJitConfig: "jit" } };
+          });
+          at(now + ONLINE_DEADLINE_MS);
+          await runner.alarm();
+          expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 7);
+        }
+        await runner.queued(queued);
+        expect(asked()).toEqual(["mock"]);
+        expect((await holds_()).every(({ state }) => state === "released")).toBe(true);
+        expect(takeover).not.toHaveBeenCalled();
+      },
+    );
+
+    test("goes on after a restart in the middle of a start", async () => {
+      api.startRunner.mockImplementationOnce(() => new Promise(() => {}));
+      await runner.route(job);
+      void runner.queued(queued);
+      await vi.waitFor(() => expect(api.startRunner).toHaveBeenCalled());
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(now + 31_000);
+      await restarted.alarm();
+      expect(asked()).toEqual(["mock"]);
+      at(state.alarm()!);
+      await restarted.alarm();
+      expect(asked()).toEqual(["mock", "groundbox"]);
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("goes on after a restart before the provider was asked, and gives the hold back", async () => {
+      github.mint.mockReset().mockImplementationOnce(() => new Promise(() => {}));
+      await runner.route(job);
+      void runner.queued(queued);
+      await vi.waitFor(() => expect(github.mint).toHaveBeenCalled());
+      github.mint.mockResolvedValue({ scope, jit: { runnerId: 7, encodedJitConfig: "jit" } });
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(state.alarm()!);
+      await restarted.alarm();
+      expect(asked()).toEqual(["mock"]);
+      expect((await holds_()).map(({ state }) => state).sort()).toEqual(["active", "released"]);
+    });
+
+    test("a first runner that takes the job after all stops the second", async () => {
+      await start();
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      await runner.inProgress(42, label);
+      at(now + 2 * ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect((await byProvider()).groundbox).toMatchObject({ cancelReason: "not_needed" });
+      expect(api.startRunner).toHaveBeenCalledTimes(2);
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    test("goes on after a restart while the providers are read", async () => {
+      // The catalog read never comes back.
+      const never = () => new Promise(() => {});
+      const pending = { bind: () => pending, all: never, raw: never, run: never, first: never };
+      const reads = vi.fn(() => pending);
+      const DB = {
+        prepare: (sql: string) => (sql.includes('from "provider"') ? reads() : env.DB.prepare(sql)),
+        batch: (statements: D1PreparedStatement[]) => env.DB.batch(statements),
+      };
+      await runner.route(job);
+      void new ProviderRunner(state.ctx as never, { ...env, DB } as never).queued(queued);
+      await vi.waitFor(() => expect(reads).toHaveBeenCalled());
+      expect(api.startRunner).not.toHaveBeenCalled();
+      forgetCatalog();
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(state.alarm()!);
+      await restarted.alarm();
+      expect(asked()).toEqual(["mock"]);
+      expect(await row()).toMatchObject({ state: "accepted", jobId: 42 });
+    });
+
+    test("a restart once a provider accepted starts no second machine", async () => {
+      providerAnswered.mockImplementationOnce(() => new Promise(() => {}));
+      await runner.route(job);
+      void runner.queued(queued);
+      await vi.waitFor(() => expect(providerAnswered).toHaveBeenCalled());
+      const restarted = new ProviderRunner(state.ctx as never, env);
+      at(now + 65_000);
+      await restarted.alarm();
+      expect(api.startRunner).toHaveBeenCalledTimes(1);
+      expect(await holds_()).toHaveLength(1);
+      // The next thing due is the runner's own deadline.
+      expect(state.alarm()).toBeGreaterThan(now + 65_000);
+    });
+
+    test.each(["in_progress", "cancelled"])(
+      "a job that is %s while its late runner is removed starts no other",
+      async (event) => {
+        await start();
+        github.deleteRunner.mockImplementationOnce(async () => {
+          if (event === "in_progress") await runner.inProgress(42, label);
+          else await runner.completed(42, "cancelled", null);
+        });
+        at(now + ONLINE_DEADLINE_MS);
+        await runner.alarm();
+        expect(asked()).toEqual(["mock"]);
+        expect(api.cancelRunner.mock.calls.map((call) => call[2])).toEqual(
+          event === "in_progress" ? [] : ["job_cancelled"],
+        );
+        expect(await row()).toMatchObject({
+          state: event === "in_progress" ? "online" : "cancelled",
+        });
+        expect(takeover).not.toHaveBeenCalled();
+      },
+    );
+
+    test("a runner GitHub names on the job counts as online, though it isn't listed busy", async () => {
+      await start();
+      github.job.mockResolvedValue({ status: "in_progress", runnerName: label, runnerId: 6 });
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(api.cancelRunner).not.toHaveBeenCalled();
+      expect(await row()).toMatchObject({ state: "online" });
+    });
+
+    test("a job given another's runner goes on when that one is refused", async () => {
+      await start();
+      // Job 43 is refused, and takes 42's runner while its next provider is asked.
+      api.startRunner.mockResolvedValueOnce(full).mockImplementationOnce(async () => {
+        await runner.inProgress(43, label);
+        return full;
+      });
+      await runner.queued({ ...queued, jobId: 43, jobName: "build (2)" });
+      expect(asked()).toEqual(["mock", "mock", "groundbox"]);
+      expect(state.alarm()).toBeLessThanOrEqual(now + 60_000);
+      at(state.alarm()!);
+      await runner.alarm();
+      at(now + 60_000);
+      await runner.alarm();
+      // 42 was refused by Groundbox, so it goes back to the mock, which hasn't refused it.
+      expect(asked()).toEqual(["mock", "mock", "groundbox", "mock"]);
+      expect((await rows()).filter(({ state }) => state === "accepted")).toEqual([
+        expect.objectContaining({ jobId: 42, provider: "mock" }),
+      ]);
+      expect(takeover).not.toHaveBeenCalled();
+    });
+
+    describe("GitHub fails to register its runner", () => {
+      let waits: ReturnType<typeof vi.spyOn>;
+      beforeEach(() => {
+        waits = vi.spyOn(globalThis, "setTimeout").mockImplementation(((run: () => void) => {
+          queueMicrotask(run);
+        }) as never);
+        github.mint.mockReset();
+      });
+      afterEach(() => waits.mockRestore());
+      const delays = () => waits.mock.calls.map((call: unknown[]) => call[1]);
+
+      test("once: it's registered under a new name", async () => {
+        github.mint
+          .mockRejectedValueOnce(new GitHubError(503, "unavailable"))
+          .mockResolvedValueOnce({ scope, jit: { runnerId: 6, encodedJitConfig: "jit" } });
+        await start();
+        expect(delays()).toEqual([1000]);
+        expect(github.mint.mock.calls.map((call) => call[2].name)).toEqual([label, `${label}-2`]);
+        expect(asked()).toEqual(["mock"]);
+        expect(await holds_()).toHaveLength(1);
+        expect(takeover).not.toHaveBeenCalled();
+      });
+
+      test.each([
+        ["every time", 503, [1000, 3000]],
+        ["for good", 403, []],
+      ])("%s (%i): the job is handed over", async (_, status, waited) => {
+        github.mint.mockRejectedValue(new GitHubError(status, "no"));
+        await start();
+        expect(delays()).toEqual(waited);
+        expect(asked()).toEqual([]);
+        expect(takeover).toHaveBeenCalledTimes(1);
+        expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+      });
+    });
+
+    test("a provider that said to wait isn't asked", async () => {
+      providerBackingOff.mockImplementation(async (provider: string) => provider === "groundbox");
+      api.startRunner.mockResolvedValue(full);
+      await start();
+      expect(asked()).toEqual(["mock"]);
+      expect(takeover).toHaveBeenCalledTimes(1);
+    });
+
+    test("moves a job whose runner was started before jobs could move", async () => {
+      await start();
+      const kept = state.data.get("state") as { requests: object[]; searches?: unknown };
+      delete kept.searches;
+      delete (kept.requests[0] as { provider?: string }).provider;
+      at(now + ONLINE_DEADLINE_MS);
+      await runner.alarm();
+      expect(asked()).toEqual(["mock", "groundbox"]);
     });
   });
 

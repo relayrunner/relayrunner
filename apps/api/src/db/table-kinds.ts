@@ -105,6 +105,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
 
   // Jobs, runs and what's derived from them.
   workflow_job: "own",
+  native_check_job: "own",
   workflow_run: "own",
   job_timing: "own",
   job_timing_daily: "own",

@@ -21,6 +21,7 @@ export const TRACKED = new Set([
   "job_timing",
   "job_timing_daily",
   "job_type",
+  "native_check_job",
   "provider_job_usage",
   "pull_request",
   "pull_request_paths",

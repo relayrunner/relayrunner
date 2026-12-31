@@ -26,6 +26,8 @@ To try an adapter against the provider's real API before the Router sends it job
 
 Boat starts sandboxes in a `relayrunner-ci` environment on the Boat account, which passes only the sandbox's own key so a sandbox can stop itself when its runner exits. Create it once per Boat account with a temporary key that has the environment actions: `BOAT_KEY=... pnpm --filter @relayrunner/provider-catalog boat-environment`. Without it, Boat sandboxes still run but keep billing until the job's completed webhook arrives.
 
+Ubicloud VMs start from our own image, `relayrunner-ubuntu-2404`: Ubuntu 24.04 with GitHub's runner, Docker and the tools in [`ubicloud/image/install.sh`](ubicloud/image/install.sh). The [Ubicloud image](../../.github/workflows/ubicloud-image.yml) workflow rebuilds it every week, and by hand after a change (Actions › Ubicloud image › Run workflow). It needs the `UBICLOUD_KEY` repo secret, the project ID and a token as `pj…:pat-…`. In a project without the image, VMs start from plain Ubuntu, with only the runner and Docker added.
+
 Code in this folder imports only other `providers/*` packages and npm packages, never `apps/` or `packages/` (a lint rule checks). The API runs adapters and `labels.ts`, so they're reviewed like API code.
 
 Each manifest names its JSON Schema in `$schema`, so your editor checks it as you type. The schemas are written from [`schema/schema.ts`](schema/schema.ts).

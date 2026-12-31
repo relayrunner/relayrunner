@@ -9,6 +9,7 @@ import {
   type UsageRow,
 } from "@relayrunner/api-types";
 import { type PriceBook, providerOfEnvironment } from "@relayrunner/providers";
+import { ranOnLabels } from "@relayrunner/providers/sandbox";
 import { type Db, prepare, schema } from "../db/index.ts";
 import { routedDayRollup } from "../reports/routed-jobs.ts";
 import { purgeBefore } from "./purge.ts";
@@ -202,7 +203,7 @@ export async function recordJobTiming(
     book && completedAt
       ? await estimateJobCost(db, book, {
           id: job.id,
-          labels: job.labels,
+          labels: values.labels,
           runnerName: values.runnerName,
           runnerGroupName: values.runnerGroupName,
           repositoryId: repository.id,
@@ -224,6 +225,8 @@ export async function recordJobTiming(
     queuedAt: queuedTime(createdAt),
     startedAt: sql`coalesce(excluded.started_at, ${table.startedAt})`,
     updatedAt: sql`excluded.updated_at`,
+    // The row was written with the labels the job asked for: a Balance job that moved adds one.
+    ...(values.labels !== job.labels && { labels: sql`excluded.labels` }),
   };
   const write = db
     .insert(table)
@@ -338,7 +341,7 @@ export function jobTimingValues(
       runAttempt: job.runAttempt,
       workflowName: job.workflowName,
       name: job.name,
-      labels: job.labels,
+      labels: ranOnLabels(job.labels, job.runnerName),
       conclusion: finished ? job.conclusion : null,
       runnerName: job.runnerName,
       runnerGroupName: job.runnerGroupName ?? null,

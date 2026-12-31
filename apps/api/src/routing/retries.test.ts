@@ -15,7 +15,9 @@ import {
   retryOf,
   type FailedJob,
 } from "./retries.ts";
-import { STRANDED_MESSAGES } from "./stranded-jobs.ts";
+import { recordNativeCheckJob } from "./native-check-jobs.ts";
+import { sandboxFailedMessage, takenDirectMessage, takeoverMessage } from "./provider-takeover.ts";
+import { strandedMessage } from "./stranded-jobs.ts";
 import * as testing from "../testing.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({
@@ -159,7 +161,7 @@ describe("retryFailedRun", () => {
       ...base,
       id: runId + 1,
       kind: "pick",
-      name: "relay",
+      name: "relay / RelayRunner",
       labels: ["relayrunner"],
       conclusion: "success",
     });
@@ -292,15 +294,46 @@ describe("retryFailedRun", () => {
     return calls;
   }
 
-  // "Re-run failed jobs": the run's jobs ran again as attempt 2, reusing attempt 1's relay.
+  // "Re-run failed jobs": the run's jobs ran again as attempt 2, reusing attempt 1's relay, which
+  // GitHub lists again under a new id (RELISTED on from the one it ran under).
+  const RELISTED = 5;
   const asRerun = (runId: number) =>
     githubJobs.set(
       runId,
-      githubJobs.get(runId)!.map((job) => ({ ...job, run_attempt: 2 })),
+      githubJobs.get(runId)!.map((job, index) => ({
+        ...job,
+        run_attempt: 2,
+        ...(index === 0 && { id: runId + 1 + RELISTED }),
+      })),
     );
 
   const retries = (runId: number) =>
     createDb(env.DB).select().from(schema.jobRetry).where(eq(schema.jobRetry.runId, runId));
+
+  test.each([
+    ["claimed by mistake", takenDirectMessage("groundbox", true)],
+    [
+      "whose sandbox didn't start",
+      sandboxFailedMessage("mock", "out of room", { rerun: false, direct: true }),
+    ],
+  ])("leaves the relay alone for a job a takeover ended %s with no relay", async (_, ended) => {
+    const ws = await setup();
+    const label = "groundbox-2vcpu";
+    const runId = await failedRun(ws, { ranSteps: false, labels: [label], routedTo: label });
+    const calls = stubGithub({ annotations: [ended] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    expect(await retries(runId)).toEqual([]);
+  });
+
+  test("still re-runs the relay for a routed job a takeover ended", async () => {
+    const ws = await setup();
+    const label = "groundbox-2vcpu";
+    const runId = await failedRun(ws, { ranSteps: false, labels: [label], routedTo: label });
+    const calls = stubGithub({ annotations: [takeoverMessage("groundbox", "unseen", true)] });
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+  });
 
   test("re-runs the relay once when the runner never started the job", async () => {
     const ws = await setup();
@@ -351,6 +384,58 @@ describe("retryFailedRun", () => {
     expect(await retryOf(db, ws.repositoryId, runId, 3)).toBeNull();
   });
 
+  // Another job of the run that asked for `relayrunner` and has no routing decision.
+  async function addPickJob(ws: Setup, runId: number, conclusion = "success") {
+    const id = runId + 3;
+    const labels = ["relayrunner"];
+    await createDb(env.DB)
+      .insert(schema.workflowJob)
+      .values({
+        id,
+        installationId: ws.installationId,
+        repositoryId: ws.repositoryId,
+        repositoryFullName: "acme/app",
+        runId,
+        runAttempt: 1,
+        kind: "pick",
+        name: "pr-title",
+        labels,
+        headSha: "abc",
+        status: "completed",
+        conclusion,
+        githubCreatedAt: at(20),
+      });
+    githubJobs.get(runId)!.push({ id, name: "pr-title", run_attempt: 1, conclusion, labels });
+    return id;
+  }
+
+  test.each(["success", "failure"])(
+    "re-runs the relay beside a native check that ended in %s",
+    async (conclusion) => {
+      const ws = await setup();
+      const runId = await failedRun(ws);
+      await recordNativeCheckJob(createDb(env.DB), await addPickJob(ws, runId, conclusion));
+      const calls = stubGithub();
+      await retryFailedRun(env, completed(ws, runId));
+      expect(calls.filter((call) => call.startsWith("POST"))).toEqual([
+        `POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`,
+      ]);
+      expect(await retries(runId)).toMatchObject([
+        { jobId: runId + 2, relayJobId: runId + 1, status: "requested" },
+      ]);
+    },
+  );
+
+  test("re-runs nothing beside a relay whose decision is missing", async () => {
+    const ws = await setup();
+    const runId = await failedRun(ws);
+    await addPickJob(ws, runId);
+    const calls = stubGithub();
+    await retryFailedRun(env, completed(ws, runId));
+    expect(calls.filter((call) => call.startsWith("POST"))).toEqual([]);
+    expect(await retries(runId)).toEqual([]);
+  });
+
   test("stops at the run's cap", async () => {
     const ws = await setup();
     const runId = await failedRun(ws);
@@ -399,15 +484,30 @@ describe("retryFailedRun", () => {
   test("retries a job that ended because no machine could take it", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.no_machine] });
+    stubGithub({ annotations: [strandedMessage("no_machine")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
 
+  test.each([
+    { reason: "no_machine", runner: "other" },
+    { reason: "not_started", runner: "other" },
+    { reason: "orphaned", runner: "same" },
+  ] as const)(
+    "a job ended as $reason goes to $runner, though retries go to the same runner",
+    async ({ reason, runner }) => {
+      const ws = await setup({ enabled: true, runner: "same", max: 1 });
+      const runId = await failedRun(ws, { ranSteps: true });
+      stubGithub({ annotations: [strandedMessage(reason, true)] });
+      await retryFailedRun(env, completed(ws, runId));
+      expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", runner });
+    },
+  );
+
   test("retries a re-run that ended because it couldn't be routed again, so the relay picks anew", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.not_routable] });
+    stubGithub({ annotations: [strandedMessage("not_routable")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
@@ -415,7 +515,7 @@ describe("retryFailedRun", () => {
   test("retries a job the sweep ended as orphaned, so the relay picks anew", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.orphaned] });
+    stubGithub({ annotations: [strandedMessage("orphaned")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
@@ -423,7 +523,7 @@ describe("retryFailedRun", () => {
   test("retries a job that shared its relay, since the relay may pick a hosted runner", async () => {
     const ws = await setup();
     const runId = await failedRun(ws, { ranSteps: true });
-    stubGithub({ annotations: [STRANDED_MESSAGES.shared_relay] });
+    stubGithub({ annotations: [strandedMessage("shared_relay")] });
     await retryFailedRun(env, completed(ws, runId));
     expect((await retries(runId))[0]).toMatchObject({ kind: "runner_start", status: "requested" });
   });
@@ -556,12 +656,24 @@ describe("retryFailedRun", () => {
       return { runId, machineId };
     }
 
+    test("doesn't re-run another job with the relay's name", async () => {
+      const ws = await setup(null);
+      const { runId } = await rerunOnAddedRunner(ws);
+      const [relay, ...jobs] = githubJobs.get(runId)!;
+      githubJobs.set(runId, [{ ...relay, id: runId + 9, runner_name: "gbx-1" }, relay!, ...jobs]);
+      const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
+      await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
+      // The run's jobs are only read once: a second read that failed would leave the job as it is.
+      expect(calls.filter((call) => call.endsWith("/jobs"))).toHaveLength(1);
+    });
+
     test("re-runs the relay on another runner when the runner's disk is full, retries off", async () => {
       const ws = await setup(null);
       const { runId, machineId } = await rerunOnAddedRunner(ws);
       const calls = stubGithub({ annotations: ["Write failed: No space left on device"] });
       await retryFailedRun(env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect((await retries(runId))[0]).toMatchObject({
         runAttempt: 2,
         kind: "disk_full",
@@ -669,7 +781,7 @@ describe("retryFailedRun", () => {
       const router = skipping(true);
       const calls = stubGithub();
       await retryFailedRun(router.env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect(router.asked).toEqual([["blacksmith", label, ws.repositoryId]]);
       expect((await retries(runId))[0]).toMatchObject({
         runAttempt: 2,
@@ -685,7 +797,7 @@ describe("retryFailedRun", () => {
       const runId = await batchRerunOnProvider(ws);
       const calls = stubGithub();
       await retryFailedRun(skipping(true).env, completed(ws, runId, { runAttempt: 2 }));
-      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1}/rerun`);
+      expect(calls).toContain(`POST /repos/acme/app/actions/jobs/${runId + 1 + RELISTED}/rerun`);
       expect((await retries(runId))[0]).toMatchObject({ failedStep: "blacksmith" });
     });
 
@@ -713,7 +825,9 @@ describe("retryFailedRun", () => {
       const ws = await setup(null);
       const runId = await batchRerunOnProvider(ws);
       const db = createDb(env.DB);
-      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toEqual({ id: runId + 1 });
+      expect(await missedRelay(db, ws.repositoryId, runId, 2, label)).toMatchObject({
+        id: runId + 1,
+      });
       expect(await missedRelay(db, ws.repositoryId, runId, 2, "depot-ubuntu-24.04")).toBeNull();
       expect(await missedRelay(db, ws.repositoryId, runId, 1, label)).toBeNull();
     });

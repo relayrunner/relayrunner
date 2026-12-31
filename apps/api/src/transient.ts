@@ -17,3 +17,15 @@ export function isTransient(error: unknown, depth = 0): boolean {
     return true;
   return isTransient(error.cause, depth + 1);
 }
+
+/**
+ * isTransient for an error a Durable Object call threw. It arrives as a plain Error that keeps its
+ * own fields but not its class, so a GitHubError is told by its status. An AppError has a status
+ * too, and a code.
+ */
+export function isTransientOverRpc(error: unknown): boolean {
+  if (isTransient(error)) return true;
+  if (!(error instanceof Error) || "code" in error) return false;
+  const { status } = error as Error & { status?: unknown };
+  return typeof status === "number" && status >= 500;
+}
