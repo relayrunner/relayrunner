@@ -18,9 +18,8 @@
 // (rerunOffSkippedRunner). That holds for a relay that routed several jobs (`jobs`) too, though
 // re-running it re-runs every job it routed: "Re-run all jobs" would do the same.
 //
-// A hosted provider that refused a job because the spend limit set there was reached
-// (src/routing/provider-spend-limits.ts) gets the same treatment: its steps are skipped, and the
-// relay is re-run so the job picks the next step, retries on or off.
+// A job its runner refused because the account is capped there (GitHub, Blacksmith) moves to another
+// runner before any of this, in refused-retries.ts.
 
 import { routeIdFromLabels } from "./labels.ts";
 import { recordEvent } from "../ingest/activity-log.ts";
@@ -41,14 +40,13 @@ import { actor, relayNameOf } from "./route-decisions.ts";
 import { routingLabelFromLabels } from "../github/github-runners.ts";
 import { diskFull } from "./machine-health.ts";
 import { strandedJob } from "./stranded-jobs.ts";
-import { refusesForSpend, spendLimitedJob } from "./provider-spend-limits.ts";
-import { hostedProviderOf, type HostedProviderId } from "@relayrunner/providers";
+import { hostedProviderOf } from "@relayrunner/providers";
 
 import { failedStep } from "../ingest/job-timings.ts";
 import { errorMessage } from "../errors.ts";
 import { log } from "../log.ts";
 
-type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
+export type WorkflowRunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
 const table = schema.jobRetry;
 
@@ -62,9 +60,9 @@ const DISCONNECT_SLACK_MS = 2 * 60_000;
 // Failed jobs the model is asked about per run: each costs GitHub a log and an annotations read.
 const AI_JOBS = 3;
 
-// A run is re-run off a skipped runner, or off a provider refusing jobs for its spend limit, this
-// many times at most when retries are off.
-const SKIPPED_RUNNER_MAX = 2;
+// A run is re-run off a skipped runner, or one refusing the account's jobs, this many times at most
+// when retries are off.
+export const SKIPPED_RUNNER_MAX = 2;
 
 // What GitHub writes on a job whose runner went away mid-job.
 const LOST_RUNNER = [/lost communication with the server/i, /received a shutdown signal/i];
@@ -153,10 +151,8 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
   const bypassed = routed.relay.runAttempt < run.runAttempt && workspace.skipUnhealthy !== false;
   // A relay that routed several jobs is only re-run to move a job off a runner the Router skips.
   const enabled = settings.enabled && !routed.batch;
-  // A provider that refuses jobs at the spend limit set there: its refused job is re-routed.
   const [first] = routed.legs;
-  const spendStep = !routed.batch && first.step && refusesForSpend(first.step) ? first.step : null;
-  if (!enabled && !bypassed && !spendStep) return;
+  if (!enabled && !bypassed) return;
 
   const jobs = await failedRoutedJobs(
     db,
@@ -166,24 +162,9 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     run.runAttempt,
     routed.legs,
   );
-  const retrying = enabled || bypassed;
-  const unstarted = spendStep ? jobs.filter(neverStarted) : [];
-  if (!retrying && unstarted.length === 0) return;
-  // With retries off, only the jobs the provider may have refused are read further.
-  const read = retrying ? jobs : unstarted;
-  const annotations = annotationsOf(token, repository.fullName, read);
+  const annotations = annotationsOf(token, repository.fullName, jobs);
   let skipped: Found = null;
-  if (spendStep)
-    skipped = await spendLimitedOn(
-      env,
-      token,
-      workspace.id,
-      repository.fullName,
-      spendStep,
-      read,
-      await annotations,
-    );
-  if (!skipped && bypassed)
+  if (bypassed)
     skipped = await rerunOffSkippedRunner(
       env,
       workspace.id,
@@ -217,22 +198,56 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     return;
   }
 
+  await requestRetry(db, workspace.id, message, {
+    job: found.job,
+    kind: found.kind,
+    relayJobId: routed.relay.id,
+    runner,
+    failedStep: leg.step,
+    label: leg.label,
+    rerun: () => rerunJob(token, repository.fullName, routed.relay.id),
+  });
+}
+
+/** A retry to ask GitHub for: the job that failed, where it ran, and the relay to pick again. */
+interface RetryRequest {
+  job: Pick<FailedJob, "id" | "name" | "machineId">;
+  kind: RetryKind;
+  relayJobId: number;
+  runner: RetryRunner;
+  failedStep: string | null;
+  // The label the job failed on.
+  label: string;
+  // Asks GitHub, and answers its message when it refused.
+  rerun: () => Promise<string | null>;
+}
+
+/**
+ * Records a retry of a finished run and asks GitHub for it. The record comes first, so a
+ * redelivered webhook never retries twice.
+ */
+export async function requestRetry(
+  db: Db,
+  workspaceId: string,
+  { run, repository }: WorkflowRunMessage,
+  { job, kind, relayJobId, runner, failedStep, label, rerun }: RetryRequest,
+): Promise<void> {
   // A retry's own attempt is credited to the App: keep the starter of the attempt it retried.
   const triggeredBy =
     (await retryOf(db, repository.id, run.id, run.runAttempt))?.triggeredBy ?? run.triggeredBy;
   const [record] = await db
     .insert(table)
     .values({
-      workspaceId: workspace.id,
+      workspaceId,
       repositoryId: repository.id,
       runId: run.id,
       runAttempt: run.runAttempt,
-      jobId: found.job.id,
-      relayJobId: routed.relay.id,
-      kind: found.kind,
+      jobId: job.id,
+      relayJobId,
+      kind,
       runner,
-      failedStep: leg.step,
-      failedMachineId: found.job.machineId,
+      failedStep,
+      failedMachineId: job.machineId,
       triggeredById: triggeredBy?.id ?? null,
       triggeredByLogin: triggeredBy?.login ?? null,
       status: "pending",
@@ -244,7 +259,7 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
 
   let error: string | null;
   try {
-    error = await rerunJob(token, repository.fullName, routed.relay.id);
+    error = await rerun();
   } catch (caught) {
     error = errorMessage(caught);
   }
@@ -253,27 +268,29 @@ export async function retryFailedRun(env: Env, message: WorkflowRunMessage): Pro
     .set({ status: error ? "failed" : "requested", error })
     .where(eq(table.id, record.id));
   log.info("retry.requested", error ? "retry refused" : "retry requested", {
-    ...ids,
-    workspaceId: workspace.id,
-    jobId: found.job.id,
-    kind: found.kind,
+    repo: repository.fullName,
+    runId: run.id,
+    runAttempt: run.runAttempt,
+    workspaceId,
+    jobId: job.id,
+    kind,
     runner,
     result: error ? "refused" : "requested",
     error: error ?? undefined,
   });
   if (error) return;
   await recordEvent(db, {
-    workspaceId: workspace.id,
+    workspaceId,
     type: "job.retried",
     data: {
       repository: repository.fullName,
       runId: run.id,
       runAttempt: run.runAttempt,
       workflow: run.workflowName,
-      job: found.job.name,
-      kind: found.kind,
+      job: job.name,
+      kind,
       runner,
-      failedOn: await failedOn(db, found.job.machineId, leg.label),
+      failedOn: await failedOn(db, job.machineId, label),
     },
   });
 }
@@ -533,36 +550,6 @@ function annotationsOf(token: string, repo: string, jobs: FailedJob[]) {
   );
 }
 
-// The first job the routed step's provider refused for its spend limit, after telling the Router,
-// so the re-run's pick skips the provider even if the job's own webhook hasn't come yet.
-async function spendLimitedOn(
-  env: Env,
-  token: string,
-  workspaceId: string,
-  repo: string,
-  key: HostedProviderId,
-  jobs: FailedJob[],
-  annotations: (string[] | null)[],
-): Promise<Found> {
-  for (const [index, job] of jobs.entries()) {
-    if (!neverStarted(job)) continue;
-    const refused = await spendLimitedJob(token, repo, job.id, key, annotations[index]).catch(
-      (error: unknown) => {
-        log.warn("provider.spend_limit_not_checked", "provider spend limit not checked", {
-          jobId: job.id,
-          error,
-        });
-        return false;
-      },
-    );
-    if (!refused) continue;
-    const at = job.startedAt ?? job.completedAt;
-    await env.ROUTER.getByName(workspaceId).providerSpendLimited(key, at?.getTime() ?? Date.now());
-    return { job, kind: "provider_spend_limit" };
-  }
-  return null;
-}
-
 // The first job a re-run sent straight back to a runner that failed it in setup and that the
 // Router now skips: an added runner, or a hosted provider's runner type. A full disk trips an added
 // runner on that one job, so it counts even if the Router hasn't heard of the job yet (the job's
@@ -645,9 +632,6 @@ async function findRunnerFailure(
 
 type Found = { job: FailedJob; kind: RetryKind } | null;
 
-// A failed job whose own steps never started, on a hosted provider's runner rather than a machine.
-const neverStarted = (job: FailedJob) => job.ranSteps !== true && !job.machineId;
-
 /**
  * With the retry_decision AI feature on, the model's re-run verdict (src/ai/failure-cause.ts) has
  * a say. A runner that never started its job is still retried unless the model is sure a re-run
@@ -691,8 +675,8 @@ async function decideWithAi(
   return null;
 }
 
-// Under the run's `max` retries and the workspace's daily cap.
-async function underCaps(
+/** Whether a run is under its `max` retries and the workspace under its daily cap. */
+export async function underCaps(
   db: Db,
   workspaceId: string,
   repositoryId: number,

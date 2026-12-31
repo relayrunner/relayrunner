@@ -105,7 +105,7 @@ const METHODS: Record<UsageMethod, { label: string; hint: string }> = {
     label: "Your key",
     hint: "Their own account, through our adapter with a key they connect.",
   },
-  balance: { label: "Balance", hint: "Our account there, paid from the workspace's balance." },
+  balance: { label: "Balance", hint: "The Balance step sends jobs to our account there." },
 };
 
 // Verified or Community is an operator's call, never worked out from what a provider says.

@@ -183,7 +183,7 @@ describe("/api/provider-account", () => {
   });
 
   test("hiding takes the listing off the Providers page", async () => {
-    const { cookie } = await providerWorkspace("ubicloud");
+    const { cookie } = await providerWorkspace("warpbuild");
     const res = await account(cookie, {}, "POST", "/hide");
     expect(res.status).toBe(200);
     expect(((await res.json()) as Account).provider.status).toBe("hidden");
@@ -300,7 +300,7 @@ describe("/api/provider-account", () => {
   });
 
   test("owners save the API base URL and key; and the key never comes back", async () => {
-    const { workspace, cookie } = await providerWorkspace("ubicloud");
+    const { workspace, cookie } = await providerWorkspace("warpbuild");
     const empty = await account(cookie, undefined, "GET", "/api");
     expect(await empty.json()).toEqual({
       kind: "api",
@@ -309,7 +309,7 @@ describe("/api/provider-account", () => {
       updatedAt: null,
     });
     // The first save needs a key, and only https.
-    const url = "https://api.ubicloud.example/v1/relayrunner/";
+    const url = "https://api.warpbuild.example/v1/relayrunner/";
     expect((await account(cookie, { baseUrl: url }, "PUT", "/api")).status).toBe(400);
     expect(
       (await account(cookie, { baseUrl: "http://plain", apiKey: "sk_1" }, "PUT", "/api")).status,
@@ -318,23 +318,23 @@ describe("/api/provider-account", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body).toMatchObject({
-      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+      baseUrl: "https://api.warpbuild.example/v1/relayrunner",
       keyHint: "1234",
     });
     expect(JSON.stringify(body)).not.toContain("sk_test");
     const db = createDb(env.DB);
-    expect(await providerApiCredentials(db, env, "ubicloud")).toEqual({
-      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+    expect(await providerApiCredentials(db, env, "warpbuild")).toEqual({
+      baseUrl: "https://api.warpbuild.example/v1/relayrunner",
       key: "sk_test_abcd1234",
     });
     // Runner starts read it from here, ahead of any Worker secret.
-    expect(await providerApiSettings(env, db, "ubicloud" as SandboxProviderId)).toEqual({
-      baseUrl: "https://api.ubicloud.example/v1/relayrunner",
+    expect(await providerApiSettings(env, db, "warpbuild" as SandboxProviderId)).toEqual({
+      baseUrl: "https://api.warpbuild.example/v1/relayrunner",
       key: "sk_test_abcd1234",
     });
     // A blank key keeps the saved one.
     await account(cookie, { baseUrl: "https://other.example" }, "PUT", "/api");
-    expect(await providerApiCredentials(db, env, "ubicloud")).toEqual({
+    expect(await providerApiCredentials(db, env, "warpbuild")).toEqual({
       baseUrl: "https://other.example",
       key: "sk_test_abcd1234",
     });

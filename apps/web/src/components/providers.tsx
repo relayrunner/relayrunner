@@ -1,5 +1,10 @@
-import { CircleHelpIcon, CloudIcon, ZapIcon } from "lucide-react";
-import { type ProviderId, providerOfEnvironment, sizeText } from "@relayrunner/providers";
+import { CircleHelpIcon, CloudIcon, WalletIcon, ZapIcon } from "lucide-react";
+import {
+  BALANCE_KEY,
+  type ProviderId,
+  providerOfEnvironment,
+  sizeText,
+} from "@relayrunner/providers";
 import type { ReactNode } from "react";
 import {
   BlacksmithIcon,
@@ -215,6 +220,14 @@ const LOOKS: Record<ProviderId | "machine", ProviderLook> = {
   },
 };
 
+// The Router's Balance step, which isn't a provider.
+const BALANCE_LOOK: ProviderLook = {
+  icon: <WalletIcon aria-hidden className="size-4" />,
+  tile: "bg-raised-2 text-foreground",
+  tint: "",
+  bar: "bg-ink-2",
+};
+
 // A provider an operator added: the logo they gave it, or its initial, on a plain tile.
 const addedLook = (name: string, logoUrl?: string): ProviderLook => ({
   icon: logoUrl ? (
@@ -231,6 +244,7 @@ const addedLook = (name: string, logoUrl?: string): ProviderLook => ({
 /** A provider's mark, colours, name and link. */
 export function providerStyle(provider: Provider): ProviderStyle {
   if (provider === "machine") return { ...LOOKS.machine, name: "Self-hosted" };
+  if (provider === BALANCE_KEY) return { ...BALANCE_LOOK, name: "Balance" };
   const { id, name, dashboardUrl, docsUrl, logoUrl } = providerInfo(provider);
   const look = Object.hasOwn(LOOKS, id) ? LOOKS[id as ProviderId] : addedLook(name, logoUrl);
   return { ...look, name, url: dashboardUrl ?? docsUrl };

@@ -1,5 +1,11 @@
 import { describe, expect, test } from "vitest";
-import { catalogProviderOf, BASE_CATALOG, prefixProblem, providerCatalog } from "./catalog.ts";
+import {
+  balanceStepProviders,
+  BASE_CATALOG,
+  catalogProviderOf,
+  prefixProblem,
+  providerCatalog,
+} from "./catalog.ts";
 
 const row = {
   id: "acme",
@@ -86,6 +92,26 @@ describe("methods to use a provider", () => {
     expect(find(catalog, "pcplace").methods).toEqual({ balance: false });
     expect(find(catalog, "github").methods).toEqual({});
     expect(find(catalog, "other").methods).toEqual({});
+  });
+
+  test("the Balance step has every provider whose Balance switch is on, the mock last", () => {
+    const ids = (rows: Parameters<typeof providerCatalog>[0]) =>
+      balanceStepProviders(providerCatalog(rows)).map((p) => p.id);
+    const on = (id: string, balanceMethodEnabled: boolean) => ({
+      ...row,
+      id,
+      prefixes: [],
+      balanceMethodEnabled,
+    });
+    expect(ids([])).toEqual(["mock"]);
+    expect(ids([on("pcplace", true), on("groundbox", true)])).toEqual([
+      "groundbox",
+      "pcplace",
+      "mock",
+    ]);
+    expect(ids([on("mock", false), on("groundbox", false)])).toEqual([]);
+    // A provider with no adapter has nothing to turn on.
+    expect(ids([on("blacksmith", true)])).toEqual(["mock"]);
   });
 
   test("an operator's switch turns a built method off, and does nothing for one that isn't built", () => {

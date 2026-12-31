@@ -1,4 +1,5 @@
 import {
+  BALANCE_KEY,
   HOSTED_PROVIDER_IDS,
   hasListPrices,
   isSandboxProvider,
@@ -29,6 +30,8 @@ export const RUNNER_KEYS = [
   // Sandbox providers: RelayRunner starts the runner in the workspace's own account
   // (packages/providers/src/sandbox.ts).
   ...SANDBOX_PROVIDER_IDS,
+  // Whichever of RelayRunner's own provider accounts can take the job, paid from the balance.
+  BALANCE_KEY,
 ] as const;
 export type RunnerKey = (typeof RUNNER_KEYS)[number];
 
@@ -36,11 +39,11 @@ export type RunnerKey = (typeof RUNNER_KEYS)[number];
 export const isRunnerKey = (key: unknown): key is RunnerKey =>
   (RUNNER_KEYS as readonly unknown[]).includes(key);
 
-/** The providers a workspace can disconnect: every runner cloud, not self-hosted or GitHub's own. */
-export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github">;
+/** The providers a workspace can disconnect: every runner cloud, not self-hosted, GitHub's own or Balance. */
+export type DisconnectableKey = Exclude<RunnerKey, "machine" | "github" | typeof BALANCE_KEY>;
 
 export const isDisconnectable = (key: unknown): key is DisconnectableKey =>
-  key !== "machine" && key !== "github" && isRunnerKey(key);
+  key !== "machine" && key !== "github" && key !== BALANCE_KEY && isRunnerKey(key);
 
 /** A record with an entry for every provider. */
 export function byRunnerKey<T>(value: (key: RunnerKey) => T): Record<RunnerKey, T> {
@@ -74,7 +77,8 @@ export const BACKED_UP_JOBS = 3;
  * `maxRunning`: GitHub-hosted and the hosted providers. A full machine or sandbox pool already
  * passes its jobs on.
  */
-export const queuesJobs = (key: RunnerKey) => key !== "machine" && !isSandboxProvider(key);
+export const queuesJobs = (key: RunnerKey) =>
+  key !== "machine" && key !== BALANCE_KEY && !isSandboxProvider(key);
 
 /** A step's `maxWait` in minutes, or undefined without one. */
 export const maxWaitOf = (step: RunnerStep) =>
@@ -177,7 +181,13 @@ export const isUsableCount = <
 
 /** How the dashboard names each provider. */
 export const RUNNER_LABELS = byRunnerKey((key) =>
-  key === "machine" ? "Self-hosted" : key === "github" ? "GitHub-hosted" : PROVIDERS[key].name,
+  key === "machine"
+    ? "Self-hosted"
+    : key === "github"
+      ? "GitHub-hosted"
+      : key === BALANCE_KEY
+        ? "Balance"
+        : PROVIDERS[key].name,
 );
 
 /**
@@ -243,7 +253,7 @@ export const isPastFreeLimit = (step: RunnerStep) =>
 export const RUNNER_EXAMPLES = byRunnerKey((key) =>
   key === "machine"
     ? "self-hosted"
-    : isSandboxProvider(key)
+    : isSandboxProvider(key) || key === BALANCE_KEY
       ? `relayrunner-${key}`
       : PROVIDERS[key].example!,
 );
@@ -261,7 +271,7 @@ export const GITHUB_REFUSED_TEXT =
 
 /** Why a hosted provider's step skipped a job while the provider's own spend limit blocks jobs (provider_spend_limit). */
 export const providerSpendLimitText = (provider: string) =>
-  `${provider} is refusing new jobs because the spend limit set in ${provider} was reached`;
+  `${provider} is refusing this account's jobs, usually because its spend limit was reached or its free minutes ran out`;
 
 /** Why a provider's step skipped a job while RelayRunner has that method to use it turned off (method_disabled). */
 export const methodDisabledText = (provider: string) =>

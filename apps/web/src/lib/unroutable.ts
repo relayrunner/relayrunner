@@ -33,7 +33,8 @@ const ROUTING_REASONS: Record<SkipReason | "not_in_order", string> = {
   turned_off: "turned off in the runner order",
   usage_limit: "past the workspace's relay limit",
   github_refused: "GitHub refusing jobs for billing",
-  provider_spend_limit: "provider's own spend limit reached",
+  github_budget_spent: "GitHub minutes and budget used up",
+  provider_spend_limit: "provider refusing the account's jobs",
   method_disabled: "not available through RelayRunner right now",
   backed_up: "jobs waiting too long for a runner",
   running_limit: "no room left under its limit",
@@ -104,6 +105,7 @@ export function reasonFix(reason: ReasonKey): ReasonFix | null {
     case "minutes_unknown":
     case "spend_limit":
     case "github_refused":
+    case "github_budget_spent":
       return provider === "github"
         ? { label: "See GitHub minutes", to: "/usage" }
         : { label: `See ${name} usage`, ...page };

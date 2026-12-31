@@ -1,8 +1,11 @@
 import {
+  BALANCE_KEY,
   HOSTED_PROVIDER_IDS,
   type HostedProviderId,
+  isApiProvider,
   SANDBOX_PROVIDER_IDS,
 } from "@relayrunner/providers";
+import type { ApiProviderId, SandboxProviderId } from "@relayrunner/providers/sandbox";
 import { z } from "zod";
 import {
   DEFAULT_RETRY_SETTINGS,
@@ -127,6 +130,11 @@ const OTHER_HOSTED_IDS = HOSTED_PROVIDER_IDS.filter(
   (id): id is OtherHostedId => !isFreeMinutesProvider(id),
 ) as [OtherHostedId, ...OtherHostedId[]];
 
+type OwnSandboxId = Exclude<SandboxProviderId, ApiProviderId>;
+const OWN_SANDBOX_IDS = SANDBOX_PROVIDER_IDS.filter(
+  (id): id is OwnSandboxId => !isApiProvider(id),
+) as [OwnSandboxId, ...OwnSandboxId[]];
+
 /**
  * Turned off for now: the step keeps its place and caps in the order, and the Router passes every
  * job over it until it's turned back on.
@@ -165,7 +173,10 @@ export const runnerStepSchema = z.discriminatedUnion("key", [
   }),
   // A sandbox provider (Modal): RelayRunner starts the runner in the workspace's own account, once
   // connected on its provider page.
-  z.object({ key: z.enum(SANDBOX_PROVIDER_IDS), skipped }),
+  z.object({ key: z.enum(OWN_SANDBOX_IDS), skipped }),
+  // Balance: RelayRunner chooses the provider, and the workspace's balance pays. The only step that
+  // spends the balance, so the providers on RelayRunner's own account have no step of their own.
+  z.object({ key: z.literal(BALANCE_KEY), skipped }),
 ]);
 export type RunnerStep = z.infer<typeof runnerStepSchema>;
 

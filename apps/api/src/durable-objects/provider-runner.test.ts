@@ -73,7 +73,9 @@ vi.mock("../purchases.ts", async (importOriginal) => {
     },
   };
 });
+const room = vi.hoisted(() => ({ maxVcpus: undefined as number | undefined }));
 vi.mock("../providers/compute/adapters.ts", () => ({
+  adapterOf: () => room,
   // The provider's adapter, reduced to the api spies: each gets (account, lease or lease id, ...).
   providerConnection: async () => {
     const account = await api.account();
@@ -183,6 +185,7 @@ describe("ProviderRunner", () => {
     receipts.fail = 0;
     purchases.fail = 0;
     releasing.on = false;
+    room.maxVcpus = undefined;
     api.releaseRunner.mockResolvedValue(true);
     api.runnerStatus.mockResolvedValue("running");
     takeover.mockReset().mockResolvedValue(true);
@@ -730,6 +733,34 @@ describe("ProviderRunner", () => {
       expect(state.alarm()).toBeNull();
     });
 
+    test("a burst fills the provider's room, and the next job gets a machine once one ends", async () => {
+      room.maxVcpus = 20;
+      const leg = (n: number) => {
+        const labelled = { ...job, label: `${label}-${n}` };
+        const on = new ProviderRunner(memoryState().ctx as never, env);
+        return { on, label: labelled.label, route: () => on.route(labelled) };
+      };
+      const legs = Array.from({ length: 12 }, (_, n) => leg(n));
+      const answers = await Promise.all(legs.map(({ route }) => route()));
+      const refused = { outcome: "full", code: "vcpu_limit" };
+      expect(answers.filter((answer) => answer.ok)).toHaveLength(10);
+      expect(answers.filter((answer) => !answer.ok)).toEqual([
+        { ok: false, refused },
+        { ok: false, refused },
+      ]);
+      expect((await holds_()).map((hold) => hold.vcpus)).toEqual(Array(10).fill(2));
+
+      // Its usage isn't read yet, so its hold is still there.
+      const first = legs[answers.findIndex((answer) => answer.ok)]!;
+      await first.on.queued(queued);
+      await first.on.inProgress(42, first.label);
+      expect(await leg(12).route()).toEqual({ ok: false, refused });
+      await first.on.completed(42, "success", first.label);
+      expect((await holds_()).every((hold) => hold.state === "active")).toBe(true);
+      expect(await leg(13).route()).toEqual({ ok: true });
+      expect(await leg(14).route()).toEqual({ ok: false, refused });
+    });
+
     test("the queued job starts the runner on the label, and its request takes the route's hold", async () => {
       await runner.route(job);
       await runner.queued(queued);
@@ -762,6 +793,108 @@ describe("ProviderRunner", () => {
       expect(await receipts_()).toHaveLength(1);
       expect(await purchases_()).toHaveLength(1);
       expect(await holds_()).toEqual([expect.objectContaining({ state: "settled" })]);
+    });
+
+    describe("jobs that share the label", () => {
+      const second = { ...queued, jobId: 43, jobName: "build (2)" };
+      const requestOf = async (jobId: number) =>
+        (await rows()).find((request) => request.jobId === jobId)!;
+
+      test("each gets a runner when they queue together", async () => {
+        // GitHub refuses a runner whose name another one has, and answers once every job has queued.
+        const names = new Set<string>();
+        const answers: (() => void)[] = [];
+        github.mint.mockImplementation(async (_token, _repo, { name }: { name: string }) => {
+          await new Promise<void>((answer) => answers.push(answer));
+          if (names.has(name)) throw Object.assign(new Error("Already exists"), { status: 409 });
+          names.add(name);
+          return { scope, jit: { runnerId: names.size, encodedJitConfig: "jit" } };
+        });
+        await runner.route(job);
+        const started: Promise<void>[] = [];
+        for (const jobId of [42, 43, 44, 45]) {
+          started.push(runner.queued({ ...queued, jobId }));
+          await vi.waitFor(() => expect(answers).toHaveLength(started.length));
+        }
+        for (const [i, answer] of answers.entries()) {
+          answer();
+          await started[i];
+        }
+        expect([...names]).toEqual([label, `${label}-2`, `${label}-3`, `${label}-4`]);
+        expect(api.startRunner).toHaveBeenCalledTimes(4);
+        expect(takeover).not.toHaveBeenCalled();
+        expect(await holds_()).toHaveLength(4);
+      });
+
+      test.each([true, false])(
+        "a job on another's runner ends only that one (in_progress delivered: %s)",
+        async (delivered) => {
+          releasing.on = true;
+          await start();
+          await runner.queued(second);
+          const first = (await requestOf(42)).requestId;
+          const other = (await requestOf(43)).requestId;
+          if (delivered) {
+            await runner.inProgress(42, `${label}-2`);
+            await runner.inProgress(43, label);
+          }
+          at(now + 60_000);
+          await runner.completed(42, "success", `${label}-2`);
+          await runner.alarm();
+          expect(api.releaseRunner.mock.calls.map((call) => call[1])).toEqual([other]);
+          expect(api.cancelRunner).not.toHaveBeenCalled();
+          expect((await requestOf(43)).requestId).toBe(first);
+
+          await runner.completed(43, "success", label);
+          at(now + 90_000);
+          await runner.alarm();
+          expect(api.releaseRunner.mock.calls.map((call) => call[1])).toEqual([other, first]);
+          const receipts = await receipts_();
+          expect(receipts.map(({ requestId, jobId }) => [requestId, jobId]).sort()).toEqual(
+            [
+              [other, 42],
+              [first, 43],
+            ].sort(),
+          );
+          expect(takeover).not.toHaveBeenCalled();
+        },
+      );
+
+      test("a job left without a runner gets a new one", async () => {
+        await start();
+        // Job 43 takes the runner before its own `queued` reaches us.
+        await runner.inProgress(43, label);
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+        expect(await requestOf(43)).toMatchObject({ state: "online", githubRunnerId: 6 });
+        expect(await requestOf(42)).toMatchObject({ state: "accepted" });
+        await runner.queued(second);
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+      });
+
+      test("a job taken while its own runner registers starts no machine for it", async () => {
+        await start();
+        github.mint.mockImplementationOnce(async () => {
+          await runner.inProgress(43, label);
+          return { scope, jit: { runnerId: 7, encodedJitConfig: "jit" } };
+        });
+        await runner.queued(second);
+        // One for each job: 42's first, which took 43, and the one that replaced it.
+        expect(api.startRunner).toHaveBeenCalledTimes(2);
+        expect(github.deleteRunner).toHaveBeenCalledWith("ghs_test", scope, 7);
+        expect(takeover).not.toHaveBeenCalled();
+      });
+
+      test("one runner that never comes online hands over the job still waiting", async () => {
+        await start();
+        await runner.queued(second);
+        await runner.inProgress(43, label);
+        at(now + ONLINE_DEADLINE_MS);
+        await runner.alarm();
+        expect(takeover).toHaveBeenCalledTimes(1);
+        expect(takeover).toHaveBeenCalledWith(
+          expect.objectContaining({ jobId: 42, jobName: "build" }),
+        );
+      });
     });
 
     test("a route whose run ends before its job queues releases the hold, and only for its own run", async () => {
@@ -982,6 +1115,30 @@ describe("ProviderRunner", () => {
     expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
     expect(await row()).toMatchObject({ state: "cancelled", cancelReason: "job_cancelled" });
   });
+
+  test.each([
+    ["before", false],
+    ["after", true],
+  ])(
+    "a refusal %s the provider confirms the cancel preserves the job's cancellation",
+    async (_when, confirmed) => {
+      api.startRunner.mockImplementationOnce(async () => {
+        await runner.completed(42, "cancelled", null);
+        if (confirmed) await runner.alarm();
+        return startAnswer(429, null);
+      });
+      await start();
+      await runner.alarm();
+      // The refused start is still followed by a cancel of its own.
+      expect(api.cancelRunner).toHaveBeenCalledTimes(confirmed ? 2 : 1);
+      expect(await holds_()).toEqual([expect.objectContaining({ state: "released" })]);
+      expect(await row()).toMatchObject({
+        state: "cancelled",
+        cancelReason: "job_cancelled",
+        refusal: expect.any(String),
+      });
+    },
+  );
 
   test("a completed naming the runner counts as run, even with no in_progress", async () => {
     await start();

@@ -2,6 +2,7 @@ import { cloudflare } from "@cloudflare/vite-plugin";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv, type Plugin } from "vite";
 
@@ -44,12 +45,21 @@ export default defineConfig(({ mode, command }) => {
   // server with VITE_AUTH_DISABLED=true. A constant, so any other build drops the sample data.
   const sampleData = demo || (command === "serve" && env.VITE_AUTH_DISABLED === "true");
 
+  // Tells an open tab that a deploy replaced its build (src/lib/build.ts). It's in the page and the
+  // Worker but no script, where it would rename every file on every deploy. A build reads this config
+  // more than once, so the first read keeps the id for the rest.
+  const build = (process.env.DASHBOARD_BUILD ??= randomUUID());
+
   return {
     ...(demo && {
       base: "/demo/",
       build: { outDir: "dist-demo" },
     }),
-    define: { "import.meta.env.DEMO": demo, "import.meta.env.SAMPLE_DATA": sampleData },
+    define: {
+      "import.meta.env.DEMO": demo,
+      "import.meta.env.SAMPLE_DATA": sampleData,
+      DASHBOARD_BUILD: JSON.stringify(build),
+    },
     // Group only the initial client imports. Keep dependencies in a separate chunk so
     // edits to the dashboard can reuse them, and leave lazy page imports alone.
     environments: {
@@ -75,6 +85,12 @@ export default defineConfig(({ mode, command }) => {
       react(),
       tailwindcss(),
       demo ? noindex : cloudflare(),
+      {
+        name: "dashboard-build",
+        transformIndexHtml: () => [
+          { tag: "meta", attrs: { name: "dashboard-build", content: build } },
+        ],
+      },
       // Start Better Auth's session request while the dashboard downloads.
       !sampleData && {
         name: "preload-session",

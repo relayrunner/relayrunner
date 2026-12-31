@@ -3291,6 +3291,8 @@ export const balanceHold = sqliteTable(
     // Millionths of a US dollar: 60 minutes at the provider's highest sell price. Also the most
     // the lease's receipt can charge.
     amountMicros: integer("amount_micros").notNull(),
+    // The machine's vCPUs, for the provider's limit (src/holds.ts). Null on holds from before it.
+    vcpus: integer("vcpus"),
     state: text("state", { enum: ["active", "settled", "released"] }).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     closedAt: integer("closed_at", { mode: "timestamp_ms" }),

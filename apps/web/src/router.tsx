@@ -2,6 +2,7 @@ import { createRouter } from "@tanstack/react-router";
 import { RouteError } from "./components/error-boundary";
 import { AppPending } from "./components/app-pending";
 import { PagePending } from "./components/page-pending";
+import { loadsNewBuild } from "./lib/build";
 import { queryClient } from "./lib/query";
 import { setOnSavedChange } from "./lib/saved-shell";
 import { forgetSession, isWorkspacePage, setOnSessionChange } from "./lib/session";
@@ -30,6 +31,16 @@ export function getRouter() {
       </>
     ),
   });
+
+  // After a deploy, the next page loads from the server, so an open tab moves to the new build.
+  const navigate = router.navigate.bind(router);
+  router.navigate = (options) => {
+    const from = router.state.location.pathname;
+    const reloadDocument =
+      options.reloadDocument ||
+      (!options.href && loadsNewBuild(from, router.buildLocation(options as never).pathname));
+    return navigate({ ...options, reloadDocument });
+  };
 
   // The guards keep the session and workspace (lib/session.ts). Invalidating after a change,
   // such as switching workspace or changing a role, reads them fresh too. So do the pages' queries

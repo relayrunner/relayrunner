@@ -190,7 +190,6 @@ export function sampleBalance(): Balance {
       balanceMicros: 0,
       heldMicros: 0,
       spendableMicros: 0,
-      lowFor: [],
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
       autoTopUp: sampleAutoTopUp(),
@@ -198,9 +197,8 @@ export function sampleBalance(): Balance {
   if (sampleParam() === "low-balance")
     return {
       balanceMicros: 250_000,
-      heldMicros: 0,
-      spendableMicros: 250_000,
-      lowFor: ["mock"],
+      heldMicros: 250_000,
+      spendableMicros: 0,
       minTopUpUsd: 1,
       maxTopUpUsd: 500,
       autoTopUp: sampleAutoTopUp(),
@@ -212,7 +210,6 @@ export function sampleBalance(): Balance {
     balanceMicros,
     heldMicros,
     spendableMicros: balanceMicros - heldMicros,
-    lowFor: [],
     minTopUpUsd: 1,
     maxTopUpUsd: 500,
     autoTopUp: sampleAutoTopUp(),

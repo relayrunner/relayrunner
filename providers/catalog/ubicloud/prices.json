@@ -106,6 +106,114 @@
       "from": "2026-09-01",
       "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/github.yml",
       "note": "Listed as $0.002 a minute for a 2 vCPU runner."
+    },
+    {
+      "rate": "vm-standard-2",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.001118155",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 8
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-2 VM in us-east-a2 (Virginia): 2 vCPUs at $0.000484375, 40 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
+    },
+    {
+      "rate": "vm-standard-4",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.002161905",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 16
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-4 VM in us-east-a2 (Virginia): 4 vCPUs at $0.000484375, 80 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
+    },
+    {
+      "rate": "vm-standard-8",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.004249405",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 32
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-8 VM in us-east-a2 (Virginia): 8 vCPUs at $0.000484375, 160 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
+    },
+    {
+      "rate": "vm-standard-16",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.008424405",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 64
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-16 VM in us-east-a2 (Virginia): 16 vCPUs at $0.000484375, 320 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
+    },
+    {
+      "rate": "vm-standard-30",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.015730655",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 30,
+        "memory_gib": 120
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-30 VM in us-east-a2 (Virginia): 30 vCPUs at $0.000484375, 600 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
+    },
+    {
+      "rate": "vm-standard-60",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.031386905",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 60,
+        "memory_gib": 240
+      },
+      "minimum_seconds": 60,
+      "increment_seconds": 60,
+      "from": "2026-05-01",
+      "source": "https://github.com/ubicloud/ubicloud/blob/main/config/billing_rates/vm_metal.yml",
+      "note": "A standard-60 VM in us-east-a2 (Virginia): 60 vCPUs at $0.000484375, 1200 GiB of storage at $0.000001875 and an IPv4 address at $0.000074405 a minute."
     }
   ]
 }

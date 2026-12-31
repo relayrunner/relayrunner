@@ -2220,6 +2220,14 @@ describe("retryOrder", () => {
     ]);
   });
 
+  test("a job that failed on one of Balance's providers tries Balance last", () => {
+    const steps: RunnerOrder["steps"] = [{ key: "balance" }, { key: "github" }];
+    expect(keys(retryOrder({ steps }, { runner: "other", failedStep: "mock" }))).toEqual([
+      "github",
+      "balance",
+    ]);
+  });
+
   test("any, or no retry, keeps the order", () => {
     expect(retryOrder(order, { runner: "any", failedStep: "github" })).toBe(order);
     expect(retryOrder(order, null)).toBe(order);

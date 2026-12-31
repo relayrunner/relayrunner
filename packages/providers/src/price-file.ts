@@ -4,7 +4,7 @@
 // field out of place and the whole file is ignored, so a broken file never applies half its prices.
 // The docs page "Publish your prices" (apps/site) describes it for providers.
 import type { ProviderId } from "./index.ts";
-import { found, ourCopy, priceFileOf } from "@relayrunner/provider-catalog";
+import { found, leaseOnly, ourCopy, priceFileOf } from "@relayrunner/provider-catalog";
 import type { FoundPrice, PriceSource } from "./price-sources.ts";
 import {
   type BookPrice,
@@ -549,7 +549,8 @@ export function catalogListedPrices(provider: string): ListedPrice[] | null {
 }
 
 // Each rate our copy of a provider's prices names, by the price key it prices: the machine (and
-// tier) our label parser's rate stands for. Built on first use for each provider.
+// tier) our label parser's rate stands for, so not the lease-only ones. Built on first use for each
+// provider.
 const copyKeysCache = new Map<string, Map<string, string>>();
 function copyKeys(provider: string): Map<string, string> {
   let keys = copyKeysCache.get(provider);
@@ -557,6 +558,7 @@ function copyKeys(provider: string): Map<string, string> {
   keys = new Map();
   const prices = ourCopy(provider);
   for (const entry of prices?.prices ?? []) {
+    if (leaseOnly(entry, prices!.prices)) continue;
     const file = priceFileOf({ ...prices!, prices: [entry] });
     const [price] = listedPrices(JSON.stringify(file)) ?? [];
     if (price) keys.set(entry.rate, price.key);
@@ -598,12 +600,14 @@ export const catalogPriceFileUrl = (provider: string) =>
 /**
  * A provider's stored price file as the provider pages show prices: each machine its last read
  * lists, by key, with every price the check has read for it, oldest first. An undated price counts
- * from the day it was first read.
+ * from the day it was first read. Our copy's lease-only prices are left out.
  */
 export function listedRatePrices(file: StoredPriceFile): RatePrices[] {
-  const inRead = file.prices.filter(
+  const read = file.prices.filter(
     ({ firstReadAt, lastReadAt }) => firstReadAt <= file.readAt && lastReadAt >= file.readAt,
   );
+  const all = read.map(({ price }) => price);
+  const inRead = read.filter(({ price }) => file.source !== "catalog" || !leaseOnly(price, all));
   const keys = [...new Set(inRead.map(({ price }) => price.key))].sort();
   return keys.map((key) => {
     const byDay = new Map<string, { usd: number; from: string }>();

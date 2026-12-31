@@ -1,5 +1,6 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
+import { readSpend } from "@/lib/balance";
 import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
@@ -130,6 +131,12 @@ function RouterPage() {
   const canReadBalance = apiOn && editable;
   const { data: funds } = useQuery({ ...balanceQuery, enabled: canReadBalance });
   const balance = canReadBalance ? funds : undefined;
+  // What the balance paid each provider this month, for the Balance step.
+  const { data: paid } = useQuery({
+    queryKey: ["balance-spend"],
+    queryFn: () => readSpend().catch(() => null),
+    enabled: canReadBalance,
+  });
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
@@ -237,7 +244,15 @@ function RouterPage() {
             freeMinutes={freeMinutes}
             rejectedTokens={connections?.rejected}
             oneJobProviders={connections?.oneJob}
-            lowBalance={balance?.lowFor}
+            balanceLow={!!balance && balance.spendableMicros <= 0}
+            balanceSpend={
+              paid &&
+              Object.fromEntries(
+                paid.rows
+                  .filter((row) => row.method === "balance")
+                  .map((row) => [row.provider, row.costMicros]),
+              )
+            }
             installedApps={installedApps}
             spend={loaded.spend}
             waits={health.health?.waits}

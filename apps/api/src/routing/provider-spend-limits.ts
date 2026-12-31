@@ -1,12 +1,13 @@
-// Hosted provider jobs the provider refuses because the customer's own spend limit there was
-// reached. Blacksmith's spend limit, set to "Block new work", fails each new job before any of its
-// steps runs, with a log line saying the spend limit was reached. It doesn't queue the job or send
-// it anywhere else, and it bills nothing for it.
+// Hosted provider jobs the provider refuses because the account is capped there. Blacksmith does
+// once its spend limit is reached (set to "Block new work"), and people report the same for used-up
+// free minutes or an unpaid invoice. It fails each new job in "Set up job", before any of its steps
+// runs, with the log line "Blacksmith didn't run this job because Blacksmith services are paused",
+// which doesn't say which of those it was. It doesn't queue the job or send it anywhere else.
 //
 // That isn't an outage: the provider is up and answering. So instead of counting a miss, one
 // refused job skips the provider's steps in the workspace (Router.providerSpendLimited, skip reason
 // provider_spend_limit), the refused job's relay is re-run so it picks the next step
-// (src/routing/retries.ts), and a trial job goes through after the same waits as GitHub's billing
+// (src/routing/refused-retries.ts), and a trial job goes through after the same waits as GitHub's billing
 // refusal (src/routing/github-refusals.ts), since an admin can raise the limit at any time and the
 // provider's billing period isn't known here.
 
@@ -17,7 +18,7 @@ import type { RefusedWindow } from "./github-refusals.ts";
 
 // What each provider's refused job says, in its annotations or its log.
 const SPEND_LIMIT_REFUSALS: Partial<Record<HostedProviderId, RegExp>> = {
-  blacksmith: /spend limit/i,
+  blacksmith: /blacksmith services are paused|spend limit/i,
 };
 
 /** The providers whose spend limit can refuse jobs. */

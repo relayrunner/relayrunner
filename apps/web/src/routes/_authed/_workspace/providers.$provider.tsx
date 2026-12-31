@@ -514,7 +514,7 @@ function SandboxSetUp({
             </li>
           )}
           <li>
-            Add {name} to your runner order on the <RouterLink /> page.
+            Add {connects ? name : "Balance"} to your runner order on the <RouterLink /> page.
           </li>
           <li>
             <div className="grid gap-2.5">

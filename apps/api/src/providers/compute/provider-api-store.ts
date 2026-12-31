@@ -121,15 +121,23 @@ export async function updateRequest(
   requestId: string,
   change: Partial<Omit<RequestRow, "requestId" | "updatedAt">>,
 ) {
+  const { state } = schema.runnerRequest;
   try {
     await db
       .update(schema.runnerRequest)
       .set({
         ...change,
-        // GitHub can report a start or completion before the provider's 202 arrives. Record
-        // when it answered without moving an online, ended or cancelled request backwards.
+        // GitHub can report a start or completion before the provider answers the start. Record
+        // the answer without moving an online, ended or cancelled request backwards.
         ...(change.state === "accepted" && {
-          state: sql`case when ${schema.runnerRequest.state} = 'requested' then 'accepted' else ${schema.runnerRequest.state} end`,
+          state: sql`case when ${state} = 'requested' then 'accepted' else ${state} end`,
+        }),
+        ...(change.state === "refused" && {
+          state: sql`case when ${state} in ('requested', 'accepted') then 'refused' else ${state} end`,
+        }),
+        // A refused start is cancelled again, which isn't why its job's runner was.
+        ...(change.cancelReason && {
+          cancelReason: sql`coalesce(${schema.runnerRequest.cancelReason}, ${change.cancelReason})`,
         }),
         updatedAt: new Date(),
       })

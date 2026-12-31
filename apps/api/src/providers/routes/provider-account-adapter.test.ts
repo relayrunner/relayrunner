@@ -69,7 +69,7 @@ describe("a provider with its own adapter", () => {
   test("is told apart from Provider API providers and ones with no adapter yet", () => {
     expect(computeKind("luxor")).toBe("adapter");
     expect(computeKind("mock")).toBe("api");
-    expect(computeKind("ubicloud")).toBe("api");
+    expect(computeKind("warpbuild")).toBe("api");
   });
 
   test("saves only a key in its console, and its adapter gets that key", async () => {

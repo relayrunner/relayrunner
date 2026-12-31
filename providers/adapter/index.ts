@@ -161,6 +161,11 @@ export interface AdapterAccount {
  * by RelayRunner (from the provider's console, or the workspace's own connection).
  */
 export interface ProviderAdapter<Account> {
+  /**
+   * The vCPUs RelayRunner's account runs at once, for all customers together. A job that doesn't fit
+   * goes to another provider instead of being refused by the start. Left out when there's no limit.
+   */
+  maxVcpus?: number;
   /** Ask for a runner. Answer within the context's budget (10 s): the pick waits on it. */
   start(ctx: AdapterContext, account: Account, lease: Lease): Promise<StartResult>;
   /**

@@ -9,11 +9,11 @@
   "account_id": "b233b6d6fd9eae9e093651bfb043c119",
   "assets": {
     "binding": "ASSETS",
-    // Unknown paths fall back to index.html so client-side routes deep-link.
-    "not_found_handling": "single-page-application",
-    // /api/* must reach the Worker, not the SPA fallback. So must the Access-gated admin views,
-    // or assets would serve their HTML without the check. Old /dev links: public/_redirects.
-    // /ingest/* is PostHog, forwarded by the Worker rather than answered with the SPA.
+    // A path no file has goes to the Worker, which answers with an earlier build's file or with
+    // index.html, so client-side routes deep-link (worker/index.ts). Files never run the Worker.
+    "not_found_handling": "none",
+    // These always go to the Worker, so no file can answer them without its checks, such as Access
+    // on the admin views. Old /dev links: public/_redirects. /ingest/* is PostHog.
     // /evaluate/* gets its share tags written into index.html (worker/evaluate-meta.ts).
     "run_worker_first": [
       "/api/*",
@@ -31,6 +31,9 @@
     { "binding": "API", "service": "relayrunner-api" },
     { "binding": "WEBHOOKS", "service": "relayrunner-webhooks" },
   ],
+  // Every build's files, so a tab opened before a deploy still finds its own. scripts/deploy.ts
+  // creates the bucket, with a rule that deletes a file 30 days after the last deploy that had it.
+  "r2_buckets": [{ "binding": "BUILD_FILES", "bucket_name": "relayrunner-dashboard-files" }],
   "workers_dev": true,
   // Per-version and per-alias preview URLs (<alias>-relayrunner-app.relayrun.workers.dev). Put
   // Cloudflare Access in front of them: docs/cloudflare-access.md.
@@ -90,6 +93,9 @@
       "services": [
         { "binding": "API", "service": "relayrunner-api-staging" },
         { "binding": "WEBHOOKS", "service": "relayrunner-webhooks-staging" },
+      ],
+      "r2_buckets": [
+        { "binding": "BUILD_FILES", "bucket_name": "relayrunner-staging-dashboard-files" },
       ],
       // The "relayrunner staging" Access app's AUD (the whole staging.relayrunner.dev host).
       "vars": {
