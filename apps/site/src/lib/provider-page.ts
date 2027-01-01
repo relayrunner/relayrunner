@@ -77,8 +77,8 @@ export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
           : undefined;
       const needs = plan
         ? `The minimum plan for this runner costs $${plan.feeUsd} per month and includes ${plan.included}. Organizations pay per member.`
-        : id === "boat" && vcpus >= 16
-          ? "Needs Boat's $100 plan or higher"
+        : id === "boat" && vcpus >= 8
+          ? `Needs Boat's $${vcpus >= 16 ? 250 : 100} plan or higher`
           : NEEDS_FIRST[id];
       return [
         {
