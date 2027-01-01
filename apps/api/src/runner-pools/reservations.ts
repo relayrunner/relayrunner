@@ -1,26 +1,32 @@
-import { and, eq, inArray, lte, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, lte, sql } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
+import type { Env } from "../env.ts";
 import { HOLD_MS } from "../routing/running-limits.ts";
 import { poolStatusWindow } from "./status.ts";
 
 const pool = schema.runnerPool;
 const hold = schema.runnerPoolHold;
 
-interface PoolRoute {
+export interface PoolRoute {
   workspaceId: string;
   poolId: string;
   routeId: string;
 }
 
-interface PoolRun {
+export interface PoolRun {
   installationId: number;
   repositoryId: number;
   runId: number;
   runAttempt: number;
 }
 
+export type PoolReservation = PoolRoute & PoolRun & { runnerGroupId: number };
+
 function inPool(db: Db, workspaceId: string, poolId: string) {
-  const owned = db.select({ id: pool.id }).from(pool).where(eq(pool.workspaceId, workspaceId));
+  const owned = db
+    .select({ id: pool.id })
+    .from(pool)
+    .where(and(eq(pool.workspaceId, workspaceId), isNull(pool.linkGeneration)));
   return and(eq(hold.poolId, poolId), inArray(hold.poolId, owned));
 }
 
@@ -32,10 +38,7 @@ export function activeHoldCount(now: number) {
 
 // A connector reports aggregate assignments. Until a hold expires or the run ends,
 // count it even if the connector may already have counted the job.
-export async function reservePool(
-  db: Db,
-  input: PoolRoute & PoolRun & { runnerGroupId: number },
-): Promise<boolean> {
+export async function reservePool(db: Db, input: PoolReservation): Promise<boolean> {
   const {
     workspaceId,
     installationId,
@@ -64,6 +67,7 @@ export async function reservePool(
       join github_installation i on i.id = w.installation_id
       join github_repository r on r.id = runner_pool.repository_id and r.installation_id = i.id
       where runner_pool.id = ${poolId} and w.id = ${workspaceId}
+        and runner_pool.link_generation is null
         and runner_group_id = ${runnerGroupId} and runner_pool.repository_id = ${repositoryId}
         and i.id = ${installationId} and i.account_type = 'Organization'
         and i.suspended_at is null and i.uninstalled_at is null
@@ -91,31 +95,65 @@ export async function reservePool(
 
 export async function releasePool(
   db: Db,
-  { workspaceId, poolId, routeId }: PoolRoute,
+  input: PoolRoute,
+  links?: Env["RUNNER_POOL_LINK"],
 ): Promise<void> {
+  const { workspaceId, poolId, routeId } = input;
+  const [registered] = await db
+    .select({ generation: pool.linkGeneration })
+    .from(pool)
+    .where(and(eq(pool.workspaceId, workspaceId), eq(pool.id, poolId)))
+    .catch(beforeMigration);
+  if (!registered) return;
+  if (registered.generation !== null) {
+    if (!links) throw new Error("RunnerPoolLink is unavailable");
+    await links.getByName(poolId).release(input);
+    return;
+  }
   await db
     .delete(hold)
     .where(and(inPool(db, workspaceId, poolId), eq(hold.routeId, routeId)))
-    .catch(ignoreMissingTable);
+    .catch(beforeMigration);
 }
 
 export async function releasePoolRun(
   db: Db,
-  { installationId, repositoryId, runId, runAttempt }: PoolRun,
+  input: PoolRun,
+  links?: Env["RUNNER_POOL_LINK"],
 ): Promise<void> {
+  const { installationId, repositoryId, runId, runAttempt } = input;
   const workspace = schema.workspace;
-  const pools = db
-    .select({ id: pool.id })
+  const matches = and(
+    eq(workspace.installationId, installationId),
+    eq(pool.repositoryId, repositoryId),
+  );
+  const registered = await db
+    .select({ id: pool.id, generation: pool.linkGeneration })
     .from(pool)
     .innerJoin(workspace, eq(workspace.id, pool.workspaceId))
-    .where(and(eq(workspace.installationId, installationId), eq(pool.repositoryId, repositoryId)));
-  await db
-    .delete(hold)
-    .where(and(eq(hold.runId, runId), eq(hold.runAttempt, runAttempt), inArray(hold.poolId, pools)))
-    .catch(ignoreMissingTable);
+    .where(matches)
+    .catch(beforeMigration);
+  if (registered.some(({ generation }) => generation === null)) {
+    const sqlPools = db
+      .select({ id: pool.id })
+      .from(pool)
+      .innerJoin(workspace, eq(workspace.id, pool.workspaceId))
+      .where(and(matches, isNull(pool.linkGeneration)));
+    await db
+      .delete(hold)
+      .where(
+        and(eq(hold.runId, runId), eq(hold.runAttempt, runAttempt), inArray(hold.poolId, sqlPools)),
+      )
+      .catch(beforeMigration);
+  }
+  const linked = registered.filter(({ generation }) => generation !== null);
+  if (!linked.length) return;
+  if (!links) throw new Error("RunnerPoolLink is unavailable");
+  await Promise.all(linked.map(({ id }) => links.getByName(id).releaseRun(input)));
 }
 
 // A terminal event can arrive before the migration has run.
-function ignoreMissingTable(error: unknown) {
+function beforeMigration(error: unknown): never[] {
   if (!isMissingTable(error)) throw error;
+  return [];
 }

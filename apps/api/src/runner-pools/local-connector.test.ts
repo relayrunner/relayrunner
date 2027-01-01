@@ -14,6 +14,7 @@ import { Router } from "../durable-objects/router.ts";
 import { memoryState } from "../durable-objects/test-state.ts";
 import { upsertRepositories } from "../github/repositories.ts";
 import { call, createTestEnv, createWorkspace, signIn } from "../testing.ts";
+import { installTestLink } from "./test-link.ts";
 
 vi.mock("../github/github-app.ts", async (original) => ({
   ...(await original<typeof import("../github/github-app.ts")>()),
@@ -144,11 +145,12 @@ async function report(dir: string, port: number, id: string, token: string) {
   if (code !== 0) throw new Error(`Local ARC connector exited with code ${code}`);
 }
 
-test.runIf(image)(
-  "local ARC image reports through the API and the router reserves cold slots up to the ceiling",
+test.runIf(image).for(["default", "link"] as const)(
+  "local ARC image reports through the API and reserves cold slots up to the ceiling (%s)",
   { timeout: 50_000 },
-  async ({ onTestFinished }) => {
+  async (mode, { onTestFinished }) => {
     const env = await createTestEnv();
+    if (mode === "link") installTestLink(env);
     const user = await signIn(env);
     const { cookie, workspace } = await createWorkspace(env, user.cookie, "Example", "example");
     const repo = { id: 501, fullName: "example/builds", private: true };
@@ -156,6 +158,7 @@ test.runIf(image)(
     const response = await call(env, pools, cookie, {
       name: "Demo pool",
       slots: 5,
+      ...(mode === "link" && { coordination: mode }),
       routing: { repositoryId: repo.id, runnerGroupId: 71 },
     });
     expect(response.status).toBe(201);

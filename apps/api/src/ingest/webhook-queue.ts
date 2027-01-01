@@ -876,7 +876,11 @@ export async function releaseRouteHolds(
     runId: message.run.id,
     runAttempt: message.run.runAttempt,
   };
-  await releasePoolRun(db, { ...run, installationId: message.installationId });
+  await releasePoolRun(
+    db,
+    { ...run, installationId: message.installationId },
+    env.RUNNER_POOL_LINK,
+  );
   const namespace = env.PROVIDER_RUNNER;
   if (!namespace) return;
   const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);

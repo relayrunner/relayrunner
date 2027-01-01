@@ -11,6 +11,7 @@ import type { ProviderRunner } from "./durable-objects/provider-runner.ts";
 import type { ContainerRunner } from "./durable-objects/container-runner.ts";
 import type { LintRunner } from "./durable-objects/lint-runner.ts";
 import type { MachineLink } from "./durable-objects/machine-link.ts";
+import type { RunnerPoolLink } from "./durable-objects/runner-pool-link.ts";
 import type { PickRunner } from "./durable-objects/pick-runner.ts";
 import type { Router } from "./durable-objects/router.ts";
 import type { StrandedJob } from "./durable-objects/stranded-job.ts";
@@ -90,6 +91,7 @@ export interface Env extends AccessEnv {
   PICK_RUNNER: DurableObjectNamespace<PickRunner>;
   ROUTER: DurableObjectNamespace<Router>;
   MACHINE_LINK: DurableObjectNamespace<MachineLink>;
+  RUNNER_POOL_LINK: DurableObjectNamespace<RunnerPoolLink>;
   // Ends a routed job no machine can take (src/routing/stranded-jobs.ts).
   STRANDED_JOB: DurableObjectNamespace<StrandedJob>;
   PROVIDER_TAKEOVER: DurableObjectNamespace<ProviderTakeover>;

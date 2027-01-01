@@ -202,12 +202,14 @@ test("cookie-authenticated writes reject missing or foreign origins", async () =
   expect((await report(env, id, token)).status).toBe(204);
 });
 
-test("registration requires a trimmed name and a positive whole number of slots", async () => {
+test("registration rejects invalid names, slot counts and coordination settings", async () => {
   const { env, cookie } = await setup();
   for (const body of [
     { ...pool, name: " " },
     { ...pool, name: "a".repeat(65) },
     { ...pool, workspaceId: "other" },
+    { ...pool, coordination: "sql" },
+    { ...pool, coordination: "link", linkGeneration: crypto.randomUUID() },
     ...[0, -1, 1.2, "1", 2_147_483_648].map((slots) => ({ ...pool, slots })),
   ]) {
     expect((await call(env, path, cookie, body)).status).toBe(400);

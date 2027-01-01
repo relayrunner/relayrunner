@@ -6,6 +6,7 @@ CREATE TABLE `runner_pool` (
 	`runner_group_id` integer,
 	`repository_id` integer,
 	`token_hash` text NOT NULL,
+	`link_generation` text,
 	`observed_at` text,
 	`sampled_at` text,
 	`status` text,

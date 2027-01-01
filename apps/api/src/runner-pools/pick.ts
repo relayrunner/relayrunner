@@ -1,25 +1,20 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { PickedJob } from "../durable-objects/router.ts";
+import type { Env } from "../env.ts";
 import { appInstallationToken, type InstallationCredentials } from "../github/github-app.ts";
 import { getOrgRunnerGroup, listRunnerGroupRepositoryIds } from "../github/runners-api.ts";
 import { withTimeLimit } from "../time-limit.ts";
 import { poolLabel } from "./label.ts";
-import { activeHoldCount, reservePool } from "./reservations.ts";
-import { presentPool } from "./store.ts";
+import { activeHoldCount, reservePool, type PoolReservation } from "./reservations.ts";
+import { presentLinkedPool, presentPool } from "./store.ts";
 
-// A pool has no permanent GitHub runner to look up at zero. The owner binds the generated
-// label to a scale set in the specified group. Check that group's access on every pick.
-export async function pickRunnerPool(
+// Recheck the same scope after the GitHub request when reserving inside RunnerPoolLink.
+export async function eligiblePool(
   db: Db,
-  env: InstallationCredentials,
-  job: PickedJob,
-  poolId: string,
-  routeId: string,
-): Promise<string | null> {
-  if (!job.private || job.batch || job.cpus !== undefined || job.platform !== undefined)
-    return null;
-  const { workspaceId, repositoryId, installationId, runId } = job;
+  input: Pick<PoolReservation, "workspaceId" | "installationId" | "repositoryId" | "poolId">,
+) {
+  const { workspaceId, installationId, repositoryId, poolId } = input;
   const {
     runnerPool: pool,
     workspace,
@@ -50,10 +45,33 @@ export async function pickRunnerPool(
         eq(repo.private, true),
       ),
     );
-  if (!target || target.fullName.toLowerCase() !== job.repo.toLowerCase()) return null;
-  const { runnerGroupId } = target.pool;
-  if (!runnerGroupId || presentPool(target.pool, Date.now(), target.held).available === 0)
+  return target;
+}
+
+// A pool has no permanent GitHub runner to look up at zero. The owner binds the generated
+// label to a scale set in the specified group. Check that group's access on every pick.
+export async function pickRunnerPool(
+  db: Db,
+  env: InstallationCredentials & Pick<Env, "RUNNER_POOL_LINK">,
+  job: PickedJob,
+  poolId: string,
+  routeId: string,
+): Promise<string | null> {
+  if (!job.private || job.batch || job.cpus !== undefined || job.platform !== undefined)
     return null;
+  const { workspaceId, repositoryId, installationId, runId } = job;
+  const target = await eligiblePool(db, { workspaceId, installationId, repositoryId, poolId });
+  if (!target || target.fullName.toLowerCase() !== job.repo.toLowerCase()) return null;
+  const { runnerGroupId, linkGeneration } = target.pool;
+  if (!runnerGroupId) return null;
+  const linked =
+    linkGeneration === null
+      ? null
+      : { link: env.RUNNER_POOL_LINK.getByName(poolId), generation: linkGeneration };
+  if (linked) {
+    const snapshot = await linked.link.status(linked.generation);
+    if (!presentLinkedPool(target.pool, Date.now(), snapshot).available) return null;
+  } else if (!presentPool(target.pool, Date.now(), target.held).available) return null;
 
   const allowed = await withTimeLimit(5000, "Runner group access", async () => {
     const token = await appInstallationToken(env, installationId);
@@ -72,9 +90,9 @@ export async function pickRunnerPool(
   });
   if (!allowed) return null;
 
-  // Capacity or access may have changed during the GitHub read. Only the conditional
-  // insert can grant a slot, including when two picks saw the same last free slot.
-  const reserved = await reservePool(db, {
+  // Capacity and repository access may have changed during the GitHub read.
+  // Only the pool's own coordinator can grant a slot.
+  const reservation: PoolReservation = {
     workspaceId,
     installationId,
     repositoryId,
@@ -83,6 +101,9 @@ export async function pickRunnerPool(
     routeId,
     runId,
     runAttempt: job.runAttempt ?? 1,
-  });
+  };
+  const reserved = linked
+    ? await linked.link.reserve(linked.generation, reservation)
+    : await reservePool(db, reservation);
   return reserved ? poolLabel(poolId) : null;
 }

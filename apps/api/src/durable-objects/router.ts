@@ -647,7 +647,17 @@ export class Router extends AppObject {
   private async undoPick(routeId: string, job: PickedJob) {
     const poolId = poolIdFromLabel(job.machine[0] ?? "");
     if (poolId)
-      await releasePool(createDb(this.env.DB), { workspaceId: job.workspaceId, poolId, routeId });
+      await releasePool(
+        createDb(this.env.DB),
+        { workspaceId: job.workspaceId, poolId, routeId },
+        this.env.RUNNER_POOL_LINK,
+      ).catch((error) =>
+        this.log.warn("router.hold_not_dropped", "cut-off pick's pool hold not dropped", {
+          routeId,
+          poolId,
+          error,
+        }),
+      );
     await this.runningRoom.undo(routeId);
     const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
     const sandboxes = await this.ctx.storage.list({ prefix: SANDBOX_KEY });

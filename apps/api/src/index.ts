@@ -69,6 +69,7 @@ export { SandboxRunner as ModalRunner } from "./durable-objects/sandbox-runner.t
 export { ProviderRunner } from "./durable-objects/provider-runner.ts";
 export { LintRunner } from "./durable-objects/lint-runner.ts";
 export { MachineLink } from "./durable-objects/machine-link.ts";
+export { RunnerPoolLink } from "./durable-objects/runner-pool-link.ts";
 export { PickRunner } from "./durable-objects/pick-runner.ts";
 export { Router } from "./durable-objects/router.ts";
 export { StrandedJob } from "./durable-objects/stranded-job.ts";

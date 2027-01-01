@@ -394,6 +394,8 @@ export const runnerPool = sqliteTable(
     repositoryId: integer("repository_id"),
     // SHA-256 (hex) of this pool's connector token.
     tokenHash: text("token_hash").notNull().unique(),
+    // Linked pools rotate this ID with the token to invalidate reports while keeping holds.
+    linkGeneration: text("link_generation"),
     // UTC with nine fractional digits keeps reports ordered by time in text comparisons.
     observedAt: text("observed_at"),
     sampledAt: text("sampled_at"),

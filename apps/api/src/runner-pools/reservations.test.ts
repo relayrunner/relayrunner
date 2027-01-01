@@ -5,6 +5,7 @@ import { HOLD_MS } from "../routing/running-limits.ts";
 import { createTestEnv } from "../testing.ts";
 import { activeHoldCount, releasePool, releasePoolRun, reservePool } from "./reservations.ts";
 import { savePoolStatus } from "./store.ts";
+import { installTestLink } from "./test-link.ts";
 
 const pool = schema.runnerPool;
 const hold = schema.runnerPoolHold;
@@ -21,8 +22,8 @@ const route = {
 const other = { ...route, routeId: "other" };
 const stamp = (now: number) => new Date(now).toISOString().replace("Z", "000000Z");
 
-async function setup() {
-  const db = createDb((await createTestEnv()).DB);
+async function setup(existing?: D1Database) {
+  const db = createDb(existing ?? (await createTestEnv()).DB);
   const { workspaceId, installationId, poolId, repositoryId, runnerGroupId } = route;
   await db.insert(schema.githubInstallation).values({
     id: installationId,
@@ -217,4 +218,46 @@ test("before the migration a pick falls through and releases are harmless", asyn
   expect(await reservePool(db, route)).toBe(false);
   await releasePool(db, route);
   await releasePoolRun(db, route);
+});
+
+test("a linked hold survives simultaneous retries without extending its deadline or using SQL", async () => {
+  const env = await createTestEnv();
+  const db = await setup(env.DB);
+  const generation = crypto.randomUUID();
+  // Even a stray ready report in SQL cannot grant a slot to a linked pool.
+  await db.update(pool).set({ linkGeneration: generation });
+  expect(await reservePool(db, route)).toBe(false);
+  installTestLink(env);
+  const links = env.RUNNER_POOL_LINK;
+  const link = links.getByName(route.poolId);
+  const now = Date.now();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(now);
+  const report = () =>
+    link.report(route.poolId, generation, {
+      status: "ready",
+      observedAt: stamp(Date.now()),
+      capacity: { slots: 2, assigned: 0, running: 0 },
+    });
+  try {
+    expect(await report()).toBe("ok");
+    const reserve = () => link.reserve(generation, route);
+    expect(await Promise.all([reserve(), reserve()])).toEqual([true, true]);
+    expect(await active(db)).toBe(0);
+    clock.mockReturnValue(now + 10_000);
+    expect(await reserve()).toBe(true);
+    expect(await link.reserve(generation, { ...route, runAttempt: 2 })).toBe(false);
+    expect(await link.reserve(generation, { ...route, runId: 2 })).toBe(false);
+    await releasePool(db, { ...route, workspaceId: "elsewhere" }, links);
+    clock.mockReturnValue(now + HOLD_MS - 1);
+    expect(await report()).toBe("ok");
+    expect(await link.reserve(generation, other)).toBe(false);
+    clock.mockReturnValue(now + HOLD_MS);
+    expect(await link.reserve(generation, other)).toBe(true);
+    await releasePool(db, route, links);
+    expect((await link.status(generation)).held).toBe(1);
+    await releasePool(db, other, links);
+    expect((await link.status(generation)).held).toBe(0);
+  } finally {
+    clock.mockRestore();
+  }
 });

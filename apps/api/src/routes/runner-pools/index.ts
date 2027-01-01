@@ -1,5 +1,5 @@
 import { AppError } from "@relayrunner/errors";
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
@@ -10,12 +10,13 @@ import { requireUser } from "../../middleware/session.ts";
 import { requireWorkspace } from "../../middleware/workspace.ts";
 import { poolLabel } from "../../runner-pools/label.ts";
 import { activeHoldCount } from "../../runner-pools/reservations.ts";
-import { presentPool } from "../../runner-pools/store.ts";
+import { presentLinkedPool, presentPool } from "../../runner-pools/store.ts";
 import { newPoolToken } from "../../runner-pools/token.ts";
 
 const CreatePool = z.strictObject({
   name: z.string().trim().min(1).max(64),
   slots: z.int().positive().max(2_147_483_647),
+  coordination: z.literal("link").optional(),
   routing: z
     .strictObject({ repositoryId: z.int().positive(), runnerGroupId: z.int().positive() })
     .optional(),
@@ -49,15 +50,31 @@ export const runnerPoolRoutes = new Hono<AppEnv>()
   .post("/", ...manage, async (c) => {
     const parsed = CreatePool.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) throw new AppError("INVALID_REQUEST");
-    const { name, slots, routing } = parsed.data;
+    const { name, slots, routing, coordination } = parsed.data;
     const id = crypto.randomUUID();
+    const linkGeneration = coordination === "link" ? crypto.randomUUID() : null;
     const { token, tokenHash } = await newPoolToken();
     await c.var.db
       .insert(pool)
-      .values({ id, workspaceId: c.var.workspace.id, name, slots, tokenHash, ...routing })
+      .values({
+        id,
+        workspaceId: c.var.workspace.id,
+        name,
+        slots,
+        tokenHash,
+        linkGeneration,
+        ...routing,
+      })
       .catch(poolError);
     return c.json(
-      { id, name, slots, token, ...(routing && { routing: { ...routing, label: poolLabel(id) } }) },
+      {
+        id,
+        name,
+        slots,
+        token,
+        ...(coordination && { coordination }),
+        ...(routing && { routing: { ...routing, label: poolLabel(id) } }),
+      },
       201,
     );
   })
@@ -69,7 +86,14 @@ export const runnerPoolRoutes = new Hono<AppEnv>()
       .where(eq(pool.workspaceId, c.var.workspace.id))
       .orderBy(pool.name, pool.id)
       .catch(poolError);
-    return c.json({ pools: rows.map(({ pool, held }) => presentPool(pool, now, held)) });
+    const pools = await Promise.all(
+      rows.map(async ({ pool: row, held }) => {
+        if (row.linkGeneration === null) return presentPool(row, now, held);
+        const snapshot = await c.env.RUNNER_POOL_LINK.getByName(row.id).status(row.linkGeneration);
+        return presentLinkedPool(row, Date.now(), snapshot);
+      }),
+    );
+    return c.json({ pools });
   })
   .post("/:id/token", ...manage, async (c) => {
     const { token, tokenHash } = await newPoolToken();
@@ -77,6 +101,7 @@ export const runnerPoolRoutes = new Hono<AppEnv>()
       .update(pool)
       .set({
         tokenHash,
+        linkGeneration: sql`case when ${pool.linkGeneration} is not null then ${crypto.randomUUID()} end`,
         observedAt: null,
         sampledAt: null,
         status: null,
@@ -94,8 +119,9 @@ export const runnerPoolRoutes = new Hono<AppEnv>()
     const [deleted] = await c.var.db
       .delete(pool)
       .where(inWorkspace(c.var.workspace.id, c.req.param("id")))
-      .returning({ id: pool.id })
+      .returning({ id: pool.id, linkGeneration: pool.linkGeneration })
       .catch(poolError);
     if (!deleted) throw new AppError("NOT_FOUND");
+    if (deleted.linkGeneration !== null) await c.env.RUNNER_POOL_LINK.getByName(deleted.id).purge();
     return c.body(null, 204);
   });

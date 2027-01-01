@@ -1,6 +1,6 @@
 import { toWebhookMessage } from "@relayrunner/github-webhooks";
 import { relayInputs } from "@relayrunner/runner-order";
-import { expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { app } from "../app.ts";
 import { createDb } from "../db/index.ts";
 import { Router, type PickedJob } from "../durable-objects/router.ts";
@@ -15,6 +15,7 @@ import { releaseRouteHolds } from "../ingest/webhook-queue.ts";
 import { newRouteId } from "../routing/routing.ts";
 import { HOLD_MS } from "../routing/running-limits.ts";
 import { call, createTestEnv, createWorkspace, signIn } from "../testing.ts";
+import { installTestLink } from "./test-link.ts";
 
 vi.mock("../github/github-app.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../github/github-app.ts")>()),
@@ -39,10 +40,14 @@ const readGroup = vi.mocked(getOrgRunnerGroup);
 const selectedRepos = vi.mocked(listRunnerGroupRepositoryIds);
 const fallback = { step: "github", runner: "ubuntu-latest" };
 
-async function setup(slots = 1) {
+const modes = ["default", "link"] as const;
+const routeTest = test.each(modes);
+
+async function setup(mode: (typeof modes)[number], slots = 1) {
   readGroup.mockReset().mockResolvedValue(group);
   selectedRepos.mockReset().mockResolvedValue([repo.id]);
   const env = await createTestEnv();
+  const restartLink = mode === "link" ? installTestLink(env) : undefined;
   const db = createDb(env.DB);
   const user = await signIn(env);
   const { workspace, cookie } = await createWorkspace(env, user.cookie, "Acme", "acme");
@@ -51,6 +56,7 @@ async function setup(slots = 1) {
   const response = await call(env, path, cookie, {
     name: "Linux",
     slots,
+    ...(mode === "link" && { coordination: mode }),
     routing: { repositoryId: repo.id, runnerGroupId: group.id },
   });
   expect(response.status).toBe(201);
@@ -112,6 +118,8 @@ async function setup(slots = 1) {
     await releaseRouteHolds(env, db, message);
   }
   return {
+    env,
+    restartLink,
     router: restart(),
     restart,
     job,
@@ -124,8 +132,8 @@ async function setup(slots = 1) {
   };
 }
 
-test("only one simultaneous pick can take a cold pool's last slot", async () => {
-  const { router, job, report, view, machine } = await setup();
+routeTest("only one pick can take the cold pool's last slot (%s)", async (mode) => {
+  const { router, job, report, view, machine } = await setup(mode);
   await report();
   const picks = await Promise.all([router.route(job()), router.route(job())]);
   expect(picks).toContainEqual(expect.objectContaining(machine));
@@ -133,8 +141,8 @@ test("only one simultaneous pick can take a cold pool's last slot", async () => 
   expect(await view()).toMatchObject({ held: 1, available: 0 });
 });
 
-test("a lost answer survives a Router restart and unrelated assignments keep the hold", async () => {
-  const { router, restart, job, report, view, machine } = await setup(2);
+routeTest("holds survive restarts and external assignments (%s)", async (mode) => {
+  const { router, restart, job, report, view, machine } = await setup(mode, 2);
   await report();
   const pick = job();
   const first = await router.route(pick);
@@ -150,8 +158,8 @@ test("a lost answer survives a Router restart and unrelated assignments keep the
   expect(await restarted.route(job())).toMatchObject(machine);
 });
 
-test("completion releases only the matching run attempt, including on redelivery", async () => {
-  const { router, job, report, view, complete, machine } = await setup(2);
+routeTest("completion releases only the matching run attempt (%s)", async (mode) => {
+  const { router, job, report, view, complete, machine } = await setup(mode, 2);
   await report();
   const first = job();
   const retry = job({ runId: first.runId, runAttempt: 2 });
@@ -168,8 +176,8 @@ test("completion releases only the matching run attempt, including on redelivery
   expect(await view()).toMatchObject({ held: 0, available: 2 });
 });
 
-test("pool access requires the private repository and its explicit dispatch label", async () => {
-  const { router, job, report, view, machine } = await setup();
+routeTest("pools require a private repo and the exact label (%s)", async (mode) => {
+  const { router, job, report, view, machine } = await setup(mode);
   await report();
   for (const pick of [
     job({ private: false }),
@@ -184,8 +192,8 @@ test("pool access requires the private repository and its explicit dispatch labe
   expect(await view()).toMatchObject({ held: 0, available: 1 });
 });
 
-test("a repository made public during the group check loses access before reservation", async () => {
-  const { router, job, report, view, makePublic } = await setup();
+routeTest("a repo made public during group checks loses access (%s)", async (mode) => {
+  const { router, job, report, view, makePublic } = await setup(mode);
   await report();
   readGroup.mockImplementationOnce(async () => {
     await makePublic();
@@ -195,32 +203,34 @@ test("a repository made public during the group check loses access before reserv
   expect(await view()).toMatchObject({ held: 0, available: 1 });
 });
 
-test.each([
-  [
-    "public access",
-    () => readGroup.mockResolvedValue({ ...group, allowsPublicRepositories: true }),
-  ],
-  [
-    "workflow restrictions",
-    () => readGroup.mockResolvedValue({ ...group, restrictedToWorkflows: true }),
-  ],
-  ["all repositories", () => readGroup.mockResolvedValue({ ...group, visibility: "all" })],
-  ["removed repository", () => selectedRepos.mockResolvedValue([])],
-  ["group lookup failure", () => readGroup.mockRejectedValue(new Error("group unavailable"))],
-  [
-    "repository lookup failure",
-    () => selectedRepos.mockRejectedValue(new Error("repositories unavailable")),
-  ],
-] as const)("falls back after a runner group change or error: %s", async (_, change) => {
-  const { router, job, report, view } = await setup();
-  await report();
-  change();
-  expect(await router.route(job())).toMatchObject(fallback);
-  expect(await view()).toMatchObject({ held: 0, available: 1 });
+describe.each(modes)("%s runner group access", (mode) => {
+  test.each([
+    [
+      "public access",
+      () => readGroup.mockResolvedValue({ ...group, allowsPublicRepositories: true }),
+    ],
+    [
+      "workflow restrictions",
+      () => readGroup.mockResolvedValue({ ...group, restrictedToWorkflows: true }),
+    ],
+    ["all repositories", () => readGroup.mockResolvedValue({ ...group, visibility: "all" })],
+    ["removed repository", () => selectedRepos.mockResolvedValue([])],
+    ["group lookup failure", () => readGroup.mockRejectedValue(new Error("group unavailable"))],
+    [
+      "repository lookup failure",
+      () => selectedRepos.mockRejectedValue(new Error("repositories unavailable")),
+    ],
+  ] as const)("falls back after a runner group change or error: %s", async (_, change) => {
+    const { router, job, report, view } = await setup(mode);
+    await report();
+    change();
+    expect(await router.route(job())).toMatchObject(fallback);
+    expect(await view()).toMatchObject({ held: 0, available: 1 });
+  });
 });
 
-test("missing, unavailable, unknown, full and expired reports fall back", async () => {
-  const { router, job, report, view } = await setup();
+routeTest("pools without fresh free capacity fall back (%s)", async (mode) => {
+  const { router, job, report, view } = await setup(mode);
   expect(await router.route(job())).toMatchObject(fallback);
   for (const status of ["unavailable", "unknown", "ready"]) {
     await report(1, status);
@@ -237,8 +247,8 @@ test("missing, unavailable, unknown, full and expired reports fall back", async 
   }
 });
 
-test("an abandoned hold expires while the connector continues reporting", async () => {
-  const { router, job, report, view, machine } = await setup();
+routeTest("a hold expires even while reports continue (%s)", async (mode) => {
+  const { router, job, report, view, machine } = await setup(mode);
   await report();
   expect(await router.route(job())).toMatchObject(machine);
   vi.useFakeTimers({ toFake: ["Date"] });
@@ -250,4 +260,31 @@ test("an abandoned hold expires while the connector continues reporting", async 
   } finally {
     vi.useRealTimers();
   }
+});
+
+test("a restarted link keeps its report and holds until the matching run finishes", async () => {
+  const { router, restartLink, job, report, view, complete, machine } = await setup("link");
+  await report();
+  const first = job();
+  expect(await router.route(first)).toMatchObject(machine);
+  restartLink!();
+  expect(await view()).toMatchObject({ status: "ready", held: 1, available: 0 });
+  expect(await router.route(job())).toMatchObject(fallback);
+  await complete(first);
+  expect(await router.route(job())).toMatchObject(machine);
+});
+
+test("an unreachable link falls back without reserving a slot", async () => {
+  const { env, router, job, report, view } = await setup("link");
+  await report();
+  const outage = vi.spyOn(env.RUNNER_POOL_LINK, "getByName").mockImplementation(() => {
+    throw new Error("Link unavailable");
+  });
+  try {
+    expect(await router.route(job())).toMatchObject(fallback);
+    expect(outage).toHaveBeenCalled();
+  } finally {
+    outage.mockRestore();
+  }
+  expect(await view()).toMatchObject({ held: 0, available: 1 });
 });

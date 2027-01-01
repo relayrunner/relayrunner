@@ -17,6 +17,23 @@ For example, send `{"name":"Linux builds","slots":5}` to create a pool. The resp
 
 Before the first report and after expiry or rotation, the pool shows `unknown` with zero available slots. For a ready pool, `capacity.slots` is the lower of the registered and reported limits. The API subtracts assigned jobs and [active reservations](#how-reservations-work) to calculate `available`.
 
+## Compare the two reservation strategies
+
+The default stores reports and reservations in SQL. To try [RunnerPoolLink](../apps/api/src/durable-objects/runner-pool-link.ts), include `"coordination": "link"` when you register a pool with `POST /api/runner-pools`.
+
+```json
+{
+  "name": "Linux builds",
+  "slots": 5,
+  "coordination": "link",
+  "routing": { "repositoryId": 501, "runnerGroupId": 71 }
+}
+```
+
+Each linked pool gets one Durable Object that stores its latest report and reservations. The API keeps the registration, token hash and repository access in the app database. The connector uses the same outbound HTTPS requests either way. You can see `"coordination": "link"` in the registration response and pool list.
+
+Choose one strategy per scale set when you register it. Two registrations for the same set would count the same capacity twice. If the object is unreachable, the router skips that pool and tries the next eligible runner.
+
 ## Route jobs to a dedicated pool
 
 **Dedicate one scale set to jobs that use the relay.** Give it its own GitHub runner group, limit access to the intended private repository and disable public repository access. Protect changes to the repository’s workflows. A job that names the scale set directly can take the last slot between reports. GitHub enforces runner group access, but other workflows in an allowed repository can still bypass the relay.
@@ -71,7 +88,7 @@ The API checks freshness on receipt and on each read. A report expires 90 second
 
 ## Test a connector against the API
 
-Build the [ARC image](relayrunner-connector-arc/README.md#run-in-kubernetes) and run this from the repository root with a local Docker engine that supports host networking and OpenSSL available. The test creates a workspace and pool in a temporary database and runs the image against a local Kubernetes fixture. After the runners return to zero, six concurrent jobs compete for five slots. The test checks that five picks reserve the pool and one falls back to GitHub. It uses local responses for GitHub permissions and never dispatches a workflow.
+Build the [ARC image](relayrunner-connector-arc/README.md#run-in-kubernetes) and run this from the repository root with a local Docker engine that supports host networking and OpenSSL available. The test runs once for each strategy using a temporary database, in-memory Durable Object storage and a local Kubernetes fixture. After the runners return to zero, six concurrent jobs compete for five slots. The test checks that five picks reserve the pool and one falls back to GitHub. It uses local responses for GitHub permissions and never dispatches a workflow.
 
 ```sh
 RELAYRUNNER_CONNECTOR_ARC_IMAGE=relayrunner-connector-arc:local \
@@ -81,7 +98,7 @@ RELAYRUNNER_CONNECTOR_ARC_PLATFORM=linux/amd64 \
 
 ## How reservations work
 
-The router reserves one slot in the database before returning a pool label. The capacity check and reservation happen in one statement, so two simultaneous picks cannot take the last slot. Retries of the same pick keep one reservation. The connector only reports status and cannot grant access or release a reservation.
+The router reserves one slot before returning a pool label. By default, a single SQL statement checks access and capacity and takes the slot. For linked pools, the object serializes picks, rechecks access in the database and writes the reservation to its own storage. In both cases only one pick can take the last slot. Retries of the same pick keep one reservation. The connector only reports status and cannot grant access or release a reservation.
 
 ```text
 available = max(0, min(registered slots, reported slots) - assigned - held)

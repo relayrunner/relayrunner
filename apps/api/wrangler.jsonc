@@ -250,6 +250,7 @@
       { "name": "PICK_RUNNER", "class_name": "PickRunner" },
       { "name": "ROUTER", "class_name": "Router" },
       { "name": "MACHINE_LINK", "class_name": "MachineLink" },
+      { "name": "RUNNER_POOL_LINK", "class_name": "RunnerPoolLink" },
       { "name": "CONTAINER_RUNNER", "class_name": "ContainerRunner" },
       { "name": "LINT_RUNNER", "class_name": "LintRunner" },
       { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
@@ -271,6 +272,7 @@
     { "tag": "v7", "new_sqlite_classes": ["ModalLauncher", "ModalRunner"] },
     { "tag": "v8", "new_sqlite_classes": ["ProviderRunner"] },
     { "tag": "v9", "new_sqlite_classes": ["AgentReports"] },
+    { "tag": "v10", "new_sqlite_classes": ["RunnerPoolLink"] },
   ],
   // GitHub's runner image for container runners (src/durable-objects/container-runner.ts), which
   // picks the instance size when it starts one. `pnpm run deploy` (scripts/deploy.ts) tags each
@@ -523,6 +525,7 @@
           { "name": "PICK_RUNNER", "class_name": "PickRunner" },
           { "name": "ROUTER", "class_name": "Router" },
           { "name": "MACHINE_LINK", "class_name": "MachineLink" },
+          { "name": "RUNNER_POOL_LINK", "class_name": "RunnerPoolLink" },
           { "name": "CONTAINER_RUNNER", "class_name": "ContainerRunner" },
           { "name": "LINT_RUNNER", "class_name": "LintRunner" },
           { "name": "STRANDED_JOB", "class_name": "StrandedJob" },
