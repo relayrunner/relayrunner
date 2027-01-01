@@ -81,8 +81,14 @@ describe.each(CATALOG_IDS)("%s", (id) => {
       for (const { of, max, higher = [], quotes } of caps)
         for (const number of [max, ...higher.map((step) => step.max)])
           if (number !== null) expect(numbersIn(quotes), `${name} ${of}`).toContain(number);
-      for (const { minutes, usd, quotes } of allowances)
-        if (quotes) expect(numbersIn(quotes), `${name} allowance`).toContain(minutes ?? usd);
+      for (const { minutes, usd, unit, quotes } of allowances) {
+        if (!quotes) continue;
+        const stored = minutes ?? usd!;
+        // A page may give `vcpu` minutes, which are for 2 vCPUs, as vCPU-minutes or vCPU-hours.
+        const ways = unit === "vcpu" ? [stored, stored * 2, stored / 30] : [stored];
+        const found = numbersIn(quotes).filter((number) => ways.includes(number));
+        expect(found, `${name} allowance of ${stored}`).not.toEqual([]);
+      }
     }
   });
 
