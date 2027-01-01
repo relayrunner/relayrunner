@@ -4,26 +4,109 @@
     {
       "name": "Hobby",
       "feeUsd": 0,
-      "included": "25 VM-hours a month",
-      "limits": "1 VM at once, nano and tiny only",
-      "trial": true,
+      "included": "20 vCPU-hours a month",
       "allowances": [
         {
-          "minutes": 1500,
-          "unit": "minute"
+          "minutes": 600,
+          "unit": "vcpu",
+          "every": "month",
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "Hobby includes 20 vCPU-hours a month."
+            },
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "When they run out, running VMs go to sleep with their disks kept, and new ones cannot start until the month resets or you move to Pro."
+            }
+          ]
         }
-      ]
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 1,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "VMs at once 1 No cap"
+            },
+            {
+              "page": "https://docs.homemade.dev/ci-runners",
+              "text": "A job over a limit waits in the queue, with no machine yet, and starts when the limit allows"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/ci-runners",
+              "text": "Job length: a runner lives at most 6 hours from when its machine is created"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 2,
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "tiny 2 vCPU 4 GB 20 GB (10 GB on Hobby) $0.0162 Hobby, Pro"
+            }
+          ]
+        }
+      ],
+      "limits": "Nano and tiny only",
+      "trial": true
     },
     {
       "name": "Pro",
       "feeUsd": 20,
       "included": "$20 credit a month",
-      "limits": "No cap, every size",
       "allowances": [
         {
-          "usd": 20
+          "usd": 20,
+          "every": "month",
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "Pro spends its $20 of monthly credit first."
+            },
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "Pro has no cap on vCPU-hours or VMs at once, and usage past the credits is billed, not blocked."
+            }
+          ]
         }
-      ]
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/pricing",
+              "text": "Pro has no cap on vCPU-hours or VMs at once"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://docs.homemade.dev/ci-runners",
+              "text": "Job length: a runner lives at most 6 hours from when its machine is created"
+            }
+          ]
+        }
+      ],
+      "limits": "Every size"
     },
     {
       "name": "Enterprise",
@@ -32,10 +115,10 @@
       "limits": "Custom"
     }
   ],
-  "note": "Runners count toward the plan's VM limits, and a job over a limit waits in the queue. Billed per second. Pro is $20 a month for each extra member. Linux x64 only, for organizations.",
+  "note": "Hobby's 20 vCPU-hours are 10 hours on tiny or 40 on nano. Runners count toward the plan's VM limits, and a job over a limit waits in the queue. Billed per second. Pro is $20 a month for each extra member. Linux x64 only, for organizations.",
   "platforms": ["x64"],
   "connectUrl": "https://docs.homemade.dev/ci-runners",
-  "free": "25 VM-hours a month, 1 VM",
+  "free": "20 vCPU-hours a month, 1 VM",
   "source": "https://docs.homemade.dev/pricing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

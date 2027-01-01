@@ -65,7 +65,7 @@ describe("monthly plan allowances", () => {
     expect(options("avrea")[0]?.credit).toBe(12);
   });
   test("respects Hobby limits and excludes one-time bonuses and shared House credit", () => {
-    expect(options("homemade")[0]).toMatchObject({ capped: true, covered: 1500 });
+    expect(options("homemade")[0]).toMatchObject({ capped: true, covered: 600 });
     expect(options("homemade", 4)[0]?.name).toBe("Pro");
     expect(options("starsling")).toEqual([]);
     expect(options("house")).toEqual([]);

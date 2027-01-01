@@ -169,7 +169,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       orgsOnly("Homemade"),
       {
         q: "Does the free plan work for CI?",
-        a: "For small jobs. Hobby is free with 25 VM-hours a month, but it runs one VM at a time and only the nano and tiny (2 vCPU) sizes, so RelayRunner's auto sizes stop at tiny. Pro is $20 a month with $20 of usage included, every size up to 16 vCPU and no cap on VMs at once.",
+        a: "For small jobs. Hobby is free with 20 vCPU-hours a month (10 hours on tiny), but it runs one VM at a time and only the nano and tiny (2 vCPU) sizes, so RelayRunner's auto sizes stop at tiny. Pro is $20 a month with $20 of usage included, every size up to 16 vCPU and no cap on VMs at once.",
       },
       {
         q: "What's on a Homemade runner?",
