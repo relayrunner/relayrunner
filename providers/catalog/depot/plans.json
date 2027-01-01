@@ -4,12 +4,24 @@
     {
       "name": "Developer",
       "feeUsd": 20,
-      "included": "2,000 min a month"
+      "included": "2,000 min a month",
+      "allowances": [
+        {
+          "minutes": 2000,
+          "unit": "price"
+        }
+      ]
     },
     {
       "name": "Startup",
       "feeUsd": 200,
-      "included": "20,000 min a month"
+      "included": "20,000 min a month",
+      "allowances": [
+        {
+          "minutes": 20000,
+          "unit": "price"
+        }
+      ]
     },
     {
       "name": "Business",

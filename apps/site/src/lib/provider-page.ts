@@ -1,5 +1,10 @@
 // Integration detail pages use the shared runner catalog.
-import { providerPlans, type ProviderPlan } from "@relayrunner/providers";
+import {
+  providerPlans,
+  twoVcpuMinute,
+  type Platform,
+  type ProviderPlan,
+} from "@relayrunner/providers";
 import {
   cellKey,
   minuteText,
@@ -27,7 +32,15 @@ const PLATFORM_WORDS: Record<TablePlatform, string> = {
   macos: "macOS",
 };
 
+const SYSTEMS: Record<TablePlatform, Platform> = {
+  linux: "x64",
+  arm: "arm",
+  windows: "win",
+  macos: "mac",
+};
+
 export interface MachineRow {
+  system: Platform;
   platform: string;
   /** One cell per size in TABLE_SIZES, or a single runner for macOS. */
   cells: (RunnerCell | null)[] | RunnerCell;
@@ -40,17 +53,18 @@ export function machineRows(id: IntegrationId): MachineRow[] {
   const rows: MachineRow[] = [];
   for (const platform of ["linux", "arm", "windows"] as const) {
     const cells = TABLE_SIZES.map((size) => row.cells[cellKey(platform, size)] ?? null);
-    if (cells.some(Boolean)) rows.push({ platform: PLATFORM_WORDS[platform], cells });
+    if (cells.some(Boolean))
+      rows.push({ system: SYSTEMS[platform], platform: PLATFORM_WORDS[platform], cells });
   }
   const mac = row.cells[cellKey("macos", 2)];
-  if (mac) rows.push({ platform: PLATFORM_WORDS.macos, cells: mac });
+  if (mac) rows.push({ system: SYSTEMS.macos, platform: PLATFORM_WORDS.macos, cells: mac });
   return rows;
 }
 
 /** Use the machine table's rates. Some providers only publish a single base rate. */
 export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
   const plans = providerPlans(id);
-  const choices = machines.flatMap(({ platform, cells }) =>
+  const choices = machines.flatMap(({ platform, system, cells }) =>
     (Array.isArray(cells) ? cells : [cells]).flatMap((cell) => {
       if (!cell) return [];
       const { vcpus, usd } = cell;
@@ -68,6 +82,7 @@ export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
         {
           runner: `${vcpus} vCPU · ${platform}`,
           platform,
+          system,
           vcpus,
           usd,
           price: minuteText(usd),
@@ -83,6 +98,7 @@ export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
       runner: rate ? "2 vCPU · Linux x64" : "",
       price: rate ? minuteText(rate) : null,
       platform: "Linux x64",
+      system: "x64" as const,
       vcpus: 2,
       usd: rate ?? null,
       needs: NEEDS_FIRST[id],
@@ -186,3 +202,33 @@ const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   bead: "Needs prepaid credit",
   zipline: "Needs a GitHub organization",
 };
+
+// Convert the plan's monthly pool into minutes on this runner at build time.
+// The browser only needs these numbers, not the provider price book.
+export function estimatePlans(
+  id: IntegrationId,
+  { system, vcpus, usd }: ReturnType<typeof runnerPrices>[number],
+) {
+  const plans = providerPlans(id)?.plans ?? [];
+  if (!usd || !plans.some((p) => p.allowances?.length)) return [];
+  return plans.flatMap((plan) => {
+    const hobby = id === "homemade" && plan.name === "Hobby";
+    if (hobby && vcpus > 2) return [];
+    if (id === "namespace" && plan.name === "Developer" && system === "win") return [];
+    const capped = hobby || (id === "tuist" && plan.name === "Air");
+    if (!plan.allowances && !(id === "namespace" && plan.name === "Developer")) return [];
+    const pool = plan.allowances?.find((p) => !p.platforms || p.platforms.includes(system));
+    const base = pool?.unit === "price" ? twoVcpuMinute(id) : null;
+    const units =
+      pool?.unit === "vcpu" || (pool?.unit === "price" && !base)
+        ? vcpus / 2
+        : base
+          ? usd / base
+          : 1;
+    const covered =
+      pool?.usd !== undefined
+        ? pool.usd / usd
+        : (pool?.minutes ?? 0) / (units * (pool?.multipliers?.[system] ?? 1));
+    return [{ name: plan.name, fee: plan.feeUsd ?? 0, covered, credit: pool?.usd, capped }];
+  });
+}

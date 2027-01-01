@@ -85,10 +85,14 @@ export interface ProviderPlans {
 const CODE_PLANS: Partial<Record<Exclude<ProviderId, CatalogId>, ProviderPlans>> = {
   github: {
     plans: [
-      { name: "Free", included: "$12 a month, about 2,000 Linux min" },
-      { name: "Pro", included: "$18 a month, about 3,000 Linux min" },
-      { name: "Team", included: "$18 a month, about 3,000 Linux min" },
-      { name: "Enterprise Cloud", included: "$300 a month, about 50,000 Linux min" },
+      { name: "Free", included: "$12 a month, about 2,000 Linux min", allowances: [{ usd: 12 }] },
+      { name: "Pro", included: "$18 a month, about 3,000 Linux min", allowances: [{ usd: 18 }] },
+      { name: "Team", included: "$18 a month, about 3,000 Linux min", allowances: [{ usd: 18 }] },
+      {
+        name: "Enterprise Cloud",
+        included: "$300 a month, about 50,000 Linux min",
+        allowances: [{ usd: 300 }],
+      },
     ],
     note: "Each plan includes a dollar amount of runner time in private repositories, reset every billing cycle. Standard runners are free in public repositories.",
     platforms: ["x64", "arm", "mac", "win"],

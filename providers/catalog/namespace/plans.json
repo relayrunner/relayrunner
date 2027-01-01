@@ -11,13 +11,33 @@
       "name": "Team",
       "feeUsd": 100,
       "included": "100,000 unit min a month",
-      "limits": "64 vCPU"
+      "limits": "64 vCPU",
+      "allowances": [
+        {
+          "minutes": 50000,
+          "unit": "vcpu",
+          "multipliers": {
+            "win": 2,
+            "mac": 10
+          }
+        }
+      ]
     },
     {
       "name": "Business",
       "feeUsd": 250,
       "included": "250,000 unit min a month",
-      "limits": "160 vCPU"
+      "limits": "160 vCPU",
+      "allowances": [
+        {
+          "minutes": 125000,
+          "unit": "vcpu",
+          "multipliers": {
+            "win": 2,
+            "mac": 10
+          }
+        }
+      ]
     },
     {
       "name": "Enterprise",

@@ -5,19 +5,37 @@
       "name": "Developer",
       "feeUsd": 5,
       "included": "2,000 min a month",
-      "limits": "20 jobs, 1 repo, 1 seat"
+      "limits": "20 jobs, 1 repo, 1 seat",
+      "allowances": [
+        {
+          "minutes": 2000,
+          "unit": "price"
+        }
+      ]
     },
     {
       "name": "Launch",
       "feeUsd": 19,
       "included": "4,000 min a month",
-      "limits": "40 jobs, 10 repos, 3 seats"
+      "limits": "40 jobs, 10 repos, 3 seats",
+      "allowances": [
+        {
+          "minutes": 4000,
+          "unit": "price"
+        }
+      ]
     },
     {
       "name": "Scale",
       "feeUsd": 49,
       "included": "6,000 min a month",
-      "limits": "80 jobs, 40 repos, 5 seats"
+      "limits": "80 jobs, 40 repos, 5 seats",
+      "allowances": [
+        {
+          "minutes": 6000,
+          "unit": "price"
+        }
+      ]
     },
     {
       "name": "Enterprise",

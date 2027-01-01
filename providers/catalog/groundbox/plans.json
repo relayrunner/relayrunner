@@ -21,13 +21,23 @@
       "name": "Starter",
       "feeUsd": 20,
       "included": "$20 usage a month",
-      "limits": "20 jobs at once (60 when there's room), up to 6 hours"
+      "limits": "20 jobs at once (60 when there's room), up to 6 hours",
+      "allowances": [
+        {
+          "usd": 20
+        }
+      ]
     },
     {
       "name": "Team",
       "feeUsd": 200,
       "included": "$240 usage a month",
-      "limits": "40 jobs at once, up to 6 hours"
+      "limits": "40 jobs at once, up to 6 hours",
+      "allowances": [
+        {
+          "usd": 240
+        }
+      ]
     },
     {
       "name": "Enterprise",

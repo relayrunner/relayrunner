@@ -6,13 +6,24 @@
       "feeUsd": 0,
       "included": "25 VM-hours a month",
       "limits": "1 VM at once, nano and tiny only",
-      "trial": true
+      "trial": true,
+      "allowances": [
+        {
+          "minutes": 1500,
+          "unit": "minute"
+        }
+      ]
     },
     {
       "name": "Pro",
       "feeUsd": 20,
       "included": "$20 credit a month",
-      "limits": "No cap, every size"
+      "limits": "No cap, every size",
+      "allowances": [
+        {
+          "usd": 20
+        }
+      ]
     },
     {
       "name": "Enterprise",
