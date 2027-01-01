@@ -9,10 +9,48 @@
         {
           "minutes": 6000,
           "unit": "vcpu",
-          "platforms": ["x64"]
+          "platforms": ["x64"],
+          "every": "month",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://zipline.fast/docs/billing",
+              "text": "The first 12,000 vCPU-minutes of every month are free, worth $12, on any size."
+            },
+            {
+              "page": "https://zipline.fast/docs/billing",
+              "text": "zipline-2vcpu 6,000"
+            },
+            {
+              "page": "https://zipline.fast/pricing",
+              "text": "Not for the free minutes. When they run out, jobs wait until you add one."
+            }
+          ]
         }
       ],
-      "limits": "No cap"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://zipline.fast/docs/machine",
+              "text": "Run as many jobs at once as you need."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://zipline.fast/docs/machine",
+              "text": "A job can run for up to 6 hours, as on GitHub."
+            }
+          ]
+        }
+      ]
     }
   ],
   "note": "The free 12,000 vCPU-minutes are 6,000 minutes on 2 vCPU or 3,000 on 4, and need no card. Once they're used, jobs wait until the organization adds one. Billed by the millisecond with no minimum. Linux x64 only, for organizations.",
@@ -20,5 +58,5 @@
   "connectUrl": "https://zipline.fast/docs/quickstart",
   "free": "12,000 vCPU-min a month",
   "source": "https://zipline.fast/pricing",
-  "checked": "2026-12-29"
+  "checked": "2027-01-01"
 }
