@@ -16,7 +16,7 @@ import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS, trialDue } from "./backoff.ts";
 import { isStandardGitHubLabel } from "../providers/catalog/cloud-providers.ts";
 import type { AccountUsage } from "@relayrunner/api-types";
 import type { GitHubBudget } from "@relayrunner/activity";
-import type { RouteRequest, WalkOrder } from "./routing.ts";
+import type { RouteRequest } from "./routing.ts";
 
 // What GitHub's annotation on a refused job says.
 const REFUSAL = /spending limit needs to be increased|recent account payments have failed/i;
@@ -84,16 +84,6 @@ export function refusalGate(
   return { at: state.at, retryAt };
 }
 
-/** The order with its GitHub steps skipping the job, while GitHub refuses the account's jobs. */
-export function refusedOrder(order: WalkOrder, refused: RefusedWindow): WalkOrder {
-  return {
-    ...order,
-    steps: order.steps.map((step) =>
-      step.key === "github" ? { ...step, githubRefused: refused } : step,
-    ),
-  };
-}
-
 /**
  * The account's minutes and budget once both are used up and the budget stops more usage, so GitHub
  * refuses its next job. Null when GitHub may still run it, or its usage isn't known. A personal
@@ -105,12 +95,4 @@ export function budgetSpent(usage: AccountUsage | null): GitHubBudget | null {
   const { accountLogin: account, usedMinutes, quotaMinutes, netAmount, budget } = usage;
   if (usedMinutes < quotaMinutes || netAmount < budget.amountUsd) return null;
   return { account, usedMinutes, quotaMinutes, budgetUsd: budget.amountUsd };
-}
-
-/** The order with its GitHub steps passing jobs on while another step can take them. */
-export function budgetSpentOrder(order: WalkOrder, githubBudget: GitHubBudget): WalkOrder {
-  return {
-    ...order,
-    steps: order.steps.map((step) => (step.key === "github" ? { ...step, githubBudget } : step)),
-  };
 }

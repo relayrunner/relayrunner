@@ -337,6 +337,38 @@ describe("Router: jobs wait for a full machine", () => {
       }
     });
 
+    test("sends a test job only to the provider it names, whatever its switch says", async () => {
+      const db = createDb(env.DB);
+      await saveProviderApiSettings(db, env, "groundbox", { apiKey: "gbx_test" }, "op");
+      const ask = (runId: number) =>
+        balanceRouter("off").route({ ...hosted, runId, router: "balance:groundbox" });
+      // Its one member isn't an operator.
+      await db
+        .insert(schema.user)
+        .values({ id: "tester", name: "Tess", email: "tess@example.com" });
+      await db
+        .insert(schema.workspaceMember)
+        .values({ id: "m-tester", workspaceId: "w1", userId: "tester", createdAt: new Date() });
+      expect(await ask(2)).toMatchObject({ runner: null, router: "balance:groundbox" });
+      expect(route).not.toHaveBeenCalled();
+
+      await db.update(schema.user).set({ role: "operator" });
+      const decision = await ask(3);
+      expect(decision).toMatchObject({ step: "balance", skipped: [] });
+      expect(decision.runner).toMatch(/^relayrunner-groundbox-4cpu-/);
+      expect(route).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ provider: "groundbox", only: true }),
+      );
+
+      const refused = { outcome: "full", code: "no_room" };
+      route.mockClear().mockResolvedValue({ ok: false, refused });
+      expect(await ask(4)).toMatchObject({
+        runner: null,
+        skipped: [{ key: "balance", reason: "provider_refused", refused }],
+      });
+      expect(route).toHaveBeenCalledOnce();
+    });
+
     test("is skipped without the workspace's flag, even when it's saved in the order", async () => {
       expect(await balanceRouter("off").route(hosted)).toMatchObject(
         github({ reason: "not_configured" }),
@@ -2960,6 +2992,17 @@ describe("Router: a machine that goes offline after the pick", () => {
     runAttempt: 2,
     state: "dispatched",
   };
+
+  test.each([
+    ["the repository becomes public", "update github_repository set private = false where id = 1"],
+    ["a different repository takes its name", "update github_repository set id = 2 where id = 1"],
+  ])("a re-run cannot reuse a private machine route after %s", async (_, change) => {
+    await twoPicks();
+    await env.DB.prepare(change).run();
+    expect(await router.reroute("bbbbbbbbbbbb", rerun)).toBeNull();
+    expect(state.data.has("route:bbbbbbbbbbbb")).toBe(false);
+    expect(state.data.has("wait:bbbbbbbbbbbb")).toBe(false);
+  });
 
   test("a re-run of the job the second relay routed goes to a machine again", async () => {
     await twoPicks();

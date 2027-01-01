@@ -1,0 +1,46 @@
+{
+  "$schema": "../schema/plans.json",
+  "plans": [
+    {
+      "name": "20",
+      "feeUsd": 20,
+      "included": "$20 of usage a month",
+      "limits": "100 VMs at once, up to 4 vCPU each"
+    },
+    {
+      "name": "100",
+      "feeUsd": 100,
+      "included": "$105 of usage a month",
+      "limits": "330 VMs at once, up to 8 vCPU each"
+    },
+    {
+      "name": "250",
+      "feeUsd": 250,
+      "included": "$268 of usage a month",
+      "limits": "672 VMs at once, up to 16 vCPU each"
+    },
+    {
+      "name": "500",
+      "feeUsd": 500,
+      "included": "$545 of usage a month",
+      "limits": "1,150 VMs at once, up to 16 vCPU each"
+    },
+    {
+      "name": "1000",
+      "feeUsd": 1000,
+      "included": "$1,110 of usage a month",
+      "limits": "1,661 VMs at once, up to 16 vCPU each"
+    },
+    {
+      "name": "2000",
+      "feeUsd": 2000,
+      "included": "$2,250 of usage a month",
+      "limits": "2,400 VMs at once, up to 16 vCPU each"
+    }
+  ],
+  "note": "An organization pays its plan once per member. Billed by the second. Credit covers everything on the House account, not only CI, and unused credit rolls over for one month. The free hours and the 7-day trial don't include CI. A job waits in the queue while the account is at its limit or out of credit, or when its size needs a higher plan. Linux x64 only, for organizations and personal accounts.",
+  "platforms": ["x64"],
+  "connectUrl": "https://docs.house.dev/ci#connect-github",
+  "source": "https://house.dev/pricing",
+  "checked": "2026-12-31"
+}

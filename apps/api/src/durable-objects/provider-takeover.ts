@@ -93,6 +93,9 @@ export interface TakeoverWork {
   // A sandbox provider couldn't start the job's sandbox (src/durable-objects/sandbox-runner.ts):
   // why. The job is ended right away and its relay re-run, without waiting for a slow start.
   failed?: string;
+  // The relay named this provider (balanceTestProvider), so re-running it would only ask the same one
+  // again: the job stays failed with the reason.
+  only?: true;
   // Another takeover's runner ended this job by mistake, and it has no takeover of its own (its
   // job names the provider's label itself, with no relay): once its run finishes, it's re-run.
   mistaken?: true;
@@ -572,7 +575,7 @@ const isDown = (error: string) => /^5\d\d:/.test(error);
 // The relay to re-run once the job is ended: the run's relays answered before it queued, so this
 // is known now.
 const relayToRerun = (env: Env, work: TakeoverWork, sender?: Sender) =>
-  work.runAttempt < MAX_TAKEOVER_ATTEMPT
+  work.runAttempt < MAX_TAKEOVER_ATTEMPT && !work.only
     ? missedRelay(
         createDb(env.DB),
         work.repositoryId,

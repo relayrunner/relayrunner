@@ -12,6 +12,7 @@ import { base64url, fromBase64url } from "./base64url.ts";
 import { eq } from "drizzle-orm";
 import { createDb, schema } from "./db/index.ts";
 import { dashboardUrl } from "./email.ts";
+import { emailPage } from "./email-page.ts";
 import type { Env } from "./env.ts";
 import { isNotificationType, type NotificationType } from "@relayrunner/email/catalog";
 import { setNotification, setWorkspaceNotification } from "./notifications.ts";
@@ -97,27 +98,8 @@ export async function unsubscribeUrl(
   return `${dashboardUrl(env)}/api/unsubscribe/${await unsubscribeToken(env.BETTER_AUTH_SECRET, userId, workspaceId, type)}`;
 }
 
-function page(env: Env, title: string, body: string, status: 200 | 404 = 200) {
-  const settings = `${dashboardUrl(env)}/settings/notifications`;
-  const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<meta name="robots" content="noindex"><title>${title} · RelayRunner</title>
-<style>
-:root{color-scheme:light dark}
-body{margin:0;font:16px/1.6 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;background:#f6f7f9;color:#1b1f24}
-main{max-width:440px;margin:12vh auto;padding:0 20px}
-h1{font-size:24px;line-height:1.25;margin:0 0 8px}
-p{color:#3d454e;margin:0 0 20px}
-button{font:inherit;font-weight:600;font-size:15px;background:#1a7f37;color:#fff;border:0;border-radius:8px;padding:12px 20px;cursor:pointer}
-a{color:inherit}
-@media(prefers-color-scheme:dark){body{background:#0b0d10;color:#e6edf3}p{color:#b4bcc6}button{background:#3fb950;color:#03140a}}
-</style></head>
-<body><main><h1>${title}</h1>${body}<p><a href="${settings}">Email settings</a></p></main></body></html>`;
-  return new Response(html, { status, headers: { "content-type": "text/html; charset=utf-8" } });
-}
-
 const notFound = (env: Env) =>
-  page(
+  emailPage(
     env,
     "This link doesn't work",
     "<p>It may be cut off. You can still turn emails off in your settings.</p>",
@@ -148,7 +130,7 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
   .get("/:token", async (c) => {
     const link = await linkOf(c.env, c.req.param("token"));
     if (!link) return notFound(c.env);
-    return page(
+    return emailPage(
       c.env,
       `Unsubscribe from ${link.name}?`,
       `<p>You'll stop getting it at this address. Other emails stay as they are.</p>
@@ -164,7 +146,7 @@ export const unsubscribeRoutes = new Hono<AppEnv>()
     await (link.workspaceId === null
       ? setNotification(db, link.userId, link.type, false)
       : setWorkspaceNotification(db, link.userId, link.workspaceId, link.type, false));
-    return page(
+    return emailPage(
       c.env,
       "You're unsubscribed",
       `<p>You won't get ${link.name} anymore. Turn it back on any time in your settings.</p>`,

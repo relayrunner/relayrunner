@@ -420,6 +420,14 @@ describe("refilling", () => {
 
   test("a declined card turns auto top-up off and keeps why", async () => {
     const { cookie, workspace } = await withCard("refill-declined");
+    // The owner sends this workspace's emails to another address.
+    await env.DB.prepare(
+      "insert into notification_email (user_id, workspace_id, email, confirmed_at, updated_at) select user_id, workspace_id, 'billing@work.example', 1, 1 from workspace_member where workspace_id = ?",
+    )
+      .bind(workspace.id)
+      .run();
+    const send = vi.fn(async (_message: { to: string }) => ({ messageId: "m" }));
+    const mailEnv = { ...env, EMAIL: { send } as unknown as SendEmail };
     stubStripe({
       "POST /v1/payment_intents": {
         status: 402,
@@ -433,7 +441,8 @@ describe("refilling", () => {
         },
       },
     });
-    expect(await runAutoTopUp(env, db(), workspace.id)).toBe("failed");
+    expect(await runAutoTopUp(mailEnv, db(), workspace.id)).toBe("failed");
+    expect(send.mock.calls.map(([{ to }]) => to)).toEqual(["billing@work.example"]);
     const after = await read(cookie);
     expect(after.enabled).toBe(false);
     expect(after.failure).toMatchObject({

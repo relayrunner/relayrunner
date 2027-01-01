@@ -64,6 +64,8 @@ export const SIDEBAR = [
       "docs/guides/multiple-providers",
       "docs/guides/self-hosted-fallback",
       "docs/guides/waiting-for-runner",
+      "docs/guides/github-actions-capacity",
+      "docs/guides/queue-recovery",
       "docs/guides/private-repo-routing",
       "docs/guides/spend-controls",
       "docs/guides/laptop-ci",

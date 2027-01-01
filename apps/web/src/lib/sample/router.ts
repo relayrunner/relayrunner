@@ -121,8 +121,8 @@ function sampleWorkspaceOrder(): RunnerOrderResponse {
           { key: "github", limit: { percent: 100 } },
           { key: "blacksmith", limit: { percent: 100 } },
           { key: "groundbox", limit: { percent: 100 } },
-          { key: "checklane", limit: { percent: 100 } },
           { key: "berrybox", spendLimit: { usd: 10 } },
+          { key: "depot" },
         ],
       },
       isDefault: false,
@@ -282,7 +282,8 @@ export function sampleRouterFreeMinutes(provider: FreeMinutesProvider): FreeMinu
     sample !== `no-${provider}`,
     reportedDays[provider] ?? resetDays[provider],
   );
-  if (provider !== "blacksmith" || free.status !== "ok") return free;
+  // The site's screenshot shows a month partway through, whatever day it's taken.
+  if (provider !== "blacksmith" || free.status !== "ok" || sample === "site") return free;
   // What the sample's jobs have used this month (ledger.ts).
   const direct = groupLanes(
     sampleLanes(daysThisMonth()).filter(

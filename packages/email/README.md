@@ -2,12 +2,13 @@
 
 Templates for RelayRunner's transactional emails. Each one renders to a `{ subject, text, html }` object; sending lives in the API (`apps/api/src/email.ts`), which delivers them with Cloudflare Email Sending.
 
-| Template                      | Sent when                                         |
-| ----------------------------- | ------------------------------------------------- |
-| `renderWelcomeEmail`          | A user signs up.                                  |
-| `renderInviteEmail`           | An owner invites someone to a workspace.          |
-| `renderMachineConnectedEmail` | A new machine is connected to a workspace.        |
-| `renderDeadLetterAlertEmail`  | Webhook dead letters pile up (sent to operators). |
+| Template                      | Sent when                                             |
+| ----------------------------- | ----------------------------------------------------- |
+| `renderWelcomeEmail`          | A user signs up.                                      |
+| `renderInviteEmail`           | An owner invites someone to a workspace.              |
+| `renderMachineConnectedEmail` | A new machine is connected to a workspace.            |
+| `renderConfirmEmailEmail`     | Someone picks a new address for a workspace's emails. |
+| `renderDeadLetterAlertEmail`  | Webhook dead letters pile up (sent to operators).     |
 
 ## Choosing emails
 

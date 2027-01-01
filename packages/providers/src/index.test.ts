@@ -40,6 +40,7 @@ describe("hosted provider labels", () => {
     ["jog", "jog"],
     ["jog-8vcpu", "jog"],
     ["jog-max-16vcpu", "jog"],
+    ["heaven-medium", "heaven"],
     ["heaven-4vcpu-ubuntu-2404", "heaven"],
     ["heaven-16vcpu-ubuntu-2404", "heaven"],
     ["tuist-macos", "tuist"],
@@ -51,6 +52,10 @@ describe("hosted provider labels", () => {
     ["quietrobot-performance-4cpu", "quietrobot"],
     ["zipline", "zipline"],
     ["zipline-4vcpu-ubuntu-2604", "zipline"],
+    ["house", "house"],
+    ["house-large/from=ci-base", "house"],
+    ["house/debug", "house"],
+    ["housekeeping", null],
     ["groundbox-macos", "groundbox"],
     ["groundbox-windows", "groundbox"],
     ["groundbox-windows-8vcpu", "groundbox"],
@@ -113,6 +118,8 @@ describe("provider GitHub Apps", () => {
     ["ubicloud-managed-runners", "ubicloud"],
     ["warpbuildbot", "warpbuild"],
     ["zipline-ci-cd", "zipline"],
+    ["house-dev-ci", "house"],
+    ["house-dev-ci-for-organizations", "house"],
   ])("the App %s is %s's", (slug, provider) => {
     expect(providersOfAppSlugs([slug])).toEqual([provider]);
   });

@@ -410,9 +410,6 @@ ol.sol-steps h3 {
 .int-back:hover {
   color: var(--ink);
 }
-.int-eyebrow img {
-  border-radius: 7px;
-}
 .int-hero {
   padding-top: clamp(48px, 7vw, 88px);
 }
@@ -471,6 +468,20 @@ ol.sol-steps h3 {
   margin-top: 48px;
   /* A `?for=` link scrolls here; clear the sticky header. */
   scroll-margin-top: 88px;
+}
+.int-bench-note {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--mute);
+}
+#benchmark-details {
+  scroll-margin-top: 96px;
+}
+@media (min-width: 761px) {
+  .int-needs {
+    max-height: calc(100dvh - 100px);
+    overflow-y: auto;
+  }
 }
 .int-needs {
   position: sticky;
@@ -868,11 +879,6 @@ ol.sol-steps h3 {
 }
 .int-index .int-note + .kicker {
   margin-top: 56px;
-}
-
-.int-more img {
-  margin-bottom: 6px;
-  border-radius: 8px;
 }
 
 @media (max-width: 640px) {

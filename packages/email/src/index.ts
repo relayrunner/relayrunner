@@ -8,6 +8,7 @@ export {
   type RenderedEmail,
 } from "./card.ts";
 export { renderAutoTopUpFailedEmail } from "./auto-top-up-failed.ts";
+export { renderConfirmEmailEmail } from "./confirm-email.ts";
 export { renderFeedbackEmail } from "./feedback.ts";
 export { renderFeedbackReplyEmail } from "./feedback-reply.ts";
 export { renderDeadLetterAlertEmail } from "./dead-letter-alert.ts";

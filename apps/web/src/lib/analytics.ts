@@ -1,8 +1,10 @@
 // PostHog in the dashboard. The landing site (apps/site/src/lib/analytics.ts) sends to the same
 // project.
 //
-// Nothing is stored in the browser, so there's no cookie banner: PostHog keeps its ID in memory,
-// and each page load starts anonymous until identify() ties it to the signed-in user's id.
+// Where the law doesn't ask for consent first (@relayrunner/posthog-proxy/browser), PostHog's ID is in a
+// cookie shared with the site, so identify() joins the pages someone read there, and what sent them,
+// to their account. Everywhere else nothing is stored in the browser, so there's no cookie banner:
+// the ID is in memory, and each page load starts anonymous until identify().
 //
 // Autocapture is off: the dashboard sends pageviews and a few named events (track()). The funnel steps
 // (signup, App install, machine connected, routed jobs, settings changes) come from the API, which
@@ -14,7 +16,13 @@
 // elsewhere sends nothing. Nothing is sent when the browser asks with Global Privacy Control, for
 // operators, or for anyone who turned analytics off in Settings › Profile.
 import type { CaptureResult, PostHog } from "posthog-js";
-import { analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
+import {
+  analyticsOff,
+  forgetVisitor,
+  privacySignal,
+  readCookiesAllowed,
+} from "@relayrunner/posthog-proxy/browser";
+import { ANALYTICS_DOMAINS, analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
 import { useRouter } from "@tanstack/react-router";
 import type { Session } from "@/lib/auth-client";
 
@@ -39,7 +47,10 @@ const SAFE_PARAMS = new Set([
   "p",
 ]);
 
-/** A dashboard URL with only SAFE_PARAMS' values kept, so no repo or people names leave it. */
+/**
+ * A URL with only SAFE_PARAMS' values kept, so no repo or people names leave the dashboard. The
+ * site's own addresses, such as the first page someone read, have none.
+ */
 export function scrubUrl(href: string): string {
   let url: URL;
   try {
@@ -47,6 +58,7 @@ export function scrubUrl(href: string): string {
   } catch {
     return href;
   }
+  if (ANALYTICS_DOMAINS.includes(url.hostname)) return href;
   for (const key of new Set(url.searchParams.keys())) {
     if (!SAFE_PARAMS.has(key)) url.searchParams.set(key, "");
   }
@@ -54,11 +66,25 @@ export function scrubUrl(href: string): string {
   return url.toString();
 }
 
-function scrub(event: CaptureResult | null): CaptureResult | null {
+// Every property that holds a page's address. $set_once has the first page's, for the person.
+const URL_PROPERTIES = [
+  "$current_url",
+  "$referrer",
+  "$prev_pageview_url",
+  "$session_entry_url",
+  "$session_entry_referrer",
+  "$initial_current_url",
+  "$initial_referrer",
+];
+
+export function scrub(event: CaptureResult | null): CaptureResult | null {
   if (!event) return event;
-  for (const key of ["$current_url", "$referrer", "$prev_pageview_url"]) {
-    const value = event.properties[key];
-    if (typeof value === "string") event.properties[key] = scrubUrl(value);
+  for (const properties of [event.properties, event.$set_once, event.properties.$set_once]) {
+    if (!properties) continue;
+    for (const key of URL_PROPERTIES) {
+      const value = properties[key];
+      if (typeof value === "string") properties[key] = scrubUrl(value);
+    }
   }
   return event;
 }
@@ -68,11 +94,10 @@ function scrub(event: CaptureResult | null): CaptureResult | null {
 // order once it's ready.
 let ready: Promise<PostHog> | undefined;
 let identified: string | undefined;
-// Global Privacy Control, or a signed-in operator or person who turned analytics off.
-const gpc = () =>
-  typeof navigator !== "undefined" &&
-  (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true;
-let blocked = gpc();
+// Global Privacy Control, analytics turned off in this browser, or a signed-in operator or person who
+// turned analytics off.
+const optedOut = () => privacySignal() || analyticsOff();
+let blocked = optedOut();
 let grouped: string | undefined;
 
 function whenIdle() {
@@ -88,24 +113,38 @@ function withPostHog(fn: (posthog: PostHog) => void) {
 
 export function startAnalytics() {
   if (ready || !analyticsEnabled(location.hostname, import.meta.env.PROD)) return;
+  if (blocked) return forgetVisitor();
   ready = whenIdle()
-    .then(() => import("posthog-js"))
-    .then(({ default: posthog }) => {
+    .then(() => Promise.all([import("posthog-js"), readCookiesAllowed()]))
+    .then(([{ default: posthog }, cookies]) => {
+      if (!cookies) forgetVisitor();
       posthog.init(POSTHOG_TOKEN, {
         api_host: "/ingest",
         ui_host: "https://us.posthog.com",
         defaults: "2026-08-30",
         autocapture: false,
-        persistence: "memory",
+        ...(cookies ? { cross_subdomain_cookie: true } : { persistence: "memory" }),
         person_profiles: "identified_only",
         disable_session_recording: true,
         disable_surveys: true,
-        // Checked per event, so turning analytics off stops them at once.
-        before_send: (event) => (blocked ? null : scrub(event)),
+        // Checked per event, so turning analytics off stops them at once, in another tab too.
+        before_send: (event) => {
+          if (!blocked && analyticsOff()) block();
+          return blocked ? null : scrub(event);
+        },
       });
       posthog.register({ app: import.meta.env.DEMO ? "demo" : "dashboard" });
       return posthog;
     });
+}
+
+/** Sends nothing more, and deletes the ID without letting this page's PostHog write it again. */
+function block() {
+  blocked = true;
+  withPostHog((posthog) => {
+    posthog.set_config({ disable_persistence: true });
+    forgetVisitor();
+  });
 }
 
 /**
@@ -119,10 +158,10 @@ export function identifyUser(user: Session["user"]) {
   if (!ready || identified === key) return;
   identified = key;
   if (off) {
-    blocked = true;
+    block();
     return;
   }
-  if (gpc()) return;
+  if (optedOut()) return;
   blocked = false;
   withPostHog((posthog) => posthog.identify(user.id));
 }
@@ -139,7 +178,7 @@ export function setWorkspace(workspace: { id: string }) {
 /** Stops sending right away, when someone turns analytics off in Settings › Profile. */
 export function stopAnalytics() {
   identified = undefined;
-  blocked = true;
+  block();
 }
 
 /** On sign-out: the next person in this browser starts as a new anonymous visitor. */
@@ -147,7 +186,7 @@ export function resetAnalytics() {
   if (!ready) return;
   identified = undefined;
   grouped = undefined;
-  blocked = gpc();
+  blocked = optedOut();
   withPostHog((posthog) => posthog.reset());
 }
 

@@ -272,6 +272,11 @@ export const ERRORS = {
     status: 502,
     message: "The email didn't go out. Nothing was recorded, so you can try again.",
   },
+  // Settings › Notifications' "Send to" (apps/api/src/notification-emails.ts)
+  EMAIL_LINK_LIMIT: {
+    status: 429,
+    message: "That's as many confirmation emails as we send in a day. Try again tomorrow.",
+  },
 
   // Stripe
   STRIPE_NOT_CONFIGURED: { status: 503, message: "Payments aren't set up yet." },

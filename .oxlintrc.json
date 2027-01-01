@@ -7,6 +7,18 @@
   },
   "overrides": [
     {
+      "files": [
+        "apps/api/src/durable-objects/router.ts",
+        "apps/api/src/durable-objects/pick-runner.ts",
+        "apps/api/src/routing/routing.ts"
+      ],
+      "rules": {
+        "complexity": ["error", { "max": 20 }],
+        "typescript/no-explicit-any": "error",
+        "typescript/no-non-null-assertion": "error"
+      }
+    },
+    {
       "files": ["providers/**"],
       "rules": {
         "no-restricted-imports": [

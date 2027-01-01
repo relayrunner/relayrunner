@@ -1251,8 +1251,15 @@
     {
       "idx": 178,
       "version": "6",
-      "when": 1798733241905,
-      "tag": "20270120000100_repo_activity",
+      "when": 1800489600000,
+      "tag": "20270121000000_notification_email",
+      "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "6",
+      "when": 1798775749560,
+      "tag": "20270121000100_repo_activity",
       "breakpoints": true
     }
   ]

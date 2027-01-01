@@ -1,0 +1,50 @@
+{
+  "$schema": "../schema/runners.json",
+  "source": "https://docs.house.dev/ci#sizes-and-prices",
+  "grid": [
+    {
+      "platform": "linux",
+      "runners": [
+        {
+          "label": "house-small"
+        },
+        {
+          "label": "house"
+        },
+        {
+          "label": "house-large"
+        },
+        {
+          "label": "house-xlarge"
+        }
+      ]
+    }
+  ],
+  "sizes": {
+    "house-small": {
+      "vcpus": 2,
+      "memoryGb": 4
+    },
+    "house": {
+      "vcpus": 4,
+      "memoryGb": 8
+    },
+    "house-large": {
+      "vcpus": 8,
+      "memoryGb": 16
+    },
+    "house-xlarge": {
+      "vcpus": 16,
+      "memoryGb": 32
+    }
+  },
+  "auto": {
+    "linux": {
+      "2": "house-small",
+      "4": "house",
+      "8": "house-large",
+      "16": "house-xlarge"
+    }
+  },
+  "quote": "house-small"
+}

@@ -71,6 +71,18 @@ Both show what's wrong, since when and how to fix it, to anyone in the workspace
 
 While 3 or more jobs couldn't find a runner in the past 24 hours, the dashboard's **Overview** page opens with a warning for everyone in the workspace. Like the email's subject, it leads with the most common cause and how many jobs it stopped, such as "GitHub-hosted was over its minutes limit, so 121 jobs couldn't run". When no single cause stopped at least half of the jobs, both only say how many couldn't run. The warning links to where you fix it and to the failed jobs. It goes away once fewer than 3 jobs have failed that way in the past 24 hours.
 
+## Send a workspace's emails to another address
+
+Emails go to your account's address, the one GitHub gave us when you signed up. If you own or admin a workspace, you can pick another one for it, such as your work address for your company's workspace:
+
+1. Open **Settings → Notifications** and find the workspace under **Send to**.
+2. Pick **Another address**, type it in and press **Send link**.
+3. Open the email we send there and confirm the address. The link works for a day.
+
+Until you confirm it, the workspace's emails keep going to your account's address. After that, its alerts, weekly CI digest and failed auto top-up notices go to the new one. You can pick a confirmed address for your other workspaces without another link.
+
+This only changes where your own emails go. New machine notices and other security emails always go to your account's address.
+
 ## Turn alerts off
 
 Each kind of email has its own switch in **Settings → Notifications**. If you own or admin more than one workspace, you can turn each one off per workspace. Every alert email also has an unsubscribe link for that workspace. An [AI agent](/docs/reference/mcp) with Allow changes on can change these for you too, one workspace at a time.

@@ -14,8 +14,26 @@ export type NotificationSetting = {
   workspaces?: WorkspaceNotification[];
 };
 
+/**
+ * The address the user picked for one workspace's emails. Until it's confirmed, and for a workspace
+ * without one, emails go to the account's address.
+ */
+export type SendTo = { workspaceId: string; email: string; confirmed: boolean };
+
+/** `sendTo` is missing while the API is older than this dashboard. */
 export function listNotifications() {
-  return api<{ notifications: NotificationSetting[] }>("/me/notifications");
+  return api<{ notifications: NotificationSetting[]; sendTo?: SendTo[] }>("/me/notifications");
+}
+
+/**
+ * Picks the address for one workspace's emails, or the account's with null. A new address gets a
+ * confirmation link, and picking it again sends another.
+ */
+export function pickSendTo(workspaceId: string, email: string | null) {
+  return api<unknown>(`/me/notification-emails/${encodeURIComponent(workspaceId)}`, {
+    method: "PUT",
+    body: JSON.stringify({ email }),
+  });
 }
 
 /** Turns an email on or off: for one workspace with `workspaceId`, otherwise for all of them. */

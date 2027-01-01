@@ -13,7 +13,9 @@ import { agentMayChooseEmail } from "../auth/agent-auth.ts";
 import { createDb, schema } from "../db/index.ts";
 import { requireUser } from "../middleware/session.ts";
 import { isNotificationType, NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
+import { pickEmail } from "../notification-emails.ts";
 import {
+  emailChoices,
   managesWorkspace,
   notificationSettings,
   notificationTypesFor,
@@ -25,6 +27,9 @@ import { log } from "../log.ts";
 
 // With a workspace, the choice for that workspace only (emails about a workspace).
 const NotificationBody = z.object({ enabled: z.boolean(), workspaceId: z.string().optional() });
+
+// Where one workspace's emails go: an address, or null for the account's own.
+const SendToBody = z.object({ email: z.string().trim().pipe(z.email().max(254)).nullable() });
 
 // The versions the dashboard showed, so the record is what the person actually read.
 const LegalBody = z.object({ terms: z.string(), privacy: z.string() });
@@ -71,11 +76,16 @@ export const meRoutes = new Hono<AppEnv>()
     c.json({ user: c.var.user, ...(c.var.agent && { agent: c.var.agent }) }),
   )
   // The emails the user can turn on or off (src/notifications.ts), and whether each is on. An agent
-  // sees only the workspaces its grant covers.
+  // sees only the workspaces its grant covers. `sendTo` is where each workspace's emails go, for the
+  // workspaces with an address of their own.
   .get("/notifications", requireUser, async (c) => {
-    const notifications = await notificationSettings(createDb(c.env.DB), c.var.user!);
     const { agent } = c.var;
-    if (!agent) return c.json({ notifications });
+    const db = createDb(c.env.DB);
+    const [notifications, sendTo] = await Promise.all([
+      notificationSettings(db, c.var.user!),
+      agent ? [] : emailChoices(db, c.var.user!.id),
+    ]);
+    if (!agent) return c.json({ notifications, sendTo });
     const granted = new Set(agent.workspaces.map(({ id }) => id));
     return c.json({
       notifications: notifications.map((setting) =>
@@ -107,6 +117,19 @@ export const meRoutes = new Hono<AppEnv>()
     }
     await setWorkspaceNotification(db, c.var.user!.id, workspaceId, type, enabled);
     return c.json({ type, workspaceId, enabled });
+  })
+  // Picks the address one workspace's emails go to. A new one gets a confirmation link, and picking
+  // it again while it waits sends another. Agents can't (AGENT_WRITE_ROUTES).
+  .put("/notification-emails/:workspaceId", requireUser, async (c) => {
+    const parsed = SendToBody.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      throw new AppError("INVALID_REQUEST", { message: "Enter a full email address." });
+    }
+    const workspaceId = c.req.param("workspaceId");
+    const db = createDb(c.env.DB);
+    const user = c.var.user!;
+    if (!(await managesWorkspace(db, user.id, workspaceId))) throw new AppError("NOT_FOUND");
+    return c.json(await pickEmail(c.env, db, user, workspaceId, parsed.data.email));
   })
   // Agreeing to the Terms of Service and Privacy Policy (apps/web/src/routes/agree.tsx). Only the
   // current versions: a page left open across a change gets `outdated` and shows the new ones.

@@ -82,6 +82,8 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   spend_installation: "own",
   notification_setting: "own",
   notification_workspace_setting: "own",
+  notification_email: "own",
+  notification_email_link: "own",
   // Its bot tokens and webhooks are sealed with production's key.
   chat_channel: "own",
   chat_failed_job: "own",

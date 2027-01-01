@@ -74,6 +74,8 @@ Each workflow run goes out as an OpenTelemetry trace that Honeycomb, Grafana, Ax
 
 ## Agents
 
+[Set up runner failover](${abs("/solutions/github-actions-runner-failover")}) to send new jobs elsewhere when GitHub reaches your configured limit or its queue backs up. Jobs already waiting on GitHub-hosted runners stay there.
+
 [Choose a task for your agent](${abs("/docs/get-started/agents.md")}) or [audit CI costs](${abs("/docs/guides/ci-cost-audit.md")}) before installing anything.
 
 Connect the [MCP server](${abs("/docs/reference/mcp")}) to Claude, Cursor or VS Code. Your agent sees your runners, runs, failures and usage. Where you allow it, it can also change the runner order, pause a runner or set a job's size.

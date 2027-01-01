@@ -56,7 +56,11 @@ Public repos can use relays to choose between hosted providers, and optimized ch
 
 ## Does it work on Windows?
 
-Not yet. Machines can be macOS or Linux, on x64 or ARM64.
+You can route jobs to [hosted Windows runners](/docs/reference/relay-inputs) with `os: windows` or a Windows runner label. To connect your own machine with `relayrunner connect`, use macOS or Linux on x64 or ARM64. The machine agent doesn't run on Windows.
+
+## Can GitHub Actions fall back to another runner when GitHub is at capacity?
+
+Yes. [Set a job limit or wait threshold](/docs/guides/github-actions-capacity) on GitHub-hosted and allow a second runner. New jobs can use that runner. Jobs already waiting on GitHub-hosted stay there. [Queued job recovery](/docs/guides/queue-recovery) works differently for third-party providers.
 
 ## Can I use it with GitHub Enterprise Server?
 

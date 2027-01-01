@@ -260,6 +260,15 @@ describe("ProviderTakeover", () => {
     expect(providerMissed).not.toHaveBeenCalled();
   });
 
+  test("a test job of one Balance provider is ended with the reason, and its relay isn't re-run", async () => {
+    await takeover.start({ ...work, key: "mock", failed: "the provider refused it", only: true });
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    expect(runner.complete.mock.lastCall![2].error).toContain("the provider refused it");
+    expect(state.data.get("phase")).toBe("takeover");
+    expect(github.rerunJob).not.toHaveBeenCalled();
+  });
+
   const endAndRerun = async () => {
     await takeover.start(work);
     github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });

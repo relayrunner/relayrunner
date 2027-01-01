@@ -1,0 +1,66 @@
+---
+import SolutionPage from "../../layouts/SolutionPage.astro";
+---
+
+<SolutionPage
+  slug="github-actions-runner-failover"
+  title="GitHub Actions runner failover"
+  description="Send new GitHub Actions jobs to another runner when GitHub reaches your job limit or its queue backs up. See which queued jobs can move."
+  heading="Fall back to another runner when GitHub is at capacity."
+  command="npx relayrunner init"
+  close={{
+    heading: "Try failover on one job.",
+    body: "Pick a job that can run on both providers. Check the proposed workflow change before you commit it.",
+    steps: [{ label: "Choose a job in your repository", command: "npx relayrunner init" }],
+  }}
+>
+  <Fragment slot="lede">
+    Keep GitHub-hosted runners first. When you reach your configured limit or jobs wait too long,
+    the Router sends new GitHub Actions jobs to your next eligible runner. Jobs already in GitHub's hosted queue stay there.
+  </Fragment>
+  <div class="sol-card" slot="visual">
+    <div class="sol-card-head"><b>Example · Linux tests</b><span>Job 21</span></div>
+    <div class="sol-card-body">
+      <div class="sol-lane">
+        <img src="/providers/github.svg" alt="" width="30" height="30" />
+        <span><b>GitHub-hosted</b><small>20 of 20 jobs</small></span>
+        <em>At limit</em>
+      </div>
+      <div class="sol-lane on">
+        <img src="/providers/blacksmith.svg" alt="" width="30" height="30" />
+        <span><b>Blacksmith</b><small>Linux x64</small></span>
+        <em>Job 21</em>
+      </div>
+    </div>
+  </div>
+  <section class="sol-band" aria-labelledby="setup">
+    <div class="wrap">
+      <h2 id="setup">How do I set up automatic runner failover?</h2>
+      <ol class="sol-steps">
+        <li>
+          <h3>Choose two runners</h3>
+          <p>Add a relay to a portable job. Allow GitHub and a second provider that can run the same steps. Put GitHub first on the Router page.</p>
+        </li>
+        <li>
+          <h3>Set a capacity rule</h3>
+          <p>Choose <strong>Limit running jobs</strong> if you know your ceiling. With a limit of 20 jobs, the next job can use Blacksmith while all 20 places are taken.</p>
+        </li>
+        <li>
+          <h3>Check the decision</h3>
+          <p>Open Activity and select <strong>Show why</strong>. Check which limit the job hit and where it ran. Once a place opens, the next eligible job can use GitHub again.</p>
+        </li>
+      </ol>
+      <a class="feature-link" href="/docs/guides/github-actions-capacity">Configure and test a fallback →</a>
+    </div>
+  </section>
+  <section class="section wrap">
+    <h2>What if GitHub slows down below my limit?</h2>
+    <p class="body">Turn on <strong>Skip when jobs wait</strong>. If you choose ten minutes, three eligible jobs must each wait longer than ten minutes before new jobs skip GitHub. If no other runner can take the job, it can still queue on GitHub.</p>
+    <a class="feature-link" href="/docs/concepts/runner-order#skip-a-step-when-jobs-wait">See which jobs count →</a>
+  </section>
+  <section class="section wrap">
+    <h2>Can a job already in the queue switch runners?</h2>
+    <p class="body">A job waiting on a GitHub-hosted runner keeps its place. If a third-party provider fails to pick up an eligible routed job, the Router can end that attempt and re-run its relay after the run finishes. Work already running stays on its runner.</p>
+    <a class="feature-link" href="/docs/guides/queue-recovery">Check whether your job can recover →</a>
+  </section>
+</SolutionPage>

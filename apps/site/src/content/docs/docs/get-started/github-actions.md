@@ -64,11 +64,15 @@ The relay job finishes in about a second without a runner, so it uses no minutes
 
 ## Matrix jobs
 
-A matrix can run on hosted providers, with each leg routed by itself, or on your own runners. See [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs) for which setup to use.
+Use `count` to route each matrix leg separately on hosted providers. To run a matrix on your own runners, put their labels directly in `runs-on` without a relay. See [Matrix jobs](/docs/reference/relay-inputs#matrix-jobs) for which setup to use.
+
+## Windows jobs
+
+Use a [hosted Windows label](/docs/reference/relay-inputs) or request `os: windows`. The machine agent for connecting your own computer requires macOS or Linux.
 
 ## What you can't route yet
 
-- **Reusable workflows.** They choose their own runner.
+- **Calls to reusable workflows.** The called workflow sets `runs-on`. To route a job inside it, change that workflow where it selects the runner.
 - **GitHub Enterprise Server.**
 - **Public repos on your machines.** Public repos can still route between hosted providers.
 

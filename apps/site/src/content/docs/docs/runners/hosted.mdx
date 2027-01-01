@@ -30,7 +30,7 @@ For a job already on a hosted provider, `relayrunner init` writes what the job n
 
 A provider's step always takes a job that names one of its labels. There's no way to see a provider's capacity, so steps below it only run for jobs that don't name one. A common order is your machines, then a hosted provider, then GitHub-hosted.
 
-Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog and bead for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox, Lizard and Zipline for personal accounts.
+Unlike machines, hosted providers also run public repos' jobs. The Router skips a provider where it would refuse the job: BerryBox, Jog, bead and House for public repos, Boat for public repos its account doesn't allow, and StarSling, Monk CI, Latchkey, BerryBox, Lizard and Zipline for personal accounts.
 
 ## The providers
 
@@ -64,6 +64,7 @@ Unlike machines, hosted providers also run public repos' jobs. The Router skips 
 | bead        | `bead`       |
 | Quiet Robot | `quietrobot` |
 | Zipline     | `zipline`    |
+| House       | `house`      |
 
 Each provider's card shows the list price of its example runner, and its page under [Integrations](/integrations) lists every size with its price.
 
@@ -159,7 +160,7 @@ Jog runs Linux x64 on Ubuntu 24.04 in five sizes with 4 GB a vCPU: `jog-2vcpu` (
 
 <Provider id="heaven" />
 
-Heaven runs Linux x64 on Ubuntu 24.04 with Docker in four sizes with 4 GB of memory and 50 GB of disk a vCPU: `heaven-2vcpu-ubuntu-2404`, `-4vcpu-`, `-8vcpu-` and `-16vcpu-`, on a fresh Heaven Computer that's deleted when the job ends. You pay only while jobs run: each job gets a pool Heaven makes for it, at $0.04 an hour per 2 vCPU, billed per second with a minute at least, and your balance must hold an hour of the job's price when it starts. The first job in a pool takes about 20 seconds to start; a pool of your own with runners waiting starts jobs in about a second, and you pay for it whether jobs run or not. To set it up, run `heaven runner connect` with your GitHub organization and have an owner approve the link, which installs the Heaven Runners GitHub App. A personal account installs the Heaven GitHub App on its repos and connects with its username instead.
+Heaven runs Linux x64 on Ubuntu 24.04 with Docker in three sizes: `heaven-small` (2 vCPU, 4 GB of memory and 25 GB of disk), `heaven-medium` (4 vCPU, 8 GB and 50 GB) and `heaven-large` (8 vCPU, 16 GB and 100 GB). Each job gets a fresh VM that's deleted when the job ends, billed per second from prepaid credit while it runs. To set it up, open **GitHub Actions** › **GitHub Access** in a Heaven project, choose **Run CI jobs on Heaven** and connect GitHub for your organization or personal account. An organization needs an administrator's approval and a GitHub plan with custom runner groups. In a public repo, Heaven runs pull requests from forks once it has run a job from the repo itself, such as a push.
 
 <Provider id="tuist" />
 
@@ -180,6 +181,10 @@ Quiet Robot runs Linux x64 with Docker, each job on a fresh microVM, billed per 
 <Provider id="zipline" />
 
 Zipline runs Linux x64 on Ubuntu 24.04 with Docker in nine sizes: `zipline-2vcpu`, then 4, 8, 16, 24, 28, 32, 48 and 64 vCPU, with 4 GB of memory a vCPU. A bare `zipline` is the 2 vCPU size. Add `-ubuntu-2204` or `-ubuntu-2604` after the size for another Ubuntu version. Every size costs the same per vCPU-minute, billed by the millisecond. Each month starts with 12,000 free vCPU-minutes, which are 6,000 minutes on 2 vCPU. Once they're used, new jobs wait until your organization adds a card. Zipline runs organizations' repos only for now. To set it up, sign in to Zipline with GitHub and choose the repositories it may serve.
+
+<Provider id="house" />
+
+House runs Linux x64 on Ubuntu 24.04 with Docker, each job in a fresh VM that's deleted when the job ends, billed by the second. The sizes are `house-small` (2 vCPU), bare `house` (4), `house-large` (8) and `house-xlarge` (16), with 2 GB of memory a vCPU. CI needs the $20 plan or higher, whose price comes back as credit, and isn't part of the free trial. `house-large` needs the $100 plan and `house-xlarge` the $250 plan. Add `/from=<snapshot>` to start from a saved snapshot (saving one needs the $100 plan or higher), or `/debug` to keep the VM for 30 minutes after a job fails. Organizations and personal accounts. House leaves public repos' jobs waiting unless you turn them on there, so the Router skips it for public repos.
 
 ## Good to know
 

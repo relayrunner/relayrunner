@@ -23,11 +23,12 @@ import {
   stripeClient,
 } from "@relayrunner/billing";
 import type { AutoTopUp } from "@relayrunner/api-types";
-import { and, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, eq, gte, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { createDb, schema, type Db } from "./db/index.ts";
 import type { Env } from "./env.ts";
 import { existingUser, writeCredit } from "./balance.ts";
 import { sendEmail } from "./email.ts";
+import { workspaceManagerEmails } from "./notifications.ts";
 import { spendableMicros } from "./holds.ts";
 import { log } from "./log.ts";
 import { stripeCustomerId } from "./stripe-customer.ts";
@@ -504,18 +505,9 @@ async function recordFailure(
     .where(eq(schema.workspace.id, workspaceId))
     .limit(1);
   if (!workspace) return;
-  const managers = await db
-    .select({ email: schema.user.email })
-    .from(schema.workspaceMember)
-    .innerJoin(schema.user, eq(schema.user.id, schema.workspaceMember.userId))
-    .where(
-      and(
-        eq(schema.workspaceMember.workspaceId, workspaceId),
-        inArray(schema.workspaceMember.role, ["owner", "admin"]),
-      ),
-    );
+  const managers = await workspaceManagerEmails(db, workspaceId);
   await Promise.all(
-    managers.map(({ email }) =>
+    managers.map((email) =>
       sendEmail(env, {
         to: email,
         template: "auto-top-up-failed",

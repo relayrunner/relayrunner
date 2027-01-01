@@ -6,6 +6,9 @@
  * host.
  */
 
+import { CHOICE_PATH, choiceResponse } from "./choice.ts";
+import { REGION_PATH, regionResponse } from "./region.ts";
+
 export const INGEST_PREFIX = "/ingest";
 const API_HOST = "us.i.posthog.com";
 const ASSETS_HOST = "us-assets.i.posthog.com";
@@ -30,16 +33,23 @@ export function postHogUrl(url: URL): URL {
 
 /**
  * Sends the request on to PostHog. Our cookies (the dashboard's session among them) stay behind,
- * and PostHog gets the visitor's IP for geolocation instead of Cloudflare's.
+ * and PostHog gets the visitor's IP for geolocation instead of Cloudflare's. REGION_PATH and
+ * CHOICE_PATH are ours, so they're answered here.
  */
-export function proxyPostHog(request: Request, fetcher: typeof fetch = fetch): Promise<Response> {
+export async function proxyPostHog(
+  request: Request,
+  fetcher: typeof fetch = fetch,
+): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === REGION_PATH) return regionResponse(request);
+  if (url.pathname === CHOICE_PATH) return choiceResponse(request);
   const headers = new Headers(request.headers);
   headers.delete("cookie");
   headers.delete("host");
   const ip = request.headers.get("cf-connecting-ip");
   if (ip) headers.set("x-forwarded-for", ip);
   const hasBody = request.method !== "GET" && request.method !== "HEAD";
-  return fetcher(postHogUrl(new URL(request.url)), {
+  return fetcher(postHogUrl(url), {
     method: request.method,
     headers,
     body: hasBody ? request.body : null,

@@ -21,12 +21,14 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 export const monthYear = (value: string) =>
   `${MONTHS[Number(value.slice(5, 7)) - 1]} ${value.slice(0, 4)}`;
 
-const regionOf = (c: ProviderCompliance) =>
+const regionOf = (c: Partial<ProviderCompliance>) =>
   c.region === "other" ? c.regionOther : c.region?.toUpperCase();
 
-/** What the provider has told us, row by row. Ones it hasn't answered are left out. */
-function factRows(c: ProviderCompliance | undefined): [string, ReactNode][] {
-  if (!c) return [];
+/**
+ * What the provider has told us, row by row. A row it hasn't answered has no value and shows as
+ * Unknown, so a missing answer doesn't read as the provider not having it.
+ */
+function factRows(c: Partial<ProviderCompliance> = {}): [string, ReactNode][] {
   const links = (
     [
       ["Privacy", c.privacyPolicyUrl],
@@ -34,7 +36,7 @@ function factRows(c: ProviderCompliance | undefined): [string, ReactNode][] {
       ["Data", c.dataPolicyUrl],
     ] as const
   ).filter(([, href]) => href);
-  const rows: [string, ReactNode][] = [
+  return [
     ["Operating since", c.operatingSince && monthYear(c.operatingSince)],
     ["SOC 2", c.soc2 && SOC2[c.soc2]],
     ["Zero data retention", c.zeroDataRetention && (c.zeroDataRetention === "yes" ? "Yes" : "No")],
@@ -58,7 +60,6 @@ function factRows(c: ProviderCompliance | undefined): [string, ReactNode][] {
       ),
     ],
   ];
-  return rows.filter(([, value]) => value);
 }
 
 /** The blue check beside a verified provider's name. */
@@ -86,16 +87,14 @@ function TrustCard({ provider }: { provider: CatalogProvider }) {
           "Community runner cloud"
         )}
       </div>
-      {rows.length > 0 && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">
-          {rows.map(([label, value]) => (
-            <div key={label} className="contents">
-              <dt className="text-muted-foreground">{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      )}
+      <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-1.5 text-sm">
+        {rows.map(([label, value]) => (
+          <div key={label} className="contents">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd>{value || <span className="text-muted-foreground">Unknown</span>}</dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }

@@ -243,7 +243,9 @@ function LineLegend({ lines, className }: { lines: Line[]; className?: string })
 // Round steps for an axis of times: seconds, then minutes.
 const TIME_STEPS = [1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600].map((s) => s * 1000);
 const timeStep = (max: number) => TIME_STEPS.find((s) => s * 4 >= max) ?? Math.ceil(max / 4);
-const timeAxis = (ms: number) => (ms < 60_000 ? `${ms / 1000}s` : `${Math.round(ms / 60_000)}m`);
+// A 30-second step lands on half minutes ("1.5m"), which whole minutes would name twice.
+const timeAxis = (ms: number) =>
+  ms < 60_000 ? `${ms / 1000}s` : `${Math.round(ms / 6_000) / 10}m`;
 
 // Money steps for an axis: 1, 2, 5, 10, 20, 50, ... dollars.
 function moneyStep(max: number) {

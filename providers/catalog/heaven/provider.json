@@ -2,15 +2,15 @@
   "$schema": "../schema/provider.json",
   "id": "heaven",
   "name": "Heaven",
-  "summary": "Linux x64 runners for GitHub Actions on a fresh Heaven Computer per job, billed per second while jobs run.",
-  "labels": "heaven-<n>vcpu-ubuntu-2404",
-  "example": "heaven-4vcpu-ubuntu-2404",
-  "setup": "Sign up for Heaven and add funds, then run heaven runner connect with your GitHub organization or username. An organization approves the link it shows and installs the Heaven Runners GitHub App; a personal account installs the Heaven GitHub App on its repos.",
+  "summary": "Linux x64 runners for GitHub Actions, a fresh Ubuntu 24.04 VM per job, billed per second.",
+  "labels": "heaven-small, -medium, -large",
+  "example": "heaven-medium",
+  "setup": "Sign up for Heaven and add funds. In your project, open GitHub Actions › GitHub Access, choose Run CI jobs on Heaven and connect GitHub for your organization or personal account.",
   "dashboardUrl": "https://heaven.dev",
   "docsUrl": "https://heaven.dev/docs/github-actions-runners",
   "hidden": true,
   "billedBySecond": {
-    "source": "https://heaven.dev/docs/github-actions"
+    "source": "https://heaven.dev/docs/spending"
   },
   "routing": {
     "labelPrefixes": ["heaven-"],

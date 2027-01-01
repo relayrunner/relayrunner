@@ -54,8 +54,8 @@ describe("labelForSize", () => {
     ["jog", 6, "jog-8vcpu"],
     ["jog", 32, "jog-32vcpu"],
     ["jog", 64, null],
-    ["heaven", 2, "heaven-2vcpu-ubuntu-2404"],
-    ["heaven", 6, "heaven-8vcpu-ubuntu-2404"],
+    ["heaven", 2, "heaven-small"],
+    ["heaven", 6, "heaven-large"],
     ["heaven", 16, null],
     ["heaven", 32, null],
     ["tuist", 2, "tuist-linux"],
@@ -74,6 +74,10 @@ describe("labelForSize", () => {
     ["zipline", 20, "zipline-24vcpu-ubuntu-2404"],
     ["zipline", 64, "zipline-64vcpu-ubuntu-2404"],
     ["zipline", 96, null],
+    ["house", 2, "house-small"],
+    ["house", 4, "house"],
+    ["house", 16, "house-xlarge"],
+    ["house", 32, null],
     ["github", 2, "ubuntu-24.04"],
     ["github", 1, "ubuntu-slim"],
     ["github", 4, null],
@@ -215,6 +219,7 @@ describe("labelForShape", () => {
       "bead",
       "quietrobot",
       "zipline",
+      "house",
     ] as const)
       for (const vcpus of [1, 2, 4, 8, 16, 32, 64]) {
         const label = labelForShape(provider, platform, vcpus, { runId: 1 });

@@ -1,18 +1,17 @@
+import { testRoute } from "./testing-route.ts";
 import { describe, expect, test } from "vitest";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
 import type { AccountUsage } from "@relayrunner/api-types";
 import {
   billingRefused,
   budgetSpent,
-  budgetSpentOrder,
   freeOnGitHub,
   noteRefusal,
   REFUSAL_TRIAL_MS,
   refusalGate,
-  refusedOrder,
 } from "./github-refusals.ts";
 import { FIRST_BACKOFF_MS, MAX_BACKOFF_MS } from "./backoff.ts";
-import { decideRoute, type MachinePick, noRunnerReason, waitsForMachine } from "./routing.ts";
+import { type MachinePick, noRunnerReason, waitsForMachine } from "./routing.ts";
 
 const MESSAGE =
   "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section of your settings";
@@ -96,7 +95,10 @@ describe("decideRoute while GitHub refuses the account's jobs", () => {
   const order: RunnerOrder = { steps: [{ key: "github" }, { key: "machine" }] };
 
   test("GitHub steps pass the job on", async () => {
-    const decision = await decideRoute(refusedOrder(order, refused), job, async () => "rr-1");
+    const decision = await testRoute(order, job, {
+      githubRefused: refused,
+      pickMachine: async () => "rr-1",
+    });
     expect(decision).toMatchObject({
       runner: "rr-1",
       step: "machine",
@@ -105,7 +107,7 @@ describe("decideRoute while GitHub refuses the account's jobs", () => {
   });
 
   test("with nowhere else to go, the job fails with why", async () => {
-    const decision = await decideRoute(refusedOrder(order, refused), job, async () => null);
+    const decision = await testRoute(order, job, { githubRefused: refused });
     expect(decision.runner).toBeNull();
     expect(noRunnerReason(job, decision.skipped)).toContain("GitHub is refusing");
   });
@@ -143,12 +145,11 @@ describe("a GitHub account past its minutes and budget", () => {
     private: true,
   };
   const walk = (pick: MachinePick, github: object = {}) =>
-    decideRoute(
-      budgetSpentOrder({ steps: [{ key: "github", ...github }, { key: "machine" }] }, spent),
-      job,
-      async () => pick,
-      async () => usage(),
-    );
+    testRoute({ steps: [{ key: "github", ...github }, { key: "machine" }] }, job, {
+      githubBudget: spent,
+      pickMachine: async () => pick,
+      githubUsage: async () => usage(),
+    });
   const skip = { key: "github", reason: "github_budget_spent", githubBudget: spent };
 
   test("passes its jobs to another runner that can take them", async () => {
@@ -156,7 +157,11 @@ describe("a GitHub account past its minutes and budget", () => {
   });
 
   test("waits for a full machine rather than go to GitHub", async () => {
-    const decision = await walk({ full: [{ machine: "mini", running: 1, slots: 1 }] });
+    const decision = await walk({
+      reason: "machine_full",
+      machineIds: ["mini"],
+      full: [{ machine: "mini", running: 1, slots: 1 }],
+    });
     expect(waitsForMachine(decision)).toBe(true);
     expect(noRunnerReason(job, decision.skipped)).toContain(
       "acme has used its 2,000 included minutes, and its $0 GitHub budget stops more",

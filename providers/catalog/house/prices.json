@@ -1,0 +1,74 @@
+{
+  "$schema": "../schema/prices.json",
+  "version": 2,
+  "prices": [
+    {
+      "rate": "small",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.00175",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 2,
+        "memory_gib": 4
+      },
+      "labels": ["house-small"],
+      "from": "2026-12-23",
+      "source": "https://house.dev/pricing",
+      "note": "Billed by the second. Needs House's $20 plan or higher."
+    },
+    {
+      "rate": "default",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.0035",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 4,
+        "memory_gib": 8
+      },
+      "labels": ["house"],
+      "from": "2026-12-23",
+      "source": "https://house.dev/pricing",
+      "note": "Billed by the second. Needs House's $20 plan or higher."
+    },
+    {
+      "rate": "large",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.007",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 8,
+        "memory_gib": 16
+      },
+      "labels": ["house-large"],
+      "from": "2026-12-23",
+      "source": "https://house.dev/pricing",
+      "note": "Billed by the second. Needs House's $100 plan or higher."
+    },
+    {
+      "rate": "xlarge",
+      "item": "machine",
+      "basis": "fixed",
+      "unit": "machine_minute",
+      "price_usd": "0.01944",
+      "shape": {
+        "os": "linux",
+        "arch": "x64",
+        "cpus": 16,
+        "memory_gib": 32
+      },
+      "labels": ["house-xlarge"],
+      "from": "2026-12-23",
+      "source": "https://house.dev/pricing",
+      "note": "Billed by the second. Needs House's $250 plan or higher."
+    }
+  ]
+}
