@@ -5,6 +5,24 @@
       "name": "Free trial",
       "feeUsd": 0,
       "included": "5,000 min for 14 days",
+      "allowances": [
+        {
+          "minutes": 5000,
+          "unit": "vcpu",
+          "every": "once",
+          "card": false,
+          "quotes": [
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "The Monk CI free plan gives you 5,000 build minutes for 14 days"
+            },
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "No credit card is required."
+            }
+          ]
+        }
+      ],
       "trial": true
     },
     {
@@ -14,7 +32,19 @@
       "allowances": [
         {
           "minutes": 5000,
-          "unit": "vcpu"
+          "unit": "vcpu",
+          "every": "month",
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "Pro includes 5,000 build minutes every month."
+            },
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "On Pro and Max, builds continue beyond the allowance and extra usage is billed at the applicable runner rate."
+            }
+          ]
         }
       ]
     },
@@ -25,7 +55,19 @@
       "allowances": [
         {
           "minutes": 20000,
-          "unit": "vcpu"
+          "unit": "vcpu",
+          "every": "month",
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "Max includes 20,000 each month for $100"
+            },
+            {
+              "page": "https://monkci.com/pricing",
+              "text": "On Pro and Max, builds continue beyond the allowance and extra usage is billed at the applicable runner rate."
+            }
+          ]
         }
       ]
     },
@@ -40,5 +82,5 @@
   "connectUrl": "https://app.monkci.com",
   "trialDays": 14,
   "source": "https://monkci.com/pricing",
-  "checked": "2026-12-17"
+  "checked": "2027-01-01"
 }
