@@ -6,13 +6,16 @@ export async function withTimeLimit<T>(
   work: (signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const controller = new AbortController();
-  const timedOut = new Promise<never>((_, reject) =>
-    controller.signal.addEventListener("abort", () => reject(controller.signal.reason)),
-  );
-  const timer = setTimeout(
-    () => controller.abort(new Error(`${what} didn't answer within ${Math.round(ms / 1000)}s`)),
-    ms,
-  );
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timedOut = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      // Before the abort, so this error wins over the one the abort gives `work`.
+      reject(new Error(`${what} didn't answer within ${Math.round(ms / 1000)}s`));
+      // Without a reason: workerd reports a custom one as an uncaught error when it aborts a fetch
+      // with a body, which fails the whole invocation even though the caller catches it.
+      controller.abort();
+    }, ms);
+  });
   try {
     return await Promise.race([work(controller.signal), timedOut]);
   } finally {
