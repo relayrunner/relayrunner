@@ -7,6 +7,7 @@ import {
 } from "@relayrunner/email/catalog";
 import { ChatChannelsCard } from "@/components/chat-channels";
 import { PageHeader } from "@/components/page-header";
+import { SendToCard } from "@/components/send-to";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { errorText } from "@/lib/api";
 import { listChatChannels } from "@/lib/chat-channels";
@@ -20,11 +21,11 @@ import { canManage } from "@/lib/roles";
 
 export const Route = createFileRoute("/_authed/_workspace/settings/notifications")({
   loader: async () => {
-    const [{ notifications }, { channels }] = await Promise.all([
+    const [{ notifications, sendTo }, { channels }] = await Promise.all([
       listNotifications(),
       listChatChannels(),
     ]);
-    return { notifications, channels };
+    return { notifications, sendTo, channels };
   },
   component: NotificationSettingsPage,
 });
@@ -34,12 +35,15 @@ type KnownSetting = NotificationSetting & { type: NotificationType };
 function NotificationSettingsPage() {
   const { user, current } = Route.useRouteContext();
   const { workspace } = current;
-  const { notifications, channels } = Route.useLoaderData();
+  const { notifications, sendTo, channels } = Route.useLoaderData();
   // The API lists them in order, operator alerts only for operators; a type this build doesn't know
   // yet is left out.
   const known = notifications.filter((n): n is KnownSetting => isNotificationType(n.type));
   const yours = known.filter((n) => !n.operator);
   const operator = known.filter((n) => n.operator);
+  // Every email about a workspace lists the same ones: those the person owns or admins.
+  const workspaces = known.find((n) => n.workspaces)?.workspaces ?? [];
+  const canPick = sendTo !== undefined && workspaces.length > 0;
 
   return (
     <section>
@@ -55,9 +59,10 @@ function NotificationSettingsPage() {
         />
         <EmailCard
           title="Email"
-          description={`Only you get these, at ${user.email}. Security emails always send.`}
+          description={`Only you get these${canPick ? "" : `, at ${user.email}`}. Security emails always send.`}
           settings={yours}
         />
+        {canPick && <SendToCard account={user.email} workspaces={workspaces} sendTo={sendTo} />}
         {operator.length > 0 && (
           <EmailCard
             title="Operator alerts"

@@ -4,7 +4,7 @@ import type { AutoJob } from "@relayrunner/api-types";
 import { NOTIFICATION_TYPES } from "@relayrunner/email/catalog";
 import { DEFAULT_RETRY_SETTINGS, type RetrySettings } from "@relayrunner/runner-order";
 import type { ConnectedAgent } from "../agents.ts";
-import type { NotificationSetting } from "../notifications.ts";
+import type { NotificationSetting, SendTo } from "../notifications.ts";
 import { sampleAutoJobs } from "./router-setup.ts";
 
 const DAY_MS = 86_400_000;
@@ -85,4 +85,15 @@ export function setSampleNotification(type: string, enabled: boolean, workspaceI
     return { ...each, enabled: workspaceId ? each.enabled : enabled, workspaces };
   });
   return { type, enabled };
+}
+
+// Where each workspace's emails go. Nothing is sent, so a new address stays unconfirmed.
+let sendTo: SendTo[] = [];
+export const sampleSendTo = () => sendTo;
+export function pickSampleSendTo(workspaceId: string, email: string | null) {
+  sendTo = sendTo.filter((each) => each.workspaceId !== workspaceId);
+  if (email === null) return { workspaceId, email };
+  const picked = { workspaceId, email, confirmed: false };
+  sendTo = [...sendTo, picked];
+  return picked;
 }

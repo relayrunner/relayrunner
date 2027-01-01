@@ -74,7 +74,9 @@ import {
   sampleAgents,
   sampleAi,
   sampleAutoJobSettings,
+  pickSampleSendTo,
   sampleNotifications,
+  sampleSendTo,
   sampleRetries,
   sampleSkipping,
   setSampleAgentChanges,
@@ -551,7 +553,10 @@ const ANSWERS: [RegExp, Answer][] = [
         ? { ...allFlags(false), ...Object.fromEntries(DEMO_FLAGS.map((key) => [key, true])) }
         : allFlags(true),
   ],
-  [/^\/me\/notifications$/, () => ({ notifications: sampleNotifications() })],
+  [
+    /^\/me\/notifications$/,
+    () => ({ notifications: sampleNotifications(), sendTo: sampleSendTo() }),
+  ],
   [/^\/agents$/, () => sampleAgents()],
   // `localStorage["rr-status-preview"] = "degraded"` (or downtime, maintenance) previews the banner,
   // and "github" previews an upstream GitHub Actions outage.
@@ -604,6 +609,10 @@ const CHANGES: [RegExp, Change][] = [
   [
     /^\/agents\/([^/]+)\/changes$/,
     ({ enabled }, _query, _method, [id]) => setSampleAgentChanges(id!, enabled as boolean),
+  ],
+  [
+    /^\/me\/notification-emails\/([^/]+)$/,
+    ({ email }, _query, _method, [id]) => pickSampleSendTo(id!, email as string | null),
   ],
   [
     /^\/me\/notifications\/([^/]+)$/,

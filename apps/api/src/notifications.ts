@@ -4,7 +4,7 @@
  * (`workspace: true`) can also be turned on or off for one workspace (notificationWorkspaceSetting),
  * which wins over the person's choice for the type.
  */
-import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "./db/index.ts";
 import { isOperator, MANAGER_ROLES } from "./auth/roles.ts";
 import { NOTIFICATION_TYPES, type NotificationType } from "@relayrunner/email/catalog";
@@ -133,9 +133,35 @@ export async function operatorRecipients(db: Db, type: NotificationType) {
 
 /**
  * A workspace's owners and admins who want this email, for the emails about a workspace: their
- * choice for this workspace, else their choice for the type, else the type's default.
+ * choice for this workspace, else their choice for the type, else the type's default. Each at the
+ * address they picked for the workspace.
  */
 export async function workspaceRecipients(db: Db, workspaceId: string, type: NotificationType) {
+  return atPickedAddress(db, workspaceId, managersWanting(db, workspaceId, type));
+}
+
+/** Where a workspace's owners and admins get an email about it that nobody can turn off. */
+export async function workspaceManagerEmails(db: Db, workspaceId: string) {
+  const member = schema.workspaceMember;
+  const managers = db
+    .select({ userId: schema.user.id, email: schema.user.email })
+    .from(member)
+    .innerJoin(schema.user, eq(schema.user.id, member.userId))
+    .where(and(eq(member.workspaceId, workspaceId), inArray(member.role, [...MANAGER_ROLES])));
+  return (await atPickedAddress(db, workspaceId, managers)).map(({ email }) => email);
+}
+
+/** People with their account's address, each at the one they picked for the workspace instead. */
+async function atPickedAddress(
+  db: Db,
+  workspaceId: string,
+  people: PromiseLike<{ userId: string; email: string }[]>,
+) {
+  const [all, picked] = await Promise.all([people, pickedAddresses(db, workspaceId)]);
+  return all.map(({ userId, email }) => ({ userId, email: picked.get(userId) ?? email }));
+}
+
+async function managersWanting(db: Db, workspaceId: string, type: NotificationType) {
   const member = schema.workspaceMember;
   const setting = schema.notificationSetting;
   const perWorkspace = schema.notificationWorkspaceSetting;
@@ -208,14 +234,39 @@ async function managedWorkspaces(db: Db, userId: string) {
     })
     .from(perWorkspace)
     .where(eq(perWorkspace.userId, userId))
-    .catch((error) => {
-      if (isMissingTable(error)) return [];
-      throw error;
-    });
+    .catch(noneYet);
   return workspaces.map((workspace) => ({
     ...workspace,
     choices: new Map(
       rows.filter((row) => row.workspaceId === workspace.id).map((row) => [row.type, row.enabled]),
     ),
   }));
+}
+
+// Before a table's migration, nobody has chosen anything in it.
+const noneYet = (error: unknown) => {
+  if (isMissingTable(error)) return [];
+  throw error;
+};
+
+/** The confirmed address each person picked for a workspace's emails, by user id. */
+async function pickedAddresses(db: Db, workspaceId: string) {
+  const picks = schema.notificationEmail;
+  const rows = await db
+    .select({ userId: picks.userId, email: picks.email })
+    .from(picks)
+    .where(and(eq(picks.workspaceId, workspaceId), isNotNull(picks.confirmedAt)))
+    .catch(noneYet);
+  return new Map(rows.map((row) => [row.userId, row.email]));
+}
+
+/** The workspaces whose emails the person sends to another address, and whether it's confirmed. */
+export async function emailChoices(db: Db, userId: string) {
+  const picks = schema.notificationEmail;
+  const rows = await db
+    .select({ workspaceId: picks.workspaceId, email: picks.email, confirmedAt: picks.confirmedAt })
+    .from(picks)
+    .where(eq(picks.userId, userId))
+    .catch(noneYet);
+  return rows.map(({ confirmedAt, ...row }) => ({ ...row, confirmed: confirmedAt !== null }));
 }

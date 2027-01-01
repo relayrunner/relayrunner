@@ -8,6 +8,7 @@ import {
   renderPriceCheckEmail,
   renderMachineConnectedEmail,
   renderAutoTopUpFailedEmail,
+  renderConfirmEmailEmail,
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
@@ -35,6 +36,16 @@ describe("templates", () => {
       balanceUrl: "https://app.example/settings/balance",
     });
     expect(confirm.text).toContain("Your bank wants you to confirm the payment yourself");
+  });
+
+  it("an address confirmation names the account that asked and links to the confirm page", () => {
+    const email = renderConfirmEmailEmail({
+      account: "<me>@example.com",
+      confirmUrl: "https://app.example/api/confirm-email/token",
+    });
+    expect(email.html).not.toContain("<me>");
+    expect(email.text).toContain("The RelayRunner account <me>@example.com wants");
+    expect(email.text).toContain("Confirm address: https://app.example/api/confirm-email/token");
   });
 
   it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {

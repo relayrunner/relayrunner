@@ -1247,6 +1247,13 @@
       "when": 1800403200000,
       "tag": "20270120000000_native_check_job",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "6",
+      "when": 1800489600000,
+      "tag": "20270121000000_notification_email",
+      "breakpoints": true
     }
   ]
 }
