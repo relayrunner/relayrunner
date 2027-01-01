@@ -17,7 +17,28 @@ import type { ProviderId } from "./index.ts";
 export const PLATFORMS = ["x64", "arm", "mac", "win"] as const;
 export type Platform = (typeof PLATFORMS)[number];
 
-/** What a plan includes each month, as numbers: minutes, or a dollar credit (`usd`). */
+/** A provider's own words for a number, and the page they're on. */
+export interface Quote {
+  page: string;
+  text: string;
+}
+
+/** One limit on a plan, as the provider publishes it for a customer's own account. */
+export interface PlanCap {
+  /** `vcpus` and `jobs` count what runs at once; `jobHours` and `jobVcpus` are for one job. */
+  of: "vcpus" | "jobs" | "jobHours" | "jobVcpus" | "hoursPerDay";
+  /** What a new account on the plan gets, or null when the provider says there's no limit. */
+  max: number | null;
+  /** What happens past it, when the provider says. */
+  past?: "wait" | "refuse" | "bill" | "stop";
+  /** The bigger numbers an account on the plan can reach, lowest first. */
+  higher?: readonly { max: number; when: string }[];
+  /** The systems it covers, when not every one. */
+  platforms?: readonly Platform[];
+  quotes: readonly Quote[];
+}
+
+/** What a plan includes, as numbers: minutes, or a dollar credit (`usd`). */
 export interface Allowance {
   minutes?: number;
   usd?: number;
@@ -30,6 +51,15 @@ export interface Allowance {
   platforms?: readonly Platform[];
   /** Systems whose minutes use it faster than `unit` counts, and by how much. */
   multipliers?: Partial<Record<Platform, number>>;
+  /** Whether it comes back each month (the default) or is given once. */
+  every?: "month" | "once";
+  /** Whether an account needs a card to get it. */
+  card?: boolean;
+  /** Who gets it, when not everyone on the plan. */
+  for?: string;
+  /** What happens to jobs once it's used up, for an account that has added no other money. */
+  past?: "wait" | "refuse" | "bill";
+  quotes?: readonly Quote[];
 }
 
 export interface ProviderPlan {
@@ -44,7 +74,9 @@ export interface ProviderPlan {
   included: string;
   /** `included` as numbers, for what RelayRunner counts. Several when systems have their own. */
   allowances?: readonly Allowance[];
-  /** What sets it apart from the provider's other plans (job-start limits, sizes), when anything. */
+  /** Its limits as numbers. */
+  caps?: readonly PlanCap[];
+  /** The limits `caps` doesn't hold, in words (repos, seats). */
   limits?: string;
   /**
    * A free trial, or a free tier too small for real CI (one machine at a time), so the list's
@@ -56,7 +88,7 @@ export interface ProviderPlan {
 export interface ProviderPlans {
   /** Cheapest first. The first is the one the list shows. */
   plans: readonly ProviderPlan[];
-  /** What the limits column means for this provider, such as "Job starts". */
+  /** What `limits` means for this provider, such as "Job starts". */
   limitsLabel?: string;
   /** A line under the plans: what's true of all of them. */
   note?: string;
@@ -132,9 +164,50 @@ export function includedAllowances(provider: string, plan?: string | null): read
   const plans = providerPlans(provider)?.plans;
   if (!plans || provider === "github") return [];
   const named = plan ? plans.find((p) => p.name.toLowerCase() === plan.toLowerCase()) : undefined;
-  if (named) return named.allowances ?? [];
+  if (named) return monthlyAllowances(named);
   if (plan || plans.some((p) => (p.feeUsd ?? 0) > 0)) return [];
-  return plans[0]!.allowances ?? [];
+  return monthlyAllowances(plans[0]!);
+}
+
+/** The plan's allowances that come back each month, without credit given once. */
+export const monthlyAllowances = ({ allowances = [] }: ProviderPlan) =>
+  allowances.filter((allowance) => allowance.every !== "once");
+
+const SYSTEMS: Record<Platform, string> = {
+  x64: "Linux x64",
+  arm: "Linux Arm",
+  mac: "macOS",
+  win: "Windows",
+};
+
+/** A plan's limits as short lines: its caps ("20 jobs at once"), then what only words say. */
+export function limitLines(plan: ProviderPlan, label?: string): string[] {
+  const lines = (plan.caps ?? []).map(capLine);
+  if (plan.limits) lines.push(label ? `${label}: ${plan.limits}` : plan.limits);
+  return lines;
+}
+
+function capLine({ of, max, higher, platforms }: PlanCap): string {
+  const count = (one: string) =>
+    max === null
+      ? `No limit on ${one}s`
+      : `${max.toLocaleString("en-US")} ${one}${max === 1 ? "" : "s"}`;
+  const text = {
+    vcpus: () => `${count("vCPU")} at once`,
+    jobs: () => `${count("job")} at once`,
+    jobHours: () => (max === null ? "No limit on job length" : `Up to ${count("hour")} a job`),
+    jobVcpus: () => (max === null ? "No limit on runner size" : `Up to ${count("vCPU")} a job`),
+    hoursPerDay: () =>
+      max === null ? "No limit on run time a day" : `Up to ${count("hour")} of run time a day`,
+  }[of]();
+  const top = higher?.at(-1);
+  return [
+    text,
+    platforms && `on ${platforms.map((each) => SYSTEMS[each]).join(" and ")}`,
+    top && `(${top.max.toLocaleString("en-US")} ${top.when})`,
+  ]
+    .filter(Boolean)
+    .join(" ");
 }
 
 /** USD for a 2 vCPU Linux minute at list price, or null when unknown. */

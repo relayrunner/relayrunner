@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
-import { PLANS, RUNNER_CLOUD_IDS, startsAt, twoVcpuMinute } from "./plans.ts";
+import {
+  limitLines,
+  monthlyAllowances,
+  type PlanCap,
+  PLANS,
+  RUNNER_CLOUD_IDS,
+  startsAt,
+  twoVcpuMinute,
+} from "./plans.ts";
 import { HOSTED_PROVIDER_IDS } from "./index.ts";
 
 // Prices change on set days, so pin the clock: these tests check the prices in force on this day.
@@ -77,5 +85,52 @@ describe("plans", () => {
       expect(PLANS[id]?.free).toBeUndefined();
       expect(PLANS[id]?.trialDays).toBeGreaterThan(0);
     }
+  });
+
+  it("writes a plan's limits from its caps, then what only words say", () => {
+    const cap = (of: PlanCap["of"], max: number | null, rest: Partial<PlanCap> = {}): PlanCap => ({
+      of,
+      max,
+      quotes: [],
+      ...rest,
+    });
+    const plan = { name: "Pro", included: "None" };
+    expect(
+      limitLines({
+        ...plan,
+        caps: [
+          cap("vcpus", 1200, { higher: [{ max: 2400, when: "on request" }] }),
+          cap("jobs", 1, { platforms: ["mac"] }),
+          cap("jobs", null),
+          cap("jobHours", 6),
+          cap("jobVcpus", 16),
+          cap("hoursPerDay", 2),
+        ],
+      }),
+    ).toEqual([
+      "1,200 vCPUs at once (2,400 on request)",
+      "1 job at once on macOS",
+      "No limit on jobs at once",
+      "Up to 6 hours a job",
+      "Up to 16 vCPUs a job",
+      "Up to 2 hours of run time a day",
+    ]);
+    expect(limitLines({ ...plan, caps: [cap("jobs", 20)], limits: "3 seats" })).toEqual([
+      "20 jobs at once",
+      "3 seats",
+    ]);
+    expect(limitLines({ ...plan, limits: "40 vCPU" }, "At once")).toEqual(["At once: 40 vCPU"]);
+    expect(limitLines(plan)).toEqual([]);
+  });
+
+  it("counts only the allowances that come back each month", () => {
+    const allowances = [
+      { usd: 5, every: "once" },
+      { usd: 20, every: "month" },
+      { usd: 1 },
+    ] as const;
+    expect(monthlyAllowances({ name: "Free", included: "", allowances })).toEqual(
+      allowances.slice(1),
+    );
   });
 });

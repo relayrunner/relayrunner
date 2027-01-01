@@ -1,5 +1,7 @@
 // Integration detail pages use the shared runner catalog.
 import {
+  limitLines,
+  monthlyAllowances,
   providerPlans,
   twoVcpuMinute,
   type Platform,
@@ -135,16 +137,13 @@ export function planCards(id: IntegrationId): {
   const tagEntry = (entry.feeUsd ?? 0) > 0 || plans.plans[0] !== entry;
   const cards = plans.plans.map((plan) => {
     const { fee, per } = feeOf(plan);
-    const bullets = plan.limits
-      ? [plans.limitsLabel ? `${plans.limitsLabel}: ${plan.limits}` : plan.limits]
-      : [];
     return {
       // "$20 plan" says no more than its price does.
       name: plan.name.startsWith("$") || plan.name === String(plan.feeUsd) ? undefined : plan.name,
       fee,
       per,
       included: plan.included,
-      bullets,
+      bullets: limitLines(plan, plans.limitsLabel),
       tag: plan === entry && tagEntry ? "Minimum for CI" : plan.trial ? "Trial" : undefined,
     };
   });
@@ -210,14 +209,15 @@ export function estimatePlans(
   { system, vcpus, usd }: ReturnType<typeof runnerPrices>[number],
 ) {
   const plans = providerPlans(id)?.plans ?? [];
-  if (!usd || !plans.some((p) => p.allowances?.length)) return [];
+  if (!usd || !plans.some((p) => monthlyAllowances(p).length)) return [];
   return plans.flatMap((plan) => {
     const hobby = id === "homemade" && plan.name === "Hobby";
     if (hobby && vcpus > 2) return [];
     if (id === "namespace" && plan.name === "Developer" && system === "win") return [];
     const capped = hobby || (id === "tuist" && plan.name === "Air");
-    if (!plan.allowances && !(id === "namespace" && plan.name === "Developer")) return [];
-    const pool = plan.allowances?.find((p) => !p.platforms || p.platforms.includes(system));
+    const allowances = monthlyAllowances(plan);
+    if (!allowances.length && !(id === "namespace" && plan.name === "Developer")) return [];
+    const pool = allowances.find((p) => !p.platforms || p.platforms.includes(system));
     const base = pool?.unit === "price" ? twoVcpuMinute(id) : null;
     const units =
       pool?.unit === "vcpu" || (pool?.unit === "price" && !base)

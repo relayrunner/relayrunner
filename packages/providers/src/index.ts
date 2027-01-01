@@ -328,6 +328,9 @@ export {
 export {
   type Allowance,
   includedAllowances,
+  limitLines,
+  monthlyAllowances,
+  type PlanCap,
   type Platform,
   PLATFORMS,
   PLANS,

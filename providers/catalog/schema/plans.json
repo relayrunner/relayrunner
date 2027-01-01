@@ -67,12 +67,138 @@
                     "type": "number",
                     "exclusiveMinimum": 0
                   }
+                },
+                "every": {
+                  "description": "Whether it comes back each month or is given once. Left out, each month.",
+                  "type": "string",
+                  "enum": ["month", "once"]
+                },
+                "card": {
+                  "description": "Whether an account needs a card to get it.",
+                  "type": "boolean"
+                },
+                "for": {
+                  "description": "Who gets it, when not everyone on the plan.",
+                  "type": "string"
+                },
+                "past": {
+                  "description": "What happens to jobs once it's used up, for an account that has added no other money. Left out when the provider doesn't say.",
+                  "type": "string",
+                  "enum": ["wait", "refuse", "bill"]
+                },
+                "quotes": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "page": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "The provider's own page that says it."
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Its words, copied exactly and kept to a sentence."
+                      }
+                    },
+                    "required": ["page", "text"],
+                    "additionalProperties": false
+                  },
+                  "description": "The provider's sentences that say so. Every number given has to be in one of them."
                 }
               },
               "additionalProperties": false
             }
           },
+          "caps": {
+            "description": "The plan's limits as numbers. Its card's limits are written from these.",
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "of": {
+                  "type": "string",
+                  "enum": ["vcpus", "jobs", "jobHours", "jobVcpus", "hoursPerDay"],
+                  "description": "`vcpus` and `jobs`: how many run at once. `jobHours`: the longest a job runs. `jobVcpus`: the biggest runner. `hoursPerDay`: run time a day."
+                },
+                "max": {
+                  "anyOf": [
+                    {
+                      "type": "number",
+                      "exclusiveMinimum": 0
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "description": "What a new account on the plan gets, or null when the provider says no limit."
+                },
+                "past": {
+                  "description": "What happens past it: the job waits, is refused, runs at an extra charge, or is stopped. Left out when the provider doesn't say.",
+                  "type": "string",
+                  "enum": ["wait", "refuse", "bill", "stop"]
+                },
+                "higher": {
+                  "description": "The bigger numbers an account on the same plan can reach, lowest first.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "max": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "when": {
+                        "type": "string",
+                        "description": "How an account gets it, such as `after a $50 top-up`."
+                      }
+                    },
+                    "required": ["max", "when"],
+                    "additionalProperties": false
+                  }
+                },
+                "platforms": {
+                  "description": "The systems it covers, when not every one.",
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": ["x64", "arm", "mac", "win"]
+                  }
+                },
+                "quotes": {
+                  "minItems": 1,
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "page": {
+                        "type": "string",
+                        "format": "uri",
+                        "description": "The provider's own page that says it."
+                      },
+                      "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "description": "Its words, copied exactly and kept to a sentence."
+                      }
+                    },
+                    "required": ["page", "text"],
+                    "additionalProperties": false
+                  },
+                  "description": "The provider's sentences that say so. Every number given has to be in one of them."
+                }
+              },
+              "required": ["of", "max", "quotes"],
+              "additionalProperties": false
+            }
+          },
           "limits": {
+            "description": "The limits `caps` doesn't hold, in words, such as repos or seats.",
             "type": "string"
           },
           "trial": {

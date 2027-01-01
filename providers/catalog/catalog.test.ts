@@ -68,8 +68,23 @@ describe.each(folders)("%s", (id) => {
   });
 });
 
+const numbersIn = (quotes: readonly { text: string }[]) =>
+  quotes.flatMap(({ text }) =>
+    (text.replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(\.\d+)?/g) ?? []).map(Number),
+  );
+
 describe.each(CATALOG_IDS)("%s", (id) => {
   const entry = CATALOG[id];
+
+  test.runIf(entry.plans)("each limit and free amount is in one of its quotes", () => {
+    for (const { name, caps = [], allowances = [] } of entry.plans!.plans) {
+      for (const { of, max, higher = [], quotes } of caps)
+        for (const number of [max, ...higher.map((step) => step.max)])
+          if (number !== null) expect(numbersIn(quotes), `${name} ${of}`).toContain(number);
+      for (const { minutes, usd, quotes } of allowances)
+        if (quotes) expect(numbersIn(quotes), `${name} allowance`).toContain(minutes ?? usd);
+    }
+  });
 
   const { prices: listed } = entry;
   test.runIf(listed)("each rate's prices in its copy are for one machine", () => {
