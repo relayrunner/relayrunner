@@ -5,32 +5,131 @@
       "name": "Trial",
       "feeUsd": 0,
       "included": "$5 usage for 7 days",
-      "limits": "5 jobs",
+      "allowances": [
+        {
+          "usd": 5,
+          "every": "once",
+          "card": true,
+          "quotes": [
+            {
+              "page": "https://lizard.build/pricing",
+              "text": "Pro starts with a 7-day trial that includes $5 of usage. You need a card to start it"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 5,
+          "quotes": [
+            {
+              "page": "https://lizard.build/ci",
+              "text": "During the trial, an account runs up to 5 jobs at once."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 2,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://lizard.build/ci",
+              "text": "The trial runs 50 small, 20 medium and 10 large runner jobs, each size counted apart, and each job stops after 2 hours."
+            }
+          ]
+        }
+      ],
       "trial": true
     },
     {
       "name": "Pro",
       "feeUsd": 19,
       "included": "$19 usage a month",
-      "limits": "40 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 60,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "Pro runs up to 60 vCPU of GitHub Actions jobs at once, Pro 5x 330, Pro 10x 660 and Pro 25x 1,800, with no limit on the number of jobs."
+            },
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "more jobs wait in the queue"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Pro 5x",
       "feeUsd": 99,
       "included": "$99 usage a month",
-      "limits": "220 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 330,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "Pro runs up to 60 vCPU of GitHub Actions jobs at once, Pro 5x 330, Pro 10x 660 and Pro 25x 1,800, with no limit on the number of jobs."
+            },
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "more jobs wait in the queue"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Pro 10x",
       "feeUsd": 199,
       "included": "$199 usage a month",
-      "limits": "440 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 660,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "Pro runs up to 60 vCPU of GitHub Actions jobs at once, Pro 5x 330, Pro 10x 660 and Pro 25x 1,800, with no limit on the number of jobs."
+            },
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "more jobs wait in the queue"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Pro 25x",
       "feeUsd": 499,
       "included": "$499 usage a month",
-      "limits": "1,200 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 1800,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "Pro runs up to 60 vCPU of GitHub Actions jobs at once, Pro 5x 330, Pro 10x 660 and Pro 25x 1,800, with no limit on the number of jobs."
+            },
+            {
+              "page": "https://lizard.build/docs/platform/limits",
+              "text": "more jobs wait in the queue"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Enterprise",
@@ -39,11 +138,10 @@
       "limits": "Custom"
     }
   ],
-  "limitsLabel": "Running at once",
   "note": "Plans cover all of Lizard (apps, databases, Sandboxes), and usage past the plan's is pay as you go, per second. The trial needs a card and runs 50 small, 20 medium and 10 large jobs, up to 5 at once. lizard-big (16 vCPU) runs on paid plans only. For organizations, and for personal accounts through the Lizard Personal Runners app.",
   "platforms": ["x64"],
   "connectUrl": "https://lizard.build/ci",
   "trialDays": 7,
   "source": "https://lizard.build/pricing",
-  "checked": "2026-12-16"
+  "checked": "2027-01-01"
 }

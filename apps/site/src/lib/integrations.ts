@@ -99,7 +99,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       orgsOnly("Lizard"),
       {
         q: "What does Lizard's trial run?",
-        a: "The 7-day trial includes $5 of usage and runs one small job at a time; medium and large start after your first payment. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 40 vCPU at once (20 small) wait in Lizard's queue.",
+        a: "The 7-day trial includes $5 of usage and needs a card. It runs 50 small, 20 medium and 10 large jobs, up to 5 at once and 2 hours each. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 60 vCPU at once (30 small) wait in Lizard's queue.",
       },
     ],
   },
