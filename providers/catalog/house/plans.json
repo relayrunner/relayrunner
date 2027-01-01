@@ -5,42 +5,192 @@
       "name": "20",
       "feeUsd": 20,
       "included": "$20 of usage a month",
-      "limits": "100 VMs at once, up to 4 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 100,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "20 $20 $20 100"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 4,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house 4 8 GiB $0.0035 20"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "100",
       "feeUsd": 100,
       "included": "$105 of usage a month",
-      "limits": "330 VMs at once, up to 8 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 330,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "100 $100 $105 330"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 8,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house-large 8 16 GiB $0.007 100"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "250",
       "feeUsd": 250,
       "included": "$268 of usage a month",
-      "limits": "672 VMs at once, up to 16 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 672,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "250 $250 $268 672"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house-xlarge 16 32 GiB $0.01944 250"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "500",
       "feeUsd": 500,
       "included": "$545 of usage a month",
-      "limits": "1,150 VMs at once, up to 16 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 1150,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "500 $500 $545 1,150"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house-xlarge 16 32 GiB $0.01944 250"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "1000",
       "feeUsd": 1000,
       "included": "$1,110 of usage a month",
-      "limits": "1,661 VMs at once, up to 16 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 1661,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "1000 $1,000 $1,110 1,661"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house-xlarge 16 32 GiB $0.01944 250"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "2000",
       "feeUsd": 2000,
       "included": "$2,250 of usage a month",
-      "limits": "2,400 VMs at once, up to 16 vCPU each"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 2400,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "2000 $2,000 $2,250 2,400"
+            },
+            {
+              "page": "https://house.dev/pricing",
+              "text": "It also sets how many houses run at once"
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://house.dev/pricing",
+              "text": "house-xlarge 16 32 GiB $0.01944 250"
+            }
+          ]
+        }
+      ]
     }
   ],
-  "note": "An organization pays its plan once per member. Billed by the second. Credit covers everything on the House account, not only CI, and unused credit rolls over for one month. The free hours and the 7-day trial don't include CI. A job waits in the queue while the account is at its limit or out of credit, or when its size needs a higher plan. Linux x64 only, for organizations and personal accounts.",
+  "note": "An organization pays its plan once per member. The jobs at once share one limit with the account's other VMs. Billed by the second. Credit covers everything on the House account, not only CI, and unused credit rolls over for one month. The free hours and the 7-day trial don't include CI. A job waits in the queue while the account is at its limit or out of credit, or when its size needs a higher plan. Linux x64 only, for organizations and personal accounts.",
   "platforms": ["x64"],
   "connectUrl": "https://docs.house.dev/ci#connect-github",
   "source": "https://house.dev/pricing",
-  "checked": "2026-12-31"
+  "checked": "2027-01-01"
 }
