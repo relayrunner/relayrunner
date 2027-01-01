@@ -5,19 +5,81 @@
       "name": "Free",
       "feeUsd": 0,
       "included": "$1 of usage, once",
-      "limits": "1 job at once, up to 2 hours a day, no card"
+      "allowances": [
+        {
+          "usd": 1,
+          "every": "once",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "Free is where everyone starts: $1 of usage, once, with no card."
+            },
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "When it's used up, running sandboxes are paused with their files kept, usually within five minutes, and new ones wait."
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 1,
+          "quotes": [
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "Running at once, GitHub runner jobs included 1 125"
+            }
+          ]
+        },
+        {
+          "of": "hoursPerDay",
+          "max": 2,
+          "quotes": [
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "Run time a day 2 hours No limit No limit"
+            }
+          ]
+        }
+      ],
+      "limits": "No card needed"
     },
     {
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "None",
-      "limits": "125 jobs at once"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 125,
+          "quotes": [
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "Running at once, GitHub runner jobs included 1 125"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Pro",
       "feeUsd": 20,
       "included": "$20 of usage a month",
-      "limits": "125 jobs at once"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 125,
+          "quotes": [
+            {
+              "page": "https://www.quietrobot.ai/docs/sandboxes/plans-and-limits",
+              "text": "Running at once, GitHub runner jobs included 1 125"
+            }
+          ]
+        }
+      ]
     }
   ],
   "note": "Billed per second. Pro takes 25% off Eco runners and 11% off Performance runners; Ultra costs the same on every plan. Until an organization has paid $20 in total, up to 10 jobs at once can be on Performance, Ultra or more than 2 vCPUs. Quiet Robot sandboxes count toward the same limits. Jobs past a limit or out of credit wait in the queue. Linux x64 only, for organizations and personal accounts.",
@@ -25,5 +87,5 @@
   "connectUrl": "https://www.quietrobot.ai/docs/sandboxes/github-runners",
   "free": "$1 once",
   "source": "https://www.quietrobot.ai/pricing",
-  "checked": "2026-12-31"
+  "checked": "2027-01-01"
 }
