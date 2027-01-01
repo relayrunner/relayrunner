@@ -7,7 +7,19 @@
       "included": "$2.50 credit a month",
       "allowances": [
         {
-          "usd": 2.5
+          "usd": 2.5,
+          "every": "month",
+          "card": true,
+          "quotes": [
+            {
+              "page": "https://www.ubicloud.com/docs/about/pricing",
+              "text": "Every account gets a $2.5/month credit that’s equivalent to 1,250 minutes of Ubicloud runner time."
+            },
+            {
+              "page": "https://www.ubicloud.com/docs/about/pricing",
+              "text": "Install our GitHub App, add a credit card, and change one line in your workflow file."
+            }
+          ]
         }
       ]
     }
@@ -17,5 +29,5 @@
   "connectUrl": "https://console.ubicloud.com/?setup=github_actions",
   "free": "$2.50 a month",
   "source": "https://www.ubicloud.com/docs/about/pricing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }
