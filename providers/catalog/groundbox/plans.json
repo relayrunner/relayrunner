@@ -12,19 +12,136 @@
           "multipliers": {
             "win": 2,
             "mac": 2.5
-          }
+          },
+          "every": "month",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "The free plan has 3,000 minutes a month on any size up to 16 vCPU (counted as 2 vCPU minutes)"
+            },
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Past the minutes, jobs use the free plan's $5 of credit; when both are used, new jobs wait until you add a card, start the $20 plan or the month resets."
+            },
+            {
+              "page": "https://groundbox.dev/pricing",
+              "text": "No card needed"
+            }
+          ]
+        },
+        {
+          "usd": 5,
+          "every": "once",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Past the minutes, jobs use the free plan's $5 of credit; when both are used, new jobs wait until you add a card, start the $20 plan or the month resets."
+            },
+            {
+              "page": "https://groundbox.dev/pricing",
+              "text": "$5 once to try sandboxes, builds and storage. No card needed."
+            }
+          ]
         }
       ],
-      "limits": "20 jobs at once, up to 1 hour, no card"
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 20,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Each team has a limit on CI jobs at once; more wait until one ends. Free and Starter run 20 at once, and Team runs 40."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 1,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Jobs are billed by the second and stop at 6 hours (1 hour on the free plan)."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "The free plan has 3,000 minutes a month on any size up to 16 vCPU"
+            }
+          ]
+        }
+      ],
+      "limits": "No card needed"
     },
     {
       "name": "Starter",
       "feeUsd": 20,
       "included": "$20 usage a month",
-      "limits": "20 jobs at once (60 when there's room), up to 6 hours",
       "allowances": [
         {
-          "usd": 20
+          "usd": 20,
+          "every": "month",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/pricing",
+              "text": "$20 usage pool"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 20,
+          "past": "wait",
+          "higher": [
+            {
+              "max": 60,
+              "when": "when there's room"
+            }
+          ],
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Each team has a limit on CI jobs at once; more wait until one ends. Free and Starter run 20 at once, and Team runs 40."
+            },
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "gets more jobs at once automatically, a few at a time, up to 60 in all, while our machines have real room for them"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Jobs are billed by the second and stop at 6 hours (1 hour on the free plan)."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 32,
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "32 vCPU · 128 GB (paid plans)"
+            }
+          ]
         }
       ]
     },
@@ -32,10 +149,60 @@
       "name": "Team",
       "feeUsd": 200,
       "included": "$240 usage a month",
-      "limits": "40 jobs at once, up to 6 hours",
       "allowances": [
         {
-          "usd": 240
+          "usd": 240,
+          "every": "month",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/pricing",
+              "text": "$240 usage pool"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 40,
+          "past": "wait",
+          "higher": [
+            {
+              "max": 60,
+              "when": "when there's room"
+            }
+          ],
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Each team has a limit on CI jobs at once; more wait until one ends. Free and Starter run 20 at once, and Team runs 40."
+            },
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "gets more jobs at once automatically, a few at a time, up to 60 in all, while our machines have real room for them"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "Jobs are billed by the second and stop at 6 hours (1 hour on the free plan)."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 32,
+          "quotes": [
+            {
+              "page": "https://groundbox.dev/docs/ci/labels",
+              "text": "32 vCPU · 128 GB (paid plans)"
+            }
+          ]
         }
       ]
     },
@@ -51,5 +218,5 @@
   "connectUrl": "https://app.groundbox.dev",
   "free": "3,000 min a month",
   "source": "https://groundbox.dev/pricing",
-  "checked": "2026-12-16"
+  "checked": "2027-01-01"
 }
