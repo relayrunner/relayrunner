@@ -145,12 +145,17 @@ describe("startRefusal", () => {
     [402, "quota_exceeded", "failed"],
     [403, "forbidden", "failed"],
     [409, "conflict", "unknown"],
-    [422, "invalid_request", "failed"],
+    [422, "invalid_request", "unknown"],
     [429, "rate_limited", "failed"],
     [500, "provider_error", "unknown"],
     [503, "unavailable", "failed"],
   ] as const)("reads %i as %s", (status, code, outcome) => {
     expect(of(status)).toEqual({ code, detailCode: null, outcome, retryAfterSeconds: null });
+  });
+
+  it("reads a 503 as unknown only when the machine's server didn't answer", () => {
+    expect(of(503, { status: "unreachable" }).outcome).toBe("unknown");
+    expect(of(503, { status: "free_busy" }).outcome).toBe("failed");
   });
 
   it("takes the wait from the header, else retry_minutes", () => {

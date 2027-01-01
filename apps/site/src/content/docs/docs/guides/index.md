@@ -6,6 +6,8 @@ description: Step-by-step guides for common GitHub Actions problems, such as bus
 Each guide starts from a GitHub Actions problem and shows how to fix it.
 
 - [Audit GitHub Actions costs](/docs/guides/ci-cost-audit) with GitHub CLI or a coding agent.
+- [Set up automatic fallback when GitHub is at capacity](/docs/guides/github-actions-capacity) for new jobs.
+- [Check whether a queued job can recover](/docs/guides/queue-recovery) before starting another run.
 - [Use multiple hosted runner providers](/docs/guides/multiple-providers) to compare one job and configure overflow.
 - [Choose a task for your coding agent](/docs/get-started/agents) and review the plan before changing CI.
 - [Fall back to GitHub-hosted runners when self-hosted runners are busy or offline](/docs/guides/self-hosted-fallback): for teams whose jobs wait on their own runners.

@@ -8,6 +8,7 @@ import {
   renderPriceCheckEmail,
   renderMachineConnectedEmail,
   renderAutoTopUpFailedEmail,
+  renderConfirmEmailEmail,
   renderMachineTakenOverEmail,
   renderWelcomeEmail,
   renderWeeklyDigestEmail,
@@ -35,6 +36,16 @@ describe("templates", () => {
       balanceUrl: "https://app.example/settings/balance",
     });
     expect(confirm.text).toContain("Your bank wants you to confirm the payment yourself");
+  });
+
+  it("an address confirmation names the account that asked and links to the confirm page", () => {
+    const email = renderConfirmEmailEmail({
+      account: "<me>@example.com",
+      confirmUrl: "https://app.example/api/confirm-email/token",
+    });
+    expect(email.html).not.toContain("<me>");
+    expect(email.text).toContain("The RelayRunner account <me>@example.com wants");
+    expect(email.text).toContain("Confirm address: https://app.example/api/confirm-email/token");
   });
 
   it("a reply to feedback shows the operator's message and quotes the feedback, escaped", () => {
@@ -180,11 +191,32 @@ describe("templates", () => {
     });
   });
 
+  const stuckRelays = (text: string) => ({
+    key: "relays:unclaimed",
+    name: "Claiming relay jobs",
+    text,
+    stuckRelays: true as const,
+  });
+
+  it("health alert for stuck relay jobs doesn't blame our own work", () => {
+    const failing = renderHealthAlertEmail({ lines: [stuckRelays("Stuck for 15 minutes")] });
+    expect(failing.subject).toBe("[health] Relay jobs are stuck");
+    expect(failing.text).toContain("Stuck for 15 minutes");
+    expect(failing.text).not.toContain("Our own background work");
+    const back = renderHealthAlertEmail({ cleared: stuckRelays("Claimed again") });
+    expect(back.subject).toBe(`Re: ${failing.subject}`);
+    expect(back.html).toContain("Relay jobs are starting again");
+  });
+
   it("health alert counts several failing things", () => {
     const email = renderHealthAlertEmail({
-      lines: [cronLine("a"), { key: "relays:unclaimed", name: "Claiming relay jobs", text: "b" }],
+      lines: [cronLine("The cron failed"), stuckRelays("Relay jobs have been stuck")],
     });
     expect(email.subject).toBe("[health] 2 things keep failing");
+    // Only the cron is our own work failing.
+    expect(email.text).toMatch(
+      /Relay jobs have been stuck[^]*Our own background[^]*The cron failed/,
+    );
     expect(email.headers?.References).toContain("<health.relays.unclaimed@relayrunner.dev>");
   });
 

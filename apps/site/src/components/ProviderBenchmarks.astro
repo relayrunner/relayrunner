@@ -1,0 +1,263 @@
+---
+import { BENCH_AS_OF, BENCH_URL, type BenchRow } from "../lib/benchmarks";
+import type { Integration } from "../lib/integrations";
+import { logoOf } from "../lib/providers";
+import { evaluable, evaluateHref } from "../lib/evaluate";
+interface Props {
+  integration: Integration;
+  rows: BenchRow[];
+}
+const {
+  integration: { name, id },
+  rows,
+} = Astro.props;
+const fmt = (row: BenchRow, n: number) =>
+  row.higher ? `${Math.round(n).toLocaleString("en-US")} ${row.unit}` : `${n.toFixed(1)}s`;
+const clock = "M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2";
+const docker = "M12 2l9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10";
+const drive = "M3 4h18v16H3zM6 16h4m7 0h1";
+const paths: Record<BenchRow["key"], string> = {
+  ci: clock,
+  arm: clock,
+  mac: clock,
+  compile: "M4 6h16v12H4zM8 10l2 2-2 2m5 0h3",
+  docker,
+  cached: docker,
+  cache: "M3 5h18v5H3zM5 10v10h14V10m-9 4h4",
+  install: "M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5",
+  macCompile: "M4 4h16v12H4zM8 20h8m-4-4v4",
+  write: drive,
+  disk: drive,
+};
+---
+
+<section id="bench" aria-labelledby="bench-h">
+  <div class="edges">
+    <h2 id="bench-h">{name} vs. GitHub-hosted</h2>
+    {evaluable(id) && <a href={evaluateHref(id)}>Compare 5 runs of your workflow</a>}
+  </div>
+  <div class="data">
+    <div class="workloads" role="group" aria-label="Choose a benchmark">
+      {rows.map((row, i) => (
+        <button type="button" aria-pressed={i === 0} aria-controls={`result-${i}`}>
+          <svg aria-hidden="true" viewBox="0 0 24 24">
+            <path d={paths[row.key]} />
+          </svg>
+          {row.label}
+          <span>
+            {!row.better && "↓ "}
+            {row.ratio.toFixed(1)}×
+          </span>
+        </button>
+      ))}
+    </div>
+    <div aria-live="polite">
+      {rows.map((row, i) => {
+        const max = Math.max(row.provider, row.github);
+        const step = 10 ** Math.floor(Math.log10(max / 5));
+        const scale = Math.ceil(max / (step * 5)) * step * 5;
+        const difference = fmt(row, Math.abs(row.provider - row.github));
+        const direction = row.higher
+          ? row.better
+            ? "more"
+            : "less"
+          : row.better
+            ? "faster"
+            : "slower";
+        return (
+          <div class="plot" id={`result-${i}`} hidden={i !== 0}>
+            <h3>
+              {row.label}{" "}
+              <em>
+                {difference} {direction}
+              </em>
+            </h3>
+            <p>{row.tag}</p>
+            <div class="graph">
+              {(
+                [
+                  [id, name, row.provider],
+                  ["github", "GitHub-hosted", row.github],
+                ] as const
+              ).map(([key, label, num]) => (
+                <div>
+                  <div class="legend">
+                    <img src={logoOf(key)} width="22" height="22" alt="" />
+                    <b>{label}</b>
+                    <strong>{fmt(row, num)}</strong>
+                  </div>
+                  <div class="bar" style={`width:${(num / scale) * 100}%`}></div>
+                </div>
+              ))}
+            </div>
+            <div class="ticks" aria-hidden="true">
+              {Array.from({ length: 6 }, (_, j) => (
+                <span>
+                  {Number(((scale * j) / 5).toFixed(2))}
+                  {row.higher ? "" : "s"}
+                </span>
+              ))}
+            </div>
+            <p>
+              {row.higher ? "Longer bars mean higher throughput." : "Shorter bars mean less time."}
+            </p>
+          </div>
+        );
+      })}
+    </div>
+  </div>
+  <p class="source">
+    Median results from <a href={BENCH_URL}>RunnersBench</a>, {BENCH_AS_OF}.
+    CI totals include a Redis build, PostHog lint and Zod tests. Linux totals also include a
+    type check and two Docker builds.
+  </p>
+</section>
+<script>
+  const workloads = document.querySelectorAll<HTMLButtonElement>("#bench button");
+  for (const workload of workloads) {
+    workload.addEventListener("click", () => {
+      for (const button of workloads) {
+        const selected = button === workload;
+        button.setAttribute("aria-pressed", String(selected));
+        document.getElementById(button.getAttribute("aria-controls")!)!.hidden = !selected;
+      }
+      const plot = document.getElementById(workload.getAttribute("aria-controls")!)!;
+      if (plot.getBoundingClientRect().top < 70) plot.scrollIntoView({ block: "start" });
+    });
+  }
+</script>
+<style>
+  #bench {
+    --paper: #121414;
+    background: var(--paper);
+    box-shadow: 0 0 0 100vmax var(--paper);
+    clip-path: inset(0 -100vmax);
+    color: #f6f6f0;
+    padding-block: 46px;
+    font-variant-numeric: tabular-nums;
+  }
+  .edges,
+  .legend,
+  .ticks {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .edges {
+    margin-bottom: 32px;
+    flex-wrap: wrap;
+  }
+  .edges a {
+    font-weight: 620;
+  }
+  .data {
+    display: grid;
+    grid-template-columns: minmax(290px, 32%) minmax(0, 1fr);
+    gap: 6%;
+  }
+  button {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    background: none;
+    border: 0;
+    border-bottom: 1px solid #323634;
+    color: #caced0;
+    font-size: 16px;
+    font-weight: 620;
+    text-align: left;
+    padding: 11px 12px;
+  }
+  button:hover {
+    background: #202422;
+  }
+  button[aria-pressed="true"] {
+    color: var(--signal);
+    background: color-mix(in srgb, var(--signal) 10%, var(--paper));
+    border-radius: 6px;
+    border-color: transparent;
+  }
+  svg {
+    width: 19px;
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.6;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+  }
+  button span,
+  .ticks,
+  .legend strong {
+    font: 500 14px var(--mono);
+    margin-left: auto;
+  }
+  h3 {
+    font-size: clamp(23px, 2.15vw, 32px);
+    letter-spacing: -0.025em;
+    line-height: 1.18;
+  }
+  em {
+    color: var(--signal);
+    font-style: normal;
+  }
+  p {
+    overflow-wrap: anywhere;
+    color: #b5b9b7;
+    font-size: 14px;
+    margin-top: 8px;
+  }
+  .plot {
+    scroll-margin-top: 88px;
+  }
+  .graph {
+    margin-top: 20px;
+    background: linear-gradient(to right, #303433 1px, transparent 1px) 0 0/20% 100%;
+    border-right: 1px solid #303433;
+  }
+  .legend {
+    justify-content: flex-start;
+  }
+  .legend b,
+  .legend strong {
+    background: var(--paper);
+    padding-inline: 4px;
+  }
+  .bar {
+    height: 24px;
+    background: #858d90;
+    border-radius: 0 3px 3px 0;
+    margin: 8px 0 18px;
+  }
+  .graph > div:first-child .bar {
+    background: var(--signal);
+  }
+  .ticks {
+    font-size: 12px;
+    color: #afb7b6;
+    margin-top: -10px;
+  }
+  .source {
+    margin-top: 24px;
+  }
+  @media (max-width: 800px) {
+    .data {
+      grid-template-columns: minmax(0, 1fr);
+      gap: 22px;
+    }
+    .workloads {
+      order: 1;
+    }
+    button {
+      padding: 11px 8px;
+    }
+    #bench {
+      padding-block: 32px;
+    }
+    .edges {
+      margin-bottom: 24px;
+    }
+  }
+</style>

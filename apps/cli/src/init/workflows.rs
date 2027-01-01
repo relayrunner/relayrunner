@@ -1320,6 +1320,9 @@ mod tests {
         );
         assert_eq!(hosted_provider_of("zipline"), Some("zipline"));
         assert_eq!(hosted_provider_of("zipline-4vcpu"), Some("zipline"));
+        assert_eq!(hosted_provider_of("house"), Some("house"));
+        assert_eq!(hosted_provider_of("house-large/debug"), Some("house"));
+        assert_eq!(hosted_provider_of("house/from=base"), Some("house"));
         assert_eq!(hosted_provider_of("boathouse"), None);
     }
 

@@ -53,7 +53,7 @@ const site = Astro.site!.origin;
     <main id="main" class="wrap legal">
       <h1>Privacy Policy</h1>
       {/* For a change people should agree to again, also bump LEGAL_VERSIONS.privacy (packages/activity/src/legal.ts). */}
-      <p class="updated">Last updated December 30, 2026</p>
+      <p class="updated">Last updated January 1, 2027</p>
 
       <p class="intro">
         RelayRunner is an open source project. This policy covers the hosted service its maintainers
@@ -96,7 +96,8 @@ const site = Astro.site!.origin;
       <p>
         You sign in with GitHub. GitHub gives us your user ID, username, name, email address and
         avatar, and an access token that we store to keep you signed in. For each sign-in session we
-        record the IP address and browser user agent, so we can spot sessions you don't recognize.
+        record the IP address and browser user agent, so we can spot sessions you don't recognize. If
+        you pick another email address for a workspace's emails, we store that too.
       </p>
 
       <h3>Workspaces and members</h3>
@@ -196,19 +197,38 @@ const site = Astro.site!.origin;
         them.
       </p>
 
-      <h3>This website and cookies</h3>
+      <h3 id="website-and-cookies">This website and cookies</h3>
       <p>
         The dashboard uses one cookie to keep you signed in. The website and dashboard also use
         PostHog, a product analytics service, to record page views and some actions, such as
-        clicking through to sign up. PostHog doesn't set cookies or store anything in your
-        browser. On the website, PostHog counts visitors with a hash of the IP address and browser
-        that changes daily. Once you sign in to the dashboard, we link its page views to your
-        RelayRunner account ID so we can see which features are used. Our servers also send
-        product events, such as a machine connecting, a job being routed or a setting changing.
-        Events carry IDs and counts, never repository, runner or people names. To stop this for
-        your account, turn off Usage analytics in Settings › Profile. We send nothing when your
-        browser sends Global Privacy Control. We don't record your screen or what you type, and we
-        don't use any of this for advertising.
+        clicking through to sign up.
+      </p>
+      <p>
+        In most countries, PostHog keeps a random ID in a first-party cookie and your browser's
+        storage, so your visits to the website and dashboard count as one visitor. Once you sign
+        in, we link that ID to your RelayRunner account ID. That tells us which site sent you to
+        us, which pages you read before signing up, and which features you use.
+      </p>
+      <p>
+        In the European Economic Area, the UK, Switzerland and Canada, and when we can't tell which
+        country you're in, PostHog doesn't set cookies or store anything in your browser. There it
+        counts website visitors with a hash of the IP address and browser that changes daily, and
+        we link only your dashboard page views to your account ID. We work out the country from
+        your IP address.
+      </p>
+      <p>
+        Our servers also send product events, such as a machine connecting, a job being routed or a
+        setting changing. Events carry IDs and counts, never repository, runner or people names. We
+        don't record your screen or what you type, and we don't use any of this for advertising.
+      </p>
+      <p>
+        To turn analytics off for your account, use Usage analytics in Settings › Profile. To turn
+        it off in this browser, use the button below, which saves your choice in a cookie. We also
+        send nothing from your browser when it sends Global Privacy Control.
+      </p>
+      <p>
+        <button id="analytics-choice" type="button" hidden></button>
+        <span id="analytics-status" role="status"></span>
       </p>
 
       <h2>How we use it</h2>
@@ -350,5 +370,31 @@ const site = Astro.site!.origin;
     </main>
 
     <SiteFooter />
+  <script>
+      import {
+        analyticsOff,
+        privacySignal,
+        saveAnalyticsOff,
+      } from "@relayrunner/posthog-proxy/browser";
+
+      const button = document.querySelector<HTMLButtonElement>("#analytics-choice")!;
+      const status = document.querySelector("#analytics-status")!;
+      const off = analyticsOff();
+      button.textContent = off ? "Turn analytics on" : "Turn analytics off";
+      button.hidden = privacySignal();
+      if (privacySignal())
+        status.textContent = "Analytics is off because your browser sends Global Privacy Control.";
+      else if (off) status.textContent = "Analytics is off in this browser.";
+      button.addEventListener("click", async () => {
+        try {
+          await saveAnalyticsOff(!off);
+        } catch {
+          status.textContent = "Your choice wasn't saved. Please try again.";
+          return;
+        }
+        // Analytics starts or stops with the page.
+        location.reload();
+      });
+    </script>
   </body>
 </html>

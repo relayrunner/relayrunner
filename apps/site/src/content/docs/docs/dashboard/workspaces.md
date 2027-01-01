@@ -56,4 +56,6 @@ If your company filters incoming email, allow both.
 | New machine connected       | The person who approved it | You connect a new machine.                                                                                        |
 | Machine signed in elsewhere | The person who approved it | A machine's token signs in from another network while the machine is online. Remove the machine if it wasn't you. |
 
+These go to your account's address. You can [send a workspace's alerts to another address](/docs/dashboard/alerts#send-a-workspaces-emails-to-another-address).
+
 Everything else, such as routing decisions and failed relays, is on the **Activity** page. A failed relay also fails its job on GitHub, so it shows up wherever you already get CI failures.

@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Feature request
+    url: https://github.com/relayrunner/relayrunner/discussions/categories/ideas
+    about: Suggest an improvement, or vote on someone else's, in Discussions.
+  - name: Question
+    url: https://github.com/relayrunner/relayrunner/discussions/categories/q-a
+    about: Ask for help with setup or routing in Discussions.
+  - name: Security vulnerability
+    url: https://relayrunner.dev/docs/reference/security#report-a-vulnerability
+    about: Report it by email so it stays private until it's fixed.

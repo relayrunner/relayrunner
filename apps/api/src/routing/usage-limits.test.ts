@@ -1,10 +1,9 @@
+import { testRoute } from "./testing-route.ts";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
 import { describe, expect, test } from "vitest";
-import { decideRoute } from "./routing.ts";
 import {
   countRelay,
   countRouted,
-  limitedOrder,
   overLimit,
   overSoftLimit,
   type UsageCount,
@@ -87,7 +86,7 @@ describe("overLimit", () => {
   });
 });
 
-describe("limitedOrder", () => {
+describe("the workspace relay limit", () => {
   const over = { window: "day" as const, limit: 10 };
   const job = {
     ...relayInputs({
@@ -103,7 +102,7 @@ describe("limitedOrder", () => {
     const order: RunnerOrder = {
       steps: [{ key: "machine" }, { key: "depot" }, { key: "github" }],
     };
-    expect(await decideRoute(limitedOrder(order, over), job, machine)).toEqual({
+    expect(await testRoute(order, job, { over, pickMachine: machine })).toEqual({
       runner: "ubuntu-latest",
       step: "github",
       skipped: [
@@ -116,7 +115,7 @@ describe("limitedOrder", () => {
 
   test("never adds GitHub-hosted to an order that leaves it out", async () => {
     const order: RunnerOrder = { steps: [{ key: "machine" }] };
-    const decision = await decideRoute(limitedOrder(order, over), job, machine);
+    const decision = await testRoute(order, job, { over, pickMachine: machine });
     expect(decision).toMatchObject({
       runner: null,
       reason: expect.stringContaining("passed its limit of 10 relays a day"),
@@ -126,13 +125,13 @@ describe("limitedOrder", () => {
 
   test("keeps GitHub-hosted turned off when someone turned it off", async () => {
     const order: RunnerOrder = { steps: [{ key: "machine" }, { key: "github", skipped: true }] };
-    const decision = await decideRoute(limitedOrder(order, over), job, machine);
+    const decision = await testRoute(order, job, { over, pickMachine: machine });
     expect(decision).toMatchObject({ runner: null });
   });
 
   test("keeps a step someone turned off as turned off", async () => {
     const order: RunnerOrder = { steps: [{ key: "depot", skipped: true }, { key: "github" }] };
-    const decision = await decideRoute(limitedOrder(order, over), job, machine);
+    const decision = await testRoute(order, job, { over, pickMachine: machine });
     expect(decision.skipped).toEqual([{ key: "depot", reason: "turned_off" }]);
   });
 });

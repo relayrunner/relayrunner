@@ -30,6 +30,7 @@ import { healthRoutes } from "./routes/health.ts";
 import { internalRoutes } from "./routes/internal.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
 import { meRoutes } from "./routes/me.ts";
+import { confirmEmailRoutes } from "./confirm-email.ts";
 import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
 import { overviewRoutes } from "./routes/overview.ts";
@@ -89,13 +90,15 @@ app.use("*", (c, next) => {
   );
 });
 
-// Public routes. These never touch auth, and only the unsubscribe link touches D1.
+// Public routes. These never touch auth, and only the links from emails touch D1.
 app.route("/health", healthRoutes);
 app.route("/status", statusRoutes);
 // Verified or Community for the site's /integrations pages: reads the cached provider list only.
 app.route("/provider-trust", providerTrustRoutes);
 // Signed unsubscribe links from emails: no session, only D1 when one is used.
 app.route("/unsubscribe", unsubscribeRoutes);
+// Links that confirm an address for a workspace's emails: no session, the token is the proof.
+app.route("/confirm-email", confirmEmailRoutes);
 // Operator admin: everything under /api/admin checks the Access JWT (docs/cloudflare-access.md).
 // Webhook dead letters need no session or D1, so they work while D1 is down.
 app.use("/admin/*", requireAccess);

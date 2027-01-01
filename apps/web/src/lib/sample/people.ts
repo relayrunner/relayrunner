@@ -19,7 +19,8 @@ export const SAMPLE_USER: Session["user"] = {
   image: null,
   createdAt: JOINED,
   updatedAt: JOINED,
-  role: import.meta.env.DEMO ? null : "operator",
+  role:
+    import.meta.env.DEMO || import.meta.env.VITE_SAMPLE_OPERATOR === "false" ? null : "operator",
 };
 
 // Each member's role, until the page reloads.

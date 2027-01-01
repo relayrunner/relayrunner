@@ -21,7 +21,6 @@ import { eq } from "drizzle-orm";
 import { isMissingTable, schema, type Db } from "../db/index.ts";
 import { utcDayKey } from "../time.ts";
 import { activePlan, workspacePlan, type WorkspacePlan } from "../workspace-plan.ts";
-import type { WalkOrder } from "./routing.ts";
 
 /**
  * Relays per minute and per UTC day, and jobs kept in full per UTC month (src/ingest/job-cap.ts).
@@ -199,18 +198,4 @@ export function overLimit(count: UsageCount, limits: UsageLimits): UsageOver | n
   if (limits.minute !== null && count.minuteCount > limits.minute)
     return { window: "minute", limit: limits.minute };
   return null;
-}
-
-/**
- * The order a relay past a limit walks: every step but GitHub-hosted sits it out, saying why, and a
- * plain GitHub-hosted step is added at the end when the order has none, so the job still runs on its
- * `github` label. A GitHub step's own minutes limit still holds.
- */
-export function limitedOrder(order: WalkOrder, over: UsageOver): WalkOrder {
-  return {
-    ...order,
-    steps: order.steps.map((step) =>
-      step.key === "github" || step.skipped ? step : { ...step, limited: over },
-    ),
-  };
 }

@@ -415,7 +415,7 @@ export function alertLine(
   const reminder = alert.reminder ? "Still broken: " : "";
   const emailed = "Its owners and admins were emailed.";
   if (alert.kind === "relays")
-    return `${reminder}Relay jobs have been stuck for ${lasted}: ${alert.error}. Their workflow runs can't start until a runner claims them.`;
+    return `${reminder}Relay jobs have been stuck for ${lasted}: ${alert.error}. Their workflow runs can't start until a runner claims them. GitHub may not be handing out jobs, so check https://www.githubstatus.com first. If it shows no problem, look in the API Worker's logs. We keep trying every 15 minutes.`;
   if (alert.kind === "integration")
     return `${reminder}${subject.workspace ? "" : `${name}: `}${capitalize(alert.error)}. ${emailed}`;
   if (alert.kind === "machine") {
@@ -464,8 +464,8 @@ export function alertMessage(
 
 /**
  * Who among operators hears about an alert. Email is for our own work failing (a cron, a queued
- * task, relays nobody claims), which an operator has to fix, and for it working again, as a reply
- * in the same conversation. A problem whose owners and admins were emailed (ownersEmailed) is Slack
+ * task), which an operator has to fix, for relays nobody claims, and for either working again, as a
+ * reply in the same conversation. A problem whose owners and admins were emailed (ownersEmailed) is Slack
  * only, and nobody hears that it cleared. A workspace's own problems never reach operators.
  */
 export function operatorAudience(alert: HealthAlert): { slack: boolean; email: boolean } {
@@ -494,7 +494,12 @@ export async function sendHealthAlerts(env: Env, now = new Date(), fetcher: type
   const messages = ours.map((alert) => {
     const subject = subjects.get(alert.key);
     const { slack, text } = alertMessage(alert, subject, dashboard, now);
-    const line = { key: alert.key, name: subject?.name ?? alert.key, text };
+    const line = {
+      key: alert.key,
+      name: subject?.name ?? alert.key,
+      text,
+      ...(alert.kind === "relays" && { stuckRelays: true as const }),
+    };
     return { alert, slack, line, email: operatorAudience(alert).email };
   });
   const emailed = messages.filter((m) => m.email);

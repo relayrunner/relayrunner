@@ -272,7 +272,14 @@ describe("usage report", () => {
     expect(counted?.n).toBe(1);
   });
 
-  test("counts short jobs' free minutes to the second where the provider bills so", async () => {
+  test("counts short jobs' free minutes to the second where the provider bills so", async ({
+    onTestFinished,
+  }) => {
+    // finished() places jobs an hour ago. Keep them in the same UTC billing month as the report.
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.UTC(2026, 11, 15, 12) });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const { installationId } = await connectedWorkspace();
     const run = (seconds: number, label: string) =>
       processWebhook(

@@ -179,6 +179,12 @@ import ziplinePlans from "./zipline/plans.json" with { type: "json" };
 import ziplineLabels from "./zipline/labels.ts";
 import ziplinePricePage from "./zipline/price-page.ts";
 
+import house from "./house/provider.json" with { type: "json" };
+import houseRunners from "./house/runners.json" with { type: "json" };
+import housePrices from "./house/prices.json" with { type: "json" };
+import housePlans from "./house/plans.json" with { type: "json" };
+import houseLabels from "./house/labels.ts";
+
 import githubPrices from "./github/prices.json" with { type: "json" };
 
 import pcplacePrices from "./pcplace/prices.json" with { type: "json" };
@@ -223,6 +229,7 @@ export const CATALOG_IDS = [
   "bead",
   "quietrobot",
   "zipline",
+  "house",
 ] as const;
 export type CatalogId = (typeof CATALOG_IDS)[number];
 
@@ -450,6 +457,13 @@ export const CATALOG: Record<CatalogId, CatalogProvider> = {
     plans: ziplinePlans as PlansManifest,
     labels: ziplineLabels,
     pricePage: ziplinePricePage,
+  },
+  house: {
+    provider: house as ProviderManifest,
+    runners: houseRunners as RunnersManifest,
+    prices: housePrices as PricesManifest,
+    plans: housePlans as PlansManifest,
+    labels: houseLabels,
   },
 };
 

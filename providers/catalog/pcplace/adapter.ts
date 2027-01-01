@@ -110,18 +110,22 @@ const CODES: Record<number, ErrorCode> = {
 
 /** The v1 error a PC Place answer to a start means. */
 export function startRefusal({ status, body, retryAfter }: Answer): Refusal {
-  const { code, retry_minutes: minutes } = (body ?? {}) as {
-    code?: unknown;
-    retry_minutes?: unknown;
-  };
+  const {
+    code,
+    retry_minutes: minutes,
+    status: state,
+  } = (body ?? {}) as { code?: unknown; retry_minutes?: unknown; status?: unknown };
   const header = retryAfter === null ? Number.NaN : Number(retryAfter);
   const fromBody = typeof minutes === "number" && minutes >= 0 ? Math.ceil(minutes * 60) : null;
+  // 409: the lease's name is taken, or its first start is still being handled. 422: the lease's key
+  // came before with another body. A PC may be there after either. A 503 started nothing, unless its
+  // server didn't answer. https://pc.place/docs/ci-adapters
+  const maybeStarted =
+    status === 409 || status === 422 || (status === 503 ? state === "unreachable" : status >= 500);
   return {
     code: CODES[status] ?? (status >= 400 && status < 500 ? "invalid_request" : "provider_error"),
     detailCode: typeof code === "string" ? code : null,
-    // 409: the lease's name is taken, or its first start is still being handled, so its PC may be
-    // there. The other refusals started nothing.
-    outcome: status === 409 || (status >= 500 && status !== 503) ? "unknown" : "failed",
+    outcome: maybeStarted ? "unknown" : "failed",
     retryAfterSeconds: Number.isFinite(header) && header >= 0 ? header : fromBody,
   };
 }

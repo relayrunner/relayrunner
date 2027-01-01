@@ -32,7 +32,7 @@ const dictionary = (values: Record<string, string>) => ({
   t: 2,
   d: Object.entries(values).map(([k, v]) => ({ k, v })),
 });
-const message = (jobId: number, steps: unknown[]) => ({
+const message = (jobId: number, steps: unknown[], inputs: Record<string, string>) => ({
   jobId: "job-1",
   jobDisplayName: "relay-test / RelayRunner",
   plan: { planId: "plan-1" },
@@ -46,7 +46,7 @@ const message = (jobId: number, steps: unknown[]) => ({
       workflow_ref: "acme/app/.github/workflows/ci.yml@refs/heads/main",
       sha: "a".repeat(40),
     }),
-    inputs: dictionary({ github: "ubuntu-latest" }),
+    inputs: dictionary(inputs),
     job: dictionary({ check_run_id: String(jobId) }),
   },
   resources: {
@@ -76,6 +76,7 @@ describe("a claimed relay's answer", () => {
   let completions: string[];
   let claimedAt: number;
   let claimedJob: number;
+  let inputs: Record<string, string>;
   let steps: unknown[];
   // How GitHub answers the nth completion (from 0), or throws.
   let respond: (n: number) => Response | Promise<Response>;
@@ -102,6 +103,7 @@ describe("a claimed relay's answer", () => {
     job = { status: "queued", conclusion: null };
     completions = [];
     claimedJob = work.jobId;
+    inputs = { github: "ubuntu-latest" };
     steps = [];
     respond = accept;
     vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => {
@@ -116,7 +118,7 @@ describe("a claimed relay's answer", () => {
       if (pathname.endsWith("/acquirejob")) {
         claimedAt = Date.now();
         job = { status: "in_progress", conclusion: null };
-        return Response.json(message(claimedJob, steps));
+        return Response.json(message(claimedJob, steps, inputs));
       }
       if (pathname.endsWith("/completejob")) {
         completions.push(String(init.body));
@@ -181,6 +183,69 @@ describe("a claimed relay's answer", () => {
     expect(await decisions()).toEqual([decision]);
     expect(finished()).toMatchObject({ result: "routed", claimed: "own", next: "done" });
     expect(github.mint).toHaveBeenCalledTimes(1);
+  });
+
+  test("a matrix gets one ordered answer and a separate decision for each leg", async () => {
+    inputs = {
+      jobs: "build: { github: ubuntu-latest }\ntest: { github: ubuntu-latest, count: 2 }",
+    };
+    route.mockResolvedValueOnce({
+      runner: "ubuntu-24.04",
+      step: "github",
+      skipped: [],
+      notInOrder: [],
+    });
+    await run();
+    expect(completions).toHaveLength(1);
+    const answer = JSON.parse(completions[0]!);
+    expect(answer.conclusion).toBe("succeeded");
+    expect(Object.keys(answer.outputs)).toEqual(["runners"]);
+    expect(JSON.parse(answer.outputs.runners.value)).toEqual({
+      build: "ubuntu-24.04",
+      test: ["ubuntu-latest", "ubuntu-latest"],
+    });
+    const jobs = route.mock.calls.map(([job]) => job);
+    expect(jobs.map((job) => [job.batch, job.uncounted])).toEqual([
+      [true, undefined],
+      [true, true],
+      [true, true],
+    ]);
+    expect(new Set(jobs.map((job) => job.routeId)).size).toBe(3);
+    expect((await decisions()).map((row) => row.pick_job_id).sort()).toEqual([
+      "job-1:build",
+      "job-1:test (1)",
+      "job-1:test (2)",
+    ]);
+  });
+
+  test("one refused leg fails the entire relay without publishing partial outputs", async () => {
+    inputs = { jobs: "test: { github: ubuntu-latest, count: 2 }" };
+    route.mockResolvedValueOnce({
+      runner: null,
+      reason: "No runner available: capped",
+      skipped: [],
+      notInOrder: [],
+    });
+    await run();
+    expect(completions).toHaveLength(1);
+    const answer = JSON.parse(completions[0]!);
+    expect(answer.conclusion).toBe("failed");
+    expect(answer.outputs).toEqual({});
+    expect(finished()).toMatchObject({
+      result: "no_runner",
+      reason: expect.stringContaining("test (1) (capped)"),
+      next: "done",
+    });
+    expect(await decisions()).toHaveLength(2);
+    expect(state.data.has("handoff:job-1")).toBe(false);
+  });
+
+  test("an installation that cannot see the claimed repo never calls a router", async () => {
+    await env.DB.prepare("delete from github_repository").run();
+    await run();
+    expect(route).not.toHaveBeenCalled();
+    expect(JSON.parse(completions[0]!)).toMatchObject({ conclusion: "failed" });
+    expect(finished()).toMatchObject({ result: "no_runner", next: "done" });
   });
 
   test("counts as given when GitHub took it but its response was lost", async () => {

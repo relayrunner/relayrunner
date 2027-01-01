@@ -5,6 +5,7 @@
  * one table (src/lib/provider-table.ts), then the runners you host yourself. Each card and table row
  * links to the provider's page, which has the Evaluate button.
  */
+import { BENCH_AS_OF, BENCH_URL } from "../../lib/benchmarks";
 import Chevron from "../../components/Chevron.astro";
 import CloseBox from "../../components/CloseBox.astro";
 import StrengthCard from "../../components/StrengthCard.astro";
@@ -21,7 +22,7 @@ import {
   UNPRICED_ROWS,
 } from "../../lib/provider-table";
 import { PRICES_AS_OF, PROVIDERS } from "../../lib/providers";
-import { CARD_FACES, NEEDS, STRENGTH_CARDS, STRENGTHS_AS_OF } from "../../lib/strengths";
+import { CARD_FACES, NEEDS, STRENGTH_CARDS } from "../../lib/strengths";
 
 const own = [
   {
@@ -52,8 +53,8 @@ const first = cellKey("linux", 2);
   <section class="wrap int-hero">
     <h1>Route GitHub Actions jobs to the runner that suits them.</h1>
     <p class="lede">
-      20+ runner clouds, your own machines and GitHub-hosted, behind one CI router. Each one is good
-      at something different.
+      Choose a workload to compare runner clouds with GitHub-hosted runners. You can route jobs
+      to any of them or to your own machines.
     </p>
   </section>
 
@@ -78,6 +79,10 @@ const first = cellKey("linux", 2);
       </ul>
     </nav>
     <div class="int-strength-main">
+      <p class="int-bench-note">
+        <a href={BENCH_URL}>RunnersBench</a> compared each runner with GitHub-hosted on the same
+        platform on {BENCH_AS_OF}. <a href="#benchmark-details">How to read the results</a>
+      </p>
       <ul class="int-strength-cards" data-strength-cards>
         {
           STRENGTH_CARDS.map((card) => (
@@ -214,11 +219,12 @@ const first = cellKey("linux", 2);
       the cheapest one you can run real CI on, leaving out trials and one-machine free tiers, and each
       provider's page lists them all. Free is what you get without paying, each month or once. Per minute is past any included minutes.
     </p>
-    <p class="int-note">
-      The cards' speeds and cost per build compare each runner cloud's 4 vCPU runner with GitHub's
-      own (the 4-core Linux runner, and the 3-core macos-26 on Mac), median of 3 runs, from
-      <a href="https://runnersbench.com">RunnersBench</a> as of {STRENGTHS_AS_OF}. We aren't affiliated
-      with RunnersBench. Their prices, free minutes and limits are from each provider's pricing page.
+    <p class="int-note" id="benchmark-details">
+      The cards show median results against GitHub-hosted runners. Linux runners have 4 vCPUs
+      except StarSling (5). Macs vary in size. CI totals include a Redis build, PostHog lint and
+      Zod tests. Linux totals also include a type check and two Docker builds. Costs use list rates
+      and billing increments before plan fees or credits. The per-minute price on each card is for
+      2 vCPUs on Linux x64. We aren’t affiliated with RunnersBench.
     </p>
 
     <h2 class="kicker">Runners you host</h2>

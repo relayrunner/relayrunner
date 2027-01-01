@@ -1,8 +1,8 @@
+import { testRoute } from "./testing-route.ts";
 import { describe, expect, test, vi } from "vitest";
-import { providerCatalog, type ProviderRow } from "@relayrunner/providers/catalog";
+import { stepMethod, providerCatalog, type ProviderRow } from "@relayrunner/providers/catalog";
 import { relayInputs, type RunnerOrder } from "@relayrunner/runner-order";
-import { stepMethod, methodDisabledOrder } from "./provider-methods.ts";
-import { decideRoute, noRunnerReason } from "./routing.ts";
+import { noRunnerReason } from "./routing.ts";
 
 const LABEL = "blacksmith-2vcpu-ubuntu-2404";
 
@@ -39,7 +39,7 @@ describe("decideRoute with a method turned off", () => {
 
   test("the provider's step passes the job on", async () => {
     const catalog = providerCatalog([row("blacksmith", { subscriptionMethodEnabled: false })]);
-    const decision = await decideRoute(methodDisabledOrder(order, catalog), job, async () => null);
+    const decision = await testRoute(order, job, { catalog });
     expect(decision).toMatchObject({
       runner: "ubuntu-latest",
       step: "github",
@@ -49,19 +49,23 @@ describe("decideRoute with a method turned off", () => {
 
   test("with nowhere else to go, the job fails with why", async () => {
     const catalog = providerCatalog([row("blacksmith", { subscriptionMethodEnabled: false })]);
-    const only = methodDisabledOrder({ steps: [{ key: "blacksmith" }] }, catalog);
-    const decision = await decideRoute(only, job, async () => null);
+    const only: RunnerOrder = { steps: [{ key: "blacksmith" }] };
+    const decision = await testRoute(only, job, { catalog });
     expect(decision.runner).toBeNull();
     expect(noRunnerReason(job, decision.skipped)).toContain(
       "Blacksmith isn't available through RelayRunner right now",
     );
   });
 
-  test("an order with every method on is left as it is", () => {
-    expect(methodDisabledOrder(order, providerCatalog([]))).toBe(order);
-    // Turned back on by an operator.
-    const on = providerCatalog([row("blacksmith", { subscriptionMethodEnabled: true })]);
-    expect(methodDisabledOrder(order, on)).toBe(order);
+  test("a default or re-enabled method takes the job", async () => {
+    for (const catalog of [
+      providerCatalog([]),
+      providerCatalog([row("blacksmith", { subscriptionMethodEnabled: true })]),
+    ])
+      expect(await testRoute(order, job, { catalog })).toMatchObject({
+        runner: LABEL,
+        skipped: [],
+      });
   });
 });
 
@@ -75,18 +79,11 @@ describe("a hosted provider with its Balance method on", () => {
   const order: RunnerOrder = { steps: [{ key: "groundbox" }, { key: "github" }] };
   const decide = async (row: ProviderRow) => {
     const lease = vi.fn(async () => "relayrunner-groundbox-4cpu-0123456789ab");
-    const decision = await decideRoute(
-      methodDisabledOrder(order, providerCatalog([row])),
-      job,
-      async () => null,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      async () => ({ cause: "not_installed" as const }),
-      lease,
-    );
+    const decision = await testRoute(order, job, {
+      catalog: providerCatalog([row]),
+      access: async () => ({ cause: "not_installed" as const }),
+      sandbox: lease,
+    });
     expect(lease).not.toHaveBeenCalled();
     return decision;
   };

@@ -5,12 +5,12 @@
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "None",
-      "limits": "Billed per second from your balance"
+      "limits": "Billed per second from prepaid credit"
     }
   ],
-  "note": "Each job runs on a fresh Linux VM, billed per second at its size's rate while it runs; waiting in the queue is free. Sizes are 2, 4 or 8 vCPU with 2 GiB a vCPU, at $0.018, $0.0324 and $0.0648 an hour, and new connections default to 4 vCPU. Each connected repository gets its own runs-on label from Heaven's dashboard, with its size set on the connection. Private repositories only, in a funded project. Linux x64 only. Heaven's older pool service closes on December 24, 2026.",
+  "note": "Each job runs on a fresh Ubuntu 24.04 VM, billed per second at its size's rate while it runs; waiting in the queue is free. heaven-small is 2 vCPU, 4 GiB and 25 GiB of disk, heaven-medium 4 vCPU, 8 GiB and 50 GiB, and heaven-large 8 vCPU, 16 GiB and 100 GiB, at $0.0162, $0.0324 and $0.0648 an hour. The labels are the same in every connected repository. Organizations and personal accounts, private and public repositories. Linux x64 only.",
   "platforms": ["x64"],
   "connectUrl": "https://heaven.dev/docs/github-actions-runners",
   "source": "https://heaven.dev/pricing",
-  "checked": "2026-12-16"
+  "checked": "2026-12-31"
 }

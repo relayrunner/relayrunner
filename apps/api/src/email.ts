@@ -6,6 +6,7 @@
  */
 import {
   renderAutoTopUpFailedEmail,
+  renderConfirmEmailEmail,
   renderFeedbackEmail,
   renderFeedbackReplyEmail,
   renderDeadLetterAlertEmail,
@@ -99,6 +100,7 @@ export type EmailArgs = (
         message: string;
       };
     }
+  | { to: string; template: "confirm-email"; context: { account: string; confirmUrl: string } }
   | {
       to: string;
       template: "feedback";
@@ -168,6 +170,8 @@ function render(env: Env, args: EmailArgs): RenderedEmail {
         balanceUrl: `${dashboard}/billing?workspace=${encodeURIComponent(slug)}`,
       });
     }
+    case "confirm-email":
+      return renderConfirmEmailEmail(args.context);
     case "feedback":
       return renderFeedbackEmail(args.context);
     case "feedback-reply":

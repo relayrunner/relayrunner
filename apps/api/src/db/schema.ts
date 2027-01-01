@@ -2534,6 +2534,39 @@ export const notificationWorkspaceSetting = sqliteTable(
   (table) => [primaryKey({ columns: [table.userId, table.workspaceId, table.type] })],
 );
 
+// The address a person picked for one workspace's emails (src/notification-emails.ts). No row sends
+// them to their account's address, and so does a row until `confirmedAt`: a link sent to the
+// address sets it.
+export const notificationEmail = sqliteTable(
+  "notification_email",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    email: text("email").notNull(),
+    confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.workspaceId] }),
+    index("notification_email_workspace_idx").on(table.workspaceId),
+  ],
+);
+
+// The confirmation links sent in the last day, which also caps how many go out. `id` is the hash of
+// the link's token.
+export const notificationEmailLink = sqliteTable("notification_email_link", {
+  id: text("id").primaryKey(),
+  userId: text("user_id")
+    .notNull()
+    .references(() => user.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+});
+
 // Where a workspace posts its alerts besides email (src/alerts/chat-channels.ts): a Telegram chat, or
 // a Slack or Discord channel. Its owners and admins add it on Settings › Notifications.
 export const chatChannel = sqliteTable(

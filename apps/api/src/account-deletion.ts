@@ -14,7 +14,7 @@
  *
  * Everything else that is the person's goes through D1's foreign keys when the user row goes:
  * sessions, the GitHub sign-in and its tokens, memberships, connected machines and their tokens,
- * agent grants and OAuth tokens, notification choices and feedback. Activity rows they caused stay
+ * agent grants and OAuth tokens, notification choices and addresses, and feedback. Activity rows they caused stay
  * in their workspaces with no actor (removeUser in src/operator/admin-delete.ts).
  */
 import type { AccountDeletionPlan } from "@relayrunner/api-types";

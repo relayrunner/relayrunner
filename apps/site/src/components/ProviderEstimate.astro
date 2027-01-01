@@ -1,0 +1,278 @@
+---
+import { BLACKSMITH_FREE_MINUTES } from "@relayrunner/runner-order";
+import type { Integration } from "../lib/integrations";
+import type { runnerPrices } from "../lib/provider-page";
+import { logoOf } from "../lib/providers";
+
+import { estimateUsage, usageDollars } from "../lib/usage-estimate";
+
+interface Props {
+  integration: Integration;
+  prices: ReturnType<typeof runnerPrices>;
+  hasTable: boolean;
+}
+const {
+  integration: { id, name },
+  prices,
+  hasTable,
+} = Astro.props;
+const first = prices[0]!;
+const minutes = 6000;
+const share = 30;
+const house = id === "house";
+const allowance = id === "blacksmith" ? BLACKSMITH_FREE_MINUTES : 0;
+const initial = estimateUsage(minutes, share, first.usd!, first.vcpus, allowance);
+---
+
+<section class="pp-section pp-split" id="estimate" aria-labelledby="estimate-h">
+  <div>
+    <h2 id="estimate-h">{house ? "Estimate monthly usage" : "Estimate your monthly cost"}</h2>
+    <p class="pp-sub">
+      Set the share of your monthly runner minutes you expect to route to {name}.{" "}
+      {house
+        ? "House bills by the second and deducts usage from your account credit."
+        : allowance
+          ? "Adjust the estimate if you’ve already used your free minutes."
+          : "The estimate uses list prices before included usage, fees and credits."}
+    </p>
+  </div>
+  <div class="estimate" data-free={allowance}>
+    <div class="row">
+      <b>
+        <img src={logoOf(id)} width="34" height="34" alt="" />
+        {name}
+      </b>
+      {hasTable && <a href="#machines-h">View all rates</a>}
+    </div>
+    <label>
+      Runner
+      <select id="pp-size">
+        {prices.map(({ runner, usd, price, vcpus, needs }) => (
+          <option data-rate={usd} data-price={price} data-cpus={vcpus} data-note={needs}>
+            {runner} · {price}/min
+          </option>
+        ))}
+      </select>
+    </label>
+    <label class="row">
+      Monthly runner minutes
+      <input
+        aria-describedby="estimate-formula"
+        id="volume"
+        type="number"
+        min="0"
+        max="99999999"
+        required
+        value={minutes}
+      />
+    </label>
+    <label class="row" for="share">
+      Share routed to {name}
+      <span id="percent">{share}%</span>
+    </label>
+    <input type="range" id="share" min="0" max="100" value={share} style={`--fraction:${share}%`} />
+    <div class="row counts">
+      <span>
+        <span id="routed">{initial.routed.toLocaleString("en-US")}</span> on {name}
+      </span>
+      <span>
+        <span id="other">{initial.other.toLocaleString("en-US")}</span> on other runners
+      </span>
+    </div>
+    {allowance > 0 && (
+      <label class="apply">
+        <input type="checkbox" checked />
+        Apply {allowance.toLocaleString("en-US")} free minutes per month
+      </label>
+    )}
+    <p id="terms"></p>
+    <div class="row result">
+      <div>
+        <strong>
+          {house
+            ? "Monthly credit used"
+            : allowance
+              ? "Blacksmith per month"
+              : "Monthly list price"}
+        </strong>
+        <p id="estimate-formula"></p>
+      </div>
+      <output for="pp-size volume share" id="cost">
+        {usageDollars(initial.amount)}
+      </output>
+    </div>
+  </div>
+</section>
+<script>
+  import { estimateUsage, usageDollars } from "../lib/usage-estimate";
+  for (const estimate of document.querySelectorAll<HTMLElement>(".pp .estimate")) {
+    const size = estimate.querySelector("select")!;
+    const volume = estimate.querySelector<HTMLInputElement>("#volume")!;
+    const share = estimate.querySelector<HTMLInputElement>("#share")!;
+    const apply = estimate.querySelector<HTMLInputElement>('[type="checkbox"]');
+    function update() {
+      const { rate, cpus, note, price } = size.selectedOptions[0]!.dataset;
+      const valid = volume.value !== "" && volume.validity.valid;
+      const { routed, other, free, paid, amount } = estimateUsage(
+        volume.valueAsNumber,
+        share.valueAsNumber,
+        Number(rate),
+        Number(cpus),
+        apply?.checked ? Number(estimate.dataset.free) : 0,
+      );
+      const percent = share.value + "%";
+      const fmt = (v: number) => (valid ? v.toLocaleString("en-US") : "—");
+      share.style.setProperty("--fraction", percent);
+      share.setAttribute("aria-valuetext", percent);
+      document.getElementById("percent")!.textContent = percent;
+      document.getElementById("routed")!.textContent = fmt(routed);
+      document.getElementById("other")!.textContent = fmt(other);
+      document.getElementById("terms")!.textContent = apply?.checked
+        ? `Covers ${free.toLocaleString("en-US")} runner minutes at ${cpus} vCPU if your full allowance is available.`
+        : (note ?? "");
+      document.getElementById("estimate-formula")!.textContent = valid
+        ? `${fmt(paid)} ${apply ? "paid " : ""}min × ${price}`
+        : "Enter 0–99,999,999 whole minutes.";
+      document.getElementById("cost")!.textContent = valid ? usageDollars(amount) : "—";
+    }
+    estimate.addEventListener("input", update);
+    update();
+  }
+</script>
+<style>
+  .estimate {
+    background: #20231f;
+    color: #fafaf4;
+    border-radius: 14px;
+    padding: 28px 32px;
+    font-variant-numeric: tabular-nums;
+    color-scheme: dark;
+  }
+  .row,
+  b,
+  .apply {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .row {
+    justify-content: space-between;
+  }
+  b {
+    font-size: 21px;
+    letter-spacing: -0.025em;
+  }
+  a,
+  label {
+    font-size: 15px;
+    font-weight: 620;
+  }
+  label {
+    display: block;
+    margin-top: 18px;
+  }
+  select,
+  input[type="number"] {
+    color: inherit;
+    background: #30342f;
+    border: 1px solid #62675e;
+    border-radius: 7px;
+    padding: 10px 12px;
+    font: 600 16px var(--sans);
+  }
+  select {
+    width: 100%;
+    display: block;
+    margin-top: 5px;
+    cursor: pointer;
+  }
+  input[type="number"] {
+    width: 112px;
+    text-align: right;
+  }
+  #share {
+    display: block;
+    appearance: none;
+    margin: 4px 0;
+    width: 100%;
+    height: 28px;
+    background: linear-gradient(to right, var(--signal) var(--fraction), #646961 var(--fraction))
+      no-repeat center/100% 9px;
+    cursor: pointer;
+  }
+  #share::-webkit-slider-thumb {
+    appearance: none;
+    width: 21px;
+    height: 21px;
+    border: 2px solid #20231f;
+    background: var(--signal);
+    border-radius: 50%;
+  }
+  #share::-moz-range-thumb {
+    background: var(--signal);
+    border: 2px solid #20231f;
+  }
+  input {
+    accent-color: var(--signal);
+  }
+  .apply input {
+    width: 17px;
+    height: 17px;
+    margin: 0;
+  }
+  .counts,
+  p {
+    font-size: 14px;
+    color: #c3c8be;
+  }
+  #percent,
+  .counts > span:first-child,
+  output {
+    color: var(--signal);
+  }
+  #terms:not(:empty) {
+    margin-top: 10px;
+  }
+  .result {
+    border-top: 1px solid #50554e;
+    padding-top: 16px;
+    margin-top: 20px;
+    flex-wrap: wrap;
+  }
+  output {
+    font-size: 38px;
+    line-height: 1.1;
+    font-weight: 780;
+    letter-spacing: -0.035em;
+    overflow-wrap: anywhere;
+  }
+  @media (max-width: 600px) {
+    .estimate {
+      padding: 18px;
+    }
+    select {
+      padding-inline: 5px;
+      font-size: 14px;
+    }
+    .counts,
+    p {
+      font-size: 13px;
+    }
+    input[type="number"] {
+      width: 88px;
+    }
+    .row {
+      gap: 8px;
+    }
+    b {
+      font-size: 17px;
+      gap: 6px;
+    }
+    a {
+      font-size: 13px;
+    }
+    output {
+      font-size: 31px;
+    }
+  }
+</style>

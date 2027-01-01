@@ -2,10 +2,17 @@
  * PostHog on the landing pages and docs. The dashboard (apps/web/src/lib/analytics.ts) sends to the
  * same project.
  *
- * It's cookieless: PostHog stores nothing in the browser and counts visitors with a hash its
- * servers make from the IP address and browser, with a salt that changes daily. So there's no
- * cookie banner, and a visitor counts once a day rather than once ever. Nothing is sent when the
- * browser asks with Global Privacy Control.
+ * Where the law doesn't ask for consent first (@relayrunner/posthog-proxy/browser), PostHog keeps a
+ * random ID in a cookie on the root domain, which the dashboard shares. So a visitor who signs up is
+ * one person from their first page on, with the site that sent them ($initial_referring_domain) and
+ * that page ($initial_pathname).
+ *
+ * Everywhere else it's cookieless: PostHog stores nothing in the browser and counts visitors with a
+ * hash its servers make from the IP address and browser, with a salt that changes daily. So there's
+ * no cookie banner, and a visitor counts once a day rather than once ever.
+ *
+ * Nothing is sent when the browser asks with Global Privacy Control, or for anyone who turned
+ * analytics off on the privacy page.
  *
  * Events go to `/ingest` on whatever host serves the page (worker/index.ts forwards them to
  * PostHog), so nothing here names a domain.
@@ -13,6 +20,12 @@
  * It only runs on the real site, on our own domains (@relayrunner/posthog-proxy/hosts): not in
  * `astro dev`, not on localhost or preview URLs, and not on a copy of this repo deployed elsewhere.
  */
+import {
+  analyticsOff,
+  forgetVisitor,
+  privacySignal,
+  readCookiesAllowed,
+} from "@relayrunner/posthog-proxy/browser";
 import { analyticsEnabled } from "@relayrunner/posthog-proxy/hosts";
 import posthog from "posthog-js";
 
@@ -29,18 +42,28 @@ function dashboardLink(target: EventTarget | null): HTMLAnchorElement | null {
   return link;
 }
 
-export function startAnalytics() {
+export async function startAnalytics() {
   if (!analyticsEnabled(location.hostname, import.meta.env.PROD)) return;
-  if ((navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl === true) return;
+  if (privacySignal() || analyticsOff()) return forgetVisitor();
+  const cookies = await readCookiesAllowed();
+  if (!cookies) forgetVisitor();
   posthog.init(POSTHOG_TOKEN, {
     api_host: "/ingest",
     ui_host: "https://us.posthog.com",
     defaults: "2026-08-30",
-    // Needs "Cookieless server hash mode" on in the PostHog project's settings, or events drop.
-    cookieless_mode: "always",
-    person_profiles: "never",
+    ...(cookies
+      ? { cross_subdomain_cookie: true, person_profiles: "identified_only" }
+      : // Needs "Cookieless server hash mode" on in the PostHog project's settings, or events drop.
+        { cookieless_mode: "always", person_profiles: "never" }),
     disable_session_recording: true,
     disable_surveys: true,
+    // Checked per event, so turning analytics off in another tab stops this one too.
+    before_send: (event) => {
+      if (!analyticsOff()) return event;
+      posthog.set_config({ disable_persistence: true });
+      forgetVisitor();
+      return null;
+    },
   });
   posthog.register({ app: "site" });
 

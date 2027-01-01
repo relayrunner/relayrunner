@@ -31,6 +31,12 @@ export const SOLUTIONS: Solution[] = [
     blurb: "Keep CI fast when coding agents and teammates push all day.",
     icon: "M3 12h4l3-8 4 16 3-8h4",
   },
+  {
+    slug: "github-actions-runner-failover",
+    name: "Runner failover",
+    blurb: "Send new GitHub Actions jobs to another runner when GitHub is at capacity.",
+    icon: "M3 5h6l6 14h6m-4-4 4 4-4 4M3 19h6l2-5m2-5 2-4h6m-4-4 4 4-4 4",
+  },
 ];
 
 export const solutionPath = (s: Solution) => `/solutions/${s.slug}`;

@@ -96,6 +96,9 @@
   .trust-card dd {
     margin: 0;
   }
+  .trust-card .trust-unknown {
+    color: var(--mute);
+  }
   .trust-card a {
     margin-right: 8px;
     color: inherit;
@@ -176,8 +179,9 @@
     return node;
   }
 
-  // What the provider told us, row by row; ones it hasn't answered are left out.
-  function facts(t: Trust): [string, string | Node][] {
+  // What the provider told us, row by row. A row it hasn't answered has no value and shows as
+  // Unknown, so a missing answer doesn't read as the provider not having it.
+  function facts(t: Trust): [string, string | Node | null | undefined][] {
     const links = (
       [
         ["Privacy", t.privacyPolicyUrl],
@@ -201,14 +205,13 @@
       : null;
     const zdr = t.zeroDataRetention && (t.zeroDataRetention === "yes" ? "Yes" : "No");
     const region = t.region === "other" ? t.regionOther : t.region?.toUpperCase();
-    const rows: [string, string | Node | null | undefined][] = [
+    return [
       ["Operating since", since],
       ["SOC 2", t.soc2 && SOC2[t.soc2]],
       ["Zero data retention", zdr],
       ["Region", region],
       ["Policies", policies],
     ];
-    return rows.filter((row): row is [string, string | Node] => Boolean(row[1]));
   }
 
   // Wraps `trigger` so hovering or focusing it shows the provider's card under it.
@@ -223,23 +226,21 @@
     if (t.trust === "verified") title.append(seal(), "Verified by RelayRunner");
     else title.append("Community runner cloud");
     card.append(title);
-    const rows = facts(t);
-    if (rows.length) {
-      const dl = el("dl");
-      for (const [label, value] of rows) {
-        const dd = el("dd");
-        dd.append(value);
-        dl.append(el("dt", undefined, label), dd);
-      }
-      card.append(dl);
+    const dl = el("dl");
+    for (const [label, value] of facts(t)) {
+      const dd = el("dd");
+      dd.append(value || el("span", "trust-unknown", "Unknown"));
+      dl.append(el("dt", undefined, label), dd);
     }
+    card.append(dl);
     document.body.append(card);
     let hideTimer = 0;
     const show = () => {
       clearTimeout(hideTimer);
+      // Shown first: a hidden card has no width to keep on screen.
+      card.hidden = false;
       const r = wrap.getBoundingClientRect();
       const left = Math.min(r.left - 8, document.documentElement.clientWidth - card.offsetWidth - 12);
-      card.hidden = false;
       card.style.left = `${Math.max(12, left) + scrollX}px`;
       card.style.top = `${r.bottom + scrollY + 8}px`;
     };

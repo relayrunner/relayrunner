@@ -1,5 +1,4 @@
-// One share image per integration page, drawn at build time (/og/integrations/<id>.png): your
-// machines first, and this provider when they're busy. The page's PageMeta points og:image at it.
+// One share image per integration page, drawn at build time (/og/integrations/<id>.png).
 import type { APIRoute, GetStaticPaths } from "astro";
 import { INTEGRATIONS, integrationPath, type Integration } from "../../../lib/integrations";
 import { integrationCard, renderPng } from "../../../lib/share-images.mjs";
