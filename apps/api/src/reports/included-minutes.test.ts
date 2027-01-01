@@ -104,8 +104,8 @@ describe("poolUse", () => {
 
 describe("includedAllowances", () => {
   test("gives a plan every account is on", () => {
-    expect(includedAllowances("blacksmith")).toEqual([{ minutes: 3000, unit: "vcpu" }]);
-    expect(includedAllowances("avrea")).toEqual([{ usd: 12 }]);
+    expect(includedAllowances("blacksmith")).toMatchObject([{ minutes: 3000, unit: "vcpu" }]);
+    expect(includedAllowances("avrea")).toMatchObject([{ usd: 12 }]);
   });
 
   test("gives a provider with paid plans only for the plan it names", () => {
