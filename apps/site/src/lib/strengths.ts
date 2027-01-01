@@ -374,38 +374,26 @@ export const CARD_FACES: Record<"all" | NeedId, CardFace[]> = {
   >),
 };
 
-/** A provider's brand color, or undefined to use the page's ink. */
-export const brandColor = (id: IntegrationId) => byId(id)?.color;
+// Detail pages also cover providers without a featured card on the integrations index.
+const accents: Partial<Record<IntegrationId, string>> = {
+  avrea: "#dda751",
+  bead: "#ff855f",
+  berrybox: "#ff608a",
+  flamewill: "#ff7041",
+  house: "#ff299e",
+  jog: "#a7c47a",
+  lizard: "#34d399",
+  quietrobot: "#55c49b",
+  "runs-on": "#f0c868",
+  tuist: "#ab86ff",
+};
+export const brandColor = (id: IntegrationId) => byId(id)?.color ?? accents[id];
 
 /** The attributes that fill a card with a brand color, or black without one (see .brand-card). */
 export const brandFill = (color?: string) => ({
   style: color ? `--brand: ${color}` : undefined,
   "data-dark": !color || undefined,
 });
-
-/**
- * What a provider is good at, as short chips for its own page: its headline first.
- */
-export function strengthChips(id: IntegrationId): { stat: string; label: string }[] {
-  const provider = byId(id);
-  if (!provider) return [];
-  const needs = Object.keys(provider.strengths) as NeedId[];
-  needs.sort((a, b) => Number(b === provider.main) - Number(a === provider.main));
-  const chips = needs.map((need) => {
-    const strength = provider.strengths[need]!;
-    return {
-      stat: strength.stat,
-      // "3,000 free minutes a month" reads better than "3,000 Free to start".
-      label: need === "free" ? strength.line : LABELS[need],
-    };
-  });
-  // A headline that isn't one of the situations (Ubicloud's file writes) leads; one that is stays
-  // with that situation's own measure, so the chip matches the benchmarks below it.
-  const hero = provider.hero;
-  return hero && !Object.values(LABELS).includes(hero.label)
-    ? [{ stat: hero.stat, label: hero.label }, ...chips]
-    : chips;
-}
 
 /**
  * The other runner clouds that lead on the provider's ranked headline, best first, for "Also good

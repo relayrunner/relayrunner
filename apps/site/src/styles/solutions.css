@@ -410,9 +410,6 @@ ol.sol-steps h3 {
 .int-back:hover {
   color: var(--ink);
 }
-.int-eyebrow img {
-  border-radius: 7px;
-}
 .int-hero {
   padding-top: clamp(48px, 7vw, 88px);
 }
@@ -868,11 +865,6 @@ ol.sol-steps h3 {
 }
 .int-index .int-note + .kicker {
   margin-top: 56px;
-}
-
-.int-more img {
-  margin-bottom: 6px;
-  border-radius: 8px;
 }
 
 @media (max-width: 640px) {
