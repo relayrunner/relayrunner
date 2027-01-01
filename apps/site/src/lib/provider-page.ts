@@ -172,7 +172,7 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string }>> = {
     alone: "The Free plan runs 20 jobs at once, and the rest wait their turn.",
   },
   luxor: {
-    alone: "The free Starter plan runs 5 jobs at once, and the rest wait their turn.",
+    alone: "The Starter plan runs up to 250 vCPUs at once, and the rest wait their turn.",
   },
   beam: {
     alone: "The Developer plan runs up to 30 vCPUs at once, and the rest wait their turn.",

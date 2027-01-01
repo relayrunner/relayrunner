@@ -143,7 +143,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "Do I need a paid Luxor plan?",
-        a: "No. The Starter plan is free and comes with $100 of credit once you add a card. It runs up to 5 jobs at once and machines up to 4 vCPU and 8 GB, so RelayRunner's auto sizes stop at 4 vCPU. Team is $250 a month ($200 billed yearly) with $100 of credit a month, 100 jobs at once and up to 16 vCPU. Past the credit, usage is billed at list prices.",
+        a: "No. The Starter plan has no monthly fee and comes with $100 of credit, once, when you add a card. Past the credit, usage is billed at list prices. Starter runs up to 250 vCPUs at once, on Linux machines up to 16 vCPU. Luxor sets up Growth (1,000 vCPUs at once, machines up to 32 vCPU) and Enterprise with you.",
       },
       {
         q: "Do my old Tenki labels still work?",
