@@ -414,11 +414,11 @@ export function RunnerOrderEditor({
                   ))}
                 </ol>
                 {spill && (
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-3 text-[11.5px]">
-                    <span className="flex w-5 justify-center">
+                  <div className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-center gap-x-2 gap-y-2 border-t bg-muted/40 px-3 py-2 text-[11.5px] @min-[38rem]/order:grid-cols-[1.25rem_minmax(0,1fr)_auto] @min-[38rem]/order:gap-x-4">
+                    <span className="flex justify-center @max-[38rem]/order:mt-0.5 @max-[38rem]/order:self-start">
                       <TriangleAlertIcon aria-hidden className="size-3.5 text-run" />
                     </span>
-                    <p className="min-w-0 flex-1">
+                    <p>
                       <span className="block text-run">
                         {spill.after}, jobs have nowhere to go.
                       </span>
@@ -428,7 +428,12 @@ export function RunnerOrderEditor({
                       </span>
                     </p>
                     {editable && (
-                      <Button size="xs" variant="outline" onClick={() => setAddOpen(true)}>
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        className="justify-self-start @max-[38rem]/order:col-start-2"
+                        onClick={() => setAddOpen(true)}
+                      >
                         Add a fallback
                       </Button>
                     )}
@@ -747,27 +752,30 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
   return blocked("Your GitHub plan's minutes aren't known.");
 }
 
-// The order's columns: number and drag grip, runner, used with its bar, limit, options. The aside can
-// leave as little room as a phone: what's used then goes below the runner.
+// The order's columns: number and drag grip, runner, used, its bar, limit, options. The aside can leave
+// as little room as a phone: what's used then reads "42 / 1,500 min" beside the runner, and its
+// status and bar go below.
 const GRID =
-  "grid-cols-[1.25rem_minmax(0,1fr)_7rem_1.5rem] gap-x-2 @min-[38rem]/order:grid-cols-[1.25rem_minmax(0,1fr)_12.5rem_7rem_1.5rem] @min-[38rem]/order:gap-x-4";
-// The number, then its bar.
-const USED =
-  "grid items-center grid-cols-[3.25rem_minmax(0,1fr)] gap-3 @min-[38rem]/order:grid-cols-[4.5rem_1fr] @min-[38rem]/order:gap-4";
+  "grid-cols-[1.25rem_minmax(0,1fr)_auto_1.5rem] gap-x-2 @min-[38rem]/order:grid-cols-[1.25rem_minmax(0,1fr)_4.5rem_7rem_7rem_1.5rem] @min-[38rem]/order:gap-x-4";
+/** Lines up with the runner's name on a narrow order, in a row of its own. */
+const BELOW_NAME = "@max-[38rem]/order:col-[2/-1] @max-[38rem]/order:ml-[1.875rem]";
+const STATUS = "flex min-w-0 flex-wrap items-baseline gap-x-2.5";
 const USED_NUMBER = "text-[13px] whitespace-nowrap tabular-nums @min-[38rem]/order:text-right";
 
-/** The order's column headings, once over the rows. */
+/** The order's column headings, once over the rows. A narrow order's rows read without them. */
 function StepHeader() {
   return (
     <div
       aria-hidden
-      className={cn("grid items-center border-b px-3 py-2 text-xs text-muted-foreground", GRID)}
+      className={cn(
+        "grid items-center border-b px-3 py-2 text-xs text-muted-foreground @max-[38rem]/order:hidden",
+        GRID,
+      )}
     >
       <span />
       <span>Runner</span>
-      <span className={cn(USED, "@max-[38rem]/order:hidden")}>
-        <span className="text-right">Used</span>
-      </span>
+      <span className="text-right">Used</span>
+      <span />
       <span className="pl-1.5">Limit</span>
       <span />
     </div>
@@ -888,6 +896,30 @@ function StepRow({
     .filter((trait) => trait !== null)
     .join(" · ");
   const usage = stepUsage(step, { account, machines, free, spend });
+  // Beside the runner's name, or below it on a narrow order.
+  const status = (verdict?.state === "next" || skip !== null || pool || traits) && (
+    <>
+      {verdict?.state === "next" ? (
+        <span className="text-[11.5px] whitespace-nowrap text-go">Next job</span>
+      ) : skip !== null ? (
+        <span
+          title={verdict?.reason || undefined}
+          className="truncate text-[11.5px] text-[var(--rr-run)]"
+        >
+          {skip}
+        </span>
+      ) : pool ? (
+        <span className="truncate text-[11.5px] text-muted-foreground">
+          {pool.length === 0
+            ? "No providers"
+            : pool.length === 1
+              ? "1 provider"
+              : `${pool.length} providers`}
+        </span>
+      ) : null}
+      {traits && <span className="text-[11.5px] text-muted-foreground">{traits}</span>}
+    </>
+  );
   const notes = [
     unreachable,
     (running || wait !== undefined) && index === count - 1
@@ -908,7 +940,12 @@ function StepRow({
         isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
       )}
     >
-      <div className={cn("group/row grid min-h-14 items-center gap-y-1.5 px-3 py-2.5", GRID)}>
+      <div
+        className={cn(
+          "group/row grid min-h-14 content-center items-center gap-y-1 px-3 py-2.5",
+          GRID,
+        )}
+      >
         {editable ? (
           <button
             ref={setActivatorNodeRef}
@@ -956,39 +993,20 @@ function StepRow({
               </h2>
               {method && <StepMethod method={method} />}
             </div>
-            {verdict?.state === "next" ? (
-              <span className="text-[11.5px] whitespace-nowrap text-go">Next job</span>
-            ) : skip !== null ? (
-              <span
-                title={verdict?.reason || undefined}
-                className="truncate text-[11.5px] text-[var(--rr-run)]"
-              >
-                {skip}
-              </span>
-            ) : pool ? (
-              <span className="truncate text-[11.5px] text-muted-foreground">
-                {pool.length === 0
-                  ? "No providers"
-                  : pool.length === 1
-                    ? "1 provider"
-                    : `${pool.length} providers`}
-              </span>
-            ) : null}
-            {traits && <span className="text-[11.5px] text-muted-foreground">{traits}</span>}
+            {status && <span className={cn(STATUS, "@max-[38rem]/order:hidden")}>{status}</span>}
           </div>
         </div>
-        <div className={cn(USED, "@max-[38rem]/order:col-[2/-1] @max-[38rem]/order:row-start-2")}>
+        {/* One cell on a narrow order, and two columns of the grid on a wide one. */}
+        <div className="flex items-baseline justify-end @min-[38rem]/order:contents">
           {pool ? (
-            <span className={USED_NUMBER}>
+            <span className={cn(USED_NUMBER, "@max-[38rem]/order:pr-6")}>
               {balanceSpend
                 ? balanceText(pool.reduce((sum, { id }) => sum + (balanceSpend[id] ?? 0), 0))
                 : "—"}
             </span>
           ) : (
-            <UsageCell step={step} usage={usage} machines={machines} />
+            <UsedCell step={step} usage={usage} machines={machines} />
           )}
-        </div>
-        <div className="min-w-0">
           {!pool && (
             <LimitCell
               step={step}
@@ -1004,10 +1022,35 @@ function StepRow({
             />
           )}
         </div>
+        {usage.bar && !pool && (
+          <div
+            className={cn(
+              BELOW_NAME,
+              "flex @max-[38rem]/order:row-start-3 @min-[38rem]/order:col-start-4 @min-[38rem]/order:row-start-1",
+            )}
+          >
+            <Track
+              used={usage.bar.used}
+              of={usage.bar.of}
+              tone={step.key === "machine" ? "go" : "usage"}
+              label={usage.bar.label}
+            />
+          </div>
+        )}
+        {status && (
+          <div className={cn(BELOW_NAME, STATUS, "row-start-2 @min-[38rem]/order:hidden")}>
+            {status}
+          </div>
+        )}
         {editable ? (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="icon-xs" variant="ghost" aria-label={`${label} options`}>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label={`${label} options`}
+                className="col-start-4 row-start-1 @min-[38rem]/order:col-start-6"
+              >
                 <MoreHorizontalIcon aria-hidden />
               </Button>
             </DropdownMenuTrigger>
@@ -1075,17 +1118,15 @@ function StepRow({
                 <ProviderMark provider={id} />
                 {name}
               </span>
-              <span className={USED}>
-                <span className={USED_NUMBER}>
-                  {balanceSpend ? balanceText(balanceSpend[id] ?? 0) : "—"}
-                </span>
+              <span className={cn(USED_NUMBER, "@max-[38rem]/order:pr-6")}>
+                {balanceSpend ? balanceText(balanceSpend[id] ?? 0) : "—"}
               </span>
             </li>
           ))}
         </ul>
       )}
       {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
-        <div className="grid gap-1 pr-3 pb-2.5 pl-10 @min-[38rem]/order:pl-[4.875rem] text-xs text-muted-foreground">
+        <div className="grid gap-1 pr-3 pb-2.5 pl-[4.125rem] @min-[38rem]/order:pl-[4.875rem] text-xs text-muted-foreground">
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
@@ -1300,8 +1341,8 @@ function Track({
   );
 }
 
-/** What a step has used this month, or its busy job slots, with a bar where a limit bounds it. */
-function UsageCell({
+/** What a step has used this month, or its busy job slots. */
+function UsedCell({
   step,
   usage,
   machines,
@@ -1310,7 +1351,8 @@ function UsageCell({
   usage: StepUsage;
   machines: Machine[] | null;
 }) {
-  if (usage.connect)
+  const { used, bar, connect } = usage;
+  if (connect)
     return (
       <Link
         to="/providers/$provider"
@@ -1322,27 +1364,23 @@ function UsageCell({
         Connect
       </Link>
     );
-  const { used, bar } = usage;
+  if (used === null)
+    return (
+      <span className={cn(USED_NUMBER, "text-muted-foreground @max-[38rem]/order:hidden")}>—</span>
+    );
   return (
-    <>
-      <span className={USED_NUMBER}>
-        {used === null ? (
-          <span className="text-muted-foreground">—</span>
-        ) : step.key === "machine" && machines ? (
-          <Slots used={used} each={readySlots(machines, step.runners)} />
-        ) : (
-          <MinutesHover usage={usage}>{used}</MinutesHover>
-        )}
-      </span>
-      {bar && (
-        <Track
-          used={bar.used}
-          of={bar.of}
-          tone={step.key === "machine" ? "go" : "usage"}
-          label={bar.label}
-        />
+    <span className={USED_NUMBER}>
+      {step.key === "machine" && machines ? (
+        <Slots used={used} each={readySlots(machines, step.runners)} />
+      ) : (
+        <MinutesHover usage={usage}>{used}</MinutesHover>
       )}
-    </>
+      {bar && (
+        <span aria-hidden className="pl-1.5 text-muted-foreground @min-[38rem]/order:hidden">
+          /
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -1410,6 +1448,9 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
 
 type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 
+const LIMIT =
+  "px-1.5 text-[13px] whitespace-nowrap text-muted-foreground tabular-nums @min-[38rem]/order:col-start-5 @min-[38rem]/order:row-start-1 @min-[38rem]/order:justify-self-start";
+
 /** A step's limit, which opens the menu that changes it. */
 function LimitCell({
   step,
@@ -1436,9 +1477,7 @@ function LimitCell({
   onResetDay: (day: number) => Promise<unknown>;
 }) {
   const cap = capOf(step);
-  const text = (
-    <span className="px-1.5 text-[13px] text-muted-foreground tabular-nums">{shown}</span>
-  );
+  const text = <span className={cn(LIMIT, "@max-[38rem]/order:pr-6")}>{shown}</span>;
   if (step.key === "machine") return text;
   const options = capOptions(step, account, limits, free);
   if (!editable || (!options.zero.allowed && !options.usd)) return text;
@@ -1447,13 +1486,16 @@ function LimitCell({
       <PopoverTrigger asChild>
         <button
           type="button"
-          className="inline-flex min-h-7 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[13px] wrap-anywhere text-muted-foreground tabular-nums hover:bg-accent hover:text-foreground"
+          className={cn(
+            LIMIT,
+            "inline-flex min-h-7 items-center gap-1 rounded py-0.5 text-left hover:bg-accent hover:text-foreground",
+          )}
         >
           {shown}
           <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-3">
+      <PopoverContent align="start" collisionPadding={12} className="w-72 p-3">
         <CapMenu
           step={step}
           cap={cap}

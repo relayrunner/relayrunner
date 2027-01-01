@@ -303,7 +303,7 @@ function RouterPage() {
               </div>
             }
             aside={
-              <div className="grid min-w-0 flex-[0_1_220px] content-start [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">
+              <div className="grid min-w-0 flex-[0_1_220px] content-start max-sm:basis-full [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">
                 <SectionBoundary>
                   <RouteOutcomesCard workspaceId={current.workspace.id} />
                 </SectionBoundary>
