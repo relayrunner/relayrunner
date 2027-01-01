@@ -9,11 +9,12 @@ import {
   setupParts,
 } from "@relayrunner/providers";
 import type { RunnerStep } from "@relayrunner/runner-order";
-import { useCallback, useEffect, useState } from "react";
-import { type FreeMinutesByProvider, getAllFreeMinutes } from "@/lib/free-minutes";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { getModalConnection, type ModalConnection } from "@/lib/modal";
 import { getProviderApps } from "@/lib/provider-apps";
 import { isRejected, listConnections, type ProviderConnection } from "@/lib/provider-connections";
+import { loadPage, queryClient } from "@/lib/query";
 import { getRunnerOrder } from "@/lib/runner-order";
 
 export type ProviderSetup = {
@@ -24,7 +25,6 @@ export type ProviderSetup = {
   apps: string[] | null;
   /** The workspace's runner order. */
   steps: RunnerStep[];
-  freeMinutes: FreeMinutesByProvider;
   /** The workspace's own Modal account; null while `provider-modal` is off or it can't be read. */
   modal: ModalConnection | null;
 };
@@ -32,44 +32,63 @@ export type ProviderSetup = {
 export const isBillingProvider = (provider: string): provider is BillingProviderId =>
   (BILLING_PROVIDER_IDS as readonly string[]).includes(provider);
 
-async function loadSetup(workspaceId: string): Promise<ProviderSetup> {
-  const [connections, apps, order, freeMinutes, modal] = await Promise.all([
-    listConnections().catch(() => ({ connections: [], signIn: [] })),
-    getProviderApps(workspaceId).catch(() => null),
-    getRunnerOrder(workspaceId).catch(() => null),
-    getAllFreeMinutes().catch((): FreeMinutesByProvider => ({})),
-    getModalConnection().catch(() => null),
-  ]);
-  return {
-    connections: connections.connections,
-    signIn: connections.signIn ?? [],
-    apps,
-    steps: order?.order.steps ?? [],
-    freeMinutes,
-    modal,
-  };
-}
+// Long enough for the page to show what its loader just read without asking again. Any later visit
+// checks again behind what it shows: a provider is often set up in another tab.
+export const SETUP_FRESH_MS = 5_000;
+
+/** Everything but the apps, from our own database. */
+const setupQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: ["provider-setup", workspaceId],
+    queryFn: async (): Promise<Omit<ProviderSetup, "apps">> => {
+      const [connections, order, modal] = await Promise.all([
+        listConnections().catch(() => ({ connections: [], signIn: [] })),
+        getRunnerOrder(workspaceId).catch(() => null),
+        getModalConnection().catch(() => null),
+      ]);
+      return {
+        connections: connections.connections,
+        signIn: connections.signIn ?? [],
+        steps: order?.order.steps ?? [],
+        modal,
+      };
+    },
+    staleTime: SETUP_FRESH_MS,
+  });
+
+/** The installed apps, which GitHub answers, so slower than the rest. */
+const appsQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: ["provider-setup", workspaceId, "apps"],
+    queryFn: () => getProviderApps(workspaceId).catch(() => null),
+    staleTime: SETUP_FRESH_MS,
+  });
+
+/** For a route's loader: the setup, so the page opens with it in place. */
+export const loadProviderSetup = (workspaceId: string) => loadPage(setupQuery(workspaceId));
+/** The same for the installed apps, on a page that shows them (useProviderSetup's `apps`). */
+export const loadSetupApps = (workspaceId: string) => loadPage(appsQuery(workspaceId));
 
 /**
- * The workspace's provider setup, read after the page loads: undefined until it arrives. `update`
+ * The workspace's provider setup: undefined until it arrives. With `apps` false it doesn't ask
+ * GitHub for the installed apps (`apps` is null), for a provider jobs already ran on. `update`
  * swaps in a connection the Connection panel just changed, `updateModal` the Modal account, and
  * `reload` reads everything again (after a disconnect).
  */
-export function useProviderSetup(workspaceId: string) {
-  const [setup, setSetup] = useState<ProviderSetup | undefined>(undefined);
-  // Bumped to read it all again, after a change that touches more than one part.
-  const [reads, setReads] = useState(0);
-  useEffect(() => {
-    let live = true;
-    void loadSetup(workspaceId).then((next) => live && setSetup(next));
-    return () => {
-      live = false;
-    };
-  }, [workspaceId, reads]);
-  const reload = useCallback(() => setReads((n) => n + 1), []);
-  const update = useCallback(
-    (connection: ProviderConnection) =>
-      setSetup(
+export function useProviderSetup(workspaceId: string, { apps: readApps = true } = {}) {
+  const { data } = useQuery(setupQuery(workspaceId));
+  const { data: installed } = useQuery({ ...appsQuery(workspaceId), enabled: readApps });
+  const apps = readApps ? installed : null;
+  const setup = useMemo<ProviderSetup | undefined>(
+    () => (data && apps !== undefined ? { ...data, apps } : undefined),
+    [data, apps],
+  );
+  const { queryKey } = setupQuery(workspaceId);
+  return {
+    setup,
+    update: (connection: ProviderConnection) =>
+      queryClient.setQueryData(
+        queryKey,
         (current) =>
           current && {
             ...current,
@@ -78,13 +97,11 @@ export function useProviderSetup(workspaceId: string) {
             ),
           },
       ),
-    [],
-  );
-  const updateModal = useCallback(
-    (modal: ModalConnection) => setSetup((current) => current && { ...current, modal }),
-    [],
-  );
-  return { setup, update, updateModal, reload };
+    updateModal: (modal: ModalConnection) =>
+      queryClient.setQueryData(queryKey, (current) => current && { ...current, modal }),
+    // The apps' key starts with this one, so it reads both.
+    reload: () => void queryClient.invalidateQueries({ queryKey }),
+  };
 }
 
 export type SetupStatus = {

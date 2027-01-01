@@ -10,6 +10,7 @@ import { Row } from "./row";
 import { IncludedMinutes } from "@/components/actions-minutes";
 import { SectionBoundary } from "@/components/error-boundary";
 import { Button } from "@/components/ui/button";
+import type { FreeMinutes } from "@/lib/free-minutes";
 import { providerInfo } from "@/lib/provider-catalog";
 import {
   githubAppsUrl,
@@ -169,6 +170,7 @@ export function ConnectionSettings({
   workspaceId,
   provider,
   setup,
+  freeMinutes,
   ran,
   manager,
   account: githubAccount,
@@ -180,6 +182,8 @@ export function ConnectionSettings({
   provider: string;
   /** Undefined while it loads. */
   setup: ProviderSetup | undefined;
+  /** This month's free minutes, null while unread or for a provider without any. */
+  freeMinutes: FreeMinutes | null;
   ran: boolean;
   /** An owner or admin, who can connect and disconnect. */
   manager: boolean;
@@ -253,9 +257,7 @@ export function ConnectionSettings({
               manager={manager}
               organization={organization}
               signIn={(setup.signIn as string[]).includes(provider)}
-              freeMinutes={
-                isFreeMinutesProvider(provider) ? (setup.freeMinutes[provider] ?? null) : undefined
-              }
+              freeMinutes={isFreeMinutesProvider(provider) ? freeMinutes : undefined}
               onChange={onConnection}
             />
           </SectionBoundary>

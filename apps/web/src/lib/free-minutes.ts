@@ -66,6 +66,14 @@ export function getFreeMinutes(provider: FreeMinutesProvider) {
   return api<FreeMinutes>(`/providers/${provider}/minutes`);
 }
 
+/** One provider's count, as a query. Null when it can't be read. */
+export const freeMinutesQuery = (provider: FreeMinutesProvider) =>
+  queryOptions({
+    queryKey: ["free-minutes", provider],
+    queryFn: () => getFreeMinutes(provider).catch(() => null),
+    staleTime: 30_000,
+  });
+
 /** Every provider's count, each null when its read fails, so a page loads without them. */
 export async function getAllFreeMinutes(): Promise<FreeMinutesByProvider> {
   const counts = await Promise.all(

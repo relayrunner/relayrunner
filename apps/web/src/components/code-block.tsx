@@ -13,18 +13,41 @@ const BASE_CSS =
   ":host{--diffs-light-bg:var(--rr-bg-deep);--diffs-dark-bg:var(--rr-bg-deep)}" +
   "[data-code]{padding:10px 12px}";
 
-/**
- * Wrapped lines hang 4ch past their own indent, so nested code (like YAML) still reads.
- * The rules go inside the component's shadow root, one per indented line.
- */
+/** How far a wrapped line hangs, in ch: 4 past its own indent, so nested code (like YAML) still reads. */
+const hangOf = (line: string) => line.length - line.trimStart().length + 4;
+
+/** The hang as rules inside the component's shadow root, one per line. */
 function hangingIndent(code: string) {
   return code
     .split("\n")
     .map((line, index) => {
-      const hang = line.length - line.trimStart().length + 4;
+      const hang = hangOf(line);
       return `[data-line="${index + 1}"]{padding-left:${hang}ch;text-indent:-${hang}ch}`;
     })
     .join("");
+}
+
+/** The code without colors, laid out the way the highlighter lays it out, so it takes the same room. */
+function PlainCode({ code, wrap, hidden }: { code: string; wrap: boolean; hidden?: boolean }) {
+  return (
+    <pre
+      aria-hidden={hidden}
+      className={cn(
+        "col-start-1 row-start-1 min-w-0 px-3 py-2.5 leading-(--diffs-line-height) text-[var(--rr-ink-2)]",
+        wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "overflow-x-auto",
+        hidden && "invisible overflow-hidden",
+      )}
+    >
+      {code.split("\n").map((line, index) => (
+        <div
+          key={index}
+          style={wrap ? { paddingLeft: `${hangOf(line)}ch`, textIndent: `-${hangOf(line)}ch` } : {}}
+        >
+          {line || "\n"}
+        </div>
+      ))}
+    </pre>
+  );
 }
 
 /** Highlighted, read-only code that follows the dashboard's light or dark theme. */
@@ -53,33 +76,26 @@ export function CodeBlock({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-md border border-border/60 bg-[var(--rr-bg-deep)] font-mono leading-relaxed",
+        "grid overflow-hidden rounded-md border border-border/60 bg-[var(--rr-bg-deep)] font-mono leading-relaxed",
         className,
       )}
       style={style}
     >
-      <Suspense
-        fallback={
-          <pre
-            className={cn(
-              "px-3 py-2.5 text-[var(--rr-ink-2)]",
-              wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "overflow-x-auto",
-            )}
-          >
-            {code}
-          </pre>
-        }
-      >
-        <File
-          file={{ name: `snippet.${lang}`, contents: code, lang }}
-          options={{
-            themeType: theme,
-            disableFileHeader: true,
-            disableLineNumbers: true,
-            overflow: wrap ? "wrap" : "scroll",
-            unsafeCSS: BASE_CSS + (wrap ? hangingIndent(code) : ""),
-          }}
-        />
+      <Suspense fallback={<PlainCode code={code} wrap={wrap} />}>
+        {/* Holds the height while the highlighter, which starts empty, works. */}
+        <PlainCode code={code} wrap={wrap} hidden />
+        <div className="col-start-1 row-start-1 min-w-0">
+          <File
+            file={{ name: `snippet.${lang}`, contents: code, lang }}
+            options={{
+              themeType: theme,
+              disableFileHeader: true,
+              disableLineNumbers: true,
+              overflow: wrap ? "wrap" : "scroll",
+              unsafeCSS: BASE_CSS + (wrap ? hangingIndent(code) : ""),
+            }}
+          />
+        </div>
       </Suspense>
     </div>
   );
