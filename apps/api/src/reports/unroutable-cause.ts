@@ -174,6 +174,7 @@ const HELD = {
   no_credit: "was out of credit",
   paused: "was paused in its dashboard",
   app_suspended: "had its GitHub App suspended on this account",
+  size_needs_plan: "needed a higher plan for a runner this big",
 } as const;
 
 function noSizeCause(name: string, skips: SkippedStep[]) {

@@ -43,6 +43,7 @@ const HELD = {
   no_credit: "is out of credit",
   paused: "is paused in its dashboard",
   app_suspended: "has its GitHub App suspended on this account",
+  size_needs_plan: "needs a higher plan for a runner this big",
 } as const;
 
 /** "Groundbox is at the spend cap set in its dashboard", for a provider_held skip. */

@@ -1242,14 +1242,35 @@ describe("Router: jobs wait for a full machine", () => {
     const skipped = { step: "github", skipped: [{ key: "boat", reason: "public_repo" }] };
     expect(await router.route(hosted(1))).toMatchObject(skipped);
     await connect("boat");
-    const readAccount = vi
-      .spyOn(boat, "readAccount")
-      .mockResolvedValue({ publicRepos: { allowPublicRepos: true, publicRepoUsers: [] } });
+    const readAccount = vi.spyOn(boat, "readAccount").mockResolvedValue({
+      publicRepos: { allowPublicRepos: true, publicRepoUsers: [] },
+      blockedSizes: [],
+    });
     const connected = new Router(state.ctx as never, env);
     expect(await connected.route(hosted(2))).toMatchObject({ step: "boat" });
     readAccount.mockRejectedValue(new Error("503"));
     const fresh = new Router(state.ctx as never, env);
     expect(await fresh.route(hosted(3))).toMatchObject(skipped);
+    readAccount.mockRestore();
+  });
+
+  test("a Boat step passes on a job of a size the account's plan doesn't include", async () => {
+    await env.DB.prepare("update workspace set runner_order = ?1")
+      .bind(JSON.stringify({ steps: [{ key: "boat" }, { key: "github" }] }))
+      .run();
+    await connect("boat");
+    const readAccount = vi
+      .spyOn(boat, "readAccount")
+      .mockResolvedValue({ publicRepos: null, blockedSizes: ["large", "xlarge"] });
+    const on = (runId: number, label: string) => ({
+      ...job(runId),
+      ...relayInputs({ boat: [label], github: ["ubuntu-latest"] }),
+    });
+    expect(await router.route(on(1, "boat-large"))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "boat", reason: "provider_held", held: { reason: "size_needs_plan" } }],
+    });
+    expect(await router.route(on(2, "boat"))).toMatchObject({ step: "boat", runner: "boat" });
     readAccount.mockRestore();
   });
 

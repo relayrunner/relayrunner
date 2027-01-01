@@ -80,7 +80,7 @@ Each provider's card shows the list price of its example runner, and its page un
 
 <Provider id="boat" />
 
-Boat runs Linux x64 only. Its CI needs Boat's $20 plan or higher, `boat-large` its $100 plan, and `boat-xlarge` its $250 plan. Accounts from before December 2026 keep the sizes they had. `auto` picks Boat sizes up to `boat-large`. CI jobs don't count toward Boat's start limits, only toward the sandboxes your plan runs at once. Past those, a job waits at Boat until another one ends.
+Boat runs Linux x64 only. Its CI needs Boat's $20 plan or higher, `boat-large` its $100 plan, and `boat-xlarge` its $250 plan. Accounts from before December 2026 keep the sizes they had. `auto` picks the Boat size that fits the job. Connect Boat on its provider page and the Router skips it for a job whose size your plan doesn't include. Without a connection the Router can't tell, and Boat refuses the job. CI jobs don't count toward Boat's start limits, only toward the sandboxes your plan runs at once. Past those, a job waits at Boat until another one ends.
 
 Boat runs a public repo's jobs only when you turn them on for the GitHub account in Boat (`boat ci public <account> on`, or the switch in Boat's CI tab). When you list GitHub users there, a run uses Boat only when both its author and whoever started it are on the list. The Router reads this setting through your Boat connection on the provider page, so connect Boat to route public repos to it. Without a connection, public repos skip Boat.
 

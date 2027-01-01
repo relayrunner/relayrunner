@@ -10,7 +10,7 @@ const takes = (
   triggeredBy: string | null = null,
 ) =>
   boat.limitsFor(
-    { publicRepos },
+    { publicRepos, blockedSizes: [] },
     {
       repo: "acme/app",
       label: "boat",
@@ -41,20 +41,76 @@ describe("a public repo's job", () => {
   });
 });
 
+describe("a size the plan doesn't include", () => {
+  const heldOn = (label: string, blockedSizes: string[]) =>
+    boat.limitsFor({ publicRepos: null, blockedSizes }, { repo: "acme/app", label }).held;
+
+  test("is held, with or without label options", () => {
+    const held = { reason: "size_needs_plan" };
+    expect(heldOn("boat-large", ["large", "xlarge"])).toEqual(held);
+    expect(heldOn("boat-large/from=ci-base/debug", ["large", "xlarge"])).toEqual(held);
+    expect(heldOn("boat-xlarge", ["xlarge"])).toEqual(held);
+  });
+
+  test("leaves the sizes it has alone", () => {
+    expect(heldOn("boat-small", ["large", "xlarge"])).toBeUndefined();
+    expect(heldOn("boat", ["large", "xlarge"])).toBeUndefined();
+    expect(heldOn("boat/debug", ["large", "xlarge"])).toBeUndefined();
+    expect(heldOn("boat-large", ["xlarge"])).toBeUndefined();
+    expect(heldOn("boat-large", [])).toBeUndefined();
+  });
+});
+
+describe("reading which sizes the account has", () => {
+  const type = (name: string, available: boolean) => ({ type: name, available, reason: null });
+  const read = async (limits: () => Response, teamId?: string) => {
+    const urls: string[] = [];
+    const account = await boat.readAccount(
+      limitsContext(async (input) => {
+        urls.push(String(input));
+        return urls.length === 1
+          ? Response.json({ installations: [{ accountLogin: "acme", teamId }] })
+          : limits();
+      }),
+    );
+    return { blocked: account.blockedSizes, url: urls[1] };
+  };
+  const sizes =
+    (...machineTypes: object[]) =>
+    () =>
+      Response.json({ ok: true, machineTypes });
+
+  test("asks about the wallet that pays for the GitHub account's jobs", async () => {
+    const twenty = sizes(type("default", true), type("large", false), type("xlarge", false));
+    expect(await read(twenty, "team_1")).toEqual({
+      blocked: ["large", "xlarge"],
+      url: "https://boat.dev/api/v1/limits?org=team_1",
+    });
+    expect((await read(twenty)).url).toBe("https://boat.dev/api/v1/limits?org=personal");
+  });
+
+  test("blocks no size when none can start, or when Boat doesn't say", async () => {
+    expect((await read(sizes(type("default", false), type("large", false)))).blocked).toEqual([]);
+    expect((await read(sizes())).blocked).toEqual([]);
+    expect((await read(() => Response.json({ ok: true }))).blocked).toEqual([]);
+    expect((await read(() => new Response("", { status: 503 }))).blocked).toEqual([]);
+  });
+});
+
 test("reads the setting of the workspace's GitHub account", async () => {
   const urls: string[] = [];
   const read = (installations: object[]) =>
     boat.readAccount(
       limitsContext(async (input) => {
         urls.push(String(input));
-        return Response.json({ installations });
+        return Response.json({ installations, ok: true });
       }),
     );
   expect(await read([{ accountLogin: "Acme", allowPublicRepos: true }])).toMatchObject({
     publicRepos: { allowPublicRepos: true, publicRepoUsers: [] },
   });
-  expect(urls).toEqual(["https://boat.dev/api/v1/ci?account=acme&limit=1"]);
-  expect(await read([])).toEqual({ publicRepos: null });
+  expect(urls[0]).toBe("https://boat.dev/api/v1/ci?account=acme&limit=1");
+  expect(await read([])).toEqual({ publicRepos: null, blockedSizes: [] });
 });
 
 describe("parseCi", () => {
