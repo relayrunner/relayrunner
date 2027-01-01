@@ -134,6 +134,28 @@ describe("the address a workspace's emails go to", () => {
     expect(asked()).toHaveLength(10);
   });
 
+  test("confirming while another link is on its way counts", async () => {
+    const { cookie, work } = await setUp();
+    await pick(cookie, work.id, "me@work.example");
+    const first = lastLink();
+    send.mockImplementationOnce(async () => {
+      await testing.call(env, first, "", {});
+      return { messageId: "m" };
+    });
+    expect((await pick(cookie, work.id, "me@work.example")).status).toBe(200);
+    expect(await digestTo(work.id)).toEqual(["me@work.example"]);
+  });
+
+  test("a failed top-up notice reaches a shared address once", async () => {
+    const { cookie, work } = await setUp();
+    const admin = await testing.joinWorkspace(env, work.id, "admin");
+    for (const each of [cookie, admin.cookie]) {
+      await pick(each, work.id, "billing@work.example");
+      await testing.call(env, lastLink(), "", {});
+    }
+    expect(await workspaceManagerEmails(db(), work.id)).toEqual(["billing@work.example"]);
+  });
+
   test("an email that can't be sent changes nothing", async () => {
     const { cookie, work } = await setUp();
     send.mockRejectedValueOnce(new Error("refused"));
@@ -144,7 +166,7 @@ describe("the address a workspace's emails go to", () => {
   test("before the migration, emails go to the account's address", async () => {
     const { user, cookie, work } = await setUp();
     await env.DB.prepare("drop table notification_email").run();
-    expect(await sendTo(cookie)).toEqual([]);
+    expect(await sendTo(cookie)).toBeUndefined();
     expect(await digestTo(work.id)).toEqual([user.email]);
   });
 });

@@ -51,7 +51,16 @@ export async function pickEmail(
   await db
     .insert(picks)
     .values({ userId: user.id, workspaceId, ...choice })
-    .onConflictDoUpdate({ target: [picks.userId, picks.workspaceId], set: choice });
+    .onConflictDoUpdate({
+      target: [picks.userId, picks.workspaceId],
+      set: {
+        ...choice,
+        // They may have confirmed it with an earlier link while this one was being sent.
+        confirmedAt: sql`case when ${picks.email} = excluded.email
+          then coalesce(${picks.confirmedAt}, excluded.confirmed_at)
+          else excluded.confirmed_at end`,
+      },
+    });
   return { workspaceId, email, confirmed: Boolean(known) };
 }
 

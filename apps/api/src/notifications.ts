@@ -148,7 +148,8 @@ export async function workspaceManagerEmails(db: Db, workspaceId: string) {
     .from(member)
     .innerJoin(schema.user, eq(schema.user.id, member.userId))
     .where(and(eq(member.workspaceId, workspaceId), inArray(member.role, [...MANAGER_ROLES])));
-  return (await atPickedAddress(db, workspaceId, managers)).map(({ email }) => email);
+  const people = await atPickedAddress(db, workspaceId, managers);
+  return [...new Set(people.map(({ email }) => email))]; // two people can share an address
 }
 
 /** People with their account's address, each at the one they picked for the workspace instead. */
@@ -260,13 +261,19 @@ async function pickedAddresses(db: Db, workspaceId: string) {
   return new Map(rows.map((row) => [row.userId, row.email]));
 }
 
-/** The workspaces whose emails the person sends to another address, and whether it's confirmed. */
+/**
+ * The workspaces whose emails the person sends to another address, and whether it's confirmed.
+ * Undefined before the table's migration, so the dashboard doesn't offer the choice yet.
+ */
 export async function emailChoices(db: Db, userId: string) {
   const picks = schema.notificationEmail;
   const rows = await db
     .select({ workspaceId: picks.workspaceId, email: picks.email, confirmedAt: picks.confirmedAt })
     .from(picks)
     .where(eq(picks.userId, userId))
-    .catch(noneYet);
-  return rows.map(({ confirmedAt, ...row }) => ({ ...row, confirmed: confirmedAt !== null }));
+    .catch((error) => {
+      if (isMissingTable(error)) return undefined;
+      throw error;
+    });
+  return rows?.map(({ confirmedAt, ...row }) => ({ ...row, confirmed: confirmedAt !== null }));
 }
