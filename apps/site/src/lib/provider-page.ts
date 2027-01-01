@@ -178,7 +178,7 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string }>> = {
     alone: "The Developer plan runs up to 30 vCPUs at once, and the rest wait their turn.",
   },
   checklane: {
-    alone: "An organization runs up to 64 vCPUs at once, and the rest wait their turn.",
+    alone: "An organization starts with 32 vCPUs at once, and the rest wait their turn.",
   },
 };
 
