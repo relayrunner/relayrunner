@@ -9,6 +9,7 @@
         {
           "of": "jobs",
           "max": 100,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -17,16 +18,40 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
         {
           "of": "jobVcpus",
           "max": 4,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
               "text": "house 4 8 GiB $0.0035 20"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "The size needs a higher plan Pick a smaller size, or change plans."
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "A job that cannot start yet waits, and House tries again by itself unless the table says otherwise."
             }
           ]
         }
@@ -40,6 +65,7 @@
         {
           "of": "jobs",
           "max": 330,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -48,16 +74,40 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
         {
           "of": "jobVcpus",
           "max": 8,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
               "text": "house-large 8 16 GiB $0.007 100"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "The size needs a higher plan Pick a smaller size, or change plans."
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "A job that cannot start yet waits, and House tries again by itself unless the table says otherwise."
             }
           ]
         }
@@ -71,6 +121,7 @@
         {
           "of": "jobs",
           "max": 672,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -79,6 +130,21 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
@@ -102,6 +168,7 @@
         {
           "of": "jobs",
           "max": 1150,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -110,6 +177,21 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
@@ -133,6 +215,7 @@
         {
           "of": "jobs",
           "max": 1661,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -141,6 +224,21 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
@@ -164,6 +262,7 @@
         {
           "of": "jobs",
           "max": 2400,
+          "past": "wait",
           "quotes": [
             {
               "page": "https://house.dev/pricing",
@@ -172,6 +271,21 @@
             {
               "page": "https://house.dev/pricing",
               "text": "It also sets how many houses run at once"
+            },
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Nothing. The job starts when another house stops."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "past": "stop",
+          "quotes": [
+            {
+              "page": "https://docs.house.dev/ci",
+              "text": "Up to 6 hours. A job that runs longer is ended and its house deleted."
             }
           ]
         },
@@ -188,7 +302,7 @@
       ]
     }
   ],
-  "note": "An organization pays its plan once per member. The jobs at once share one limit with the account's other VMs. Billed by the second. Credit covers everything on the House account, not only CI, and unused credit rolls over for one month. The free hours and the 7-day trial don't include CI. A job waits in the queue while the account is at its limit or out of credit, or when its size needs a higher plan. Linux x64 only, for organizations and personal accounts.",
+  "note": "An organization pays its plan once per member. The jobs at once share one limit with the account's other VMs. Billed by the second. Credit covers everything on the House account, not only CI, and unused credit rolls over for one month. The free hours and the 7-day trial don't include CI. A job waits in the queue while the account is at its limit or out of credit, or when its size needs a higher plan. GitHub cancels it after 24 hours of waiting. Linux x64 only, for organizations and personal accounts.",
   "platforms": ["x64"],
   "connectUrl": "https://docs.house.dev/ci#connect-github",
   "source": "https://house.dev/pricing",
