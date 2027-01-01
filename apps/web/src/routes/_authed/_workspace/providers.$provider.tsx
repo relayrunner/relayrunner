@@ -16,16 +16,11 @@ import {
   OtherAccountNotice,
   ReconnectBanner,
 } from "@/features/provider/connection";
-import { ConnectionFacts, showsBalance, useFacts } from "@/features/provider/facts";
+import { ConnectionFacts, useFacts } from "@/features/provider/facts";
 import { ListPrices, Machines, machinesOf, Workflows } from "@/features/provider/machines";
 import { Plans, ProviderLinks } from "@/features/provider/plans";
 import { SetUp } from "@/features/provider/set-up";
-import {
-  loadProviderSetup,
-  loadSetupApps,
-  setupStatus,
-  useProviderSetup,
-} from "@/features/provider/setup";
+import { setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { Usage } from "@/features/provider/usage";
 import { evaluationSizes } from "@/lib/evaluations";
 import { freeMinutesQuery } from "@/lib/free-minutes";
@@ -50,7 +45,6 @@ import {
   useSetSearch,
 } from "@/lib/search-params";
 import type { TimeRange } from "@/lib/time-range";
-import { balanceQuery } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
 import { cn } from "@/lib/utils";
 
@@ -95,18 +89,18 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider")(
     const workspaceId = context.current.workspace.id;
     const [report] = await Promise.all([
       loadPage(providerQuery(params.provider, rangeOf(search))),
-      loadProviderSetup(workspaceId),
+      // Loaded on demand: a loader's own imports are part of every page's first load.
+      import("@/features/provider/setup").then((m) => m.loadProviderSetup(workspaceId)),
     ]);
     if (report.jobs > 0 || search.range) return { report, unused: false };
     // Nothing ran here this month: look back further before leading with how to start. Its steps
     // change size with the installed apps and the balance, so those load before the page shows.
-    const balance =
-      context.flags["provider-api"] &&
-      showsBalance(params.provider, canManage(context.current.role));
+    const balance = context.flags["provider-api"] && canManage(context.current.role);
     const [widest] = await Promise.all([
       loadPage(providerQuery(params.provider, WIDEST)),
-      loadSetupApps(workspaceId),
-      balance && loadPage(balanceQuery),
+      import("@/features/provider/facts").then((m) =>
+        m.loadSetupFacts(workspaceId, params.provider, balance),
+      ),
     ]);
     const unused = widest.jobs === 0;
     return { report, unused };

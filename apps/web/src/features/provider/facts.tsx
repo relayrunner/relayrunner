@@ -6,10 +6,11 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
+import { loadPage } from "@/lib/query";
 import { balanceQuery, balanceText, METHOD_LABELS, METHOD_ORDER } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
 import { limitsText, Mark } from "./connection";
-import { SETUP_FRESH_MS, type SetupStatus } from "./setup";
+import { loadSetupApps, SETUP_FRESH_MS, type SetupStatus } from "./setup";
 
 export type Fact = {
   key: "subscription" | "byok" | "balance" | "account" | "router";
@@ -31,8 +32,18 @@ function routerText({ steps }: SetupStatus, total: number) {
 }
 
 /** Whether its page reads the workspace balance: an owner or admin, where the balance pays for it. */
-export const showsBalance = (provider: string, manager: boolean) =>
+const showsBalance = (provider: string, manager: boolean) =>
   manager && providerInfo(provider).methods.balance === true;
+
+/**
+ * For the page's loader: what the Set up steps show that the rest of the page doesn't wait for, the
+ * installed apps and the balance. `balance`: whether this person can read the balance here.
+ */
+export const loadSetupFacts = (workspaceId: string, provider: string, balance: boolean) =>
+  Promise.all([
+    loadSetupApps(workspaceId),
+    showsBalance(provider, balance) && loadPage(balanceQuery),
+  ]);
 
 /** Empty until the setup loads. */
 export function useFacts({
