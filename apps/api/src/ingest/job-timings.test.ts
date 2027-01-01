@@ -18,7 +18,10 @@ vi.mock("../github/github-app.ts", async (original) => ({
   appInstallationToken: async () => "ghs_test",
 }));
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 describe("runnerClass", () => {
   test.each([
@@ -273,6 +276,8 @@ describe("usage report", () => {
   });
 
   test("counts short jobs' free minutes to the second where the provider bills so", async () => {
+    // Mid-month: a job from an hour ago counts toward last month in the first hour of a new one.
+    vi.useFakeTimers({ now: new Date("2026-12-15T12:00:00Z"), toFake: ["Date"] });
     const { installationId } = await connectedWorkspace();
     const run = (seconds: number, label: string) =>
       processWebhook(
