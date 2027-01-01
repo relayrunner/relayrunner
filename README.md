@@ -98,7 +98,7 @@ It updates itself. See the [Mac app docs](https://relayrunner.dev/docs/get-start
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset=".github/readme/router-dark.png">
-  <img alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith and Groundbox each with a $0 cap so they stop at their included or free minutes, then BerryBox with a $10 cap, then Depot with no cap." src=".github/readme/router-light.png">
+  <img alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith and Groundbox each limited to their included or free minutes, then BerryBox with a $10 limit, then Depot with no limit." src=".github/readme/router-light.png">
 </picture>
 
 **History.** See every run and job, where it ran and how long it waited. A failed job shows the failing step, its log and whether a re-run will likely help.

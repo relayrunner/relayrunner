@@ -9,7 +9,7 @@ The runner order is your workspace's list of providers, top to bottom. Each job 
 
 <Screenshot
   name="router"
-  alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith and Groundbox each with a $0 cap so they stop at their included or free minutes, then BerryBox with a $10 cap, then Depot with no cap."
+  alt="The Router page: self-hosted first, then GitHub-hosted, Blacksmith and Groundbox each limited to their included or free minutes, then BerryBox with a $10 limit, then Depot with no limit."
   sizes="(min-width: 50rem) 45rem, 100vw"
 />
 
@@ -21,7 +21,7 @@ The runner order is your workspace's list of providers, top to bottom. Each job 
 | **GitHub-hosted**     | The relay names a `github` label. With a cap, only while the account is under it.                                                                 |
 | **A hosted provider** | The relay names one of its labels, such as `depot-*` in the `depot` input. With a cap, only while the account is under it.                        |
 
-A step that can't take the job is skipped with a reason, and the next one is tried. The Router page says what sends a job from one step to the next, such as "Once 2,400 min are used". It also warns under a step with no cap, since the steps below it rarely run.
+A step that can't take the job is skipped with a reason, and the next one is tried. On the Router page, **Used** and **Limit** show how close each step is to passing jobs on. When every hosted step has a cap, the page warns that jobs have nowhere to go past the last one.
 
 To stop sending jobs to a step for a while without losing its place or caps, open its **⋯** menu and pick **Skip for now**. Jobs pass over it until you pick **Use again**. At least one step has to stay on.
 
@@ -96,7 +96,7 @@ Until the first sync, or if Blacksmith stops accepting the token, the cap never 
 
 A minutes limit normally lets jobs through while RelayRunner can't read the usage it checks: before the first read, after a read fails, or while a provider isn't connected. That keeps CI moving, but jobs can then run past a limit you meant to keep.
 
-To pass jobs on instead, make the limit strict: open the step's cap on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
+To pass jobs on instead, make the limit strict: open the step's **Limit** on the **Router** page and check the box to skip it while its usage can't be read, or add `:strict` to the step in the CLI, such as `github:80%:strict`. Jobs then go to the next step, and when no step takes them, the relay fails with the reason. The step takes jobs again once a fresh count shows room under the limit.
 
 One failed read of GitHub's billing or Blacksmith's usage doesn't move your jobs: a strict step goes by the last count for up to 6 hours, then passes jobs on until it gets a new one. Groundbox's and Avrea's free minutes are read live, so their strict steps pass a job on whenever that read fails. A public repo's jobs on standard GitHub-hosted runners are free, so they still run while usage is unknown.
 
@@ -118,7 +118,7 @@ An Avrea step can be capped at a share of Avrea's $12 monthly credit, such as 90
 
 A hosted provider's step, apart from RunsOn, can be capped at a monthly spend, such as $200. It then takes a job only while the job's GitHub account has spent less than that on the provider this month, counted from the 1st (UTC) or the provider's [reset day](#reset-days). Spend is worked out from each finished job's time and the provider's list price, to the second for a provider that bills by the second and in whole minutes for the rest, so it can differ a little from your bill, and jobs still running count once they finish.
 
-On a provider with monthly free minutes, a cap you set on the **Router** page counts only what you spend after they run out. A cap saved before that choice existed counts the free minutes too, until you enter an amount again. The cap menu says which way a cap counts. So does one set from the CLI or by an agent, unless you add `:past-free` or `pastFree`.
+On a provider with monthly free minutes, a cap you set on the **Router** page counts only what you spend after they run out. A cap saved before that choice existed counts the free minutes too, until you enter an amount again. The **Limit** menu says which way a cap counts. So does one set from the CLI or by an agent, unless you add `:past-free` or `pastFree`.
 
 To leave the free minutes out, the step takes off what they're worth at the price of the provider's 2-vCPU Linux runner, such as $12 for Blacksmith's 3,000 minutes, so if most of your jobs run on other kinds of runner, the cap can stop a little early or late. Groundbox and Avrea have to be connected for this, since not every account there has free minutes. Without a connection, or while the account can't be read, every minute counts. With Jog or Avrea connected, the cap uses what the provider billed you when that's more.
 
@@ -132,7 +132,7 @@ Put another step after a capped one, such as GitHub-hosted or your machines, so 
 
 ### Reset days
 
-Some providers start your billing month on the day you signed up instead of the 1st. To match one, open the cap on any of its steps on the **Router** page and pick the day after **Resets on the**. An owner or admin can change it, and it applies to every step for that provider, in every order. Days are in UTC, and in a month that doesn't have the day you picked, the month resets on its last day.
+Some providers start your billing month on the day you signed up instead of the 1st. To match one, open the **Limit** on any of its steps on the **Router** page and pick the day after **Resets on the**. An owner or admin can change it, and it applies to every step for that provider, in every order. Days are in UTC, and in a month that doesn't have the day you picked, the month resets on its last day.
 
 The reset day moves the provider's monthly spend cap and the free minutes RelayRunner counts for it. When you change it, the jobs that finished since the new month started are counted again, so a step can start or stop taking jobs within a minute.
 
@@ -142,7 +142,7 @@ The free minutes Groundbox and Avrea report always reset on the provider's own d
 
 ### One-time limits
 
-Some providers give a credit once, such as at sign-up, instead of every month. To use only that credit, set a one-time limit: open the step's spend cap on the **Router** page, enter the amount and check **One-time limit**. The step then counts everything the account has spent on the provider and never starts over at the start of a month. The **Router** page offers it for providers without monthly free minutes. If you set one on another provider from the CLI or an agent, its free minutes count too. Once the limit is reached, the step stays skipped until you reset it or remove the cap.
+Some providers give a credit once, such as at sign-up, instead of every month. To use only that credit, set a one-time limit: open the step's **Limit** on the **Router** page, enter the amount and check **One-time limit**. The step then counts everything the account has spent on the provider and never starts over at the start of a month. The **Router** page offers it for providers without monthly free minutes. If you set one on another provider from the CLI or an agent, its free minutes count too. Once the limit is reached, the step stays skipped until you reset it or remove the cap.
 
 When the provider gives you a new credit, choose **Reset to $0** in the same menu. Spend from before the reset stops counting, and the step takes jobs again within a minute. Owners and admins can reset the spend, and each reset shows in **Activity**. GitHub-hosted steps can't be a one-time limit, since their spend is GitHub's monthly bill.
 
