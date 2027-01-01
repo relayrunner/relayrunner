@@ -118,6 +118,24 @@ test("no hosted runner looks faster than another of its size", () => {
   expect([...medians.values()].map((each) => each.size)).toEqual([...medians].map(() => 1));
 });
 
+test("an idle runner pool has all slots available without exposing credentials", () => {
+  expect(get("/runner-pools")).toEqual({
+    pools: [
+      {
+        id: expect.any(String),
+        name: expect.any(String),
+        slots: 6,
+        status: "ready",
+        observedAt: expect.any(String),
+        sampledAt: null,
+        capacity: { slots: 6, assigned: 0, running: 0 },
+        held: 0,
+        available: 6,
+      },
+    ],
+  });
+});
+
 test("pausing and sharing a machine shows until a reload, on Runners and in the log", () => {
   const box = () =>
     get<{ machines: Machine[] }>("/machines").machines.find(({ name }) => name === "ci-box")!;

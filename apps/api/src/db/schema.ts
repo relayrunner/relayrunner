@@ -378,6 +378,55 @@ export const deviceCode = sqliteTable("device_code", {
   ...timestamps,
 });
 
+// A workspace registers a pool with a slot ceiling. The connector can update its latest
+// report even when the pool has scaled down to zero runners.
+export const runnerPool = sqliteTable(
+  "runner_pool",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    slots: integer("slots").notNull(),
+    // Routing is opt-in for a specific GitHub runner group and repository.
+    runnerGroupId: integer("runner_group_id"),
+    repositoryId: integer("repository_id"),
+    // SHA-256 (hex) of this pool's connector token.
+    tokenHash: text("token_hash").notNull().unique(),
+    // UTC with nine fractional digits keeps reports ordered by time in text comparisons.
+    observedAt: text("observed_at"),
+    sampledAt: text("sampled_at"),
+    status: text("status", { enum: ["ready", "unavailable", "unknown"] }),
+    reportedSlots: integer("reported_slots"),
+    assigned: integer("assigned"),
+    running: integer("running"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (table) => [index("runner_pool_workspace_idx").on(table.workspaceId)],
+);
+
+// A pick takes one slot while GitHub hands the job to the pool.
+export const runnerPoolHold = sqliteTable(
+  "runner_pool_hold",
+  {
+    poolId: text("pool_id")
+      .notNull()
+      .references(() => runnerPool.id, { onDelete: "cascade" }),
+    routeId: text("route_id").notNull(),
+    runId: integer("run_id").notNull(),
+    runAttempt: integer("run_attempt").notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.poolId, table.routeId] }),
+    index("runner_pool_hold_expiry_idx").on(table.poolId, table.expiresAt),
+    index("runner_pool_hold_run_idx").on(table.runId, table.runAttempt),
+  ],
+);
+
 // A machine RelayRunner can route jobs to. Two sources:
 // - 'connect': enrolled with `relayrunner connect`; it authenticates with its own token, not a
 //   user session, and runs one-job JIT runners the gateway mints. It belongs to its user (user_id),

@@ -10,6 +10,7 @@
 // its own repo's jobs.
 
 import { routeIdFromLabels } from "../routing/labels.ts";
+import { poolIdFromLabel } from "../runner-pools/label.ts";
 import { appInstallationToken, type InstallationCredentials } from "./github-app.ts";
 import {
   getOrgRunnerGroup,
@@ -87,6 +88,7 @@ export function isEphemeralRunner(runner: {
 }) {
   return (
     runner.ephemeral === true ||
+    runner.labels.some(poolIdFromLabel) ||
     (runner.name !== undefined && hostedProviderOf(runner.name) !== null) ||
     runner.labels.some((label) => hostedProviderOf(label) !== null)
   );

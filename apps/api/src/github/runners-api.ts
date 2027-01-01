@@ -205,10 +205,26 @@ export async function listOrgRunnerGroups(token: string, org: string): Promise<R
 }
 
 /** One of an org's runner groups, such as Default (DEFAULT_RUNNER_GROUP_ID). */
-export async function getOrgRunnerGroup(token: string, org: string, groupId: number) {
-  return toRunnerGroup(
-    await getJson<RunnerGroupBody>(token, `/orgs/${org}/actions/runner-groups/${groupId}`),
+export async function getOrgRunnerGroup(
+  token: string,
+  org: string,
+  groupId: number,
+  { requirePolicy = false } = {},
+) {
+  const group = await getJson<RunnerGroupBody>(
+    token,
+    `/orgs/${org}/actions/runner-groups/${groupId}`,
   );
+  // Pool routing needs explicit answers. The defaults used for displaying incomplete
+  // group information could otherwise turn an unknown policy into permission.
+  if (
+    requirePolicy &&
+    (!["selected", "private", "all"].includes(group.visibility) ||
+      typeof group.restricted_to_workflows !== "boolean" ||
+      typeof group.allows_public_repositories !== "boolean")
+  )
+    throw new Error("Incomplete GitHub runner group policy");
+  return toRunnerGroup(group);
 }
 
 export async function listRunnerGroupRunnerIds(token: string, org: string, groupId: number) {

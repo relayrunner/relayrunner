@@ -29,6 +29,8 @@ import { githubRoutes } from "./routes/github.ts";
 import { healthRoutes } from "./routes/health.ts";
 import { internalRoutes } from "./routes/internal.ts";
 import { machineRoutes } from "./routes/machines/index.ts";
+import { runnerPoolRoutes } from "./routes/runner-pools/index.ts";
+import { runnerPoolStatusRoutes } from "./routes/runner-pools/status.ts";
 import { meRoutes } from "./routes/me.ts";
 import { unsubscribeRoutes } from "./unsubscribe.ts";
 import { jobTimesRoutes } from "./routes/job-times.ts";
@@ -110,6 +112,8 @@ app.route("/stripe", stripeRoutes);
 app.route("/slack", slackRoutes);
 // The Worker's requests to itself: signed, so no session.
 app.route("/internal", internalRoutes);
+// A pool credential grants one report operation and carries no user session.
+app.route("/runner-pools", runnerPoolStatusRoutes);
 
 // Everything below sees c.var.auth, c.var.user and c.var.session, and the provider list
 // (withCatalog).
@@ -133,6 +137,7 @@ app.route("/provider-account", providerAccountRoutes);
 app.route("/evaluations", evaluationRoutes);
 app.route("/github", githubRoutes);
 app.route("/machines", machineRoutes);
+app.route("/runner-pools", runnerPoolRoutes);
 app.route("/agents", agentRoutes);
 app.route("/feedback", feedbackRoutes);
 app.route("/telemetry", telemetryRoutes);

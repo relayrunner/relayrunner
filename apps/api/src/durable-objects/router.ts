@@ -1,5 +1,6 @@
 import type { ShapePlatform } from "@relayrunner/providers";
 import {
+  byRunnerKey,
   isFreeMinutesProvider,
   type MachineRunners,
   machineRunnersOf,
@@ -7,7 +8,6 @@ import {
   preferFirst,
   queuesJobs,
   type RelayInputs,
-  relayInputs,
   type RunnerKey,
   type RunningMax,
   unknownRouterText,
@@ -180,6 +180,9 @@ import {
   type GroupAccess,
 } from "../github/github-runners.ts";
 import { routeIdFromLabels, routeLabel } from "../routing/labels.ts";
+import { poolIdFromLabel } from "../runner-pools/label.ts";
+import { pickRunnerPool } from "../runner-pools/pick.ts";
+import { releasePool } from "../runner-pools/reservations.ts";
 import {
   NO_RUNNER,
   admits,
@@ -583,14 +586,20 @@ export class Router extends AppObject {
    * whether the first call never arrived, is still being answered, or was answered and lost.
    *
    * During a deploy, a caller still on the version before may ask. Its job has no entry for a
-   * provider added since, so relayInputs fills it in as one the relay left out.
+   * provider added since, so fill it in as one the relay left out.
    */
   async route(job: PickedJob, retryUntil?: number): Promise<RouteDecision> {
     const routeId = job.routeId ?? newRouteId();
+    // A pool label must go through the private self-hosted step, even when a relay
+    // also passes it as a hosted fallback.
+    const inputs = byRunnerKey((key) => {
+      const labels = job[key] ?? [];
+      return key !== "machine" && labels.some(poolIdFromLabel) ? [] : labels;
+    });
     return this.answering.get(
       routeId,
       Infinity,
-      () => this.answerOnce({ ...job, ...relayInputs(job), routeId }, routeId, retryUntil),
+      () => this.answerOnce({ ...job, ...inputs, routeId }, routeId, retryUntil),
       () => false,
     );
   }
@@ -605,7 +614,7 @@ export class Router extends AppObject {
         answered: Boolean(asked.decision),
       });
       if (asked.decision) return asked.decision;
-      await this.undoPick(routeId);
+      await this.undoPick(routeId, job);
       job = { ...job, uncounted: true };
     }
     const decision = await this.answer(job, retryUntil);
@@ -635,7 +644,10 @@ export class Router extends AppObject {
   // Gives back the machine, sandbox or place in line a pick took before it was cut off with no
   // answer. Nobody got its label, so no job is on it. A lease's hold, or a machine's with no route
   // stored yet, is taken again under the same id, or lapses.
-  private async undoPick(routeId: string) {
+  private async undoPick(routeId: string, job: PickedJob) {
+    const poolId = poolIdFromLabel(job.machine[0] ?? "");
+    if (poolId)
+      await releasePool(createDb(this.env.DB), { workspaceId: job.workspaceId, poolId, routeId });
     await this.runningRoom.undo(routeId);
     const route = await this.ctx.storage.get<StoredRoute>(ROUTE_KEY + routeId);
     const sandboxes = await this.ctx.storage.list({ prefix: SANDBOX_KEY });
@@ -862,14 +874,27 @@ export class Router extends AppObject {
       { ...job, personal: workspace?.accountType === "User" },
       // Off: machines that keep failing jobs in setup still take them.
       async (ignoreHealth, runners) => {
-        const pick = await this.pickMachine(job, {
+        if (job.machine.some(poolIdFromLabel)) {
+          const poolId = poolIdFromLabel(job.machine[0]);
+          if (!poolId || job.machine.length !== 1 || runners === "personal") return null;
+          try {
+            return await pickRunnerPool(db, this.env, job, poolId, pick);
+          } catch (error) {
+            this.log.warn("router.pool_unavailable", "runner pool could not take the job", {
+              poolId,
+              error,
+            });
+            return null;
+          }
+        }
+        const machine = await this.pickMachine(job, {
           ignoreHealth: ignoreHealth || workspace?.skipUnhealthy === false,
           runners,
           fallback,
         });
-        if (pick && typeof pick === "object" && "full" in pick && pick.machineIds)
-          spilled.push(...pick.machineIds);
-        return pick;
+        if (machine && typeof machine === "object" && "full" in machine && machine.machineIds)
+          spilled.push(...machine.machineIds);
+        return machine;
       },
       // The job's own account: each GitHub account has its own quota, never pooled (#117).
       () => accountUsage(db, job.installationId),

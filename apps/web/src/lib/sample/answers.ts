@@ -384,6 +384,28 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/github\/installations\/\d+\/rate-limit$/, () => sampleWorkspaceRateLimit(640)],
   [/^\/machines\/mine$/, () => ({ machines: sampleMachines() })],
   [
+    /^\/runner-pools$/,
+    () => {
+      if (sampleParam() === "new") return { pools: [] };
+      const slots = 6;
+      return {
+        pools: [
+          {
+            id: "sample-build-pool",
+            name: "Acme Linux builds",
+            slots,
+            status: "ready",
+            observedAt: new Date().toISOString(),
+            sampledAt: null,
+            capacity: { slots, assigned: 0, running: 0 },
+            held: 0,
+            available: slots,
+          },
+        ],
+      };
+    },
+  ],
+  [
     /^\/workspaces\/current\/setup$/,
     () => ({ runners: sampleMachines().length > 0, routed: true }),
   ],

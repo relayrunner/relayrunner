@@ -1,0 +1,158 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: relayrunner-connector-arc
+  namespace: arc-systems
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: relayrunner-connector-arc
+  namespace: arc-runners
+rules:
+  - apiGroups: ["actions.github.com"]
+    resources: ["autoscalingrunnersets", "ephemeralrunnersets"]
+    resourceNames: ["linux-build"]
+    verbs: ["get"]
+  - apiGroups: ["actions.github.com"]
+    resources: ["ephemeralrunners"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: relayrunner-connector-arc
+  namespace: arc-runners
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: relayrunner-connector-arc
+subjects:
+  - kind: ServiceAccount
+    name: relayrunner-connector-arc
+    namespace: arc-systems
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: relayrunner-connector-arc-listener
+  namespace: arc-systems
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: relayrunner-connector-arc-listener
+  namespace: arc-systems
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: relayrunner-connector-arc-listener
+subjects:
+  - kind: ServiceAccount
+    name: relayrunner-connector-arc
+    namespace: arc-systems
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: relayrunner-connector-arc
+  namespace: arc-systems
+spec:
+  podSelector:
+    matchLabels:
+      app: relayrunner-connector-arc
+  policyTypes: [Ingress]
+  ingress: []
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: relayrunner-connector-arc
+  namespace: arc-systems
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: relayrunner-connector-arc
+  template:
+    metadata:
+      labels:
+        app: relayrunner-connector-arc
+    spec:
+      serviceAccountName: relayrunner-connector-arc
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: connector
+          image: relayrunner-connector-arc:local
+          env:
+            - name: SSL_CERT_FILE
+              value: /var/run/relayrunner-ca/ca.crt
+          args:
+            - --organization=example
+            - --namespace=arc-runners
+            - --scale-set=linux-build
+            - --listener-namespace=arc-systems
+            - --relayrunner-url=https://receiver.example.invalid/api
+            - --pool-id=pool_example
+            - --token-file=/var/run/connector/token
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              memory: 64Mi
+          volumeMounts:
+            - name: receiver-ca
+              readOnly: true
+              mountPath: /var/run/relayrunner-ca
+            - name: kubernetes
+              readOnly: true
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+            - name: reporting
+              readOnly: true
+              mountPath: /var/run/connector
+      volumes:
+        - name: receiver-ca
+          configMap:
+            name: relayrunner-receiver-ca
+            items:
+              - key: ca.crt
+                path: ca.crt
+        - name: kubernetes
+          projected:
+            defaultMode: 288
+            sources:
+              - serviceAccountToken:
+                  expirationSeconds: 3600
+                  path: token
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt
+        - name: reporting
+          secret:
+            secretName: relayrunner-pool-reporting
+            defaultMode: 288
+            items:
+              - key: token
+                path: token

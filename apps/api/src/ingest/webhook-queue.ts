@@ -30,6 +30,7 @@ import { pingUninstall } from "../operator/install-pings.ts";
 import { readUninstall } from "../operator/operator-pings.ts";
 import { queueRunHistory } from "./run-history.ts";
 import { routeHoldLabels } from "../holds.ts";
+import { releasePoolRun } from "../runner-pools/reservations.ts";
 import {
   ensureWorkspace,
   forgetRecentInstallations,
@@ -862,24 +863,25 @@ async function trackProviderRunner(
   return handled;
 }
 
-// A finished run's queue-time routes whose job never queued give their holds back
-// (ProviderRunner.runCompleted). Only the workspace's routes still holding money are asked, so a
-// run with none costs one indexed read.
+// A finished attempt (including cancellation) releases its pool slots and the
+// queue-time routes whose jobs never queued (ProviderRunner.runCompleted).
 export async function releaseRouteHolds(
   env: Env,
   db: Db,
   message: Extract<WebhookMessage, { event: "workflow_run" }>,
 ) {
-  const namespace = env.PROVIDER_RUNNER;
-  if (message.action !== "completed" || !message.installationId || !namespace) return;
-  const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);
-  if (!workspaceId) return;
-  const labels = await routeHoldLabels(db, workspaceId);
+  if (message.action !== "completed" || !message.installationId) return;
   const run = {
     repositoryId: message.repository.id,
     runId: message.run.id,
     runAttempt: message.run.runAttempt,
   };
+  await releasePoolRun(db, { ...run, installationId: message.installationId });
+  const namespace = env.PROVIDER_RUNNER;
+  if (!namespace) return;
+  const { workspaceId } = await recentInstallationAndWorkspace(db, message.installationId);
+  if (!workspaceId) return;
+  const labels = await routeHoldLabels(db, workspaceId);
   await Promise.all(labels.map((label) => namespace.getByName(label).runCompleted(run)));
 }
 

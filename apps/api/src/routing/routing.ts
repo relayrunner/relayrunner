@@ -10,6 +10,7 @@
 //    MachineLink mints a JIT runner on the label and sends the machine a `run` message.
 
 import { routeIdFromLabels, usesRelayRunner } from "./labels.ts";
+import { poolIdFromLabel } from "../runner-pools/label.ts";
 import {
   type HostedProviderId,
   isProviderLabel,
@@ -124,6 +125,7 @@ export function newRouteId() {
 export function asksForSelfHosted(labels: string[]) {
   return (
     labels.some((label) => label.toLowerCase() === "self-hosted") ||
+    labels.some(poolIdFromLabel) ||
     usesRelayRunner(labels) ||
     routeIdFromLabels(labels) !== null
   );

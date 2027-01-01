@@ -16,9 +16,18 @@ export const ERRORS = {
   // Requests
   INVALID_REQUEST: { status: 400, message: "The request isn't valid." },
   PAYLOAD_TOO_LARGE: { status: 413, message: "The request body is too large." },
+  UNSUPPORTED_MEDIA_TYPE: { status: 415, message: "Send the request body as application/json." },
   NOT_FOUND: { status: 404, message: "Not found." },
   METHOD_NOT_ALLOWED: { status: 405, message: "That method isn't allowed here." },
   RATE_LIMITED: { status: 429, message: "Too many requests. Try again shortly." },
+  RUNNER_POOL_STATUS_CONFLICT: {
+    status: 409,
+    message: "The pool already has a different report at this time or a newer report.",
+  },
+  RUNNER_POOLS_UNAVAILABLE: {
+    status: 503,
+    message: "Runner pools are temporarily unavailable. Try again later.",
+  },
   INTERNAL_ERROR: { status: 500, message: "Something went wrong on our side." },
 
   // Sign-in and access

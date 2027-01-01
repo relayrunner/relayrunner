@@ -2,7 +2,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vi
 import { app } from "../app.ts";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { listRunners, type RunnerScope } from "./runners-api.ts";
+import { getOrgRunnerGroup, listRunners, type RunnerScope } from "./runners-api.ts";
+import { asksForSelfHosted } from "../routing/routing.ts";
 import {
   describeAccess,
   groupAllows,
@@ -38,6 +39,38 @@ const access = (overrides: Partial<GroupAccess> = {}): GroupAccess => ({
 });
 
 describe("github runner helpers", () => {
+  test("a pool label identifies self-hosted jobs and keeps its workers out of the picker", () => {
+    const labels = [`rr-scale-${crypto.randomUUID()}`.toUpperCase()];
+    expect(asksForSelfHosted(labels)).toBe(true);
+    expect(isHiddenRunner({ labels })).toBe(true);
+  });
+
+  test("pool routing requires GitHub to report an explicit group policy", async () => {
+    const group = { id: 7, name: "Builds", visibility: "selected" };
+    const read = () => getOrgRunnerGroup("fixture", "acme", 7, { requirePolicy: true });
+    const fetchGroup = vi
+      .fn()
+      .mockResolvedValueOnce(Response.json(group))
+      .mockResolvedValueOnce(
+        Response.json({
+          ...group,
+          allows_public_repositories: false,
+          restricted_to_workflows: false,
+        }),
+      );
+    vi.stubGlobal("fetch", fetchGroup);
+    try {
+      await expect(read()).rejects.toThrow("Incomplete GitHub runner group policy");
+      expect(await read()).toMatchObject({
+        ...group,
+        allowsPublicRepositories: false,
+        restrictedToWorkflows: false,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("reads RelayRunner's routing label, ignoring case and route labels", () => {
     expect(routingLabelFromLabels(["self-hosted", "RR-RUNNER-0a1b2c3d"])).toBe(
       "rr-runner-0a1b2c3d",

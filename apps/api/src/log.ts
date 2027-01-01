@@ -37,6 +37,7 @@ const API_EVENTS = [
   "router.machine_skipped",
   "router.owner_access_unknown",
   "router.pool_label_not_added",
+  "router.pool_unavailable",
   "router.claimed_by_queued",
   "router.added_job_ended",
   "router.added_job_unchecked",
