@@ -180,11 +180,32 @@ describe("templates", () => {
     });
   });
 
+  const stuckRelays = (text: string) => ({
+    key: "relays:unclaimed",
+    name: "Claiming relay jobs",
+    text,
+    stuckRelays: true as const,
+  });
+
+  it("health alert for stuck relay jobs doesn't blame our own work", () => {
+    const failing = renderHealthAlertEmail({ lines: [stuckRelays("Stuck for 15 minutes")] });
+    expect(failing.subject).toBe("[health] Relay jobs are stuck");
+    expect(failing.text).toContain("Stuck for 15 minutes");
+    expect(failing.text).not.toContain("Our own background work");
+    const back = renderHealthAlertEmail({ cleared: stuckRelays("Claimed again") });
+    expect(back.subject).toBe(`Re: ${failing.subject}`);
+    expect(back.html).toContain("Relay jobs are starting again");
+  });
+
   it("health alert counts several failing things", () => {
     const email = renderHealthAlertEmail({
-      lines: [cronLine("a"), { key: "relays:unclaimed", name: "Claiming relay jobs", text: "b" }],
+      lines: [cronLine("The cron failed"), stuckRelays("Relay jobs have been stuck")],
     });
     expect(email.subject).toBe("[health] 2 things keep failing");
+    // Only the cron is our own work failing.
+    expect(email.text).toMatch(
+      /Relay jobs have been stuck[^]*Our own background[^]*The cron failed/,
+    );
     expect(email.headers?.References).toContain("<health.relays.unclaimed@relayrunner.dev>");
   });
 

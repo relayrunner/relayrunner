@@ -172,7 +172,7 @@ describe("reportWaitingRelays", () => {
     const [alert] = await takeHealthAlerts(db, new Date(now + 15 * MIN));
     expect(alert).toMatchObject({ key: UNCLAIMED_RELAYS_KEY, kind: "relays", state: "failing" });
     expect(alertLine(alert!, undefined, new Date(now + 15 * MIN))).toBe(
-      "Relay jobs have been stuck for 15 minutes: 2 relay jobs in 2 installations unclaimed for over 5 minutes (oldest 37 minutes). Their workflow runs can't start until a runner claims them.",
+      "Relay jobs have been stuck for 15 minutes: 2 relay jobs in 2 installations unclaimed for over 5 minutes (oldest 37 minutes). Their workflow runs can't start until a runner claims them. GitHub may not be handing out jobs, so check https://www.githubstatus.com first. If it shows no problem, look in the API Worker's logs. We keep trying every 15 minutes.",
     );
     // Only blocked relays left: nothing waiting, so it clears.
     await reportWaitingRelays(db, [{ job: relay(3, 630), result: "blocked" }], now + 30 * MIN);
