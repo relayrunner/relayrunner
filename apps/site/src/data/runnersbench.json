@@ -1,19 +1,106 @@
 {
   "source": "https://runnersbench.com",
-  "asOf": "2026-11-30",
+  "asOf": "2026-12-31",
   "runners": [
+    {
+      "provider": "avrea",
+      "label": "avrea-ubuntu-24.04-arm-4-vcpu",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 201.0549,
+        "ci_cost": 0.0812
+      }
+    },
+    {
+      "provider": "blacksmith",
+      "label": "blacksmith-4vcpu-ubuntu-2404-arm",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 543.6627,
+        "ci_cost": 0.05
+      }
+    },
+    {
+      "provider": "depot",
+      "label": "depot-ubuntu-24.04-arm-4",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 284.2557,
+        "ci_cost": 0.057
+      }
+    },
+    {
+      "provider": "flamewill",
+      "label": "flamewill-4vcpu-16gb-ubuntu-2404",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 337.7084,
+        "ci_cost": 0.0154
+      }
+    },
+    {
+      "provider": "github",
+      "label": "ubuntu-24.04-arm",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 418.5931,
+        "ci_cost": 0.064
+      }
+    },
+    {
+      "provider": "groundbox",
+      "label": "groundbox-4vcpu-arm",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 350.9769,
+        "ci_cost": 0.0353
+      }
+    },
+    {
+      "provider": "runs-on",
+      "label": "runs-on/fleet=ubuntu-arm64/env=bench",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 240.7633,
+        "ci_cost": 0.00874
+      }
+    },
+    {
+      "provider": "ubicloud",
+      "label": "ubicloud-standard-4-arm",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 734.2239,
+        "ci_cost": 0.0325
+      }
+    },
+    {
+      "provider": "warpbuild",
+      "label": "warp-ubuntu-2404-arm64-4x",
+      "platform": "arm64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 246.2695,
+        "ci_cost": 0.036
+      }
+    },
     {
       "provider": "avrea",
       "label": "avrea-macos-26-8-vcpu",
       "platform": "macos",
       "vcpus": 8,
       "medians": {
-        "apt_install": 4.0975,
-        "cache_restore": 2.8879,
-        "redis_build": 13.321,
-        "docker_cold": null,
-        "seq_write": 17916.8023,
-        "redis_cost": 0.018667
+        "ci_job": 32.7127,
+        "ci_cost": 0.044,
+        "redis_build": 13.2033
       }
     },
     {
@@ -22,12 +109,9 @@
       "platform": "macos",
       "vcpus": 6,
       "medians": {
-        "apt_install": 2.6047,
-        "cache_restore": 4.6186,
-        "redis_build": 16.0164,
-        "docker_cold": null,
-        "seq_write": 9425.0221,
-        "redis_cost": 0.08
+        "ci_job": 39.757,
+        "ci_cost": 0.08,
+        "redis_build": 15.3171
       }
     },
     {
@@ -36,12 +120,9 @@
       "platform": "macos",
       "vcpus": 8,
       "medians": {
-        "apt_install": 4.8256,
-        "cache_restore": 3.1379,
-        "redis_build": 14.9425,
-        "docker_cold": null,
-        "seq_write": 1312.432,
-        "redis_cost": 0.02
+        "ci_job": 48.9636,
+        "ci_cost": 0.06533333,
+        "redis_build": 18.0349
       }
     },
     {
@@ -50,12 +131,9 @@
       "platform": "macos",
       "vcpus": 3,
       "medians": {
-        "apt_install": 12.4352,
-        "cache_restore": 27.0567,
-        "redis_build": 46.1766,
-        "docker_cold": null,
-        "seq_write": 3911.7666,
-        "redis_cost": 0.062
+        "ci_job": 183.9513,
+        "ci_cost": 0.248,
+        "redis_build": 51.3991
       }
     },
     {
@@ -64,26 +142,42 @@
       "platform": "macos",
       "vcpus": 12,
       "medians": {
-        "apt_install": 5.5255,
-        "cache_restore": null,
-        "redis_build": 12.2775,
-        "docker_cold": null,
-        "seq_write": 12139.7434,
-        "redis_cost": 0.010833
+        "ci_job": 30.4887,
+        "ci_cost": 0.02583333,
+        "redis_build": 12.4852
+      }
+    },
+    {
+      "provider": "instabox",
+      "label": "instabox-macos",
+      "platform": "macos",
+      "vcpus": 6,
+      "medians": {
+        "ci_job": 32.1939,
+        "ci_cost": 0.04,
+        "redis_build": 12.1205
       }
     },
     {
       "provider": "luxor",
       "label": "luxor-macos-26-small",
       "platform": "macos",
-      "vcpus": 4,
+      "vcpus": 9,
       "medians": {
-        "apt_install": 4.8831,
-        "cache_restore": 3.6378,
-        "redis_build": 19.4946,
-        "docker_cold": null,
-        "seq_write": 11901.1733,
-        "redis_cost": 0.026667
+        "ci_job": 33.497,
+        "ci_cost": 0.04533333,
+        "redis_build": 14.0037
+      }
+    },
+    {
+      "provider": "tuist",
+      "label": "tuist-macos",
+      "platform": "macos",
+      "vcpus": 9,
+      "medians": {
+        "ci_job": 32.6887,
+        "ci_cost": 0.0275,
+        "redis_build": 13.2188
       }
     },
     {
@@ -92,12 +186,9 @@
       "platform": "macos",
       "vcpus": 6,
       "medians": {
-        "apt_install": 4.3372,
-        "cache_restore": 20.1706,
-        "redis_build": 14.8344,
-        "docker_cold": null,
-        "seq_write": 5774.5061,
-        "redis_cost": 0.08
+        "ci_job": 38.601,
+        "ci_cost": 0.08,
+        "redis_build": 16.3063
       }
     },
     {
@@ -106,12 +197,32 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 3.1211,
-        "cache_restore": 2.3413,
-        "redis_build": 22.6121,
-        "docker_cold": 10.1737,
-        "seq_write": 10190.6602,
-        "redis_cost": 0.003067
+        "ci_job": 211.114,
+        "ci_cost": 0.0284,
+        "redis_build": 24.022,
+        "docker_build": 108.7299,
+        "docker_cached": 23.396,
+        "apt_install": 2.8018,
+        "cache_restore": 1.6525,
+        "fsync": 128458.3542,
+        "seq_write": 18834.3151
+      }
+    },
+    {
+      "provider": "beam",
+      "label": "beam-4vcpu-ubuntu-2404",
+      "platform": "x64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 285.7708,
+        "ci_cost": 0.0288,
+        "redis_build": 28.0243,
+        "docker_build": 155.0161,
+        "docker_cached": 43.7899,
+        "apt_install": 4.1778,
+        "cache_restore": 11.6851,
+        "fsync": 31552.0448,
+        "seq_write": 4078.7421
       }
     },
     {
@@ -120,12 +231,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 11.8157,
-        "cache_restore": 3.5232,
-        "redis_build": 36.6353,
-        "docker_cold": 7.4808,
-        "seq_write": 1424.3606,
-        "redis_cost": 0.008
+        "ci_job": 233.4533,
+        "ci_cost": 0.048,
+        "redis_build": 24.7925,
+        "docker_build": 127.6972,
+        "docker_cached": 22.4335,
+        "apt_install": 19.0563,
+        "cache_restore": 2.6483,
+        "fsync": 54594.1406,
+        "seq_write": 932.9525
       }
     },
     {
@@ -134,12 +248,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 18.4192,
-        "cache_restore": 13.2627,
-        "redis_build": 52.6316,
-        "docker_cold": 45.8174,
-        "seq_write": 1569.4409,
-        "redis_cost": 0.00053
+        "ci_job": 283.9532,
+        "ci_cost": 0.016625,
+        "redis_build": 30.1656,
+        "docker_build": 144.5103,
+        "docker_cached": 32.1925,
+        "apt_install": 7.3845,
+        "cache_restore": 3.6327,
+        "fsync": 6366.5633,
+        "seq_write": 2387.1807
       }
     },
     {
@@ -148,12 +265,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 3.0619,
-        "cache_restore": 11.2514,
-        "redis_build": 47.0032,
-        "docker_cold": 40.5566,
-        "seq_write": 10137.9356,
-        "redis_cost": 0.001067
+        "ci_job": 347.0407,
+        "ci_cost": 0.00773331,
+        "redis_build": 45.8096,
+        "docker_build": 164.3289,
+        "docker_cached": 37.032,
+        "apt_install": 1.9735,
+        "cache_restore": 3.693,
+        "fsync": 10093.0907,
+        "seq_write": 2837.6398
       }
     },
     {
@@ -162,12 +282,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 3.3512,
-        "cache_restore": 2.5929,
-        "redis_build": 23.1547,
-        "docker_cold": 7.6837,
-        "seq_write": 11802.5959,
-        "redis_cost": 0.0016
+        "ci_job": 252.0905,
+        "ci_cost": 0.01686667,
+        "redis_build": 24.4948,
+        "docker_build": 144.7434,
+        "docker_cached": 24.5809,
+        "apt_install": 4.6364,
+        "cache_restore": 2.4963,
+        "fsync": 139835.1165,
+        "seq_write": 8240.2892
       }
     },
     {
@@ -176,12 +299,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 3.2022,
-        "cache_restore": 2.6166,
-        "redis_build": 29.558,
-        "docker_cold": 12.4619,
-        "seq_write": 12490.6435,
-        "redis_cost": 0.006
+        "ci_job": 245.2869,
+        "ci_cost": 0.0496,
+        "redis_build": 27.0245,
+        "docker_build": 127.9792,
+        "docker_cached": 26.8761,
+        "apt_install": 3.3157,
+        "cache_restore": 2.1934,
+        "fsync": 612686.2314,
+        "seq_write": 9511.623
       }
     },
     {
@@ -190,12 +316,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 27.9587,
-        "cache_restore": 14.2335,
-        "redis_build": 60.4208,
-        "docker_cold": 23.9473,
-        "seq_write": 226.1416,
-        "redis_cost": 0.024
+        "ci_job": 563.6704,
+        "ci_cost": 0.126,
+        "redis_build": 56.4499,
+        "docker_build": 218.9818,
+        "docker_cached": 176.3184,
+        "apt_install": 18.6436,
+        "cache_restore": 6.0364,
+        "fsync": 3309.0691,
+        "seq_write": 251.2126
       }
     },
     {
@@ -204,12 +333,32 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 4.1338,
-        "cache_restore": 2.598,
-        "redis_build": 29.0389,
-        "docker_cold": 11.4335,
-        "seq_write": 2232.7588,
-        "redis_cost": 0.003
+        "ci_job": 240.721,
+        "ci_cost": 0.02823333,
+        "redis_build": 24.6477,
+        "docker_build": 125.8725,
+        "docker_cached": 32.6868,
+        "apt_install": 4.8452,
+        "cache_restore": 1.3917,
+        "fsync": 372429.957,
+        "seq_write": 1946.5865
+      }
+    },
+    {
+      "provider": "heaven",
+      "label": "heaven-medium",
+      "platform": "x64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 238.7087,
+        "ci_cost": 0.002169,
+        "redis_build": 27.0255,
+        "docker_build": 116.5275,
+        "docker_cached": 29.4989,
+        "apt_install": 2.3547,
+        "cache_restore": 30.688,
+        "fsync": 4841.5158,
+        "seq_write": 8740.9525
       }
     },
     {
@@ -218,12 +367,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 12.3088,
-        "cache_restore": 3.3015,
-        "redis_build": 32.4405,
-        "docker_cold": 17.629,
-        "seq_write": 1126.0153,
-        "redis_cost": 0.000297
+        "ci_job": 399.1901,
+        "ci_cost": 0.003609,
+        "redis_build": 38.5644,
+        "docker_build": 213.4889,
+        "docker_cached": 47.1832,
+        "apt_install": 9.973,
+        "cache_restore": 4.5202,
+        "fsync": 18520.448,
+        "seq_write": 915.8528
       }
     },
     {
@@ -232,12 +384,32 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 8.0306,
-        "cache_restore": 21.0066,
-        "redis_build": 34.1988,
-        "docker_cold": 29.0724,
-        "seq_write": 1440.761,
-        "redis_cost": 0.000331
+        "ci_job": 548.2182,
+        "ci_cost": 0.00518805,
+        "redis_build": 35.9461,
+        "docker_build": 206.9333,
+        "docker_cached": 193.409,
+        "apt_install": 7.3663,
+        "cache_restore": 24.6855,
+        "fsync": 4277.1723,
+        "seq_write": 1176.9046
+      }
+    },
+    {
+      "provider": "jog",
+      "label": "jog-max-4vcpu",
+      "platform": "x64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 199.2524,
+        "ci_cost": 0.01608,
+        "redis_build": 22.6291,
+        "docker_build": 102.0798,
+        "docker_cached": 24.1736,
+        "apt_install": 3.4872,
+        "cache_restore": 1.6393,
+        "fsync": 482074.0557,
+        "seq_write": 13241.8476
       }
     },
     {
@@ -246,12 +418,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 36.1108,
-        "cache_restore": 5.89,
-        "redis_build": 81.8865,
-        "docker_cold": 23.5636,
-        "seq_write": 131.1067,
-        "redis_cost": 0.01
+        "ci_job": 537.821,
+        "ci_cost": 0.055,
+        "redis_build": 89.6371,
+        "docker_build": 244.8626,
+        "docker_cached": 62.4145,
+        "apt_install": 30.2213,
+        "cache_restore": 5.3194,
+        "fsync": 340.1979,
+        "seq_write": 131.2194
       }
     },
     {
@@ -260,12 +435,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 2.5788,
-        "cache_restore": 1.6386,
-        "redis_build": 23.2431,
-        "docker_cold": 11.4015,
-        "seq_write": 19094.764,
-        "redis_cost": 0.0032
+        "ci_job": 206.2918,
+        "ci_cost": 0.02773333,
+        "redis_build": 22.8119,
+        "docker_build": 107.324,
+        "docker_cached": 21.4092,
+        "apt_install": 2.9432,
+        "cache_restore": 1.3333,
+        "fsync": 167176.9823,
+        "seq_write": 19509.9025
       }
     },
     {
@@ -274,12 +452,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 9.4958,
-        "cache_restore": 12.7501,
-        "redis_build": 40.7542,
-        "docker_cold": 18.0522,
-        "seq_write": 366.7402,
-        "redis_cost": 0.008
+        "ci_job": 320.8092,
+        "ci_cost": 0.056,
+        "redis_build": 40.9316,
+        "docker_build": 149.2951,
+        "docker_cached": 42.2444,
+        "apt_install": 13.7925,
+        "cache_restore": 10.0427,
+        "fsync": 798.5403,
+        "seq_write": 366.8343
       }
     },
     {
@@ -288,12 +469,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 3.6011,
-        "cache_restore": 7.3729,
-        "redis_build": 24.8093,
-        "docker_cold": 11.1905,
-        "seq_write": 2634.4065,
-        "redis_cost": 0.004
+        "ci_job": 250.0211,
+        "ci_cost": 0.02,
+        "redis_build": 22.5402,
+        "docker_build": 133.88,
+        "docker_cached": 41.3948,
+        "apt_install": 185.7052,
+        "cache_restore": 4.6575,
+        "fsync": 94635.3865,
+        "seq_write": 12303.8183
       }
     },
     {
@@ -302,12 +486,32 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 8.2117,
-        "cache_restore": 13.2654,
-        "redis_build": 59.8498,
-        "docker_cold": null,
-        "seq_write": 588.1557,
-        "redis_cost": 0.006
+        "ci_job": 718.446,
+        "ci_cost": 0.072,
+        "redis_build": 61.0139,
+        "docker_build": 359.7192,
+        "docker_cached": 62.3014,
+        "apt_install": 9.8148,
+        "cache_restore": 8.776,
+        "fsync": 2799.4201,
+        "seq_write": 829.0335
+      }
+    },
+    {
+      "provider": "runs-on",
+      "label": "runs-on/fleet=ubuntu-x64/env=bench",
+      "platform": "x64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 209.5933,
+        "ci_cost": 0.011205,
+        "redis_build": 26.4176,
+        "docker_build": 105.4552,
+        "docker_cached": 21.9868,
+        "apt_install": 3.5342,
+        "cache_restore": 1.3102,
+        "fsync": 941195.2805,
+        "seq_write": 17814.8875
       }
     },
     {
@@ -316,12 +520,32 @@
       "platform": "x64",
       "vcpus": 5,
       "medians": {
-        "apt_install": 7.9165,
-        "cache_restore": 8.4616,
-        "redis_build": 24.091,
-        "docker_cold": 17.7454,
-        "seq_write": 8784.4975,
-        "redis_cost": 0.003333
+        "ci_job": 301.6197,
+        "ci_cost": 0.04053333,
+        "redis_build": 22.7817,
+        "docker_build": 157.4017,
+        "docker_cached": 63.0408,
+        "apt_install": 9.1055,
+        "cache_restore": 9.5574,
+        "fsync": 37515.2485,
+        "seq_write": 8149.1452
+      }
+    },
+    {
+      "provider": "tuist",
+      "label": "tuist-linux-large",
+      "platform": "x64",
+      "vcpus": 4,
+      "medians": {
+        "ci_job": 215.6987,
+        "ci_cost": 0.01736,
+        "redis_build": 22.4673,
+        "docker_build": 112.8691,
+        "docker_cached": 28.32,
+        "apt_install": 2.1964,
+        "cache_restore": 1.1783,
+        "fsync": 99973.5026,
+        "seq_write": 8753.7677
       }
     },
     {
@@ -330,12 +554,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 8.5836,
-        "cache_restore": 13.1746,
-        "redis_build": 38.4275,
-        "docker_cold": 21.9441,
-        "seq_write": 2712.8393,
-        "redis_cost": 0.004
+        "ci_job": 307.7644,
+        "ci_cost": 0.028,
+        "redis_build": 34.2751,
+        "docker_build": 148.9558,
+        "docker_cached": 36.3797,
+        "apt_install": 9.6991,
+        "cache_restore": 12.4694,
+        "fsync": 12482.1518,
+        "seq_write": 2351.9938
       }
     },
     {
@@ -344,12 +571,15 @@
       "platform": "x64",
       "vcpus": 4,
       "medians": {
-        "apt_install": 8.5077,
-        "cache_restore": 6.7909,
-        "redis_build": 36.5227,
-        "docker_cold": 21.7113,
-        "seq_write": 2714.6398,
-        "redis_cost": 0.008
+        "ci_job": 271.0035,
+        "ci_cost": 0.048,
+        "redis_build": 31.8088,
+        "docker_build": 143.537,
+        "docker_cached": 31.4712,
+        "apt_install": 4.9057,
+        "cache_restore": 1.7265,
+        "fsync": 99960.404,
+        "seq_write": 8752.4154
       }
     }
   ]

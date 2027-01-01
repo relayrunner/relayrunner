@@ -469,6 +469,20 @@ ol.sol-steps h3 {
   /* A `?for=` link scrolls here; clear the sticky header. */
   scroll-margin-top: 88px;
 }
+.int-bench-note {
+  margin: 0 0 14px;
+  font-size: 14px;
+  color: var(--mute);
+}
+#benchmark-details {
+  scroll-margin-top: 96px;
+}
+@media (min-width: 761px) {
+  .int-needs {
+    max-height: calc(100dvh - 100px);
+    overflow-y: auto;
+  }
+}
 .int-needs {
   position: sticky;
   top: 88px;

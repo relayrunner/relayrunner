@@ -12,8 +12,8 @@ import ProviderBenchmarks from "../../components/ProviderBenchmarks.astro";
 import ProviderTrust from "../../components/ProviderTrust.astro";
 import { INTEGRATIONS, integrationPath, type Integration } from "../../lib/integrations";
 import { evaluable, evaluateHref } from "../../lib/evaluate";
+import { benchRows } from "../../lib/benchmarks";
 import {
-  benchRows,
   LIMITS,
   machineRows,
   planCards,
@@ -40,7 +40,7 @@ const who = github ? "GitHub-hosted runners" : name;
 const brand = brandColor(id);
 
 const canTry = evaluable(id);
-const bench = benchRows(id);
+const rows = benchRows(id);
 const plans = planCards(id);
 const hasLimits = plans.cards.some((plan) => plan.bullets.length > 0);
 const machines = machineRows(id);
@@ -64,7 +64,6 @@ const terms = github
     : id === "house"
       ? "Plans from $20/month"
       : cheapest.needs;
-const rows = [...bench.throughput, ...bench.time];
 const shape = shapeExample(id);
 const also = alsoGoodAt(id);
 const limit = LIMITS[id];
@@ -74,9 +73,9 @@ const planNote = plans.note
   ?.slice(0, 2)
   .join("")
   .trim();
-// "Mac apps" keeps its capital; "Cost per build" becomes "cost per build".
+// Keep platform names and acronyms capitalized.
 const alsoLabel =
-  also && /^(Mac|Windows|Docker|Arm)\b/.test(also.label)
+  also && /^(Mac|Windows|Docker|Arm|CI|Linux)\b/.test(also.label)
     ? also.label
     : also?.label.charAt(0).toLowerCase() + (also?.label.slice(1) ?? "");
 // The YAML diff, one line each: a job before and after it gets a relay.

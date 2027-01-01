@@ -2,6 +2,10 @@
 
 The public site at [relayrunner.dev](https://relayrunner.dev): one [Astro](https://astro.build) build served as Worker static assets (Worker `relayrunner-site`). The home page, privacy policy and terms are `src/pages/index.astro`, `privacy.astro` and `terms.astro`, plain HTML with `src/style.css`, `src/legal.css` and `src/main.ts`. The docs are [Starlight](https://starlight.astro.build) pages at `/docs/`, written in `src/content/docs/docs/`. Pages can be `.md` or `.mdx`; MDX pages can import components, such as `<Provider id="depot" />` and `<ProviderTable />` from `@/components/docs/`, which read names, labels and list prices from `@relayrunner/providers`. When you add a component, also teach `componentsToMarkdown` in `src/lib/agent-docs.ts` to write it out for the pages' `.md` and `.txt` versions. [DESIGN.md](DESIGN.md) holds the visual system, which the dashboard's theme borrows from.
 
+## Runner benchmarks
+
+Run `pnpm --dir apps/site refresh:benchmarks` from the repository root to refresh the [RunnersBench data](https://runnersbench.com/data.json). The script keeps one runner per platform for each supported provider and lists providers outside the catalog. Review the profiles in `scripts/runnersbench.mjs` and the headlines in `src/lib/strengths.ts`. The homepage, integrations index and provider charts use the same snapshot. Run `pnpm vitest run apps/site/src/lib/benchmarks.test.ts` to check the comparisons.
+
 ## Share images
 
 `src/lib/share-images.mjs` draws the site's share images and the README hero with [Satori](https://github.com/vercel/satori) and resvg. Each docs page gets its own share image at `/og/docs/<slug>.png`, drawn at build time from its section, title and description (`src/pages/og/[...route].ts`). Each integration page gets one at `/og/integrations/<id>.png` that shows its provider taking the job after busy machines (`src/pages/og/integrations/[id].png.ts`). The home page's `public/og-image.png` and the README hero in `.github/readme/` are files: after changing a layout, run `pnpm images` to write them again.

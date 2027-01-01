@@ -10,8 +10,8 @@ import { CARD_FACES, STRENGTH_CARDS, type NeedId } from "../lib/strengths";
 const CLOUD_JOBS: { job: string; need: NeedId; why: string }[] = [
   { job: "docker", need: "docker", why: "fastest Docker" },
   { job: "ios", need: "mac", why: "fastest Mac runner" },
-  { job: "db-test", need: "disk", why: "fastest disk I/O" },
-  { job: "deploy", need: "cost", why: "lowest cost" },
+  { job: "db-test", need: "disk", why: "most disk syncs/s" },
+  { job: "deploy", need: "cost", why: "lowest CI cost" },
 ];
 const CLOUDS = Object.fromEntries(
   CLOUD_JOBS.map(({ job, need, why }) => {

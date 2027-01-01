@@ -1,4 +1,4 @@
-// Integration detail pages use the shared runner catalog and the RunnersBench snapshot.
+// Integration detail pages use the shared runner catalog.
 import { providerPlans, type ProviderPlan } from "@relayrunner/providers";
 import {
   cellKey,
@@ -8,123 +8,7 @@ import {
   type RunnerCell,
   type TablePlatform,
 } from "@relayrunner/providers/runner-table";
-import bench from "../data/runnersbench.json";
 import type { IntegrationId } from "./integrations";
-
-/** When the benchmark snapshot was taken, as the page says it. */
-export const BENCH_AS_OF = "November 30, 2026";
-export const BENCH_URL = bench.source;
-
-type Metric = "apt_install" | "cache_restore" | "redis_build" | "docker_cold" | "seq_write";
-type BenchRunner = (typeof bench.runners)[number];
-
-const runnerOf = (provider: string, platform: "x64" | "macos"): BenchRunner | undefined =>
-  bench.runners.find((runner) => runner.provider === provider && runner.platform === platform);
-
-const value = (runner: BenchRunner | undefined, key: Metric | "redis_cost") =>
-  (runner?.medians as Record<string, number | null> | undefined)?.[key] ?? null;
-
-function buildCost(runner: BenchRunner, github: BenchRunner) {
-  const ours = value(runner, "redis_cost");
-  const theirs = value(github, "redis_cost");
-  return ours === null || theirs === null ? "" : ` · $${ours} vs $${theirs} per build`;
-}
-
-export interface BenchRow {
-  label: string;
-  /** The machines compared, such as "linux x64 · 4 vCPU". */
-  tag: string;
-  provider: number;
-  github: number;
-  unit: "s" | "MB/s";
-  /** Higher is better (throughput) rather than lower (seconds). */
-  higher: boolean;
-  /** How many times better or worse, at least 1. */
-  ratio: number;
-  better: boolean;
-}
-
-const TIME_ROWS: { key: Metric; label: string }[] = [
-  { key: "redis_build", label: "Compile Redis" },
-  { key: "docker_cold", label: "Docker build, cold cache" },
-  { key: "cache_restore", label: "Restore actions/cache" },
-  { key: "apt_install", label: "apt-get install" },
-];
-
-/** Providers whose page also shows sequential writes, because it's what they're known for. */
-const WRITE_ROWS = new Set<IntegrationId>(["ubicloud"]);
-
-function benchRow(
-  label: string,
-  tag: string,
-  provider: number,
-  github: number,
-  unit: BenchRow["unit"],
-): BenchRow {
-  const higher = unit !== "s";
-  const better = higher ? provider > github : provider < github;
-  const ratio = higher ? provider / github : github / provider;
-  return {
-    label,
-    tag,
-    provider,
-    github,
-    unit,
-    higher,
-    ratio: better ? ratio : 1 / ratio,
-    better,
-  };
-}
-
-/** The provider's RunnersBench results next to GitHub-hosted's, with build cost when available. Empty when it wasn't benched. */
-export function benchRows(id: IntegrationId): {
-  time: BenchRow[];
-  throughput: BenchRow[];
-} {
-  const empty = { time: [], throughput: [] };
-  if (id === "github") return empty;
-  const ours = runnerOf(id, "x64");
-  const github = runnerOf("github", "x64")!;
-  const time: BenchRow[] = [];
-  if (ours) {
-    const tag =
-      ours.vcpus === github.vcpus
-        ? `Linux x64 · ${ours.vcpus} vCPU each`
-        : `Linux x64 · ${ours.vcpus} vs ${github.vcpus} vCPU`;
-    for (const { key, label } of TIME_ROWS) {
-      const a = value(ours, key);
-      const b = value(github, key);
-      if (a !== null && b !== null)
-        time.push(
-          benchRow(label, tag + (key === "redis_build" ? buildCost(ours, github) : ""), a, b, "s"),
-        );
-    }
-  }
-  const mac = runnerOf(id, "macos");
-  const githubMac = runnerOf("github", "macos")!;
-  const macA = value(mac, "redis_build");
-  const macB = value(githubMac, "redis_build");
-  if (mac && macA !== null && macB !== null) {
-    time.push(
-      benchRow(
-        "Compile Redis · macOS",
-        `macOS · ${mac.vcpus} vs ${githubMac.vcpus} vCPU` + buildCost(mac, githubMac),
-        macA,
-        macB,
-        "s",
-      ),
-    );
-  }
-  const throughput: BenchRow[] = [];
-  const writeA = value(ours, "seq_write");
-  const writeB = value(github, "seq_write");
-  if (ours && WRITE_ROWS.has(id) && writeA !== null && writeB !== null) {
-    throughput.push(
-      benchRow("Sequential write", `linux x64 · ${ours.vcpus} vCPU`, writeA, writeB, "MB/s"),
-    );
-  }
-  return { time, throughput };
-}
 
 const rowOf = (id: string) => RUNNER_TABLE_ROWS.find((row) => row.id === id);
 

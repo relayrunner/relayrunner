@@ -1,5 +1,6 @@
 ---
 // Astro bundles the imported CSS into the page's <head>.
+import { BENCH_AS_OF, BENCH_URL } from "../lib/benchmarks";
 import { DEFAULT_SPEND_LIMIT_USD, hasSpendLimit, RUNNER_LABELS } from "@relayrunner/runner-order";
 import CloseBox from "../components/CloseBox.astro";
 import LandingRelay from "../components/LandingRelay.astro";
@@ -12,7 +13,7 @@ import SiteHeader from "../components/SiteHeader.astro";
 import { setupPrompt } from "../lib/agent-setup";
 import { CHANGELOG_ID, latestUpdates, type UpdateType } from "../lib/changelog";
 import { INTEGRATION_IDS, integrationPath } from "../lib/integrations";
-import { brandFill, HOME_HIGHLIGHTS, STRENGTHS_AS_OF } from "../lib/strengths";
+import { brandFill, HOME_HIGHLIGHTS } from "../lib/strengths";
 import "../style.css";
 
 const site = Astro.site!.origin;
@@ -433,7 +434,7 @@ const structuredData = {
           </li>
         </ul>
         <p class="bento-note">
-          Measured against GitHub-hosted runners by RunnersBench, {STRENGTHS_AS_OF}.
+          Measured against GitHub-hosted runners by <a href={BENCH_URL}>RunnersBench</a>, {BENCH_AS_OF}.
         </p>
         <script
           type="application/json"
