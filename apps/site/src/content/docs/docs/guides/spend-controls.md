@@ -17,6 +17,16 @@ A standard GitHub-hosted runner in a public repository doesn't use included comp
 
 If you used your allowance sooner than expected, [find which workflows used more compute](/docs/guides/ci-cost-audit) and check for repeated runs.
 
+**Can I keep running tests without buying more GitHub minutes?** If GitHub still allows workflows and another provider includes compute with your account, [try one portable test job](/docs/guides/multiple-providers). You don't need a machine of your own.
+
+For example, put **GitHub-hosted** first on the **Router** page, then **Blacksmith**, then **Checklane**. Give both providers access to the repo and include all three labels in the relay (add `checklane: checklane-4vcpu` to the guide's example). Connect Blacksmith under **Providers** to track usage. Checklane needs no usage connection.
+
+[Set a minutes limit for each step](/docs/concepts/runner-order#caps). At each limit, new jobs try the next eligible runner. If all three reach their limits, the relay fails and the test job doesn't start.
+
+To avoid overages, use strict minutes limits where available and leave out any uncapped fallback. Check each provider's billing safeguards before you run. Usage readings can lag, so routing limits can't guarantee zero charges. A one-time credit won't renew like a monthly allowance.
+
+You can also [use your own machine for trusted private tests](/docs/guides/laptop-ci).
+
 ## Ask an agent to review the workflow
 
 ```text
