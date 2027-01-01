@@ -85,13 +85,12 @@ describe("poolUse", () => {
     expect(poolUse(price, job({ provider: "jog", cost: 10 * rate * 2 }))).toBeCloseTo(20);
   });
 
-  test("a system can use them faster, as Groundbox's macOS and Windows do", () => {
+  test("a system can use them faster, as its multipliers say", () => {
     const groundbox = pool({
       unit: "vcpu",
       provider: "groundbox",
       multipliers: { win: 2, mac: 2.5 },
     });
-    // A groundbox-macos minute (12 vCPUs) uses 15, and a 4 vCPU Windows minute 4.
     expect(poolUse(groundbox, job({ platform: "mac", vcpus: 12 }))).toBe(15);
     expect(poolUse(groundbox, job({ platform: "win", vcpus: 4 }))).toBe(4);
     expect(poolUse(groundbox, job({ vcpus: 4 }))).toBe(2);

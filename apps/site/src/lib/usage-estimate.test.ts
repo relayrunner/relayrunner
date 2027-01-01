@@ -50,7 +50,8 @@ describe("monthly plan allowances", () => {
       { covered: 100, capped: true },
       { covered: 100, capped: false },
     ]);
-    expect(options("groundbox", 4, "win")[0]?.covered).toBe(750);
+    expect(options("groundbox", 4, "win")[0]?.covered).toBeCloseTo(750);
+    expect(options("groundbox", 6, "mac")[0]?.covered).toBeCloseTo(420);
     expect(options("namespace", 2)[1]?.covered).toBe(50000);
   });
   test("bills only the plan fee until the allowance runs out", () => {

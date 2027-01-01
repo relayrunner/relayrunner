@@ -86,7 +86,16 @@ describe.each(CATALOG_IDS)("%s", (id) => {
         const stored = minutes ?? usd!;
         // A page may give `vcpu` minutes, which are for 2 vCPUs, as vCPU-minutes or vCPU-hours.
         const ways = unit === "vcpu" ? [stored, stored * 2, stored / 30] : [stored];
-        const found = numbersIn(quotes).filter((number) => ways.includes(number));
+        // A page may give a credit in parts: "$20 of usage on top of your free $10".
+        const sums = usd
+          ? quotes.map(({ text }) =>
+              numbersIn([{ text: (text.match(/\$[\d,.]*\d/g) ?? []).join(" ") }]).reduce(
+                (sum, number) => sum + number,
+                0,
+              ),
+            )
+          : [];
+        const found = [...numbersIn(quotes), ...sums].filter((number) => ways.includes(number));
         expect(found, `${name} allowance of ${stored}`).not.toEqual([]);
       }
     }

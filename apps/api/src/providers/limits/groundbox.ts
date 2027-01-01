@@ -1,6 +1,7 @@
-// A Groundbox account's holds and free minutes. The Free plan includes 3,000 free minutes a month and
-// $5 of credit, and holds jobs once both run out; any plan holds jobs at the spend caps set in
-// Groundbox's dashboard, or while Groundbox holds or suspends the account.
+// A Groundbox account's holds and free minutes. The Free plan includes $10 of usage a
+// month, which Groundbox reports as 3,000 free minutes, and holds jobs once that and any credit run
+// out; any plan holds jobs at the spend caps set in Groundbox's dashboard, or while Groundbox holds
+// or suspends the account.
 import type { ProviderHeld } from "@relayrunner/activity";
 import { type GroundboxAccount, groundboxAccount } from "../connections/billing/groundbox.ts";
 import type { ProviderLimits } from "./types.ts";
