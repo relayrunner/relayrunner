@@ -1,3 +1,7 @@
+const NUMBERED = /^[efghij]/.test(new URLSearchParams(window.location.search).get("proto") ?? "");
+const TIDY = /^[ghij]/.test(new URLSearchParams(window.location.search).get("proto") ?? "");
+const NORAIL = /^i[34]/.test(new URLSearchParams(window.location.search).get("proto") ?? "");
+export const protoJobs: { now: number[] } = { now: [] };
 import {
   DndContext,
   KeyboardSensor,
@@ -359,7 +363,7 @@ export function RunnerOrderEditor({
                       id={id}
                       step={step}
                       unreachable={unreachableText(steps, index)}
-                      uncapped={uncappedGitHubText(steps, index, accounts)}
+                      uncapped={NUMBERED ? null : uncappedGitHubText(steps, index, accounts)}
                       waiting={limitSuggestion(
                         steps,
                         index,
@@ -413,7 +417,11 @@ export function RunnerOrderEditor({
                 </ol>
                 {spill && (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t bg-muted/40 py-1.5 pr-3 pl-[3.25rem] text-[11.5px]">
-                    <ArrowDownIcon aria-hidden className="size-3 text-run" />
+                    {NUMBERED ? (
+                      <TriangleAlertIcon aria-hidden className="size-3.5 text-run" />
+                    ) : (
+                      <ArrowDownIcon aria-hidden className="size-3 text-run" />
+                    )}
                     <p className="min-w-0 flex-1">
                       <span className="block text-run">
                         {spill.after}, jobs have nowhere to go.
@@ -745,8 +753,11 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
 
 // The order's columns: drag grip, runner, usage this month, spend cap, options.
 // The aside can leave as little room as a phone. Move usage below the runner in that case.
-const GRID =
-  "grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_1.5rem] gap-x-2 @min-[34rem]/order:grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(0,14rem)_5.5rem_1.5rem] @min-[34rem]/order:gap-x-3";
+const GRID = NORAIL
+  ? "grid-cols-[1.25rem_minmax(0,1fr)_5rem_19rem_8rem_1.5rem] gap-x-6"
+  : TIDY
+    ? "grid-cols-[1.25rem_minmax(0,1fr)_12.5rem_7rem_1.5rem] gap-x-4"
+    : "grid-cols-[1.25rem_minmax(0,1fr)_5.5rem_1.5rem] gap-x-2 @min-[34rem]/order:grid-cols-[1.25rem_minmax(9rem,1fr)_minmax(0,14rem)_5.5rem_1.5rem] @min-[34rem]/order:gap-x-3";
 
 /** The order's column headings, once over the rows. */
 function StepHeader() {
@@ -757,8 +768,15 @@ function StepHeader() {
     >
       <span />
       <span>Runner</span>
-      <span className="@max-[34rem]/order:hidden">Usage</span>
-      <span>Cap</span>
+      {NORAIL && <span className="text-right">Jobs, 7d</span>}
+      {TIDY ? (
+        <span className="grid grid-cols-[4.5rem_1fr]">
+          <span className="text-right">Used</span>
+        </span>
+      ) : (
+        <span className="@max-[34rem]/order:hidden">Usage</span>
+      )}
+      <span className={TIDY ? "pl-1.5" : ""}>{TIDY ? "Limit" : "Cap"}</span>
       <span />
     </div>
   );
@@ -894,13 +912,19 @@ function StepRow({
         isDragging && "z-10 shadow-lg ring-1 ring-ring/40",
       )}
     >
-      {handoff && (
+      {handoff && !NUMBERED && (
         <div className="flex items-center gap-1.5 border-b bg-muted/40 py-1 pr-3 pl-10 @min-[34rem]/order:pl-[3.25rem] text-[11.5px] text-muted-foreground">
           <ArrowDownIcon aria-hidden className="size-3 shrink-0" />
           {handoff}
         </div>
       )}
-      <div className={cn("grid items-center gap-y-1.5 px-3 py-2.5", GRID)}>
+      <div
+        className={cn(
+          "group/row grid items-center gap-y-1.5 px-3",
+          NUMBERED ? "min-h-14 py-3" : "py-2.5",
+          GRID,
+        )}
+      >
         {editable ? (
           <button
             ref={setActivatorNodeRef}
@@ -910,14 +934,22 @@ function StepRow({
             {...attributes}
             {...listeners}
           >
-            <GripVerticalIcon aria-hidden className="size-4" />
+            {NUMBERED && (
+              <span className="font-mono text-xs text-muted-foreground tabular-nums group-hover/row:hidden">
+                {index + 1}
+              </span>
+            )}
+            <GripVerticalIcon
+              aria-hidden
+              className={cn("size-4", NUMBERED && "hidden group-hover/row:block")}
+            />
           </button>
         ) : (
           <span className="text-center font-mono text-xs text-muted-foreground">{index + 1}</span>
         )}
         <div className={cn("flex min-w-0 items-center gap-2.5", step.skipped && "opacity-60")}>
           <ProviderMark provider={step.key} />
-          <div className="grid min-w-0">
+          <div className={NUMBERED ? "flex min-w-0 items-baseline gap-2.5" : "grid min-w-0"}>
             <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
               <h2 className="text-sm font-medium wrap-anywhere">
                 {pool?.length ? (
@@ -962,6 +994,9 @@ function StepRow({
             ) : null}
           </div>
         </div>
+        {NORAIL && (
+          <span className="text-right text-[13px] tabular-nums">{protoJobs.now[index] ?? 0}</span>
+        )}
         <div className="flex min-w-0 items-center gap-2 @max-[34rem]/order:col-[2/-1] @max-[34rem]/order:row-start-2">
           {pool ? (
             <span className={MONO}>
@@ -983,6 +1018,7 @@ function StepRow({
           {!pool && (
             <CapCell
               step={step}
+              tidyMachines={machines}
               editable={editable}
               account={account}
               limits={limits}
@@ -1375,6 +1411,7 @@ function UsageCell({
   free: FreeMinutes | null;
   spend: ProviderSpend | null;
 }) {
+  if (TIDY) return <TidyUsage {...tidyOf(step, account, machines, free, spend)} />;
   if (step.key === "machine") return <Slots machines={machines} runners={step.runners} />;
   const cap = capOf(step);
   if (step.key === "github") {
@@ -1445,6 +1482,50 @@ function UsageCell({
   }
   if (cap.kind === "usd" && spent !== null) return <DollarBar spent={spent} cap={cap.usd} />;
   return <Spent spent={hasSpendLimit(step.key) ? spent : null} />;
+}
+
+function tidyOf(
+  step: RunnerStep,
+  account: AccountUsage | null,
+  machines: Machine[] | null,
+  free: FreeMinutes | null,
+  spend: ProviderSpend | null,
+) {
+  const cap = capOf(step);
+  if (step.key === "machine") {
+    const each = (machines ?? [])
+      .filter((m) => !m.revokedAt && !m.paused && m.status?.online)
+      .map((m) => capacity(m.status));
+    const of = each.reduce((sum, m) => sum + m.slots, 0);
+    const used = each.reduce((sum, m) => sum + Math.min(m.running, m.slots), 0);
+    return { used, of, text: `${n(used)}`, limit: `${n(of)} slots`, tone: "go" as const };
+  }
+  if (step.key === "github") {
+    if (isMinutesCap(cap)) {
+      const of = account?.quotaMinutes ?? 0;
+      const used = account?.usedMinutes ?? 0;
+      return { used, of, text: n(used), limit: `${n(of)} min` };
+    }
+    return { used: 0, of: null, text: usd(account?.netAmount ?? 0), limit: "No limit" };
+  }
+  const spent = spend ? (stepSpend(spend, step, minutesLeftOut(step.key, free)) ?? 0) : 0;
+  return cap.kind === "usd"
+    ? { used: spent, of: cap.usd, text: usd(spent), limit: `$${n(cap.usd)}` }
+    : { used: spent, of: null, text: usd(spent), limit: "No limit" };
+}
+function TidyUsage({ used, of, text, tone }: ReturnType<typeof tidyOf>) {
+  return (
+    <div className="grid w-full grid-cols-[4.5rem_1fr] items-center gap-4">
+      <span className="text-right text-[13px] tabular-nums">{text}</span>
+      {of !== null ? (
+        <div className="flex">
+          <Track used={used} of={of} tone={tone} label={text} />
+        </div>
+      ) : (
+        <span />
+      )}
+    </div>
+  );
 }
 
 /** Show current slot usage for the online, unpaused machines this step can use. */
@@ -1577,6 +1658,7 @@ function capLabel(cap: Cap) {
 
 function CapCell({
   step,
+  tidyMachines,
   editable,
   account,
   limits,
@@ -1587,6 +1669,7 @@ function CapCell({
   onResetDay,
 }: {
   step: RunnerStep;
+  tidyMachines?: Machine[] | null;
   editable: boolean;
   account: AccountUsage | null;
   limits: LimitAvailability;
@@ -1597,7 +1680,12 @@ function CapCell({
   onResetDay: (day: number) => Promise<unknown>;
 }) {
   const cap = capOf(step);
-  const text = <span className="px-1.5 text-[13px] text-muted-foreground">{capLabel(cap)}</span>;
+  const shown = TIDY
+    ? tidyOf(step, account, tidyMachines ?? null, free, spend).limit
+    : capLabel(cap);
+  const text = (
+    <span className="px-1.5 text-[13px] text-muted-foreground tabular-nums">{shown}</span>
+  );
   if (step.key === "machine") return text;
   const options = capOptions(step, account, limits, free);
   if (!editable || (!options.zero.allowed && !options.usd)) return text;
@@ -1608,7 +1696,7 @@ function CapCell({
           type="button"
           className="inline-flex min-h-7 max-w-full items-center gap-1 rounded px-1.5 py-0.5 text-left text-[13px] wrap-anywhere text-muted-foreground hover:bg-accent hover:text-foreground"
         >
-          {capLabel(cap)}
+          {shown}
           <ChevronDownIcon aria-hidden className="size-3.5 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>

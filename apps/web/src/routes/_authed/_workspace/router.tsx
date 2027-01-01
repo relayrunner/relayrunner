@@ -1,3 +1,4 @@
+import { PROTO, RouterProto } from "@/components/router-proto";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { readSpend } from "@/lib/balance";
@@ -113,8 +114,12 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
   },
   // Picking a repo changes only the order and its jobs, so the rest of the page stays as it is.
   shouldReload: ({ cause }) => cause !== "stay",
-  component: RouterPage,
+  component: PROTO ? ProtoPage : RouterPage,
 });
+
+function ProtoPage() {
+  return <RouterProto loaded={Route.useLoaderData()} />;
+}
 
 // Where jobs go: the runner order. The runners themselves live on the Runners page.
 function RouterPage() {

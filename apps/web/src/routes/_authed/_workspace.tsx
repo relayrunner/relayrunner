@@ -1,3 +1,4 @@
+import { PROTO, ProtoSidebar } from "@/components/router-proto";
 import {
   Link,
   Outlet,
@@ -213,7 +214,12 @@ type NavItem = {
 
 const nav = [
   { to: "/runners", label: "Runners", icon: ServerIcon, setup: "runners" },
-  { to: "/router", label: "Router", icon: RouteIcon, setup: "routed" },
+  {
+    to: "/router",
+    label: /^[a-d]/.test(PROTO ?? "") ? "Routers" : "Router",
+    icon: RouteIcon,
+    setup: "routed",
+  },
   { to: "/providers", label: "Providers", icon: CloudIcon },
   { to: "/history", label: "History", icon: HistoryIcon, tabs: HISTORY_TABS },
   { to: "/activity", label: "Activity", icon: ActivityIcon },
@@ -464,6 +470,7 @@ function PageNav({
         {nav.map((item) => (
           <Fragment key={item.to}>
             <NavLink item={item} collapsed={collapsed} />
+            {item.to === "/router" && PROTO?.startsWith("b") && <ProtoSidebar />}
             {item.to === "/providers" && <BillingNavLink collapsed={collapsed} />}
           </Fragment>
         ))}
