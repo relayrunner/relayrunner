@@ -1,11 +1,7 @@
-// What a provider's page at /integrations/<id> shows besides its copy: the price card, benchmarks
-// against GitHub-hosted, plan cards, its machines and prices, and how it behaves on its own versus
-// with your machines. Built from @relayrunner/providers, the RunnersBench snapshot in
-// src/data/runnersbench.json and the strengths in ./strengths.ts.
+// Integration detail pages use the shared runner catalog and the RunnersBench snapshot.
 import { providerPlans, type ProviderPlan } from "@relayrunner/providers";
 import {
   cellKey,
-  entryPlan,
   minuteText,
   RUNNER_TABLE_ROWS,
   TABLE_SIZES,
@@ -28,6 +24,12 @@ const runnerOf = (provider: string, platform: "x64" | "macos"): BenchRunner | un
 const value = (runner: BenchRunner | undefined, key: Metric | "redis_cost") =>
   (runner?.medians as Record<string, number | null> | undefined)?.[key] ?? null;
 
+function buildCost(runner: BenchRunner, github: BenchRunner) {
+  const ours = value(runner, "redis_cost");
+  const theirs = value(github, "redis_cost");
+  return ours === null || theirs === null ? "" : ` · $${ours} vs $${theirs} per build`;
+}
+
 export interface BenchRow {
   label: string;
   /** The machines compared, such as "linux x64 · 4 vCPU". */
@@ -40,15 +42,13 @@ export interface BenchRow {
   /** How many times better or worse, at least 1. */
   ratio: number;
   better: boolean;
-  /** The words under a better ratio. */
-  caption: string;
 }
 
 const TIME_ROWS: { key: Metric; label: string }[] = [
-  { key: "apt_install", label: "apt-get install" },
-  { key: "cache_restore", label: "Restore actions/cache" },
   { key: "redis_build", label: "Compile Redis" },
   { key: "docker_cold", label: "Docker build, cold cache" },
+  { key: "cache_restore", label: "Restore actions/cache" },
+  { key: "apt_install", label: "apt-get install" },
 ];
 
 /** Providers whose page also shows sequential writes, because it's what they're known for. */
@@ -60,7 +60,6 @@ function benchRow(
   provider: number,
   github: number,
   unit: BenchRow["unit"],
-  caption?: string,
 ): BenchRow {
   const higher = unit !== "s";
   const better = higher ? provider > github : provider < github;
@@ -74,11 +73,10 @@ function benchRow(
     higher,
     ratio: better ? ratio : 1 / ratio,
     better,
-    caption: caption ?? (higher ? "more MB/s" : "faster"),
   };
 }
 
-/** The provider's RunnersBench results next to GitHub-hosted's, best first. Empty when it wasn't benched. */
+/** The provider's RunnersBench results next to GitHub-hosted's, with build cost when available. Empty when it wasn't benched. */
 export function benchRows(id: IntegrationId): {
   time: BenchRow[];
   throughput: BenchRow[];
@@ -89,11 +87,17 @@ export function benchRows(id: IntegrationId): {
   const github = runnerOf("github", "x64")!;
   const time: BenchRow[] = [];
   if (ours) {
-    const tag = `linux x64 · ${ours.vcpus} vCPU`;
+    const tag =
+      ours.vcpus === github.vcpus
+        ? `Linux x64 · ${ours.vcpus} vCPU each`
+        : `Linux x64 · ${ours.vcpus} vs ${github.vcpus} vCPU`;
     for (const { key, label } of TIME_ROWS) {
       const a = value(ours, key);
       const b = value(github, key);
-      if (a !== null && b !== null) time.push(benchRow(label, tag, a, b, "s"));
+      if (a !== null && b !== null)
+        time.push(
+          benchRow(label, tag + (key === "redis_build" ? buildCost(ours, github) : ""), a, b, "s"),
+        );
     }
   }
   const mac = runnerOf(id, "macos");
@@ -101,22 +105,16 @@ export function benchRows(id: IntegrationId): {
   const macA = value(mac, "redis_build");
   const macB = value(githubMac, "redis_build");
   if (mac && macA !== null && macB !== null) {
-    const larger = mac.vcpus > githubMac.vcpus;
     time.push(
       benchRow(
         "Compile Redis · macOS",
-        `macos · ${mac.vcpus} vs ${githubMac.vcpus} vCPU`,
+        `macOS · ${mac.vcpus} vs ${githubMac.vcpus} vCPU` + buildCost(mac, githubMac),
         macA,
         macB,
         "s",
-        larger ? "faster, larger machine" : undefined,
       ),
     );
   }
-  time.sort(
-    (a, b) =>
-      Number(b.better) - Number(a.better) || (b.better ? b.ratio - a.ratio : a.ratio - b.ratio),
-  );
   const throughput: BenchRow[] = [];
   const writeA = value(ours, "seq_write");
   const writeB = value(github, "seq_write");
@@ -126,71 +124,6 @@ export function benchRows(id: IntegrationId): {
     );
   }
   return { time, throughput };
-}
-
-export interface StatCard {
-  stat: string;
-  title: string;
-  line: string;
-}
-
-const usd = (n: number) => `$${Number(n.toPrecision(2))}`;
-const times = (n: number) => (n >= 10 ? `${Math.round(n)}×` : `${n.toFixed(1)}×`);
-
-/** Up to three cards for what the benchmarks and price list say in the provider's favor. */
-export function statCards(id: IntegrationId): StatCard[] {
-  if (id === "github") return [];
-  const cards: StatCard[] = [];
-  const ours = runnerOf(id, "x64");
-  const github = runnerOf("github", "x64")!;
-  const cost = value(ours, "redis_cost");
-  const githubCost = value(github, "redis_cost")!;
-  if (cost !== null && cost < githubCost) {
-    cards.push({
-      stat: times(githubCost / cost),
-      title: "Cost per build",
-      line: `${usd(cost)} vs ${usd(githubCost)} for one Redis compile`,
-    });
-  }
-  const mac = runnerOf(id, "macos");
-  const githubMac = runnerOf("github", "macos")!;
-  const macTime = value(mac, "redis_build");
-  const macGithub = value(githubMac, "redis_build")!;
-  if (mac && macTime !== null && macTime < macGithub) {
-    cards.push({
-      stat: times(macGithub / macTime),
-      title: "Faster Mac builds",
-      line: `Redis compile, ${mac.vcpus} vs ${githubMac.vcpus} vCPU`,
-    });
-    const macCost = value(mac, "redis_cost");
-    const macGithubCost = value(githubMac, "redis_cost")!;
-    if (macCost !== null && macCost < macGithubCost) {
-      cards.push({
-        stat: times(macGithubCost / macCost),
-        title: "Cheaper per Mac build",
-        line: `${usd(macCost)} vs ${usd(macGithubCost)} per Redis compile`,
-      });
-    }
-  }
-  const windows = cellOf(id, "windows", 2);
-  const githubWindows = cellOf("github", "windows", 2);
-  if (windows && githubWindows && windows.usd < githubWindows.usd) {
-    cards.push({
-      stat: minuteText(windows.usd),
-      title: "Windows minute",
-      line: `vs GitHub’s ${minuteText(githubWindows.usd)}, 2 vCPU`,
-    });
-  }
-  const four = cellOf(id, "linux", 4);
-  const githubFour = 0.012;
-  if (four && four.usd < githubFour) {
-    cards.push({
-      stat: minuteText(four.usd),
-      title: "4 vCPU Linux minute",
-      line: `vs GitHub’s ${minuteText(githubFour)}`,
-    });
-  }
-  return cards.slice(0, 3);
 }
 
 const rowOf = (id: string) => RUNNER_TABLE_ROWS.find((row) => row.id === id);
@@ -210,36 +143,6 @@ const PLATFORM_WORDS: Record<TablePlatform, string> = {
   macos: "macOS",
 };
 
-/** The hero's price card: the cheapest runner's minute, that runner, and the plan it needs. */
-export function priceCard(id: IntegrationId) {
-  const row = rowOf(id);
-  const order: TablePlatform[] = ["linux", "arm", "windows", "macos"];
-  let cheapest: { cell: RunnerCell; platform: TablePlatform } | undefined;
-  for (const platform of order) {
-    for (const size of platform === "macos" ? ([2] as const) : TABLE_SIZES) {
-      const cell = row?.cells[cellKey(platform, size)];
-      if (cell && (!cheapest || cell.usd < cheapest.cell.usd)) cheapest = { cell, platform };
-    }
-    if (cheapest) break;
-  }
-  const entry = entryPlan(id);
-  const perMinute = providerPlans(id)?.perMinute;
-  return {
-    price: cheapest ? minuteText(cheapest.cell.usd) : perMinute ? minuteText(perMinute) : null,
-    // "2 vCPU Linux x64 · Pay as you go": the label and allowance are in the sections below.
-    line: [
-      cheapest
-        ? `${cheapest.cell.vcpus} vCPU ${PLATFORM_WORDS[cheapest.platform]}`
-        : perMinute
-          ? "2 vCPU Linux x64"
-          : null,
-      entry?.plan,
-    ]
-      .filter(Boolean)
-      .join(" · "),
-  };
-}
-
 export interface MachineRow {
   platform: string;
   /** One cell per size in TABLE_SIZES, or a single runner for macOS. */
@@ -258,6 +161,49 @@ export function machineRows(id: IntegrationId): MachineRow[] {
   const mac = row.cells[cellKey("macos", 2)];
   if (mac) rows.push({ platform: PLATFORM_WORDS.macos, cells: mac });
   return rows;
+}
+
+/** Use the machine table's rates. Some providers only publish a single base rate. */
+export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
+  const plans = providerPlans(id);
+  const choices = machines.flatMap(({ platform, cells }) =>
+    (Array.isArray(cells) ? cells : [cells]).flatMap((cell) => {
+      if (!cell) return [];
+      const { vcpus, usd } = cell;
+      // The larger House and Boat sizes require a higher subscription.
+      const plan =
+        id === "house"
+          ? plans?.plans.find((p) => p.feeUsd === (vcpus >= 16 ? 250 : vcpus >= 8 ? 100 : 20))
+          : undefined;
+      const needs = plan
+        ? `The minimum plan for this runner costs $${plan.feeUsd} per month and includes ${plan.included}. Organizations pay per member.`
+        : id === "boat" && vcpus >= 16
+          ? "Needs Boat's $100 plan or higher"
+          : NEEDS_FIRST[id];
+      return [
+        {
+          runner: `${vcpus} vCPU · ${platform}`,
+          platform,
+          vcpus,
+          usd,
+          price: minuteText(usd),
+          needs,
+        },
+      ];
+    }),
+  );
+  if (choices.length) return choices;
+  const rate = plans?.perMinute;
+  return [
+    {
+      runner: rate ? "2 vCPU · Linux x64" : "",
+      price: rate ? minuteText(rate) : null,
+      platform: "Linux x64",
+      vcpus: 2,
+      usd: rate ?? null,
+      needs: NEEDS_FIRST[id],
+    },
+  ];
 }
 
 export interface PlanCard {
@@ -294,7 +240,7 @@ export function planCards(id: IntegrationId): {
       : [];
     return {
       // "$20 plan" says no more than its price does.
-      name: plan.name.startsWith("$") ? undefined : plan.name,
+      name: plan.name.startsWith("$") || plan.name === String(plan.feeUsd) ? undefined : plan.name,
       fee,
       per,
       included: plan.included,
@@ -338,7 +284,8 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string }>> = {
 };
 
 /** What the provider needs before it runs a job, at the foot of the price card. */
-export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
+const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
+  "runs-on": "Runner costs depend on your AWS usage.",
   boat: "Needs Boat's $20 plan or higher",
   ubicloud: "Needs a card on file with Ubicloud",
   flamewill: "Needs a GitHub organization and $10 of credit",
@@ -354,5 +301,4 @@ export const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   jog: "Needs prepaid credit and a private repo",
   bead: "Needs prepaid credit",
   zipline: "Needs a GitHub organization",
-  house: "Needs House's $20 plan or higher and a private repo",
 };

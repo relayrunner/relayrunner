@@ -209,25 +209,22 @@ export function homeCard() {
   });
 }
 
-/**
- * An integration page's card: your machines first, and this provider when they're busy. The
- * runner order shows it taking the job, with GitHub-hosted runners after it (on GitHub's own card,
- * nothing after it). `url` is the page's address without the scheme.
- */
+/** Match the provider page's default route in link previews. */
 export function integrationCard({ id, name, url }) {
   const github = id === "github";
   const runner = github ? "GitHub-hosted" : name;
   return routeCard({
-    headline: "Personal runners first.",
-    accent: [`${name} when`, "they're busy."],
-    size: 60,
-    sub: `relayrunner sends each job to your own machines and falls back to ${
-      github ? "GitHub-hosted runners" : name
-    } on its own. No workflow edits.`,
+    headline: "Route GitHub Actions",
+    accent: `to ${runner}.`,
+    size: 50,
+    sub: "Choose a runner for each job or switch providers when you reach your included minutes.",
     lanes: [
-      busyMachines,
+      { id: "machines", name: "Self-hosted", note: "Offline", state: "off" },
+      ...(!github ? [{ id: "github", name: "GitHub-hosted", note: "At limit", state: "off" }] : []),
+      ...(!github && id !== "blacksmith"
+        ? [{ id: "blacksmith", name: "Blacksmith", note: "At limit", state: "off" }]
+        : []),
       { id, name: runner, note: "Takes the job", state: "on" },
-      ...(github ? [] : [{ id: "github", name: "GitHub-hosted" }]),
     ],
     url,
   });
