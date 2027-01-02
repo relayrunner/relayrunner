@@ -258,7 +258,7 @@ with:
 
 That job walks the config's order instead of the workspace's, so a whole kind of job, such as low-value checks or agents' runs, can stay off paid steps without listing every free provider's label in each workflow. If the workspace has no config by that name, the relay fails with the reason instead of walking another order.
 
-To add one, click **New router** on the Router page and give it a name. Start with a copy of the workspace order, one of the presets or an empty order, then change it like any other. The menu at the top of the page switches between your routers, and **Default** is the workspace's own order. To delete a router, pick it and open **Settings**.
+To add one, click **New router** on the Router page. Start with an empty order, a copy of the workspace order or one of the presets, and give it a name. You can change its order afterwards like any other. The menu at the top of the page switches between your routers, and **Default** is the workspace's own order. To delete a router, pick it and open **Settings**.
 
 Owners and admins can rename a router under **Settings** on the Router page. The old name stops working right away, so jobs that ask for it fail until their workflow names the new one. Before you confirm, the page lists the workflows to change, with a prompt for your coding agent. Past jobs that asked for the old name stay under it, so its charts start again.
 

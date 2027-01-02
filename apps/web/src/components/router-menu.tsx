@@ -1,12 +1,6 @@
 // The Router page's menu: the router on show, and the others with the runners each tries.
 import { AppError } from "@relayrunner/errors";
-import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
-import {
-  MAX_ROUTER_NAME_LENGTH,
-  type RunnerOrder,
-  routerNameOf,
-  RUNNER_LABELS,
-} from "@relayrunner/runner-order";
+import { type RunnerOrder, routerNameOf } from "@relayrunner/runner-order";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import {
@@ -16,7 +10,7 @@ import {
   CopyIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type FormEvent, useState } from "react";
+import { useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -35,7 +29,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { providerInfo } from "@/lib/provider-catalog";
+import { nameError } from "@/lib/router-name";
 import { renamePrompt } from "@/lib/route-repo";
 import { routerWeekQuery } from "@/lib/router-week";
 import {
@@ -43,7 +37,6 @@ import {
   removeRepoOrder,
   removeRouterConfig,
   renameRouterConfig,
-  saveRunnerOrder,
 } from "@/lib/runner-order";
 import { useCopy } from "@/lib/use-copy";
 import { queryClient } from "@/lib/query";
@@ -489,226 +482,5 @@ function RenameRouter({
         </DialogContent>
       </Dialog>
     </form>
-  );
-}
-
-const takenError = (name: string) => `There's already a router named ${name}.`;
-
-const nameError = (text: string, taken: NamedRouter[]) => {
-  if (!text.trim()) return null;
-  const name = routerNameOf(text);
-  if (!name) return `Use lowercase letters, digits and hyphens, up to ${MAX_ROUTER_NAME_LENGTH}.`;
-  return taken.some((each) => each.name === name) ? takenError(name) : null;
-};
-
-const PRESETS: { name: string; line: string; order: RunnerOrder }[] = [
-  {
-    name: "macos",
-    line: "iOS and Mac builds",
-    order: {
-      steps: [
-        { key: "machine" },
-        { key: "groundbox", spendLimit: { usd: 50 } },
-        { key: "instabox" },
-      ],
-    },
-  },
-  {
-    name: "release",
-    line: "Deploys that can't wait",
-    order: {
-      steps: [
-        { key: "github", limit: { percent: 100 } },
-        { key: "blacksmith", spendLimit: { usd: 50 } },
-      ],
-    },
-  },
-  {
-    name: "agents",
-    line: "Agents, up to $20",
-    order: {
-      steps: [
-        { key: "machine" },
-        { key: "github", limit: { percent: 100 } },
-        { key: "ubicloud", spendLimit: { usd: 20 } },
-      ],
-    },
-  },
-  {
-    name: "lite",
-    line: "Checks that stay free",
-    order: { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] },
-  },
-  {
-    name: "heavy",
-    line: "Big builds and e2e",
-    order: {
-      steps: [
-        { key: "blacksmith", spendLimit: { usd: 250 } },
-        { key: "depot", spendLimit: { usd: 100 } },
-      ],
-    },
-  },
-];
-
-// Whether everyone can add the preset's runners: each provider is Live (Admin › Providers).
-const offered = ({ order }: { order: RunnerOrder }) =>
-  order.steps.every(
-    ({ key }) =>
-      !HOSTED_PROVIDER_IDS.some((id) => id === key) ||
-      providerInfo(key as HostedProviderId).status === "live",
-  );
-
-/** Names a router and picks the runners it starts with. An empty one is saved with its first runner. */
-export function NewRouter({
-  workspaceId,
-  defaultOrder,
-  taken,
-  onClose,
-  onMade,
-}: {
-  workspaceId: string;
-  defaultOrder: RunnerOrder;
-  taken: NamedRouter[];
-  onClose: () => void;
-  /** `empty` when nothing is saved yet, as an order needs a runner. */
-  onMade: (name: string, empty: boolean) => void;
-}) {
-  const router = useRouter();
-  const [text, setText] = useState("");
-  const [start, setStart] = useState("copy");
-  const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const name = routerNameOf(text);
-  const error = nameError(text, taken) ?? failed;
-  const presets = PRESETS.filter((preset) => !nameError(preset.name, taken) && offered(preset));
-  const order = PRESETS.find((preset) => preset.name === start)?.order ?? defaultOrder;
-
-  async function create(event: FormEvent) {
-    event.preventDefault();
-    if (!name || nameError(text, taken)) return;
-    if (start === "empty") return onMade(name, true);
-    setPending(true);
-    setFailed(null);
-    try {
-      await saveRunnerOrder(workspaceId, { ...order, version: "new" }, { router: name });
-      // `sync` waits for the page to know the new router.
-      await router.invalidate({ sync: true });
-      onMade(name, false);
-    } catch (caught) {
-      setFailed(
-        !(caught instanceof AppError)
-          ? "Couldn't create it. Try again."
-          : caught.code === "RUNNER_ORDER_CHANGED"
-            ? takenError(name)
-            : caught.message,
-      );
-      setPending(false);
-    }
-  }
-
-  const choose = (next: string) => {
-    // A preset names the router too, until someone types a name of their own.
-    if (!text || PRESETS.some((preset) => preset.name === text))
-      setText(PRESETS.some((preset) => preset.name === next) ? next : "");
-    setStart(next);
-  };
-  const card = (on: boolean) =>
-    cn(
-      "flex min-w-0 flex-col gap-3 rounded-lg border px-3.5 py-3 text-left text-[13px] outline-none hover:bg-accent/40 focus-visible:ring-2 focus-visible:ring-ring",
-      on && "border-go bg-go/10 hover:bg-go/10",
-    );
-  const check = <CheckIcon aria-hidden className="size-4 shrink-0 text-go" />;
-  return (
-    <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
-      <DialogContent
-        aria-describedby={undefined}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-[min(48rem,calc(100%-2rem))]"
-      >
-        <form className="grid min-w-0 gap-5" onSubmit={(event) => void create(event)}>
-          <DialogHeader>
-            <DialogTitle>New router</DialogTitle>
-          </DialogHeader>
-          <label className="grid gap-2 text-sm font-medium">
-            Name
-            <Input
-              autoFocus
-              className="font-mono"
-              value={text}
-              onChange={(event) => {
-                setText(event.target.value);
-                setFailed(null);
-              }}
-            />
-            {error && (
-              <span role="alert" className="font-normal text-destructive">
-                {error}
-              </span>
-            )}
-          </label>
-          <fieldset className="grid min-w-0 gap-2">
-            <legend className="mb-2 text-sm font-medium">Start with</legend>
-            <div className="grid gap-2.5 sm:grid-cols-2 md:grid-cols-3">
-              <div className="grid min-w-0 gap-2.5">
-                <button
-                  type="button"
-                  aria-pressed={start === "empty"}
-                  className={cn(card(start === "empty"), "justify-center")}
-                  onClick={() => choose("empty")}
-                >
-                  <span className="flex justify-between font-medium">
-                    Empty {start === "empty" && check}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={start === "copy"}
-                  className={cn(card(start === "copy"), "justify-center")}
-                  onClick={() => choose("copy")}
-                >
-                  <span className="flex justify-between font-medium">
-                    Copy of Default {start === "copy" && check}
-                  </span>
-                  <Sequence order={defaultOrder} />
-                </button>
-              </div>
-              {presets.map((preset) => (
-                <button
-                  key={preset.name}
-                  type="button"
-                  aria-pressed={start === preset.name}
-                  className={card(start === preset.name)}
-                  onClick={() => choose(preset.name)}
-                >
-                  <span className="grid w-full gap-0.5">
-                    <span className="flex justify-between font-mono font-medium">
-                      {preset.name} {start === preset.name && check}
-                    </span>
-                    <span className="text-muted-foreground">{preset.line}</span>
-                  </span>
-                  <ol className="grid gap-1.5">
-                    {preset.order.steps.map((step, i) => (
-                      <li key={i} className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <span className="w-2 tabular-nums">{i + 1}</span>
-                        <ProviderMark provider={step.key} className="size-4 rounded-[4px]" />
-                        {RUNNER_LABELS[step.key]}
-                      </li>
-                    ))}
-                  </ol>
-                </button>
-              ))}
-            </div>
-          </fieldset>
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
-              Cancel
-            </Button>
-            <Button type="submit" disabled={!name || !!nameError(text, taken) || pending}>
-              Create router
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
   );
 }

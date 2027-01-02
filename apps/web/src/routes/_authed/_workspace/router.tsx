@@ -1,17 +1,12 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { PlusIcon, RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
-import {
-  NewRouter,
-  type OrderPick,
-  RouterMenu,
-  RouterSettings,
-  UnlinkRepo,
-} from "@/components/router-menu";
+import { NewRouter } from "@/components/new-router";
+import { type OrderPick, RouterMenu, RouterSettings, UnlinkRepo } from "@/components/router-menu";
 import { RetrySettings } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouterWeekRail } from "@/components/router-week";
@@ -61,7 +56,8 @@ import { routerWeekQuery } from "@/lib/router-week";
 
 // `?repo=owner/name` shows and edits the order that repo's jobs walk instead of the workspace's: its
 // router's, or its own. `?router=lite` shows that of the router relays ask for with `router: lite`.
-type RouterSearch = { repo?: string; router?: string };
+// `?new=true` shows New router, which goes back to either.
+type RouterSearch = { repo?: string; router?: string; new?: true };
 
 // A repo's order, its own or the workspace's it follows. A repo that isn't in the workspace (an old
 // link) answers null, and the page shows the workspace's order.
@@ -81,7 +77,10 @@ const DRAFT = { scope: "router", isDefault: false, canEdit: true } as const;
 
 const validateSearch = (search: Record<string, unknown>): RouterSearch => {
   const router = textParam(search.router);
-  return router ? { router } : { repo: textParam(search.repo) };
+  return {
+    ...(router ? { router } : { repo: textParam(search.repo) }),
+    new: search.new === true || undefined,
+  };
 };
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
@@ -177,12 +176,14 @@ function RouterPage() {
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
     (saved && (routerQuery.isPlaceholderData || routerQuery.isPending));
+  const navigate = useNavigate();
   const setSearch = useSetSearch<RouterSearch>();
   const picked: OrderPick = { repo, router: routerName };
   const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, router: next.router });
   const orderEditable = routerOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
   const title = routerName ?? repo;
-  usePageTitle(title ? `${title} · Router` : "Router");
+  const creating = editable && !!search.new;
+  usePageTitle(creating ? "New router" : title ? `${title} · Router` : "Router");
   // The order on show: a router config's, the repo's, or the workspace's.
   const shown = routerOrder ?? repoOrder ?? workspaceOrder;
   const machines = useQuery({ ...machinesQuery, retryOnMount: false }).data?.machines ?? null;
@@ -191,10 +192,23 @@ function RouterPage() {
   const setup = useQuery(queries.setup).data ?? null;
   const auto = useAutoJobs(current.workspace.id, queries.auto);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
+
+  if (creating)
+    return (
+      <NewRouter
+        workspaceId={current.workspace.id}
+        defaultOrder={workspaceOrder.order}
+        taken={routers}
+        onMade={(name, empty) => {
+          setDraft(empty ? name : null);
+          // Back goes to the router that was on show, past this page.
+          void navigate({ to: "/router", search: { router: name }, replace: true });
+        }}
+      />
+    );
 
   return (
     <section>
@@ -215,26 +229,15 @@ function RouterPage() {
             <span className="max-sm:sr-only">Settings</span>
           </Button>
           {editable && (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              <PlusIcon aria-hidden />
-              New router
+            <Button size="sm" asChild>
+              <Link to="/router" search={(prev) => ({ ...prev, new: true })}>
+                <PlusIcon aria-hidden />
+                New router
+              </Link>
             </Button>
           )}
         </div>
       </header>
-      {creating && (
-        <NewRouter
-          workspaceId={current.workspace.id}
-          defaultOrder={workspaceOrder.order}
-          taken={routers}
-          onClose={() => setCreating(false)}
-          onMade={(name, empty) => {
-            setCreating(false);
-            setDraft(empty ? name : null);
-            pickOrder({ router: name });
-          }}
-        />
-      )}
       <div className="grid gap-4">
         <SectionBoundary>
           <UnhealthyRunners health={health} editable={editable} />
