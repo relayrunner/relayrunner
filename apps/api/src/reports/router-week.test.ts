@@ -1,9 +1,11 @@
 import type { RouterWeek } from "@relayrunner/api-types";
+import { lt } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { saveNextReportDays } from "../ingest/job-report-days.ts";
 import * as testing from "../testing.ts";
-import { DAY_MS } from "../time.ts";
+import { DAY_MS, HOUR_MS } from "../time.ts";
 
 let env: Env;
 
@@ -139,10 +141,15 @@ describe("router week", () => {
       await db.insert(schema.activityEvent).values(row);
 
     const read = async (scope = "") => {
-      const window = `from=${ORIGIN}&to=${ORIGIN + 2.5 * DAY_MS}&origin=${ORIGIN}`;
+      const window = new URLSearchParams({
+        from: `${ORIGIN}`,
+        to: `${ORIGIN + 2.5 * DAY_MS}`,
+        origin: `${ORIGIN}`,
+      });
+      for (const [key, value] of new URLSearchParams(scope)) window.set(key, value);
       const res = await testing.call(
         env,
-        `/workspaces/${id}/router-week?${window}${scope}`,
+        `/workspaces/${id}/router-week?${window}`,
         cookie,
         undefined,
         "GET",
@@ -181,6 +188,20 @@ describe("router week", () => {
     const unused = await read("&router=unused");
     expect(unused).toMatchObject({ jobs: 0, costMicros: null, providers: [], failed: 0 });
     expect(unused.starts).toHaveLength(3);
+
+    // The same answers once the finished days are saved, without their jobs being read again.
+    const orders = ["", "&router=lite", "&repo=acme/site"];
+    const unsaved = await Promise.all(orders.map((scope) => read(scope)));
+    // Midnight in New York, so the week starts and ends inside a saved day.
+    const east = `&from=${ORIGIN + 5 * HOUR_MS}&origin=${ORIGIN + 5 * HOUR_MS}`;
+    const unsavedEast = await read(east);
+    expect(unsavedEast).toMatchObject({ jobs: 3, costMicros: 1_500 });
+    await saveNextReportDays(db, INSTALLATION, ORIGIN - DAY_MS, ORIGIN + 3 * DAY_MS);
+    await db
+      .delete(schema.jobTiming)
+      .where(lt(schema.jobTiming.completedAt, new Date(ORIGIN + 2 * DAY_MS)));
+    expect(await Promise.all(orders.map((scope) => read(scope)))).toEqual(unsaved);
+    expect(await read(east)).toEqual(unsavedEast);
   });
 
   test("lists the workflows that use each order, with jobs that last ran before the window", async () => {
@@ -286,6 +307,14 @@ describe("router week", () => {
       ["ci.yml", [lint]],
       ["release.yml", [smoke]],
     ]);
+
+    // The same once the finished days are saved, without their jobs being read again.
+    const unsaved = [await uses(), await uses("&router=lite")];
+    await saveNextReportDays(db, installation, ORIGIN - DAY_MS, ORIGIN + 3 * DAY_MS);
+    await db
+      .delete(schema.jobTiming)
+      .where(lt(schema.jobTiming.completedAt, new Date(ORIGIN + 2 * DAY_MS)));
+    expect([await uses(), await uses("&router=lite")]).toEqual(unsaved);
   });
 
   test("turns down someone outside the workspace", async () => {

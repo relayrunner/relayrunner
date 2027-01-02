@@ -5,22 +5,26 @@
 // A job belongs to the order its pick walked: a router config's when its relay named one, otherwise
 // its repo's own, otherwise the workspace's.
 //
-// Database cost: a range of job_timing_installation_idx, a few thousand jobs at a time
-// (day-reads.ts), each looking up its run attempt's picks by route_decision_pick_idx and then its
-// pick by id. Then unroutableReport's one statement, and the workspace's auto_job rows, each reading
-// its repo's picks around its last one by route_decision_workspace_idx.
+// Database cost: a job_report_day row per finished day (saved-days.ts). The rest of the window, today
+// as a rule, is a range of job_timing_installation_idx, a few thousand jobs at a time (day-reads.ts),
+// each looking up its run attempt's picks by route_decision_pick_idx and then its pick by id. Then
+// unroutableReport's one statement, the workspace's auto_job rows, and for those with no job in the
+// window their repo's picks around their last one, by route_decision_workspace_idx.
 import type { RouterUse, RouterWeek, RouterWeekProvider } from "@relayrunner/api-types";
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
+import { numbersIn } from "../db/values.ts";
+import { roundDown } from "../report-cache.ts";
+import { relayJobOf } from "../routing/auto-jobs.ts";
+import { DAY_MS, utcDay } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { d1Source } from "./job-source.ts";
-import { jobRoutingPick, matrixName, windowWhere } from "./job-sql.ts";
-import { relayJobOf } from "../routing/auto-jobs.ts";
-import { DAY_MS } from "../time.ts";
+import { matrixName } from "./job-sql.ts";
 import { type Buckets, bucketStarts, type Window } from "./report-window.ts";
+import { savedWeek, SLOT_MS, type WeekGroup, weekGroups } from "./router-week-days.ts";
+import { readSavedDays } from "./saved-days.ts";
 import { unroutableReport } from "./unroutable.ts";
 
-const job = schema.jobTiming;
 const decision = schema.routeDecision;
 const relay = schema.routeDecisionRelay;
 const auto = schema.autoJob;
@@ -31,59 +35,28 @@ export interface RouterScope {
   repo?: { id: number; fullName: string };
 }
 
-interface WeekRow {
-  bar: number;
-  provider: string;
-  jobs: number;
-  cost: number | null;
-  repository_id: number;
-  repository: string;
-  workflow: string | null;
-  /** The relay that picked its runner, such as `relay-test (node 24)`, or null from before #1366. */
-  relay: string | null;
-  /** Its name on GitHub, when the relay's doesn't say which job it is. */
-  name: string | null;
-  /** Its name on GitHub, or one of its matrix legs'. */
-  shown: string;
-  last: number;
-}
-
-/** The picks that walked the scope's order. */
-const walked = ({ router, repo }: RouterScope) =>
+/** Whether a group's picks walked the scope's order. */
+const walked = (group: WeekGroup, { router, repo }: RouterScope) =>
   router
-    ? sql`${decision.router} = ${router}`
-    : repo
-      ? sql`${decision.router} is null`
-      : sql`${decision.router} is null and not ${decision.ownOrder}`;
+    ? group.router === router
+    : group.router === null && (repo ? group.repositoryId === repo.id : !group.ownOrder);
 
-/** The jobs in a stretch of the window that walked the scope's order, summed per bar, provider and job. */
-export function weekQuery(
-  workspaceId: string,
-  { from, to }: Window,
-  { origin, bucketMs }: Buckets,
-  scope: RouterScope,
-) {
-  const { repo } = scope;
-  // cross join: each job finds its pick by id, in that order.
-  return sql`
-    with jobs as (
-      select cast((${job.completedAt} - ${origin}) / ${bucketMs} as integer) as bar,
-        ${job.provider} as provider, ${job.costMicros} as cost, ${jobRoutingPick} as pick,
-        ${job.repositoryId} as repository_id, ${job.repositoryFullName} as repository,
-        ${job.workflowName} as workflow, ${job.name} as name, ${job.completedAt} as completed
-      from ${job}
-      where ${windowWhere(workspaceId, new Date(from), to)}${
-        repo ? sql` and ${job.repositoryId} = ${repo.id}` : sql``
-      }
-    )
-    select jobs.bar as bar, coalesce(jobs.provider, ${decision.step}) as provider,
-      count(*) as jobs, sum(jobs.cost) as cost, jobs.repository_id as repository_id,
-      max(jobs.repository) as repository, jobs.workflow as workflow, ${relay.job} as relay,
-      case when ${relay.job} like 'relay-%' then null else jobs.name end as name,
-      max(jobs.name) as shown, max(jobs.completed) as last
-    from jobs cross join ${decision} left join ${relay} on ${relay.decisionId} = ${decision.id}
-    where ${decision.id} = jobs.pick and ${walked(scope)}
-    group by 1, 2, jobs.repository_id, jobs.workflow, ${relay.job}, 9`;
+/** Every order's jobs in the window, which starts on a quarter hour. */
+async function readWeek(db: Db, workspaceId: string, { from, to }: Window): Promise<WeekGroup[]> {
+  // From the start of the UTC day, so the day the window starts in can come from its saved row too.
+  const days = { from: utcDay(from), to };
+  const parts = await readSavedDays(db, workspaceId, savedWeek, days, {
+    read: (stretch) =>
+      readJobsByDay(
+        d1Source(db, workspaceId),
+        { from: Math.max(from, stretch.from), to: stretch.to },
+        (part) => weekGroups(db, workspaceId, part),
+      ),
+  });
+  return parts.flat().flatMap((group) => {
+    const slots = group.slots.filter(([slot]) => slot * SLOT_MS >= from);
+    return slots.length ? [{ ...group, slots }] : [];
+  });
 }
 
 // How long a job that stopped running stays in the table, as in listAutoJobs.
@@ -100,39 +73,57 @@ interface ListedRow {
   workflow: string | null;
   relay: string;
   seen: number;
-  /** Whether its last pick walked the scope's order. */
-  used: number | boolean;
 }
 
-/**
- * The jobs the Router page can size, newest first, and whether each one's last pick walked the
- * scope's order. One whose last pick isn't found counts for the workspace's.
- */
-const listedQuery = (workspaceId: string, scope: RouterScope, now: number) => sql`
+/** The jobs the Router page can size, newest first. */
+const listedQuery = (workspaceId: string, { repo }: RouterScope, now: number) => sql`
   select ${auto.id} as id, ${auto.repositoryId} as repository_id, ${auto.repository} as repository,
     ${auto.workflowPath} as path, ${auto.workflow} as workflow, ${auto.relayJob} as relay,
-    ${auto.lastSeenAt} as seen,
-    coalesce((select ${walked(scope)} from ${decision}
+    ${auto.lastSeenAt} as seen
+  from ${auto}
+  where ${auto.workspaceId} = ${workspaceId} and ${auto.lastSeenAt} >= ${now - LISTED_MS}${
+    repo ? sql` and ${auto.repositoryId} = ${repo.id}` : sql``
+  }
+  order by ${auto.lastSeenAt} desc`;
+
+/**
+ * Which of `ids` last had a pick that walked the scope's order. One whose last pick isn't found
+ * counts for the workspace's.
+ */
+async function lastUsed(db: Db, workspaceId: string, { router, repo }: RouterScope, ids: number[]) {
+  if (!ids.length) return new Set<number>();
+  const order = router
+    ? sql`coalesce(${decision.router} = ${router}, false)`
+    : repo
+      ? sql`${decision.router} is null`
+      : sql`(${decision.router} is null and not ${decision.ownOrder})`;
+  const rows = await db.all<{ id: number; used: number | boolean }>(sql`
+    select ${auto.id} as id, coalesce((select ${order} from ${decision}
       join ${relay} on ${relay.decisionId} = ${decision.id}
       where ${decision.workspaceId} = ${workspaceId}
         and ${decision.createdAt} between ${auto.lastSeenAt} - ${PICK_BEFORE_MS}
           and ${auto.lastSeenAt} + ${PICK_AFTER_MS}
         and ${decision.repositoryId} = ${auto.repositoryId}
         and (${relay.job} = ${auto.relayJob} or ${relay.job} like ${auto.relayJob} || ' (%')
-      order by ${decision.createdAt} desc limit 1), ${scope.router ? sql`false` : sql`true`}) as used
-  from ${auto}
-  where ${auto.workspaceId} = ${workspaceId} and ${auto.lastSeenAt} >= ${now - LISTED_MS}${
-    scope.repo ? sql` and ${auto.repositoryId} = ${scope.repo.id}` : sql``
-  }
-  order by ${auto.lastSeenAt} desc`;
+      order by ${decision.createdAt} desc limit 1), ${router ? sql`false` : sql`true`}) as used
+    from ${auto}
+    where ${auto.id} in ${numbersIn(JSON.stringify(ids))}`);
+  return new Set(rows.filter(({ used }) => Number(used)).map(({ id }) => Number(id)));
+}
 
 /** A relay's job as its workflow file names it: `test` for `relay-test (node 24)`. */
 const routedName = (relayJob: string) => relayJob.replace(/^relay[-_]/, "") || relayJob;
 const useKey = (repositoryId: number, workflow: string | null) =>
   JSON.stringify([Number(repositoryId), workflow]);
 
-/** The jobs by repo and workflow, most recently run first. */
-function usesOf(rows: WeekRow[], listed: ListedRow[]): RouterUse[] {
+/** The scope's jobs by repo and workflow, most recently run first. `groups` are every order's. */
+async function usesOf(
+  db: Db,
+  workspaceId: string,
+  scope: RouterScope,
+  groups: WeekGroup[],
+  listed: ListedRow[],
+): Promise<RouterUse[]> {
   // By the workflow's name: job_timing has no path. Of two files that share one, the last that ran.
   const byRelay = new Map<string, ListedRow>();
   const files = new Map<string, string>();
@@ -170,23 +161,38 @@ function usesOf(rows: WeekRow[], listed: ListedRow[]): RouterUse[] {
     seen.lastAt = Math.max(seen.lastAt, job.lastAt);
   };
   const ran = new Set<number>();
-  for (const row of rows) {
-    const relayJob = row.relay === null ? null : relayJobOf(row.relay);
-    const auto =
+  for (const group of groups) {
+    const relayJob = group.relay === null ? null : relayJobOf(group.relay);
+    const found =
       relayJob === null
         ? undefined
-        : byRelay.get(useKey(row.repository_id, row.workflow) + relayJob);
-    if (auto) ran.add(auto.id);
-    add(row, {
-      name: row.name === null ? routedName(relayJob!) : (matrixName(row.name) ?? row.name),
-      shown: matrixName(row.shown) ?? row.shown,
-      autoJobId: auto?.id ?? null,
-      runs: Number(row.jobs),
-      lastAt: Number(row.last),
-    });
+        : byRelay.get(useKey(group.repositoryId, group.workflow) + relayJob);
+    if (found) ran.add(found.id);
+    if (!walked(group, scope)) continue;
+    add(
+      {
+        repository_id: group.repositoryId,
+        repository: group.repository,
+        workflow: group.workflow,
+      },
+      {
+        name: group.name === null ? routedName(relayJob!) : (matrixName(group.name) ?? group.name),
+        shown: matrixName(group.shown) ?? group.shown,
+        autoJobId: found?.id ?? null,
+        runs: group.slots.reduce((sum, [, jobs]) => sum + jobs, 0),
+        lastAt: group.last,
+      },
+    );
   }
-  for (const row of listed)
-    if (row.used && !ran.has(row.id))
+  const idle = listed.filter((row) => !ran.has(row.id));
+  const used = await lastUsed(
+    db,
+    workspaceId,
+    scope,
+    idle.map((row) => row.id),
+  );
+  for (const row of idle)
+    if (used.has(Number(row.id)))
       add(row, {
         name: routedName(row.relay),
         shown: null,
@@ -211,33 +217,35 @@ const addCost = (a: number | null, b: number | null) =>
 export async function routerWeek(
   db: Db,
   workspaceId: string,
-  window: Window,
+  asked: Window,
   buckets: Buckets,
   scope: RouterScope = {},
 ): Promise<RouterWeek> {
-  const starts = bucketStarts(window, buckets);
-  const [parts, unroutable, listed] = await Promise.all([
-    readJobsByDay(d1Source(db, workspaceId), window, (part) =>
-      db.all<WeekRow>(weekQuery(workspaceId, part, buckets, scope)),
-    ),
+  // Jobs are counted by quarter hour, so a window that starts inside one takes all of it.
+  const window = { from: roundDown(asked.from, SLOT_MS), to: asked.to };
+  const origin = roundDown(buckets.origin, SLOT_MS);
+  const starts = bucketStarts(window, { ...buckets, origin });
+  const [groups, unroutable, listed] = await Promise.all([
+    readWeek(db, workspaceId, window),
     unroutableReport(db, workspaceId, window, scope),
     db.all<ListedRow>(listedQuery(workspaceId, scope, window.to)),
   ]);
 
   const providers = new Map<string, RouterWeekProvider>();
-  const rows = parts.flat();
-  for (const row of rows) {
-    const entry = providers.get(row.provider) ?? {
-      provider: row.provider,
+  for (const { provider, slots } of groups.filter((group) => walked(group, scope))) {
+    const entry = providers.get(provider) ?? {
+      provider,
       jobs: 0,
       costMicros: null,
       bars: starts.map(() => 0),
     };
-    const jobs = Number(row.jobs);
-    entry.jobs += jobs;
-    entry.costMicros = addCost(entry.costMicros, row.cost === null ? null : Number(row.cost));
-    entry.bars[Math.min(starts.length - 1, Math.max(0, Number(row.bar)))]! += jobs;
-    providers.set(row.provider, entry);
+    for (const [slot, jobs, cost] of slots) {
+      const bar = Math.floor((slot * SLOT_MS - origin) / buckets.bucketMs);
+      entry.jobs += jobs;
+      entry.costMicros = addCost(entry.costMicros, cost);
+      entry.bars[Math.min(starts.length - 1, Math.max(0, bar))]! += jobs;
+    }
+    providers.set(provider, entry);
   }
   const ran = [...providers.values()].sort(
     (a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider),
@@ -252,6 +260,6 @@ export async function routerWeek(
     providers: ran,
     failed: unroutable.failed,
     reasons: unroutable.reasons,
-    uses: usesOf(rows, listed),
+    uses: await usesOf(db, workspaceId, scope, groups, listed),
   };
 }
