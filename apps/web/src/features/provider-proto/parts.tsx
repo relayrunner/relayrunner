@@ -128,7 +128,7 @@ export function Start({
       className={cn(
         "grid divide-y rounded-xl border bg-card text-sm",
         across &&
-          "@min-[44rem]/provider:grid-cols-3 @min-[44rem]/provider:divide-x @min-[44rem]/provider:divide-y-0",
+          "@min-[52rem]/provider:grid-cols-3 @min-[52rem]/provider:divide-x @min-[52rem]/provider:divide-y-0",
       )}
     >
       {steps.map((step) => (

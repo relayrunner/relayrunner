@@ -190,8 +190,9 @@ function ProviderBody({
       across={v === "b"}
     />
   );
-  const performance = proto && bench.systems.length > 0 && (
-    <Section title="Performance vs GitHub" aside={<SystemPicker {...bench} />}>
+  // Only before any job ran here: beside your own numbers, a benchmark reads as yours.
+  const performance = starting && bench.systems.length > 0 && (
+    <Section title="Benchmarks vs GitHub" aside={<SystemPicker {...bench} />}>
       {v === "b" ? (
         <BarsCard provider={provider} platform={bench.platform} />
       ) : (
@@ -305,7 +306,6 @@ function ProviderBody({
               )}
             </Section>
           )}
-          {!starting && performance}
           {machines.length > 0 && (
             <Section title="Machines">
               {starting ? <PriceGrid catalog={catalog} /> : <Machines machines={machines} />}
