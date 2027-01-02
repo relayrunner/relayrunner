@@ -62,7 +62,10 @@ const saved: {
 };
 
 // Once acme/site's workflow names its router (?sample=moved).
-if (["moved", "named", "one-default"].includes(sampleParam() ?? "")) {
+if (
+  typeof window !== "undefined" &&
+  ["moved", "named", "one-default"].includes(sampleParam() ?? "")
+) {
   saved.routers.set("previews", saved.repos.get("acme/site")!);
   saved.repos.clear();
 }

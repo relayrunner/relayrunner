@@ -59,6 +59,12 @@ export function capLabel(cap: Cap) {
   return "No limit";
 }
 
+/** A cap as the Limit column says it, with its period: "$10/mo", "1,500 min/mo", "$10 total". */
+function limitLabel(cap: Cap) {
+  const monthly = cap.kind === "minutes" || (cap.kind === "usd" && !cap.once);
+  return `${capLabel(cap)}${monthly ? "/mo" : ""}`;
+}
+
 /** The machines a Self-hosted step can send a job to now, with their job slots. */
 export function readySlots(machines: Machine[], runners?: MachineRunners) {
   return machines
@@ -114,7 +120,7 @@ export function stepUsage(
   },
 ): StepUsage {
   const cap = capOf(step);
-  const limit = capLabel(cap);
+  const limit = limitLabel(cap);
   const unread: StepUsage = { used: null, bar: null, limit };
 
   if (step.key === "machine") {
@@ -149,7 +155,7 @@ export function stepUsage(
     return {
       used: whole(used),
       bar: { used, of: end, label: `${whole(used)} of ${whole(end)} minutes used` },
-      limit: `${whole(end)} min`,
+      limit: `${whole(end)} min/mo`,
       outAt,
     };
   };

@@ -1,5 +1,6 @@
 // The Router page's rail: a week of the jobs the order on show routed, by the runner that ran them,
-// what each runner's cost, and why some couldn't run.
+// and why some couldn't run. What they cost isn't here: the order's rows show each runner's spend this
+// month, and a week's beside it reads as a different answer.
 import type { RouterWeek, RouterWeekProvider, UnroutableReason } from "@relayrunner/api-types";
 import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -7,7 +8,7 @@ import { Link } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
 import { ChartTip, TipHead, TipRow, useWidth } from "@/components/chart-parts";
 import { ProviderMark, providerStyle } from "@/components/providers";
-import { RAIL_ASIDE, RAIL_HEADING } from "@/components/rail-text";
+import { RAIL_HEADING } from "@/components/rail-text";
 import { Swatch } from "@/components/stacked-bars";
 import { timeAgo } from "@/lib/activity";
 import { DAY_MS, plural } from "@/lib/job-times";
@@ -25,15 +26,6 @@ const BARS = 80;
 /** A runner by its name in the order beside this. */
 const runnerName = (provider: string) =>
   provider === "github" ? RUNNER_LABELS.github : providerStyle(provider).name;
-
-/** "Free", "$9.25", "<$0.01", or "—" when no job's cost is known. */
-function spent(micros: number | null) {
-  if (micros === null) return "—";
-  if (micros === 0) return "Free";
-  const usd = micros / 1_000_000;
-  if (usd < 0.01) return "<$0.01";
-  return usd.toLocaleString("en-US", { style: "currency", currency: "USD" });
-}
 
 export function RouterWeekRail({
   workspaceId,
@@ -90,22 +82,17 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 const colorsOf = (week: RouterWeek) =>
   providerColors(week.providers.map(({ provider }) => provider));
 
-/** How many jobs ran and what they cost, over a bar a day. The same height while it loads. */
+/** How many jobs ran, over a bar a day. The same height while it loads. */
 function Days({ week }: { week: RouterWeek | undefined }) {
   return (
     <Section title={`Past ${WEEK_DAYS} days`}>
-      <p className="flex h-8 items-baseline justify-between gap-3">
+      <p className="h-8 text-2xl font-semibold tabular-nums">
         {week && (
           <>
-            <span className="text-2xl font-semibold tabular-nums">
-              {exact(week.jobs)}{" "}
-              <span className="text-sm font-normal text-muted-foreground">
-                {week.jobs === 1 ? "job" : "jobs"}
-              </span>
+            {exact(week.jobs)}{" "}
+            <span className="text-sm font-normal text-muted-foreground">
+              {week.jobs === 1 ? "job" : "jobs"}
             </span>
-            {!!week.costMicros && (
-              <span className={cn(RAIL_ASIDE, "text-sm")}>{spent(week.costMicros)}</span>
-            )}
           </>
         )}
       </p>
@@ -215,18 +202,12 @@ function Providers({ week }: { week: RouterWeek | undefined }) {
   );
 }
 
-function ProviderLine({
-  provider,
-  jobs,
-  costMicros,
-  color,
-}: RouterWeekProvider & { color: string }) {
+function ProviderLine({ provider, jobs, color }: RouterWeekProvider & { color: string }) {
   return (
     <li className="flex items-center gap-2 text-sm">
       <Swatch color={color} className="size-2" />
       <span className="min-w-0 flex-1 truncate">{runnerName(provider)}</span>
       <span className="tabular-nums">{exact(jobs)}</span>
-      <span className={cn(RAIL_ASIDE, "min-w-14 text-right")}>{spent(costMicros)}</span>
     </li>
   );
 }

@@ -759,7 +759,7 @@ function limitAvailability(accounts: AccountUsage[]): LimitAvailability {
 // as little room as a phone: what's used then reads "42 / 1,500 min" beside the runner, and its
 // status and bar go below.
 const GRID =
-  "grid-cols-[1.25rem_minmax(0,1fr)_auto_1.5rem] gap-x-2 @min-[38rem]/order:grid-cols-[1.25rem_minmax(0,1fr)_4.5rem_7rem_7rem_1.5rem] @min-[38rem]/order:gap-x-4";
+  "grid-cols-[1.25rem_minmax(0,1fr)_auto_1.5rem] gap-x-1.5 @min-[38rem]/order:grid-cols-[1.25rem_minmax(0,1fr)_4.5rem_7rem_7rem_1.5rem] @min-[38rem]/order:gap-x-4";
 /** Lines up with the runner's name on a narrow order, in a row of its own. */
 const BELOW_NAME = "@max-[38rem]/order:col-[2/-1] @max-[38rem]/order:ml-[1.875rem]";
 const STATUS = "flex min-w-0 flex-wrap items-baseline gap-x-2.5";
@@ -1452,7 +1452,7 @@ function withCap(step: HostedStep | Extract<RunnerStep, { key: "github" }>, cap:
 type HostedStep = Exclude<RunnerStep, { key: "machine" | "github" }>;
 
 const LIMIT =
-  "px-1.5 text-[13px] whitespace-nowrap text-muted-foreground tabular-nums @min-[38rem]/order:col-start-5 @min-[38rem]/order:row-start-1 @min-[38rem]/order:justify-self-start";
+  "px-1 text-[13px] whitespace-nowrap text-muted-foreground tabular-nums @min-[38rem]/order:col-start-5 @min-[38rem]/order:px-1.5 @min-[38rem]/order:row-start-1 @min-[38rem]/order:justify-self-start";
 
 /** A step's limit, which opens the menu that changes it. */
 function LimitCell({
@@ -1491,7 +1491,7 @@ function LimitCell({
           type="button"
           className={cn(
             LIMIT,
-            "inline-flex min-h-7 items-center gap-1 rounded py-0.5 text-left hover:bg-accent hover:text-foreground",
+            "inline-flex min-h-7 items-center gap-0.5 rounded py-0.5 text-left hover:bg-accent hover:text-foreground @min-[38rem]/order:gap-1",
           )}
         >
           {shown}
