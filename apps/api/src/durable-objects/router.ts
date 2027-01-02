@@ -15,11 +15,7 @@ import {
 import { Recent } from "../recent.ts";
 import { accountUsage } from "../providers/minutes/actions-billing.ts";
 import { accountSpend } from "../providers/prices/provider-spend.ts";
-import {
-  balanceTestProvider,
-  resolveRunnerOrder,
-  routerConfigOrder,
-} from "../routing/runner-orders.ts";
+import { balanceTestProvider, resolveRunnerOrder, routerOrder } from "../routing/runner-orders.ts";
 import {
   blacksmithMinutes,
   type BlacksmithMinutes,
@@ -917,7 +913,10 @@ export class Router extends AppObject {
         ? { ...walked, reason: `${ROUTING_PAUSED_TEXT} ${walked.reason}` }
         : {
             ...walked,
-            ...(scope === "repository" && { ownOrder: true as const }),
+            // A router the relay didn't name: its repo's, or a default that isn't the first router.
+            ...((scope === "repository" || (scope === "workspace" && resolved.name)) && {
+              ownOrder: true as const,
+            }),
             ...(resolved.name && { router: resolved.name }),
           };
     if (decision.runner === null)
@@ -2601,7 +2600,7 @@ export class Router extends AppObject {
     // one: its relay's router config's, else the usual one. A router config removed since
     // takes any.
     const order = pick.router
-      ? (await routerConfigOrder(db, queued.workspaceId, pick.router))?.order
+      ? (await routerOrder(db, queued.workspaceId, pick.router))?.order
       : usual.order;
     const machineRunners = order && orderMachineRunners(order);
     const rerun: Rerun = {

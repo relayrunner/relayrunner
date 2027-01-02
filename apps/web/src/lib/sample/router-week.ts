@@ -14,7 +14,7 @@ import {
   tally,
   workflowOf,
 } from "./ledger.ts";
-import { sampleLinks } from "./router.ts";
+import { sampleDefault, sampleLinks } from "./router.ts";
 import { sampleAutoJobs } from "./router-setup.ts";
 import { sampleUnroutable } from "./unroutable.ts";
 
@@ -33,7 +33,12 @@ export function sampleRouterWeek(
     return BUSY[new Date(Date.UTC(year, month - 1, day)).getUTCDay()] ?? 1;
   });
   const links = sampleLinks();
-  const lanes = sampleLanes(WEEK_DAYS).filter((lane) => routedBy(lane, { repo, router, links }));
+  const name = router ?? (repo ? null : sampleDefault());
+  const lanes = sampleLanes(WEEK_DAYS).filter(
+    (lane) =>
+      routedBy(lane, { repo, router: name, links }) ||
+      (name === sampleDefault() && routedBy(lane, { repo, router: null, links })),
+  );
   const providers = groupLanes(lanes, ({ runner }) => runner.provider).map(([provider, each]) => {
     const { runs, cost } = tally(each);
     return {
@@ -43,9 +48,10 @@ export function sampleRouterWeek(
       bars: spread(runs, busy),
     };
   });
-  const reasons = router
-    ? []
-    : sampleUnroutable(now).reasons.filter(({ latest }) => !repo || latest.repository === repo);
+  const reasons =
+    name && name !== sampleDefault()
+      ? []
+      : sampleUnroutable(now).reasons.filter(({ latest }) => !repo || latest.repository === repo);
   const { jobs: autoJobs } = sampleAutoJobs();
   const uses = groupLanes(lanes, workflowOf).map(([, rows]) => {
     const { repository, workflow } = rows[0]!;
@@ -61,7 +67,7 @@ export function sampleRouterWeek(
         autoJobId: auto?.id ?? null,
         runs: tally(each).runs,
         lastAt: auto?.lastSeenAt ?? now,
-        ...(router && routerOf(each[0]!) !== router && { unnamed: true as const }),
+        ...(name && routerOf(each[0]!) !== name && { unnamed: true as const }),
       };
     });
     return {

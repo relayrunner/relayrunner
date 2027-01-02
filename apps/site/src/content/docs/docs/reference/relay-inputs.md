@@ -113,16 +113,16 @@ jobs:
 
 ## Which router config
 
-| Input    | Default         | What it is                                                                                                          |
-| -------- | --------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `router` | the usual order | One of your workspace's [router configs](/docs/concepts/runner-order#router-configs), such as `lite`, for this job. |
+| Input    | Default            | What it is                                                                                                          |
+| -------- | ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `router` | the default router | One of your workspace's [router configs](/docs/concepts/runner-order#router-configs), such as `lite`, for this job. |
 
 ```yaml
 with:
   router: lite
 ```
 
-- **The job walks that config's order** instead of the workspace's, or of the one its repo is [linked to](/docs/concepts/runner-order#repos-linked-to-a-router-config).
+- **The job walks that config's order** instead of the [default router](/docs/concepts/runner-order#the-default-router)'s, or of the one its repo is [linked to](/docs/concepts/runner-order#repos-linked-to-a-router-config).
 - **A config the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the config was meant to keep it from.
 - **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**

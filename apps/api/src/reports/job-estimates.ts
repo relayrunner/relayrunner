@@ -66,7 +66,11 @@ import { cached } from "../report-cache.ts";
 import { listAutoJobs, relayJobOf } from "../routing/auto-jobs.ts";
 import { isBatchPick } from "../routing/retries.ts";
 import { relayNameOf } from "../routing/route-decisions.ts";
-import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
+import {
+  listRepoRunnerOrders,
+  type ResolvedRunnerOrder,
+  routerNames,
+} from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor } from "./environments.ts";
@@ -887,17 +891,17 @@ export function estimateJobs(
 }
 
 /**
- * The estimates for a runner order: the jobs of one repo, the ones that ask for a router config, or
- * else every job that walks the workspace's order.
+ * The estimates for a runner order: the jobs of one repo, or the ones that walk a router, the
+ * default one without a name.
  */
 export async function jobEstimates(
   db: Db,
   workspaceId: string,
-  { order, name }: ResolvedRunnerOrder,
+  { order, name: asked }: ResolvedRunnerOrder,
   repositoryId?: number,
   now = Date.now(),
 ): Promise<JobEstimates> {
-  const [history, book, autoJobs, [workspace], ownOrders] = await Promise.all([
+  const [history, book, autoJobs, [workspace], ownOrders, names] = await Promise.all([
     cached(JSON.stringify(["job-estimates", workspaceId]), HISTORY_MS, () =>
       readHistory(db, workspaceId, now),
     ),
@@ -909,14 +913,16 @@ export async function jobEstimates(
       .where(eq(schema.workspace.id, workspaceId))
       .limit(1),
     listRepoRunnerOrders(db, workspaceId),
+    routerNames(db, workspaceId),
   ]);
+  const name = asked ?? names.default;
   // A repo's own order has no name, which no router config has either.
   const own = new Map(ownOrders.map((each) => [each.repositoryId, each.router ?? ""]));
   const jobs = history.jobs.filter((job) => {
     // A linked repo's jobs walk its router config's order without asking for it.
-    const walks = job.router ?? own.get(job.repositoryId) ?? null;
+    const walks = job.router ?? own.get(job.repositoryId) ?? names.default;
     if (repositoryId !== undefined) return job.repositoryId === repositoryId && !job.router;
-    return walks === (name ?? null);
+    return walks === name;
   });
   return {
     days: ESTIMATE_DAYS,

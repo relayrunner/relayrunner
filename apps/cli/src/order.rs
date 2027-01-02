@@ -343,8 +343,12 @@ struct Current {
     router: Option<String>,
     version: String,
     is_default: bool,
+    // Every router, on the workspace's order.
     #[serde(default)]
-    router_configs: Vec<RouterConfig>,
+    routers: Vec<RouterConfig>,
+    // The router jobs use when their relay names none.
+    #[serde(default)]
+    default_router: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -419,13 +423,19 @@ fn describe(current: &Current, target: &str) -> String {
         current.version,
         describe_steps(&current.order.steps)
     );
-    if !current.router_configs.is_empty() {
+    if !current.routers.is_empty() {
         let names: Vec<_> = current
-            .router_configs
+            .routers
             .iter()
-            .map(|c| c.name.as_str())
+            .map(|router| {
+                if current.default_router.as_ref() == Some(&router.name) {
+                    format!("{} (default)", router.name)
+                } else {
+                    router.name.clone()
+                }
+            })
             .collect();
-        out.push_str(&format!("\nRouter configs: {}", names.join(", ")));
+        out.push_str(&format!("\nRouters: {}", names.join(", ")));
     }
     out
 }
@@ -1293,12 +1303,13 @@ mod tests {
         let workspace: Current = serde_json::from_value(json!({
             "order": { "steps": [{ "key": "github" }] }, "scope": "workspace",
             "version": "v", "isDefault": false,
-            "routerConfigs": [{ "name": "lite" }, { "name": "standard" }]
+            "defaultRouter": "standard",
+            "routers": [{ "name": "standard" }, { "name": "lite" }]
         }))
         .unwrap();
         assert_eq!(
             describe(&workspace, "Workspace Acme").lines().last(),
-            Some("Router configs: lite, standard")
+            Some("Routers: standard (default), lite")
         );
     }
 

@@ -551,6 +551,14 @@ describe("GET /workspaces/:id/job-estimates", () => {
     expect(await names(`/workspaces/${workspaceId}/job-estimates`)).toEqual([]);
     await db.delete(schema.repoRouter).where(eq(schema.repoRouter.workspaceId, workspaceId));
 
+    // As the default router, it has every job that names none.
+    await db.update(schema.workspace).set({ metadata: '{"defaultRouter":"lite"}' });
+    const all = `/workspaces/${workspaceId}/job-estimates`;
+    expect(await names(lite)).toEqual(expect.arrayContaining(["build", "e2e", "nightly"]));
+    expect(await names(all)).toEqual(await names(lite));
+    expect(await names(`${all}?router=standard`)).toEqual([]);
+    await db.update(schema.workspace).set({ metadata: null });
+
     const { meta } = await db.run(
       historyQuery(workspaceId, { from: NOW - 30 * DAY_MS, to: NOW }, [8810]),
     );

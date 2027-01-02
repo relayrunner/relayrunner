@@ -142,6 +142,8 @@ export const workspace = sqliteTable(
     name: text("name").notNull(),
     slug: text("slug").notNull().unique(),
     logo: text("logo"),
+    // JSON RouterChoice (src/routing/runner-orders.ts): which router is the default, and what the one
+    // that holds runnerOrder is called. Null until someone changes either.
     metadata: text("metadata"),
     // JSON RunnerOrder (@relayrunner/runner-order). Null means the default order.
     runnerOrder: text("runner_order"),

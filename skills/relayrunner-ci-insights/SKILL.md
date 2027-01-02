@@ -38,7 +38,7 @@ If no RelayRunner MCP tools are available, help the user add the remote server `
 | How far each runner cloud is set up, and what's left              | `get_provider_setup`                                      |
 | Set up a runner cloud: its GitHub App or its token                | `connect_provider` (the person finishes in the dashboard) |
 | Stop using a runner cloud and delete its token                    | `disconnect_provider` (`preview: true` first)             |
-| Put a repo linked to a router config back on the workspace's      | `use_workspace_order`                                     |
+| Put a repo linked to a router config back on the default router   | `use_workspace_order`                                     |
 | Keep some jobs on their own order, such as free steps only        | `set_runner_order` with `router`; `remove_router_config`  |
 | The size auto jobs get unless they have their own                 | `set_default_size`                                        |
 | One auto job's size or the provider it tries first                | `set_job_size` (`job` id from `get_router_settings`)      |

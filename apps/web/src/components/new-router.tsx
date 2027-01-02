@@ -1,4 +1,4 @@
-// The Router page's New router view: start empty, from a copy of Default or from a preset, then name it.
+// The Router page's New router view: start empty, from a copy of the default or from a preset, then name it.
 import { AppError } from "@relayrunner/errors";
 import {
   FREE_MINUTES,
@@ -52,11 +52,13 @@ const featured = ({ steps }: RouterPreset) => {
 export function NewRouter({
   workspaceId,
   defaultOrder,
+  defaultRouter = "Default",
   taken,
   onMade,
 }: {
   workspaceId: string;
   defaultOrder: RunnerOrder;
+  defaultRouter?: string;
   taken: NamedRouter[];
   /** `empty` when nothing is saved yet, as an order needs a runner. */
   onMade: (name: string, empty: boolean) => void;
@@ -88,8 +90,8 @@ export function NewRouter({
         </PlainCard>
         <PlainCard
           icon={<CopyIcon aria-hidden className="size-5" />}
-          title="Copy of Default"
-          onClick={() => setStart({ title: "Copy of Default", order: defaultOrder })}
+          title={`Copy of ${defaultRouter}`}
+          onClick={() => setStart({ title: `Copy of ${defaultRouter}`, order: defaultOrder })}
         >
           <Marks
             steps={defaultOrder.steps.filter((step) => !step.skipped)}

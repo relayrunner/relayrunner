@@ -411,6 +411,13 @@ export function noSizeText(key: RunnerKey, vcpus: number | undefined, platform?:
 /** The relay input that names the router config a job uses: `router: lite`. */
 export const ROUTER_INPUT = "router";
 
+/**
+ * What a workspace's first router is called until someone renames it. Every workspace has that one:
+ * its order is `workspace.runner_order`. Relays can name it, so check that no workspace has a router
+ * config by the new name, and that no relay asks for the old one, before changing this.
+ */
+export const FIRST_ROUTER_NAME = "standard";
+
 /** The longest name a router config can have. */
 export const MAX_ROUTER_NAME_LENGTH = 40;
 

@@ -140,18 +140,28 @@ function RouterPage() {
   const ownOrders = workspaceOrder.ownOrders ?? [];
   // A repo with an order of its own that isn't a router yet.
   const ownRepos = ownOrders.filter((own) => !own.router).map((own) => own.repository);
-  const routers = workspaceOrder.routerConfigs ?? [];
+  const routers = workspaceOrder.routers ?? workspaceOrder.routerConfigs ?? [];
   // An empty router just named in New router. Saving its first runner creates it.
   const [draft, setDraft] = useState<string | null>(null);
-  // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
+  // What's on show. A router or a repo's own order that's gone (an old link) shows the default router.
   const search = Route.useSearch();
   // A link with a repo that's on a router shows the router.
-  const asked =
+  const { defaultRouter, firstRouter } = workspaceOrder;
+  const named =
     search.router ?? ownOrders.find(({ repository }) => repository === search.repo)?.router;
+  const asked =
+    routers.some(({ name }) => name === named) || (draft && named === draft)
+      ? named
+      : search.repo && ownRepos.includes(search.repo)
+        ? undefined
+        : defaultRouter;
   const saved = routers.some(({ name }) => name === asked);
   const drafted = !saved && !!draft && search.router === draft;
   const routerName = saved || drafted ? asked : undefined;
   const repo = ownRepos.find((name) => name === search.repo);
+  // The default's order and jobs came with the page.
+  const isDefault = !!defaultRouter && routerName === defaultRouter;
+  const reportOn = { repo, router: isDefault ? undefined : routerName };
   // The repos whose jobs use the router on show when their workflow names none.
   const linked = routerName
     ? ownOrders.filter((own) => own.router === routerName).map((own) => own.repository)
@@ -164,18 +174,20 @@ function RouterPage() {
   });
   const routerQuery = useQuery({
     ...routerConfigQuery(current.workspace.id, routerName ?? ""),
-    enabled: saved,
+    enabled: saved && !isDefault,
     placeholderData: keepPreviousData,
   });
   const repoOrder = repo ? (repoQuery.data ?? null) : null;
   const routerOrder: RouterConfigOrder | null = drafted
     ? { order: { steps: [] }, version: "new", name: draft, ...DRAFT }
-    : saved
-      ? (routerQuery.data ?? null)
-      : null;
+    : isDefault
+      ? { ...workspaceOrder, scope: "router", name: defaultRouter, canEdit: editable }
+      : saved
+        ? (routerQuery.data ?? null)
+        : null;
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
-    (saved && (routerQuery.isPlaceholderData || routerQuery.isPending));
+    (saved && !isDefault && (routerQuery.isPlaceholderData || routerQuery.isPending));
   const navigate = useNavigate();
   const setSearch = useSetSearch<RouterSearch>();
   const picked: OrderPick = { repo, router: routerName };
@@ -201,6 +213,7 @@ function RouterPage() {
       <NewRouter
         workspaceId={current.workspace.id}
         defaultOrder={workspaceOrder.order}
+        defaultRouter={defaultRouter}
         taken={routers}
         onMade={(name, empty) => {
           setDraft(empty ? name : null);
@@ -220,6 +233,7 @@ function RouterPage() {
             repos={ownRepos}
             picked={picked}
             defaultOrder={workspaceOrder.order}
+            defaultRouter={defaultRouter}
             onPick={pickOrder}
           />
         </div>
@@ -287,17 +301,16 @@ function RouterPage() {
                       steps={steps}
                       installed={installed}
                       linked={linked}
+                      byDefault={isDefault}
                       order={shown.order}
                       defaultOrder={workspaceOrder.order}
+                      defaultRouter={defaultRouter}
                       editable={editable}
                       onUnlinked={() => pickOrder({ router: routerName })}
                     />
                   </SectionBoundary>
                   <SectionBoundary>
-                    <JobEstimates
-                      workspaceId={current.workspace.id}
-                      pick={{ repo, router: routerName }}
-                    />
+                    <JobEstimates workspaceId={current.workspace.id} pick={reportOn} />
                   </SectionBoundary>
                 </div>
               )
@@ -308,7 +321,7 @@ function RouterPage() {
                   <RouterWeekRail
                     workspaceId={current.workspace.id}
                     repo={repo}
-                    router={routerName}
+                    router={reportOn.router}
                   >
                     {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
                   </RouterWeekRail>
@@ -331,6 +344,10 @@ function RouterPage() {
                   picked={picked}
                   routers={routers}
                   linked={linked}
+                  defaultOrder={workspaceOrder.order}
+                  defaultRouter={defaultRouter}
+                  firstRouter={firstRouter}
+                  apart={ownOrders.map((own) => own.repository)}
                   onRenamed={(name) => pickOrder({ router: name })}
                   onRemoved={() => {
                     setSettingsOpen(false);
@@ -517,8 +534,10 @@ function RouterUse({
   steps,
   installed,
   linked,
+  byDefault,
   order,
   defaultOrder,
+  defaultRouter,
   editable,
   onUnlinked,
 }: {
@@ -531,20 +550,28 @@ function RouterUse({
   installed: RunnerKey[];
   /** The repos whose jobs use this router when their workflow names none. */
   linked: string[];
+  /** Whether jobs that name no router use this one. */
+  byDefault: boolean;
   order: RunnerOrderResponse["order"];
   defaultOrder: RunnerOrderResponse["order"];
+  defaultRouter?: string;
   editable: boolean;
   onUnlinked: () => void;
 }) {
+  // Jobs don't have to name the default router.
+  const toName = byDefault ? undefined : router;
   // The rail reads the same week.
-  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router }));
+  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router: toName }));
   const [opened, setOpened] = useState(false);
   const [unlinking, setUnlinking] = useState<string | null>(null);
   // How many jobs used the order when the panel last copied something. Until there are more, the week
   // reloads every 20 seconds, to catch the first run.
   const [jobsAtCopy, setJobsAtCopy] = useState<number | null>(null);
   const jobs =
-    week?.uses.reduce((sum, use) => sum + use.jobs.filter((job) => !job.unnamed).length, 0) ?? 0;
+    week?.uses.reduce(
+      (sum, use) => sum + use.jobs.filter((job) => byDefault || !job.unnamed).length,
+      0,
+    ) ?? 0;
   const waiting = jobsAtCopy !== null && jobs <= jobsAtCopy;
   useLiveRefresh(() => void refetch(), { intervalMs: 20_000, enabled: waiting });
 
@@ -552,12 +579,12 @@ function RouterUse({
   const repos = useMemo(
     () =>
       setup && autoJobs && week
-        ? openRepos(setup, autoJobs, week.uses, router)
+        ? openRepos(setup, autoJobs, week.uses, toName)
             .filter(({ name }) => !repo || name === repo)
             // A linked repo's jobs are already on the router, and only have to name it.
             .toSorted((a, b) => Number(linked.includes(b.name)) - Number(linked.includes(a.name)))
         : [],
-    [setup, autoJobs, week, router, repo, linked],
+    [setup, autoJobs, week, toName, repo, linked],
   );
   const unused = week?.uses.length === 0;
   const panel = repos.length > 0 && (opened || unused);
@@ -568,7 +595,7 @@ function RouterUse({
       {panel && (
         <UseRouter
           repos={repos}
-          router={router}
+          router={toName}
           groupCheck={groupCheck}
           accessUrl={setup?.accessUrl ?? null}
           waiting={waiting}
@@ -584,6 +611,7 @@ function RouterUse({
         onChange={auto.setJob}
         onUse={repos.length > 0 && !panel ? () => setOpened(true) : null}
         linked={linked}
+        byDefault={byDefault}
         onUnlink={editable ? setUnlinking : null}
       />
       {unlinking && router && (
@@ -593,6 +621,7 @@ function RouterUse({
           router={router}
           order={order}
           defaultOrder={defaultOrder}
+          defaultRouter={defaultRouter}
           jobs={(week?.uses ?? [])
             .filter((use) => use.repository === unlinking)
             .flatMap(({ workflow, file, jobs: each }) =>

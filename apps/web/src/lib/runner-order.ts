@@ -5,8 +5,8 @@ export type NamedRouter = { name: string; order?: RunnerOrder };
 
 /**
  * GET/PUT /api/workspaces/:id/runner-order. `isDefault` until the workspace saves one. `version`
- * changes whenever the order does. The workspace's lists the repos whose jobs walk another order
- * without naming it and the router configs relays ask for with `router: <name>`.
+ * changes whenever the order does. The workspace's is the default router's, and lists the repos whose
+ * jobs walk another order without naming it and the routers relays ask for with `router: <name>`.
  */
 export type RunnerOrderResponse = {
   order: RunnerOrder;
@@ -14,7 +14,14 @@ export type RunnerOrderResponse = {
   version?: string;
   /** `router` is the router config the repo is linked to, and absent when it has an order of its own. */
   ownOrders?: { repositoryId: number; repository: string; router?: string }[];
+  /** Without the first one, from an API that doesn't answer `routers` yet. */
   routerConfigs?: NamedRouter[];
+  /** Every router, the workspace's first one first. */
+  routers?: NamedRouter[];
+  /** The router jobs that name none use. */
+  defaultRouter?: string;
+  /** The router every workspace starts with, which can't be deleted. */
+  firstRouter?: string;
 };
 
 /** The order a repo's jobs walk: its own, or the workspace's (`scope`). */
@@ -74,7 +81,15 @@ export function removeRepoOrder(workspaceId: string, repo: string) {
   return api<RunnerOrderResponse>(path(workspaceId, { repo }), { method: "DELETE" });
 }
 
-/** Renames a router config. Relays that ask for its old name fail from then on. */
+/** Makes a router the one jobs that name none use. */
+export function makeDefaultRouter(workspaceId: string, name: string) {
+  return api<{ router: string }>(path(workspaceId, { router: name }), {
+    method: "PATCH",
+    body: JSON.stringify({ makeDefault: true }),
+  });
+}
+
+/** Renames a router. Relays that ask for its old name fail from then on. */
 export function renameRouterConfig(workspaceId: string, name: string, to: string) {
   return api<{ router: string }>(path(workspaceId, { router: name }), {
     method: "PATCH",
