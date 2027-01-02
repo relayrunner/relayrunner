@@ -13,6 +13,7 @@ import { type ReactNode, useState } from "react";
 import { runnerName } from "@/components/providers";
 import { RunnerLink } from "@/components/runner-link";
 import { WorkflowLink } from "@/components/workflow-link";
+import type { Comparison } from "@/lib/github-comparison";
 import { clock, medianText } from "@/lib/job-times";
 import {
   costText,
@@ -116,13 +117,28 @@ export function machinesOf(
 
 const NONE = <span className="text-muted-foreground">—</span>;
 
+const versus = (usd: number | null, github: number | null | undefined) => {
+  if (!usd || !github) return NONE;
+  const percent = Math.round((1 - usd / github) * 100);
+  return percent === 0 ? "Same" : `${Math.abs(percent)}% ${percent > 0 ? "less" : "more"}`;
+};
+
 /** Machines as rows: what each costs a minute, and how the workspace's jobs did on it. */
-export function Machines({ machines }: { machines: Machine[] }) {
+export function Machines({
+  machines,
+  compare,
+}: {
+  machines: Machine[];
+  /** Without jobs to show: GitHub's price for each, by its key. */
+  compare?: Map<string, Comparison>;
+}) {
   const used = machines.filter((m) => m.runner).length;
   const [all, setAll] = useState(false);
   const first = used || FIRST;
   const shown = all ? machines : machines.slice(0, first);
   const rest = machines.length - first;
+  // GitHub sells no Mac or GPU in most of the sizes others do.
+  const priced = [...(compare?.values() ?? [])].some(({ githubUsd }) => githubUsd !== null);
   return (
     <div className="@container/list">
       <table className="w-full text-sm">
@@ -138,10 +154,18 @@ export function Machines({ machines }: { machines: Machine[] }) {
                 <th className={TH}>Est. cost</th>
               </>
             )}
+            {compare && (
+              <>
+                <th className={cn(TH, PHONE)}>Memory</th>
+                {priced && <th className={cn(TH, PHONE)}>GitHub</th>}
+                {priced && <th className={TH}>Vs GitHub</th>}
+              </>
+            )}
           </tr>
         </thead>
         <tbody>
           {shown.map(({ key, platform, system, detail, title, usd, runner }) => {
+            const beside = compare?.get(key);
             const name = (
               <>
                 {system} {detail && <span className="text-muted-foreground">{detail}</span>}
@@ -174,6 +198,21 @@ export function Machines({ machines }: { machines: Machine[] }) {
                       {runner ? clock(runner.stat.waitMs) : "—"}
                     </td>
                     <td className={TD}>{runner ? costText(runner) : NONE}</td>
+                  </>
+                )}
+                {compare && (
+                  <>
+                    <td className={cn(TD, PHONE, "text-muted-foreground")}>
+                      {beside?.memoryGb ? `${beside.memoryGb} GB` : "—"}
+                    </td>
+                    {priced && (
+                      <>
+                        <td className={cn(TD, PHONE, "text-muted-foreground")}>
+                          {beside?.githubUsd ? minuteText(beside.githubUsd) : "—"}
+                        </td>
+                        <td className={TD}>{versus(usd, beside?.githubUsd)}</td>
+                      </>
+                    )}
                   </>
                 )}
               </tr>
