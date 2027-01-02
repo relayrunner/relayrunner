@@ -7,7 +7,7 @@ import { runnerName } from "@/components/providers";
 import { StackedBars } from "@/components/stacked-bars";
 import { clock, medianText, plural } from "@/lib/job-times";
 import { getProviderTrends, type UsageMetric } from "@/lib/provider-trends";
-import { costText, getProvidersOverview, type ProviderReport } from "@/lib/providers";
+import { costText, getProviderMinutes, type ProviderReport } from "@/lib/providers";
 import type { TimeRange } from "@/lib/time-range";
 import { minutes } from "@/lib/usage";
 import { cn } from "@/lib/utils";
@@ -128,7 +128,7 @@ function Blank({ children }: { children?: ReactNode }) {
 function MinutesChart({ provider, range }: { provider: string; range: TimeRange }) {
   const { data, error } = useQuery({
     queryKey: ["provider-minutes", range],
-    queryFn: () => getProvidersOverview(range, { chart: "day" }),
+    queryFn: () => getProviderMinutes(range, "day"),
   });
   if (!data?.buckets) return <Blank>{error && "Couldn't load this chart."}</Blank>;
   return (

@@ -292,6 +292,7 @@ describe("router week", () => {
       timing(101, 0, { ...inUses, name: "test (node 24)", labels: ["rr-a"] }),
       timing(101, 1, { ...inUses, name: "test (node 26)", labels: ["rr-b"] }),
       timing(101, 0, { ...inUses, name: "lint", labels: ["rr-c"] }),
+      timing(102, 1, { ...inUses, name: "test", workflowName: "Docs", labels: ["rr-d"] }),
       timing(102, 2, { ...inUses, name: "Docs build", workflowName: "Docs", labels: ["rr-d"] }),
     ])
       await db.insert(schema.jobTiming).values(row);
@@ -333,8 +334,9 @@ describe("router week", () => {
         file: null,
         jobs: [
           { name: "Docs build", shown: "Docs build", autoJobId: null, runs: 1, lastAt: at(2) },
+          { name: "test", shown: "test", autoJobId: null, runs: 1, lastAt: at(1) },
         ],
-        runs: 1,
+        runs: 2,
         lastAt: at(2),
       },
       {

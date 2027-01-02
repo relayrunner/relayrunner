@@ -1,34 +1,21 @@
 // A bar per hour, day or week stacked by series, or filled areas with `areas`. The Providers page
-// stacks billed minutes by provider in areas, the Router page runs by how they were routed in bars.
-import { type ReactNode, useState } from "react";
+// stacks billed minutes by provider in areas. Overview stacks passed and failed jobs in bars.
+import { Fragment, type ReactNode, useState } from "react";
 import {
-  Area,
-  AreaChart,
-  Bar,
-  BarChart,
-  type BarShapeProps,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-} from "recharts";
-import {
-  BAR_CURSOR,
-  countAxis,
+  countScale,
   DAY_LABEL,
   dayHeading,
   dayTick,
-  INDEX_AXIS,
-  LINE_CURSOR,
-  TIP_CARD,
   TipHead,
   TipNote,
   TipRow,
   topRounded,
 } from "@/components/chart-parts";
-import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
+import { TimePlot } from "@/components/time-plot";
+import { monotone } from "@/lib/chart-paths";
 import { DAY_MS } from "@/lib/job-times";
 import { shortDate, startOfDay, zoneFormat, zoneParts } from "@/lib/time-zone";
-import { cn } from "@/lib/utils";
+import { cn, count } from "@/lib/utils";
 
 /** A series' fill for bars, and for its swatch when that differs (stripes, say). */
 export type Series<K extends string = string> = {
@@ -171,8 +158,9 @@ export function StackedBars({
   /** Draw filled areas, one on top of the other, instead of bars. */
   areas?: boolean;
 }) {
-  const valuesOf = (bucket: StackedBucket) => series.map((s) => bucket.values[s.key] ?? 0);
-  const totals = buckets.map((bucket) => valuesOf(bucket).reduce((n, v) => n + v, 0));
+  const totals = buckets.map((bucket) =>
+    series.reduce((n, s) => n + (bucket.values[s.key] ?? 0), 0),
+  );
   const hourly = bucketMs < DAY_MS;
   // About 14 labels, fewer when the axis drops ones that would touch: hourly bars' every 1, 2, 3, 6
   // or 12 hours from midnight, so they land on round hours; day and week bars' counted back from the last.
@@ -187,98 +175,83 @@ export function StackedBars({
     hourly
       ? `${zoneFormat(DAY_LABEL).format(bucket.start)}, ${zoneFormat(HOUR_LABEL).format(bucket.start)} – ${zoneFormat(HOUR_LABEL).format(bucket.start + bucketMs)}`
       : dayHeading(bucket.start, bucketMs);
-  const data = buckets.map((bucket, i) => ({ ...bucket, i }));
-
-  // A segment with a gap below it when something sits under it, and rounded corners when it's
-  // the top of its bar.
-  const segment =
-    (index: number) =>
-    ({ x, y, width, height, index: at }: BarShapeProps) => {
-      const values = valuesOf(buckets[at]!);
-      if (!values[index]) return <g />;
-      const gap = values.slice(0, index).some(Boolean) ? segmentGap : 0;
-      const top = !values.slice(index + 1).some(Boolean);
-      const d = topRounded(x, y + height - gap, width, Math.max(height - gap, 1), top ? 2 : 0);
-      return <path d={d} fill={series[index]!.color} />;
-    };
-
-  const Chart = areas ? AreaChart : BarChart;
-
   return (
-    <ChartContainer config={{}} className="aspect-auto w-full" style={{ height }}>
-      <Chart
-        data={data}
-        aria-label={label}
-        margin={{ top: 10, right: 0, bottom: 0, left: 0 }}
-        {...(areas ? {} : { barCategoryGap: "25%" })}
-        style={{ overflow: "visible", cursor: select ? "pointer" : undefined }}
-        onClick={(state) => {
-          const bucket = buckets[Number(state.activeTooltipIndex)];
-          if (bucket) select?.(bucket)?.go();
-        }}
-      >
-        {defs && <defs>{defs}</defs>}
-        <CartesianGrid vertical={false} stroke="var(--border)" />
-        <XAxis
-          {...INDEX_AXIS}
-          ticks={data.filter(({ i }) => labelled(buckets[i]!, i)).map(({ i }) => i)}
-          tickFormatter={(i: number) => tick(buckets[i]!)}
-        />
-        <YAxis {...countAxis(Math.max(...totals, 1))} />
-        <ChartTooltip
-          cursor={areas ? LINE_CURSOR : BAR_CURSOR}
-          isAnimationActive={false}
-          content={({ active, payload }) => {
-            const bucket = payload?.[0]?.payload as (typeof data)[number] | undefined;
-            if (!active || !bucket) return null;
-            const drill = select?.(bucket);
-            return (
-              <div className={TIP_CARD}>
-                <TipHead title={heading(bucket)} aside={totalText?.(totals[bucket.i] ?? 0)} />
-                {series.toReversed().map((s) => {
-                  const value = bucket.values[s.key] ?? 0;
-                  if (!value) return null;
-                  return (
-                    <TipRow
-                      key={s.key}
-                      mark={<Swatch color={s.swatch ?? s.color} className="size-2" />}
-                      label={s.label}
-                      value={format(value)}
-                    />
-                  );
-                })}
-                {drill && <TipNote>{drill.hint}</TipNote>}
-              </div>
-            );
-          }}
-        />
-        {series.map((s, index) =>
-          areas ? (
-            <Area
-              key={s.key}
-              type="monotone"
-              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
-              stackId="areas"
-              stroke={s.color}
-              strokeWidth={1.5}
-              fill={s.color}
-              fillOpacity={0.35}
-              activeDot={false}
-              isAnimationActive={false}
-            />
-          ) : (
-            <Bar
-              key={s.key}
-              dataKey={(row: (typeof data)[number]) => row.values[s.key] ?? 0}
-              stackId="bars"
-              fill={s.color}
-              maxBarSize={72}
-              shape={segment(index)}
-              isAnimationActive={false}
-            />
-          ),
-        )}
-      </Chart>
-    </ChartContainer>
+    <TimePlot
+      kind={areas ? "area" : "bar"}
+      height={height}
+      label={label}
+      length={buckets.length}
+      indexes={buckets.flatMap((b, i) => (labelled(b, i) ? [i] : []))}
+      date={(i) => tick(buckets[i]!)}
+      ticks={countScale(Math.max(...totals, 1), 0, 1).ticks}
+      axis={count}
+      select={select && ((i) => select(buckets[i]!)?.go())}
+      tip={(i) => {
+        const bucket = buckets[i]!;
+        const drill = select?.(bucket);
+        return (
+          <>
+            <TipHead title={heading(bucket)} aside={totalText?.(totals[i]!)} />
+            {series.toReversed().map((s) => {
+              const value = bucket.values[s.key] ?? 0;
+              if (!value) return null;
+              return (
+                <TipRow
+                  key={s.key}
+                  mark={<Swatch color={s.swatch ?? s.color} className="size-2" />}
+                  label={s.label}
+                  value={format(value)}
+                />
+              );
+            })}
+            {drill && <TipNote>{drill.hint}</TipNote>}
+          </>
+        );
+      }}
+    >
+      {({ x, y, step }) => {
+        // Accumulate each series on the one below it, visiting each sample just once.
+        const sums = buckets.map(() => 0);
+        const width = Math.min(step / 2, 72);
+        const end = buckets.length - 1;
+        let floor = `${x(end)},${y(0)}H${x(0)}`;
+        return (
+          <>
+            {defs && <defs>{defs}</defs>}
+            {series.map(({ key, color }) => {
+              let bars = "";
+              for (const [i, bucket] of buckets.entries()) {
+                const value = bucket.values[key] ?? 0;
+                if (!value) continue;
+                const prev = sums[i]!;
+                sums[i] = prev + value;
+                if (areas) continue;
+                const bottom = y(prev) - (prev ? segmentGap : 0);
+                const height = Math.max(bottom - y(sums[i]!), 1);
+                bars += topRounded(
+                  x(i) - width / 2,
+                  bottom,
+                  width,
+                  height,
+                  sums[i] === totals[i] ? 2 : 0,
+                );
+              }
+              if (!areas) return <path key={key} d={bars} fill={color} />;
+              // Follow this series forward and the previous one back to fill just their difference.
+              const heights = sums.map(y);
+              const line = "M" + monotone(x, heights);
+              const fill = line + "L" + floor + "Z";
+              floor = monotone((i) => x(end - i), heights.reverse());
+              return (
+                <Fragment key={key}>
+                  <path d={fill} fill={color} fillOpacity={0.35} />
+                  <path d={line} fill="none" stroke={color} strokeWidth={1.5} />
+                </Fragment>
+              );
+            })}
+          </>
+        );
+      }}
+    </TimePlot>
   );
 }

@@ -11,6 +11,7 @@ import { startOfDay, startOfHours, startOfWeek } from "@/lib/time-zone";
 import { money } from "@/lib/usage";
 import type {
   ProviderCounts,
+  ProviderMinutes,
   ProviderReport,
   ProviderRunner,
   ProvidersOverview,
@@ -39,19 +40,20 @@ export type ChartPer = "hour" | "day" | "week";
 export const barStart = (per: ChartPer, ms: number) =>
   per === "hour" ? startOfHours(ms) : per === "week" ? startOfWeek(ms) : startOfDay(ms);
 
-/**
- * Every provider the workspace's jobs ran on. With `chart`, also each one's minutes an hour, a day
- * or a week at a time from the reader's hour, midnight or start of their week, even for a rolling
- * range, and over the window before.
- */
-export function getProvidersOverview(range: TimeRange, { chart }: { chart?: ChartPer } = {}) {
-  if (!chart) return api<ProvidersOverview>(`/providers?${rangeQuery(range)}`);
+/** The Runners page uses the full report, including costs and individual runners. */
+export function getProvidersOverview(range: TimeRange) {
+  return api<ProvidersOverview>(`/providers?${rangeQuery(range)}`);
+}
+
+/** The charts need only billed minutes, aligned to the reader's hour, day or week. */
+export function getProviderMinutes(range: TimeRange, chart: ChartPer) {
   const { from } = resolveRange(range);
   const query = reportQuery(range, {
+    view: "minutes",
     origin: String(barStart(chart, from)),
     ...(chart !== "day" && { per: chart }),
   });
-  return api<ProvidersOverview>(`/providers?${query}`);
+  return api<ProviderMinutes>(`/providers?${query}`);
 }
 
 /** The estimated cost, or "—" when none of the jobs had a price. */

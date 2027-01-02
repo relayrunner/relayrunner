@@ -1,11 +1,11 @@
-import type { OverviewJob, OverviewProvider } from "@relayrunner/api-types";
+import type { OverviewJob, OverviewProvider, SignalsReport } from "@relayrunner/api-types";
 import { Link } from "@tanstack/react-router";
 import { ArrowRightIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { ProviderMark, providerStyle } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { SIGNAL_COPY, type SignalsReport } from "@/lib/signals";
+import { SIGNAL_COPY } from "@/lib/signals";
 import { rangePhrase, type TimeRange } from "@/lib/time-range";
 import { money } from "@/lib/usage";
 import { cn, count, elapsed, exact, percent } from "@/lib/utils";

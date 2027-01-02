@@ -218,25 +218,37 @@ const least = (a: string, b: string) => (b < a ? b : a);
 
 /** Each workflow's run attempts across the days, and how many of them had a relay. */
 function countRuns(rows: RunsRow[]) {
-  const attempts = new Map<string, Omit<RunsRow, "attempts">>();
-  for (const { attempts: list, ...row } of rows)
-    for (const attempt of list.split(",")) {
-      const id = `${row.repository_id}:${attempt}`;
-      const seen = attempts.get(id);
-      if (!seen) attempts.set(id, { ...row });
-      else {
-        seen.repository = least(seen.repository, row.repository);
-        seen.workflow = least(seen.workflow, row.workflow);
-        seen.routed = Math.max(seen.routed, row.routed);
+  const counts = [];
+  for (const [repository_id, parts] of Map.groupBy(rows, (row) => row.repository_id)) {
+    // Only an attempt spanning two days needs a row of its own.
+    const attempts = new Map<string, Omit<RunsRow, "attempts">>();
+    for (const row of parts) {
+      for (const attempt of row.attempts.split(",")) {
+        const seen = attempts.get(attempt);
+        attempts.set(
+          attempt,
+          seen
+            ? {
+                repository_id,
+                repository: least(seen.repository, row.repository),
+                workflow: least(seen.workflow, row.workflow),
+                routed: Math.max(seen.routed, row.routed),
+              }
+            : row,
+        );
       }
     }
-  return [...Map.groupBy(attempts.values(), workflowKey).values()].map((runs) => ({
-    repository_id: runs[0]!.repository_id,
-    repository: runs.map((run) => run.repository).reduce(least),
-    workflow: runs[0]!.workflow,
-    runs: runs.length,
-    routedRuns: runs.filter((run) => run.routed).length,
-  }));
+    const workflows = new Map<string, { repository: string; runs: number; routedRuns: number }>();
+    for (const { workflow, repository, routed } of attempts.values()) {
+      const count = workflows.get(workflow) ?? { repository, runs: 0, routedRuns: 0 };
+      count.repository = least(count.repository, repository);
+      count.runs++;
+      if (routed) count.routedRuns++;
+      workflows.set(workflow, count);
+    }
+    for (const [workflow, count] of workflows) counts.push({ repository_id, workflow, ...count });
+  }
+  return counts;
 }
 
 /** Each job's runs and times summed across the days, by name, so a matrix's legs keep one order. */

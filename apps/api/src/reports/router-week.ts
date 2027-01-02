@@ -161,12 +161,13 @@ async function usesOf(
     if (!byRelay.has(key)) byRelay.set(key, row);
     if (!files.has(workflow)) files.set(workflow, row.path);
   }
-  const uses = new Map<string, RouterUse>();
+  type Job = RouterUse["jobs"][number];
+  const uses = new Map<string, Omit<RouterUse, "jobs"> & { jobs: Map<string, Job> }>();
   const add = (
+    key: string,
     row: { repository_id: number; repository: string; workflow: string | null; path?: string },
-    job: RouterUse["jobs"][number],
+    job: Job,
   ) => {
-    const key = useKey(row.repository_id, row.workflow);
     let use = uses.get(key);
     if (!use) {
       const path = files.get(key) ?? row.path ?? null;
@@ -175,7 +176,7 @@ async function usesOf(
         repository: row.repository,
         workflow: row.workflow ?? path ?? "",
         file: path?.split("/").at(-1) ?? null,
-        jobs: [],
+        jobs: new Map(),
         runs: 0,
         lastAt: 0,
       };
@@ -183,22 +184,23 @@ async function usesOf(
     }
     use.runs += job.runs;
     use.lastAt = Math.max(use.lastAt, job.lastAt);
-    const seen = use.jobs.find(({ name }) => name === job.name);
-    if (!seen) return use.jobs.push(job);
-    seen.runs += job.runs;
-    if (job.lastAt > seen.lastAt) seen.unnamed = job.unnamed;
-    seen.lastAt = Math.max(seen.lastAt, job.lastAt);
+    const seen = use.jobs.get(job.name);
+    if (!seen) use.jobs.set(job.name, job);
+    else {
+      seen.runs += job.runs;
+      if (job.lastAt > seen.lastAt) seen.unnamed = job.unnamed;
+      seen.lastAt = Math.max(seen.lastAt, job.lastAt);
+    }
   };
   const ran = new Set<number>();
   for (const group of groups) {
     const relayJob = group.relay === null ? null : relayJobOf(group.relay);
-    const found =
-      relayJob === null
-        ? undefined
-        : byRelay.get(useKey(group.repositoryId, group.workflow) + relayJob);
+    const key = useKey(group.repositoryId, group.workflow);
+    const found = relayJob === null ? undefined : byRelay.get(key + relayJob);
     if (found) ran.add(found.id);
     if (!walked(group, scope)) continue;
     add(
+      key,
       {
         repository_id: group.repositoryId,
         repository: group.repository,
@@ -224,7 +226,7 @@ async function usesOf(
   for (const row of idle) {
     const last = used.get(Number(row.id));
     if (last)
-      add(row, {
+      add(useKey(row.repository_id, row.workflow), row, {
         name: routedName(row.relay),
         shown: null,
         autoJobId: row.id,
@@ -233,14 +235,17 @@ async function usesOf(
         ...(scope.routers && last.unnamed && { unnamed: true as const }),
       });
   }
-  for (const use of uses.values())
-    use.jobs.sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name));
-  return [...uses.values()].sort(
-    (a, b) =>
-      b.lastAt - a.lastAt ||
-      a.repository.localeCompare(b.repository) ||
-      a.workflow.localeCompare(b.workflow),
-  );
+  return [...uses.values()]
+    .map(({ jobs, ...use }) => ({
+      ...use,
+      jobs: [...jobs.values()].sort((a, b) => b.runs - a.runs || a.name.localeCompare(b.name)),
+    }))
+    .sort(
+      (a, b) =>
+        b.lastAt - a.lastAt ||
+        a.repository.localeCompare(b.repository) ||
+        a.workflow.localeCompare(b.workflow),
+    );
 }
 
 /** Null only when neither part has a known cost. */

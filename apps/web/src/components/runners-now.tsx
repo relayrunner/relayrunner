@@ -1,7 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { RunLink } from "@/components/run-sheet";
+import { RunLink } from "@/components/run-link";
 import { RunnerLink } from "@/components/runner-link";
 import { StatusIcon } from "@/components/status-icon";
 import { Card } from "@/components/ui/card";

@@ -5,7 +5,7 @@ import { useActionsUsage } from "@/components/actions-minutes";
 import { ProviderMark } from "@/components/providers";
 import { QuotaMeter } from "@/components/quota-meter";
 import { Card } from "@/components/ui/card";
-import { allFreeMinutesQuery } from "@/lib/free-minutes";
+import { useOrderMinutes } from "@/lib/free-minutes";
 import { nextToRunOut, minutesLeft } from "@/lib/minutes-left";
 import { runnerOrderQuery } from "@/lib/runners-page";
 import { shortDate, utcShortDate } from "@/lib/time-zone";
@@ -15,9 +15,9 @@ const count = (n: number) => Math.round(n).toLocaleString("en-US");
 /** This month's included and free minutes left on each provider in the runner order. */
 export function MinutesLeftPanel({ workspaceId }: { workspaceId: string }) {
   const order = useQuery(runnerOrderQuery(workspaceId)).data;
-  const free = useQuery(allFreeMinutesQuery).data;
+  const free = useOrderMinutes(order?.order.steps ?? []);
   const { usage } = useActionsUsage();
-  if (!order || !free) return null;
+  if (!order) return null;
   const keys = order.order.steps.map((step) => step.key);
   const rows = minutesLeft(keys, free, usage?.accounts ?? [], Date.now());
   if (rows.length === 0) return null;

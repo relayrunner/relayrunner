@@ -79,6 +79,11 @@ export interface ProvidersOverview {
   buckets: ShareBucket[];
 }
 
+/** GET /api/providers?view=minutes: the Providers page's chart and its totals, busiest first. */
+export type ProviderMinutes = Pick<ProvidersOverview, "pricesChecked" | "bucketMs" | "buckets"> & {
+  providers: Pick<ProviderSummary, "provider" | "billedMinutes">[];
+};
+
 export type Percentile = (typeof PERCENTILES)[number];
 
 /** Milliseconds at each percentile, or null when the bar had fewer than MIN_VALUES. */
