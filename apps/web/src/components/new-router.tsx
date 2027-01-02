@@ -23,7 +23,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { nameError, takenError } from "@/lib/router-name";
-import { isOffered, ROUTER_PRESETS, type RouterPreset } from "@/lib/router-presets";
+import { isOffered, PRESET_GROUPS, ROUTER_PRESETS, type RouterPreset } from "@/lib/router-presets";
 import { type NamedRouter, saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
 
@@ -31,7 +31,7 @@ const CARD =
   "rounded-xl border text-left outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
 /** What a new router starts from. An empty one has no order. */
-type Start = { title: string; line?: string; order?: RunnerOrder; preset?: boolean };
+type Start = { title: string; order?: RunnerOrder; preset?: RouterPreset };
 
 function Marks({ steps, className }: { steps: RunnerStep[]; className: string }) {
   return (
@@ -44,7 +44,7 @@ function Marks({ steps, className }: { steps: RunnerStep[]; className: string })
 }
 
 // The runners a preset adds to what every workspace already has.
-const featured = ({ steps }: RunnerOrder) => {
+const featured = ({ steps }: RouterPreset) => {
   const clouds = steps.filter(({ key }) => key !== "machine" && key !== "github");
   return clouds.length > 0 ? clouds : steps;
 };
@@ -66,7 +66,7 @@ export function NewRouter({
     (preset) => !nameError(preset.name, taken) && isOffered(preset),
   );
   return (
-    <section className="grid gap-6">
+    <section className="grid gap-8">
       <header className="grid justify-items-start gap-3">
         <Link
           to="/router"
@@ -97,24 +97,27 @@ export function NewRouter({
           />
         </PlainCard>
       </div>
-      {presets.length > 0 && (
-        <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
-          {presets.map((preset) => (
-            <PresetCard
-              key={preset.name}
-              preset={preset}
-              onClick={() =>
-                setStart({
-                  title: preset.name,
-                  line: preset.line,
-                  order: preset.order,
-                  preset: true,
-                })
-              }
-            />
-          ))}
-        </div>
-      )}
+      {PRESET_GROUPS.map((group) => {
+        const inGroup = presets.filter((preset) => preset.group === group);
+        return (
+          inGroup.length > 0 && (
+            <section key={group} className="grid gap-3">
+              <h2 className="text-sm font-medium">{group}</h2>
+              <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+                {inGroup.map((preset) => (
+                  <PresetCard
+                    key={preset.name}
+                    preset={preset}
+                    onClick={() =>
+                      setStart({ title: preset.name, order: { steps: preset.steps }, preset })
+                    }
+                  />
+                ))}
+              </div>
+            </section>
+          )
+        );
+      })}
       {start && (
         <NameRouter
           workspaceId={workspaceId}
@@ -170,11 +173,12 @@ function PresetCard({ preset, onClick }: { preset: RouterPreset; onClick: () => 
       )}
       onClick={onClick}
     >
-      <Marks steps={featured(preset.order)} className="size-6 rounded-md" />
+      <Marks steps={featured(preset)} className="size-6 rounded-md" />
       <span className="grid flex-1 content-start gap-0.5">
         <span className="font-mono font-medium">{preset.name}</span>
         <span className="text-muted-foreground">{preset.line}</span>
       </span>
+      {preset.best && <span className="text-xs text-go">{preset.best}</span>}
     </button>
   );
 }
@@ -194,7 +198,8 @@ function limitText(step: RunnerStep) {
     : null;
 }
 
-function Runners({ steps }: { steps: RunnerStep[] }) {
+function Runners({ steps, preset }: { steps: RunnerStep[]; preset?: RouterPreset }) {
+  const notes = preset?.notes;
   return (
     <div className="grid gap-2">
       <div className="flex justify-between text-xs text-muted-foreground">
@@ -206,13 +211,30 @@ function Runners({ steps }: { steps: RunnerStep[] }) {
           <li key={i} className="flex items-center gap-2.5 text-[13px]">
             <span className="w-3 text-xs text-muted-foreground tabular-nums">{i + 1}</span>
             <ProviderMark provider={step.key} className="size-5 rounded-[5px]" />
-            <span className="min-w-0 flex-1">{machineStepLabel(step)}</span>
+            <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              {machineStepLabel(step)}
+              {notes?.[step.key] && <span className="text-xs text-go">{notes[step.key]}</span>}
+            </span>
             <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
               {limitText(step)}
             </span>
           </li>
         ))}
       </ol>
+      {notes && (
+        <p className="pt-1 text-xs text-muted-foreground">
+          Compared with GitHub{!preset.mac && " at 4 vCPU"}, from{" "}
+          <a
+            href="https://runnersbench.com"
+            target="_blank"
+            rel="noreferrer"
+            className="underline underline-offset-4 hover:text-foreground"
+          >
+            RunnersBench
+          </a>
+          , Jan 2027
+        </p>
+      )}
     </div>
   );
 }
@@ -277,9 +299,9 @@ function NameRouter({
         <form className="grid min-w-0 gap-5" onSubmit={(event) => void create(event)}>
           <DialogHeader className="text-left">
             <DialogTitle className={cn(start.preset && "font-mono")}>{start.title}</DialogTitle>
-            {start.line && <p className="text-sm text-muted-foreground">{start.line}</p>}
+            {start.preset && <p className="text-sm text-muted-foreground">{start.preset.line}</p>}
           </DialogHeader>
-          {start.order && <Runners steps={start.order.steps} />}
+          {start.order && <Runners steps={start.order.steps} preset={start.preset} />}
           <label className="grid gap-2 text-sm font-medium">
             Name
             <Input

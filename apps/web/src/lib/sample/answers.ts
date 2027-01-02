@@ -136,13 +136,26 @@ const SAMPLE_TRUST: Record<string, Pick<CatalogProvider, "trust" | "compliance">
 // Read while this file loads, which tests do without a page.
 const BALANCE_SAMPLE =
   typeof window !== "undefined" && ["balance", "low-balance"].includes(sampleParam() ?? "");
+const SAMPLE_LIVE = new Set<string>([
+  "modal",
+  // The runners New router's presets start with.
+  "avrea",
+  "checklane",
+  "flamewill",
+  "groundbox",
+  "heaven",
+  "homemade",
+  "jog",
+  "luxor",
+  "tuist",
+]);
 const SAMPLE_CATALOG = import.meta.env.DEMO
   ? BASE_CATALOG
   : BASE_CATALOG.map((p) => ({
       ...p,
       ...SAMPLE_TRUST[p.id],
-      // Modal and Groundbox are live in the sample workspace's catalog, as an operator sets them.
-      ...(p.id === "modal" || p.id === "groundbox" ? { status: "live" as const } : {}),
+      // These are live in the sample workspace's catalog, as an operator sets them.
+      ...(SAMPLE_LIVE.has(p.id) ? { status: "live" as const } : {}),
       // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
       // `?sample=balance` keeps it on, for the Balance step.
       ...(p.id === "mock" && !BALANCE_SAMPLE
