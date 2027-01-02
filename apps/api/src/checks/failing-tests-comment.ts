@@ -9,17 +9,27 @@ import type { WebhookMessage } from "@relayrunner/github-webhooks";
 import { and, eq } from "drizzle-orm";
 import { type Db, createDb, isMissingTable, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { attemptJobs, jobAnnotationList, jobLogTail } from "../github/actions-api.ts";
+import {
+  type AttemptJob,
+  artifactBytes,
+  attemptJobs,
+  jobAnnotationList,
+  jobLogTail,
+  runArtifacts,
+} from "../github/actions-api.ts";
 import { GitHubAccessError } from "../github/github-api.ts";
 import { appInstallationToken, rateLimits } from "../github/github-app.ts";
 import { openPullRequestFrom, setCommentOutdated, writeIssueComment } from "../github/repos-api.ts";
 import { FAILED_CONCLUSIONS } from "../ingest/job-counts.ts";
 import { log } from "../log.ts";
 import { jobUrl } from "../reports/run-job.ts";
+import { REPORT_ARTIFACT, testsFromJUnit, xmlFiles } from "./junit.ts";
 import {
+  MAX_TESTS_PER_JOB,
   type FailingTest,
   type WorkflowFailures,
   allTestsPass,
+  clean,
   failedTests,
   failingTestsComment,
   fixedTests,
@@ -32,6 +42,9 @@ type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 // Failed jobs read per run, each an annotations request and, when those name no test, a log.
 const MAX_JOBS = 10;
 const TAIL_BYTES = 256 * 1024;
+// Test report artifacts read per run, and the size past which one isn't downloaded.
+const MAX_REPORTS = 5;
+const MAX_REPORT_BYTES = 5 * 1024 * 1024;
 // Of the installation's hourly API calls, the share these reads leave for routing.
 const RESERVE = 0.2;
 // Installations that refused a comment lately (no Pull requests write), so their failed runs
@@ -56,7 +69,49 @@ async function readFailingTests(token: string, repo: string, run: RunMessage["ru
       return names.map((name) => ({ name, job: job.name, url }));
     }),
   );
-  return read.flat();
+  const tests = read.flat();
+  if (tests.length || !failed.length) return tests;
+  return reportedTests(token, repo, run, failed).catch(() => []);
+}
+
+/**
+ * The failed tests in the run's JUnit XML reports, for when no annotation or log named one. A report
+ * belongs to the run rather than a job, so with several failed jobs each test links to the run.
+ */
+async function reportedTests(
+  token: string,
+  repo: string,
+  run: RunMessage["run"],
+  failed: AttemptJob[],
+): Promise<FailingTest[]> {
+  // A re-run keeps earlier attempts' artifacts: only ones made since this attempt's failed jobs
+  // started say what failed now.
+  const since = Math.min(...failed.map((job) => Date.parse(job.started_at ?? "") || 0));
+  const seen = new Set<string>();
+  const reports = (await runArtifacts(token, repo, run.id))
+    .filter((artifact) => {
+      const { name, expired, size_in_bytes: size, created_at: created } = artifact;
+      if (!REPORT_ARTIFACT.test(name) || expired || size > MAX_REPORT_BYTES) return false;
+      // Newest first, so the first of a name is the latest.
+      if (Date.parse(created) < since || seen.has(name)) return false;
+      seen.add(name);
+      return true;
+    })
+    .slice(0, MAX_REPORTS);
+  const [only] = failed.length === 1 ? failed : [];
+  const url = only
+    ? jobUrl(repo, run.id, only.id)
+    : `https://github.com/${repo}/actions/runs/${run.id}`;
+  const tests = new Map<string, FailingTest>();
+  // One at a time, so only one report is in memory.
+  for (const artifact of reports) {
+    const bytes = await artifactBytes(token, repo, artifact.id).catch(() => null);
+    if (!bytes) continue;
+    const names = [...new Set(xmlFiles(bytes, artifact.name).flatMap(testsFromJUnit).map(clean))];
+    for (const name of names.slice(0, MAX_TESTS_PER_JOB))
+      if (!tests.has(name)) tests.set(name, { name, job: only?.name ?? artifact.name, url });
+  }
+  return [...tests.values()];
 }
 
 /** Keep the comment on a pull request current after one of its runs finished. Never throws. */

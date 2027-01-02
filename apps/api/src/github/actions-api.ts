@@ -260,6 +260,30 @@ export async function jobLogTail(
   return new TextDecoder().decode(tail.subarray(Math.max(0, size - maxBytes)));
 }
 
+/** A file or folder a run uploaded, as GitHub lists it. */
+export interface Artifact {
+  id: number;
+  name: string;
+  size_in_bytes: number;
+  expired: boolean;
+  created_at: string;
+}
+
+/** A run's artifacts, the newest first, from every attempt: the first 100 (Actions read). */
+export async function runArtifacts(token: string, repo: string, runId: number) {
+  const body = await getJson<{ artifacts?: Artifact[] }>(
+    token,
+    `/repos/${repo}/actions/runs/${runId}/artifacts?per_page=100`,
+  );
+  return body.artifacts ?? [];
+}
+
+/** An artifact's bytes (Actions read). GitHub redirects to the file, which fetch follows. */
+export async function artifactBytes(token: string, repo: string, artifactId: number) {
+  const response = await githubFetch(token, `/repos/${repo}/actions/artifacts/${artifactId}/zip`);
+  return new Uint8Array(await response.arrayBuffer());
+}
+
 /** An annotation on a job's check run, as GitHub lists it. */
 export interface Annotation {
   path?: string | null;

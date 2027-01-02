@@ -65,7 +65,19 @@ retry:
 
 When a run on a pull request (including one from a fork) fails a test, the RelayRunner GitHub App posts one comment that lists each failing test with a link to its job's log. Later runs edit the same comment: new failures are added, fixed tests are struck through, and once every test passes it says so and folds away as outdated (it opens again if a test fails later). Pull requests whose tests pass never get one, and if you delete the comment, it isn't posted again on that pull request.
 
-Test names come from your test reporter's annotations, or from the log for Vitest, Jest, pytest, Go, Cargo and RSpec. The comment is on by default. To turn it off:
+Test names come from your test reporter's annotations, or from the log for Vitest, Jest, pytest, Go, Cargo and RSpec. The comment is on by default.
+
+For other runners, such as Maven, Gradle, .NET or PHPUnit, upload their JUnit XML reports as an artifact with `junit`, `surefire`, `test-results` or `test-report` in its name. Keep the step running when tests fail:
+
+```yaml
+- uses: actions/upload-artifact@v4
+  if: ${{ !cancelled() }}
+  with:
+    name: junit-${{ github.job }}
+    path: "**/target/surefire-reports/*.xml"
+```
+
+RelayRunner reads them when neither the annotations nor the logs of a failed run name a test: up to 5 such artifacts of 5 MB each. Give each matrix job's artifact its own name, as GitHub requires. To turn the comment off:
 
 ```yaml
 comments:

@@ -53,7 +53,7 @@ A job that runs on the machine itself can read that file too. On an Intel Mac, o
 
 ## The GitHub App
 
-The App can't read your code, apart from `relayrunner.yml`. It reads a job's log only to show you why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. See [GitHub App](/docs/reference/github-app) for every permission and why.
+The App can't read your code, apart from `relayrunner.yml`. From a run's artifacts, it reads only [test reports](/docs/reference/repo-config#commentsfailing-tests), to name failed tests on a pull request. It reads a job's log only to show you why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. See [GitHub App](/docs/reference/github-app) for every permission and why.
 
 ## Relay jobs
 

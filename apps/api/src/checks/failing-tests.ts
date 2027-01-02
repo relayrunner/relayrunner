@@ -9,14 +9,14 @@ import { ANSI, TIMESTAMP } from "../reports/job-failures.ts";
 /** A failed test: its name as the runner printed it, the job that ran it and the job's page. */
 export type FailingTest = (typeof schema.pullRequestTestFailures.$inferSelect)["failing"][number];
 
-// Tests one job lists at most: past this a run is broken in a way the log says better.
-const MAX_TESTS_PER_JOB = 20;
+// Tests one job or report lists at most: past this a run is broken in a way the log says better.
+export const MAX_TESTS_PER_JOB = 20;
 const MAX_NAME_CHARS = 200;
 
 const TEST_FILE =
   /(^|\/)(tests?|__tests__|specs?)\/|[._-](test|spec)\.[cm]?[jt]sx?$|_test\.(go|py|rb|exs?)$|(^|\/)test_[^/]+\.py$|_spec\.rb$/;
 
-const clean = (name: string) => {
+export const clean = (name: string) => {
   const trimmed = name.replace(/\s+/g, " ").trim();
   return trimmed.length > MAX_NAME_CHARS ? `${trimmed.slice(0, MAX_NAME_CHARS - 1)}…` : trimmed;
 };

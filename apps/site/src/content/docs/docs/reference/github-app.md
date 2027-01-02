@@ -56,7 +56,7 @@ If your enterprise has a different number of minutes, [set it](#included-minutes
 
 ## What it never gets
 
-The App can't read your code, beyond `relayrunner.yml`, and doesn't receive repository secrets. It reads a job's log through Actions read only to show why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. Jobs that run on your machines use GitHub's own runner, which talks to GitHub directly.
+The App can't read your code, beyond `relayrunner.yml`, and doesn't receive repository secrets. When a failed run on a pull request names no failing test in its annotations or logs, it reads the artifacts named like [test reports](/docs/reference/repo-config#commentsfailing-tests) to name them, and keeps only the names. It reads a job's log through Actions read only to show why a failed job failed, or to send it to your own endpoint or bucket when you turn on [job logs](/docs/dashboard/telemetry#job-logs) or a [log archive](/docs/dashboard/telemetry#log-archive), and never stores it. Jobs that run on your machines use GitHub's own runner, which talks to GitHub directly.
 
 ## Runner groups
 

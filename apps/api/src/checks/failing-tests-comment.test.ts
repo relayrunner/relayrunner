@@ -6,6 +6,7 @@ import { clearInstallationTokens, keepInstallationToken } from "../github/github
 import { clearListedPages } from "../github/github-api.ts";
 import * as testing from "../testing.ts";
 import { forgetRefusedComments, updateFailingTestsComment } from "./failing-tests-comment.ts";
+import { zip } from "./zip.test-helper.ts";
 
 type RunMessage = Extract<WebhookMessage, { event: "workflow_run" }>;
 
@@ -74,7 +75,13 @@ function stubGitHub({
   tests = [] as string[],
   commentStatus = 201,
   openPulls = {} as Record<string, number>,
+  // Artifacts by name, each with the XML its zip holds.
+  artifacts = {} as Record<string, string>,
+  // More failed jobs than the one.
+  alsoFailed = [] as string[],
 } = {}) {
+  const names = Object.keys(artifacts);
+  const failed = tests.length > 0 || names.length > 0;
   const calls: { method: string; path: string; body: string }[] = [];
   vi.stubGlobal("fetch", async (input: URL | string, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -95,9 +102,11 @@ function stubGitHub({
           {
             id: 77,
             name: "Unit tests",
-            conclusion: tests.length ? "failure" : "success",
+            conclusion: failed ? "failure" : "success",
             labels: [],
+            started_at: "2026-12-28T10:00:00Z",
           },
+          ...alsoFailed.map((name, i) => ({ id: 78 + i, name, conclusion: "failure", labels: [] })),
         ],
       });
     if (path.endsWith("/annotations"))
@@ -105,6 +114,20 @@ function stubGitHub({
         tests.map((title) => ({ annotation_level: "failure", path: "test/a.spec.ts", title })),
       );
     if (path.endsWith("/logs")) return new Response("", { status: 404 });
+    if (path.endsWith("/artifacts"))
+      return Response.json({
+        artifacts: names.map((name, id) => ({
+          id,
+          name,
+          size_in_bytes: 500,
+          expired: false,
+          // "old-junit" is left from an earlier attempt.
+          created_at: name.startsWith("old-") ? "2026-12-28T09:00:00Z" : "2026-12-28T10:05:00Z",
+        })),
+      });
+    const download = path.match(/\/artifacts\/(\d+)\/zip$/);
+    if (download)
+      return new Response(zip({ "report.xml": artifacts[names[Number(download[1])]!]! }));
     if (path.includes("/contents/")) return new Response("", { status: 404 });
     if (path === "/graphql") return Response.json({ data: {} });
     if (path.includes("/comments"))
@@ -298,5 +321,47 @@ describe("updateFailingTestsComment", () => {
     calls = stubGitHub({ tests: ["test/a.spec.ts > three"] });
     await updateFailingTestsComment(env, runMessage({ id: 3, sha: "ccc", conclusion: "failure" }));
     expect(calls).toEqual([]);
+  });
+
+  const report = (name: string) =>
+    `<testsuite><testcase classname="com.acme.CartTest" name="${name}"><failure/></testcase></testsuite>`;
+
+  test("names tests from the run's JUnit reports when no annotation or log does", async () => {
+    const calls = stubGitHub({
+      artifacts: {
+        "junit-linux": report("totals"),
+        dist: report("never read"),
+        "old-junit": report("from before the re-run"),
+      },
+    });
+    await updateFailingTestsComment(env, runMessage({ id: 1, sha: "aaa", conclusion: "failure" }));
+    const body = JSON.parse(commentCalls(calls)[0]!.body).body;
+    expect(body).toContain("**1 failing test**");
+    expect(body).toContain(
+      "| `com.acme.CartTest.totals` | [Unit tests](https://github.com/acme/app/actions/runs/1/job/77) |",
+    );
+    expect(calls.filter((call) => call.path.endsWith("/zip")).map((call) => call.path)).toEqual([
+      "/repos/acme/app/actions/artifacts/0/zip",
+    ]);
+  });
+
+  test("links a report's tests to the run when several jobs failed, each test once", async () => {
+    const calls = stubGitHub({
+      artifacts: { "junit-a": report("totals"), "junit-b": report("totals") },
+      alsoFailed: ["Lint"],
+    });
+    await updateFailingTestsComment(env, runMessage({ id: 1, sha: "aaa", conclusion: "failure" }));
+    const body = JSON.parse(commentCalls(calls)[0]!.body).body;
+    expect(body).toContain("**1 failing test**");
+    expect(body).toContain("[junit-a](https://github.com/acme/app/actions/runs/1)");
+  });
+
+  test("leaves artifacts alone when annotations already name the tests", async () => {
+    const calls = stubGitHub({
+      tests: ["test/a.spec.ts > one"],
+      artifacts: { junit: report("totals") },
+    });
+    await updateFailingTestsComment(env, runMessage({ id: 1, sha: "aaa", conclusion: "failure" }));
+    expect(calls.some((call) => call.path.endsWith("/artifacts"))).toBe(false);
   });
 });
