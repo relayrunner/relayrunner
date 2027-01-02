@@ -10,6 +10,7 @@ import {
 import { stableWorkflowName } from "../ai/job-type.ts";
 import { inWorkspace as installedIn, matrixName } from "../reports/job-sql.ts";
 import {
+  readRunnerOrder,
   readRetrySettings,
   rejectUnsupportedStepFields,
   retrySettingsSchema,
@@ -250,7 +251,10 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({
       ...order,
       ownOrders,
-      routerConfigs: routerConfigs.map(({ name }) => ({ name })),
+      routerConfigs: routerConfigs.map(({ name, stored }) => ({
+        name,
+        order: readRunnerOrder(stored),
+      })),
     });
   })
   // Saves the workspace's order, which repos with their own keep theirs through, or with `?repo=` gives

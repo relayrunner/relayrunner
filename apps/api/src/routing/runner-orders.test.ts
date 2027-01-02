@@ -397,7 +397,7 @@ describe("router configs through the API", () => {
     };
     expect(read).toMatchObject({ order: { steps }, scope: "router", name: "lite", canEdit: false });
     expect(await (await send(order(), member.cookie, "GET")).json()).toMatchObject({
-      routerConfigs: [{ name: "lite" }],
+      routerConfigs: [{ name: "lite", order: { steps } }],
     });
     // Members can't change it; an owner can, from the version read.
     expect((await send(order("lite"), member.cookie, "PUT", { steps })).status).toBe(403);

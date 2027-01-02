@@ -140,8 +140,8 @@ const SAMPLE_CATALOG = import.meta.env.DEMO
   : BASE_CATALOG.map((p) => ({
       ...p,
       ...SAMPLE_TRUST[p.id],
-      // Modal is live in the sample workspace's catalog, as an operator sets it.
-      ...(p.id === "modal" ? { status: "live" as const } : {}),
+      // Modal and Groundbox are live in the sample workspace's catalog, as an operator sets them.
+      ...(p.id === "modal" || p.id === "groundbox" ? { status: "live" as const } : {}),
       // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
       // `?sample=balance` keeps it on, for the Balance step.
       ...(p.id === "mock" && !BALANCE_SAMPLE

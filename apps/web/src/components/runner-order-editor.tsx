@@ -150,7 +150,6 @@ export function RunnerOrderEditor({
   workspaceId,
   repo,
   name,
-  follows = false,
   switching = false,
   order,
   version,
@@ -168,7 +167,6 @@ export function RunnerOrderEditor({
   waits = [],
   methods = false,
   operator = false,
-  above = null,
   below = null,
   aside = null,
 }: {
@@ -177,8 +175,6 @@ export function RunnerOrderEditor({
   repo?: string;
   /** The router config whose order this is (`router: <name>` on a relay), or none. */
   name?: string;
-  /** The repo follows the workspace's order: saving a change gives it its own. */
-  follows?: boolean;
   /** Another repo's order is loading: this one stays up, dimmed. */
   switching?: boolean;
   order: { steps: RunnerStep[] };
@@ -217,8 +213,6 @@ export function RunnerOrderEditor({
   methods?: boolean;
   /** A RelayRunner operator is looking: "Add runner" offers Hidden providers too, marked. */
   operator?: boolean;
-  /** Over the order and the aside: which order it is. */
-  above?: ReactNode;
   /** Under the order, in its column: the page's jobs. */
   below?: ReactNode;
   /** Beside the order: the page's setup card. */
@@ -336,8 +330,6 @@ export function RunnerOrderEditor({
 
   return (
     <div className="grid gap-5">
-      {/* Which order this is sits over both columns, so the order and the aside start level. */}
-      {above && <div className="-mb-2">{above}</div>}
       {/* Side by side on a wide screen. On a narrower one the aside sits between the two, and on a
           phone it comes last. */}
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_240px] xl:grid-rows-[auto_1fr] xl:gap-x-6">
@@ -357,6 +349,9 @@ export function RunnerOrderEditor({
                 )}
               >
                 <StepHeader />
+                {items.length === 0 && (
+                  <p className="px-4 py-5 text-sm text-muted-foreground">No runners yet</p>
+                )}
                 <ol className="divide-y" aria-label="Runner order">
                   {items.map(({ id, step }, index) => (
                     <StepRow
@@ -537,13 +532,9 @@ export function RunnerOrderEditor({
               <span className="text-destructive">{status.message}</span>
             ) : status.kind === "saved" && !dirty ? (
               <span className="text-muted-foreground">Order saved.</span>
-            ) : follows ? (
-              <span className="text-muted-foreground">
-                These changes apply only to {repo}, and it stops using the workspace order.
-              </span>
             ) : (
               <span className="text-muted-foreground">
-                You changed {name ? `the ${name} router config` : "the runner order"}.
+                You changed {name ?? repo ?? "Default"}.
               </span>
             )}
           </span>
@@ -564,7 +555,7 @@ export function RunnerOrderEditor({
                   Discard
                 </Button>
                 <Button size="sm" disabled={status.kind === "saving"} onClick={() => void save()}>
-                  {status.kind === "saving" ? "Saving…" : follows ? "Apply" : "Save order"}
+                  {status.kind === "saving" ? "Saving…" : "Save order"}
                 </Button>
               </div>
             )

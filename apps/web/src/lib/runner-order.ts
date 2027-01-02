@@ -11,7 +11,7 @@ export type RunnerOrderResponse = {
   isDefault: boolean;
   version?: string;
   ownOrders?: { repositoryId: number; repository: string }[];
-  routerConfigs?: { name: string }[];
+  routerConfigs?: { name: string; order?: RunnerOrder }[];
 };
 
 /** The order a repo's jobs walk: its own, or the workspace's (`scope`). */

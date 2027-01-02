@@ -92,7 +92,7 @@ export function sampleRunnerOrder(
       repositoryId: repositoryId(repository),
       repository,
     })),
-    routerConfigs: [...saved.routers.keys()].map((router) => ({ name: router })),
+    routerConfigs: [...saved.routers].map(([router, order]) => ({ name: router, order })),
   };
 }
 

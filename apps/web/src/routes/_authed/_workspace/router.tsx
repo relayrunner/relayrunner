@@ -3,14 +3,13 @@ import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { readSpend } from "@/lib/balance";
 import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
+import { PlusIcon, RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
-import { PageHeader } from "@/components/page-header";
+import { NewRouter, type OrderPick, RouterMenu, RouterSettings } from "@/components/router-menu";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
-import { type OrderPick, RepoOrderScope } from "@/components/repo-order-scope";
 import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
 import { RouterUses } from "@/components/router-uses";
@@ -47,11 +46,17 @@ import {
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage, isOperator } from "@/lib/roles";
 import { cn } from "@/lib/utils";
-import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
+import {
+  getRouterConfigOrder,
+  getRepoRunnerOrder,
+  getRunnerOrder,
+  type RouterConfigOrder,
+} from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { allFreeMinutesQuery } from "@/lib/free-minutes";
 import { stepConnectionsQuery } from "@/lib/provider-connections";
 import { useFlag } from "@/lib/use-flag";
+import { usePageTitle } from "@/lib/page-title";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { routerWeekQuery } from "@/lib/router-week";
@@ -73,6 +78,9 @@ const routerConfigQuery = (workspaceId: string, name: string) =>
   pageQuery(["runner-order", workspaceId, "router", name], () =>
     getRouterConfigOrder(workspaceId, name).catch(() => null),
   );
+
+// An empty router that isn't saved yet.
+const DRAFT = { scope: "router", isDefault: false, canEdit: true } as const;
 
 const validateSearch = (search: Record<string, unknown>): RouterSearch => {
   const router = textParam(search.router);
@@ -137,10 +145,18 @@ function RouterPage() {
     queryFn: () => readSpend().catch(() => null),
     enabled: canReadBalance,
   });
-  // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
-  // it too, and the first save gives it its own. Another repo's loads with the last one still up.
   const { workspaceOrder } = loaded;
-  const { repo, router: routerName } = Route.useSearch();
+  const ownOrders = (workspaceOrder.ownOrders ?? []).map((own) => own.repository);
+  const routers = workspaceOrder.routerConfigs ?? [];
+  // An empty router just named in New router. Saving its first runner creates it.
+  const [draft, setDraft] = useState<string | null>(null);
+  // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
+  const search = Route.useSearch();
+  const saved = routers.some(({ name }) => name === search.router);
+  const drafted = !saved && !!draft && search.router === draft;
+  const routerName = saved || drafted ? search.router : undefined;
+  const repo = ownOrders.find((name) => name === search.repo);
+  // Another one's order loads with the last one still up.
   const repoQuery = useQuery({
     ...repoOrderQuery(current.workspace.id, repo ?? ""),
     enabled: !!repo,
@@ -148,19 +164,24 @@ function RouterPage() {
   });
   const routerQuery = useQuery({
     ...routerConfigQuery(current.workspace.id, routerName ?? ""),
-    enabled: !!routerName,
+    enabled: saved,
     placeholderData: keepPreviousData,
   });
   const repoOrder = repo ? (repoQuery.data ?? null) : null;
-  const routerOrder = routerName ? (routerQuery.data ?? null) : null;
+  const routerOrder: RouterConfigOrder | null = drafted
+    ? { order: { steps: [] }, version: "new", name: draft, ...DRAFT }
+    : saved
+      ? (routerQuery.data ?? null)
+      : null;
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
-    (!!routerName && (routerQuery.isPlaceholderData || routerQuery.isPending));
+    (saved && (routerQuery.isPlaceholderData || routerQuery.isPending));
   const setSearch = useSetSearch<RouterSearch>();
+  const picked: OrderPick = { repo, router: routerName };
   const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, router: next.router });
   const orderEditable = routerOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
-  const ownOrders = new Set((workspaceOrder.ownOrders ?? []).map((own) => own.repository));
-  const routerConfigs = (workspaceOrder.routerConfigs ?? []).map((config) => config.name);
+  const title = routerName ?? repo;
+  usePageTitle(title ? `${title} · Router` : "Router");
   // The order on show: a router config's, the repo's, or the workspace's.
   const shown = routerOrder ?? repoOrder ?? workspaceOrder;
   // The machines' live status, for the Self-hosted step's badge. Null until it arrives.
@@ -183,36 +204,49 @@ function RouterPage() {
   const setup = useRouterSetup(current.workspace.id);
   const auto = useAutoJobs(current.workspace.id);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
-  const repoNames = [
-    ...new Set([
-      ...(setup?.repos ?? []).map((repo) => repo.fullName),
-      ...ownOrders,
-      ...(repo ? [repo] : []),
-    ]),
-  ].sort((a, b) => a.localeCompare(b));
 
   return (
     <section>
-      <PageHeader
-        title="Router"
-        action={
-          <div className="flex items-center gap-2">
-            {shown.isDefault && !repoOrder && !routerOrder && (
-              <span className="text-sm text-muted-foreground">Default</span>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-              <Settings2Icon aria-hidden />
-              Settings
+      <header className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="min-w-0 text-[21px] leading-tight font-bold tracking-[-0.01em]">
+          <RouterMenu
+            routers={routers}
+            repos={ownOrders}
+            picked={picked}
+            defaultOrder={workspaceOrder.order}
+            onPick={pickOrder}
+          />
+        </h1>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
+            <Settings2Icon aria-hidden />
+            <span className="max-sm:sr-only">Settings</span>
+          </Button>
+          {editable && (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden />
+              New router
             </Button>
-          </div>
-        }
-      >
-        Where jobs go. Each job takes the first step that can run it.
-        {!editable && !repoOrder && " Owners and admins can change the order."}
-      </PageHeader>
+          )}
+        </div>
+      </header>
+      {creating && (
+        <NewRouter
+          workspaceId={current.workspace.id}
+          defaultOrder={workspaceOrder.order}
+          taken={routers.map(({ name }) => name)}
+          onClose={() => setCreating(false)}
+          onMade={(name, empty) => {
+            setCreating(false);
+            setDraft(empty ? name : null);
+            pickOrder({ router: name });
+          }}
+        />
+      )}
       <div className="grid gap-4">
         <SectionBoundary>
           <UnhealthyRunners health={health} editable={editable} />
@@ -220,11 +254,10 @@ function RouterPage() {
         <SectionBoundary>
           <RunnerOrderEditor
             // The page can first show cached data, then fresh: remount when the saved order changes.
-            key={`${routerOrder?.name}:${repoOrder?.repository}:${repoOrder?.scope}:${shown.version}`}
+            key={`${routerOrder?.name}:${repoOrder?.repository}:${shown.version}`}
             workspaceId={current.workspace.id}
             repo={repoOrder?.repository}
             name={routerOrder?.name}
-            follows={repoOrder?.scope === "workspace"}
             switching={switching}
             order={shown.order}
             version={shown.version}
@@ -249,52 +282,44 @@ function RouterPage() {
             waits={health.health?.waits}
             methods={apiOn}
             operator={isOperator(user)}
-            above={
-              (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
-                <RepoOrderScope
-                  workspaceId={current.workspace.id}
-                  repos={repoNames}
-                  ownOrders={ownOrders}
-                  routerConfigs={routerConfigs}
-                  picked={{ repo, router: routerName }}
-                  repo={switching ? null : repoOrder}
-                  config={switching ? null : routerOrder}
-                  workspaceOrder={workspaceOrder.order}
-                  canManage={editable}
-                  onPick={pickOrder}
-                />
+            below={
+              !drafted && (
+                <div className="grid gap-4">
+                  <SectionBoundary>
+                    <RouterUse
+                      key={`${repo}:${routerName}`}
+                      workspaceId={current.workspace.id}
+                      repo={repo}
+                      router={routerName}
+                      setup={setup}
+                      auto={auto}
+                      steps={steps}
+                      installed={installed}
+                    />
+                  </SectionBoundary>
+                  <SectionBoundary>
+                    <JobEstimates
+                      workspaceId={current.workspace.id}
+                      pick={{ repo, router: routerName }}
+                      steps={steps}
+                      switching={switching}
+                    />
+                  </SectionBoundary>
+                </div>
               )
             }
-            below={
-              <div className="grid gap-4">
+            aside={
+              !drafted && (
                 <SectionBoundary>
-                  <RouterUse
-                    key={`${repo}:${routerName}`}
+                  <RouterWeekRail
                     workspaceId={current.workspace.id}
                     repo={repo}
                     router={routerName}
-                    setup={setup}
-                    auto={auto}
-                    steps={steps}
-                    installed={installed}
-                  />
+                  >
+                    {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
+                  </RouterWeekRail>
                 </SectionBoundary>
-                <SectionBoundary>
-                  <JobEstimates
-                    workspaceId={current.workspace.id}
-                    pick={{ repo, router: routerName }}
-                    steps={steps}
-                    switching={switching}
-                  />
-                </SectionBoundary>
-              </div>
-            }
-            aside={
-              <SectionBoundary>
-                <RouterWeekRail workspaceId={current.workspace.id} repo={repo} router={routerName}>
-                  {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
-                </RouterWeekRail>
-              </SectionBoundary>
+              )
             }
           />
         </SectionBoundary>
@@ -303,6 +328,23 @@ function RouterPage() {
         <SheetContent aria-describedby={undefined} className="sm:max-w-md">
           <div className="grid gap-4 px-5 py-5 sm:px-6">
             <SheetTitle>Router settings</SheetTitle>
+            {title && !drafted && orderEditable && (
+              <>
+                <h3 className="text-sm font-medium break-words text-muted-foreground">{title}</h3>
+                <RouterSettings
+                  key={title}
+                  workspaceId={current.workspace.id}
+                  picked={picked}
+                  onRemoved={() => {
+                    setSettingsOpen(false);
+                    pickOrder({});
+                  }}
+                />
+              </>
+            )}
+            <h3 className="mt-2 text-sm font-medium text-muted-foreground first-of-type:mt-0">
+              All routers
+            </h3>
             {!editable && (
               <p className="text-sm text-muted-foreground">Owners and admins can change these.</p>
             )}

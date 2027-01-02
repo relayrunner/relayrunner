@@ -29,11 +29,7 @@ export function ordersText(repositories: (string | null)[], routers: string[] = 
     ...(repositories.includes(null) ? ["the runner order"] : []),
     ...(repos > 0 ? [repos === 1 ? "1 repo's own order" : `${repos} repos' own orders`] : []),
     ...(routers.length > 0
-      ? [
-          routers.length === 1
-            ? `the ${routers[0]} router config`
-            : `${routers.length} router configs`,
-        ]
+      ? [routers.length === 1 ? `the ${routers[0]} router` : `${routers.length} routers`]
       : []),
   ].join(" and ");
 }
@@ -196,7 +192,7 @@ function DisconnectDialog({
                 {blocked
                   .map((order) =>
                     order.router
-                      ? `the ${order.router} router config`
+                      ? `the ${order.router} router`
                       : order.repository
                         ? `${order.repository}'s own order`
                         : "the runner order",
