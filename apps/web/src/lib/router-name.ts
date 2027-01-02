@@ -10,3 +10,10 @@ export const nameError = (text: string, taken: { name: string }[]) => {
   if (!name) return `Use lowercase letters, digits and hyphens, up to ${MAX_ROUTER_NAME_LENGTH}.`;
   return taken.some((each) => each.name === name) ? takenError(name) : null;
 };
+
+/** `name`, or the first of name-2, name-3 and so on that no router has. */
+export const freeName = (name: string, taken: { name: string }[]) => {
+  let free = name;
+  for (let n = 2; taken.some((each) => each.name === free); n++) free = `${name}-${n}`;
+  return free;
+};

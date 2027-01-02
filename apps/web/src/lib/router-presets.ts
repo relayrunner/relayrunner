@@ -46,7 +46,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     name: "free-minutes",
     line: "Every plan's free minutes",
     group: "Cost",
-    best: "12,000 extra minutes",
+    best: "19,000 extra minutes",
     steps: [
       MACHINE,
       freeMinutes("github"),
@@ -54,6 +54,13 @@ export const ROUTER_PRESETS: RouterPreset[] = [
       freeMinutes("checklane"),
       freeMinutes("groundbox"),
       freeMinutes("avrea"),
+      // These can't count minutes, so each stops at about what its free ones cost at list price.
+      ...upTo(9, "runloft"),
+      ...upTo(6, "tuist"),
+      ...upTo(2, "ubicloud"),
+      // Its free plan stops on its own, so this only holds back a paid one. Last, as jobs wait once
+      // the free hours are gone.
+      ...upTo(1, "homemade"),
     ],
   },
   {
@@ -64,7 +71,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     steps: [
       MACHINE,
       freeMinutes("github"),
-      ...uncapped("heaven", "homemade", "instabox", "celesto", "jog"),
+      ...uncapped("heaven", "homemade", "instabox", "celesto"),
       GITHUB,
     ],
     notes: {
@@ -72,7 +79,6 @@ export const ROUTER_PRESETS: RouterPreset[] = [
       homemade: "35× cheaper",
       instabox: "28× cheaper",
       celesto: "13× cheaper",
-      jog: "12× cheaper",
     },
   },
   {
@@ -80,11 +86,10 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Fast and cheap",
     group: "Cost",
     best: "2× faster, 7× cheaper",
-    steps: [MACHINE, ...uncapped("heaven", "checklane", "jog"), GITHUB],
+    steps: [MACHINE, ...uncapped("heaven", "checklane"), GITHUB],
     notes: {
       heaven: "2.1× faster, 58× cheaper",
       checklane: "2.0× faster, 7.5× cheaper",
-      jog: "1.8× faster, 12× cheaper",
     },
   },
   {
