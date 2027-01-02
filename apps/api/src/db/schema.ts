@@ -142,8 +142,6 @@ export const workspace = sqliteTable(
     name: text("name").notNull(),
     slug: text("slug").notNull().unique(),
     logo: text("logo"),
-    // JSON RouterChoice (src/routing/runner-orders.ts): which router is the default, and what the one
-    // that holds runnerOrder is called. Null until someone changes either.
     metadata: text("metadata"),
     // JSON RunnerOrder (@relayrunner/runner-order). Null means the default order.
     runnerOrder: text("runner_order"),
@@ -1600,6 +1598,19 @@ export const routerConfig = sqliteTable(
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
 );
+
+// Which of a workspace's routers its jobs use when their relay names none, and what its first router,
+// whose order is workspace.runner_order, is called (src/routing/runner-orders.ts). No row until
+// someone changes either.
+export const workspaceRouter = sqliteTable("workspace_router", {
+  workspaceId: text("workspace_id")
+    .primaryKey()
+    .references(() => workspace.id, { onDelete: "cascade" }),
+  // The name of one of the workspace's router configs. Null for the first router.
+  defaultRouter: text("default_router"),
+  // Null until someone renames it: FIRST_ROUTER_NAME in @relayrunner/runner-order.
+  firstName: text("first_name"),
+});
 
 // The router a repository's jobs use when their relay names none (src/routing/runner-orders.ts). A
 // repository that had its own order (repo_runner_order) got a router config of that order, and this

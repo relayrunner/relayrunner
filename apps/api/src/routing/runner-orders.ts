@@ -3,7 +3,7 @@
 //
 // Each workspace has a first router, whose order is workspace.runner_order, and can keep router configs
 // by name (router_config). A relay asks for any of them with `router: <name>`. Jobs whose relay names
-// none walk the default router: the first one, until someone picks another (workspace.metadata).
+// none walk the default router: the first one, until someone picks another (workspace_router).
 // Repositories used to have orders of their own (#709). Each became a router config its repository is linked to (repo_router), which the
 // repository's jobs walk when their relay names none. One whose name was taken keeps its own
 // (repo_runner_order). No repository gets a new link or order. Caps don't depend on the order: GitHub
@@ -64,20 +64,7 @@ export function balanceTestProvider(name: string | null | undefined): string | n
 const own = schema.repoRunnerOrder;
 const named = schema.routerConfig;
 const link = schema.repoRouter;
-
-/** What workspace.metadata holds: the workspace's picks about its routers. */
-interface RouterChoice {
-  /** The router config jobs walk when their relay names no router. The first router when missing or gone. */
-  defaultRouter?: string;
-  /** What the first router was renamed to. */
-  firstRouter?: string;
-}
-
-/** The workspace's default router, when that's a router config it still has. */
-const isPicked = and(
-  eq(named.workspaceId, schema.workspace.id),
-  eq(named.name, sql`json_extract(${schema.workspace.metadata}, '$.defaultRouter')`),
-);
+const choice = schema.workspaceRouter;
 
 /** A repository's own order that no router config has replaced. */
 const notLinked = (linked: boolean) =>
@@ -148,36 +135,29 @@ export async function routerOrder(
 
 /** The names of a workspace's first router and of its default one: the same until someone picks another. */
 export async function routerNames(db: Db, workspaceId: string) {
-  const [row] = await db
-    .select({ metadata: schema.workspace.metadata, picked: named.name })
-    .from(schema.workspace)
-    .leftJoin(named, isPicked)
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
-  const first = readChoice(row?.metadata).firstRouter ?? FIRST_ROUTER_NAME;
+  // The join leaves out a default that's gone.
+  const [row] = await orNone(
+    db
+      .select({ first: choice.firstName, picked: named.name })
+      .from(choice)
+      .leftJoin(
+        named,
+        and(eq(named.workspaceId, choice.workspaceId), eq(named.name, choice.defaultRouter)),
+      )
+      .where(eq(choice.workspaceId, workspaceId))
+      .limit(1),
+  );
+  const first = row?.first ?? FIRST_ROUTER_NAME;
   return { first, default: row?.picked ?? first };
 }
 
-const readChoice = (metadata: string | null | undefined): RouterChoice =>
-  metadata ? JSON.parse(metadata) : {};
-
-/** The write that changes some of a workspace's picks and keeps the others. */
-async function choose(db: Db, workspaceId: string, change: RouterChoice) {
-  const [row] = await db
-    .select({ metadata: schema.workspace.metadata })
-    .from(schema.workspace)
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
-  // JSON leaves out a pick that's undefined.
-  const metadata = JSON.stringify({ ...readChoice(row?.metadata), ...change });
-  return () =>
-    db.update(schema.workspace).set({ metadata }).where(eq(schema.workspace.id, workspaceId));
-}
-
 /** Makes a router the one jobs walk when their relay names none. */
-export async function setDefaultRouter(db: Db, workspaceId: string, name: string, first: boolean) {
-  const write = await choose(db, workspaceId, { defaultRouter: first ? undefined : name });
-  await write();
+export function setDefaultRouter(db: Db, workspaceId: string, name: string, first: boolean) {
+  const values = { defaultRouter: first ? null : name };
+  return db
+    .insert(choice)
+    .values({ workspaceId, ...values })
+    .onConflictDoUpdate({ target: choice.workspaceId, set: values });
 }
 
 /**
@@ -193,32 +173,36 @@ export async function resolveRunnerOrder(
     const linked = await linkedRouter(db, workspaceId, repositoryId);
     if (linked) return linked;
   }
-  const [row] = await db
-    .select({
-      workspace: schema.workspace.runnerOrder,
-      repository: own.runnerOrder,
-      picked: named.runnerOrder,
-      name: named.name,
-    })
-    .from(schema.workspace)
-    .leftJoin(
-      own,
-      and(
-        eq(own.workspaceId, schema.workspace.id),
-        // No repository matches no row: ids are GitHub's, never negative.
-        eq(own.repositoryId, repositoryId ?? -1),
-      ),
-    )
-    .leftJoin(named, isPicked)
-    .where(eq(schema.workspace.id, workspaceId))
-    .limit(1);
+  const [[row], [picked]] = await Promise.all([
+    db
+      .select({ workspace: schema.workspace.runnerOrder, repository: own.runnerOrder })
+      .from(schema.workspace)
+      .leftJoin(
+        own,
+        and(
+          eq(own.workspaceId, schema.workspace.id),
+          // No repository matches no row: ids are GitHub's, never negative.
+          eq(own.repositoryId, repositoryId ?? -1),
+        ),
+      )
+      .where(eq(schema.workspace.id, workspaceId))
+      .limit(1),
+    orNone(
+      db
+        .select({ name: named.name, stored: named.runnerOrder })
+        .from(choice)
+        .innerJoin(
+          named,
+          and(eq(named.workspaceId, choice.workspaceId), eq(named.name, choice.defaultRouter)),
+        )
+        .where(eq(choice.workspaceId, workspaceId))
+        .limit(1),
+    ),
+  ]);
   if (row?.repository) {
     return { order: readRunnerOrder(row.repository), scope: "repository", stored: row.repository };
   }
-  if (row?.picked && row.name) {
-    const { picked: stored, name } = row;
-    return { order: readRunnerOrder(stored), scope: "workspace", stored, name };
-  }
+  if (picked) return { order: readRunnerOrder(picked.stored), scope: "workspace", ...picked };
   const stored = row?.workspace ?? null;
   return { order: readRunnerOrder(stored), scope: "workspace", stored, first: true };
 }
@@ -416,12 +400,12 @@ export async function renameRouter(
 ) {
   const names = await routerNames(db, workspaceId);
   if (names.first === from) {
-    const write = await choose(db, workspaceId, { firstRouter: to });
-    await write();
+    await db
+      .insert(choice)
+      .values({ workspaceId, firstName: to })
+      .onConflictDoUpdate({ target: choice.workspaceId, set: { firstName: to } });
     return;
   }
-  const keepDefault =
-    names.default === from ? await choose(db, workspaceId, { defaultRouter: to }) : null;
   const config = () =>
     db
       .update(named)
@@ -436,7 +420,15 @@ export async function renameRouter(
             .update(link)
             .set({ router: to })
             .where(and(eq(link.workspaceId, workspaceId), eq(link.router, from))),
-          ...(keepDefault ? [keepDefault()] : []),
+          // Without a default of its own, the workspace may not have the table yet.
+          ...(names.default === from
+            ? [
+                db
+                  .update(choice)
+                  .set({ defaultRouter: to })
+                  .where(and(eq(choice.workspaceId, workspaceId), eq(choice.defaultRouter, from))),
+              ]
+            : []),
         ])
       : config(),
   );

@@ -734,4 +734,16 @@ describe("router configs through the API", () => {
     await setDefaultRouter(db, id, "usual", true);
     expect(await routerNames(db, id)).toEqual({ first: "usual", default: "usual" });
   });
+
+  test("before the default router's migration has run, the first router is the default", async () => {
+    const id = await workspace(saved);
+    const db = createDb(env.DB);
+    await env.DB.prepare("alter table workspace_router rename to workspace_router_later").run();
+    try {
+      expect(await resolveRunnerOrder(db, id, 42)).toMatchObject({ first: true, stored: saved });
+      expect(await jobRunnerOrder(db, id, 42, FIRST_ROUTER_NAME)).toMatchObject({ first: true });
+    } finally {
+      await env.DB.prepare("alter table workspace_router_later rename to workspace_router").run();
+    }
+  });
 });

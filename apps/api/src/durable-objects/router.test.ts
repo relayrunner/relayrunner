@@ -3260,7 +3260,7 @@ describe("Router: hosted providers that can't see the repo", () => {
 
     // Another default takes the jobs whose relay names no router, apart from the linked repo's.
     await env.DB.prepare(
-      `update workspace set metadata = '{"defaultRouter":"two"}' where id = 'w1'`,
+      `insert into workspace_router (workspace_id, default_router) values ('w1', 'two')`,
     ).run();
     expect(await router.route(groundboxJob)).toMatchObject({
       runner: "ubuntu-latest",
