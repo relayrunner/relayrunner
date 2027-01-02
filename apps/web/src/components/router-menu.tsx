@@ -9,7 +9,13 @@ import {
 } from "@relayrunner/runner-order";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
+import {
+  CheckIcon,
+  ChevronDownIcon,
+  ChevronRightIcon,
+  CopyIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
@@ -291,7 +297,7 @@ export function RouterSettings({
       <Dialog open={asking} onOpenChange={(next) => !pending && setAsking(next)}>
         <DialogContent aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle className="leading-snug break-words">
+            <DialogTitle className="leading-snug wrap-anywhere">
               {name ? `Delete ${name}?` : `Move ${repo} to Default?`}
             </DialogTitle>
           </DialogHeader>
@@ -416,15 +422,22 @@ function RenameRouter({
           className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
         >
           <DialogHeader>
-            <DialogTitle className="leading-snug break-words">
+            <DialogTitle className="leading-snug wrap-anywhere">
               Rename {name} to {to}?
             </DialogTitle>
           </DialogHeader>
           <div className="grid min-w-0 gap-4 text-sm">
-            <p className="break-words text-muted-foreground">
-              Jobs with <code>router: {name}</code> will fail until their workflow says{" "}
-              <code>router: {to}</code>.
-            </p>
+            <div className="flex items-start gap-2.5 rounded-lg border border-run-edge bg-run/15 px-3.5 py-3">
+              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
+              <div className="grid min-w-0 gap-1 wrap-anywhere">
+                <p className="font-medium">
+                  Jobs with <code>router: {name}</code> will fail
+                </p>
+                <p className="text-muted-foreground">
+                  Change their workflows to <code>router: {to}</code>.
+                </p>
+              </div>
+            </div>
             {uses.length > 0 && (
               <div className="grid min-w-0 gap-2">
                 <div className="flex items-center justify-between gap-3">
@@ -464,7 +477,12 @@ function RenameRouter({
             >
               Cancel
             </Button>
-            <Button type="button" disabled={pending || isPending} onClick={() => void rename()}>
+            <Button
+              type="button"
+              className="bg-run text-run-ink hover:bg-run/90"
+              disabled={pending || isPending}
+              onClick={() => void rename()}
+            >
               Rename router
             </Button>
           </DialogFooter>
