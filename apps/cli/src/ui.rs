@@ -67,6 +67,14 @@ pub fn can_ask() -> bool {
     !to_stderr() && std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+/// Someone may be watching: stdin, stdout or stderr is a terminal. False for a service, a cron job
+/// or a container without one.
+pub fn attended() -> bool {
+    std::io::stdin().is_terminal()
+        || std::io::stdout().is_terminal()
+        || std::io::stderr().is_terminal()
+}
+
 fn colored() -> bool {
     interactive() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
 }

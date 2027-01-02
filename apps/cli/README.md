@@ -46,6 +46,10 @@ gateway sends a new token every time `connect` comes online and the old one
 stops working, so a copy of `machine.json` from a backup or a synced dotfiles
 folder can't sign in as the machine.
 
+Without a terminal, such as in a service or a cron job, `connect` can't sign you
+in, so it exits with an error if the machine isn't signed in yet. Run
+`relayrunner login` first, as the same user.
+
 While it runs, the machine is online: it keeps a WebSocket open to the gateway,
 runs the jobs it's sent and prints what happens, including the
 repo each job is from. It reconnects on its own if the connection drops. Ctrl-C
