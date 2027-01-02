@@ -206,3 +206,62 @@ test("emails when GitHub stops listing a runner added from it, and stays quiet w
     "org-runner was removed on GitHub (Acme)",
   ]);
 });
+
+test("checks added runners only while the installation can read their scope", async () => {
+  const { env, send, githubRunners, workspace, sweep } = await setup();
+  const now = Date.now();
+  const id = workspace.installationId;
+  await env.DB.batch([
+    env.DB.prepare(
+      "insert into github_repository (id, installation_id, full_name, private, removed_at, github_state_at, created_at, updated_at) values (12345, ?1, 'acme/tool', true, ?2, ?2, ?2, ?2)",
+    ).bind(id, now),
+    ...[null, 12345].map((repo, i) =>
+      env.DB.prepare(
+        "insert into machine (id, workspace_id, name, os, arch, source, sharing, installation_id, github_runner_id, github_repository_id, created_at, updated_at) values (?1, ?2, 'box', 'linux', 'x64', 'github', 'anyone', ?3, ?4, ?5, ?6, ?6)",
+      ).bind("box-" + i, workspace.id, id, 42 + i, repo, now),
+    ),
+  ]);
+  githubRunners.mockResolvedValue({
+    runners: [
+      { id: 42, status: "online" },
+      { id: 43, status: "online" },
+    ],
+    checkedAt: now,
+  });
+  const check = async (minutes: number) => {
+    githubRunners.mockClear();
+    await sweep(new Date(now + minutes * MIN));
+  };
+  await check(0);
+  expect(githubRunners).toHaveBeenCalledExactlyOnceWith(
+    id,
+    { kind: "org", org: expect.any(String) },
+    expect.any(Number),
+  );
+
+  await env.DB.prepare("update github_repository set removed_at = null where id = 12345").run();
+  await env.DB.prepare("update github_installation set suspended_at = ?1 where id = ?2")
+    .bind(now, id)
+    .run();
+  await check(15);
+  expect(githubRunners).not.toHaveBeenCalled();
+  await env.DB.prepare(
+    "update github_installation set suspended_at = null, uninstalled_at = ?1 where id = ?2",
+  )
+    .bind(now, id)
+    .run();
+  await check(30);
+  expect(githubRunners).not.toHaveBeenCalled();
+
+  await env.DB.prepare("update github_installation set uninstalled_at = null where id = ?1")
+    .bind(id)
+    .run();
+  await check(45);
+  expect(githubRunners).toHaveBeenCalledTimes(2);
+  expect(githubRunners).toHaveBeenCalledWith(
+    id,
+    { kind: "repo", repo: "acme/tool" },
+    expect.any(Number),
+  );
+  expect(send).not.toHaveBeenCalled();
+});

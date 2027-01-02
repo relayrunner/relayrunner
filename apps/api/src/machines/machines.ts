@@ -729,6 +729,19 @@ export async function pausedByName(db: Db, machine: Machine) {
   return user?.name ?? null;
 }
 
+// The runner list and the health sweep both keep added runners visible when GitHub
+// access lapses. Only look up a repo in the installation that added the runner.
+export const addedRunnerRepo = and(
+  eq(schema.githubRepository.id, schema.machine.githubRepositoryId),
+  eq(schema.githubRepository.installationId, schema.machine.installationId),
+)!;
+
+export const runnerListAvailable = and(
+  isNull(schema.githubInstallation.uninstalledAt),
+  isNull(schema.githubInstallation.suspendedAt),
+  isNull(schema.githubRepository.removedAt),
+)!;
+
 /**
  * Where a runner added from GitHub is registered, read from its installation and repo rows: its
  * org, or its repo. Null when it isn't one, or the installation no longer sees its repo.
