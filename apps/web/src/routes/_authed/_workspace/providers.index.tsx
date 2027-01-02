@@ -14,9 +14,9 @@ import { useHistoryDrill } from "@/lib/history-link";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { DAY_MS } from "@/lib/job-times";
 import { providerColors } from "@/lib/provider-colors";
-import { useProviderApps } from "@/lib/provider-apps";
+import { prefetchProviderList } from "@/features/provider/setup";
 import { providerInfo } from "@/lib/provider-catalog";
-import { isOperator } from "@/lib/roles";
+import { canManage, isOperator } from "@/lib/roles";
 import { minutes } from "@/lib/usage";
 import { SetupChip } from "@/features/provider/connection";
 import { setupStatus, useProviderSetup } from "@/features/provider/setup";
@@ -82,6 +82,15 @@ const validateSearch = (search: Record<string, unknown>): ProvidersSearch => ({
 
 export const Route = createFileRoute("/_authed/_workspace/providers/")({
   validateSearch,
+  beforeLoad: ({ context: { current, flags }, cause }) => {
+    if (cause !== "enter") return;
+    prefetchProviderList(
+      current.workspace.id,
+      flags["provider-api"],
+      flags["provider-modal"],
+      canManage(current.role),
+    );
+  },
   loader: ({ location }) => {
     const search = validateSearch(location.search);
     return loadPage(overviewQuery(rangeOf(search), perOf(search)));
@@ -101,8 +110,16 @@ function ProvidersPage() {
   const setSearch = useSetSearch<ProvidersSearch>();
   const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
   const { current, user } = Route.useRouteContext();
-  const installed = useProviderApps(current.workspace.id);
-  const { setup } = useProviderSetup(current.workspace.id);
+  const modalOn = useFlag("provider-modal");
+  const apiOn = useFlag("provider-api");
+  const {
+    apps: installed,
+    setup,
+    modal,
+  } = useProviderSetup(current.workspace.id, {
+    modal: modalOn,
+    details: !apiOn,
+  });
   // Connected: the org installed the cloud's GitHub App, or a job ran on it in this range (GitHub
   // can't list a personal account's apps).
   const connected = useMemo(
@@ -111,15 +128,19 @@ function ProvidersPage() {
         ...(installed ?? []),
         ...overview.providers.map((p) => p.provider),
         // Modal connects with a token, not a GitHub App.
-        ...(setup?.modal?.connected ? ["modal"] : []),
+        ...(modal?.connected ? ["modal"] : []),
       ]),
-    [installed, overview, setup],
+    [installed, overview, modal],
   );
 
-  const modalOn = useFlag("provider-modal");
-  const apiOn = useFlag("provider-api");
   // Members can't read the balance: then the Balance chips stay unset and the heading shows none.
-  const { data: balance } = useQuery({ ...balanceQuery, enabled: apiOn });
+  const canReadBalance = apiOn && canManage(current.role);
+  const { data: funds } = useQuery({
+    ...balanceQuery,
+    enabled: canReadBalance,
+    refetchOnMount: false,
+  });
+  const balance = canReadBalance ? funds : undefined;
   const funded = (balance?.balanceMicros ?? 0) > 0;
   const methods = apiOn
     ? (id: string): ProviderMethodsState => {
@@ -128,7 +149,7 @@ function ProvidersPage() {
           m === "balance"
             ? funded
             : m === "byok"
-              ? id === "modal" && !!setup?.modal?.connected
+              ? id === "modal" && !!modal?.connected
               : connected.has(id),
         );
         return { on, set };
