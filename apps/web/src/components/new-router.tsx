@@ -35,19 +35,13 @@ type Start = { title: string; order?: RunnerOrder; preset?: RouterPreset };
 
 function Marks({ steps, className }: { steps: RunnerStep[]; className: string }) {
   return (
-    <span className="flex flex-wrap items-center gap-1">
+    <span className="flex flex-wrap items-center gap-[3px]">
       {steps.map((step, i) => (
         <ProviderMark key={i} provider={step.key} className={className} />
       ))}
     </span>
   );
 }
-
-// The runners a preset adds to what every workspace already has.
-const featured = ({ steps }: RouterPreset) => {
-  const clouds = steps.filter(({ key }) => key !== "machine" && key !== "github");
-  return clouds.length > 0 ? clouds : steps;
-};
 
 export function NewRouter({
   workspaceId,
@@ -175,7 +169,7 @@ function PresetCard({ preset, onClick }: { preset: RouterPreset; onClick: () => 
       )}
       onClick={onClick}
     >
-      <Marks steps={featured(preset)} className="size-6 rounded-md" />
+      <Marks steps={preset.steps} className="size-5 rounded-[5px]" />
       <span className="grid flex-1 content-start gap-0.5">
         <span className="font-mono font-medium">{preset.name}</span>
         <span className="text-muted-foreground">{preset.line}</span>
