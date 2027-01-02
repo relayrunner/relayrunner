@@ -11,6 +11,8 @@ export type OpenJob = {
   label: string | null;
   /** Whether a relay already picks its runner, so it only has to name this router. */
   routed: boolean;
+  /** Whether it ran as several legs, which can't share one relay. */
+  matrix: boolean;
 };
 
 export type OpenWorkflow = { workflow: string; jobs: OpenJob[] };
@@ -32,6 +34,7 @@ const ROUTE_SKILL_URL =
 export const SKILLS_INSTALL = "npx skills add relayrunner/relayrunner";
 // Ends both prompts: the skill for the details, and a nudge to install it so the next repo needs no prompt.
 const DETAILS = `Details: ${ROUTE_SKILL_URL}\n\nIf the RelayRunner skills aren't installed, suggest \`${SKILLS_INSTALL}\` for next time.`;
+const MATRIX_DOCS = "https://relayrunner.dev/docs/reference/relay-inputs#matrix-jobs";
 const BRANCH = "relayrunner/route-jobs";
 const PR_TITLE = "ci: route jobs through RelayRunner";
 // Jobs that ship something start unchecked: `init` skips most of them, and they're the ones a
@@ -64,7 +67,14 @@ export function openRepos(
       const relay = relayJobFor(job.name);
       const isRouted = relay !== null && routed.has(key(id, workflow, relay));
       if (using.has(key(id, workflow, job.name)) || (isRouted && !router)) return [];
-      return [{ name: job.name, label: isRouted ? null : job.label, routed: isRouted }];
+      return [
+        {
+          name: job.name,
+          label: isRouted ? null : job.label,
+          routed: isRouted,
+          matrix: job.legs > 1,
+        },
+      ];
     });
     if (open.length === 0) continue;
     const seen = busy.get(id) ?? {
@@ -155,6 +165,7 @@ export function workflowChange(workflows: OpenWorkflow[], router?: string): Chan
           keep("    with:"),
           ...(router ? [add(`      router: ${router}`)] : []),
         ];
+      if (job.matrix) return [...gap, keep(`  # ${job.name} is a matrix: ${MATRIX_DOCS}`)];
       return [
         ...gap,
         add(`  relay-${id}:`),

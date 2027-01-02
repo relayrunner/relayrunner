@@ -94,7 +94,7 @@ test("offers every job that isn't on a named router yet", () => {
   expect(names(repos)).toContain("acme/site");
   const app = repos.find((repo) => repo.id === 1);
   expect(app?.workflows).toEqual([
-    { workflow: "CI", jobs: [{ name: "test", label: null, routed: true }] },
+    { workflow: "CI", jobs: [{ name: "test", label: null, routed: true, matrix: false }] },
   ]);
   // Found by its name on GitHub, which isn't its id in the file.
   const api = repos.find((repo) => repo.id === 3);
@@ -133,7 +133,12 @@ test("names the picked jobs in the prompts", () => {
 });
 
 test("writes a relay for a job without one, and only the router for one with", () => {
-  const job = (name: string, label: string | null, routed = false) => ({ name, label, routed });
+  const job = (name: string, label: string | null, routed = false) => ({
+    name,
+    label,
+    routed,
+    matrix: false,
+  });
   const change = workflowChange(
     [{ workflow: "CI", jobs: [job("build", "macos-15"), job("lint", null, true)] }],
     "macos",
@@ -159,9 +164,18 @@ jobs:
       router: macos`);
 });
 
+test("points a matrix without a relay to its docs, since its legs can't share one", () => {
+  const api = openRepos(routerSetup(), RELAYS, [], undefined)[0]!;
+  const change = workflowChange(pickedFrom(api, new Set(['["CI","e2e"]'])));
+  expect(change.every(({ kind }) => kind === " ")).toBe(true);
+  expect(changeText(change)).toContain("# e2e is a matrix: https://relayrunner.dev/docs/");
+});
+
 test("keeps the arch and size a job's old label asked for", () => {
   const shape = (label: string) =>
-    workflowChange([{ workflow: "CI", jobs: [{ name: "test", label, routed: false }] }])
+    workflowChange([
+      { workflow: "CI", jobs: [{ name: "test", label, routed: false, matrix: false }] },
+    ])
       .map(({ text }) => text.trim())
       .filter((text) => /^(os|arch|cpus|router):/.test(text));
   expect(shape("ubuntu-latest")).toEqual(["os: linux"]);

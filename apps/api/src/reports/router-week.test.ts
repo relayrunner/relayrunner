@@ -234,6 +234,20 @@ describe("router week", () => {
     const old = ORIGIN - 5 * DAY_MS;
     await route(90, "relay-publish", { createdAt: new Date(old + 2_000) });
     await route(91, "relay-smoke", { createdAt: new Date(old + 2_000), router: "lite" });
+    // Another workflow's relay of the same name, right after.
+    await route(92, "relay-publish", { createdAt: new Date(old + 5_000), router: "lite" });
+    await db.insert(schema.workflowRun).values({
+      id: 92,
+      runAttempt: 1,
+      installationId: installation,
+      repositoryId: APP,
+      repositoryFullName: "acme/app",
+      workflowName: "Nightly",
+      event: "schedule",
+      headSha: "abc",
+      status: "completed",
+      githubUpdatedAt: new Date(old),
+    });
     const inUses = { installationId: installation };
     for (const row of [
       timing(101, 0, { ...inUses, name: "test (node 24)", labels: ["rr-a"] }),

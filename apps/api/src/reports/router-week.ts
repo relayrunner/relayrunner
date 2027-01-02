@@ -28,6 +28,7 @@ import { unroutableReport } from "./unroutable.ts";
 const decision = schema.routeDecision;
 const relay = schema.routeDecisionRelay;
 const auto = schema.autoJob;
+const run = schema.workflowRun;
 
 /** Which order's jobs: a router config's, one repo's, or with neither the workspace's. */
 export interface RouterScope {
@@ -104,6 +105,9 @@ async function lastUsed(db: Db, workspaceId: string, { router, repo }: RouterSco
         and ${decision.createdAt} between ${auto.lastSeenAt} - ${PICK_BEFORE_MS}
           and ${auto.lastSeenAt} + ${PICK_AFTER_MS}
         and ${decision.repositoryId} = ${auto.repositoryId}
+        -- Another workflow's relay can have the same name.
+        and not exists (select 1 from ${run}
+          where ${run.id} = ${decision.runId} and ${run.workflowName} <> ${auto.workflow})
         and (${relay.job} = ${auto.relayJob} or ${relay.job} like ${auto.relayJob} || ' (%')
       order by ${decision.createdAt} desc limit 1), ${router ? sql`false` : sql`true`}) as used
     from ${auto}
