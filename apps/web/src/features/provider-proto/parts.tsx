@@ -1,9 +1,13 @@
 // Prototype: the facts under a provider's name, and what its page shows before any job ran there.
 import { BASE_BOOK, type CatalogRow, limitLines, providerPlans } from "@relayrunner/providers";
 import { minuteText } from "@relayrunner/providers/runner-table";
+import { Link } from "@tanstack/react-router";
+import { ArrowUpRightIcon } from "lucide-react";
+import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import type { Fact } from "@/features/provider/facts";
 import type { Comparison } from "@/features/provider/machines";
+import { providerInfo } from "@/lib/provider-catalog";
 
 const NAMES = {
   linux: "Linux",
@@ -62,30 +66,88 @@ export function comparisons(catalog: CatalogRow[]): Map<string, Comparison> {
   );
 }
 
-/** The same facts, with the first way to connect as a button while nothing is connected. */
-export function withConnectButton(
-  facts: Fact[],
-  provider: string,
-  manager: boolean,
-  onManage: () => void,
-): Fact[] {
-  const ways = facts.filter(({ key }) => ["subscription", "byok", "balance"].includes(key));
-  const [first] = ways;
-  if (!first || ways.some((fact) => fact.done)) return facts;
-  const url = providerPlans(provider)?.connectUrl;
-  const action =
-    first.key === "subscription" && url ? (
-      <Button asChild size="sm">
-        <a href={url} target="_blank" rel="noreferrer">
-          Connect
-        </a>
-      </Button>
-    ) : (
-      manager && (
-        <Button size="sm" onClick={onManage}>
-          Connect
+const waysIn = (facts: Fact[]) =>
+  facts.filter(({ key }) => key === "subscription" || key === "byok" || key === "balance");
+
+/** Nothing pays for it yet. RelayRunner's own account runs some, with nothing to connect. */
+export const needsConnecting = (facts: Fact[]) => {
+  const ways = waysIn(facts);
+  return ways.length > 0 && !ways.some((fact) => fact.done);
+};
+
+/** The one thing to do next before jobs can run there: connect it, then put it in the Router. */
+export function NextStep({
+  provider,
+  facts,
+  manager,
+  onManage,
+}: {
+  provider: string;
+  facts: Fact[];
+  manager: boolean;
+  onManage: () => void;
+}) {
+  const { name, setup } = providerInfo(provider);
+  const connectUrl = providerPlans(provider)?.connectUrl;
+  const router = facts.find(({ key }) => key === "router");
+  if (needsConnecting(facts)) {
+    const buttons = waysIn(facts).flatMap(({ key }, i) => {
+      const variant = i ? "outline" : "default";
+      if (key === "subscription")
+        return connectUrl ? (
+          <Button key={key} asChild variant={variant}>
+            <a href={connectUrl} target="_blank" rel="noreferrer">
+              Connect
+              <ArrowUpRightIcon aria-hidden />
+            </a>
+          </Button>
+        ) : (
+          []
+        );
+      if (!manager) return [];
+      return key === "byok" ? (
+        <Button key={key} variant={variant} onClick={onManage}>
+          Add your key
         </Button>
-      )
+      ) : (
+        <Button key={key} asChild variant={variant}>
+          <Link to="/billing">Add funds</Link>
+        </Button>
+      );
+    });
+    return (
+      <StepCard title={`Connect ${name}`} text={setup}>
+        {buttons}
+      </StepCard>
     );
-  return facts.map((fact) => (fact === first ? { ...fact, action } : fact));
+  }
+  if (!router || router.done) return null;
+  return (
+    <StepCard title={`Add ${name} to your router`} text={router.value}>
+      <Button asChild>
+        <Link to="/router">Open Router</Link>
+      </Button>
+    </StepCard>
+  );
+}
+
+function StepCard({
+  title,
+  text,
+  children,
+}: {
+  title: string;
+  text: string | null | undefined;
+  children: ReactNode;
+}) {
+  return (
+    <section className="flex flex-wrap items-center gap-x-6 gap-y-4 rounded-xl border bg-card p-5">
+      {/* On a phone the buttons drop under the text rather than squeezing it. */}
+      <div className="grid min-w-60 flex-1 gap-1">
+        <h2 className="font-semibold">{title}</h2>
+        {text && <p className="text-sm text-muted-foreground">{text}</p>}
+      </div>
+      <div className="flex flex-wrap gap-2">{children}</div>
+    </section>
+  );
 }

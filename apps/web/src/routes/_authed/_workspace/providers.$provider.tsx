@@ -34,7 +34,12 @@ import {
   type ProviderReport,
   reportCatalog,
 } from "@/lib/providers";
-import { comparisons, Highlights, withConnectButton } from "@/features/provider-proto/parts";
+import {
+  comparisons,
+  Highlights,
+  needsConnecting,
+  NextStep,
+} from "@/features/provider-proto/parts";
 import { SystemPicker, TrendCard, usePlatform } from "@/features/provider-proto/performance";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { canManage } from "@/lib/roles";
@@ -175,8 +180,6 @@ function ProviderBody({
   const proto = search.v !== "today";
   const bench = usePlatform(provider);
   const starting = proto && notSetUp;
-  const shownFacts = starting ? withConnectButton(facts, provider, manager, openConnection) : facts;
-  const connection = <ConnectionFacts facts={shownFacts} onManage={openConnection} />;
   // Only before any job ran here: beside your own numbers, a benchmark reads as yours.
   const performance = starting && bench.systems.length > 0 && (
     <Section title="Benchmarks vs GitHub" aside={<SystemPicker {...bench} />}>
@@ -239,8 +242,12 @@ function ProviderBody({
           )}
           {starting ? (
             <>
-              {/* One column: connecting it shouldn't wait under everything else. */}
-              <div className="text-sm @min-[60rem]/provider:hidden">{connection}</div>
+              <NextStep
+                provider={provider}
+                facts={facts}
+                manager={manager}
+                onManage={openConnection}
+              />
               {performance}
             </>
           ) : notSetUp ? (
@@ -294,10 +301,12 @@ function ProviderBody({
           )}
         </div>
 
-        <aside className="grid gap-6 text-sm @min-[60rem]/provider:sticky @min-[60rem]/provider:top-8">
-          <SectionBoundary>
-            <div className={cn(starting && "@max-[60rem]/provider:hidden")}>{connection}</div>
-          </SectionBoundary>
+        <aside className="grid gap-6 [&>:first-child]:border-t-0 [&>:first-child]:pt-0 text-sm @min-[60rem]/provider:sticky @min-[60rem]/provider:top-8">
+          {!(starting && needsConnecting(facts)) && (
+            <SectionBoundary>
+              <ConnectionFacts facts={facts} onManage={openConnection} />
+            </SectionBoundary>
+          )}
           <Plans provider={provider} />
           <ProviderLinks provider={provider} />
         </aside>
