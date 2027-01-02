@@ -48,6 +48,7 @@ That's what you want: the laptop when it's free, GitHub otherwise.
 
 - **While you work**, jobs you push run on the laptop. The `connect` terminal shows each one.
 - **When the laptop is busy** with as many jobs as it runs at once, the next one goes to GitHub, so a long test run never blocks a quick lint.
+- **If you step away** during a job, a Mac with its lid open stays awake until the job ends. The screen can still turn off.
 - **When the lid closes** or you stop `connect`, jobs go to GitHub, with nothing to change.
 - **A job running at that moment** stops with the laptop. Use **Re-run all jobs** to send it to GitHub, or **Re-run failed jobs** to run it on the laptop again once it's back. With [automatic retries](/docs/concepts/routing#automatic-retries) on, the Router re-runs it for you.
 

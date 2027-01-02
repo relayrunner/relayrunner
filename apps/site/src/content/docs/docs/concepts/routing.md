@@ -177,7 +177,7 @@ The job that needs the relay doesn't start. Re-run it once a machine is back, or
 
 ## When a machine goes away mid-job
 
-Routing happens before a job starts. If you stop `relayrunner connect` or the machine sleeps while a job is running, that job fails, the same as on any self-hosted runner. Turn on [automatic retries](#automatic-retries) to have the Router re-run it, or see [Re-running a job](#re-running-a-job).
+Routing happens before a job starts. If you stop `relayrunner connect` or the machine sleeps while a job is running, that job fails, the same as on any self-hosted runner. A Mac doesn't go to sleep by itself during a job, but closing its lid still puts it to sleep. Turn on [automatic retries](#automatic-retries) to have the Router re-run it, or see [Re-running a job](#re-running-a-job).
 
 To take a machine out of rotation without cutting off a running job, [pause it](/docs/runners/self-hosted#pause) first.
 

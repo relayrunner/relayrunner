@@ -241,8 +241,10 @@ impl Conn {
             let _ = report_tx.send(FromJob::Update(u, slot));
         });
         let job = (self.options.run_job)(run, slot, report);
+        let awake = crate::awake::hold();
         tokio::spawn(async move {
             job.await;
+            drop(awake);
             let _ = tx.send(FromJob::Done(slot));
         });
         self.status()

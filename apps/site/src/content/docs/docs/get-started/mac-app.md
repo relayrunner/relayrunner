@@ -25,6 +25,8 @@ Click the robot head in the menu bar and turn RelayRunner on. The first time, it
 
 While it's on, the Mac takes jobs, each in its own Linux VM. The head is faded while the Mac isn't taking jobs and shows a dot while a job runs.
 
+Your Mac stays awake until its running jobs end, though the screen can still turn off. Closing the lid still puts it to sleep, which stops the job.
+
 ### The menu
 
 The menu has a switch to turn the Mac on and off, with a line beside it that says what it's doing: waiting for jobs, how many are running and waiting, or when a pause ends.
