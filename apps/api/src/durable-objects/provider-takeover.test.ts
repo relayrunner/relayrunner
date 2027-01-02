@@ -118,6 +118,7 @@ describe("ProviderTakeover", () => {
       "insert into route_decision (workspace_id, repository_id, run_id, run_attempt, pick_job_id, step, runner, skipped, not_in_order, machine, github, hosted, created_at) values ('w1', 1, 9, 1, 'relay-a', 'groundbox', 'groundbox-2vcpu', '[]', '[]', '[]', '[]', '{}', ?1)",
     ])
       await testEnv.DB.prepare(sql).bind(now).run();
+    const groups = new Map<string, InstanceType<typeof ProviderTakeover>>();
     env = {
       ...testEnv,
       ROUTER: {
@@ -130,7 +131,12 @@ describe("ProviderTakeover", () => {
         }),
       },
       PROVIDER_TAKEOVER: {
-        getByName: (name: string) => ({ start: (w: unknown) => startTakeover(name, w) }),
+        getByName: (name: string) => {
+          if (!name.startsWith("failed:")) return { start: (w: unknown) => startTakeover(name, w) };
+          if (!groups.has(name))
+            groups.set(name, new ProviderTakeover(memoryState().ctx as never, env));
+          return groups.get(name);
+        },
       },
     } as unknown as Env;
     state = memoryState();
@@ -172,6 +178,33 @@ describe("ProviderTakeover", () => {
     expect(github.rerunJob).toHaveBeenCalledWith("ghs_test", "acme/app", 41);
     const retry = await env.DB.prepare("select kind, runner, status from job_retry").first();
     expect(retry).toEqual({ kind: "provider_missed", runner: "other", status: "requested" });
+  });
+
+  test("waits for a competing attempt to appear after GitHub refuses a relay re-run", async () => {
+    await takeover.start(work);
+    github.workflowJobRunner.mockResolvedValue({ status: "queued", runnerName: null });
+    await takeover.alarm();
+    github.runAttemptStatus.mockResolvedValue("completed");
+    github.rerunJob.mockResolvedValue("403: The workflow run is already running");
+    await takeover.alarm();
+    expect(await env.DB.prepare("select status from job_retry").first()).toEqual({
+      status: "failed",
+    });
+    await state.ctx.storage.deleteAlarm();
+    await takeover.alarm();
+    expect(state.alarm()).not.toBeNull();
+    github.currentRunAttempt.mockResolvedValue(2);
+    await takeover.alarm();
+    expect(state.data.get("work")).toMatchObject({ runAttempt: 2 });
+    github.workflowJobRunner.mockResolvedValue({
+      status: "completed",
+      runnerName: "relayrunner-move-42",
+    });
+    github.attemptJobs.mockResolvedValue([
+      { id: 60, run_attempt: 2, name: "test", runner_name: "new" },
+    ]);
+    await takeover.alarm();
+    expect(github.rerunJob).toHaveBeenCalledOnce();
   });
 
   test("stops without an error when the run was deleted before its re-run", async () => {
@@ -1401,6 +1434,57 @@ describe("ProviderTakeover", () => {
         // Ended on purpose, by its own takeover.
         { id: 50, run_attempt: 1, name: "build", runner_name: "relayrunner-move-50" },
       ]);
+    });
+
+    test("shares one request when two takeovers see the same completed attempt", async () => {
+      const other = new ProviderTakeover(memoryState().ctx as never, env);
+      await other.start({ ...mistaken, jobId: 77, jobName: "lint" });
+      github.attemptJobs.mockResolvedValue([
+        { id: 42, run_attempt: 1, name: "test", runner_name: "relayrunner-move-77" },
+        { id: 77, run_attempt: 1, name: "lint", runner_name: "relayrunner-move-42" },
+      ]);
+      github.rerunFailedJobs.mockResolvedValue(null);
+      await Promise.all([takeover.alarm(), other.alarm()]);
+      expect(github.rerunFailedJobs).toHaveBeenCalledExactlyOnceWith("ghs_test", "acme/app", 9);
+      expect(github.rerunJob).not.toHaveBeenCalled();
+    });
+
+    test("keeps the accepted group request across a restart and forgets a rate limit", async () => {
+      const group = memoryState();
+      const coordinator = () => new ProviderTakeover(group.ctx as never, env);
+      const first = coordinator();
+      github.rerunFailedJobs
+        .mockRejectedValueOnce(new GitHubRateLimitError("limit", undefined, 600))
+        .mockResolvedValue(null);
+      expect(await first.rerunGroup(work)).toEqual({ waitMs: 600_000 });
+      expect(await first.rerunGroup(work)).toEqual({ requestedBy: 42 });
+      expect(await coordinator().rerunGroup({ ...work, jobId: 77 })).toEqual({ requestedBy: 42 });
+      expect(github.rerunFailedJobs).toHaveBeenCalledTimes(2);
+    });
+
+    test("doesn't re-run the failed jobs of a newer attempt", async () => {
+      github.currentRunAttempt.mockResolvedValue(2);
+      expect(await takeover.rerunGroup(work)).toEqual({ current: 2 });
+      expect(github.rerunFailedJobs).not.toHaveBeenCalled();
+    });
+
+    test("polls a stale attempt a bounded number of times without posting again", async () => {
+      github.rerunJob.mockResolvedValue("403: This workflow is already running");
+      await takeover.alarm();
+      for (let i = 0; i < 3; i++) {
+        expect(state.alarm()).not.toBeNull();
+        await state.ctx.storage.deleteAlarm();
+        await takeover.alarm();
+      }
+      expect(state.alarm()).toBeNull();
+      expect(github.rerunJob).toHaveBeenCalledOnce();
+    });
+
+    test("doesn't poll after a permission refusal", async () => {
+      github.rerunJob.mockResolvedValue("403: Resource not accessible by integration");
+      await state.ctx.storage.deleteAlarm();
+      await takeover.alarm();
+      expect(state.alarm()).toBeNull();
     });
 
     test("leaves the jobs their own takeover ended", async () => {
