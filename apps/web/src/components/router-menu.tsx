@@ -7,14 +7,7 @@ import {
 } from "@relayrunner/runner-order";
 import { useQueries } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import {
-  CheckIcon,
-  ChevronDownIcon,
-  ChevronRightIcon,
-  EllipsisIcon,
-  PencilIcon,
-  Trash2Icon,
-} from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
@@ -32,7 +25,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
-import { getRouterConfigOrder, getRunnerOrder, saveRunnerOrder } from "@/lib/runner-order";
+import {
+  getRouterConfigOrder,
+  getRunnerOrder,
+  removeRouterConfig,
+  saveRunnerOrder,
+} from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
 
 /** The runners an order tries, first to last. */
@@ -170,30 +168,6 @@ export function RemoveFallback({
   );
 }
 
-/** What can be done to the router on show, besides its runners. */
-export function RouterActions({ name, onRename }: { name: string; onRename: () => void }) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="icon" className="size-8 shrink-0 text-muted-foreground">
-          <EllipsisIcon aria-hidden />
-          <span className="sr-only">{name} options</span>
-        </Button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-40">
-        <DropdownMenuItem onSelect={onRename}>
-          <PencilIcon aria-hidden />
-          Rename
-        </DropdownMenuItem>
-        <DropdownMenuItem variant="destructive">
-          <Trash2Icon aria-hidden />
-          Delete
-        </DropdownMenuItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}
-
 const nameError = (text: string, taken: string[]) => {
   if (!text.trim()) return null;
   const name = routerNameOf(text);
@@ -201,60 +175,93 @@ const nameError = (text: string, taken: string[]) => {
   return taken.includes(name) ? `There's already a router named ${name}.` : null;
 };
 
-export function RenameRouter({
+/** In the settings panel: the router on show's name, and deleting it. */
+export function RouterSettings({
+  workspaceId,
   name,
   taken,
-  onClose,
+  onDeleted,
 }: {
+  workspaceId: string;
   name: string;
   taken: string[];
-  onClose: () => void;
+  onDeleted: () => void;
 }) {
+  const router = useRouter();
   const [text, setText] = useState(name);
+  const [deleting, setDeleting] = useState(false);
   const error = nameError(
     text,
     taken.filter((each) => each !== name),
   );
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent aria-describedby={undefined}>
-        <form
-          className="grid gap-5"
-          onSubmit={(event) => {
-            event.preventDefault();
-            onClose();
-          }}
+    <section aria-label={name} className="grid gap-4 rounded-xl border px-4 py-4 text-sm">
+      <form className="grid gap-2" onSubmit={(event) => event.preventDefault()}>
+        <label htmlFor="router-name" className="font-medium">
+          Name
+        </label>
+        <div className="flex gap-2">
+          <Input
+            id="router-name"
+            className="min-w-0 flex-1 font-mono"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={!text.trim() || text === name || !!error}
+          >
+            Rename
+          </Button>
+        </div>
+        <p className={cn("text-muted-foreground", error && "text-destructive")}>
+          {error ?? (
+            <>
+              After a rename, <code className="break-words">router: {name}</code> keeps working.
+            </>
+          )}
+        </p>
+      </form>
+      <div className="flex items-center justify-between gap-3 border-t pt-4">
+        <span className="font-medium">Delete router</span>
+        <Button
+          type="button"
+          variant="outline"
+          className="text-destructive hover:text-destructive"
+          onClick={() => setDeleting(true)}
         >
+          Delete
+        </Button>
+      </div>
+      <Dialog open={deleting} onOpenChange={setDeleting}>
+        <DialogContent aria-describedby={undefined}>
           <DialogHeader>
-            <DialogTitle>Rename {name}</DialogTitle>
+            <DialogTitle className="leading-snug break-words">Delete {name}?</DialogTitle>
           </DialogHeader>
-          <label className="grid gap-2 text-sm font-medium">
-            Name
-            <Input
-              className="font-mono"
-              value={text}
-              onChange={(event) => setText(event.target.value)}
-            />
-          </label>
-          <p className={cn("text-sm text-muted-foreground", error && "text-destructive")}>
-            {error ?? (
-              <>
-                Workflows with <code className="whitespace-nowrap">router: {name}</code> keep
-                working.
-              </>
-            )}
+          <p className="text-sm text-muted-foreground">
+            Jobs with <code className="break-words">router: {name}</code> will fail until their
+            workflow names another router.
           </p>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
+            <Button type="button" variant="outline" onClick={() => setDeleting(false)}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!text.trim() || text === name || !!error}>
-              Rename
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={() =>
+                void removeRouterConfig(workspaceId, name)
+                  .then(() => router.invalidate())
+                  .then(onDeleted)
+              }
+            >
+              Delete router
             </Button>
           </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        </DialogContent>
+      </Dialog>
+    </section>
   );
 }
 

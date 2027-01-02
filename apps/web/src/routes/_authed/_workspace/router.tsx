@@ -7,13 +7,7 @@ import { PlusIcon, RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-rea
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
-import {
-  NewRouter,
-  RemoveFallback,
-  RenameRouter,
-  RouterActions,
-  RouterMenu,
-} from "@/components/router-menu";
+import { NewRouter, RemoveFallback, RouterMenu, RouterSettings } from "@/components/router-menu";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 type OrderPick = { repo?: string; router?: string };
@@ -189,7 +183,6 @@ function RouterPage() {
   const auto = useAutoJobs(current.workspace.id);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [renaming, setRenaming] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
@@ -207,7 +200,6 @@ function RouterPage() {
               onPick={(name) => pickOrder({ router: name })}
             />
           </h1>
-          {routerName && <RouterActions name={routerName} onRename={() => setRenaming(true)} />}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
@@ -231,9 +223,6 @@ function RouterPage() {
             pickOrder({ router: name });
           }}
         />
-      )}
-      {renaming && routerName && (
-        <RenameRouter name={routerName} taken={routerConfigs} onClose={() => setRenaming(false)} />
       )}
       <div className="grid gap-4">
         <SectionBoundary>
@@ -309,6 +298,26 @@ function RouterPage() {
         <SheetContent aria-describedby={undefined} className="sm:max-w-md">
           <div className="grid gap-4 px-5 py-5 sm:px-6">
             <SheetTitle>Router settings</SheetTitle>
+            {routerName && (
+              <>
+                <h3 className="text-sm font-medium break-words text-muted-foreground">
+                  {routerName}
+                </h3>
+                <RouterSettings
+                  key={routerName}
+                  workspaceId={current.workspace.id}
+                  name={routerName}
+                  taken={routerConfigs}
+                  onDeleted={() => {
+                    setSettingsOpen(false);
+                    pickOrder({});
+                  }}
+                />
+              </>
+            )}
+            <h3 className="mt-2 text-sm font-medium text-muted-foreground first-of-type:mt-0">
+              All routers
+            </h3>
             {!editable && (
               <p className="text-sm text-muted-foreground">Owners and admins can change these.</p>
             )}
