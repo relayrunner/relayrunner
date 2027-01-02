@@ -22,3 +22,8 @@ test.each(["free-minutes", "budget"])("%s can't run past its limits unseen", (na
   );
   expect(open).toEqual([]);
 });
+
+test("only budget sets dollar limits", () => {
+  const limited = ROUTER_PRESETS.filter(({ steps }) => steps.some((step) => "spendLimit" in step));
+  expect(limited.map(({ name }) => name)).toEqual(["budget"]);
+});

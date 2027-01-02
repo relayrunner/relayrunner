@@ -26,15 +26,12 @@ const MACHINE: RunnerStep = { key: "machine" };
 const GITHUB: RunnerStep = { key: "github" };
 const GITHUB_INCLUDED: RunnerStep = { key: "github", limit: { percent: 100 } };
 
+/** Runners with no limit of their own. */
+const uncapped = (...keys: HostedProviderId[]) => keys.map((key) => ({ key }) as RunnerStep);
+
 /** Each runner up to `usd` a month. */
 const upTo = (usd: number, ...keys: HostedProviderId[]) =>
   keys.map((key) => ({ key, spendLimit: { usd } }) as RunnerStep);
-
-/** Each runner up to $50 a month, except the last, which takes what's left. */
-const ranked = (...keys: HostedProviderId[]) => [
-  ...upTo(50, ...keys.slice(0, -1)),
-  { key: keys.at(-1)! } as RunnerStep,
-];
 
 // Skipped while its usage can't be read, so a job can't run past the free minutes unseen.
 const freeMinutes = (
@@ -64,7 +61,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "The smallest bill",
     group: "Cost",
     best: "Up to 58× cheaper",
-    steps: [MACHINE, ...ranked("heaven", "homemade", "instabox", "celesto", "jog"), GITHUB],
+    steps: [MACHINE, ...uncapped("heaven", "homemade", "instabox", "celesto", "jog"), GITHUB],
     notes: {
       heaven: "58× cheaper",
       homemade: "35× cheaper",
@@ -78,7 +75,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Fast and cheap",
     group: "Cost",
     best: "2× faster, 7× cheaper",
-    steps: [MACHINE, ...ranked("heaven", "checklane", "jog"), GITHUB],
+    steps: [MACHINE, ...uncapped("heaven", "checklane", "jog"), GITHUB],
     notes: {
       heaven: "2.1× faster, 58× cheaper",
       checklane: "2.0× faster, 7.5× cheaper",
@@ -98,7 +95,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "TypeScript, tests and linting",
     group: "Stack",
     best: "Up to 2.1× faster",
-    steps: [MACHINE, ...ranked("namespace", "starsling", "avrea", "luxor"), GITHUB],
+    steps: [MACHINE, ...uncapped("namespace", "starsling", "avrea", "luxor"), GITHUB],
     notes: {
       namespace: "2.1× faster",
       starsling: "2.0× faster",
@@ -111,7 +108,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Type checks, Ruff and pytest",
     group: "Stack",
     best: "Up to 2.5× faster",
-    steps: [MACHINE, ...ranked("avrea", "namespace", "checklane", "luxor"), GITHUB],
+    steps: [MACHINE, ...uncapped("avrea", "namespace", "checklane", "luxor"), GITHUB],
     notes: {
       avrea: "2.5× faster",
       namespace: "2.4× faster",
@@ -124,7 +121,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Image builds",
     group: "Stack",
     best: "Up to 3× faster",
-    steps: [...ranked("blacksmith", "luxor", "avrea", "checklane"), GITHUB],
+    steps: [...uncapped("blacksmith", "luxor", "avrea", "checklane"), GITHUB],
     notes: {
       blacksmith: "3.0× faster",
       luxor: "2.9× faster",
@@ -137,7 +134,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Rust, C and C++",
     group: "Stack",
     best: "Up to 2.6× faster",
-    steps: [MACHINE, ...ranked("namespace", "starsling", "luxor", "avrea"), GITHUB],
+    steps: [MACHINE, ...uncapped("namespace", "starsling", "luxor", "avrea"), GITHUB],
     notes: {
       namespace: "2.6× faster",
       starsling: "2.6× faster",
@@ -152,7 +149,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     best: "Up to 5.7× faster",
     mac: true,
     // By what a run costs, as they're about as fast as each other.
-    steps: [MACHINE, ...ranked("groundbox", "tuist", "instabox", "avrea"), GITHUB],
+    steps: [MACHINE, ...uncapped("groundbox", "tuist", "instabox", "avrea"), GITHUB],
     notes: {
       groundbox: "5.7× faster",
       tuist: "5.0× faster",
@@ -165,7 +162,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Arm servers and images",
     group: "Platform",
     best: "Up to 1.7× faster",
-    steps: [...ranked("warpbuild", "depot", "flamewill"), GITHUB],
+    steps: [...uncapped("warpbuild", "depot", "flamewill"), GITHUB],
     notes: { warpbuild: "1.7× faster", depot: "1.4× faster", flamewill: "1.3× faster" },
   },
   {
@@ -173,14 +170,14 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Coding agents' pull requests",
     group: "Job",
     best: "Up to 7.5× cheaper",
-    steps: [MACHINE, GITHUB_INCLUDED, ...upTo(20, "boat", "checklane", "ubicloud")],
+    steps: [MACHINE, GITHUB_INCLUDED, ...uncapped("boat", "checklane", "ubicloud")],
     notes: { boat: "7.4× cheaper", checklane: "7.5× cheaper", ubicloud: "4.5× cheaper" },
   },
   {
     name: "release",
     line: "Deploys that can't wait",
     group: "Job",
-    steps: [GITHUB_INCLUDED, ...upTo(50, "blacksmith")],
+    steps: [GITHUB_INCLUDED, ...uncapped("blacksmith")],
   },
   {
     name: "lite",
