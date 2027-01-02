@@ -45,7 +45,7 @@ import {
   underCaps,
   type WorkflowRunMessage,
 } from "./retries.ts";
-import { relayNameOf } from "./route-decisions.ts";
+import { askedRouter, relayNameOf } from "./route-decisions.ts";
 import { jobRunnerOrder } from "./runner-orders.ts";
 
 const table = schema.jobRetry;
@@ -321,7 +321,7 @@ function runDecisions(db: Db, repositoryId: number, runId: number, runAttempt: n
       runner: pick.runner,
       runAttempt: pick.runAttempt,
       pickJobId: pick.pickJobId,
-      router: pick.router,
+      router: askedRouter,
       skipped: pick.skipped,
       machine: pick.machine,
       github: pick.github,
