@@ -45,7 +45,13 @@ export function RouterUses({
   installed,
   onChange,
   onUse,
+  fallback,
+  noteOf,
 }: {
+  /** The repo whose jobs use this router when their workflow names none, and how to stop that. */
+  fallback?: { repo: string; onRemove: () => void };
+  /** Where a job's router comes from. */
+  noteOf?: (use: RouterUse, job: RouterUseJob) => string | undefined;
   /** Undefined while it loads. */
   week: RouterWeek | undefined;
   /** The workspace's auto jobs, which hold each job's settings. */
@@ -104,6 +110,19 @@ export function RouterUses({
           </Button>
         )}
       </div>
+      {fallback && (
+        <div className="flex items-center gap-3 border-t px-4 py-2.5 text-[13px]">
+          <p className="min-w-0 flex-1 break-words">
+            <span className="font-medium">{fallback.repo}</span>{" "}
+            <span className="text-muted-foreground">
+              jobs use this router when their workflow doesn't name one
+            </span>
+          </p>
+          <Button size="xs" variant="outline" onClick={fallback.onRemove}>
+            Remove
+          </Button>
+        </div>
+      )}
       {!week && <div className="h-40 border-t" />}
       {uses.length > 0 && (
         <div className={cn(ROW, "border-t py-2 text-xs text-muted-foreground max-sm:hidden")}>
@@ -122,6 +141,7 @@ export function RouterUses({
           steps={steps}
           installed={installed}
           onChange={onChange}
+          noteOf={noteOf}
         />
       ))}
       {search && shown.length === 0 && (
@@ -153,7 +173,9 @@ function UseRow({
   steps,
   installed,
   onChange,
+  noteOf,
 }: {
+  noteOf?: (use: RouterUse, job: RouterUseJob) => string | undefined;
   use: RouterUse;
   byId: Map<number, AutoJob>;
   steps: RunnerKey[];
@@ -232,6 +254,7 @@ function UseRow({
               <JobRow
                 key={job.name}
                 job={job}
+                note={noteOf?.(use, job)}
                 file={use.file ?? use.workflow}
                 settings={settings}
                 steps={allowed(steps)}
@@ -253,6 +276,7 @@ const JOB_ROW =
 
 function JobRow({
   job,
+  note,
   file,
   settings,
   steps,
@@ -260,6 +284,7 @@ function JobRow({
   onChange,
 }: {
   job: RouterUseJob;
+  note?: string;
   file: string;
   /** Undefined for a job whose relay isn't known: its workflow file decides. */
   settings: AutoJob | undefined;
@@ -275,6 +300,7 @@ function JobRow({
         <span className="truncate" title={job.shown ?? name}>
           {name}
         </span>
+        {note && <span className="truncate text-xs text-muted-foreground">{note}</span>}
         {pinned && <span className="truncate text-xs text-muted-foreground">Set in {file}</span>}
         {settings?.unstarted && <Unstarted job={settings} unstarted={settings.unstarted} />}
       </span>

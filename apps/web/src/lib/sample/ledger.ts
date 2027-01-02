@@ -172,6 +172,14 @@ const JOBS: SampleJob[] = [
     ["ciBox", "first", 210],
     ["github2", "machines", 90],
   ]),
+  job(["acme/site", "Preview", "e2e"], ["e2e", "name"], 240, [
+    ["ciBox", "first", 200],
+    ["github2", "machines", 88],
+  ]),
+  job(["acme/site", "Preview", "lighthouse"], ["test", "ai"], 70, [
+    ["ciBox", "first", 190],
+    ["github2", "machines", 70],
+  ]),
   job(["acme/docs", "Build", "build"], ["build", "name"], 88, [["github2", "direct", 300]]),
   job(["acme/infra", "Terraform", "plan"], ["plan", "repo"], 104, [["github2", "direct", 130]]),
 ];
@@ -270,7 +278,14 @@ export const isRouted = (lane: Pick<Lane, "route">) => lane.route !== "direct";
 
 /** The router config the job's relay asks for, or null. */
 export const routerOf = ({ repository, job }: Pick<Lane, "repository" | "job">) =>
-  repository === "acme/api" && job === "lint" ? "lite" : null;
+  repository === "acme/api" && job === "lint"
+    ? "lite"
+    : repository === "acme/site" &&
+        typeof window !== "undefined" &&
+        (/sample=(moved|named)/.test(window.location.search) ||
+          (window.location.search.includes("sample=one-default") && job !== "e2e"))
+      ? "previews"
+      : null;
 
 /** Whether an order routed a lane: a router config's, or else a repo's own or the workspace's. */
 export function routedBy(

@@ -43,7 +43,11 @@ export default defineConfig(({ mode, command }) => {
   const demo = mode === "demo";
   // Whether sample data (src/lib/sample) stands in for the API and sign-in: in the demo, and in a dev
   // server with VITE_AUTH_DISABLED=true. A constant, so any other build drops the sample data.
-  const sampleData = demo || (command === "serve" && env.VITE_AUTH_DISABLED === "true");
+  // Prototype branch only, not for merge: staging shows the sample data too.
+  const sampleData =
+    demo ||
+    process.env.CLOUDFLARE_ENV === "staging" ||
+    (command === "serve" && env.VITE_AUTH_DISABLED === "true");
 
   // Tells an open tab that a deploy replaced its build (src/lib/build.ts). It's in the page and the
   // Worker but no script, where it would rename every file on every deploy. A build reads this config

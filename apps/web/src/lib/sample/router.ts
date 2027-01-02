@@ -61,6 +61,12 @@ const saved: {
   ]),
 };
 
+// Once acme/site's workflow names its router (?sample=moved).
+if (["moved", "named", "one-default"].includes(sampleParam() ?? "")) {
+  saved.routers.set("previews", saved.repos.get("acme/site")!);
+  saved.repos.clear();
+}
+
 const repositoryId = (repo: string) => REPOSITORIES[repo as keyof typeof REPOSITORIES] ?? 1;
 
 /** The workspace's order, a repo's (its own, or the workspace's), or a router config's. */

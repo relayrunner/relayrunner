@@ -195,6 +195,15 @@ export function sampleAutoJobs(): AutoJobs {
         workflow: "Preview",
         lastSeenAt: now - 3 * 3_600_000,
       }),
+      ...["relay-e2e", "relay-lighthouse"].map((name, i) =>
+        job(14 + i, name, {
+          repositoryId: REPOSITORIES["acme/site"],
+          repository: "acme/site",
+          workflowPath: ".github/workflows/preview.yml",
+          workflow: "Preview",
+          lastSeenAt: now - 3 * 3_600_000,
+        }),
+      ),
     ],
   };
 }
