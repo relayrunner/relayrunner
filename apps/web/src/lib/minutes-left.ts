@@ -56,6 +56,8 @@ export function minutesLeft(
       });
     if (!isFreeMinutesProvider(key)) return [];
     const minutes = free[key];
+    // A missing answer is still loading. Only a completed read can report a failure.
+    if (minutes === undefined) return [];
     const unit = freeMinutesUnit(key);
     const row = { id: key, key, label, unit: unit === "min" ? null : unit };
     const reason = minutes?.reason;
