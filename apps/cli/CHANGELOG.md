@@ -1,5 +1,13 @@
 # relayrunner
 
+## 0.49.0
+
+### Minor Changes
+
+- 3d8779e: Your Mac no longer goes to sleep by itself while a job is running. The screen can still turn off, and the Mac can sleep again once the last job ends. Closing the lid still puts it to sleep.
+- bca9af0: List every router in `relayrunner order`, and say which one is the default: the one jobs use when their relay doesn't set `router`. Pick another on the Router page.
+- fbb3eb3: Show which router config a repo's jobs use in `relayrunner order --repo`. A repo that had its own order is now linked to a router config with that order, and no other repo can get its own: save a router config with `--router` and set `router` on the repo's relay.
+
 ## 0.48.0
 
 ### Minor Changes

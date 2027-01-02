@@ -1,5 +1,11 @@
 # @relayrunner/mac
 
+## 0.13.0
+
+### Minor Changes
+
+- 3d8779e: Your Mac no longer goes to sleep by itself while a job is running. The screen can still turn off, and the Mac can sleep again once the last job ends. Closing the lid still puts it to sleep.
+
 ## 0.12.0
 
 ### Minor Changes
