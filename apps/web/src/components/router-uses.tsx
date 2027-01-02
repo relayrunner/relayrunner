@@ -27,14 +27,14 @@ import { Input } from "@/components/ui/input";
 import { timeAgo } from "@/lib/activity";
 import { type AutoJob, COUNT_DOCS } from "@/lib/auto-jobs";
 import { useIsPublicRepo } from "@/lib/public-repos";
-import { cn, exact } from "@/lib/utils";
+import { cn, exact, withoutOwner } from "@/lib/utils";
 
 /** How many workflows show before "All N workflows", and before the search does. */
 const FIRST = 8;
 
 // On a phone a row takes two lines: the repo and workflow with the runs, then the jobs with the time.
 const ROW =
-  "grid grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-x-3 px-4 sm:grid-cols-[minmax(0,8rem)_minmax(0,9rem)_minmax(0,1fr)_4rem_4.5rem_1rem] sm:gap-x-4";
+  "grid grid-cols-[minmax(0,1fr)_auto_1rem] items-center gap-x-3 px-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1.3fr)_4rem_4.5rem_1rem] sm:gap-x-4";
 
 type Setting = Pick<AutoJob, "size" | "first">;
 
@@ -182,11 +182,11 @@ function UseRow({
         )}
       >
         <span className="flex min-w-0 items-baseline gap-2 sm:contents">
-          <span className="max-w-full truncate max-sm:shrink-0" title={use.repository}>
-            {use.repository}
+          <span className="truncate" title={use.repository}>
+            {withoutOwner(use.repository)}
           </span>
           <span
-            className="truncate font-mono text-xs max-sm:text-muted-foreground"
+            className="truncate font-mono text-xs max-sm:max-w-1/2 max-sm:shrink-0 max-sm:text-muted-foreground"
             title={use.workflow}
           >
             {use.file ?? use.workflow}

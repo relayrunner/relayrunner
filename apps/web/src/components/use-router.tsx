@@ -26,7 +26,7 @@ import {
 } from "@/lib/route-repo";
 import type { RunnerGroupBlock, RunnerGroupCheck } from "@/lib/router-setup";
 import { useCopy } from "@/lib/use-copy";
-import { cn } from "@/lib/utils";
+import { cn, withoutOwner } from "@/lib/utils";
 
 const TABS = { agent: "Agent prompt", file: "Workflow change" } as const;
 type Tab = keyof typeof TABS;
@@ -98,7 +98,7 @@ export function UseRouter({
         <div className="min-w-0 border-b p-4 @min-[38rem]/use:border-r @min-[38rem]/use:border-b-0">
           <Select value={String(repo.id)} onValueChange={(value) => setRepoId(Number(value))}>
             <SelectTrigger size="sm" aria-label="Repo" className="w-full text-[13px]">
-              <span className="flex min-w-0 items-center gap-2">
+              <span className="flex min-w-0 items-center gap-2 *:data-[slot=select-value]:block *:data-[slot=select-value]:truncate">
                 <FolderGit2Icon aria-hidden className="size-3.5" />
                 <SelectValue />
               </span>
@@ -108,7 +108,7 @@ export function UseRouter({
                 .filter((each) => each.workflows.length > 0)
                 .map((each) => (
                   <SelectItem key={each.id} value={String(each.id)}>
-                    {each.name}
+                    {withoutOwner(each.name)}
                     <PublicRepoMark repository={each.name} />
                   </SelectItem>
                 ))}
@@ -117,7 +117,7 @@ export function UseRouter({
                   <SelectLabel>No recent runs</SelectLabel>
                   {quiet.map((each) => (
                     <SelectItem key={each.id} value={String(each.id)}>
-                      {each.name}
+                      {withoutOwner(each.name)}
                       <PublicRepoMark repository={each.name} />
                     </SelectItem>
                   ))}
@@ -126,7 +126,7 @@ export function UseRouter({
             </SelectContent>
           </Select>
           {block && groupCheck && <GroupNote block={block} check={groupCheck} />}
-          <div className="max-h-96 overflow-y-auto">
+          <div className="max-h-80 overflow-y-auto">
             {repo.workflows.map((w) => (
               <fieldset key={w.workflow} className="mt-4 grid min-w-0 gap-2.5">
                 <legend className="mb-2.5 max-w-full truncate text-xs text-muted-foreground">
