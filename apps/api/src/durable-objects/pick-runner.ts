@@ -19,7 +19,7 @@ import {
   waitForJob,
 } from "../routing/runner-protocol.ts";
 import { RELAYRUNNER_LABEL } from "../routing/labels.ts";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import {
   type BatchEntry,
@@ -364,6 +364,7 @@ export class PickRunner extends AppObject {
     let rateLimitWait: number | null = null;
     // Whether the runner claimed the job it was made for. Unset until it claims one.
     let claimed: Claim | undefined;
+    let timing: { id: number | null; at: number } | undefined;
     try {
       const [access, scope] = await Promise.all([
         workspaceInstallationToken(this.env, work.workspaceId, work.installationId),
@@ -409,6 +410,7 @@ export class PickRunner extends AppObject {
         stage = "answer";
         const claimedId = claimedJobId(job.message.contextData);
         claimed = claimedId === null ? "unknown" : claimedId === work.jobId ? "own" : "other";
+        timing = { id: claimedId, at: job.claimedAt };
         const claim = { work, client, job, claimedId, startedAt: new Date(), token };
         const answer = (await this.check(claim)) ?? (await this.relay(claim));
         token = answer.token;
@@ -435,13 +437,17 @@ export class PickRunner extends AppObject {
       "relayrunner.pick.result": outcome.result,
       "relayrunner.runner": outcome.result === "routed" ? outcome.runner : undefined,
     });
-    const next = await this.nextStep(work, attempt, retries, token, outcome, rateLimitWait);
+    // Measure after answering, alongside the status check for the original job.
+    const [next, wait] = await Promise.all([
+      this.nextStep(work, attempt, retries, token, outcome, rateLimitWait),
+      timing ? claimWait(this.env, work, timing) : queuedFor(work),
+    ]);
     const level = pickLevel(outcome, next);
     log[level]("pick.finished", "pick finished", {
       ...outcome,
       next,
       durationMs: Date.now() - startedAt,
-      ...queuedFor(work),
+      ...wait,
     });
   }
 
@@ -762,7 +768,28 @@ function pickLevel(outcome: Outcome, next: NextStep) {
   return next || outcome.transient ? "warn" : "error";
 }
 
-// How long the relay has been queued on GitHub, for time-to-claim and stuck-relay panels.
+// The runner can spend minutes polling before GitHub gives it a different job. Its own
+// webhook says nothing about that job's wait, and the other webhook may still be on its way.
+async function claimWait(env: Env, work: PickWork, { id, at }: { id: number | null; at: number }) {
+  if (id === null) return {};
+  let queuedAt = work.queuedAt;
+  if (id !== work.jobId) {
+    const job = schema.workflowJob;
+    const [row] = await createDb(env.DB)
+      .select({ created: job.githubCreatedAt })
+      .from(job)
+      .where(and(eq(job.id, id), eq(job.installationId, work.installationId)))
+      .limit(1)
+      .catch(() => []);
+    queuedAt = row?.created.getTime();
+  }
+  return {
+    claimedJobId: id,
+    ...(queuedAt !== undefined && { queuedForMs: Math.max(0, at - queuedAt) }),
+  };
+}
+
+// Before a claim, the event describes the job the runner was registered for.
 function queuedFor(work: PickWork) {
   return work.queuedAt ? { queuedForMs: Math.max(0, Date.now() - work.queuedAt) } : {};
 }

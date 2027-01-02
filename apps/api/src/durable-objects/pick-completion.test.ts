@@ -27,7 +27,13 @@ vi.mock("../routing/repo-runner.ts", async (importOriginal) => ({
 const { PickRunner } = await import("./pick-runner.ts");
 const { ProviderTakeover } = await import("./provider-takeover.ts");
 
-const work = { jobId: 42, installationId: 7, repo: "acme/app", workspaceId: "w1" };
+const work = {
+  jobId: 42,
+  installationId: 7,
+  repo: "acme/app",
+  workspaceId: "w1",
+  queuedAt: Date.now() - 180_000,
+};
 const dictionary = (values: Record<string, string>) => ({
   t: 2,
   d: Object.entries(values).map(([k, v]) => ({ k, v })),
@@ -183,6 +189,42 @@ describe("a claimed relay's answer", () => {
     expect(await decisions()).toEqual([decision]);
     expect(finished()).toMatchObject({ result: "routed", claimed: "own", next: "done" });
     expect(github.mint).toHaveBeenCalledTimes(1);
+  });
+
+  test("stops measuring the queue at the claim even when the answer takes time", async () => {
+    respond = () => {
+      vi.advanceTimersByTime(15_000);
+      return accept();
+    };
+    await run();
+    expect(finished()).toMatchObject({ claimedJobId: 42, queuedForMs: claimedAt - work.queuedAt });
+  });
+
+  test("measures another relay from its own webhook and still rechecks the original", async () => {
+    claimedJob = 43;
+    const queuedAt = Date.now() - 1_000;
+    await env.DB.prepare(
+      `insert into workflow_job (id, installation_id, repository_id, repository_full_name, run_id,
+        run_attempt, name, kind, status, labels, head_sha, github_created_at, created_at, updated_at)
+       values (43, 7, 70, 'acme/app', 9001, 1, 'relay', 'pick', 'queued', '["relayrunner"]', 'abc', ?1, ?1, ?1)`,
+    )
+      .bind(queuedAt)
+      .run();
+    await run();
+    expect(finished()).toMatchObject({
+      result: "routed",
+      claimed: "other",
+      claimedJobId: 43,
+      next: "rearm",
+      queuedForMs: claimedAt - queuedAt,
+    });
+  });
+
+  test("omits the wait when the other job's webhook hasn't arrived", async () => {
+    claimedJob = 43;
+    await run();
+    expect(finished()).toMatchObject({ result: "routed", claimedJobId: 43, next: "rearm" });
+    expect(finished()).not.toHaveProperty("queuedForMs");
   });
 
   test("a matrix gets one ordered answer and a separate decision for each leg", async () => {
