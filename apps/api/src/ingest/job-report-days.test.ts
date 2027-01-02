@@ -235,7 +235,8 @@ describe("saved report days", () => {
     expect(timed.length).toBeGreaterThan(0);
 
     expect(await saveAll(ws.installationId)).toBe(16);
-    expect(await savedRows(ws.installationId)).toHaveLength(16 * 6);
+    // The router's week keeps 8 days.
+    expect(await savedRows(ws.installationId)).toHaveLength(16 * 6 + 8);
     expect(await reports(ws.id)).toEqual(before);
   });
 
@@ -318,7 +319,7 @@ describe("saved report days", () => {
     await markJobsDirty(db, ws.installationId, sql`completed_at = ${late + HOUR_MS}`, NOW);
     expect(await flow()).toBe(3);
     await runJobRollup(db, ws.installationId, NOW);
-    expect(await savedRows(ws.installationId)).toHaveLength(18);
+    expect(await savedRows(ws.installationId)).toHaveLength(21);
     expect(await flow()).toBe(3);
   });
 
@@ -491,7 +492,7 @@ describe("saved report days", () => {
     ];
     // Today isn't over.
     expect(await days()).toEqual([floor, TODAY - 3 * DAY_MS]);
-    // Router setup and job estimates only look back a month.
+    // Router setup, job estimates and the router's week don't look back that far.
     expect((await savedRows(ws.installationId)).map((row) => row.report)).toEqual([
       "job-times",
       "jobs",
@@ -502,6 +503,7 @@ describe("saved report days", () => {
       "jobs",
       "router-flow",
       "router-setup",
+      "router-week",
       "run-parts",
     ]);
     await saveNextReportDays(db, ws.installationId, floor + DAY_MS, TODAY);
@@ -516,10 +518,10 @@ describe("saved report days", () => {
         .insert(schema.jobTiming)
         .values(timing(ws.installationId, TODAY - day * DAY_MS + HOUR_MS));
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(true);
-    expect(await savedRows(ws.installationId)).toHaveLength(3 * 1 + 3 * 2);
+    expect(await savedRows(ws.installationId)).toHaveLength(3 * 1 + 4 * 2);
     expect(await runJobRollup(db, ws.installationId, NOW)).toBe(false);
     const rows = await savedRows(ws.installationId);
-    expect(rows).toHaveLength(6 * 2);
+    expect(rows).toHaveLength(7 * 2);
 
     await db
       .insert(schema.jobTiming)
