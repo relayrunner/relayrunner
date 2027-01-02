@@ -38,6 +38,13 @@ function lengthenRepos() {
 
 /** What's wrong with the page's text as it stands. Runs in the page. */
 function textProblems() {
+  // Menus, dialogs and sticky headers are meant to cover what's under them, so text is compared
+  // only with the text in the same one.
+  const isLayer = (el) => ["fixed", "sticky", "absolute"].includes(getComputedStyle(el).position);
+  const layerOf = (el) => {
+    while (el && !isLayer(el)) el = el.parentElement;
+    return el;
+  };
   /** The parts of a text's lines that its scrolling or clipping parents leave visible. */
   const visible = (text) => {
     const range = document.createRange();
@@ -48,12 +55,14 @@ function textProblems() {
       top,
       bottom,
     }));
+    const layer = layerOf(text.parentElement);
+    let inLayer = true;
     for (let el = text.parentElement; el; el = el.parentElement) {
-      const { visibility, opacity, position, overflowX, display } = getComputedStyle(el);
+      const { visibility, opacity, overflowX, display } = getComputedStyle(el);
       if (visibility === "hidden" || opacity === "0") return [];
-      // Menus, dialogs and sticky headers are meant to cover what's under them.
-      if (["fixed", "sticky", "absolute"].includes(position)) return [];
-      if (overflowX === "visible" || display === "inline") continue;
+      const clips = inLayer && overflowX !== "visible" && display !== "inline";
+      if (el === layer) inLayer = false;
+      if (!clips) continue;
       const edge = el.getBoundingClientRect();
       for (const box of boxes) {
         box.left = Math.max(box.left, edge.left);
@@ -75,7 +84,7 @@ function textProblems() {
     for (const box of visible(text)) {
       if (button && (box.right > button.right + 1 || box.left < button.left - 1))
         problems.add(`${name(text)} runs out of its button`);
-      boxes.push({ ...box, text });
+      boxes.push({ ...box, text, layer: layerOf(text.parentElement) });
     }
   }
   boxes.sort((a, b) => a.top - b.top);
@@ -85,7 +94,7 @@ function textProblems() {
       const across = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const down = Math.min(a.bottom, b.bottom) - b.top;
       // Lines set close together share a few pixels of height without touching.
-      if (a.text !== b.text && across > 2 && down > (b.bottom - b.top) / 2)
+      if (a.text !== b.text && a.layer === b.layer && across > 2 && down > (b.bottom - b.top) / 2)
         problems.add(`${name(a.text)} runs over ${name(b.text)}`);
     }
   const { scrollWidth, clientWidth } = document.documentElement;
