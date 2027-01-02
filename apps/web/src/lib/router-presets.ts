@@ -46,7 +46,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     name: "free-minutes",
     line: "Every plan's free minutes",
     group: "Cost",
-    best: "12,000 extra minutes",
+    best: "19,000 extra minutes",
     steps: [
       MACHINE,
       freeMinutes("github"),
@@ -54,6 +54,13 @@ export const ROUTER_PRESETS: RouterPreset[] = [
       freeMinutes("checklane"),
       freeMinutes("groundbox"),
       freeMinutes("avrea"),
+      // These can't count minutes, so each stops at about what its free ones cost at list price.
+      ...upTo(9, "runloft"),
+      ...upTo(6, "tuist"),
+      ...upTo(2, "ubicloud"),
+      // Its free plan stops on its own, so this only holds back a paid one. Last, as jobs wait once
+      // the free hours are gone.
+      ...upTo(1, "homemade"),
     ],
   },
   {
