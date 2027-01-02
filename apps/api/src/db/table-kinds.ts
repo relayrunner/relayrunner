@@ -90,6 +90,7 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   repo_runner_order: "own",
   router_config: "own",
   repo_router: "own",
+  workspace_router: "own",
   provider_workspace: "own",
   provider_connection: "own",
   modal_connection: "own",

@@ -1,4 +1,4 @@
-import { relayInputs } from "@relayrunner/runner-order";
+import { FIRST_ROUTER_NAME, relayInputs } from "@relayrunner/runner-order";
 import { afterEach, beforeEach, describe, expect, type MockInstance, test, vi } from "vitest";
 import type { Env } from "../env.ts";
 import { monthOf } from "../providers/prices/provider-spend.ts";
@@ -3257,6 +3257,19 @@ describe("Router: hosted providers that can't see the repo", () => {
       router: "free",
     });
     expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+
+    // Another default takes the jobs whose relay names no router, apart from the linked repo's.
+    await env.DB.prepare(
+      `insert into workspace_router (workspace_id, default_router) values ('w1', 'two')`,
+    ).run();
+    expect(await router.route(groundboxJob)).toMatchObject({
+      runner: "ubuntu-latest",
+      router: "two",
+      ownOrder: true,
+    });
+    const first = await router.route({ ...groundboxJob, router: FIRST_ROUTER_NAME });
+    expect(first).toMatchObject({ runner: "groundbox-2vcpu", router: FIRST_ROUTER_NAME });
+    expect(first.ownOrder).toBeUndefined();
   });
 
   test("a relay that names an order walks it over the repo's own, and fails on a name not kept", async () => {

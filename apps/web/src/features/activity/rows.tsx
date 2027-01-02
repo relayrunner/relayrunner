@@ -147,6 +147,8 @@ function settingsSentence(item: ActivityItem) {
         : `put ${item.data.repository} back on the workspace's runner order`;
     case "settings.router_renamed":
       return `renamed the ${item.data.from} router to ${item.data.router}`;
+    case "settings.default_router":
+      return `made ${item.data.router} the default router instead of ${item.data.from}`;
     case "settings.auto_size":
       return `set the default size for auto jobs to ${item.data.size} vCPU`;
     case "settings.job_size": {
@@ -299,6 +301,7 @@ const EVENT_ICONS = {
   "settings.runner_order": ListOrdered,
   "settings.runner_order_removed": ListOrdered,
   "settings.router_renamed": ListOrdered,
+  "settings.default_router": ListOrdered,
   "settings.auto_size": Cpu,
   "settings.job_size": Cpu,
   "settings.job_type": Tags,

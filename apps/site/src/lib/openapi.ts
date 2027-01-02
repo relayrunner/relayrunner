@@ -227,7 +227,7 @@ const spec = {
       ...read(
         "getRunnerOrder",
         "Get the runner order",
-        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk when their relay names no router config: that of the router config it's linked to (`scope` is `repository`, and `router` is its name) or the workspace's. A few repos still have an order of their own (`repository`, without `router`). With `router`, that router config's order (`scope` is `router`), or 404 when there's none. Without either, `ownOrders` lists the repos that don't use the workspace's order, each with its `router`, and `routerConfigs` the router configs. `version` changes whenever the order does.",
+        "The providers jobs are tried on, top to bottom. With `repo`, the order that repo's jobs walk when their relay names no router config: that of the router config it's linked to (`scope` is `repository`, and `router` is its name) or the default router's. A few repos still have an order of their own (`repository`, without `router`). With `router`, that router config's order (`scope` is `router`), or 404 when there's none. Without either, the default router's order, which jobs walk when their relay names none: `defaultRouter` is its name, `routers` lists every router, and `ownOrders` the repos that don't use the default, each with its `router`. `firstRouter` names the router the workspace started with. `version` changes whenever the order does.",
         object("The runner order.", {
           order: record,
           scope: { type: "string", enum: ["workspace", "repository", "router"] },
@@ -239,7 +239,7 @@ const spec = {
       ...change(
         "setRunnerOrder",
         "Set the runner order",
-        "Replaces the workspace's runner order, or with `router` adds or replaces that router config's order. With `repo`, it changes the router config that repo is linked to, for every repo on it, and answers 400 for a repo on the workspace's order. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read; `new` saves a router config only if it doesn't exist yet. Needs an owner or admin. An order a repo still has of its own can also be changed by anyone who can push to it on GitHub.",
+        "Replaces the default router's order, or with `router` adds or replaces that router config's order. With `repo`, it changes the router config that repo is linked to, for every repo on it, and answers 400 for a repo on the default router. With `version`, it fails with 409 RUNNER_ORDER_CHANGED if the order changed since that version was read; `new` saves a router config only if it doesn't exist yet. Needs an owner or admin. An order a repo still has of its own can also be changed by anyone who can push to it on GitHub.",
         { steps: list, version: { type: "string" } },
         object("The new order and the one it replaced.", {
           order: record,
@@ -251,7 +251,7 @@ const spec = {
       ...change(
         "useWorkspaceOrder",
         "Use the workspace's runner order",
-        "Puts `repo` back on the workspace's runner order, or removes the router config `router`, whose relays then fail. A router config that repos are linked to can't be removed. Owners and admins, and for `repo` also anyone who can push to it on GitHub.",
+        "Puts `repo` back on the default router, or removes the router config `router`, whose relays then fail. The default router, the one the workspace started with and one that repos are linked to can't be removed. Owners and admins, and for `repo` also anyone who can push to it on GitHub.",
         {},
         object(
           "The order the repo walks now and the one it had, or the router config's order that went.",

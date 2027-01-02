@@ -1,5 +1,9 @@
 import { readFileSync } from "node:fs";
-import { DEFAULT_RUNNER_ORDER, type RunnerOrder } from "@relayrunner/runner-order";
+import {
+  DEFAULT_RUNNER_ORDER,
+  FIRST_ROUTER_NAME,
+  type RunnerOrder,
+} from "@relayrunner/runner-order";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
@@ -8,8 +12,11 @@ import {
   jobRunnerOrder,
   listRouterConfigs,
   presentRunnerOrder,
+  renameRouter,
   resolveRunnerOrder,
+  routerNames,
   saveRouterConfig,
+  setDefaultRouter,
 } from "./runner-orders.ts";
 import * as testing from "../testing.ts";
 
@@ -50,7 +57,12 @@ const saved = JSON.stringify({ steps: [{ key: "machine" }, { key: "github" }] })
 describe("resolveRunnerOrder", () => {
   test("without a saved order, the default order applies", async () => {
     const resolved = await resolveRunnerOrder(createDb(env.DB), await workspace());
-    expect(resolved).toEqual({ order: DEFAULT_RUNNER_ORDER, scope: "workspace", stored: null });
+    expect(resolved).toEqual({
+      order: DEFAULT_RUNNER_ORDER,
+      scope: "workspace",
+      stored: null,
+      first: true,
+    });
   });
 
   test("a repository's jobs walk the workspace's order", async () => {
@@ -621,5 +633,117 @@ describe("router configs through the API", () => {
       { from: "lite", router: "free" },
       { from: "heavy", router: "lite" },
     ]);
+  });
+
+  test("an owner picks the default router, which jobs walk when their relay names none", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: owner } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Default",
+      `default-${crypto.randomUUID().slice(0, 8)}`,
+    );
+    const id = workspace.id;
+    const db = createDb(env.DB);
+    const order = (name?: string) =>
+      `/workspaces/${id}/runner-order${name ? `?router=${name}` : ""}`;
+    const read = async (name?: string) => (await send(order(name), owner, "GET")).json();
+    const change = (name: string, body: unknown, jar = owner) =>
+      send(order(name), jar, "PATCH", body);
+    const makeDefault = { makeDefault: true };
+    const member = await testing.joinWorkspace(env, id, "member");
+    const first = [{ key: "machine" }];
+    const lite = [{ key: "github" }];
+    await send(order(), owner, "PUT", { steps: first });
+    await send(order("lite"), owner, "PUT", { steps: lite });
+
+    // The first router has a name from the start, and is the default.
+    const start = (await read()) as { version: string };
+    expect(start).toMatchObject({
+      order: { steps: first },
+      defaultRouter: FIRST_ROUTER_NAME,
+      firstRouter: FIRST_ROUTER_NAME,
+      routers: [{ name: FIRST_ROUTER_NAME, order: { steps: first } }, { name: "lite" }],
+    });
+    expect(await read(FIRST_ROUTER_NAME)).toMatchObject({
+      name: FIRST_ROUTER_NAME,
+      order: { steps: first },
+      version: start.version,
+    });
+    expect(await jobRunnerOrder(db, id, 42, FIRST_ROUTER_NAME)).toMatchObject({
+      name: FIRST_ROUTER_NAME,
+      order: { steps: first },
+    });
+    expect((await send(order(FIRST_ROUTER_NAME), owner, "DELETE")).status).toBe(400);
+    expect((await change("lite", { name: FIRST_ROUTER_NAME })).status).toBe(400);
+
+    expect((await change("lite", makeDefault, member.cookie)).status).toBe(403);
+    expect((await change("gone", makeDefault)).status).toBe(404);
+    expect((await change("lite", { ...makeDefault, name: "free" })).status).toBe(400);
+    const made = await change("lite", makeDefault);
+    expect(await made.json()).toEqual({ router: "lite", previous: FIRST_ROUTER_NAME });
+    expect(await resolveRunnerOrder(db, id, 42)).toMatchObject({
+      name: "lite",
+      order: { steps: lite },
+      scope: "workspace",
+    });
+    expect(await read()).toMatchObject({
+      order: { steps: lite },
+      defaultRouter: "lite",
+      version: ((await read("lite")) as { version: string }).version,
+    });
+    // The first router keeps its order, and can't go. Nor can the default.
+    expect(await read(FIRST_ROUTER_NAME)).toMatchObject({ order: { steps: first } });
+    for (const name of ["lite", FIRST_ROUTER_NAME])
+      expect((await send(order(name), owner, "DELETE")).status).toBe(400);
+
+    // Saving without a name changes the default router, and only that one.
+    const steps = [{ key: "github" }, { key: "machine" }];
+    expect((await send(order(), owner, "PUT", { steps })).status).toBe(200);
+    expect(await read("lite")).toMatchObject({ order: { steps } });
+    expect(await read(FIRST_ROUTER_NAME)).toMatchObject({ order: { steps: first } });
+
+    // Both keep their part under another name.
+    expect((await change("lite", { name: "light" })).status).toBe(200);
+    expect((await change(FIRST_ROUTER_NAME, { name: "usual" })).status).toBe(200);
+    expect(await read()).toMatchObject({
+      defaultRouter: "light",
+      firstRouter: "usual",
+      routers: [{ name: "usual" }, { name: "light" }],
+    });
+    expect(await jobRunnerOrder(db, id, 42, FIRST_ROUTER_NAME)).toEqual({
+      missing: FIRST_ROUTER_NAME,
+    });
+    expect((await send(order("usual"), owner, "PUT", { steps: lite })).status).toBe(200);
+    expect(await read("usual")).toMatchObject({ order: { steps: lite } });
+
+    await change("usual", makeDefault);
+    expect(await resolveRunnerOrder(db, id)).toMatchObject({ first: true, order: { steps: lite } });
+    expect((await send(order("light"), owner, "DELETE")).status).toBe(200);
+  });
+
+  test("keeps both picks: another default, and the first router's new name", async () => {
+    const id = await workspace(saved);
+    const db = createDb(env.DB);
+    const [{ id: userId } = { id: "" }] = await db.select({ id: schema.user.id }).from(schema.user);
+    await saveRouterConfig(db, id, "light", saved, userId, false);
+    await setDefaultRouter(db, id, "light", false);
+    await renameRouter(db, id, FIRST_ROUTER_NAME, "usual", userId);
+    await renameRouter(db, id, "light", "lighter", userId);
+    expect(await routerNames(db, id)).toEqual({ first: "usual", default: "lighter" });
+    await setDefaultRouter(db, id, "usual", true);
+    expect(await routerNames(db, id)).toEqual({ first: "usual", default: "usual" });
+  });
+
+  test("before the default router's migration has run, the first router is the default", async () => {
+    const id = await workspace(saved);
+    const db = createDb(env.DB);
+    await env.DB.prepare("alter table workspace_router rename to workspace_router_later").run();
+    try {
+      expect(await resolveRunnerOrder(db, id, 42)).toMatchObject({ first: true, stored: saved });
+      expect(await jobRunnerOrder(db, id, 42, FIRST_ROUTER_NAME)).toMatchObject({ first: true });
+    } finally {
+      await env.DB.prepare("alter table workspace_router_later rename to workspace_router").run();
+    }
   });
 });

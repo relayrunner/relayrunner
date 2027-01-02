@@ -46,6 +46,7 @@ export function RouterUses({
   onChange,
   onUse,
   linked,
+  byDefault,
   onUnlink,
 }: {
   /** Undefined while it loads. */
@@ -61,6 +62,8 @@ export function RouterUses({
   onUse: (() => void) | null;
   /** The repos whose jobs use this router when their workflow names none. */
   linked: string[];
+  /** Whether jobs that name no router use this one. */
+  byDefault: boolean;
   /** Asks to stop that for one. Null for someone who can't change routers. */
   onUnlink: ((repo: string) => void) | null;
 }) {
@@ -110,6 +113,11 @@ export function RouterUses({
           </Button>
         )}
       </div>
+      {byDefault && (
+        <p className="border-t px-4 py-2.5 text-[13px] text-muted-foreground">
+          Used when a job doesn't name a router
+        </p>
+      )}
       {linked.map((repo) => (
         <div key={repo} className="flex items-center gap-3 border-t px-4 py-2.5 text-[13px]">
           <p className="min-w-0 flex-1 break-words">
@@ -149,6 +157,7 @@ export function RouterUses({
           byId={byId}
           steps={steps}
           installed={installed}
+          byDefault={byDefault}
           onChange={onChange}
         />
       ))}
@@ -180,12 +189,14 @@ function UseRow({
   byId,
   steps,
   installed,
+  byDefault,
   onChange,
 }: {
   use: RouterUse;
   byId: Map<number, AutoJob>;
   steps: RunnerKey[];
   installed: RunnerKey[];
+  byDefault: boolean;
   onChange: (job: AutoJob, setting: Setting) => Promise<void>;
 }) {
   const [open, setOpen] = useState(false);
@@ -264,6 +275,7 @@ function UseRow({
                 settings={settings}
                 steps={allowed(steps)}
                 installed={allowed(installed)}
+                byDefault={byDefault}
                 onChange={(setting) => (settings ? onChange(settings, setting) : Promise.resolve())}
               />
             );
@@ -285,6 +297,7 @@ function JobRow({
   settings,
   steps,
   installed,
+  byDefault,
   onChange,
 }: {
   job: RouterUseJob;
@@ -293,6 +306,7 @@ function JobRow({
   settings: AutoJob | undefined;
   steps: RunnerKey[];
   installed: RunnerKey[];
+  byDefault: boolean;
   onChange: (setting: Setting) => Promise<void>;
 }) {
   const { name } = job;
@@ -303,7 +317,7 @@ function JobRow({
         <span className="truncate" title={job.shown ?? name}>
           {name}
         </span>
-        {job.unnamed && (
+        {job.unnamed && !byDefault && (
           <span className="truncate text-xs text-muted-foreground">No router in {file}</span>
         )}
         {pinned && <span className="truncate text-xs text-muted-foreground">Set in {file}</span>}
