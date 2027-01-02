@@ -620,6 +620,28 @@ describe("adding GitHub runners", () => {
     expect(githubPaths).not.toContain(`/orgs/org-${installationId}/actions/runners`);
   });
 
+  test("keeps a repo runner visible without asking GitHub after the repo leaves", async () => {
+    const { cookie, installationId } = await setup();
+    const repositoryId = installationId * 10;
+    const repo = `org-${installationId}/app`;
+    await addRepos(installationId, [{ id: repositoryId, name: "app", private: true }]);
+    repoRunners[repo] = [runner(21, "box", "macOS", ["self-hosted", "macOS"])];
+    await testing.call(env, "/machines/github-runners", cookie, {
+      installationId,
+      repositoryId,
+      runnerIds: [21],
+    });
+    await env.DB.prepare("update github_repository set removed_at = ?1 where id = ?2")
+      .bind(Date.now(), repositoryId)
+      .run();
+    const before = routerReads;
+    const response = await testing.call(env, "/machines", cookie);
+    expect(await response.json()).toMatchObject({
+      machines: [{ github: { repo, missing: false, unreachable: true } }],
+    });
+    expect(routerReads).toBe(before);
+  });
+
   test("adds a repo runner: labels it on its repo and lists it with its repo", async () => {
     const { cookie, installationId } = await setup();
     const repositoryId = installationId * 10;

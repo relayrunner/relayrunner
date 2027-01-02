@@ -11,6 +11,7 @@
 import { and, eq, inArray, isNotNull, isNull, or } from "drizzle-orm";
 import { LOW_DISK_MB } from "@relayrunner/api-types";
 import type { WorkspaceProblem } from "@relayrunner/email";
+import { addedRunnerRepo, runnerListAvailable } from "../machines/machines.ts";
 import { addedRunnerScope, runnerListKey } from "../github/github-runners.ts";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
@@ -57,12 +58,13 @@ async function sharedRunners(db: Db): Promise<SharedRunner[]> {
       .select({
         workspaceId: m.workspaceId,
         machine: m,
+        available: runnerListAvailable,
         org: schema.githubInstallation.accountLogin,
         repo: schema.githubRepository.fullName,
       })
       .from(m)
       .leftJoin(schema.githubInstallation, eq(schema.githubInstallation.id, m.installationId))
-      .leftJoin(schema.githubRepository, eq(schema.githubRepository.id, m.githubRepositoryId))
+      .leftJoin(schema.githubRepository, addedRunnerRepo)
       .where(and(live, eq(m.source, "github"), isNotNull(m.workspaceId))),
     // A connected machine is in a workspace while it has a row there and its owner is a member.
     db
@@ -79,7 +81,11 @@ async function sharedRunners(db: Db): Promise<SharedRunner[]> {
       .where(and(live, eq(m.source, "connect"))),
   ]);
   return [
-    ...added.map((row) => ({ ...row, workspaceId: row.workspaceId! })),
+    ...added.map(({ available, ...row }) => ({
+      ...row,
+      workspaceId: row.workspaceId!,
+      org: available ? row.org : null,
+    })),
     ...connected.map((row) => ({ ...row, org: null, repo: null })),
   ];
 }

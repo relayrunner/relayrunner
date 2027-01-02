@@ -29,6 +29,8 @@ import { MAX_RUNNER_REPOS, privateRepos } from "../../github/repositories.ts";
 import { loadRunnerReleases } from "../../machines/runner-releases.ts";
 import {
   addedMachineScope,
+  addedRunnerRepo,
+  runnerListAvailable,
   addMachinesToWorkspace,
   hasUsedMacApp,
   inWorkspace,
@@ -174,6 +176,7 @@ export const machineRoutes = new Hono<AppEnv>()
         pausedBy: schema.user.name,
         ownerName: creator.name,
         ownerImage: creator.image,
+        available: runnerListAvailable,
         org: schema.githubInstallation.accountLogin,
         repo: schema.githubRepository.fullName,
       })
@@ -184,10 +187,7 @@ export const machineRoutes = new Hono<AppEnv>()
         schema.githubInstallation,
         eq(schema.githubInstallation.id, schema.machine.installationId),
       )
-      .leftJoin(
-        schema.githubRepository,
-        eq(schema.githubRepository.id, schema.machine.githubRepositoryId),
-      )
+      .leftJoin(schema.githubRepository, addedRunnerRepo)
       .where(
         and(
           // Its members' connected machines and its own adopted runners (#318).
@@ -205,9 +205,9 @@ export const machineRoutes = new Hono<AppEnv>()
     // runners come back with github.unreachable.
     // Each row's runner list key, and the distinct lists to read.
     const reads = new Map<string, { installationId: number; scope: RunnerScope }>();
-    const keys = rows.map(({ machine, org, repo }) => {
+    const keys = rows.map(({ machine, org, repo, available }) => {
       const scope =
-        !c.var.agent && machine.source === "github" && machine.installationId && org
+        !c.var.agent && available && machine.source === "github" && machine.installationId && org
           ? addedRunnerScope(machine, org, repo)
           : null;
       if (!scope) return null;
