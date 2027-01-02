@@ -932,6 +932,8 @@ function StepRow({
       : null,
     appMissing ? "Install its GitHub app so the Router can send jobs here." : null,
   ].filter((note) => note !== null);
+  const hasNotes = notes.length > 0 || warning || unapplied || balanceLow || waiting;
+  const listsProviders = !!pool?.length && showProviders;
 
   return (
     <li
@@ -944,7 +946,9 @@ function StepRow({
     >
       <div
         className={cn(
-          "group/row grid min-h-14 content-center items-center gap-y-1 px-3 py-2.5",
+          "group/row grid content-center items-center gap-y-1 px-3",
+          // Its notes read as a second line of the row, so they sit right under it.
+          hasNotes && !listsProviders ? "pt-2.5 @max-[38rem]/order:pb-1.5" : "min-h-14 py-2.5",
           GRID,
         )}
       >
@@ -1111,7 +1115,7 @@ function StepRow({
           />
         )}
       </div>
-      {!!pool?.length && showProviders && (
+      {listsProviders && (
         <ul aria-label="Balance providers" className="divide-y border-t bg-muted/40">
           {pool.map(({ id, name }) => (
             <li key={id} className={cn("grid items-center px-3 py-2", GRID)}>
@@ -1127,8 +1131,13 @@ function StepRow({
           ))}
         </ul>
       )}
-      {(notes.length > 0 || warning || unapplied || balanceLow || waiting) && (
-        <div className="grid gap-1 pr-3 pb-2.5 pl-[4.125rem] @min-[38rem]/order:pl-[4.875rem] text-xs text-muted-foreground">
+      {hasNotes && (
+        <div
+          className={cn(
+            "grid gap-1 pr-3 pb-3 pl-[4.25rem] text-xs text-muted-foreground @min-[38rem]/order:pl-[4.875rem]",
+            listsProviders && "border-t pt-2.5",
+          )}
+        >
           {notes.map((note) => (
             <p key={note}>{note}</p>
           ))}
