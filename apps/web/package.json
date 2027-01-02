@@ -8,6 +8,7 @@
     "build": "vite build",
     "build:demo": "vite build --mode demo",
     "preview": "vite preview",
+    "refresh:benchmarks": "node scripts/benchmarks.mjs",
     "typecheck": "tsc --noEmit && tsc --noEmit -p worker && tsc --noEmit -p scripts",
     "deploy": "vite build && node scripts/deploy.ts",
     "deploy:demo": "pnpm build:demo && wrangler deploy --config wrangler.demo.jsonc",

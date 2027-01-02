@@ -18,6 +18,8 @@ export type Fact = {
   label: string;
   value: string;
   done: boolean;
+  /** GitHub can't say, as with the apps a personal account has. */
+  unknown?: boolean;
   action?: ReactNode;
 };
 
@@ -95,7 +97,7 @@ export function useFacts({
         key,
         label: methodsOn ? label : "GitHub App",
         done: status.app === true,
-        // GitHub can't say which apps a personal account has.
+        unknown: status.app === null,
         value: status.app ? "Connected" : status.app === null ? "Unknown" : "Not connected",
         action: !status.app && connectUrl && (
           <a href={connectUrl} target="_blank" rel="noreferrer" className={LINK}>

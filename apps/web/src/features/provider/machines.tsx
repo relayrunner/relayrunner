@@ -13,6 +13,7 @@ import { type ReactNode, useState } from "react";
 import { runnerName } from "@/components/providers";
 import { RunnerLink } from "@/components/runner-link";
 import { WorkflowLink } from "@/components/workflow-link";
+import type { Comparison } from "@/lib/github-comparison";
 import { clock, medianText } from "@/lib/job-times";
 import {
   costText,
@@ -116,9 +117,6 @@ export function machinesOf(
 
 const NONE = <span className="text-muted-foreground">—</span>;
 
-/** What a machine is beside GitHub's of the same size, before any job ran on it. */
-export type Comparison = { memoryGb: number | null; githubUsd: number | null };
-
 const versus = (usd: number | null, github: number | null | undefined) => {
   if (!usd || !github) return NONE;
   const percent = Math.round((1 - usd / github) * 100);
@@ -139,6 +137,8 @@ export function Machines({
   const first = used || FIRST;
   const shown = all ? machines : machines.slice(0, first);
   const rest = machines.length - first;
+  // GitHub sells no Mac or GPU in most of the sizes others do.
+  const priced = [...(compare?.values() ?? [])].some(({ githubUsd }) => githubUsd !== null);
   return (
     <div className="@container/list">
       <table className="w-full text-sm">
@@ -157,8 +157,8 @@ export function Machines({
             {compare && (
               <>
                 <th className={cn(TH, PHONE)}>Memory</th>
-                <th className={cn(TH, PHONE)}>GitHub</th>
-                <th className={TH}>Vs GitHub</th>
+                {priced && <th className={cn(TH, PHONE)}>GitHub</th>}
+                {priced && <th className={TH}>Vs GitHub</th>}
               </>
             )}
           </tr>
@@ -205,10 +205,14 @@ export function Machines({
                     <td className={cn(TD, PHONE, "text-muted-foreground")}>
                       {beside?.memoryGb ? `${beside.memoryGb} GB` : "—"}
                     </td>
-                    <td className={cn(TD, PHONE, "text-muted-foreground")}>
-                      {beside?.githubUsd ? minuteText(beside.githubUsd) : "—"}
-                    </td>
-                    <td className={TD}>{versus(usd, beside?.githubUsd)}</td>
+                    {priced && (
+                      <>
+                        <td className={cn(TD, PHONE, "text-muted-foreground")}>
+                          {beside?.githubUsd ? minuteText(beside.githubUsd) : "—"}
+                        </td>
+                        <td className={TD}>{versus(usd, beside?.githubUsd)}</td>
+                      </>
+                    )}
                   </>
                 )}
               </tr>

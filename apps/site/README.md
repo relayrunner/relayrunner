@@ -4,7 +4,7 @@ The public site at [relayrunner.dev](https://relayrunner.dev): one [Astro](https
 
 ## Runner benchmarks
 
-Run `pnpm --dir apps/site refresh:benchmarks` from the repository root to refresh the [RunnersBench data](https://runnersbench.com/data.json). The script keeps one runner per platform for each supported provider and lists providers outside the catalog. Review the profiles in `scripts/runnersbench.mjs` and the headlines in `src/lib/strengths.ts`. The homepage, integrations index and provider charts use the same snapshot. Run `pnpm vitest run apps/site/src/lib/benchmarks.test.ts` to check the comparisons.
+Run `pnpm --dir apps/site refresh:benchmarks` from the repository root to refresh the [RunnersBench data](https://runnersbench.com/data.json). The script keeps one runner per platform for each supported provider and lists providers outside the catalog. Review the headlines in `src/lib/strengths.ts`. The homepage, integrations index and provider charts use the same snapshot. The dashboard keeps its own copy, a median over the last 30 days of runs, which `pnpm --dir apps/web refresh:benchmarks` refreshes. Both pick their runners in `scripts/runnersbench.mjs` at the root. Run `pnpm vitest run apps/site/src/lib/benchmarks.test.ts` to check the comparisons.
 
 ## Share images
 

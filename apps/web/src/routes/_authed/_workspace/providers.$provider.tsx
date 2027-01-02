@@ -16,16 +16,20 @@ import {
   OtherAccountNotice,
   ReconnectBanner,
 } from "@/features/provider/connection";
+import type { ProviderBenchmarks } from "@/features/provider/benchmarks";
+import { BenchmarksCard, useBenchmarkSystem } from "@/features/provider/benchmarks-card";
 import { ConnectionFacts, useFacts } from "@/features/provider/facts";
 import { ListPrices, Machines, machinesOf, Workflows } from "@/features/provider/machines";
+import { NextStep, onlyConnecting } from "@/features/provider/next-step";
 import { Plans, ProviderLinks } from "@/features/provider/plans";
-import { SetUp } from "@/features/provider/set-up";
 import { loadProviderSetup, setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { Usage } from "@/features/provider/usage";
 import { evaluationSizes } from "@/lib/evaluations";
 import { freeMinutesQuery } from "@/lib/free-minutes";
+import { comparisons } from "@/lib/github-comparison";
 import { usePageTitle } from "@/lib/page-title";
 import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
+import { providerHighlights } from "@/lib/provider-highlights";
 import { USAGE_METRICS, type UsageMetric } from "@/lib/provider-trends";
 import {
   getProviderReport,
@@ -34,13 +38,6 @@ import {
   type ProviderReport,
   reportCatalog,
 } from "@/lib/providers";
-import {
-  comparisons,
-  Highlights,
-  needsConnecting,
-  NextStep,
-} from "@/features/provider-proto/parts";
-import { SystemPicker, TrendCard, usePlatform } from "@/features/provider-proto/performance";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { canManage } from "@/lib/roles";
 import {
@@ -59,7 +56,6 @@ const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
 type ProviderSearch = RangeSearch & {
-  v?: "today";
   /** The connection's settings are open, in a panel over the page. */
   view?: "connection";
   chart?: UsageMetric;
@@ -70,7 +66,6 @@ type ProviderSearch = RangeSearch & {
 };
 
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
-  v: search.v === "today" ? "today" : undefined,
   view: search.view === "connection" ? "connection" : undefined,
   ...rangeParams.validateSearch(search),
   chart: optionParam(search.chart, USAGE_METRICS),
@@ -100,18 +95,23 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider")(
       loadPage(providerQuery(params.provider, rangeOf(search))),
       loadProviderSetup(workspaceId, context.flags["provider-modal"]),
     ]);
-    if (report.jobs > 0 || search.range) return { report, unused: false };
-    // Nothing ran here this month: look back further before leading with how to start. Its steps
-    // change size with the installed apps and the balance, so those load before the page shows.
+    if (report.jobs > 0 || search.range) return { report, unused: false, benchmarks: null };
+    // Nothing ran here this month: look back further before leading with how to start. What to do
+    // next depends on the installed apps and the balance, so those load before the page shows.
     const balance = context.flags["provider-api"] && canManage(context.current.role);
-    const [widest] = await Promise.all([
+    const [widest, , benchmarks] = await Promise.all([
       loadPage(providerQuery(params.provider, WIDEST)),
       import("@/features/provider/facts").then((m) =>
         m.loadSetupFacts(workspaceId, params.provider, balance),
       ),
+      // The public demo says nothing about a real provider but its list price (docs/demo.md).
+      import.meta.env.DEMO
+        ? null
+        : import("@/features/provider/benchmarks").then((m) =>
+            m.providerBenchmarks(params.provider),
+          ),
     ]);
-    const unused = widest.jobs === 0;
-    return { report, unused };
+    return { report, unused: widest.jobs === 0, benchmarks };
   },
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
@@ -124,17 +124,27 @@ function ProviderPage() {
   // Modal isn't released: its page is there only behind its flag.
   const modal = useFlag("provider-modal");
   if (!loaded || (loaded.report.provider === "modal" && !modal)) return <PageNotFound />;
-  const { report, unused } = loaded;
-  return <ProviderBody key={report.provider} first={report} unused={unused} modal={modal} />;
+  const { report, unused, benchmarks } = loaded;
+  return (
+    <ProviderBody
+      key={report.provider}
+      first={report}
+      unused={unused}
+      benchmarks={benchmarks}
+      modal={modal}
+    />
+  );
 }
 
 function ProviderBody({
   first,
   unused,
+  benchmarks,
   modal,
 }: {
   first: ProviderReport;
   unused: boolean;
+  benchmarks: ProviderBenchmarks | null;
   modal: boolean;
 }) {
   const { provider } = first;
@@ -170,22 +180,15 @@ function ProviderBody({
     onManage: openConnection,
   });
   // Nothing ran here in the widest range: lead with how to start instead of empty numbers.
-  const [notSetUp] = useState(unused && (!!info.example || isSandboxProvider(provider)));
+  const [starting] = useState(unused && (!!info.example || isSandboxProvider(provider)));
   const catalog = reportCatalog(report);
   // A sandbox provider bills by the second in the workspace's own account: no machine prices here.
   const machines = machinesOf(report, isSandboxProvider(provider) ? [] : catalog);
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
   const { icon, tile } = providerStyle(provider);
-  const proto = search.v !== "today";
-  const bench = usePlatform(provider);
-  const starting = proto && notSetUp;
-  // Only before any job ran here: beside your own numbers, a benchmark reads as yours.
-  const performance = starting && bench.systems.length > 0 && (
-    <Section title="Benchmarks vs GitHub" aside={<SystemPicker {...bench} />}>
-      <TrendCard key={bench.platform} provider={provider} platform={bench.platform} />
-    </Section>
-  );
+  const highlights = <Highlights facts={providerHighlights(provider, catalog)} />;
+  const benchmark = useBenchmarkSystem(benchmarks);
 
   return (
     <section className="@container/provider grid grid-cols-1 gap-8">
@@ -207,11 +210,7 @@ function ProviderBody({
                 <TrustLabel provider={info} />
               </span>
             </div>
-            {proto && (
-              <div className="max-sm:hidden">
-                <Highlights provider={provider} catalog={catalog} />
-              </div>
-            )}
+            <div className="max-sm:hidden">{highlights}</div>
           </div>
         </div>
         {evaluable && manager && (
@@ -224,11 +223,8 @@ function ProviderBody({
         )}
       </header>
 
-      {proto && (
-        <div className="-mt-4 sm:hidden">
-          <Highlights provider={provider} catalog={catalog} />
-        </div>
-      )}
+      {/* On a phone the facts take the whole width, under the name and the button. */}
+      <div className="-mt-4 sm:hidden">{highlights}</div>
 
       <div className="grid items-start gap-x-12 gap-y-10 @min-[60rem]/provider:grid-cols-[minmax(0,1fr)_17rem]">
         <div className="grid min-w-0 gap-10">
@@ -248,18 +244,19 @@ function ProviderBody({
                 manager={manager}
                 onManage={openConnection}
               />
-              {performance}
+              {/* Only before any job ran here: beside your own numbers, these would read as yours. */}
+              {benchmarks && benchmark.system && (
+                <Section title="Benchmarks vs GitHub" aside={benchmark.picker}>
+                  <BenchmarksCard
+                    key={benchmark.system.platform}
+                    provider={provider}
+                    system={benchmark.system}
+                    source={benchmarks.source}
+                    asOf={benchmarks.asOf}
+                  />
+                </Section>
+              )}
             </>
-          ) : notSetUp ? (
-            <Section title="Set up">
-              <SetUp
-                provider={provider}
-                os={relayOs(catalog)}
-                facts={facts}
-                manager={manager}
-                onManage={openConnection}
-              />
-            </Section>
           ) : (
             <Section
               title="Your usage"
@@ -302,7 +299,7 @@ function ProviderBody({
         </div>
 
         <aside className="grid gap-6 [&>:first-child]:border-t-0 [&>:first-child]:pt-0 text-sm @min-[60rem]/provider:sticky @min-[60rem]/provider:top-8">
-          {!(starting && needsConnecting(facts)) && (
+          {!(starting && onlyConnecting(facts)) && (
             <SectionBoundary>
               <ConnectionFacts facts={facts} onManage={openConnection} />
             </SectionBoundary>
@@ -367,9 +364,14 @@ function Section({
   );
 }
 
-/** The OS a relay job asks for to reach this provider: Linux, unless it only runs Mac or Windows. */
-function relayOs(catalog: ReturnType<typeof reportCatalog>) {
-  const platforms = new Set(catalog.map((group) => group.platform));
-  if (!catalog.length || platforms.has("linux") || platforms.has("arm")) return "linux";
-  return platforms.has("macos") ? "macos" : "windows";
+/** What the provider offers, under its name. */
+function Highlights({ facts }: { facts: string[] }) {
+  if (!facts.length) return null;
+  return (
+    <ul className="flex flex-wrap gap-x-5 gap-y-1 text-sm text-ink-2">
+      {facts.map((fact) => (
+        <li key={fact}>{fact}</li>
+      ))}
+    </ul>
+  );
 }

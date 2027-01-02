@@ -20,6 +20,7 @@
     "apps/api/migrations/meta",
     "apps/api/migrations-history/meta",
     "apps/site/.impeccable",
+    "apps/web/src/features/provider/benchmarks.json",
     ".agents",
     ".claude/skills/security-audit"
   ]
