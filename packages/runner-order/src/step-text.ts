@@ -25,18 +25,23 @@ function ruleText(step: RunnerStep) {
   return "No cap";
 }
 
-/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
-export function stepText(step: RunnerStep) {
-  const label = machineStepLabel(step);
+/** A step's cap and other settings, each in words: "while under 80%", "turned off". Empty without any. */
+export function stepNotes(step: RunnerStep): string[] {
   const limited = ("limit" in step && step.limit) || ("spendLimit" in step && step.spendLimit);
   const maxWait = maxWaitOf(step);
   const running = maxRunningOf(step);
-  const notes = [
+  return [
     ...(limited ? [ruleText(step).toLowerCase()] : []),
     ...(isStrictLimit(step) ? ["skipped while usage is unknown"] : []),
     ...(running ? [`up to ${runningText(running.limit, running.unit)} at once`] : []),
     ...(maxWait ? [`skipped when jobs wait over ${maxWait} min`] : []),
     ...(step.skipped ? ["turned off"] : []),
   ];
+}
+
+/** One step, with its cap as the Router page words it: "GitHub-hosted (while under 80%)". */
+export function stepText(step: RunnerStep) {
+  const label = machineStepLabel(step);
+  const notes = stepNotes(step);
   return notes.length ? `${label} (${notes.join(", ")})` : label;
 }

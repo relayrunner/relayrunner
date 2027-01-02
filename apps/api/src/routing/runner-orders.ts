@@ -340,6 +340,34 @@ export function listRouterConfigs(db: Db, workspaceId: string) {
   );
 }
 
+/**
+ * Every router of a workspace, its first one first, with which one is the default (`order` is that
+ * one's) and the repositories whose jobs walk another without asking.
+ */
+export async function workspaceRouters(db: Db, workspaceId: string) {
+  const [order, ownOrders, configs, names] = await Promise.all([
+    resolveRunnerOrder(db, workspaceId),
+    listRepoRunnerOrders(db, workspaceId),
+    listRouterConfigs(db, workspaceId),
+    routerNames(db, workspaceId),
+  ]);
+  const first = order.first ? order : await routerOrder(db, workspaceId, names.first);
+  const routerConfigs = configs.map(({ name, stored }) => ({
+    name,
+    order: readRunnerOrder(stored),
+  }));
+  return {
+    order,
+    /** Whether someone has saved the first router's order. */
+    firstSaved: !!first?.stored,
+    defaultRouter: order.name ?? names.first,
+    firstRouter: names.first,
+    routers: [...(first ? [{ name: names.first, order: first.order }] : []), ...routerConfigs],
+    routerConfigs,
+    ownOrders,
+  };
+}
+
 /** How many router configs the workspace keeps. */
 export async function countRouterConfigs(db: Db, workspaceId: string) {
   const [row] = await db

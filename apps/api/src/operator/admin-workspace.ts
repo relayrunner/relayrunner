@@ -1,8 +1,8 @@
-// One workspace for operators (Admin › Workspaces › a workspace): its members, the machines that
-// take its jobs, routed and unrouted jobs over time, and its installation's GitHub API rate limit.
+// One workspace for operators (Admin › Workspaces › a workspace): its routers, its members, the
+// machines that take its jobs, routed and unrouted jobs over time, and its installation's GitHub API rate limit.
 //
 // Database cost: every statement reads one workspace through an index. Members by
-// workspace_member_workspace_user_unique, machines by machine_workspace's primary key and
+// workspace_member_workspace_user_unique, routers by their tables' primary keys, machines by machine_workspace's primary key and
 // machine.workspace_id, their jobs by job_timing_machine_idx over 7 days, and the chart from
 // route_decision_hour with raw decisions for partial or unbuilt hours. The rate limit is one call to
 // GitHub's /rate_limit, which doesn't count against the limit, with the token the workspace's
@@ -16,6 +16,7 @@ import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { inWorkspace } from "../machines/machines.ts";
 import { bucketStarts, Epoch } from "../reports/report-window.ts";
 import { readDecisionSteps } from "../reports/route-decision-read.ts";
+import { workspaceRouters } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
 
 /** The chart's ranges, each with its window and bar length. */
@@ -37,7 +38,7 @@ export const JobsQuery = z.object({
 
 const MACHINE_JOBS_MS = 7 * DAY_MS;
 
-/** The workspace, its members and its machines, or null when there's no such workspace. */
+/** The workspace, its members, machines and routers, or null when there's no such workspace. */
 export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.now()) {
   const [workspace] = await db
     .select({
@@ -57,7 +58,7 @@ export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.n
     .limit(1);
   if (!workspace) return null;
 
-  const [members, machines] = await Promise.all([
+  const [members, machines, routing] = await Promise.all([
     db
       .select({
         userId: schema.user.id,
@@ -87,6 +88,7 @@ export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.n
       .leftJoin(schema.user, eq(schema.user.id, schema.machine.userId))
       .where(and(inWorkspace(db, id), isNull(schema.machine.revokedAt)))
       .orderBy(schema.machine.name),
+    workspaceRouters(db, id),
   ]);
 
   const ids = machines.map((m) => m.id);
@@ -128,6 +130,16 @@ export async function workspaceDetail(env: Env, db: Db, id: string, now = Date.n
     githubAccount: workspace.githubAccount,
     createdAt: workspace.createdAt.toISOString(),
     members,
+    routers: routing.routers.map(({ name, order }) => ({
+      name,
+      isDefault: name === routing.defaultRouter,
+      // Every router but the first exists because someone saved it.
+      saved: name !== routing.firstRouter || routing.firstSaved,
+      repositories: routing.ownOrders
+        .filter((own) => own.router === name)
+        .map((own) => own.repository),
+      steps: order.steps,
+    })),
     machines: machines.map((m, i) => ({
       id: m.id,
       name: m.name,
