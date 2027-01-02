@@ -1,4 +1,4 @@
-import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { ArrowRightIcon, ChevronRightIcon } from "lucide-react";
 import { useState } from "react";
@@ -7,27 +7,19 @@ import { Clock, JobRow, QueuedRow } from "@/components/runners-now";
 import { Card } from "@/components/ui/card";
 import { authDisabled } from "@/lib/auth-client";
 import { useLiveRefresh } from "@/lib/live-refresh";
-import { getLiveJobs, NO_LIVE_JOBS } from "@/lib/live-jobs";
+import { NO_LIVE_JOBS } from "@/lib/live-jobs";
 import { machinesQuery } from "@/lib/machines";
+import { LIVE_REFRESH_MS, runningNowQuery } from "@/lib/overview-panels";
 import { queryClient } from "@/lib/query";
 import { hasOwnRunner, jobs, runningSummary } from "@/lib/running-now";
 import { currentStep, getJobSteps } from "@/lib/runs";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
 import { cn } from "@/lib/utils";
 
-// Once a minute, to keep the database load down.
-const REFRESH_MS = 60_000;
 // Each open row asks GitHub for its job, out of the 5,000 calls an hour an installation has.
 const STEP_REFRESH_MS = 30_000;
 const SHOWN = 3;
 const OPEN_FLAG = "relayrunner:overview:running-now-open";
-
-// Its own key: the Runners page's read answers no jobs when it fails, and this one has to say so.
-const runningNowQuery = queryOptions({
-  queryKey: ["overview-live-jobs"],
-  queryFn: getLiveJobs,
-  staleTime: REFRESH_MS / 2,
-});
 
 const DOT = {
   running: "animate-pulse bg-go",
@@ -46,11 +38,11 @@ export function RunningNow() {
   const { data, isError } = useQuery(runningNowQuery);
   // The Runners page lists the jobs only once the workspace has a runner of its own. History lists
   // them for everyone, so it's the link until that's known.
-  const machines = useQuery(machinesQuery).data?.machines;
+  const machines = useQuery({ ...machinesQuery, retryOnMount: false }).data?.machines;
   const ownRunners = hasOwnRunner(machines);
   useLiveRefresh(
     () => queryClient.refetchQueries({ queryKey: runningNowQuery.queryKey, exact: true }),
-    { intervalMs: REFRESH_MS, enabled: !authDisabled },
+    { intervalMs: LIVE_REFRESH_MS, enabled: !authDisabled },
   );
   if (!data && !isError)
     return (

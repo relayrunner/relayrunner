@@ -7,7 +7,6 @@
 import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { readJobsByHour } from "../reports/day-reads.ts";
-import { environmentFor } from "../reports/environments.ts";
 import { d1Source, type JobSource } from "../reports/job-source.ts";
 import {
   countIf,
@@ -29,6 +28,7 @@ import {
   labelsOf,
   type Level,
   RAN,
+  rollupRunner,
   replaceRows,
 } from "./job-rollup-rows.ts";
 
@@ -200,7 +200,7 @@ async function detailPart(
           and ${t.completedAt} < ${from} and ${COUNTED} limit 1) is null`)} as runs
     from found cross join ${t}
     where ${t.id} = found.id and ${finished}
-    group by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10`);
+    group by 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, ${t.costMicros} is null`);
   return groups.map((group) => {
     const labels = labelsOf(group.labels);
     return {
@@ -209,7 +209,7 @@ async function detailPart(
       repositoryId: Number(group.repositoryId),
       workflow: group.workflow,
       job: matrixName(group.name) ?? group.name,
-      runner: environmentFor(labels, group.runnerGroupName || null, group.machineId || null).key,
+      runner: rollupRunner(labels, group.runnerGroupName, group.machineId, group.costedJobs),
       provider: group.provider,
       usageType: Number(group.usageType),
       routed: Number(group.routed),

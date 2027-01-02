@@ -423,7 +423,7 @@ async function unbuiltJobSpend(db: Db, source: JobSource, window: Window): Promi
         sum(case when ${t.costMicros} is null then ${BILLED_MINUTES} else 0 end) as "unpricedMinutes"
       from ${t}
       where ${finishedIn(source.owner, part)} and ${COUNTED}
-      group by 1, 2, 3, 4, 5, 6, 7, 8`,
+      group by 1, 2, 3, 4, 5, 6, 7, 8, ${t.costMicros} is null`,
     ),
   );
   const groups = parts.flat();

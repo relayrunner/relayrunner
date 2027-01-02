@@ -2,7 +2,7 @@
 // a self-hosted group), worked out from its labels when a report reads it.
 import type { DeviceKind, Environment } from "@relayrunner/api-types";
 import { and, inArray } from "drizzle-orm";
-import { runnerSize } from "@relayrunner/providers";
+import { rateName, runnerSize } from "@relayrunner/providers";
 import {
   isSandboxProvider,
   SANDBOX_PROVIDERS,
@@ -15,7 +15,12 @@ import { cloudProviderFor, isGitHubHostedLabel } from "../providers/catalog/clou
 import { inWorkspace as machineInWorkspace } from "../machines/machines.ts";
 import { currentProviders } from "../providers/catalog/provider-catalog.ts";
 import { asksForSelfHosted } from "../routing/routing.ts";
-import { GITHUB_HOSTED_GROUP, RUNNER_LABELS, runnerClass } from "./runner-rates.ts";
+import {
+  GITHUB_HOSTED_GROUP,
+  largerRunnerRate,
+  RUNNER_LABELS,
+  runnerClass,
+} from "./runner-rates.ts";
 
 // Adds the size runnerSize finds for a provider's label, when it finds one.
 function sized(env: Environment, provider: string, label = env.label): Environment {
@@ -80,6 +85,15 @@ export function environmentFor(
     };
   if (lower.some(isGitHubHostedLabel) || runnerGroupName === GITHUB_HOSTED_GROUP) {
     const cls = runnerClass(labels, runnerGroupName);
+    // The hourly and daily rollups keep one sample label per key. Only standard macOS
+    // qualifies for public pricing and included minutes. Each larger size has its own rate.
+    const larger = cls === "macos" && largerRunnerRate(labels);
+    if (larger)
+      return sized(
+        { key: `github:${larger}`, label: rateName(larger), detail: "GitHub-hosted" },
+        "github",
+        larger,
+      );
     if (cls !== "other" && cls !== "self-hosted")
       return sized(
         { key: `github:${cls}`, label: RUNNER_LABELS[cls], detail: "GitHub-hosted" },

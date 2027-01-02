@@ -140,10 +140,13 @@ function pricer(book: PriceBook) {
     }
     const { provider } = runner;
     const minutes = runner.seconds ? row.runMs / 60_000 : row.roundedMinutes;
-    // The rollup keeps unpriced jobs' minutes rounded up only: billed by the second, they're taken
-    // as the same share of the row's time as of its rounded minutes.
-    const billedShare = row.roundedMinutes ? minutes / row.roundedMinutes : 1;
-    const cost = row.costMicros / MICROS + row.unpricedMinutes * billedShare * runner.rate;
+    // New per-second rows are wholly recorded or wholly unpriced. Only older mixed
+    // rows lack the split, so retain their former estimate until they are rebuilt.
+    let unpriced = row.unpricedMinutes;
+    if (runner.seconds && unpriced)
+      unpriced =
+        unpriced === row.roundedMinutes ? minutes : (minutes * unpriced) / row.roundedMinutes;
+    const cost = row.costMicros / MICROS + unpriced * runner.rate;
     const none = { github: null, system: null, use: null, githubUse: null };
     if (runner.os === null) return { provider, minutes, cost, ...none, skipped: "machine" };
 

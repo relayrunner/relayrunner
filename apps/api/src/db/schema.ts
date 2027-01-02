@@ -824,7 +824,8 @@ const jobRollupKey = {
   // different, so an upsert would never find its row.
   // The runner environment, environmentFor(labels, runner group, machine).key: `machine:<id>`,
   // `github:linux-2-core`, `blacksmith:<label>`, `modal:4cpu`... Never the raw labels, which a
-  // machine route or a sandbox provider makes unique to each job.
+  // machine route or a sandbox provider makes unique to each job. For recorded per-second
+  // spend, rollupRunner stores [key, "costed"] as JSON to separate it from unpriced time.
   runner: text("runner").notNull(),
   // job_timing's cost provider and usage type (USAGE_TYPE), or '' and 0 when it has none.
   provider: text("provider").notNull(),

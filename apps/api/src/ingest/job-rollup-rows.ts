@@ -3,6 +3,13 @@
  * counters every row sums from job_timing, and the writer that sets a range of rows from a fresh
  * build, touching only rows that changed.
  */
+import {
+  billsBySecond,
+  isProviderId,
+  labelOfEnvironment,
+  providerOfEnvironment,
+} from "@relayrunner/providers";
+import { environmentFor } from "../reports/environments.ts";
 import { getTableColumns, type SQL, sql } from "drizzle-orm";
 import type { SQLiteColumn } from "drizzle-orm/sqlite-core";
 import { type Db, isMissingColumn, schema } from "../db/index.ts";
@@ -76,6 +83,20 @@ export const COUNTER_COLUMNS: SQL = sql`count(*) as jobs,
 /** A group's COUNTERS as numbers. */
 export const countsOf = (group: Partial<Record<keyof Counts, unknown>>) =>
   Object.fromEntries(COUNTERS.map((c) => [c, Number(group[c] ?? 0)])) as Counts;
+
+/**
+ * SQL separates jobs with and without a cost. Keep that split in the stored key for
+ * per-second runners so runMs is exact for each part, even after daily compaction.
+ * Readers derive the public environment from the sample labels. Machine keys stay intact.
+ */
+export function rollupRunner(labels: string[], group: string, machine: string, costedJobs: number) {
+  const { key } = environmentFor(labels, group || null, machine || null);
+  if (Number(costedJobs) === 0) return key;
+  const provider = providerOfEnvironment(key);
+  return isProviderId(provider) && billsBySecond(provider, labelOfEnvironment(key))
+    ? JSON.stringify([key, "costed"])
+    : key;
+}
 
 /** job_timing's labels JSON, as a list. */
 export function labelsOf(json: string): string[] {

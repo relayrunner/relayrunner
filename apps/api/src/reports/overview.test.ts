@@ -7,6 +7,7 @@ import { cycleStart } from "../providers/minutes/actions-billing.ts";
 import * as prices from "../providers/prices/prices.ts";
 import type { Env } from "../env.ts";
 import { histogramOf, histogramPercentile } from "../ingest/job-histogram.ts";
+import { markDirtyTimes } from "../ingest/job-rollup-dirty.ts";
 import { runJobRollup } from "../ingest/job-rollup.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
@@ -73,6 +74,83 @@ async function setUp(slug: string, installationId: number, repositoryId = 811) {
 }
 
 describe("overview", () => {
+  test.each([false, true])(
+    "keeps macOS prices and allowances by size across rollups (split hours %s)",
+    async (split) => {
+      const installationId = split ? 98761 : 98762;
+      const { db, cookie } = await setUp("mac-" + installationId, installationId, installationId);
+      const now = Date.now();
+      const day = utcDay(now) - 5 * DAY_MS;
+      const path = `/overview?from=${day}&to=${day + 2 * DAY_MS}&origin=${day}`;
+      expect((await testing.call(env, path, "")).status).toBe(401);
+      await db
+        .insert(schema.actionsBilling)
+        .values({ installationId, plan: "free", checkedAt: new Date(now) });
+      await db.insert(schema.githubRepository).values({
+        installationId,
+        id: installationId + 10,
+        fullName: "acme/public",
+        private: false,
+        githubStateAt: new Date(now),
+      });
+      const job = (isPublic: boolean, large: boolean) => {
+        const end = day + (split && large ? 3 : 2) * HOUR_MS;
+        return timing(installationId, {
+          repositoryId: isPublic ? installationId + 10 : installationId,
+          repositoryFullName: isPublic ? "acme/public" : "acme/app",
+          labels: [large ? "macos-latest-xlarge" : "macos-latest"],
+          queuedAt: new Date(end - 610000),
+          startedAt: new Date(end - 600000),
+          completedAt: new Date(end),
+          ...(isPublic
+            ? { costMicros: null, costBasis: null, provider: null, usageType: null }
+            : { costMicros: large ? 1020000 : 620000 }),
+        });
+      };
+      const check = async (pairs: number) => {
+        const response = await testing.call(env, path, cookie);
+        expect(response.status).toBe(200);
+        const { totals, jobs } = (await response.json()) as OverviewReport;
+        expect(totals).toMatchObject({
+          jobs: 2 * pairs,
+          cost: 1.02 * pairs,
+          includedCost: 0.62,
+          githubCost: 1.02 * pairs,
+        });
+        expect(jobs.map((j) => j.cost)).toEqual(pairs === 1 ? [1.64] : [1.64, 1.02]);
+      };
+      await db.insert(schema.jobTiming).values([job(false, false), job(false, true)]);
+      await check(1);
+      await db.insert(schema.jobTiming).values([job(true, false), job(true, true)]);
+      await check(2);
+      await db
+        .insert(schema.jobRollupState)
+        .values({ installationId, builtThrough: new Date(day), detailBuiltThrough: new Date(day) });
+      while (await runJobRollup(db, installationId, now)) {}
+      await check(2);
+      // Simulate a pre-deploy build with only the old shared key. A dirty-day rebuild
+      // must restore the missing size and replace the stale measures at both grains.
+      for (const table of [schema.jobRollupHour, schema.jobDetailDay]) {
+        await db
+          .delete(table)
+          .where(sql`installation_id = ${installationId} and runner = 'github:macos-xl'`);
+        await db
+          .update(table)
+          .set({ jobs: 2, runMs: 1200000, roundedMinutes: 20 })
+          .where(sql`installation_id = ${installationId}`);
+      }
+      await markDirtyTimes(db, installationId, [day], now);
+      await runJobRollup(db, installationId, now);
+      await check(2);
+      await db.insert(schema.jobTiming).values(job(true, false));
+      await markDirtyTimes(db, installationId, [day], now);
+      await runJobRollup(db, installationId, now);
+      const late = (await (await testing.call(env, path, cookie)).json()) as OverviewReport;
+      expect(late.totals).toMatchObject({ jobs: 5, cost: 2.04, includedCost: 0.62 });
+      expect(late.jobs.map((j) => j.cost)).toEqual([1.64, 1.02]);
+    },
+  );
+
   test("sums the range's jobs, spend and providers, and compares spend with GitHub", async () => {
     const installationId = 8410;
     const { db, cookie } = await setUp("overview", installationId);
@@ -154,6 +232,100 @@ describe("overview", () => {
     expect(report.jobs[0]).toMatchObject({ job: "test", workflow: "CI", runs: 2, avgMs: 120_000 });
     expect(report.jobs[0]!.cost).toBeCloseTo(0.024, 2);
     expect(report.jobs.map((job) => job.job)).toContain("deploy");
+  });
+
+  test("prices only the actual seconds without a stored cost, including late jobs", async () => {
+    const installationId = 98200;
+    const { db, cookie } = await setUp("unpriced", installationId, installationId);
+    const now = Date.now();
+    const day = utcDay(now) - 5 * DAY_MS;
+    const end = day + 4 * HOUR_MS;
+    const path = `/overview?from=${day}&to=${day + 2 * DAY_MS}&origin=${day}`;
+    expect((await testing.call(env, path, "")).status).toBe(401);
+    const job = (seconds: number, costMicros: number | null) =>
+      timing(installationId, {
+        repositoryId: installationId,
+        labels: ["depot-ubuntu-24.04-4"],
+        usageType: 2,
+        provider: "depot",
+        costMicros,
+        costBasis: costMicros === null ? null : 1,
+        queuedAt: new Date(end - seconds * 1000 - 5000),
+        startedAt: new Date(end - seconds * 1000),
+        completedAt: new Date(end),
+      });
+    for (let i = 0; i < 100; i++)
+      await db.insert(schema.jobTiming).values([job(60, 12000), job(1, null)]);
+    const check = async (runs: number, cost: number) => {
+      const response = await testing.call(env, path, cookie);
+      expect(response.status).toBe(200);
+      const report = (await response.json()) as OverviewReport;
+      expect(report.totals).toMatchObject({ jobs: runs, cost });
+      expect(report.jobs).toMatchObject([{ runs, cost }]);
+    };
+    await check(200, 1.22);
+    await db
+      .insert(schema.jobRollupState)
+      .values({ installationId, builtThrough: new Date(day), detailBuiltThrough: new Date(day) });
+    while (await runJobRollup(db, installationId, now)) {}
+    await check(200, 1.22);
+    for (const table of [schema.jobRollupHour, schema.jobDetailDay]) {
+      const rows = await db
+        .select({ runMs: table.runMs, rounded: table.unpricedMinutes, stored: table.costMicros })
+        .from(table)
+        .where(sql`installation_id = ${installationId}`)
+        .orderBy(table.runMs);
+      expect(rows).toEqual([
+        { runMs: 100000, rounded: 100, stored: 0 },
+        { runMs: 6000000, rounded: 0, stored: 1200000 },
+      ]);
+    }
+    // A legacy row has only a total duration. Read it as before, then rebuild it from jobs.
+    for (const table of [schema.jobRollupHour, schema.jobDetailDay]) {
+      await db.delete(table).where(sql`installation_id = ${installationId} and costed_jobs > 0`);
+      await db
+        .update(table)
+        .set({
+          jobs: 200,
+          runMs: 6100000,
+          roundedMinutes: 200,
+          costedJobs: 100,
+          costMicros: 1200000,
+        })
+        .where(sql`installation_id = ${installationId}`);
+    }
+    await check(200, 1.81);
+    const rebuild = async () => {
+      await db
+        .update(schema.jobRollupState)
+        .set({ dirtyDays: [day] })
+        .where(sql`installation_id = ${installationId}`);
+      await runJobRollup(db, installationId, now);
+    };
+    await rebuild();
+    await check(200, 1.22);
+    // A discounted receipt, a zero-dollar receipt and a minute without a price.
+    await db.insert(schema.jobTiming).values([job(60, 8000), job(60, 0), job(60, null)]);
+    await rebuild();
+    await check(203, 1.24);
+    await db.insert(schema.githubRepository).values({
+      installationId,
+      id: 98201,
+      fullName: "acme/public",
+      private: false,
+      githubStateAt: new Date(now),
+    });
+    await db.insert(schema.jobTiming).values(
+      [job(60, 8000), job(60, null)].map((row) => ({
+        ...row,
+        repositoryId: 98201,
+        repositoryFullName: "acme/public",
+      })),
+    );
+    await rebuild();
+    const mixed = (await (await testing.call(env, path, cookie)).json()) as OverviewReport;
+    expect(mixed.totals).toMatchObject({ jobs: 205, cost: 1.26 });
+    expect(mixed.jobs.map((j) => j.cost)).toEqual([1.24, 0.02]);
   });
 
   test("reads the same from the built rollup as from job_timing", async () => {

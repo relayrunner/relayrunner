@@ -104,7 +104,7 @@ export function runnerClass(labels: string[], runnerGroupName?: string | null): 
   const hosted = lower.find((label) => /^(ubuntu|windows|macos|xcode)-/.test(label));
   if (!hosted)
     return runnerGroupName && runnerGroupName !== GITHUB_HOSTED_GROUP ? "self-hosted" : "other";
-  // macos-latest, macos-15-intel, xcode-27: GitHub prices every macOS image the same.
+  // macos-latest, macos-15-intel, xcode-27: largerRunnerRate distinguishes sizes within this OS.
   if (hosted.startsWith("macos") || hosted.startsWith("xcode")) return "macos";
   if (/^windows-11(-vs\d{4})?-arm$/.test(hosted)) return "windows-arm-2-core";
   if (hosted.startsWith("windows"))

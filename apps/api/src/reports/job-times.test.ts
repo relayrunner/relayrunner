@@ -54,6 +54,8 @@ describe("environmentFor", () => {
     [["ubuntu-latest"], "GitHub Actions", null, "github:linux-2-core", "ubuntu-latest"],
     [["ubuntu-24.04"], null, null, "github:linux-2-core", "ubuntu-latest"],
     [["macos-15"], null, null, "github:macos", "macOS"],
+    [["macos-15-large"], null, null, "github:macos-l", "macOS 12-core"],
+    [["macos-latest-xlarge"], null, null, "github:macos-xl", "macOS M2 Pro"],
     [
       ["ubuntu-latest-8-cores"],
       "GitHub Actions",
