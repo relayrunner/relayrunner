@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { markDirtyTimes } from "../ingest/job-rollup-dirty.ts";
+import { runJobRollup } from "../ingest/job-rollup.ts";
 import { histogramBucket } from "../ingest/job-histogram.ts";
 import { providerReport, providersOverview } from "./provider-report.ts";
 import { percentilesOf, providerTrends } from "./provider-trends.ts";
@@ -102,6 +104,47 @@ describe("provider report", () => {
       { provider: "blacksmith", billedMinutes: 1 },
       { provider: "github", billedMinutes: 2 },
     ]);
+  });
+
+  test("rounds 87 billed seconds once across runners and hours, including a late job", async () => {
+    const session = await testing.signIn(env);
+    const {
+      workspace: { installationId },
+      cookie,
+    } = await testing.createWorkspace(env, session.cookie, "Seconds", "seconds");
+    const db = createDb(env.DB);
+    const from = utcDay(Date.now()) - 5 * DAY_MS;
+    const range = `from=${from}&to=${from + 2 * DAY_MS}&origin=${from}`;
+    const check = async (expected: number) => {
+      const full = (await report<ProvidersOverview>(cookie, `/providers?${range}`)).body;
+      const lean = (await report<ProviderMinutes>(cookie, `/providers?${range}&view=minutes`)).body;
+      expect(lean.providers).toEqual([{ provider: "depot", billedMinutes: expected }]);
+      expect(full.providers[0]?.billedMinutes).toBe(expected);
+      expect(lean.buckets).toEqual(full.buckets);
+      expect(lean.buckets[0]?.minutes.depot).toBe(expected);
+      expect((await report(cookie, `/providers/depot?${range}`)).body.billedMinutes).toBe(expected);
+    };
+    const job = (seconds: number, i: number) => {
+      const end = from + (i + 1) * HOUR_MS;
+      return timing(installationId, seconds, {
+        labels: [`depot-ubuntu-24.04-${i === 1 ? 8 : 4}`],
+        queuedAt: new Date(end - seconds * 1000 - 5000),
+        startedAt: new Date(end - seconds * 1000),
+        completedAt: new Date(end),
+      });
+    };
+    await db.insert(schema.jobTiming).values([15, 17, 55].map(job));
+    await check(1.5);
+    await db
+      .insert(schema.jobRollupState)
+      .values({ installationId, builtThrough: new Date(from), detailBuiltThrough: new Date(from) });
+    while (await runJobRollup(db, installationId)) {}
+    await check(1.5);
+    await db.insert(schema.jobTiming).values(job(6, 0));
+    await markDirtyTimes(db, installationId, [from + HOUR_MS], Date.now());
+    await check(1.6);
+    await runJobRollup(db, installationId);
+    await check(1.6);
   });
 
   test("totals the provider's jobs and splits them by runner type", async () => {
