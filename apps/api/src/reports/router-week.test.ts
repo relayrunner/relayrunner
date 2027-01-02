@@ -3,6 +3,7 @@ import { lt } from "drizzle-orm";
 import { beforeAll, describe, expect, test } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { setDefaultRouter } from "../routing/runner-orders.ts";
 import { saveNextReportDays } from "../ingest/job-report-days.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS } from "../time.ts";
@@ -326,8 +327,15 @@ describe("router week", () => {
         workflow: "Docs",
         file: null,
         jobs: [
-          { name: "Docs build", shown: "Docs build", autoJobId: null, runs: 1, lastAt: at(2) },
-          { name: "test", shown: "test", autoJobId: null, runs: 1, lastAt: at(1) },
+          {
+            name: "Docs build",
+            shown: "Docs build",
+            autoJobId: null,
+            runs: 1,
+            lastAt: at(2),
+            unnamed: true,
+          },
+          { name: "test", shown: "test", autoJobId: null, runs: 1, lastAt: at(1), unnamed: true },
         ],
         runs: 2,
         lastAt: at(2),
@@ -336,7 +344,9 @@ describe("router week", () => {
         ...app,
         workflow: "CI",
         file: "ci.yml",
-        jobs: [{ name: "test", shown: "test", autoJobId: test, runs: 2, lastAt: at(1) }],
+        jobs: [
+          { name: "test", shown: "test", autoJobId: test, runs: 2, lastAt: at(1), unnamed: true },
+        ],
         runs: 2,
         lastAt: at(1),
       },
@@ -344,7 +354,9 @@ describe("router week", () => {
         ...app,
         workflow: "Release",
         file: "release.yml",
-        jobs: [{ name: "publish", shown: null, autoJobId: publish, runs: 0, lastAt: old }],
+        jobs: [
+          { name: "publish", shown: null, autoJobId: publish, runs: 0, lastAt: old, unnamed: true },
+        ],
         runs: 0,
         lastAt: old,
       },
@@ -363,6 +375,24 @@ describe("router week", () => {
       .delete(schema.jobTiming)
       .where(lt(schema.jobTiming.completedAt, new Date(ORIGIN + 2 * DAY_MS)));
     expect([await uses(), await uses("&router=lite")]).toEqual(unsaved);
+
+    // Another default keeps its own jobs, and the first router the ones it ran.
+    await setDefaultRouter(db, id, "lite", false);
+    await db.insert(schema.routerConfig).values({
+      workspaceId: id,
+      name: "lite",
+      runnerOrder: '{"steps":[{"key":"github"}]}',
+      updatedAt: new Date(),
+    });
+    expect([await uses("&router=standard"), await uses()]).toEqual(unsaved);
+    // A job its relay named no router for, on the new default.
+    await route(93, "relay-smoke", {
+      createdAt: new Date(old + 4_000),
+      router: "lite",
+      ownOrder: true,
+    });
+    const [, release] = await uses();
+    expect(release!.jobs).toMatchObject([{ name: "smoke", unnamed: true }]);
   });
 
   test("turns down someone outside the workspace", async () => {

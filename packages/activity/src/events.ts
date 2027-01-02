@@ -557,6 +557,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
     type: z.literal("settings.router_renamed"),
     data: z.object({ ...changeData, router: z.string(), from: z.string() }),
   }),
+  // Jobs whose relay names no router use `router` now, and used `from` before.
+  z.object({
+    type: z.literal("settings.default_router"),
+    data: z.object({ ...changeData, router: z.string(), from: z.string() }),
+  }),
   // The size, in vCPUs, of auto jobs with no size of their own.
   z.object({
     type: z.literal("settings.auto_size"),

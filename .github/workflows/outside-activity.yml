@@ -1,7 +1,7 @@
 name: Outside activity
 
-# Posts to #relayrunner-github in Slack when someone outside the team opens an issue or pull request
-# or comments on one. Kept the same in relayrunner/relayrunner and relayrunner/actions.
+# Posts to #relayrunner-github in Slack when someone outside the team opens an issue or pull request,
+# comments on one, or forks the repository. Kept the same in relayrunner/relayrunner and relayrunner/actions.
 #
 # Needs the org secret OUTSIDE_ACTIVITY_SLACK_WEBHOOK_URL, a Slack incoming webhook for the channel.
 # Reviews on a fork's pull request aren't covered: GitHub gives those runs no secrets.
@@ -13,6 +13,7 @@ on:
   # _target so a fork's pull request gets the secret. Never check out or run its code here.
   pull_request_target: # zizmor: ignore[dangerous-triggers]
     types: [opened, reopened]
+  fork:
 
 permissions: {}
 
@@ -41,15 +42,20 @@ jobs:
           jq '
             def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
             def clip($max): if length > $max then .[:$max - 1] + "…" else . end;
-            (.issue // .pull_request) as $thread
-            | (.comment // $thread) as $item
-            | (if .pull_request or .issue.pull_request then "PR" else "issue" end) as $kind
-            | (if .comment then ":speech_balloon:" elif $kind == "PR" then ":twisted_rightwards_arrows:" else ":memo:" end) as $icon
-            | (if .comment then "commented on" else .action end) as $did
-            | ($item.body // "" | gsub("<!--[\\s\\S]*?-->"; "") | gsub("</?[A-Za-z][^>]*>"; "") | gsub("\\s*\\n\\s*"; "\n")
-                | gsub("^\\s+|\\s+$"; "") | clip(400) | esc) as $text
-            | "\($icon) *<\(.sender.html_url)|\(.sender.login)>* \($did) \($kind) <\($item.html_url)|\(.repository.full_name)#\($thread.number)>: \($thread.title | clip(200) | esc)"
-              + (if $text == "" then "" else "\n> " + ($text | gsub("\n"; "\n> ")) end)
+            "*<\(.sender.html_url)|\(.sender.login)>*" as $who
+            | if .forkee then
+                ":fork_and_knife: \($who) forked \(.repository.full_name) to <\(.forkee.html_url)|\(.forkee.full_name)>"
+              else
+                (.issue // .pull_request) as $thread
+                | (.comment // $thread) as $item
+                | (if .pull_request or .issue.pull_request then "PR" else "issue" end) as $kind
+                | (if .comment then ":speech_balloon:" elif $kind == "PR" then ":twisted_rightwards_arrows:" else ":memo:" end) as $icon
+                | (if .comment then "commented on" else .action end) as $did
+                | ($item.body // "" | gsub("<!--[\\s\\S]*?-->"; "") | gsub("</?[A-Za-z][^>]*>"; "") | gsub("\\s*\\n\\s*"; "\n")
+                    | gsub("^\\s+|\\s+$"; "") | clip(400) | esc) as $text
+                | "\($icon) \($who) \($did) \($kind) <\($item.html_url)|\(.repository.full_name)#\($thread.number)>: \($thread.title | clip(200) | esc)"
+                  + (if $text == "" then "" else "\n> " + ($text | gsub("\n"; "\n> ")) end)
+              end
             | {text: ., unfurl_links: false, unfurl_media: false}
           ' "$GITHUB_EVENT_PATH" |
             curl --fail-with-body --silent --show-error --retry 3 --json @- "$SLACK_WEBHOOK_URL"

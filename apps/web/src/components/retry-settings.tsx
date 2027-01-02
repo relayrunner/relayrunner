@@ -1,4 +1,4 @@
-import type { RetryRunner, RetrySettings } from "@relayrunner/runner-order";
+import type { RetryRunner, RetrySettings as Settings } from "@relayrunner/runner-order";
 import { useEffect, useState } from "react";
 import {
   Select,
@@ -17,14 +17,14 @@ const RUNNERS: { value: RetryRunner; label: string }[] = [
 ];
 
 // The workspace's automatic retries, saved on each change. Nothing until the settings load.
-export function RetrySettingsCard({
+export function RetrySettings({
   workspaceId,
   editable,
 }: {
   workspaceId: string;
   editable: boolean;
 }) {
-  const [settings, setSettings] = useState<RetrySettings | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -39,7 +39,7 @@ export function RetrySettingsCard({
   }, [workspaceId]);
   if (!settings) return null;
 
-  async function save(next: RetrySettings) {
+  async function save(next: Settings) {
     const before = settings;
     setSettings(next);
     setSaving(true);
@@ -56,7 +56,7 @@ export function RetrySettingsCard({
 
   const disabled = !editable || saving;
   return (
-    <div className="grid gap-3 rounded-xl border px-4 py-3 text-sm">
+    <div className="grid gap-3 px-4 py-3">
       <label className={cn("flex gap-3", editable && "cursor-pointer")}>
         <input
           type="checkbox"
@@ -65,15 +65,7 @@ export function RetrySettingsCard({
           disabled={disabled}
           onChange={(event) => void save({ ...settings, enabled: event.target.checked })}
         />
-        <span className="grid gap-1">
-          <span className="font-medium">Retry jobs when their runner fails</span>
-          <span className="text-muted-foreground">
-            When a job fails because its runner never started it, went offline, or lost touch with
-            GitHub, the Router re-runs it after the run finishes. A job whose own steps failed is
-            never retried. A repo can turn this on or off with <code>retry</code> in its
-            relayrunner.yml.
-          </span>
-        </span>
+        <span className="font-medium">Retry jobs when their runner fails</span>
       </label>
       {settings.enabled && (
         <div className="flex flex-wrap gap-4 pl-7">

@@ -74,11 +74,14 @@ export function UseRouter({
   const block = groupCheck?.blocked.find(({ repositoryId }) => repositoryId === repo.id)?.block;
   const quiet = repos.filter((each) => each.workflows.length === 0);
 
+  const pick = (next: Set<string>) => setPicks(new Map(picks).set(repo.id, next));
   const toggle = (key: string) => {
     const next = new Set(picked);
     if (!next.delete(key)) next.add(key);
-    setPicks(new Map(picks).set(repo.id, next));
+    pick(next);
   };
+  const keys = repo.workflows.flatMap((w) => w.jobs.map((job) => jobKey(w.workflow, job.name)));
+  const allPicked = keys.every((key) => picked.has(key));
 
   return (
     <section
@@ -126,6 +129,20 @@ export function UseRouter({
             </SelectContent>
           </Select>
           {block && groupCheck && <GroupNote block={block} check={groupCheck} />}
+          {keys.length > 1 && (
+            <label className="mt-4 flex cursor-pointer items-center gap-2.5 border-b pb-3 text-[13px] font-medium">
+              <input
+                type="checkbox"
+                className="size-4 shrink-0 accent-[var(--color-go)]"
+                checked={allPicked}
+                ref={(box) => {
+                  if (box) box.indeterminate = !allPicked && keys.some((key) => picked.has(key));
+                }}
+                onChange={() => pick(new Set(allPicked ? [] : keys))}
+              />
+              All jobs
+            </label>
+          )}
           <div className="max-h-80 overflow-y-auto">
             {repo.workflows.map((w) => (
               <fieldset key={w.workflow} className="mt-4 grid min-w-0 gap-2.5">
