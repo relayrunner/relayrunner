@@ -22,7 +22,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { nameError, takenError } from "@/lib/router-name";
+import { freeName, nameError, takenError } from "@/lib/router-name";
 import { isOffered, PRESET_GROUPS, ROUTER_PRESETS, type RouterPreset } from "@/lib/router-presets";
 import { type NamedRouter, saveRunnerOrder } from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
@@ -58,9 +58,7 @@ export function NewRouter({
   onMade: (name: string, empty: boolean) => void;
 }) {
   const [start, setStart] = useState<Start | null>(null);
-  const presets = ROUTER_PRESETS.filter(
-    (preset) => !nameError(preset.name, taken) && isOffered(preset),
-  );
+  const presets = ROUTER_PRESETS.filter(isOffered);
   return (
     <section className="grid gap-8">
       <header className="grid justify-items-start gap-3">
@@ -250,7 +248,7 @@ function NameRouter({
   onMade: (name: string, empty: boolean) => void;
 }) {
   const page = useRouter();
-  const [text, setText] = useState(start.preset ? start.title : "");
+  const [text, setText] = useState(start.preset ? freeName(start.title, taken) : "");
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const name = routerNameOf(text);
