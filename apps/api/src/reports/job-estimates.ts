@@ -65,7 +65,11 @@ import { cached } from "../report-cache.ts";
 import { listAutoJobs, relayJobOf } from "../routing/auto-jobs.ts";
 import { isBatchPick } from "../routing/retries.ts";
 import { relayNameOf } from "../routing/route-decisions.ts";
-import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
+import {
+  listRepoRunnerOrders,
+  type ResolvedRunnerOrder,
+  routerNames,
+} from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor } from "./environments.ts";
@@ -865,7 +869,7 @@ export async function jobEstimates(
   repositoryId?: number,
   now = Date.now(),
 ): Promise<JobEstimates> {
-  const [history, book, autoJobs, [workspace], ownOrders] = await Promise.all([
+  const [history, book, autoJobs, [workspace], ownOrders, names] = await Promise.all([
     cached(JSON.stringify(["job-estimates", workspaceId]), HISTORY_MS, () =>
       readHistory(db, workspaceId, now),
     ),
@@ -877,10 +881,11 @@ export async function jobEstimates(
       .where(eq(schema.workspace.id, workspaceId))
       .limit(1),
     listRepoRunnerOrders(db, workspaceId),
+    name ? routerNames(db, workspaceId, name) : null,
   ]);
   const own = new Set(ownOrders.map((each) => each.repositoryId));
   const jobs = history.jobs.filter((job) => {
-    if (name) return job.router === name;
+    if (names) return !!job.router && names.includes(job.router);
     if (job.router) return false;
     return repositoryId === undefined
       ? !own.has(job.repositoryId)

@@ -3,7 +3,12 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { jobRunnerOrder, presentRunnerOrder, resolveRunnerOrder } from "./runner-orders.ts";
+import {
+  jobRunnerOrder,
+  presentRunnerOrder,
+  resolveRunnerOrder,
+  routerNames,
+} from "./runner-orders.ts";
 import * as testing from "../testing.ts";
 
 // Who can push to which repo on GitHub, by repo full name and GitHub user id.
@@ -429,6 +434,78 @@ describe("router configs through the API", () => {
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite", steps }) },
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite" }) },
       { type: "settings.runner_order_removed", data: expect.objectContaining({ router: "lite" }) },
+    ]);
+  });
+
+  test("an owner renames a router config, and its old names keep working", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: owner } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Renamed",
+      `renamed-${crypto.randomUUID().slice(0, 8)}`,
+    );
+    const id = workspace.id;
+    const db = createDb(env.DB);
+    const order = (name: string) => `/workspaces/${id}/runner-order?router=${name}`;
+    const rename = (from: string, to: unknown, jar = owner) =>
+      send(order(from), jar, "PATCH", { name: to });
+    const member = await testing.joinWorkspace(env, id, "member");
+    const steps = [{ key: "github" }];
+    for (const name of ["lite", "heavy"]) await send(order(name), owner, "PUT", { steps });
+
+    expect((await rename("lite", "free", member.cookie)).status).toBe(403);
+    expect((await rename("lite", "Not a name")).status).toBe(400);
+    expect((await rename("lite", "heavy")).status).toBe(400);
+    expect((await rename("gone", "free")).status).toBe(404);
+
+    const renamed = await rename("lite", "free");
+    expect(await renamed.json()).toEqual({ router: "free", previous: "lite" });
+    // Its name then is one of its old ones too, after another rename.
+    expect((await rename("lite", "cheap")).status).toBe(200);
+    for (const name of ["lite", "free", "cheap"])
+      expect(await jobRunnerOrder(db, id, 42, name)).toMatchObject({
+        name: "cheap",
+        order: { steps },
+      });
+    expect(await routerNames(db, id, "free")).toEqual(["cheap", "free", "lite"]);
+    const listed = await send(`/workspaces/${id}/runner-order`, member.cookie, "GET");
+    expect(await listed.json()).toMatchObject({
+      routerConfigs: [
+        { name: "cheap", oldNames: ["free", "lite"] },
+        { name: "heavy", oldNames: [] },
+      ],
+    });
+
+    // Nobody else can take an old name: a new config isn't made, another can't be renamed to it, and
+    // saving it changes the one that had it.
+    expect((await rename("heavy", "lite")).status).toBe(400);
+    expect((await send(order("lite"), owner, "PUT", { steps, version: "new" })).status).toBe(409);
+    const saved = await send(order("lite"), owner, "PUT", { steps: [{ key: "machine" }] });
+    expect(await saved.json()).toMatchObject({ name: "cheap", previous: { steps } });
+
+    // It can go back to one.
+    expect((await rename("cheap", "lite")).status).toBe(200);
+    expect(await routerNames(db, id, "lite")).toEqual(["lite", "cheap", "free"]);
+
+    // Removing it, by any of its names, frees them all.
+    expect(await (await send(order("free"), owner, "DELETE")).json()).toMatchObject({
+      router: "lite",
+    });
+    for (const name of ["lite", "free", "cheap"])
+      expect(await jobRunnerOrder(db, id, 42, name)).toEqual({ missing: name });
+    expect((await rename("heavy", "free")).status).toBe(200);
+
+    const { results } = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.router_renamed' order by id",
+    )
+      .bind(id)
+      .all<{ data: string }>();
+    expect(results.map(({ data }) => JSON.parse(data))).toMatchObject([
+      { from: "lite", router: "free" },
+      { from: "free", router: "cheap" },
+      { from: "cheap", router: "lite" },
+      { from: "heavy", router: "free" },
     ]);
   });
 });

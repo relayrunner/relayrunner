@@ -99,6 +99,7 @@ import {
   sampleProviderSpend,
   sampleRouterConnections,
   sampleRouterFreeMinutes,
+  renameSampleRouter,
   setSampleResetDay,
   sampleRunnerOrder,
   saveSampleOrder,
@@ -585,12 +586,14 @@ const CHANGES: [RegExp, Change][] = [
   ],
   [
     /^\/workspaces\/[^/]+\/runner-order$/,
-    ({ steps }, q, method) =>
-      saveSampleOrder(
-        q.get("repo"),
-        q.get("router"),
-        method === "DELETE" ? null : ({ steps } as RunnerOrder),
-      ),
+    ({ steps, name }, q, method) =>
+      method === "PATCH"
+        ? renameSampleRouter(q.get("router") ?? "", String(name))
+        : saveSampleOrder(
+            q.get("repo"),
+            q.get("router"),
+            method === "DELETE" ? null : ({ steps } as RunnerOrder),
+          ),
   ],
   [/^\/machines\/github-runners$/, ({ runnerIds }) => addSampleRunners(runnerIds as number[])],
   [

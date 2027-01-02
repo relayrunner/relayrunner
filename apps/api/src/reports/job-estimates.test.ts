@@ -524,6 +524,13 @@ describe("GET /workspaces/:id/job-estimates", () => {
     );
     const asked = (await (await testing.call(env, lite, cookie)).json()) as JobEstimates;
     expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
+    // Its jobs stay its own after a rename.
+    const order = `/workspaces/${workspaceId}/runner-order?router=lite`;
+    await testing.call(env, order, cookie, { name: "cheap" }, "PATCH");
+    const renamed = lite.replace("lite", "cheap");
+    expect(await (await testing.call(env, renamed, cookie)).json()).toMatchObject({
+      jobs: [{ name: "nightly" }],
+    });
 
     const { meta } = await db.run(
       historyQuery(workspaceId, { from: NOW - 30 * DAY_MS, to: NOW }, [8810]),

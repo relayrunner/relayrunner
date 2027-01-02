@@ -145,6 +145,8 @@ function settingsSentence(item: ActivityItem) {
       return item.data.router
         ? `deleted the ${item.data.router} router`
         : `put ${item.data.repository} back on the workspace's runner order`;
+    case "settings.router_renamed":
+      return `renamed the ${item.data.from} router to ${item.data.router}`;
     case "settings.auto_size":
       return `set the default size for auto jobs to ${item.data.size} vCPU`;
     case "settings.job_size": {
@@ -296,6 +298,7 @@ const EVENT_ICONS = {
   "minutes.overage": TriangleAlert,
   "settings.runner_order": ListOrdered,
   "settings.runner_order_removed": ListOrdered,
+  "settings.router_renamed": ListOrdered,
   "settings.auto_size": Cpu,
   "settings.job_size": Cpu,
   "settings.job_type": Tags,

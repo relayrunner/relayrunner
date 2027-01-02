@@ -152,9 +152,13 @@ function RouterPage() {
   const [draft, setDraft] = useState<string | null>(null);
   // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
   const search = Route.useSearch();
-  const saved = routers.some(({ name }) => name === search.router);
+  // A link with a router's old name shows the router.
+  const found = routers.find(
+    ({ name, oldNames = [] }) => !!search.router && [name, ...oldNames].includes(search.router),
+  );
+  const saved = !!found;
   const drafted = !saved && !!draft && search.router === draft;
-  const routerName = saved || drafted ? search.router : undefined;
+  const routerName = found?.name ?? (drafted ? draft : undefined);
   const repo = ownOrders.find((name) => name === search.repo);
   // Another one's order loads with the last one still up.
   const repoQuery = useQuery({
@@ -238,7 +242,7 @@ function RouterPage() {
         <NewRouter
           workspaceId={current.workspace.id}
           defaultOrder={workspaceOrder.order}
-          taken={routers.map(({ name }) => name)}
+          taken={routers}
           onClose={() => setCreating(false)}
           onMade={(name, empty) => {
             setCreating(false);
@@ -335,6 +339,8 @@ function RouterPage() {
                   key={title}
                   workspaceId={current.workspace.id}
                   picked={picked}
+                  routers={routers}
+                  onRenamed={(name) => pickOrder({ router: name })}
                   onRemoved={() => {
                     setSettingsOpen(false);
                     pickOrder({});

@@ -29,7 +29,13 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { providerInfo } from "@/lib/provider-catalog";
-import { removeRepoOrder, removeRouterConfig, saveRunnerOrder } from "@/lib/runner-order";
+import {
+  type NamedRouter,
+  removeRepoOrder,
+  removeRouterConfig,
+  renameRouterConfig,
+  saveRunnerOrder,
+} from "@/lib/runner-order";
 import { cn } from "@/lib/utils";
 
 // How many of an order's runners fit beside its name in the menu.
@@ -114,10 +120,14 @@ export function RouterMenu({
 export function RouterSettings({
   workspaceId,
   picked,
+  routers,
+  onRenamed,
   onRemoved,
 }: {
   workspaceId: string;
   picked: OrderPick;
+  routers: NamedRouter[];
+  onRenamed: (name: string) => void;
   onRemoved: () => void;
 }) {
   const router = useRouter();
@@ -140,17 +150,27 @@ export function RouterSettings({
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm">
-      <span className="font-medium">{name ? "Delete router" : "Own order"}</span>
-      <Button
-        type="button"
-        size="sm"
-        variant="outline"
-        className={cn(name && "text-destructive hover:text-destructive")}
-        onClick={() => setAsking(true)}
-      >
-        {name ? "Delete" : "Use Default"}
-      </Button>
+    <div className="divide-y rounded-xl border text-sm">
+      {name && (
+        <RenameRouter
+          workspaceId={workspaceId}
+          name={name}
+          routers={routers}
+          onRenamed={onRenamed}
+        />
+      )}
+      <div className="flex items-center justify-between gap-3 px-4 py-3">
+        <span className="font-medium">{name ? "Delete router" : "Own order"}</span>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          className={cn(name && "text-destructive hover:text-destructive")}
+          onClick={() => setAsking(true)}
+        >
+          {name ? "Delete" : "Use Default"}
+        </Button>
+      </div>
       <Dialog open={asking} onOpenChange={(next) => !pending && setAsking(next)}>
         <DialogContent aria-describedby={undefined}>
           <DialogHeader>
@@ -197,13 +217,92 @@ export function RouterSettings({
   );
 }
 
+/** The name of the router on show. */
+function RenameRouter({
+  workspaceId,
+  name,
+  routers,
+  onRenamed,
+}: {
+  workspaceId: string;
+  name: string;
+  routers: NamedRouter[];
+  onRenamed: (name: string) => void;
+}) {
+  const router = useRouter();
+  const [text, setText] = useState(name);
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  const to = routerNameOf(text);
+  const error =
+    nameError(
+      text,
+      routers.filter((each) => each.name !== name),
+    ) ?? failed;
+
+  async function rename(event: FormEvent) {
+    event.preventDefault();
+    if (!to || to === name || error) return;
+    setPending(true);
+    try {
+      await renameRouterConfig(workspaceId, name, to);
+      // `sync` waits for the page to know the new name.
+      await router.invalidate({ sync: true });
+      onRenamed(to);
+    } catch (caught) {
+      setFailed(caught instanceof AppError ? caught.message : "Couldn't rename it. Try again.");
+      setPending(false);
+    }
+  }
+
+  return (
+    <form className="grid gap-2 px-4 py-4" onSubmit={(event) => void rename(event)}>
+      <label htmlFor="router-rename" className="font-medium">
+        Name
+      </label>
+      <div className="flex gap-2">
+        <Input
+          id="router-rename"
+          className="min-w-0 flex-1 font-mono"
+          autoComplete="off"
+          spellCheck={false}
+          value={text}
+          disabled={pending}
+          aria-invalid={!!error}
+          aria-describedby="router-rename-note"
+          onChange={(event) => {
+            setText(event.target.value);
+            setFailed(null);
+          }}
+        />
+        <Button type="submit" variant="outline" disabled={pending || !to || to === name || !!error}>
+          Rename
+        </Button>
+      </div>
+      <p
+        id="router-rename-note"
+        role={error ? "alert" : undefined}
+        className={cn("break-words", error ? "text-destructive" : "text-muted-foreground")}
+      >
+        {error ?? (
+          <>
+            After a rename, <code>router: {name}</code> keeps working.
+          </>
+        )}
+      </p>
+    </form>
+  );
+}
+
 const takenError = (name: string) => `There's already a router named ${name}.`;
 
-const nameError = (text: string, taken: string[]) => {
+const nameError = (text: string, taken: NamedRouter[]) => {
   if (!text.trim()) return null;
   const name = routerNameOf(text);
   if (!name) return `Use lowercase letters, digits and hyphens, up to ${MAX_ROUTER_NAME_LENGTH}.`;
-  return taken.includes(name) ? takenError(name) : null;
+  const holder = taken.find((each) => each.name === name || each.oldNames?.includes(name));
+  if (!holder) return null;
+  return holder.name === name ? takenError(name) : `${name} is an old name of ${holder.name}.`;
 };
 
 const PRESETS: { name: string; line: string; order: RunnerOrder }[] = [
@@ -274,7 +373,7 @@ export function NewRouter({
 }: {
   workspaceId: string;
   defaultOrder: RunnerOrder;
-  taken: string[];
+  taken: NamedRouter[];
   onClose: () => void;
   /** `empty` when nothing is saved yet, as an order needs a runner. */
   onMade: (name: string, empty: boolean) => void;
@@ -286,7 +385,7 @@ export function NewRouter({
   const [failed, setFailed] = useState<string | null>(null);
   const name = routerNameOf(text);
   const error = nameError(text, taken) ?? failed;
-  const presets = PRESETS.filter((preset) => !taken.includes(preset.name) && offered(preset));
+  const presets = PRESETS.filter((preset) => !nameError(preset.name, taken) && offered(preset));
   const order = PRESETS.find((preset) => preset.name === start)?.order ?? defaultOrder;
 
   async function create(event: FormEvent) {

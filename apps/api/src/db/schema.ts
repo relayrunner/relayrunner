@@ -1600,6 +1600,21 @@ export const routerConfig = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
 );
 
+// The names a router config had before it was renamed, so relays that still ask for one keep working
+// (src/routing/runner-orders.ts). No router config has a name that's in here.
+export const routerAlias = sqliteTable(
+  "router_alias",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    // The config's name now.
+    router: text("router").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
+);
+
 // How each pick walked its workspace's runner order (src/routing/routing.ts decideRoute), one row per pick
 // (a run attempt can have several relay jobs, each routing its own job), so the Activity page can
 // say why a run's jobs went where they did. Written by the PickRunner when it answers. A re-run of

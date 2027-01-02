@@ -1,6 +1,8 @@
 import type { RunnerOrder } from "@relayrunner/runner-order";
 import { api } from "@/lib/api";
 
+export type NamedRouter = { name: string; order?: RunnerOrder; oldNames?: string[] };
+
 /**
  * GET/PUT /api/workspaces/:id/runner-order. `isDefault` until the workspace saves one. `version`
  * changes whenever the order does. The workspace's lists the repos with their own order and the
@@ -11,7 +13,8 @@ export type RunnerOrderResponse = {
   isDefault: boolean;
   version?: string;
   ownOrders?: { repositoryId: number; repository: string }[];
-  routerConfigs?: { name: string; order?: RunnerOrder }[];
+  /** `oldNames` still work in `router:`, so no other config can have them. */
+  routerConfigs?: NamedRouter[];
 };
 
 /** The order a repo's jobs walk: its own, or the workspace's (`scope`). */
@@ -69,6 +72,14 @@ export function saveRunnerOrder(
 /** Puts `repo` back on the workspace's order. */
 export function removeRepoOrder(workspaceId: string, repo: string) {
   return api<RunnerOrderResponse>(path(workspaceId, { repo }), { method: "DELETE" });
+}
+
+/** Renames a router config. Relays that ask for its old name keep getting it. */
+export function renameRouterConfig(workspaceId: string, name: string, to: string) {
+  return api<{ router: string }>(path(workspaceId, { router: name }), {
+    method: "PATCH",
+    body: JSON.stringify({ name: to }),
+  });
 }
 
 /** Removes a router config. Relays that ask for it fail from then on. */
