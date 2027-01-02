@@ -1,4 +1,5 @@
 import { providerName } from "@relayrunner/providers";
+import { machineStepLabel, stepNotes } from "@relayrunner/runner-order";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon } from "lucide-react";
 import { type ReactNode, useEffect, useState } from "react";
@@ -6,6 +7,7 @@ import { Area, AreaChart, CartesianGrid, XAxis, YAxis } from "recharts";
 import { GrantCreditDialog } from "@/components/admin-grant-credit-dialog";
 import { Count } from "@/components/count";
 import { monthName, PlanMeters, planDetails, planTitle } from "@/components/plan-usage";
+import { ProviderMark } from "@/components/providers";
 import { OptionPicker } from "@/components/range-picker";
 import { StatTile } from "@/components/stat-tile";
 import { Badge } from "@/components/ui/badge";
@@ -15,6 +17,7 @@ import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
 import { UserAvatar, WorkspaceMark } from "@/components/workspace-menu";
 import {
   type AdminBalance,
+  type AdminRouter,
   type AdminWorkspaceDetail,
   getAdminWorkspace,
   getWorkspaceBalance,
@@ -120,6 +123,7 @@ function WorkspacePage() {
         />
       </div>
       <JobsCard jobs={jobs} onRange={chooseRange} />
+      {workspace.routers && <RoutersCard routers={workspace.routers} />}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 lg:grid-cols-2">
         <PlanCard plan={plan} />
         <BalanceCard balance={balance} onGrant={() => setGranting(true)} />
@@ -314,6 +318,56 @@ function Legend({ series }: { series: { key: string; label: string; color: strin
         </span>
       ))}
     </div>
+  );
+}
+
+function RoutersCard({ routers }: { routers: AdminRouter[] }) {
+  return (
+    <Section title={`Routers · ${routers.length}`}>
+      <ul className="-my-5 divide-y">
+        {routers.map((router) => (
+          <li
+            key={router.name}
+            className="grid grid-cols-[minmax(0,1fr)] gap-x-6 gap-y-3 py-5 md:grid-cols-[14rem_minmax(0,1fr)]"
+          >
+            <div className="grid min-w-0 content-start gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-medium wrap-anywhere">{router.name}</h3>
+                {router.isDefault && <Badge variant="secondary">Default</Badge>}
+              </div>
+              {!router.saved && <p className="text-xs text-muted-foreground">Never changed</p>}
+              {router.repositories.map((repository) => (
+                <p key={repository} className="text-xs wrap-anywhere text-muted-foreground">
+                  {repository}
+                </p>
+              ))}
+            </div>
+            <ol className="grid content-start gap-2.5">
+              {router.steps.map((step, i) => (
+                // The same provider can come back later in a router.
+                <li key={i} className="flex min-w-0 items-start gap-2.5 text-sm">
+                  <span className="w-4 shrink-0 text-right font-mono text-xs leading-5 text-muted-foreground">
+                    {i + 1}
+                  </span>
+                  <ProviderMark
+                    provider={step.key}
+                    className={cn("size-5 rounded-[5px]", step.skipped && "opacity-50")}
+                  />
+                  <span className="flex min-w-0 flex-wrap gap-x-2.5">
+                    <span className={cn(step.skipped && "text-muted-foreground")}>
+                      {machineStepLabel(step)}
+                    </span>
+                    <span className="text-muted-foreground first-letter:uppercase">
+                      {stepNotes(step).join(" · ")}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ol>
+          </li>
+        ))}
+      </ul>
+    </Section>
   );
 }
 

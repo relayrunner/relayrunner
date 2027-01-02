@@ -39,6 +39,38 @@ export function sampleAdminWorkspace(id: string): AdminWorkspaceDetail {
         role: "member",
       },
     ],
+    routers: [
+      {
+        name: "standard",
+        isDefault: true,
+        saved: true,
+        repositories: [],
+        steps: [
+          { key: "machine" },
+          { key: "github", limit: { percent: 80 } },
+          { key: "blacksmith", spendLimit: { usd: 250 }, maxRunning: { vcpus: 32 } },
+          { key: "depot", skipped: true },
+          { key: "github" },
+        ],
+      },
+      {
+        name: "previews",
+        isDefault: false,
+        saved: true,
+        repositories: ["acme-robotics/site", "acme-robotics/docs"],
+        steps: [{ key: "machine", runners: "shared" }, { key: "github" }],
+      },
+      {
+        name: "release",
+        isDefault: false,
+        saved: true,
+        repositories: [],
+        steps: [
+          { key: "depot", spendLimit: { usd: 100 }, maxWait: { minutes: 5 } },
+          { key: "github" },
+        ],
+      },
+    ],
     machines: [
       {
         id: "m1",

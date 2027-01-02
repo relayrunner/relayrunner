@@ -1,7 +1,19 @@
+import type { RunnerStep } from "@relayrunner/runner-order";
 import { api } from "@/lib/api";
 
 // One workspace for operators (GET /api/admin/workspaces/:id), behind Cloudflare Access.
 export type WorkspaceRange = "24h" | "7d" | "30d";
+
+export type AdminRouter = {
+  name: string;
+  /** Jobs that name no router use this one. */
+  isDefault: boolean;
+  /** False for the first router while nobody has changed it. */
+  saved: boolean;
+  /** The repos whose jobs use it without naming it. */
+  repositories: string[];
+  steps: RunnerStep[];
+};
 
 export type AdminWorkspaceDetail = {
   id: string;
@@ -16,6 +28,8 @@ export type AdminWorkspaceDetail = {
     image: string | null;
     role: string;
   }[];
+  /** The first router first. Missing from an API older than the field. */
+  routers?: AdminRouter[];
   machines: {
     id: string;
     name: string;

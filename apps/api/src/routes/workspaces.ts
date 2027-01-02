@@ -10,7 +10,6 @@ import {
 import { stableWorkflowName } from "../ai/job-type.ts";
 import { inWorkspace as installedIn, matrixName } from "../reports/job-sql.ts";
 import {
-  readRunnerOrder,
   readRetrySettings,
   rejectUnsupportedStepFields,
   retrySettingsSchema,
@@ -47,7 +46,6 @@ import { assertCanEditRepo, canEditRepo, editableRepos } from "../github/repo-ac
 import { findRepo, publicRepos } from "../github/repositories.ts";
 import {
   countRouterConfigs,
-  listRouterConfigs,
   listRepoRunnerOrders,
   renameRouter,
   routerNames,
@@ -59,6 +57,7 @@ import {
   saveRouterConfig,
   setDefaultRouter,
   updateOwnOrder,
+  workspaceRouters,
 } from "../routing/runner-orders.ts";
 import { BALANCE_KEY, HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -253,22 +252,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
         canEdit: order.scope === "repository" && (order.name ? canManage(c.var.role) : canEdit),
       });
     }
-    const [order, ownOrders, configs, names] = await Promise.all([
-      resolveRunnerOrder(c.var.db, id),
-      listRepoRunnerOrders(c.var.db, id),
-      listRouterConfigs(c.var.db, id),
-      routerNames(c.var.db, id),
-    ]);
-    const first = order.first ? order : await routerOrder(c.var.db, id, names.first);
-    const routerConfigs = configs.map(({ name, stored }) => ({
-      name,
-      order: readRunnerOrder(stored),
-    }));
+    const { order, defaultRouter, firstRouter, routers, routerConfigs, ownOrders } =
+      await workspaceRouters(c.var.db, id);
     return c.json({
       ...(await presentRunnerOrder(order)),
-      defaultRouter: order.name ?? names.first,
-      firstRouter: names.first,
-      routers: [...(first ? [{ name: names.first, order: first.order }] : []), ...routerConfigs],
+      defaultRouter,
+      firstRouter,
+      routers,
       ownOrders,
       routerConfigs,
     });

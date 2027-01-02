@@ -82,6 +82,46 @@ describe("/api/admin", () => {
     warn.mockRestore();
   });
 
+  test("shows a workspace's routers, with the default and the repos on each", async () => {
+    const op = await operator();
+    const { workspace } = await testing.createWorkspace(env, op.cookie, "Routers", "routers");
+    const routers = async () =>
+      (
+        (await (await call(`/workspaces/${workspace.id}`, op.cookie)).json()) as {
+          routers: unknown;
+        }
+      ).routers;
+    expect(await routers()).toEqual([
+      {
+        name: "standard",
+        isDefault: true,
+        saved: false,
+        repositories: [],
+        steps: [{ key: "machine" }, { key: "github" }],
+      },
+    ]);
+
+    const steps = [
+      { key: "depot", spendLimit: { usd: 50 } },
+      { key: "github", skipped: true },
+    ];
+    await env.DB.batch([
+      env.DB.prepare(
+        "insert into router_config (workspace_id, name, runner_order, updated_at) values (?, 'lite', ?, 0)",
+      ).bind(workspace.id, JSON.stringify({ steps })),
+      env.DB.prepare(
+        "insert into workspace_router (workspace_id, default_router, first_name) values (?, 'lite', 'main')",
+      ).bind(workspace.id),
+      env.DB.prepare(
+        "insert into repo_router (workspace_id, repository_id, repository, router) values (?, 7, 'acme/site', 'lite')",
+      ).bind(workspace.id),
+    ]);
+    expect(await routers()).toEqual([
+      expect.objectContaining({ name: "main", isDefault: false, saved: false, repositories: [] }),
+      { name: "lite", isDefault: true, saved: true, repositories: ["acme/site"], steps },
+    ]);
+  });
+
   test("shows one workspace: members, machines, jobs over time", async () => {
     const op = await operator();
     const { workspace } = await testing.createWorkspace(env, op.cookie, "Hooli", "hooli-detail");
