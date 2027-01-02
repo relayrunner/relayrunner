@@ -156,6 +156,100 @@ describe("overview", () => {
     expect(report.jobs.map((job) => job.job)).toContain("deploy");
   });
 
+  test("prices only the actual seconds without a stored cost, including late jobs", async () => {
+    const installationId = 98200;
+    const { db, cookie } = await setUp("unpriced", installationId, installationId);
+    const now = Date.now();
+    const day = utcDay(now) - 5 * DAY_MS;
+    const end = day + 4 * HOUR_MS;
+    const path = `/overview?from=${day}&to=${day + 2 * DAY_MS}&origin=${day}`;
+    expect((await testing.call(env, path, "")).status).toBe(401);
+    const job = (seconds: number, costMicros: number | null) =>
+      timing(installationId, {
+        repositoryId: installationId,
+        labels: ["depot-ubuntu-24.04-4"],
+        usageType: 2,
+        provider: "depot",
+        costMicros,
+        costBasis: costMicros === null ? null : 1,
+        queuedAt: new Date(end - seconds * 1000 - 5000),
+        startedAt: new Date(end - seconds * 1000),
+        completedAt: new Date(end),
+      });
+    for (let i = 0; i < 100; i++)
+      await db.insert(schema.jobTiming).values([job(60, 12000), job(1, null)]);
+    const check = async (runs: number, cost: number) => {
+      const response = await testing.call(env, path, cookie);
+      expect(response.status).toBe(200);
+      const report = (await response.json()) as OverviewReport;
+      expect(report.totals).toMatchObject({ jobs: runs, cost });
+      expect(report.jobs).toMatchObject([{ runs, cost }]);
+    };
+    await check(200, 1.22);
+    await db
+      .insert(schema.jobRollupState)
+      .values({ installationId, builtThrough: new Date(day), detailBuiltThrough: new Date(day) });
+    while (await runJobRollup(db, installationId, now)) {}
+    await check(200, 1.22);
+    for (const table of [schema.jobRollupHour, schema.jobDetailDay]) {
+      const rows = await db
+        .select({ runMs: table.runMs, rounded: table.unpricedMinutes, stored: table.costMicros })
+        .from(table)
+        .where(sql`installation_id = ${installationId}`)
+        .orderBy(table.runMs);
+      expect(rows).toEqual([
+        { runMs: 100000, rounded: 100, stored: 0 },
+        { runMs: 6000000, rounded: 0, stored: 1200000 },
+      ]);
+    }
+    // A legacy row has only a total duration. Read it as before, then rebuild it from jobs.
+    for (const table of [schema.jobRollupHour, schema.jobDetailDay]) {
+      await db.delete(table).where(sql`installation_id = ${installationId} and costed_jobs > 0`);
+      await db
+        .update(table)
+        .set({
+          jobs: 200,
+          runMs: 6100000,
+          roundedMinutes: 200,
+          costedJobs: 100,
+          costMicros: 1200000,
+        })
+        .where(sql`installation_id = ${installationId}`);
+    }
+    await check(200, 1.81);
+    const rebuild = async () => {
+      await db
+        .update(schema.jobRollupState)
+        .set({ dirtyDays: [day] })
+        .where(sql`installation_id = ${installationId}`);
+      await runJobRollup(db, installationId, now);
+    };
+    await rebuild();
+    await check(200, 1.22);
+    // A discounted receipt, a zero-dollar receipt and a minute without a price.
+    await db.insert(schema.jobTiming).values([job(60, 8000), job(60, 0), job(60, null)]);
+    await rebuild();
+    await check(203, 1.24);
+    await db.insert(schema.githubRepository).values({
+      installationId,
+      id: 98201,
+      fullName: "acme/public",
+      private: false,
+      githubStateAt: new Date(now),
+    });
+    await db.insert(schema.jobTiming).values(
+      [job(60, 8000), job(60, null)].map((row) => ({
+        ...row,
+        repositoryId: 98201,
+        repositoryFullName: "acme/public",
+      })),
+    );
+    await rebuild();
+    const mixed = (await (await testing.call(env, path, cookie)).json()) as OverviewReport;
+    expect(mixed.totals).toMatchObject({ jobs: 205, cost: 1.26 });
+    expect(mixed.jobs.map((j) => j.cost)).toEqual([1.24, 0.02]);
+  });
+
   test("reads the same from the built rollup as from job_timing", async () => {
     const installationId = 8412;
     const { db, cookie } = await setUp("overview-rollup", installationId, 813);
