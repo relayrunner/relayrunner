@@ -193,7 +193,12 @@ describe("overview", () => {
       return (await res.json()) as OverviewReport;
     };
     const fromJobs = await read();
-    expect(fromJobs.totals.jobs).toBe(6);
+    // The range's percentiles span both bars, one with two-minute jobs and one with three.
+    expect(fromJobs.totals).toMatchObject({
+      jobs: 6,
+      runP50Ms: median(120_000),
+      runP90Ms: median(180_000),
+    });
 
     // Built from four days back, it reads the same.
     await db.insert(schema.jobRollupState).values({

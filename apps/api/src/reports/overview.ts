@@ -215,7 +215,7 @@ const emptySums = (): Sums => ({
   waits: {},
 });
 
-function add(sums: Sums, row: RanRow, counted: Counted) {
+function addCounts(sums: Sums, row: RanRow, counted: Counted) {
   sums.jobs += row.jobs;
   sums.failed += row.failed;
   sums.minutes += counted.minutes;
@@ -226,6 +226,10 @@ function add(sums: Sums, row: RanRow, counted: Counted) {
     sums.github = (sums.github ?? 0) + counted.github - counted.githubCovered;
     sums.githubIncluded += counted.githubCovered;
   }
+}
+
+function add(sums: Sums, row: RanRow, counted: Counted) {
+  addCounts(sums, row, counted);
   addHistogram(sums.runs, row.okRunHist);
   addHistogram(sums.waits, row.waitHist);
 }
@@ -333,7 +337,7 @@ export async function overviewReport(
       const counted = count(row, row.at);
       const net = counted.cost - counted.covered;
       add(bars[i]!, row, counted);
-      add(total, row, counted);
+      addCounts(total, row, counted);
       const provider = providers.get(counted.provider) ?? {
         provider: counted.provider,
         jobs: 0,
@@ -367,6 +371,12 @@ export async function overviewReport(
         system.githubCost += counted.github - counted.githubCovered;
         systems.set(counted.system, system);
       }
+    }
+
+    // Each bar already counted its hours. Merge their histograms once per bar for the range.
+    for (const bar of bars) {
+      addHistogram(total.runs, bar.runs);
+      addHistogram(total.waits, bar.waits);
     }
 
     for (const row of spend) {
