@@ -3,8 +3,18 @@
 import type { RouterWeek } from "@relayrunner/api-types";
 import { WEEK_DAYS } from "../router-week.ts";
 import { startOfDay, zoneParts } from "../time-zone.ts";
-import { groupLanes, routedBy, sampleLanes, spread, sum, tally } from "./ledger.ts";
+import {
+  groupLanes,
+  REPOSITORIES,
+  routedBy,
+  sampleLanes,
+  spread,
+  sum,
+  tally,
+  workflowOf,
+} from "./ledger.ts";
 import { sampleOwnOrders } from "./router.ts";
+import { sampleAutoJobs } from "./router-setup.ts";
 import { sampleUnroutable } from "./unroutable.ts";
 
 /** How busy each day of the week is, from Sunday. */
@@ -37,6 +47,33 @@ export function sampleRouterWeek(
   const reasons = router
     ? []
     : sampleUnroutable(now).reasons.filter(({ latest }) => !repo || latest.repository === repo);
+  const { jobs: autoJobs } = sampleAutoJobs();
+  const uses = groupLanes(lanes, workflowOf).map(([, rows]) => {
+    const { repository, workflow } = rows[0]!;
+    const repositoryId = REPOSITORIES[repository];
+    const inWorkflow = autoJobs.filter(
+      (job) => job.repositoryId === repositoryId && job.workflow === workflow,
+    );
+    const jobs = groupLanes(rows, (lane) => lane.job).map(([name, each]) => {
+      const auto = inWorkflow.find(({ relayJob }) => relayJob === `relay-${name}`);
+      return {
+        name,
+        shown: name,
+        autoJobId: auto?.id ?? null,
+        runs: tally(each).runs,
+        lastAt: auto?.lastSeenAt ?? now,
+      };
+    });
+    return {
+      repositoryId,
+      repository,
+      workflow,
+      file: inWorkflow[0]?.workflowPath.split("/").at(-1) ?? null,
+      jobs,
+      runs: sum(jobs, ({ runs }) => runs),
+      lastAt: Math.max(...jobs.map(({ lastAt }) => lastAt)),
+    };
+  });
   return {
     from: starts[0]!,
     to: now,
@@ -46,5 +83,6 @@ export function sampleRouterWeek(
     providers,
     failed: sum(reasons, ({ count }) => count),
     reasons,
+    uses: uses.toSorted((a, b) => b.lastAt - a.lastAt),
   };
 }

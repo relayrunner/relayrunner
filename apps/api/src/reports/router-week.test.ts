@@ -183,6 +183,111 @@ describe("router week", () => {
     expect(unused.starts).toHaveLength(3);
   });
 
+  test("lists the workflows that use each order, with jobs that last ran before the window", async () => {
+    const { cookie: signedIn } = await testing.signIn(env);
+    const { workspace, cookie } = await testing.createWorkspace(env, signedIn, "Uses", "uses");
+    const db = createDb(env.DB);
+    const installation = INSTALLATION + 1;
+    await db.insert(schema.githubInstallation).values({
+      id: installation,
+      accountId: installation,
+      accountLogin: "uses-org",
+      accountType: "Organization",
+    });
+    await testing.useInstallation(env, workspace.id, installation);
+    const id = workspace.id;
+    const route = async (runId: number, relay: string, row: Partial<Decision> = {}) => {
+      const [saved] = await db
+        .insert(schema.routeDecision)
+        .values(pick(id, runId, { pickJobId: `${runId}-${relay}`, ...row }))
+        .returning({ id: schema.routeDecision.id });
+      await db.insert(schema.routeDecisionRelay).values({ decisionId: saved!.id, job: relay });
+    };
+    const label = (name: string) => ({ runner: name });
+    await route(101, "relay-test (node 24)", label("rr-a"));
+    await route(101, "relay-test (node 26)", label("rr-b"));
+    await route(101, "relay-lint", { ...label("rr-c"), router: "lite" });
+    // A relay under a name that doesn't say which job it's for.
+    await route(102, "relay", label("rr-d"));
+    // Picks from before the window.
+    const old = ORIGIN - 5 * DAY_MS;
+    await route(90, "relay-publish", { createdAt: new Date(old + 2_000) });
+    await route(91, "relay-smoke", { createdAt: new Date(old + 2_000), router: "lite" });
+    const inUses = { installationId: installation };
+    for (const row of [
+      timing(101, 0, { ...inUses, name: "test (node 24)", labels: ["rr-a"] }),
+      timing(101, 1, { ...inUses, name: "test (node 26)", labels: ["rr-b"] }),
+      timing(101, 0, { ...inUses, name: "lint", labels: ["rr-c"] }),
+      timing(102, 2, { ...inUses, name: "Docs build", workflowName: "Docs", labels: ["rr-d"] }),
+    ])
+      await db.insert(schema.jobTiming).values(row);
+    const listed = async (relayJob: string, workflow: string, file: string, seen: number) => {
+      const [row] = await db
+        .insert(schema.autoJob)
+        .values({
+          workspaceId: id,
+          repositoryId: APP,
+          repository: "acme/app",
+          workflowPath: `.github/workflows/${file}`,
+          workflow,
+          relayJob,
+          lastSeenAt: new Date(seen),
+        })
+        .returning({ id: schema.autoJob.id });
+      return row!.id;
+    };
+    const test = await listed("relay-test", "CI", "ci.yml", ORIGIN);
+    const lint = await listed("relay-lint", "CI", "ci.yml", ORIGIN);
+    const publish = await listed("relay-publish", "Release", "release.yml", old);
+    const smoke = await listed("relay-smoke", "Release", "release.yml", old);
+    await listed("relay-gone", "Old", "old.yml", ORIGIN - 40 * DAY_MS);
+
+    const uses = async (scope = "") => {
+      const window = `from=${ORIGIN}&to=${ORIGIN + 2.5 * DAY_MS}&origin=${ORIGIN}`;
+      const path = `/workspaces/${id}/router-week?${window}${scope}`;
+      const res = await testing.call(env, path, cookie, undefined, "GET");
+      expect(res.status).toBe(200);
+      return ((await res.json()) as RouterWeek).uses;
+    };
+    const at = (day: number) => ORIGIN + day * DAY_MS + 3_600_000;
+    const app = { repositoryId: APP, repository: "acme/app" };
+
+    expect(await uses()).toEqual([
+      {
+        ...app,
+        workflow: "Docs",
+        file: null,
+        jobs: [
+          { name: "Docs build", shown: "Docs build", autoJobId: null, runs: 1, lastAt: at(2) },
+        ],
+        runs: 1,
+        lastAt: at(2),
+      },
+      {
+        ...app,
+        workflow: "CI",
+        file: "ci.yml",
+        jobs: [{ name: "test", shown: "test", autoJobId: test, runs: 2, lastAt: at(1) }],
+        runs: 2,
+        lastAt: at(1),
+      },
+      {
+        ...app,
+        workflow: "Release",
+        file: "release.yml",
+        jobs: [{ name: "publish", shown: null, autoJobId: publish, runs: 0, lastAt: old }],
+        runs: 0,
+        lastAt: old,
+      },
+    ]);
+    expect(
+      (await uses("&router=lite")).map(({ file, jobs }) => [file, jobs.map((j) => j.autoJobId)]),
+    ).toEqual([
+      ["ci.yml", [lint]],
+      ["release.yml", [smoke]],
+    ]);
+  });
+
   test("turns down someone outside the workspace", async () => {
     const { cookie: signedIn } = await testing.signIn(env);
     const { workspace } = await testing.createWorkspace(env, signedIn, "Closed", "closed");

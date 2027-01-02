@@ -670,8 +670,6 @@ const CHANGES: [RegExp, Change][] = [
         ? { ...sampleAutoTopUp(), enabled: false, card: null }
         : { url: `${import.meta.env.BASE_URL}billing` },
   ],
-  // Planned sizes come back as asked.
-  [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
   // A listing or price file edit comes back saved.

@@ -1,6 +1,6 @@
 // What the Router page shows about setup: each workflow that ran in the workspace's repos lately,
 // whether its runs went through a relay, and its jobs; the repos the App can see; and the hosted
-// provider labels the workspace's jobs ran on. The page's "Route a repo" sheet steps through one
+// provider labels the workspace's jobs ran on. The page's "Use this router" panel steps through one
 // repo at a time from this.
 //
 // Database cost: a job_report_day row per finished day (saved-days.ts). For the rest of the window, a

@@ -4,7 +4,7 @@ import { readSpend } from "@/lib/balance";
 import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
@@ -13,8 +13,8 @@ import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { type OrderPick, RepoOrderScope } from "@/components/repo-order-scope";
 import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
-import { RouterJobs } from "@/components/router-jobs";
-import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
+import { RouterUses } from "@/components/router-uses";
+import { UseRouter } from "@/components/use-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
@@ -33,11 +33,10 @@ import { useProviderApps } from "@/lib/provider-apps";
 import {
   getRouterSetup,
   getRunnerGroupCheck,
-  planSizes,
   type RouterSetup,
   type RunnerGroupCheck,
 } from "@/lib/router-setup";
-import { repoProgress } from "@/lib/route-repo";
+import { openRepos } from "@/lib/route-repo";
 import {
   clearUnhealthyRunner,
   getProviderHealth,
@@ -181,21 +180,12 @@ function RouterPage() {
 
   const health = useProviderHealth(current.workspace.id);
   const installedApps = useProviderApps(current.workspace.id);
-  // The "Route a repo" sheet, open from the setup card or a repo's Add to router under Jobs. Once it
-  // copies a prompt, setup reloads every 20 seconds while it stays open, to catch the first run.
-  const [routeStart, setRouteStart] = useState<RouteStart | null>(null);
-  const [watching, setWatching] = useState(false);
-  const setup = useRouterSetup(current.workspace.id, watching);
-  const groupCheck = useRunnerGroupCheck(current.workspace.id, routeStart !== null);
+  const setup = useRouterSetup(current.workspace.id);
   const auto = useAutoJobs(current.workspace.id);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const progress = useMemo(() => repoProgress(setup), [setup]);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
-  // A repo's order shows only its jobs: they're the ones it routes. By name, so they change as soon
-  // as the repo is picked.
-  const inRepo = (name: string) => !repo || name === repo;
   const repoNames = [
     ...new Set([
       ...(setup?.repos ?? []).map((repo) => repo.fullName),
@@ -278,19 +268,15 @@ function RouterPage() {
             below={
               <div className="grid gap-4">
                 <SectionBoundary>
-                  <RouterJobs
-                    setup={
-                      setup && {
-                        ...setup,
-                        workflows: setup.workflows.filter((w) => inRepo(w.repository)),
-                      }
-                    }
-                    jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repository))}
+                  <RouterUse
+                    key={`${repo}:${routerName}`}
+                    workspaceId={current.workspace.id}
+                    repo={repo}
+                    router={routerName}
+                    setup={setup}
+                    auto={auto}
                     steps={steps}
                     installed={installed}
-                    onChange={auto.setJob}
-                    toRoute={new Set(progress.left.map((repo) => repo.id))}
-                    onSetUp={(repoId) => setRouteStart({ repoId })}
                   />
                 </SectionBoundary>
                 <SectionBoundary>
@@ -312,31 +298,12 @@ function RouterPage() {
                     router={routerName}
                   />
                 </SectionBoundary>
-                {setup && progress.routed === 0 && (
-                  <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
-                )}
                 {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
               </div>
             }
           />
         </SectionBoundary>
       </div>
-      <RouteRepoSheet
-        start={routeStart}
-        onClose={() => {
-          setRouteStart(null);
-          setWatching(false);
-        }}
-        progress={progress}
-        context={{
-          accessUrl: setup?.accessUrl ?? null,
-          groupCheck,
-          steps,
-          installed,
-          onPlanSizes: (repoId, jobs) => planSizes(current.workspace.id, repoId, jobs),
-          onCopied: () => setWatching(true),
-        }}
-      />
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
         <SheetContent aria-describedby={undefined} className="sm:max-w-md">
           <div className="grid gap-4 px-5 py-5 sm:px-6">
@@ -516,24 +483,91 @@ function SkipUnhealthyToggle({
   );
 }
 
-// Recent workflows and their jobs, the repos the App sees, and the hosted labels jobs ran on. Null
-// until it loads, and when it can't be read: the page still works without it.
-// With `poll`, it reloads every 20 seconds while the tab is visible and in use.
-function useRouterSetup(workspaceId: string, poll: boolean) {
-  const [setup, setSetup] = useState<RouterSetup | null>(null);
-  const load = useCallback(
-    () => getRouterSetup(workspaceId).then(setSetup, () => undefined),
-    [workspaceId],
+// What uses the order on show, and the panel that puts more jobs on it: open from the start while
+// nothing uses it yet.
+function RouterUse({
+  workspaceId,
+  repo,
+  router,
+  setup,
+  auto,
+  steps,
+  installed,
+}: {
+  workspaceId: string;
+  repo?: string;
+  router?: string;
+  setup: RouterSetup | null;
+  auto: ReturnType<typeof useAutoJobs>;
+  steps: RunnerKey[];
+  installed: RunnerKey[];
+}) {
+  // The rail reads the same week.
+  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router }));
+  const [opened, setOpened] = useState(false);
+  // How many jobs used the order when the panel last copied something. Until there are more, the week
+  // reloads every 20 seconds, to catch the first run.
+  const [jobsAtCopy, setJobsAtCopy] = useState<number | null>(null);
+  const jobs = week?.uses.reduce((sum, use) => sum + use.jobs.length, 0) ?? 0;
+  const waiting = jobsAtCopy !== null && jobs <= jobsAtCopy;
+  useLiveRefresh(() => void refetch(), { intervalMs: 20_000, enabled: waiting });
+
+  const autoJobs = auto.jobs?.jobs;
+  const repos = useMemo(
+    () =>
+      setup && autoJobs && week
+        ? openRepos(setup, autoJobs, week.uses, router).filter(({ name }) => !repo || name === repo)
+        : [],
+    [setup, autoJobs, week, router, repo],
   );
+  const unused = week?.uses.length === 0;
+  const panel = repos.length > 0 && (opened || unused);
+  const groupCheck = useRunnerGroupCheck(workspaceId, panel);
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      {panel && (
+        <UseRouter
+          repos={repos}
+          router={router}
+          groupCheck={groupCheck}
+          accessUrl={setup?.accessUrl ?? null}
+          waiting={waiting}
+          onCopied={() => setJobsAtCopy(jobs)}
+          onClose={unused ? undefined : () => setOpened(false)}
+        />
+      )}
+      <RouterUses
+        week={week}
+        jobs={autoJobs ?? []}
+        steps={steps}
+        installed={installed}
+        onChange={auto.setJob}
+        onUse={repos.length > 0 && !panel ? () => setOpened(true) : null}
+      />
+    </div>
+  );
+}
+
+// Recent workflows and their jobs, and the repos the App sees. Null until it loads, and when it can't
+// be read: the page still works without it.
+function useRouterSetup(workspaceId: string) {
+  const [setup, setSetup] = useState<RouterSetup | null>(null);
   useEffect(() => {
-    void load();
-  }, [load]);
-  useLiveRefresh(load, { intervalMs: 20_000, enabled: poll });
+    let live = true;
+    getRouterSetup(workspaceId).then(
+      (loaded) => live && setSetup(loaded),
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, [workspaceId]);
   return setup;
 }
 
-// The repos the org's Default runner group leaves out, read from GitHub the first time the "Route
-// a repo" sheet opens. Null until then, for a personal account, and when GitHub can't be read.
+// The repos the org's Default runner group leaves out, read from GitHub the first time "Use this
+// router" shows. Null until then, for a personal account, and when GitHub can't be read.
 function useRunnerGroupCheck(workspaceId: string, open: boolean) {
   const [check, setCheck] = useState<RunnerGroupCheck | null>(null);
   const asked = useRef(false);
@@ -621,8 +655,8 @@ function AutoSizeSetting({
       </div>
       <span className="text-muted-foreground">
         The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Jobs. A provider without that size gets the next size
-        up, or is skipped.
+        haven't picked one for the job under Used by. A provider without that size gets the next
+        size up, or is skipped.
       </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>

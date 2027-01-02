@@ -12,6 +12,33 @@ export interface RouterWeekProvider {
 }
 
 /** The jobs one runner order routed: where they ran, what they cost and which couldn't run. */
+/** A job in a workflow that used the order. */
+export interface RouterUseJob {
+  /** The job as its workflow file names it, or as GitHub shows it. */
+  name: string;
+  /** Its name on GitHub, or null when it didn't run in the window. */
+  shown: string | null;
+  /** Its row in the workspace's auto jobs (auto-jobs.ts), when it has one. */
+  autoJobId: number | null;
+  runs: number;
+  lastAt: number;
+}
+
+/** A workflow whose jobs used the order, in the window or in the month before it ended. */
+export interface RouterUse {
+  repositoryId: number;
+  repository: string;
+  /** Its name. */
+  workflow: string;
+  /** Its file, such as `ci.yml`, or null when GitHub didn't say. */
+  file: string | null;
+  /** Busiest first. */
+  jobs: RouterUseJob[];
+  /** Its jobs' runs in the window. */
+  runs: number;
+  lastAt: number;
+}
+
 export interface RouterWeek {
   from: number;
   to: number;
@@ -25,4 +52,6 @@ export interface RouterWeek {
   /** Jobs nothing in the order could take. */
   failed: number;
   reasons: UnroutableReason[];
+  /** The workflows that use the order, most recently run first. */
+  uses: RouterUse[];
 }

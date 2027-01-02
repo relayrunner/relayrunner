@@ -1,35 +1,30 @@
-import { platformOf } from "@relayrunner/providers";
+// What the Router page's "Use this router" panel offers: the jobs in each repo that could use the
+// router on show, and the prompt or workflow change that sends them to it.
+import { hostedProviderOf, platformOf, runnerSize } from "@relayrunner/providers";
 import { relayJobFor } from "@relayrunner/runner-order";
-import type { RouterSetup, SetupJob, SetupWorkflow } from "./router-setup.ts";
+import type { AutoJob, RouterSetup, RouterUse } from "@relayrunner/api-types";
 
-/** A repo for the "Route a repo" sheet, with the workflows it has left to route. */
-export type RepoToRoute = {
+/** A job that could use the router, by the name GitHub shows. */
+export type OpenJob = {
+  name: string;
+  /** The runs-on label it asks for, when it asks for one. Null too for a job with a relay. */
+  label: string | null;
+  /** Whether a relay already picks its runner, so it only has to name this router. */
+  routed: boolean;
+};
+
+export type OpenWorkflow = { workflow: string; jobs: OpenJob[] };
+
+/** A repo in the panel, with its jobs that don't use the router yet. */
+export type OpenRepo = {
   id: number;
   name: string;
-  /** Null when the App's copy of the repo hasn't arrived. */
-  private: boolean | null;
-  /** Workflows with no routed runs, busiest first. Empty for a repo with no recent runs. */
-  workflows: SetupWorkflow[];
+  /** Busiest first. Empty for a repo with no recent runs: `init` finds its jobs. */
+  workflows: OpenWorkflow[];
 };
 
-/** A job picked in the sheet, by the names GitHub shows. */
+/** A job picked in the panel, by the names GitHub shows. */
 export type PickedJob = { workflow: string; job: string };
-
-export type RepoProgress = {
-  /** Repos with workflows left to route, busiest first. */
-  left: RepoToRoute[];
-  /** Repos the App sees with no runs in the window. `init` finds their jobs. */
-  quiet: RepoToRoute[];
-  /**
-   * Repos with a recent run through a relay. Release or deploy workflows often stay on GitHub on
-   * purpose, so a repo counts once any workflow routes.
-   */
-  routed: number;
-  /** Repos with recent runs. */
-  active: number;
-  /** Each repo's workflows with a run through a relay, for spotting a repo's first routed run. */
-  routedIn: Map<number, string[]>;
-};
 
 const ROUTE_SKILL_URL =
   "https://raw.githubusercontent.com/relayrunner/relayrunner/main/skills/relayrunner-route-jobs/SKILL.md";
@@ -43,107 +38,145 @@ const PR_TITLE = "ci: route jobs through RelayRunner";
 // person wants to look at before moving.
 const SHIPS = /deploy|release|publish/i;
 
-export function repoProgress(setup: RouterSetup | null): RepoProgress {
-  const byRepo = new Map<number, SetupWorkflow[]>();
-  for (const w of setup?.workflows ?? []) {
-    const list = byRepo.get(w.repositoryId);
-    if (list) list.push(w);
-    else byRepo.set(w.repositoryId, [w]);
-  }
-  const visibility = new Map((setup?.repos ?? []).map((repo) => [repo.id, repo.private]));
-  const left: RepoToRoute[] = [];
-  const routedIn = new Map<number, string[]>();
-  for (const [id, workflows] of byRepo) {
-    const through = workflows.filter((w) => w.routedRuns > 0).map((w) => w.workflow);
-    if (through.length > 0) routedIn.set(id, through);
-    const open = workflows.filter((w) => w.routedRuns === 0).sort((a, b) => b.runs - a.runs);
-    const [busiest] = open;
-    if (!busiest) continue;
-    left.push({
-      id,
-      name: busiest.repository,
-      private: visibility.get(id) ?? null,
-      workflows: open,
-    });
-  }
-  const quiet = (setup?.repos ?? [])
-    .filter((repo) => !byRepo.has(repo.id))
-    .map((repo) => ({
-      id: repo.id,
-      name: repo.fullName,
-      private: repo.private,
-      workflows: [],
-    }));
-  return {
-    left: left.sort((a, b) => repoRuns(b) - repoRuns(a) || a.name.localeCompare(b.name)),
-    quiet,
-    routed: routedIn.size,
-    active: byRepo.size,
-    routedIn,
-  };
-}
-
 /**
- * The workflow whose first run through a relay shows the repo is routed, or null while it waits.
- * `watched` is the workflows routed from the sheet; null (a repo with no recent runs) takes any.
+ * The repos with jobs that could use the router, busiest first, then the ones with no recent runs.
+ * Any job can move to a named router. The workspace's and a repo's own order take every job with a
+ * relay already, so only jobs without one are left for those.
  */
-export function firstRouted(
-  progress: RepoProgress,
-  repoId: number,
-  watched: string[] | null,
-): string | null {
-  const through = progress.routedIn.get(repoId) ?? [];
-  return through.find((w) => watched === null || watched.includes(w)) ?? null;
-}
-
-/** Its busiest workflow's runs in the window. */
-export const repoRuns = (repo: RepoToRoute) => repo.workflows[0]?.runs ?? 0;
-
-/** Jobs across its workflows left to route. */
-export const repoJobCount = (repo: RepoToRoute) =>
-  repo.workflows.reduce((sum, w) => sum + w.jobs.length, 0);
-
-export const jobKey = (workflow: string, job: string) => `${workflow}\u0000${job}`;
-
-/** Whether the sheet checks a job to start with. */
-const startsPicked = (workflow: SetupWorkflow, job: SetupJob) =>
-  !SHIPS.test(job.name) && !SHIPS.test(workflow.workflow);
-
-/** The jobs the sheet starts with checked, by jobKey. */
-export function defaultPicks(repo: RepoToRoute): Set<string> {
-  return new Set(
-    repo.workflows.flatMap((w) =>
-      w.jobs.filter((job) => startsPicked(w, job)).map((job) => jobKey(w.workflow, job.name)),
+export function openRepos(
+  setup: RouterSetup,
+  autoJobs: AutoJob[],
+  uses: RouterUse[],
+  router: string | undefined,
+): OpenRepo[] {
+  const key = (...parts: (string | number | null)[]) => JSON.stringify(parts);
+  const routed = new Set(autoJobs.map((job) => key(job.repositoryId, job.workflow, job.relayJob)));
+  const using = new Set(
+    uses.flatMap((use) =>
+      use.jobs.flatMap((job) =>
+        [job.name, job.shown].map((name) => key(use.repositoryId, use.workflow, name)),
+      ),
     ),
   );
+  const busy = new Map<number, { repo: OpenRepo; runs: number }>();
+  for (const { repositoryId: id, repository, workflow, runs, jobs } of setup.workflows) {
+    const open = jobs.flatMap((job): OpenJob[] => {
+      const relay = relayJobFor(job.name);
+      const isRouted = relay !== null && routed.has(key(id, workflow, relay));
+      if (using.has(key(id, workflow, job.name)) || (isRouted && !router)) return [];
+      return [{ name: job.name, label: isRouted ? null : job.label, routed: isRouted }];
+    });
+    if (open.length === 0) continue;
+    const seen = busy.get(id) ?? {
+      repo: { id, name: repository, workflows: [] },
+      runs: 0,
+    };
+    seen.repo.workflows.push({ workflow, jobs: open });
+    seen.runs = Math.max(seen.runs, runs);
+    busy.set(id, seen);
+  }
+  const ran = new Set(setup.workflows.map((w) => w.repositoryId));
+  return [
+    ...[...busy.values()]
+      .sort((a, b) => b.runs - a.runs || a.repo.name.localeCompare(b.repo.name))
+      .map(({ repo }) => repo),
+    ...setup.repos
+      .filter((repo) => !ran.has(repo.id))
+      .map((repo) => ({
+        id: repo.id,
+        name: repo.fullName,
+        workflows: [],
+      })),
+  ];
 }
+
+export const jobKey = (workflow: string, job: string) => JSON.stringify([workflow, job]);
 
 /**
- * Whether the sheet can save a size for the job before it routes: auto sizes are Linux x64 only,
- * init skips matrices and self-hosted jobs, and a job with a `name:` of its own has no relay name
- * to save it under.
+ * The jobs the panel starts with checked, by jobKey: for a named router the busiest workflow's,
+ * since it's for some jobs and not all of them.
  */
-export function sizable(job: SetupJob) {
-  const label = job.label?.toLowerCase();
-  return (
-    job.legs === 1 &&
-    relayJobFor(job.name) !== null &&
-    !!label &&
-    label !== "self-hosted" &&
-    platformOf(label) === "linux"
-  );
+export function defaultPicks(repo: OpenRepo, router?: string): Set<string> {
+  const safe = repo.workflows.flatMap((w) => {
+    const jobs = w.jobs.filter((job) => !SHIPS.test(job.name) && !SHIPS.test(w.workflow));
+    return jobs.length > 0 ? [jobs.map((job) => jobKey(w.workflow, job.name))] : [];
+  });
+  return new Set((router ? safe.slice(0, 1) : safe).flat());
 }
 
-/** The picked jobs in the order the sheet lists them. */
-export function pickedJobs(repo: RepoToRoute, picks: Set<string>): PickedJob[] {
-  return repo.workflows.flatMap((w) =>
-    w.jobs
-      .filter((job) => picks.has(jobKey(w.workflow, job.name)))
-      .map((job) => ({ workflow: w.workflow, job: job.name })),
-  );
+/** The repo with only its picked jobs, in the order the panel lists them. */
+export const pickedFrom = (repo: OpenRepo, picks: Set<string>): OpenWorkflow[] =>
+  repo.workflows.flatMap((w) => {
+    const jobs = w.jobs.filter((job) => picks.has(jobKey(w.workflow, job.name)));
+    return jobs.length > 0 ? [{ ...w, jobs }] : [];
+  });
+
+/** A line of a workflow change: kept, added or removed. */
+export type ChangeLine = { kind: " " | "+" | "-"; text: string };
+
+// The relay's shape for a job's old label, as `init` writes it: its OS, and the arch and size when
+// they aren't the standard ones.
+function shapeOf(label: string | null): string[] {
+  const name = label?.toLowerCase() ?? "";
+  const platform = platformOf(name) ?? "linux";
+  const os = platform === "arm" ? "linux" : platform;
+  const arm = platform === "arm" || /(^|[-_.])arm(64)?($|[-_.])/.test(name);
+  const arch = os === "macos" ? name.includes("intel") && "x64" : arm && "arm64";
+  const size = name && os !== "macos" ? runnerSize(hostedProviderOf(name) ?? "github", name) : null;
+  return [
+    `os: ${os}`,
+    ...(arch ? [`arch: ${arch}`] : []),
+    ...(size && size.vcpus > 2 ? [`cpus: ${size.vcpus}`] : []),
+  ];
 }
 
-// The steps after the agent has a checkout, shared by both prompts. Not `named`: every job init
+/** What to change in each workflow file so its picked jobs use the router. */
+export function workflowChange(workflows: OpenWorkflow[], router?: string): ChangeLine[] {
+  const keep = (text: string): ChangeLine => ({ kind: " ", text });
+  const add = (text: string): ChangeLine => ({ kind: "+", text });
+  return workflows.flatMap(({ workflow, jobs }, i) => [
+    ...(i > 0 ? [keep("")] : []),
+    keep(`# ${workflow}`),
+    keep("jobs:"),
+    ...jobs.flatMap((job, j): ChangeLine[] => {
+      // GitHub shows a job's `name:`, which can't always be its id in the file.
+      const id = relayJobFor(job.name)
+        ? job.name
+        : job.name
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, "-")
+            .replace(/^-|-$/g, "") || "job";
+      const gap = j > 0 ? [keep("")] : [];
+      if (job.routed)
+        return [
+          ...gap,
+          keep(`  relay-${id}:`),
+          keep("    uses: relayrunner/actions/.github/workflows/relay.yml@v1"),
+          keep("    with:"),
+          ...(router ? [add(`      router: ${router}`)] : []),
+        ];
+      return [
+        ...gap,
+        add(`  relay-${id}:`),
+        add("    uses: relayrunner/actions/.github/workflows/relay.yml@v1"),
+        add("    with:"),
+        ...shapeOf(job.label).map((line) => add(`      ${line}`)),
+        ...(router ? [add(`      router: ${router}`)] : []),
+        add(""),
+        keep(`  ${id}:`),
+        ...(job.label ? [{ kind: "-" as const, text: `    runs-on: ${job.label}` }] : []),
+        add(`    needs: relay-${id}`),
+        add(`    runs-on: \${{ needs.relay-${id}.outputs.runner }}`),
+      ];
+    }),
+  ]);
+}
+
+/** The change as it reads once made, to paste. */
+export const changeText = (lines: ChangeLine[]) =>
+  lines.flatMap(({ kind, text }) => (kind === "-" ? [] : [text])).join("\n");
+
+// The steps after the agent has a checkout. Not `named`: every job init
 // finds, for a repo with no recent runs to name jobs from. `auto`: init writes each job's shape
 // (`os`, plus `arch` and `cpus` when its label asks), so every provider can take it and its size
 // is set on the Router page. Otherwise `--exact` keeps each job's label.
@@ -159,10 +192,8 @@ function routeSteps(named: boolean, auto: boolean): string[] {
   ];
 }
 
-// Offers the pull request checks in the same PR, where the repo has no relayrunner.yml yet. With
-// several repos, the question comes once, with the first.
-const checksStep = (several: boolean) =>
-  `If the repo has no relayrunner.yml in .github/ or the root, offer to add .github/relayrunner.yml with \`checks: { pr-title: true, pr-description: true }\` in the same PR. Suggest pr-title only if recent commits already follow Conventional Commits. ${several ? "Ask once for all repos, with the first one." : "Add it only if I say yes."}`;
+// Offers the pull request checks in the same PR, where the repo has no relayrunner.yml yet.
+const CHECKS_STEP = `If the repo has no relayrunner.yml in .github/ or the root, offer to add .github/relayrunner.yml with \`checks: { pr-title: true, pr-description: true }\` in the same PR. Suggest pr-title only if recent commits already follow Conventional Commits. Add it only if I say yes.`;
 
 const numbered = (steps: string[]) => steps.map((step, i) => `${i + 1}. ${step}`).join("\n");
 const jobLine = (job: PickedJob) => `${job.workflow} / ${job.job}`;
@@ -178,30 +209,28 @@ export function routePrompt(repo: string, jobs: PickedJob[] | null, auto: boolea
     numbered([
       `Work in a checkout of ${repo} (clone it with gh if needed), on a new branch named ${BRANCH}.`,
       ...routeSteps(named, auto),
-      checksStep(false),
+      CHECKS_STEP,
       `Show me \`git diff\`. When I approve, commit, push, and open a PR titled "${PR_TITLE}".`,
     ]),
     DETAILS,
   ].join("\n\n");
 }
 
-/** One prompt for several repos: one PR each, the first checked before the rest. */
-export function routeAllPrompt(
-  repos: { name: string; jobs: PickedJob[] }[],
-  auto: boolean,
-): string {
-  const list = repos
-    .map((repo) => `- ${repo.name}: ${repo.jobs.map(jobLine).join(", ")}`)
-    .join("\n");
+/** What to paste into a coding agent to send one repo's picked jobs to a named router. */
+export function routerPrompt(repo: string, jobs: PickedJob[] | null, router: string): string {
   return [
-    `Route GitHub Actions jobs through RelayRunner in these repos, one PR per repo:\n${list}`,
-    `For each repo:\n${numbered([
-      `Clone it with gh into a temp folder, on a new branch named ${BRANCH}.`,
-      ...routeSteps(true, auto),
-      checksStep(true),
-      `Commit, push, and open a PR titled "${PR_TITLE}". Don't merge anything.`,
-    ])}`,
-    "Show me the first repo's diff and wait for my OK before doing the rest. Finish with a table: repo, PR URL, jobs routed, and jobs skipped with why.",
+    jobs
+      ? `Send these GitHub Actions jobs in ${repo} to the RelayRunner router "${router}":\n${jobs.map((job) => `- ${jobLine(job)}`).join("\n")}`
+      : `Send ${repo}'s GitHub Actions jobs to the RelayRunner router "${router}".`,
+    numbered([
+      `Work in a checkout of ${repo} (clone it with gh if needed), on a new branch named relayrunner/${router}-router.`,
+      jobs
+        ? "Run `npx relayrunner@latest init --plan --json`, and match the jobs listed by workflow and job name. Leave every other job alone."
+        : "Run `npx relayrunner@latest init --plan --json`, and ask me which jobs to send.",
+      "If any of them has no relay yet, run `npx relayrunner@latest init --apply <those job ids> --json`. If init skips one, don't hand-edit it; say why.",
+      `Add \`router: ${router}\` under \`with:\` in each one's relay job. If a relay lists several jobs in its \`jobs\` input, add it to the job's own entry there.`,
+      `Show me \`git diff\`. When I approve, commit, push, and open a PR titled "ci: use the ${router} router".`,
+    ]),
     DETAILS,
   ].join("\n\n");
 }

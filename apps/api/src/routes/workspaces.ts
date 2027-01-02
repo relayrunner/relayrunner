@@ -492,7 +492,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     });
     return c.json({ type });
   })
-  // Which repos the org's Default runner group leaves out, for the "Route a repo" sheet
+  // Which repos the org's Default runner group leaves out, for the "Use this router" panel
   // (src/github/runner-group-check.ts). Null for a personal account, and when GitHub can't be read: the
   // sheet works without it.
   // Which pull request checks each repo turns on in its relayrunner.yml, read from GitHub
@@ -538,7 +538,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ check: null });
     }
   })
-  // Sizes and runners to try first picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
+  // Sizes and runners to try first for jobs that don't route yet, saved for
   // their first pick (src/routing/auto-jobs.ts). Same people as one job's size: owners, admins, and anyone
   // who can push to the repo. Answers the jobs it saved.
   .put("/:id/planned-sizes", requireUser, requireMember, async (c) => {
