@@ -1,4 +1,5 @@
 // The Router page's menu: the router on show, and the others with the runners each tries.
+import type { RouterWeek } from "@relayrunner/api-types";
 import { AppError } from "@relayrunner/errors";
 import { type RunnerOrder, routerNameOf } from "@relayrunner/runner-order";
 import { useQuery } from "@tanstack/react-query";
@@ -10,7 +11,7 @@ import {
   CopyIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
 import {
@@ -250,6 +251,59 @@ export function UnlinkRepo({
   );
 }
 
+/** The workflows whose jobs name the router, which fail without it. */
+function useNamedIn(workspaceId: string, name = "") {
+  // The rail has read the same week.
+  const { data, isPending } = useQuery({
+    ...routerWeekQuery(workspaceId, { router: name }),
+    enabled: !!name,
+  });
+  // A linked repo's jobs that name no router keep working.
+  const uses = (data?.uses ?? []).filter(({ jobs }) => jobs.some((job) => !job.unnamed));
+  return { uses, isPending: !!name && isPending };
+}
+
+/** Says which jobs fail once the router's name is gone. */
+function FailWarning({
+  name,
+  className,
+  iconClassName,
+  children,
+}: {
+  name: string;
+  className: string;
+  iconClassName: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className={cn("flex items-start gap-2.5 rounded-lg border px-3.5 py-3", className)}>
+      <TriangleAlertIcon aria-hidden className={cn("mt-0.5 size-4 shrink-0", iconClassName)} />
+      <div className="grid min-w-0 gap-1 wrap-anywhere">
+        <p className="font-medium">
+          Jobs with <code>router: {name}</code> will fail
+        </p>
+        <p className="text-muted-foreground">{children}</p>
+      </div>
+    </div>
+  );
+}
+
+function Workflows({ uses }: { uses: RouterWeek["uses"] }) {
+  return (
+    <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
+      {uses.map(({ repositoryId, repository, workflow, file }) => (
+        <li
+          key={`${repositoryId}:${workflow}`}
+          className="flex items-center justify-between gap-3 px-3 py-2"
+        >
+          <span className="min-w-0 truncate">{repository}</span>
+          <span className="max-w-1/2 truncate text-muted-foreground">{file ?? workflow}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** In the settings panel: the router on show's name, whether it's the default, and deleting it, or putting the repo on show on the default router. */
 export function RouterSettings({
   workspaceId,
@@ -283,6 +337,7 @@ export function RouterSettings({
   const [failed, setFailed] = useState(false);
   const { router: name, repo = "" } = picked;
   const isDefault = !!name && name === defaultRouter;
+  const { uses, isPending } = useNamedIn(workspaceId, name);
 
   async function remove() {
     setPending(true);
@@ -347,22 +402,34 @@ export function RouterSettings({
         </div>
       )}
       <Dialog open={asking} onOpenChange={(next) => !pending && setAsking(next)}>
-        <DialogContent aria-describedby={undefined}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        >
           <DialogHeader>
             <DialogTitle className="leading-snug wrap-anywhere">
               {name ? `Delete ${name}?` : `Move ${repo} to ${defaultRouter ?? "Default"}?`}
             </DialogTitle>
           </DialogHeader>
-          <p className="text-sm break-words text-muted-foreground">
-            {name ? (
-              <>
-                Jobs with <code>router: {name}</code> will fail until their workflow names another
-                router.
-              </>
-            ) : (
-              "This deletes the repo's own order."
-            )}
-          </p>
+          {name ? (
+            <div className="grid min-w-0 gap-4 text-sm">
+              <FailWarning
+                name={name}
+                className="border-destructive/40 bg-destructive/10"
+                iconClassName="text-destructive"
+              >
+                Change their workflows to another router first.
+              </FailWarning>
+              {uses.length > 0 && (
+                <div className="grid min-w-0 gap-2">
+                  <span className="font-medium">Workflows that will fail</span>
+                  <Workflows uses={uses} />
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">This deletes the repo's own order.</p>
+          )}
           {failed && (
             <p role="alert" className="text-sm text-destructive">
               {name ? "Couldn't delete it. Try again." : "Couldn't move it. Try again."}
@@ -380,7 +447,7 @@ export function RouterSettings({
             <Button
               type="button"
               variant={name ? "destructive" : "default"}
-              disabled={pending}
+              disabled={pending || isPending}
               onClick={() => void remove()}
             >
               {name ? "Delete router" : "Move"}
@@ -548,10 +615,7 @@ function RenameRouter({
     routers.filter((each) => each.name !== name),
   );
   const ready = !!to && to !== name && !error;
-  // The rail has read the same week.
-  const { data: week, isPending } = useQuery(routerWeekQuery(workspaceId, { router: name }));
-  // A linked repo's jobs that name no router keep working.
-  const uses = (week?.uses ?? []).filter(({ jobs }) => jobs.some((job) => !job.unnamed));
+  const { uses, isPending } = useNamedIn(workspaceId, name);
   const { copied, copy } = useCopy(() => renamePrompt(uses, name, to ?? ""));
 
   async function rename() {
@@ -612,17 +676,9 @@ function RenameRouter({
             </DialogTitle>
           </DialogHeader>
           <div className="grid min-w-0 gap-4 text-sm">
-            <div className="flex items-start gap-2.5 rounded-lg border border-run-edge bg-run/15 px-3.5 py-3">
-              <TriangleAlertIcon aria-hidden className="mt-0.5 size-4 shrink-0 text-run" />
-              <div className="grid min-w-0 gap-1 wrap-anywhere">
-                <p className="font-medium">
-                  Jobs with <code>router: {name}</code> will fail
-                </p>
-                <p className="text-muted-foreground">
-                  Change their workflows to <code>router: {to}</code>.
-                </p>
-              </div>
-            </div>
+            <FailWarning name={name} className="border-run-edge bg-run/15" iconClassName="text-run">
+              Change their workflows to <code>router: {to}</code>.
+            </FailWarning>
             {uses.length > 0 && (
               <div className="grid min-w-0 gap-2">
                 <div className="flex items-center justify-between gap-3">
@@ -632,19 +688,7 @@ function RenameRouter({
                     {copied ? "Copied" : "Copy agent prompt"}
                   </Button>
                 </div>
-                <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
-                  {uses.map(({ repositoryId, repository, workflow, file }) => (
-                    <li
-                      key={`${repositoryId}:${workflow}`}
-                      className="flex items-center justify-between gap-3 px-3 py-2"
-                    >
-                      <span className="min-w-0 truncate">{repository}</span>
-                      <span className="max-w-1/2 truncate text-muted-foreground">
-                        {file ?? workflow}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
+                <Workflows uses={uses} />
               </div>
             )}
             {failed && (

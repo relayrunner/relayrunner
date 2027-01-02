@@ -1,4 +1,5 @@
 import { recordEvent } from "../ingest/activity-log.ts";
+import { Recent } from "../recent.ts";
 import { AppObject } from "./app-object.ts";
 import { and, eq, inArray } from "drizzle-orm";
 import { type HostedProviderId } from "@relayrunner/providers";
@@ -19,6 +20,7 @@ import {
   runAttemptTriggeringActor,
   workflowJobRunner,
 } from "../github/actions-api.ts";
+import { GitHubRateLimitError } from "../github/github-api.ts";
 import { workspaceInstallationToken } from "../github/workspace-token.ts";
 import { deleteRunner } from "../github/runners-api.ts";
 import { installationRunnerScope } from "../github/installations.ts";
@@ -112,10 +114,19 @@ export interface TakeoverWork {
 
 type Phase = "takeover" | "rerun";
 
+type GroupResult =
+  | { requestedBy: number }
+  | { current: number }
+  | { waitMs: number }
+  | { error: string };
+
 // A check that fails (GitHub slow or down for a moment) is tried again this many times, RETRY_MS
 // apart, before the job is left as it is.
 const MAX_FAILURES = 3;
 const RETRY_MS = 30_000;
+const MAX_ATTEMPT_POLLS = 3;
+const alreadyRunning = (error: string) =>
+  /^403: (?:This workflow|The workflow run) is already running\.?$/i.test(error);
 
 // One per routed job on a hosted provider's label (src/routing/provider-takeover.ts), addressed by
 // takeoverName. A minute after the job queued it asks GitHub whether a runner took it. If one did,
@@ -176,6 +187,7 @@ export class ProviderTakeover extends AppObject {
       jobId: work.jobId,
       repo: work.repo,
       runId: work.runId,
+      runAttempt: work.runAttempt,
       provider: work.key,
     };
     let result: string;
@@ -340,6 +352,16 @@ export class ProviderTakeover extends AppObject {
   // the attempt that started (nextAttempt).
   private async rerun(work: TakeoverWork) {
     const token = await workspaceInstallationToken(this.env, work.workspaceId, work.installationId);
+    // GitHub may refuse a re-run before its reads show the winning attempt. Only poll
+    // for that attempt. Posting again could re-run a newer set of failed jobs.
+    const polls = await this.ctx.storage.get<number>("attemptPolls");
+    if (polls) {
+      const current = await currentAttempt(token, work);
+      if (current > work.runAttempt) return this.nextAttempt(token, work, current);
+      if (polls >= MAX_ATTEMPT_POLLS) return "gave_up";
+      await this.ctx.storage.put("attemptPolls", polls + 1);
+      return this.nextAttempt(token, work, current);
+    }
     const status = await runAttemptStatus(token, work.repo, work.runId, work.runAttempt);
     // The run was deleted, so there's nothing left to re-run.
     if (status === null) return "gone";
@@ -466,7 +488,7 @@ export class ProviderTakeover extends AppObject {
       const current = await currentAttempt(token, work);
       if (current > work.runAttempt) return this.nextAttempt(token, work, current);
       if (down || isDown(error)) throw new Error(error);
-      return `rerun_refused: ${error}`;
+      return this.refused(token, work, current, error);
     }
     await recordEvent(db, {
       workspaceId: work.workspaceId,
@@ -494,6 +516,7 @@ export class ProviderTakeover extends AppObject {
       const endedIn = (await this.ctx.storage.get<number>("endedIn")) ?? work.runAttempt;
       await this.ctx.storage.put({
         work: { ...work, runAttempt: attempt },
+        attemptPolls: 0,
         endedIn,
         endedAt: Date.now(),
       });
@@ -504,6 +527,48 @@ export class ProviderTakeover extends AppObject {
     }
     await this.ctx.storage.setAlarm(Date.now() + RERUN_POLL_MS);
     return "waiting_turn";
+  }
+
+  private async refused(token: string, work: TakeoverWork, current: number, error: string) {
+    if (!alreadyRunning(error)) return `rerun_refused: ${error}`;
+    await this.ctx.storage.put("attemptPolls", 1);
+    return this.nextAttempt(token, work, current);
+  }
+
+  // Several takeovers can reach the same run-wide POST together. They call one object
+  // per attempt, which shares the request and remembers acceptance across restarts.
+  private group = new Recent<number, GroupResult>();
+
+  async rerunGroup(work: TakeoverWork): Promise<GroupResult> {
+    return this.group.get(
+      work.runAttempt,
+      Infinity,
+      () => this.requestGroup(work),
+      (result) => "requestedBy" in result,
+    );
+  }
+
+  private async requestGroup(work: TakeoverWork): Promise<GroupResult> {
+    const requestedBy = await this.ctx.storage.get<number>("requestedBy");
+    if (requestedBy) return { requestedBy };
+    try {
+      const token = await workspaceInstallationToken(
+        this.env,
+        work.workspaceId,
+        work.installationId,
+      );
+      const current = await currentAttempt(token, work);
+      if (current > work.runAttempt) return { current };
+      const error = await rerunFailedJobs(token, work.repo, work.runId);
+      if (error) return { error };
+      await this.ctx.storage.put("requestedBy", work.jobId);
+      return { requestedBy: work.jobId };
+    } catch (error) {
+      // RPC drops the error class the caller needs to wait for GitHub's reset.
+      const waitMs = rateLimitWaitMs(error);
+      if (waitMs !== null) return { waitMs };
+      throw error;
+    }
   }
 
   // Re-runs a job a takeover ended by mistake (another job's, or its own when the job names its label
@@ -526,22 +591,32 @@ export class ProviderTakeover extends AppObject {
       createDb(this.env.DB),
       jobs.filter((job) => job.run_attempt === work.runAttempt),
     );
-    const earlier = {
-      id: work.jobId,
-      name: work.jobName,
-      runAttempt: (await this.ctx.storage.get<number>("endedIn")) ?? work.runAttempt,
-      runnerName: endedOn,
-    };
-    const error =
-      mistaken.length > 1
-        ? await rerunFailedJobs(token, work.repo, work.runId)
-        : await rerunEarlierJob(token, work.repo, work.runAttempt, earlier, jobs);
+    let error: string | null;
+    if (mistaken.length > 1) {
+      const result = await this.env.PROVIDER_TAKEOVER.getByName(
+        `failed:${work.repositoryId}:${work.runId}:${work.runAttempt}`,
+      ).rerunGroup(work);
+      if ("requestedBy" in result)
+        return result.requestedBy === work.jobId ? "rerun" : "already_retried";
+      if ("current" in result) return this.nextAttempt(token, work, result.current);
+      if ("waitMs" in result)
+        throw new GitHubRateLimitError("Re-run rate limited", undefined, result.waitMs / 1000);
+      error = result.error;
+    } else {
+      const earlier = {
+        id: work.jobId,
+        name: work.jobName,
+        runAttempt: (await this.ctx.storage.get<number>("endedIn")) ?? work.runAttempt,
+        runnerName: endedOn,
+      };
+      error = await rerunEarlierJob(token, work.repo, work.runAttempt, earlier, jobs);
+    }
     if (!error) return "rerun";
     if (isDown(error)) throw new Error(error);
     current = await currentAttempt(token, work);
     return current > work.runAttempt
       ? this.nextAttempt(token, work, current)
-      : `rerun_refused: ${error}`;
+      : this.refused(token, work, current, error);
   }
 }
 
