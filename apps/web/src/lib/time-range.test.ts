@@ -144,8 +144,9 @@ describe("priorWindow", () => {
   });
 
   test("is the same stretch one period back for a calendar range", () => {
-    // Nov 1 to the 14th, 7 PM, against Oct 1 to the 14th, 7 PM.
-    expect(priorWindow("month", 62, now)).toEqual({ from: local(9, 1), to: local(9, 14, 19) });
+    // Match the API's elapsed time. Nov 1 has 25 hours where the clocks went back.
+    const elapsed = now - local(10, 1);
+    expect(priorWindow("month", 62, now)).toEqual({ from: local(9, 1), to: local(9, 1) + elapsed });
   });
 
   test("is undefined past where rows are kept", () => {
