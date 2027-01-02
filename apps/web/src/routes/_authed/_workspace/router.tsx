@@ -49,7 +49,7 @@ import { canManage, isOperator } from "@/lib/roles";
 import { cn } from "@/lib/utils";
 import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
-import { allFreeMinutesQuery } from "@/lib/free-minutes";
+import { minutesProviders, freeMinutesQuery } from "@/lib/free-minutes";
 import { stepConnectionsQuery } from "@/lib/provider-connections";
 import { useFlag } from "@/lib/use-flag";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
@@ -84,12 +84,9 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
   loader: async ({ context, location }) => {
     // Runner status isn't awaited here: a runner added from GitHub reads its status from GitHub,
     // so the page loads first and the Self-hosted step's badge fills in after (RouterPage).
-    // Free minutes aren't either: Groundbox's are read from its API, so they fill in after.
-    void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
     const { repo, router } = validateSearch(location.search);
-    void queryClient.prefetchQuery(routerWeekQuery(workspaceId, { repo, router }));
-    const [workspaceOrder, , accounts, spend] = await Promise.all([
+    const orders = Promise.all([
       getRunnerOrder(workspaceId),
       // Fills the cache for the first load: picking another repo reads its order in the page.
       repo
@@ -97,6 +94,9 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
         : router
           ? loadPage(routerConfigQuery(workspaceId, router))
           : null,
+    ]);
+    void queryClient.prefetchQuery(routerWeekQuery(workspaceId, { repo, router }));
+    const billing = Promise.all([
       // The minutes only explain the GitHub step's limit, so the page still loads without them.
       getActionsUsage()
         .then((usage) => usage.accounts)
@@ -104,6 +104,10 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
       // And this month's spend per provider, for the spend caps' bars.
       getProviderSpend().catch(() => null),
     ]);
+    const [workspaceOrder, scoped] = await orders;
+    for (const provider of minutesProviders((scoped ?? workspaceOrder).order.steps))
+      void queryClient.prefetchQuery(freeMinutesQuery(provider));
+    const [accounts, spend] = await billing;
     return {
       workspaceOrder,
       machines: null as Machine[] | null,
@@ -119,8 +123,6 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
 // Where jobs go: the runner order. The runners themselves live on the Runners page.
 function RouterPage() {
   const loaded = Route.useLoaderData();
-  // Blacksmith's and Groundbox's free minutes, for their steps' limits.
-  const freeMinutes = useQuery(allFreeMinutesQuery).data;
   // What the providers' connections change about their steps.
   const connections = useQuery(stepConnectionsQuery).data;
   const { current, user } = Route.useRouteContext();
@@ -232,7 +234,6 @@ function RouterPage() {
             editable={orderEditable}
             machines={machines}
             accounts={loaded.accounts}
-            freeMinutes={freeMinutes}
             rejectedTokens={connections?.rejected}
             oneJobProviders={connections?.oneJob}
             balanceLow={!!balance && balance.spendableMicros <= 0}

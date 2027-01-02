@@ -51,7 +51,6 @@ import {
   isSandboxProvider,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
-import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
@@ -108,7 +107,7 @@ import {
   withMaxWait,
 } from "@/lib/spend-caps";
 import {
-  allFreeMinutesQuery,
+  useOrderMinutes,
   counted,
   type FreeMinutes,
   type FreeMinutesByProvider,
@@ -158,7 +157,6 @@ export function RunnerOrderEditor({
   editable,
   machines,
   accounts,
-  freeMinutes = {},
   rejectedTokens = [],
   oneJobProviders = [],
   balanceLow = false,
@@ -191,11 +189,6 @@ export function RunnerOrderEditor({
   machines: Machine[] | null;
   /** This month's Actions minutes per connected GitHub account (#116). */
   accounts: AccountUsage[];
-  /**
-   * This month's free minutes on Blacksmith and Groundbox, from their connections; a provider's is
-   * null when it couldn't be read.
-   */
-  freeMinutes?: FreeMinutesByProvider;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
   /** Providers that get one job at a time, as no working key shows the account can run more. */
@@ -225,11 +218,11 @@ export function RunnerOrderEditor({
   aside?: ReactNode;
 }) {
   const router = useRouter();
-  const queryClient = useQueryClient();
   const [saved, setSaved] = useState({ steps: order.steps, isDefault, version });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
   const steps = items.map((item) => item.step);
+  const freeMinutes = useOrderMinutes(steps);
   const [status, setStatus] = useState<SaveStatus>({ kind: "idle" });
   // "Add runner", opened from its button or from "Add a fallback" when nothing takes jobs after
   // the caps. Picking a runner adds it at the end, past the last cap.
@@ -242,10 +235,16 @@ export function RunnerOrderEditor({
     enableBeforeUnload: () => dirty,
     withResolver: true,
   });
-  const preview = previewRoute(steps, machines, accounts, freeMinutes, {
-    spend,
-    installedApps,
-  });
+  const waitingOnLimit = steps.some(
+    (step) =>
+      isFreeMinutesProvider(step.key) &&
+      "limit" in step &&
+      step.limit &&
+      freeMinutes[step.key] === undefined,
+  );
+  const preview = waitingOnLimit
+    ? null
+    : previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
   const limits = limitAvailability(accounts);
   // Every cloud step has a limit, so jobs past the last one have nowhere to go. Read from the order
   // as edited, so the row comes and goes as caps and steps change.
@@ -377,7 +376,7 @@ export function RunnerOrderEditor({
                       takenRunners={steps.flatMap((other, i) =>
                         i === index ? [] : stepMachineRunners(other),
                       )}
-                      verdict={preview.steps[index]}
+                      verdict={preview?.steps[index]}
                       editable={editable}
                       accounts={accounts}
                       limits={limits}
@@ -404,10 +403,7 @@ export function RunnerOrderEditor({
                       }
                       onResetDay={(day) =>
                         setResetDay(workspaceId, step.key as HostedProviderId, day).then(() =>
-                          Promise.all([
-                            router.invalidate(),
-                            queryClient.invalidateQueries(allFreeMinutesQuery),
-                          ]),
+                          router.invalidate(),
                         )
                       }
                       onMove={(by) => change(arrayMove(items, index, index + by))}
@@ -873,7 +869,7 @@ function StepRow({
   const skip = verdict?.skip ?? null;
   const limited = "limit" in step && !!step.limit;
   const warning =
-    (limited && isFreeMinutesProvider(step.key)
+    (limited && isFreeMinutesProvider(step.key) && freeMinutes[step.key] !== undefined
       ? freeMinutesWarning(step.key, free, isStrictLimit(step))
       : null) ?? (tokenRejected ? rejectedTokenWarning(step.key) : null);
   const account = githubAccount(accounts);

@@ -1,6 +1,10 @@
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, useQueries } from "@tanstack/react-query";
 import type { HeldReason } from "@relayrunner/activity";
-import { FREE_MINUTES_PROVIDERS, type FreeMinutesProvider } from "@relayrunner/runner-order";
+import {
+  FREE_MINUTES_PROVIDERS,
+  type FreeMinutesProvider,
+  type RunnerStep,
+} from "@relayrunner/runner-order";
 import { api } from "./api";
 import type { DirectMinutes } from "@relayrunner/api-types";
 export type { DirectMinutes };
@@ -74,24 +78,24 @@ export const freeMinutesQuery = (provider: FreeMinutesProvider) =>
     staleTime: 30_000,
   });
 
-/** Every provider's count, each null when its read fails, so a page loads without them. */
-export async function getAllFreeMinutes(): Promise<FreeMinutesByProvider> {
-  const counts = await Promise.all(
-    FREE_MINUTES_PROVIDERS.map((provider) => getFreeMinutes(provider).catch(() => null)),
-  );
-  return Object.fromEntries(FREE_MINUTES_PROVIDERS.map((p, i) => [p, counts[i]]));
+// Only providers in the order need a count. Even an absent step used to trigger a
+// live account read from Groundbox, holding every other step up until it replied.
+export function minutesProviders(steps: RunnerStep[]) {
+  return FREE_MINUTES_PROVIDERS.filter((provider) => steps.some(({ key }) => key === provider));
+}
+
+/** One request per distinct provider, including any steps just added in the editor. */
+export function useOrderMinutes(steps: RunnerStep[]): FreeMinutesByProvider {
+  const providers = minutesProviders(steps);
+  const answers = useQueries({ queries: providers.map(freeMinutesQuery) });
+  const minutes: FreeMinutesByProvider = {};
+  providers.forEach((provider, i) => {
+    const value = answers[i]!.data;
+    if (value !== undefined) minutes[provider] = value;
+  });
+  return minutes;
 }
 
 /** Whether the count is there to stop at: connected, and synced or read. */
 export const counted = (minutes: FreeMinutes | null | undefined): minutes is FreeMinutes =>
   minutes?.status === "ok";
-
-/**
- * Every provider's free minutes, as a query: a step's limit shows once they're back, so a page
- * doesn't wait on a provider's API for them. None when they can't be read.
- */
-export const allFreeMinutesQuery = queryOptions({
-  queryKey: ["free-minutes"],
-  queryFn: () => getAllFreeMinutes().catch((): FreeMinutesByProvider => ({})),
-  staleTime: 30_000,
-});
