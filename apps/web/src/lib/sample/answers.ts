@@ -412,7 +412,10 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/machines\/mine$/, () => ({ machines: sampleMachines() })],
   [
     /^\/workspaces\/current\/setup$/,
-    () => ({ runners: sampleMachines().length > 0, routed: true }),
+    () => ({
+      runners: sampleParam() !== "new" && sampleMachines().length > 0,
+      routed: sampleParam() !== "new",
+    }),
   ],
   [
     /^\/runs$/,
