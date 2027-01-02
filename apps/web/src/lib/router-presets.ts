@@ -87,8 +87,8 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Stops at $30 a month",
     group: "Cost",
     best: "Up to 58× cheaper",
-    steps: [MACHINE, freeMinutes("github"), ...upTo(10, "heaven", "celesto", "jog")],
-    notes: { heaven: "58× cheaper", celesto: "13× cheaper", jog: "12× cheaper" },
+    steps: [MACHINE, freeMinutes("github"), ...upTo(10, "heaven", "celesto", "tuist")],
+    notes: { heaven: "58× cheaper", celesto: "13× cheaper", tuist: "7× cheaper" },
   },
   {
     name: "node",
