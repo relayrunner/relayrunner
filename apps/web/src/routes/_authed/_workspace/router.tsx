@@ -1,10 +1,8 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
-import { readSpend } from "@/lib/balance";
-import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
 import { PageHeader } from "@/components/page-header";
@@ -17,8 +15,7 @@ import { RouterUses } from "@/components/router-uses";
 import { UseRouter } from "@/components/use-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
-import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
+import { type AutoJob, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
 import { activeKeys, type RunnerKey } from "@relayrunner/runner-order";
 import {
@@ -28,20 +25,13 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { listMachines, type Machine } from "@/lib/machines";
-import { useProviderApps } from "@/lib/provider-apps";
-import {
-  getRouterSetup,
-  getRunnerGroupCheck,
-  type RouterSetup,
-  type RunnerGroupCheck,
-} from "@/lib/router-setup";
+import { machinesQuery } from "@/lib/machines";
+import { prefetchRouter, routerQueries } from "@/lib/router-page";
+import { getRunnerGroupCheck, type RouterSetup, type RunnerGroupCheck } from "@/lib/router-setup";
 import { openRepos } from "@/lib/route-repo";
 import {
   clearUnhealthyRunner,
-  getProviderHealth,
   setSkipUnhealthy,
-  type ProviderHealth,
   type UnhealthyRunner,
 } from "@/lib/provider-health";
 import { useLiveRefresh } from "@/lib/live-refresh";
@@ -51,11 +41,11 @@ import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/
 import { textParam, useSetSearch } from "@/lib/search-params";
 import { minutesProviders, freeMinutesQuery } from "@/lib/free-minutes";
 import { stepConnectionsQuery } from "@/lib/provider-connections";
+import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
 import { routerWeekQuery } from "@/lib/router-week";
-import { getProviderSpend } from "@/lib/provider-spend";
 
 // `?repo=owner/name` shows and edits that repo's order instead of the workspace's, and `?router=lite`
 // the order of the router config relays ask for with `router: lite`.
@@ -81,14 +71,20 @@ const validateSearch = (search: Record<string, unknown>): RouterSearch => {
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
   validateSearch,
+  beforeLoad: ({ context: { current, flags }, search, cause }) => {
+    if (cause === "enter")
+      prefetchRouter(
+        current.workspace.id,
+        search,
+        flags["provider-api"] && canManage(current.role),
+      );
+  },
   loader: async ({ context, location }) => {
-    // Runner status isn't awaited here: a runner added from GitHub reads its status from GitHub,
-    // so the page loads first and the Self-hosted step's badge fills in after (RouterPage).
     const workspaceId = context.current.workspace.id;
     const { repo, router } = validateSearch(location.search);
+    // Only the orders gate the editor. Everything else can fill in independently.
     const orders = Promise.all([
       getRunnerOrder(workspaceId),
-      // Fills the cache for the first load: picking another repo reads its order in the page.
       repo
         ? loadPage(repoOrderQuery(workspaceId, repo))
         : router
@@ -96,24 +92,10 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
           : null,
     ]);
     void queryClient.prefetchQuery(routerWeekQuery(workspaceId, { repo, router }));
-    const billing = Promise.all([
-      // The minutes only explain the GitHub step's limit, so the page still loads without them.
-      getActionsUsage()
-        .then((usage) => usage.accounts)
-        .catch((): AccountUsage[] => []),
-      // And this month's spend per provider, for the spend caps' bars.
-      getProviderSpend().catch(() => null),
-    ]);
     const [workspaceOrder, scoped] = await orders;
     for (const provider of minutesProviders((scoped ?? workspaceOrder).order.steps))
       void queryClient.prefetchQuery(freeMinutesQuery(provider));
-    const [accounts, spend] = await billing;
-    return {
-      workspaceOrder,
-      machines: null as Machine[] | null,
-      accounts,
-      spend,
-    };
+    return workspaceOrder;
   },
   // Picking a repo changes only the order and its jobs, so the rest of the page stays as it is.
   shouldReload: ({ cause }) => cause !== "stay",
@@ -122,7 +104,7 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
 
 // Where jobs go: the runner order. The runners themselves live on the Runners page.
 function RouterPage() {
-  const loaded = Route.useLoaderData();
+  const workspaceOrder = Route.useLoaderData();
   // What the providers' connections change about their steps.
   const connections = useQuery(stepConnectionsQuery).data;
   const { current, user } = Route.useRouteContext();
@@ -131,17 +113,18 @@ function RouterPage() {
   // The rail and the steps' low-balance warnings share the same read.
   const apiOn = useFlag("provider-api");
   const canReadBalance = apiOn && editable;
-  const { data: funds } = useQuery({ ...balanceQuery, enabled: canReadBalance });
-  const balance = canReadBalance ? funds : undefined;
-  // What the balance paid each provider this month, for the Balance step.
-  const { data: paid } = useQuery({
-    queryKey: ["balance-spend"],
-    queryFn: () => readSpend().catch(() => null),
+  const queries = routerQueries(current.workspace.id);
+  const { data: funds } = useQuery({
+    ...balanceQuery,
     enabled: canReadBalance,
+    refetchOnMount: false,
   });
+  const balance = canReadBalance ? funds : undefined;
+  const { data: paid } = useQuery({ ...queries.paid, enabled: canReadBalance });
+  const usage = useQuery(queries.usage).data;
+  const spend = useQuery(queries.spend).data;
   // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
   // it too, and the first save gives it its own. Another repo's loads with the last one still up.
-  const { workspaceOrder } = loaded;
   const { repo, router: routerName } = Route.useSearch();
   const repoQuery = useQuery({
     ...repoOrderQuery(current.workspace.id, repo ?? ""),
@@ -165,25 +148,11 @@ function RouterPage() {
   const routerConfigs = (workspaceOrder.routerConfigs ?? []).map((config) => config.name);
   // The order on show: a router config's, the repo's, or the workspace's.
   const shown = routerOrder ?? repoOrder ?? workspaceOrder;
-  // The machines' live status, for the Self-hosted step's badge. Null until it arrives.
-  const [machines, setMachines] = useState<Machine[] | null>(loaded.machines);
-  useEffect(() => {
-    if (loaded.machines) return;
-    let live = true;
-    listMachines().then(
-      ({ machines }) => live && setMachines(machines),
-      // Without it the badge stays off; the order itself is still right.
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [loaded.machines]);
-
-  const health = useProviderHealth(current.workspace.id);
-  const installedApps = useProviderApps(current.workspace.id);
-  const setup = useRouterSetup(current.workspace.id);
-  const auto = useAutoJobs(current.workspace.id);
+  const machines = useQuery({ ...machinesQuery, retryOnMount: false }).data?.machines ?? null;
+  const health = useProviderHealth(current.workspace.id, queries.health);
+  const installedApps = useQuery(queries.apps).data;
+  const setup = useQuery(queries.setup).data ?? null;
+  const auto = useAutoJobs(current.workspace.id, queries.auto);
   const [settingsOpen, setSettingsOpen] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
@@ -233,20 +202,21 @@ function RouterPage() {
             isDefault={shown.isDefault}
             editable={orderEditable}
             machines={machines}
-            accounts={loaded.accounts}
+            accounts={usage === undefined ? undefined : (usage?.accounts ?? [])}
             rejectedTokens={connections?.rejected}
             oneJobProviders={connections?.oneJob}
             balanceLow={!!balance && balance.spendableMicros <= 0}
             balanceSpend={
-              paid &&
-              Object.fromEntries(
-                paid.rows
-                  .filter((row) => row.method === "balance")
-                  .map((row) => [row.provider, row.costMicros]),
-              )
+              canReadBalance && paid
+                ? Object.fromEntries(
+                    paid.rows
+                      .filter((row) => row.method === "balance")
+                      .map((row) => [row.provider, row.costMicros]),
+                  )
+                : null
             }
             installedApps={installedApps}
-            spend={loaded.spend}
+            spend={spend}
             waits={health.health?.waits}
             methods={apiOn}
             operator={isOperator(user)}
@@ -284,8 +254,6 @@ function RouterPage() {
                   <JobEstimates
                     workspaceId={current.workspace.id}
                     pick={{ repo, router: routerName }}
-                    steps={steps}
-                    switching={switching}
                   />
                 </SectionBoundary>
               </div>
@@ -344,28 +312,22 @@ type HealthState = ReturnType<typeof useProviderHealth>;
 
 // Whether the Router skips hosted runner types that stop picking up jobs, and the ones it skips now.
 // Null until it loads, and when it can't be read: the page still works without it.
-function useProviderHealth(workspaceId: string) {
-  const [health, setHealth] = useState<ProviderHealth | null>(null);
-  useEffect(() => {
-    let live = true;
-    // In the dev preview, `?sample=unhealthy` shows one skipped runner type (lib/sample).
-    getProviderHealth(workspaceId).then(
-      (loaded) => live && setHealth(loaded),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
+function useProviderHealth(workspaceId: string, query: ReturnType<typeof routerQueries>["health"]) {
+  const health = useQuery(query).data;
 
   async function tryAgain(runner: UnhealthyRunner) {
     await clearUnhealthyRunner(workspaceId, runner);
-    setHealth((h) => h && { ...h, unhealthy: h.unhealthy.filter((r) => r !== runner) });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(
+      query.queryKey,
+      (h) => h && { ...h, unhealthy: h.unhealthy.filter((r) => r !== runner) },
+    );
   }
 
   async function setEnabled(enabled: boolean) {
     await setSkipUnhealthy(workspaceId, enabled);
-    setHealth((h) => h && { ...h, enabled });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(query.queryKey, (h) => h && { ...h, enabled });
   }
 
   return { health, tryAgain, setEnabled };
@@ -545,23 +507,6 @@ function RouterUse({
   );
 }
 
-// Recent workflows and their jobs, and the repos the App sees. Null until it loads, and when it can't
-// be read: the page still works without it.
-function useRouterSetup(workspaceId: string) {
-  const [setup, setSetup] = useState<RouterSetup | null>(null);
-  useEffect(() => {
-    let live = true;
-    getRouterSetup(workspaceId).then(
-      (loaded) => live && setSetup(loaded),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
-  return setup;
-}
-
 // The repos the org's Default runner group leaves out, read from GitHub the first time "Use this
 // router" shows. Null until then, for a personal account, and when GitHub can't be read.
 function useRunnerGroupCheck(workspaceId: string, open: boolean) {
@@ -577,28 +522,20 @@ function useRunnerGroupCheck(workspaceId: string, open: boolean) {
 
 // The workspace's auto jobs (a relay set to `auto`) and their default size. Null until they load,
 // and when they can't be read: the page still works without them. Changes save as they're made.
-function useAutoJobs(workspaceId: string) {
-  const [jobs, setJobs] = useState<AutoJobs | null>(null);
-  useEffect(() => {
-    let live = true;
-    getAutoJobs(workspaceId).then(
-      (loaded) => live && setJobs(loaded),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
+function useAutoJobs(workspaceId: string, query: ReturnType<typeof routerQueries>["auto"]) {
+  const jobs = useQuery(query).data;
 
   async function setJob(job: AutoJob, setting: Pick<AutoJob, "size" | "first">) {
     const update = (value: Pick<AutoJob, "size" | "first">) =>
-      setJobs(
+      queryClient.setQueryData(
+        query.queryKey,
         (j) =>
           j && {
             ...j,
             jobs: j.jobs.map((each) => (each.id === job.id ? { ...each, ...value } : each)),
           },
       );
+    await queryClient.cancelQueries(query);
     update(setting);
     try {
       await setAutoJob(workspaceId, job.id, setting);
@@ -609,7 +546,8 @@ function useAutoJobs(workspaceId: string) {
 
   async function setSize(size: number) {
     await setAutoSize(workspaceId, size);
-    setJobs((j) => j && { ...j, size });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(query.queryKey, (j) => j && { ...j, size });
   }
 
   return { jobs, setJob, setSize };

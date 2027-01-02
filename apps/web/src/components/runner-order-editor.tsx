@@ -51,6 +51,7 @@ import {
   isSandboxProvider,
 } from "@relayrunner/providers";
 import { useFlag } from "@/lib/use-flag";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useBlocker, useRouter } from "@tanstack/react-router";
 import {
   ChevronDownIcon,
@@ -156,13 +157,13 @@ export function RunnerOrderEditor({
   isDefault,
   editable,
   machines,
-  accounts,
+  accounts: usage,
   rejectedTokens = [],
   oneJobProviders = [],
   balanceLow = false,
   balanceSpend = null,
   installedApps = null,
-  spend = null,
+  spend: providerSpend,
   waits = [],
   methods = false,
   operator = false,
@@ -188,7 +189,7 @@ export function RunnerOrderEditor({
   /** The machines' live status, or null while it loads (the Self-hosted step shows no badge). */
   machines: Machine[] | null;
   /** This month's Actions minutes per connected GitHub account (#116). */
-  accounts: AccountUsage[];
+  accounts: AccountUsage[] | undefined;
   /** Providers whose account link's token they stopped accepting. */
   rejectedTokens?: readonly string[];
   /** Providers that get one job at a time, as no working key shows the account can run more. */
@@ -218,6 +219,7 @@ export function RunnerOrderEditor({
   aside?: ReactNode;
 }) {
   const router = useRouter();
+  const queryClient = useQueryClient();
   const [saved, setSaved] = useState({ steps: order.steps, isDefault, version });
   // Each step gets its own id: a provider can appear any number of times, so its key can't be one.
   const [items, setItems] = useState(() => withIds(order.steps));
@@ -235,6 +237,10 @@ export function RunnerOrderEditor({
     enableBeforeUnload: () => dirty,
     withResolver: true,
   });
+  const accounts = usage ?? [];
+  const spend = providerSpend ?? null;
+  // Don't predict the next runner from incomplete billing data, or suggest connecting
+  // an account while GitHub's minutes are still loading.
   const waitingOnLimit = steps.some(
     (step) =>
       isFreeMinutesProvider(step.key) &&
@@ -242,10 +248,13 @@ export function RunnerOrderEditor({
       step.limit &&
       freeMinutes[step.key] === undefined,
   );
-  const preview = waitingOnLimit
-    ? null
-    : previewRoute(steps, machines, accounts, freeMinutes, { spend, installedApps });
-  const limits = limitAvailability(accounts);
+  const preview =
+    usage && providerSpend !== undefined && !waitingOnLimit
+      ? previewRoute(steps, machines, usage, freeMinutes, { spend, installedApps })
+      : null;
+  const limits: LimitAvailability = usage
+    ? limitAvailability(usage)
+    : { allowed: false, blocked: "Loading GitHub minutes…", fixable: false };
   // Every cloud step has a limit, so jobs past the last one have nowhere to go. Read from the order
   // as edited, so the row comes and goes as caps and steps change.
   const spill = nowhereToSpill(steps);
@@ -288,6 +297,9 @@ export function RunnerOrderEditor({
       setStatus({ kind: "saved", reloading: true });
       // Cached loader data (this page's, the Runners page's) still holds the old order. `sync`
       // waits for the loaders, which otherwise reload in the background.
+      // An estimate started before this save may still be in flight. Invalidation
+      // alone shares that first read, even though it describes the previous order.
+      await queryClient.cancelQueries({ queryKey: ["job-estimates", workspaceId] });
       await router.invalidate({ sync: true });
       setStatus({ kind: "saved" });
     } catch (error) {
