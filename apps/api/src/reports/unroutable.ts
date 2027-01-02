@@ -8,6 +8,7 @@ import { and, desc, eq, gte, lt } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { type SkippedStep, topSkip } from "../routing/routing.ts";
 import type { Window } from "./report-window.ts";
+import type { RouterScope } from "./router-week.ts";
 import { unroutableCause } from "./unroutable-cause.ts";
 import type {
   FailureReason,
@@ -25,7 +26,7 @@ export function setupReason(message: string): SetupReason {
   return "other";
 }
 
-type Walk = { skipped?: SkippedStep[]; router?: string } | null;
+type Walk = { skipped?: SkippedStep[]; router?: string; ownOrder?: true } | null;
 
 /** The reason one failed relay is counted under, and its skip, from its `job.unroutable` data. */
 function lead(
@@ -91,13 +92,26 @@ export function mainCause(
   return text ? { text, count: main.jobs.length } : null;
 }
 
+/**
+ * Whether a failed relay belongs to the scope's order, as routerWeek's jobs do. The workspace's also has
+ * the relays that failed before any order, and the ones that named a router config it doesn't have.
+ */
+function inScope(data: Record<string, unknown>, { router, repo }: RouterScope) {
+  const walk = (data.walk ?? null) as Walk;
+  if (router) return walk?.router === router;
+  if (repo) return data.repository === repo.fullName && !walk?.router;
+  return !walk?.ownOrder && (!walk?.router || !walk.skipped?.length);
+}
+
+/** With `scope`, only the relays that walked that order. */
 export async function unroutableReport(
   db: Db,
   workspaceId: string,
   window: Window,
+  scope?: RouterScope,
 ): Promise<UnroutableReport> {
   const event = schema.activityEvent;
-  const rows = await db
+  const all = await db
     .select({ data: event.data, occurredAt: event.occurredAt })
     .from(event)
     .where(
@@ -110,6 +124,7 @@ export async function unroutableReport(
     )
     .orderBy(desc(event.occurredAt));
 
+  const rows = scope ? all.filter((row) => inScope(row.data, scope)) : all;
   const reasons = byReason(rows);
   return {
     from: window.from,

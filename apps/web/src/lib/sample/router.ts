@@ -96,6 +96,9 @@ export function sampleRunnerOrder(
   };
 }
 
+/** The repos with an order of their own, by owner/name. */
+export const sampleOwnOrders = () => [...saved.repos.keys()];
+
 /** Saves an order as the API would, or removes a repo's or router config's with `null`. */
 export function saveSampleOrder(
   repo: string | null,

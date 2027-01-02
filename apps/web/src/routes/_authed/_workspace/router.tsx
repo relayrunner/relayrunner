@@ -11,8 +11,7 @@ import { PageHeader } from "@/components/page-header";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { type OrderPick, RepoOrderScope } from "@/components/repo-order-scope";
-import { RouteOutcomesCard } from "@/components/route-outcomes";
-import { UnroutableCard } from "@/components/unroutable-reasons";
+import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
 import { RouterJobs } from "@/components/router-jobs";
 import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
@@ -56,6 +55,7 @@ import { stepConnectionsQuery } from "@/lib/provider-connections";
 import { useFlag } from "@/lib/use-flag";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
+import { routerWeekQuery } from "@/lib/router-week";
 import { getProviderSpend } from "@/lib/provider-spend";
 
 // `?repo=owner/name` shows and edits that repo's order instead of the workspace's, and `?router=lite`
@@ -89,6 +89,7 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
     void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
     const { repo, router } = validateSearch(location.search);
+    void queryClient.prefetchQuery(routerWeekQuery(workspaceId, { repo, router }));
     const [workspaceOrder, , accounts, spend] = await Promise.all([
       getRunnerOrder(workspaceId),
       // Fills the cache for the first load: picking another repo reads its order in the page.
@@ -303,14 +304,17 @@ function RouterPage() {
               </div>
             }
             aside={
-              <div className="grid min-w-0 flex-[0_1_220px] content-start max-sm:basis-full [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">
+              <div className="grid min-w-0 flex-[0_1_240px] content-start max-sm:basis-full [&>*+*]:border-t [&>section]:py-4">
                 <SectionBoundary>
-                  <RouteOutcomesCard workspaceId={current.workspace.id} />
+                  <RouterWeekRail
+                    workspaceId={current.workspace.id}
+                    repo={repo}
+                    router={routerName}
+                  />
                 </SectionBoundary>
-                <SectionBoundary>
-                  <UnroutableCard workspaceId={current.workspace.id} />
-                </SectionBoundary>
-                <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
+                {setup && progress.routed === 0 && (
+                  <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
+                )}
                 {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
               </div>
             }

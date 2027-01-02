@@ -53,7 +53,7 @@ import {
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
 import { sampleJobEstimates } from "./job-estimates";
-import { sampleRouteOutcomes } from "./route-outcomes";
+import { sampleRouterWeek } from "./router-week";
 import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
@@ -529,7 +529,10 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/workspaces\/[^/]+\/job-estimates$/,
     (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
   ],
-  [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
+  [
+    /^\/workspaces\/[^/]+\/router-week$/,
+    (_, q) => sampleRouterWeek(q.get("repo"), q.get("router")),
+  ],
   [
     /^\/workspaces\/[^/]+\/unroutable$/,
     (_, q) => {

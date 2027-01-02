@@ -72,6 +72,7 @@ import { annotate } from "../tracing.ts";
 import { routerSetup } from "../reports/router-setup.ts";
 import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
+import { routerWeek } from "../reports/router-week.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
@@ -613,6 +614,16 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // The jobs the workspace's order routed over ?from=&to=, or with `?repo=` or `?router=` that one's
+  // (src/reports/router-week.ts), with days from ?origin= as above.
+  .get("/:id/router-week", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const query = c.req.query();
+    const window = requireWindow(query, { maxDays: 7, defaultDays: 7 });
+    const { repo, name } = await orderTarget(c.var.db, id, query.repo, query.router);
+    const buckets = chartBuckets(window, query.origin);
+    return c.json(await routerWeek(c.var.db, id, window, buckets, { repo, router: name }));
   })
   // What each routed job should take and cost on every step of the workspace's order, or with
   // `?repo=` or `?router=` of that one's, and what another order would have saved
