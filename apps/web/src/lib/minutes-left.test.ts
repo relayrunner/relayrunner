@@ -35,6 +35,19 @@ const account = (accountLogin: string, over: Partial<AccountUsage> = {}) =>
   }) as AccountUsage;
 
 describe("minutesLeft", () => {
+  test("shows completed reads while other providers are still loading", () => {
+    const rows = minutesLeft(
+      ["checklane", "jog", "blacksmith"],
+      { jog: free(15), blacksmith: null },
+      [],
+      NOW,
+    );
+    expect(rows).toMatchObject([
+      { key: "jog", minutes: { used: 15 } },
+      { key: "blacksmith", minutes: null },
+    ]);
+  });
+
   test("lists the order's providers once each, in order, with when they run out", () => {
     const rows = minutesLeft(
       ["machine", "checklane", "github", "groundbox", "depot", "github"],

@@ -39,7 +39,7 @@ import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
 import { PublicRepoMark } from "@/components/public-repo";
 import { GithubIcon } from "@/components/provider-logos";
-import { RunLink } from "@/components/run-sheet";
+import { RunLink } from "@/components/run-link";
 import { RunnerLink } from "@/components/runner-link";
 import { providerInfo } from "@/lib/provider-catalog";
 import { WorkflowLink } from "@/components/workflow-link";

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, expect, test, vi } from "vitest";
 import type { ActionsUsage } from "../actions-usage.ts";
-import type { OverviewReport, PullRequestReport } from "@relayrunner/api-types";
+import type { OverviewReport, ProviderMinutes, PullRequestReport } from "@relayrunner/api-types";
 import type { ActivityPage } from "../activity.ts";
 import type { JobTimesReport } from "../job-times.ts";
 import type { JobTypeTimes } from "../job-types.ts";
@@ -45,7 +45,14 @@ test.each([7, 14, 22, 30, 60])("every page counts the same jobs over %i days", (
   expect(sum(providers, (p) => p.jobs) + machine.jobs).toBe(jobs);
   expect(sum(providers, (p) => p.cost)).toBeCloseTo(cost, 0);
 
+  const chart = get<ProviderMinutes>(`/providers?days=${days}&view=minutes`);
+  expect(chart.providers).toEqual(
+    providers.map(({ provider, billedMinutes }) => ({ provider, billedMinutes })),
+  );
+
   const signals = get<SignalsReport>(`/signals?days=${days}`);
+  const { breakdown: _, ...summary } = signals;
+  expect(get(`/signals?days=${days}&breakdown=0`)).toEqual(summary);
   expect([signals.totals.jobs, signals.totals.minutes]).toEqual([jobs, minutes]);
   for (const by of ["repository", "workflow"] as const)
     expect(sum(signals.breakdown[by].rows, (row) => row.minutes)).toBe(minutes);

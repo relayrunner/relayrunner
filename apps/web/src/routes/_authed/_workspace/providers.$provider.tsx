@@ -20,7 +20,7 @@ import { ConnectionFacts, useFacts } from "@/features/provider/facts";
 import { ListPrices, Machines, machinesOf, Workflows } from "@/features/provider/machines";
 import { Plans, ProviderLinks } from "@/features/provider/plans";
 import { SetUp } from "@/features/provider/set-up";
-import { setupStatus, useProviderSetup } from "@/features/provider/setup";
+import { loadProviderSetup, setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { Usage } from "@/features/provider/usage";
 import { evaluationSizes } from "@/lib/evaluations";
 import { freeMinutesQuery } from "@/lib/free-minutes";
@@ -89,8 +89,7 @@ export const Route = createFileRoute("/_authed/_workspace/providers/$provider")(
     const workspaceId = context.current.workspace.id;
     const [report] = await Promise.all([
       loadPage(providerQuery(params.provider, rangeOf(search))),
-      // Loaded on demand: a loader's own imports are part of every page's first load.
-      import("@/features/provider/setup").then((m) => m.loadProviderSetup(workspaceId)),
+      loadProviderSetup(workspaceId, context.flags["provider-modal"]),
     ]);
     if (report.jobs > 0 || search.range) return { report, unused: false };
     // Nothing ran here this month: look back further before leading with how to start. Its steps
@@ -117,10 +116,18 @@ function ProviderPage() {
   const modal = useFlag("provider-modal");
   if (!loaded || (loaded.report.provider === "modal" && !modal)) return <PageNotFound />;
   const { report, unused } = loaded;
-  return <ProviderBody key={report.provider} first={report} unused={unused} />;
+  return <ProviderBody key={report.provider} first={report} unused={unused} modal={modal} />;
 }
 
-function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolean }) {
+function ProviderBody({
+  first,
+  unused,
+  modal,
+}: {
+  first: ProviderReport;
+  unused: boolean;
+  modal: boolean;
+}) {
   const { provider } = first;
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -134,6 +141,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   // Jobs that ran there say its app is installed, without asking GitHub.
   const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id, {
     apps: !ran,
+    modal,
   });
   const status = setup && setupStatus(setup, provider, ran);
   // Only the Connection panel shows these, and some come from the provider's own API, so the page

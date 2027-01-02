@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 const FRESH_MS = 10 * 60_000;
 
 /** GET /api/workspaces/:id/public-repos: the workspace's public repos, lowercased for lookup. */
-const publicReposQuery = (workspaceId: string) =>
+export const publicReposQuery = (workspaceId: string) =>
   queryOptions({
     queryKey: ["public-repos", workspaceId],
     queryFn: async () => {

@@ -96,7 +96,9 @@ import {
   watchForOwner,
 } from "@/lib/session";
 import { takeDashboard, type CurrentWorkspace } from "@/lib/workspace";
-import { type SetupStep, useAwaitingSetup } from "@/lib/workspace-setup";
+import { queryClient } from "@/lib/query";
+import { serviceStatusQuery } from "@/lib/service-status";
+import { prefetchWorkspaceSetup, type SetupStep, useAwaitingSetup } from "@/lib/workspace-setup";
 
 // The panels load when one first opens, so they stay out of every page's first load.
 const RunnerSheet = lazy(() =>
@@ -194,6 +196,13 @@ export const Route = createFileRoute("/_authed/_workspace")({
       // The active workspace is gone or no longer ours.
       throw redirect({ to: "/welcome" });
     }
+  },
+  loader: ({ context, cause, location }) => {
+    // The status banner and sidebar can load before the first page or its code arrives.
+    if (cause !== "enter") return;
+    void queryClient.prefetchQuery(serviceStatusQuery);
+    if (!/^\/(settings|provider)(?:\/|$)/.test(location.pathname))
+      prefetchWorkspaceSetup(context.current.workspace.id);
   },
   // Nothing until the guards are done: a skeleton shown here would stay up, over the sidebar, until
   // the page inside has loaded too. The first load draws the app's frame meanwhile (AppPending).

@@ -1,7 +1,8 @@
 // The panel listing the runs behind one signal row.
 import { type ReactNode, useEffect, useState } from "react";
 import { CommitBy } from "@/components/commit";
-import { ExternalLink, RunLink } from "@/components/run-sheet";
+import { RunLink } from "@/components/run-link";
+import { ExternalLink } from "@/components/run-sheet";
 import { RunnerLink } from "@/components/runner-link";
 import { StatusIcon } from "@/components/status-icon";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";

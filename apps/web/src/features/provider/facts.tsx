@@ -9,7 +9,8 @@ import { providerInfo } from "@/lib/provider-catalog";
 import { loadPage } from "@/lib/query";
 import { balanceQuery, balanceText, METHOD_LABELS, METHOD_ORDER } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
-import { limitsText, Mark } from "./connection";
+import { limitsText } from "./connection";
+import { Mark } from "./setup-chip";
 import { loadSetupApps, SETUP_FRESH_MS, type SetupStatus } from "./setup";
 
 export type Fact = {

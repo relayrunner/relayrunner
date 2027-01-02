@@ -30,7 +30,7 @@ import {
   type JobRollupRow,
 } from "../ingest/job-rollup.ts";
 import { ROLLUP_REBUILD_HOURS, SAFETY_NET_DAYS } from "../ingest/job-rollup-dirty.ts";
-import { labelsOf, type Level, type Row, selectRows } from "../ingest/job-rollup-rows.ts";
+import { labelsOf, type Level, selectRows } from "../ingest/job-rollup-rows.ts";
 import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { DAY_MS, HOUR_MS, RAW_RETENTION_DAYS, utcDay } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
@@ -201,25 +201,20 @@ function stretchesAround(
 
 // The rows of a level for exactly the jobs that finished in the window: the units it holds whole, and
 // `build`'s rows for the stretches it doesn't. A unit the window starts inside is timed at its start.
-async function settledRows<R extends Row>(
-  db: Db,
-  level: Level<R>,
-  installationId: number,
+async function settledRows<R extends { at: number }>(
   { from, to }: Window,
   unitMs: number,
   stretches: [number, number][],
+  saved: (from: number, to: number) => Promise<R[]>,
   build: (from: number, to: number) => Promise<R[]>,
-  where?: SQL,
 ): Promise<R[]> {
   const start = from - (from % unitMs);
   const unsettled = (at: number) => stretches.some(([a, b]) => at >= a && at < b);
   // The last stretch runs on past the window: the table holds nothing settled from its start on.
   const settledTo = Math.min(to, stretches.at(-1)?.[0] ?? to);
-  const rows = (
-    start < settledTo
-      ? await selectRows(db, level, installationId, start, settledTo, { where })
-      : []
-  ).filter((row) => !unsettled(row.at));
+  const rows = (start < settledTo ? await saved(start, settledTo) : []).filter(
+    (row) => !unsettled(row.at),
+  );
   // One after another, so webhooks get in between.
   for (const [a, b] of stretches) {
     const part = { from: Math.max(a, from), to: Math.min(b, to) };
@@ -233,19 +228,24 @@ async function settledRows<R extends Row>(
 /**
  * One installation's rollup rows, an hour each, for exactly the jobs that finished in the window,
  * every `ran` and step. The window starts within JOB_ROLLUP_HOURLY_DAYS. Single jobs are read from
- * `source`, D1 when there is none.
+ * `source`, D1 when there is none. With `fields`, read only those columns and the hour from saved rows.
  */
-export async function settledJobRollup(
+export async function settledJobRollup<K extends keyof JobRollupRow = keyof JobRollupRow>(
   db: Db,
   installationId: number,
   window: Window,
   source?: JobSource,
+  fields?: readonly K[],
 ) {
   const { hours, dirty } = await watermarks(db, installationId);
   const { from, to } = window;
   const start = from - (from % HOUR_MS);
   const stretches = stretchesAround(start, [from, to], HOUR_MS, settledHours(hours), dirty);
-  return settledRows(db, HOURLY, installationId, window, HOUR_MS, stretches, (a, b) =>
+  const saved = (a: number, b: number) =>
+    fields
+      ? selectRows(db, HOURLY, installationId, a, b, { fields })
+      : selectRows(db, HOURLY, installationId, a, b);
+  return settledRows<Pick<JobRollupRow, K | "at">>(window, HOUR_MS, stretches, saved, (a, b) =>
     jobRollupRows(db, installationId, a, b, source),
   );
 }
@@ -276,16 +276,8 @@ export async function settledJobDetail(
   const { workflow: named, repositoryId } = schema.jobDetailDay;
   // As `asked` decides it, so D1 doesn't send every workflow's rows.
   const where = workflow ? sql`(${named} = ${workflow} or ${repositoryId} = 0)` : undefined;
-  const rows = await settledRows(
-    db,
-    DETAIL,
-    installationId,
-    window,
-    DAY_MS,
-    stretches,
-    build,
-    where,
-  );
+  const saved = (a: number, b: number) => selectRows(db, DETAIL, installationId, a, b, { where });
+  const rows = await settledRows(window, DAY_MS, stretches, saved, build);
   if (!runs) return rows;
   const unfilled = new Set(rows.filter((row) => row.runs === null).map((row) => row.at));
   const filled = rows.filter((row) => !unfilled.has(row.at));
