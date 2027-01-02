@@ -10,6 +10,7 @@ import {
   presentRunnerOrder,
   resolveRunnerOrder,
   routerNames,
+  saveRouterConfig,
 } from "./runner-orders.ts";
 import * as testing from "../testing.ts";
 
@@ -617,6 +618,14 @@ describe("router configs through the API", () => {
     expect((await send(order("lite"), owner, "PUT", { steps, version: "new" })).status).toBe(409);
     const saved = await send(order("lite"), owner, "PUT", { steps: [{ key: "machine" }] });
     expect(await saved.json()).toMatchObject({ name: "cheap", previous: { steps } });
+    // A save that read the config before it was renamed is refused, and doesn't bring the old name back.
+    await expect(
+      saveRouterConfig(db, id, "free", JSON.stringify({ steps }), "user", true),
+    ).rejects.toMatchObject({ code: "RUNNER_ORDER_CHANGED" });
+    expect(await jobRunnerOrder(db, id, 42, "free")).toMatchObject({
+      name: "cheap",
+      order: { steps: [{ key: "machine" }] },
+    });
 
     // It can go back to one.
     expect((await rename("cheap", "lite")).status).toBe(200);

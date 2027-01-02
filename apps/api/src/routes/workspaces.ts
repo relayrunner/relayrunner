@@ -325,7 +325,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       next: { scope, order },
       write: () =>
         name
-          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id)
+          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id, !!previous)
           : repo
             ? updateOwnOrder(c.var.db, id, repo.id, stored, c.var.user!.id)
             : setWorkspace(c.var.db, id, { runnerOrder: stored }),
