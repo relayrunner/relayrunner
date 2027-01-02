@@ -13,3 +13,12 @@ test.each(ROUTER_PRESETS)("$name can be saved under its own name", ({ name, step
 test("each preset has a name of its own", () => {
   expect(new Set(ROUTER_PRESETS.map(({ name }) => name)).size).toBe(ROUTER_PRESETS.length);
 });
+
+test.each(["free-minutes", "budget"])("%s can't run past its limits unseen", (name) => {
+  const { steps } = ROUTER_PRESETS.find((preset) => preset.name === name)!;
+  const open = steps.filter(
+    (step) =>
+      step.key !== "machine" && !("spendLimit" in step) && !("limit" in step && step.limit?.strict),
+  );
+  expect(open).toEqual([]);
+});

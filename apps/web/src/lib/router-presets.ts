@@ -37,7 +37,9 @@ const ranked = (...keys: HostedProviderId[]) => [
 ];
 
 // Skipped while its usage can't be read, so a job can't run past the free minutes unseen.
-const freeMinutes = (key: "blacksmith" | "checklane" | "groundbox" | "avrea"): RunnerStep => ({
+const freeMinutes = (
+  key: "github" | "blacksmith" | "checklane" | "groundbox" | "avrea",
+): RunnerStep => ({
   key,
   limit: { percent: 100, strict: true },
 });
@@ -50,7 +52,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     best: "12,000 extra minutes",
     steps: [
       MACHINE,
-      GITHUB_INCLUDED,
+      freeMinutes("github"),
       freeMinutes("blacksmith"),
       freeMinutes("checklane"),
       freeMinutes("groundbox"),
@@ -88,7 +90,7 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "Stops at $30 a month",
     group: "Cost",
     best: "Up to 58× cheaper",
-    steps: [MACHINE, GITHUB_INCLUDED, ...upTo(10, "heaven", "celesto", "jog")],
+    steps: [MACHINE, freeMinutes("github"), ...upTo(10, "heaven", "celesto", "jog")],
     notes: { heaven: "58× cheaper", celesto: "13× cheaper", jog: "12× cheaper" },
   },
   {
