@@ -338,8 +338,10 @@ export function RunnerOrderEditor({
     <div className="grid gap-5">
       {/* Which order this is sits over both columns, so the order and the aside start level. */}
       {above && <div className="-mb-2">{above}</div>}
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="grid min-w-0 flex-[1_1_480px] gap-1.5">
+      {/* Side by side on a wide screen. On a narrower one the aside sits between the two, and on a
+          phone it comes last. */}
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_240px] xl:grid-rows-[auto_1fr] xl:gap-x-6">
+        <div className="grid min-w-0 content-start">
           <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
             <SortableContext
               items={items.map((item) => item.id)}
@@ -516,10 +518,11 @@ export function RunnerOrderEditor({
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          {below && <div className="mt-4 grid">{below}</div>}
         </div>
-
-        {aside}
+        {aside && (
+          <div className="min-w-0 max-sm:order-last xl:col-start-2 xl:row-span-2">{aside}</div>
+        )}
+        {below && <div className="grid min-w-0 content-start">{below}</div>}
       </div>
 
       {(dirty || status.kind !== "idle") && (

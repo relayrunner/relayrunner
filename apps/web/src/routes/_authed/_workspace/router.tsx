@@ -290,16 +290,11 @@ function RouterPage() {
               </div>
             }
             aside={
-              <div className="grid min-w-0 flex-[0_1_240px] content-start max-sm:basis-full [&>*+*]:border-t [&>section]:py-4">
-                <SectionBoundary>
-                  <RouterWeekRail
-                    workspaceId={current.workspace.id}
-                    repo={repo}
-                    router={routerName}
-                  />
-                </SectionBoundary>
-                {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
-              </div>
+              <SectionBoundary>
+                <RouterWeekRail workspaceId={current.workspace.id} repo={repo} router={routerName}>
+                  {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
+                </RouterWeekRail>
+              </SectionBoundary>
             }
           />
         </SectionBoundary>

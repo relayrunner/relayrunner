@@ -39,11 +39,14 @@ export function RouterWeekRail({
   workspaceId,
   repo,
   router,
+  children,
 }: {
   workspaceId: string;
   /** With neither, the workspace's order. */
   repo?: string;
   router?: string;
+  /** More sections, after the week's. */
+  children?: ReactNode;
 }) {
   const {
     data: week,
@@ -54,25 +57,30 @@ export function RouterWeekRail({
     placeholderData: keepPreviousData,
   });
   // The page works without it.
-  if (isError && !week) return null;
+  if (isError && !week) return children;
   return (
     <div
       aria-busy={!week || isPlaceholderData}
       className={cn(
-        "grid [&>*]:py-4 [&>*+*]:border-t [&>*:first-child]:pt-0",
+        // A column beside the page, or three across a card where that doesn't fit.
+        "grid content-start gap-x-8 sm:max-xl:auto-cols-fr sm:max-xl:grid-flow-col sm:max-xl:rounded-xl sm:max-xl:border sm:max-xl:bg-card sm:max-xl:p-4",
+        "max-sm:[&_section]:py-4 xl:[&_section]:py-4 xl:[&>section:first-child]:pt-0 max-sm:[&_section+*]:border-t xl:[&_section+*]:border-t",
         isPlaceholderData && "opacity-60",
       )}
     >
       <Days week={week} />
       {!week || week.providers.length > 0 ? <Providers week={week} /> : null}
-      {week && <Failures week={week} activity={!repo && !router} />}
+      <div className="grid content-start sm:max-xl:gap-4">
+        {week && <Failures week={week} activity={!repo && !router} />}
+        {children}
+      </div>
     </div>
   );
 }
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section aria-label={title} className="grid gap-2">
+    <section aria-label={title} className="grid content-start gap-2">
       <h2 className={RAIL_HEADING}>{title}</h2>
       {children}
     </section>
