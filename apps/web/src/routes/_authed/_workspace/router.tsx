@@ -199,7 +199,8 @@ function RouterPage() {
   return (
     <section>
       <header className="mb-6 flex items-center justify-between gap-3">
-        <h1 className="min-w-0 text-[21px] leading-tight font-bold tracking-[-0.01em]">
+        <div className="flex min-w-0 items-center gap-3">
+          <h1 className="text-[21px] leading-tight font-bold tracking-[-0.01em]">Router</h1>
           <RouterMenu
             routers={routers}
             repos={ownRepos}
@@ -207,7 +208,7 @@ function RouterPage() {
             defaultOrder={workspaceOrder.order}
             onPick={pickOrder}
           />
-        </h1>
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
             <Settings2Icon aria-hidden />

@@ -1,4 +1,4 @@
-// The Router page's title: the router on show, and a menu of the others with the runners each tries.
+// The Router page's menu: the router on show, and the others with the runners each tries.
 import { AppError } from "@relayrunner/errors";
 import { HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -108,9 +108,11 @@ export function RouterMenu({
   );
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger className="-mx-2 flex max-w-[calc(100%+1rem)] min-w-0 items-center gap-2 rounded-md px-2 py-0.5 outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring">
-        <span className="truncate">{picked.router ?? picked.repo ?? "Default"}</span>
-        <ChevronDownIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="min-w-0 shrink">
+          <span className="truncate">{picked.router ?? picked.repo ?? "Default"}</span>
+          <ChevronDownIcon aria-hidden className="text-muted-foreground" />
+        </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" className="w-88 max-w-[calc(100vw-2rem)]">
         {item("Default", {}, defaultOrder)}
