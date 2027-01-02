@@ -1,5 +1,5 @@
 import type { HostedProviderId } from "@relayrunner/providers";
-import { useEffect, useState } from "react";
+import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
 import { queryClient } from "@/lib/query";
 
@@ -22,21 +22,16 @@ export function getProviderApps(workspaceId: string) {
   });
 }
 
-/**
- * The provider apps the org has installed, read from GitHub after the page loads. Null until it
- * arrives, or when it can't be told.
- */
-export function useProviderApps(workspaceId: string) {
-  const [installed, setInstalled] = useState<HostedProviderId[] | null>(null);
-  useEffect(() => {
-    let live = true;
-    getProviderApps(workspaceId).then(
-      (apps) => live && setInstalled(apps),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
-  return installed;
+/** Keep the setup, table and prefetch on the same installed-apps read. */
+export const installedAppsQuery = (workspaceId: string) =>
+  queryOptions({
+    queryKey: ["provider-setup", workspaceId, "apps"],
+    queryFn: () => getProviderApps(workspaceId).catch(() => null),
+  });
+
+export function useProviderApps(
+  workspaceId: string,
+  options: { enabled?: boolean; staleTime?: number } = {},
+) {
+  return useQuery({ ...installedAppsQuery(workspaceId), ...options }).data;
 }

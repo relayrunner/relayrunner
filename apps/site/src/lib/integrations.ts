@@ -99,7 +99,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       orgsOnly("Lizard"),
       {
         q: "What does Lizard's trial run?",
-        a: "The 7-day trial includes $5 of usage and runs one small job at a time; medium and large start after your first payment. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 40 vCPU at once (20 small) wait in Lizard's queue.",
+        a: "The 7-day trial includes $5 of usage and needs a card. It runs 50 small, 20 medium and 10 large jobs, up to 5 at once and 2 hours each. On Pro, usage past the plan's included amount is billed as you go, and jobs past its 60 vCPU at once (30 small) wait in Lizard's queue.",
       },
     ],
   },
@@ -119,11 +119,11 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Does Groundbox run Windows jobs?",
-        a: "Yes: runs-on groundbox-windows-2vcpu, -4vcpu, -8vcpu or -16vcpu (bare groundbox-windows is 4 vCPU) gets a fresh Windows Server 2025 Datacenter VM per job, with 4 GB of memory a vCPU. It's billed per second, and boot time isn't billed. On the free plan a Windows minute uses free minutes at 2x its size.",
+        a: "Yes: runs-on groundbox-windows-2vcpu, -4vcpu, -8vcpu or -16vcpu (bare groundbox-windows is 4 vCPU) gets a fresh Windows Server 2025 Datacenter VM per job, with 4 GB of memory a vCPU. It's billed per second, and boot time isn't billed. On the free plan a Windows minute uses twice the free minutes of the same Linux size.",
       },
       {
         q: "Does Groundbox run macOS jobs?",
-        a: "Yes: runs-on groundbox-macos gets a fresh macOS VM per job, 12 vCPU on Apple silicon M6 with 12 GB of memory, macOS 26 Tahoe and Xcode 27.2. It's billed per second. On the free plan a macOS minute uses 15 free minutes.",
+        a: "Yes: runs-on groundbox-macos gets a fresh macOS VM per job, 12 vCPU on Apple silicon M6 with 12 GB of memory, macOS 26 Tahoe and Xcode 27.2. It's billed per second. The free plan covers 210 of its minutes a month.",
       },
     ],
   },
@@ -143,7 +143,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
     faqs: [
       {
         q: "Do I need a paid Luxor plan?",
-        a: "No. The Starter plan is free and comes with $100 of credit once you add a card. It runs up to 5 jobs at once and machines up to 4 vCPU and 8 GB, so RelayRunner's auto sizes stop at 4 vCPU. Team is $250 a month ($200 billed yearly) with $100 of credit a month, 100 jobs at once and up to 16 vCPU. Past the credit, usage is billed at list prices.",
+        a: "No. The Starter plan has no monthly fee and comes with $100 of credit, once, when you add a card. Past the credit, usage is billed at list prices. Starter runs up to 250 vCPUs at once, on Linux machines up to 16 vCPU. Luxor sets up Growth (1,000 vCPUs at once, machines up to 32 vCPU) and Enterprise with you.",
       },
       {
         q: "Do my old Tenki labels still work?",
@@ -169,7 +169,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       orgsOnly("Homemade"),
       {
         q: "Does the free plan work for CI?",
-        a: "For small jobs. Hobby is free with 25 VM-hours a month, but it runs one VM at a time and only the nano and tiny (2 vCPU) sizes, so RelayRunner's auto sizes stop at tiny. Pro is $20 a month with $20 of usage included, every size up to 16 vCPU and no cap on VMs at once.",
+        a: "For small jobs. Hobby is free with 20 vCPU-hours a month (10 hours on tiny), but it runs one VM at a time and only the nano and tiny (2 vCPU) sizes, so RelayRunner's auto sizes stop at tiny. Pro is $20 a month with $20 of usage included, every size up to 16 vCPU and no cap on VMs at once.",
       },
       {
         q: "What's on a Homemade runner?",
@@ -233,7 +233,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Which runners does Checklane have?",
-        a: "Linux x64 only, on Ubuntu 26.04 by default: checklane-2vcpu, -4vcpu, -8vcpu and -16vcpu, with 4 GB of memory a vCPU, priced per vCPU. Add -ubuntu-2404 for Ubuntu 24.04, which RelayRunner's auto sizes always do, like every other provider's. A bare checklane label is your organization's default size in Checklane, 4 vCPU until you change it, so RelayRunner always asks for a size. An organization runs up to 64 vCPUs at once, and jobs past that wait in Checklane's queue.",
+        a: "Linux x64 only, on Ubuntu 26.04 by default: checklane-2vcpu, -4vcpu, -8vcpu and -16vcpu, with 4 GB of memory a vCPU, priced per vCPU. Add -ubuntu-2404 for Ubuntu 24.04, which RelayRunner's auto sizes always do, like every other provider's. A bare checklane label is your organization's default size in Checklane, 4 vCPU until you change it, so RelayRunner always asks for a size. An organization starts with 32 vCPUs at once, and jobs past that wait in Checklane's queue. Buying credit raises it, to 64 from $50 and up to 512 for $5,000.",
       },
     ],
   },
@@ -355,7 +355,7 @@ const QUIRKS: Partial<Record<IntegrationId, Quirks>> = {
       },
       {
         q: "Which runners does Boat have?",
-        a: "Linux x64 only, on Ubuntu 24.04: boat-small (2 vCPU), boat (4 vCPU), boat-large (8 vCPU) and boat-xlarge (16 vCPU, on the $100 plan and up). For macOS, Windows or Arm, put another runner after Boat in your order.",
+        a: "Linux x64 only, on Ubuntu 24.04: boat-small (2 vCPU), boat (4 vCPU), boat-large (8 vCPU, on the $100 plan and up) and boat-xlarge (16 vCPU, on the $250 plan and up). For macOS, Windows or Arm, put another runner after Boat in your order.",
       },
     ],
   },

@@ -37,7 +37,7 @@ The relay lists allowed labels. Your [runner order](/docs/concepts/runner-order)
 
 ## Test a concurrency limit
 
-1. Record the current order. Use a repository override in an idle test repository. Put **GitHub-hosted** first and **Blacksmith** second. Confirm both labels work with a [provider trial](/docs/guides/multiple-providers).
+1. Record the current order. Add a [router config](/docs/concepts/runner-order#router-configs) for the test and set `router` to its name on the relay in an idle test repository. Put **GitHub-hosted** first and **Blacksmith** second. Confirm both labels work with a [provider trial](/docs/guides/multiple-providers).
 2. On **Router**, open **⋯** on GitHub-hosted, choose **Limit running jobs**, enter **1 job** and save. The count includes queued and running jobs across connected repositories on the same GitHub account. Check for other work that could already fill the slot.
 3. Dispatch the workflow. While the first probe runs on GitHub, dispatch it again. In **Activity**, open **Show why** on the second probe. Expect the GitHub limit to explain why Blacksmith took it. If Blacksmith was unavailable, the job can still wait on GitHub.
 4. After both finish, dispatch again. With the slot free, GitHub should take the third probe. Restore the previous order and limits and remove the trial workflow.

@@ -66,6 +66,31 @@ test("never a label no earlier pick of the run answered", async () => {
   expect(await earlierPick(db, { ...key, runAttempt: 2, label: "rr-aaaaaaaaaaaa" })).toBeNull();
 });
 
+test("a re-run asks for the router its relay named, not one its repo was linked to", async () => {
+  const key = { repositoryId: 4, runId: 40 };
+  for (const [runner, ownOrder] of [
+    ["rr-dddddddddddd", true],
+    ["rr-eeeeeeeeeeee", false],
+  ] as const)
+    await recordPick(db, {
+      workspaceId: "w2",
+      repositoryId: key.repositoryId,
+      context: { ...context(), runId: key.runId },
+      jobName: "relay",
+      pickJobId: runner,
+      decision: {
+        ...routed(runner),
+        router: "previews",
+        ...(ownOrder && { ownOrder }),
+      },
+      reason: null,
+    });
+  const asked = async (label: string) =>
+    (await earlierPick(db, { ...key, runAttempt: 2, label }))?.router;
+  expect(await asked("rr-dddddddddddd")).toBeNull();
+  expect(await asked("rr-eeeeeeeeeeee")).toBe("previews");
+});
+
 // What a pick of repo 2's run 20 knew when it answered.
 const context = (runAttempt = 1) => ({
   repo: "acme/app",

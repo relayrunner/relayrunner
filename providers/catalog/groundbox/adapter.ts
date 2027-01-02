@@ -271,7 +271,7 @@ async function cancelRunner(ctx: AdapterContext, account: GroundboxAccount, id: 
 }
 
 const groundboxAdapter: ProviderAdapter<GroundboxAccount> = {
-  // The Free and Starter plans' jobs at once; Team has 40. Past it Groundbox queues the runner
+  // The Free plan's jobs at once; Starter has 40 and Team 60. Past it Groundbox queues the runner
   // instead of refusing it. https://groundbox.dev/docs/ci/labels
   limits: { jobs: 20 },
   // POST /ci/runners with the lease id as the Idempotency-Key, retried once when the first try

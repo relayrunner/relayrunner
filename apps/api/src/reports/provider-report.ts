@@ -5,15 +5,13 @@
 //
 // Database cost: job_rollup_hour's rows in the window, and job_detail_day's for a provider's
 // busiest workflows. Only the hours or days neither has settled are read from job_timing.
-import { billedMinutesReader } from "./billed-minutes.ts";
+import { billedMsReader } from "./billed-minutes.ts";
 import { perMinuteOf } from "./minute-rates.ts";
-import { environmentFor } from "./environments.ts";
-import { cents, freeInPublicRepos, tenths } from "./runner-rates.ts";
-import { type PriceBook, PRICES_CHECKED, providerOfEnvironment } from "@relayrunner/providers";
+import { cents, freeInPublicRepos } from "./runner-rates.ts";
+import { type PriceBook, PRICES_CHECKED } from "@relayrunner/providers";
 import type { Db } from "../db/index.ts";
 import { loadPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { loadStoredPriceFiles, providerPrices } from "../providers/prices/listed-prices.ts";
-import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
   bucketStarts,
@@ -40,6 +38,7 @@ import {
 import type {
   Environment,
   ProviderCounts,
+  ProviderMinutes,
   ProviderReport,
   ProviderRunner,
   ProvidersOverview,
@@ -55,7 +54,7 @@ interface Sums {
   jobs: number;
   successes: number;
   failures: number;
-  billedMinutes: number;
+  billedMs: number;
   cost: number;
   unpricedJobs: number;
   waits: number;
@@ -67,7 +66,7 @@ const zero = (): Sums => ({
   jobs: 0,
   successes: 0,
   failures: 0,
-  billedMinutes: 0,
+  billedMs: 0,
   cost: 0,
   unpricedJobs: 0,
   waits: 0,
@@ -113,14 +112,19 @@ export async function providerRows(
 
 // Every provider runner type the jobs used, by environment key. Several label sets can land on one
 // (`ubuntu-latest` and `ubuntu-24.04`), each priced at the rate when its jobs ran.
-function runnerGroups(book: PriceBook, rows: ProviderRow[], now: number) {
-  const billedOn = billedMinutesReader();
+function runnerGroups(
+  book: PriceBook,
+  rows: ProviderRow[],
+  now: number,
+  chart?: ReturnType<typeof minuteChart>,
+) {
+  const billedOn = billedMsReader();
   const groups = new Map<string, Group>();
   for (const row of rows) {
     const { labels, runnerGroupName, env, provider } = row.ranOn;
     const rateAt = (at: number) => perMinuteOf(book, provider, env, labels, runnerGroupName, at);
     const perMinute = rateAt(row.at);
-    const billedMinutes = billedOn(row.labels, runnerGroupName, row.runMs, row.roundedMinutes);
+    const billedMs = billedOn(row.labels, runnerGroupName, row.runMs, row.roundedMinutes);
     // GitHub's standard runners are free in public repos; larger runners and the services charge
     // either way.
     const free = row.public && provider === "github" && freeInPublicRepos(labels, runnerGroupName);
@@ -135,12 +139,13 @@ function runnerGroups(book: PriceBook, rows: ProviderRow[], now: number) {
     group.jobs += row.jobs;
     group.successes += row.succeeded;
     group.failures += row.failed;
-    group.billedMinutes += billedMinutes;
+    group.billedMs += billedMs;
+    chart?.add(row.at, provider, billedMs);
     group.waits += row.waitedJobs;
     group.quickStarts += histogramCount(row.waitHist, QUICK_START_MS);
     group.runnerFailures += row.runnerFailures;
     if (perMinute === null) group.unpricedJobs += row.jobs;
-    else if (!free) group.cost += billedMinutes * perMinute;
+    else if (!free) group.cost += (billedMs / 60_000) * perMinute;
     addHistogram(group.times.runs, row.okRunHist);
     addHistogram(group.times.waits, row.waitHist);
     groups.set(env.key, group);
@@ -177,7 +182,7 @@ function countsOf(times: Times, c: Sums): ProviderCounts & { stat: Stat } {
   return {
     jobs: c.jobs,
     failures: c.failures,
-    billedMinutes: tenths(c.billedMinutes),
+    billedMinutes: reportMinutes(c.billedMs),
     cost: cents(c.cost),
     unpricedJobs: c.unpricedJobs,
     waits: c.waits,
@@ -268,40 +273,77 @@ export async function providerReport(
   };
 }
 
-/** Which provider a job_timing group's labels ran on, parsing each label set once. */
-export function labelProviders() {
-  const seen = new Map<string, string>();
-  return (labels: string, runnerGroupName: string | null) => {
-    const pair = `${labels}\u001f${runnerGroupName}`;
-    let provider = seen.get(pair);
-    if (provider === undefined) {
-      const env = environmentFor(JSON.parse(labels) as string[], runnerGroupName, null);
-      provider = providerOfEnvironment(env.key, isCatalogProvider);
-      seen.set(pair, provider);
-    }
-    return provider;
-  };
-}
+// One tenth of a minute is exactly 6,000 ms. Round only after adding integer durations.
+const reportMinutes = (ms: number) => Math.round(ms / 6_000) / 10;
 
 // Each provider's billed minutes a bar at a time. An hour goes in the bar it starts in.
-function minuteBars(rows: ProviderRow[], window: Window, buckets: Buckets) {
+function minuteChart(window: Window, buckets: Buckets) {
   const bars: ShareBucket[] = bucketStarts(window, buckets).map((start) => ({
     start,
     minutes: {},
   }));
   const barOf = barReader(bars.length, buckets);
-  const billedOn = billedMinutesReader();
-  for (const row of rows) {
-    const { provider, runnerGroupName } = row.ranOn;
-    const { minutes } = bars[barOf(row.at)]!;
-    minutes[provider] =
-      (minutes[provider] ?? 0) +
-      billedOn(row.labels, runnerGroupName, row.runMs, row.roundedMinutes);
-  }
-  for (const { minutes } of bars)
-    for (const provider of Object.keys(minutes)) minutes[provider] = tenths(minutes[provider]!);
-  return bars;
+  return {
+    add(at: number, provider: string, billed: number) {
+      const { minutes } = bars[barOf(at)]!;
+      minutes[provider] = (minutes[provider] ?? 0) + billed;
+    },
+    finish() {
+      for (const { minutes } of bars)
+        for (const provider of Object.keys(minutes))
+          minutes[provider] = reportMinutes(minutes[provider]!);
+      return bars;
+    },
+  };
 }
+
+type ProviderDuration = Pick<Group, "provider" | "jobs" | "billedMs">;
+
+/** The Providers chart needs only this window's minutes, without prices, timings or a prior window. */
+export async function providerMinutes(
+  db: Db,
+  installationId: number,
+  window: Window,
+  buckets: Buckets | null,
+): Promise<ProviderMinutes> {
+  const rows = await settledJobRollup(db, installationId, window, undefined, [
+    "runner",
+    "labels",
+    "runnerGroupName",
+    "jobs",
+    "runMs",
+    "roundedMinutes",
+    "ran",
+  ]);
+  const chart = buckets ? minuteChart(window, buckets) : undefined;
+  const totals = new Map<string, ProviderDuration>();
+  const runnerOf = rowRunners();
+  const billedOn = billedMsReader();
+  for (const row of rows) {
+    if (row.ran !== 1) continue;
+    const { provider, runnerGroupName } = runnerOf(row);
+    if (provider === "machine") continue;
+    const billed = billedOn(row.labels, runnerGroupName, row.runMs, row.roundedMinutes);
+    chart?.add(row.at, provider, billed);
+    const total = totals.get(provider) ?? { provider, jobs: 0, billedMs: 0 };
+    total.jobs += row.jobs;
+    total.billedMs += billed;
+    totals.set(provider, total);
+  }
+  return {
+    pricesChecked: PRICES_CHECKED,
+    providers: [...totals.values()].sort(busiestFirst).map(({ provider, billedMs }) => ({
+      provider,
+      billedMinutes: reportMinutes(billedMs),
+    })),
+    bucketMs: buckets?.bucketMs ?? 0,
+    buckets: chart?.finish() ?? [],
+  };
+}
+
+// Ties go by name, or they'd follow the order the rows were read in.
+const busiestFirst = (a: Pick<Group, "provider" | "jobs">, b: Pick<Group, "provider" | "jobs">) =>
+  b.jobs - a.jobs || a.provider.localeCompare(b.provider);
 
 /** Which of a chart's `count` bars a time falls in. */
 export const barReader =
@@ -329,20 +371,20 @@ export async function providersOverview(
           (group) => group.provider,
         )
       : null;
-  const byProvider = Map.groupBy(runnerGroups(book, rows, now), (group) => group.provider);
+  const chart = buckets ? minuteChart(window, buckets) : undefined;
+  const byProvider = Map.groupBy(runnerGroups(book, rows, now, chart), (group) => group.provider);
   const providers = [...byProvider].map(([provider, groups]) => ({
     provider,
     ...totalOf(groups),
     runners: runnersOf(groups),
     priorBilledMinutes: prior && totalOf(prior.get(provider) ?? []).billedMinutes,
   }));
-  // Ties go by name, or they'd follow the order the rows were read in.
-  providers.sort((a, b) => b.jobs - a.jobs || a.provider.localeCompare(b.provider));
+  providers.sort(busiestFirst);
   return {
     days: windowDays(window),
     pricesChecked: PRICES_CHECKED,
     providers,
     bucketMs: buckets?.bucketMs ?? 0,
-    buckets: buckets ? minuteBars(rows, window, buckets) : [],
+    buckets: chart?.finish() ?? [],
   };
 }

@@ -6,10 +6,12 @@ import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
+import { loadPage } from "@/lib/query";
 import { balanceQuery, balanceText, METHOD_LABELS, METHOD_ORDER } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
-import { limitsText, Mark } from "./connection";
-import type { SetupStatus } from "./setup";
+import { limitsText } from "./connection";
+import { Mark } from "./setup-chip";
+import { loadSetupApps, SETUP_FRESH_MS, type SetupStatus } from "./setup";
 
 export type Fact = {
   key: "subscription" | "byok" | "balance" | "account" | "router";
@@ -29,6 +31,20 @@ function routerText({ steps }: SetupStatus, total: number) {
   const extra = first.step.skipped ? "turned off" : limitsText(first.step);
   return `Step ${first.position} of ${total}${extra ? `, ${extra}` : ""}`;
 }
+
+/** Whether its page reads the workspace balance: an owner or admin, where the balance pays for it. */
+const showsBalance = (provider: string, manager: boolean) =>
+  manager && providerInfo(provider).methods.balance === true;
+
+/**
+ * For the page's loader: what the Set up steps show that the rest of the page doesn't wait for, the
+ * installed apps and the balance. `balance`: whether this person can read the balance here.
+ */
+export const loadSetupFacts = (workspaceId: string, provider: string, balance: boolean) =>
+  Promise.all([
+    loadSetupApps(workspaceId),
+    showsBalance(provider, balance) && loadPage(balanceQuery),
+  ]);
 
 /** Empty until the setup loads. */
 export function useFacts({
@@ -60,7 +76,9 @@ export function useFacts({
   );
   const { data: balance } = useQuery({
     ...balanceQuery,
-    enabled: manager && on.includes("balance"),
+    enabled: methodsOn && showsBalance(provider, manager),
+    // The loader just read it, where the page leads with how to start.
+    staleTime: SETUP_FRESH_MS,
   });
   if (!status) return [];
   const connectUrl = providerPlans(provider)?.connectUrl;

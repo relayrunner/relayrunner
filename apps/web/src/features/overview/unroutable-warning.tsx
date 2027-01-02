@@ -4,23 +4,21 @@ import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { TriangleAlertIcon } from "lucide-react";
 import { timeAgo } from "@/lib/activity";
-import { DAY_MS, plural } from "@/lib/job-times";
+import { plural } from "@/lib/job-times";
+import { unroutableQuery } from "@/lib/overview-panels";
 import { unroutableWarning } from "@/lib/unroutable";
-import { getUnroutable } from "@/lib/unroutable-report";
 
 const LINK = "font-medium underline underline-offset-2";
 
-export function UnroutableWarning({ workspaceId }: { workspaceId: string }) {
-  // Read here, not in the page's loader: loaders ship in the dashboard's first load. The page works
-  // without it, so a failed read shows nothing.
-  const { data } = useQuery({
-    queryKey: ["unroutable", workspaceId, "24h"],
-    // Not since midnight, so last night's still show.
-    queryFn: () => {
-      const now = Date.now();
-      return getUnroutable(workspaceId, now - DAY_MS, now);
-    },
-  });
+export function UnroutableWarning({
+  workspaceId,
+  enabled,
+}: {
+  workspaceId: string;
+  enabled: boolean;
+}) {
+  const { data } = useQuery(unroutableQuery(workspaceId, enabled));
+  if (!enabled) return null;
   const warning = unroutableWarning(data);
   if (!warning) return null;
   const { title, latestAt, others, fix } = warning;

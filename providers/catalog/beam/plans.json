@@ -5,13 +5,75 @@
       "name": "Developer",
       "feeUsd": 20,
       "included": "$20 of usage a month",
-      "limits": "30 vCPUs at once"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 30,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://www.beam.cloud/pricing",
+              "text": "Concurrent vCPUs 30 vCPUs 1,000 vCPUs"
+            },
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "A Runner that’s waiting for room in your workspace’s CPU limit, or for credit, shows as Queued"
+            }
+          ]
+        },
+        {
+          "of": "jobs",
+          "max": 100,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "Each workspace can have 100 concurrent Runners by default"
+            },
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "Jobs stay queued in GitHub until a Runner is available"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Team",
       "feeUsd": 89,
       "included": "None",
-      "limits": "1,000 vCPUs at once"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 1000,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://www.beam.cloud/pricing",
+              "text": "Concurrent vCPUs 30 vCPUs 1,000 vCPUs"
+            },
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "A Runner that’s waiting for room in your workspace’s CPU limit, or for credit, shows as Queued"
+            }
+          ]
+        },
+        {
+          "of": "jobs",
+          "max": 100,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "Each workspace can have 100 concurrent Runners by default"
+            },
+            {
+              "page": "https://docs.beam.cloud/v2/vm/github-runners",
+              "text": "Jobs stay queued in GitHub until a Runner is available"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Growth",
@@ -20,9 +82,9 @@
       "limits": "Custom"
     }
   ],
-  "note": "The vCPU limit covers everything running in the Beam workspace, and a workspace runs up to 100 runners at once by default. Credit in the Developer plan expires each month; credit you buy doesn't. A job waits in the queue while the workspace is at its limit or out of credit. Linux x64 only, for organizations and personal accounts.",
+  "note": "The vCPU limit covers everything running in the Beam workspace. Beam raises the limit on jobs at once on request. Credit in the Developer plan expires each month; credit you buy doesn't. A job waits in the queue while the workspace is at its limit or out of credit. Linux x64 only, for organizations and personal accounts.",
   "platforms": ["x64"],
   "connectUrl": "https://docs.beam.cloud/v2/vm/github-runners",
   "source": "https://www.beam.cloud/pricing",
-  "checked": "2026-12-26"
+  "checked": "2027-01-01"
 }

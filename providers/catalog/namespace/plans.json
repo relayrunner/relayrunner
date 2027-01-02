@@ -5,19 +5,182 @@
       "name": "Developer",
       "feeUsd": 0,
       "included": "None",
-      "limits": "32 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 32,
+          "platforms": ["x64", "arm"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (Linux) 32 vCPU 64 vCPU 160 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "vcpus",
+          "max": 12,
+          "platforms": ["mac"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (macOS) 12 vCPU 24 vCPU 48 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 3,
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Max instance duration 3 hours 5 hours Up to 24 hours"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Team",
       "feeUsd": 100,
       "included": "100,000 unit min a month",
-      "limits": "64 vCPU"
+      "allowances": [
+        {
+          "minutes": 50000,
+          "unit": "vcpu",
+          "multipliers": {
+            "win": 2,
+            "mac": 10
+          },
+          "every": "month",
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "100,000 unit minutes"
+            },
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "A compute unit represents using 1 vCPU and 2GB of RAM for a minute times the platform multiplier"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 64,
+          "platforms": ["x64", "arm"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (Linux) 32 vCPU 64 vCPU 160 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "vcpus",
+          "max": 24,
+          "platforms": ["mac"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (macOS) 12 vCPU 24 vCPU 48 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "vcpus",
+          "max": 32,
+          "platforms": ["win"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/docs/architecture/compute/resource-limits",
+              "text": "Windows N/A 32 vCPU, 64 GB RAM 80 vCPU, 160 GB RAM"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 5,
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Max instance duration 3 hours 5 hours Up to 24 hours"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Business",
       "feeUsd": 250,
       "included": "250,000 unit min a month",
-      "limits": "160 vCPU"
+      "allowances": [
+        {
+          "minutes": 125000,
+          "unit": "vcpu",
+          "multipliers": {
+            "win": 2,
+            "mac": 10
+          },
+          "every": "month",
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "250,000 unit minutes"
+            },
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "A compute unit represents using 1 vCPU and 2GB of RAM for a minute times the platform multiplier"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 160,
+          "platforms": ["x64", "arm"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (Linux) 32 vCPU 64 vCPU 160 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "vcpus",
+          "max": 48,
+          "platforms": ["mac"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Concurrency (macOS) 12 vCPU 24 vCPU 48 vCPU Custom"
+            }
+          ]
+        },
+        {
+          "of": "vcpus",
+          "max": 80,
+          "platforms": ["win"],
+          "quotes": [
+            {
+              "page": "https://namespace.so/docs/architecture/compute/resource-limits",
+              "text": "Windows N/A 32 vCPU, 64 GB RAM 80 vCPU, 160 GB RAM"
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 24,
+          "quotes": [
+            {
+              "page": "https://namespace.so/pricing",
+              "text": "Max instance duration 3 hours 5 hours Up to 24 hours"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Enterprise",
@@ -26,12 +189,11 @@
       "limits": "Custom"
     }
   ],
-  "limitsLabel": "Linux at once",
   "note": "A unit minute is 1 vCPU and 2 GB for a minute, so a 2 vCPU Linux runner uses 2 a minute. Windows counts double and macOS ten times, and Windows runners need Team or higher. New accounts get a 30-day trial with no card.",
   "platforms": ["x64", "arm", "mac", "win"],
   "connectUrl": "https://cloud.namespace.so",
   "perMinute": 0.003,
   "trialDays": 30,
   "source": "https://namespace.so/pricing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

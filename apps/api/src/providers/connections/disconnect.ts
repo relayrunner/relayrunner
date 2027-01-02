@@ -14,7 +14,7 @@ import {
 } from "@relayrunner/runner-order";
 import { and, eq, like, or } from "drizzle-orm";
 import { type Db, schema } from "../../db/index.ts";
-import { listRouterConfigs } from "../../routing/runner-orders.ts";
+import { listOwnOrders, listRouterConfigs } from "../../routing/runner-orders.ts";
 import type { Env } from "../../env.ts";
 import { revokeSignInKey } from "./groundbox-oauth.ts";
 import { hasModalConnection } from "./modal-connection.ts";
@@ -33,22 +33,13 @@ interface SavedOrder {
  * it's left out.
  */
 export async function savedOrders(db: Db, workspaceId: string): Promise<SavedOrder[]> {
-  const own = schema.repoRunnerOrder;
   const [[workspace], repos, names] = await Promise.all([
     db
       .select({ stored: schema.workspace.runnerOrder })
       .from(schema.workspace)
       .where(eq(schema.workspace.id, workspaceId))
       .limit(1),
-    db
-      .select({
-        repositoryId: own.repositoryId,
-        repository: own.repository,
-        stored: own.runnerOrder,
-      })
-      .from(own)
-      .where(eq(own.workspaceId, workspaceId))
-      .orderBy(own.repository),
+    listOwnOrders(db, workspaceId),
     listRouterConfigs(db, workspaceId),
   ]);
   return [

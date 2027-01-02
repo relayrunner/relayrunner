@@ -9,10 +9,75 @@
         {
           "minutes": 3000,
           "unit": "vcpu",
-          "platforms": ["x64"]
+          "platforms": ["x64"],
+          "every": "month",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://checklane.sh/docs/billing/free-minutes",
+              "text": "3,000 minutes a calendar month, counted on a 2 vCPU machine."
+            },
+            {
+              "page": "https://checklane.sh/docs/billing/free-minutes",
+              "text": "You can use them before adding a card."
+            },
+            {
+              "page": "https://checklane.sh/docs/billing/free-minutes",
+              "text": "With neither left, new jobs wait on GitHub until you buy credit, then start on their own."
+            }
+          ]
         }
       ],
-      "limits": "64 vCPUs at once"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 32,
+          "past": "wait",
+          "higher": [
+            {
+              "max": 64,
+              "when": "after a $50 top-up"
+            },
+            {
+              "max": 128,
+              "when": "after a $500 top-up"
+            },
+            {
+              "max": 256,
+              "when": "after a $1,000 top-up"
+            },
+            {
+              "max": 512,
+              "when": "after a $5,000 top-up"
+            }
+          ],
+          "quotes": [
+            {
+              "page": "https://checklane.sh/docs/runners/concurrency",
+              "text": "An organization’s jobs use up to 32 vCPUs at the same time to start."
+            },
+            {
+              "page": "https://checklane.sh/docs/runners/concurrency",
+              "text": "The biggest top-up you’ve made raises it: 64 from $50, 128 from $500, 256 from $1,000 and 512 for $5,000."
+            },
+            {
+              "page": "https://checklane.sh/docs/runners/concurrency",
+              "text": "A job that doesn’t fit waits in the queue and starts as running jobs end, oldest first."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://checklane.sh/docs/limits",
+              "text": "A job can run for up to 6 hours, as on GitHub’s runners."
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Enterprise",
@@ -21,10 +86,10 @@
       "limits": "Custom"
     }
   ],
-  "note": "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit (from $50, it doesn't expire); with neither left, a job waits 10 minutes for credit, then fails. Linux x64 only, for organizations and personal accounts.",
+  "note": "Minutes count in 2 vCPU minutes, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit (from $50, it doesn't expire); with neither left, new jobs wait until you buy credit. Checklane checks a new team by hand before its free minutes start, unless it buys credit. Organizations from before December 25, 2026 start at 64 vCPUs. Linux x64 only, for organizations and personal accounts.",
   "platforms": ["x64"],
   "connectUrl": "https://checklane.sh/docs",
   "free": "3,000 min a month",
   "source": "https://checklane.sh/docs/billing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

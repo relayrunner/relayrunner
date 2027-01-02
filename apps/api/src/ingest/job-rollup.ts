@@ -42,7 +42,6 @@ import {
 } from "../reports/job-sql.ts";
 import { d1Source } from "../reports/job-source.ts";
 import { repoPrivacy } from "../reports/repo-privacy.ts";
-import { environmentFor } from "../reports/environments.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { addHistogram, type Histogram, histogramOf } from "./job-histogram.ts";
 import { purgeJobDetail, rebuildJobDetail } from "./job-detail.ts";
@@ -62,6 +61,7 @@ import {
   type Level,
   QUEUED,
   RAN,
+  rollupRunner,
   replaceRows,
   selectRows,
 } from "./job-rollup-rows.ts";
@@ -197,7 +197,7 @@ export async function jobRollupRows(
       left join route_decision as rd on rd.id = ${jobRoutingPick}
     where ${finishedIn(source.owner, { from, to })}
       and coalesce(${t.conclusion}, '') <> 'skipped' and not ${PICK}
-    group by 1, 2, 3, 4, 5, 6, 7, 8, 9`);
+    group by 1, 2, 3, 4, 5, 6, 7, 8, 9, ${t.costMicros} is null`);
   const privacy = await repoPrivacy(
     db,
     groups.map((row) => row.repositoryId),
@@ -210,7 +210,7 @@ export async function jobRollupRows(
       return {
         installationId,
         at: Number(group.hour),
-        runner: environmentFor(labels, group.runnerGroupName || null, group.machineId || null).key,
+        runner: rollupRunner(labels, group.runnerGroupName, group.machineId, group.costedJobs),
         // Postgres spaces a list its own way.
         labels: JSON.stringify(labels),
         runnerGroupName: group.runnerGroupName,

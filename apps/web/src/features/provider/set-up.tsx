@@ -6,7 +6,7 @@ import { ArrowUpRightIcon } from "lucide-react";
 import { CodeBlock } from "@/components/code-block";
 import { Button } from "@/components/ui/button";
 import { providerInfo } from "@/lib/provider-catalog";
-import { Mark } from "./connection";
+import { Mark } from "./setup-chip";
 import type { Fact } from "./facts";
 
 /** A job routed through RelayRunner's reusable relay workflow, as in the getting-started docs. */

@@ -338,6 +338,9 @@ struct Order {
 struct Current {
     order: Order,
     scope: String,
+    // The router config a repository is linked to, on that repository's order.
+    #[serde(default)]
+    router: Option<String>,
     version: String,
     is_default: bool,
     #[serde(default)]
@@ -402,6 +405,8 @@ fn describe_steps(steps: &[Step]) -> String {
 fn describe(current: &Current, target: &str) -> String {
     let head = if current.scope == "router" {
         format!("{target}:")
+    } else if let Some(name) = &current.router {
+        format!("{target} uses router config {name}.")
     } else {
         format!(
             "{target} uses the {} order{}.",
@@ -647,7 +652,12 @@ pub fn command(rest: &[String]) -> Result<(), Error> {
             }
             let question = match (router, &current) {
                 (Some(name), None) => format!("Add router config {name}?"),
-                _ => format!("Replace the runner order for {target}?"),
+                _ => match current.as_ref().and_then(|c| c.router.as_ref()) {
+                    Some(name) => {
+                        format!("Replace router config {name}, for every repository that uses it?")
+                    }
+                    None => format!("Replace the runner order for {target}?"),
+                },
             };
             ("PUT", Some(set_body(&args, current.as_ref())), question)
         }
@@ -1169,6 +1179,19 @@ mod tests {
         assert_eq!(
             describe(&order, "acme/web"),
             "acme/web uses the repository order.\nVersion: version-1\n  1. Self-hosted (machine): when available; on\n  2. github: while under 80%; on\n  3. runloft: while under $5/mo; skipped\n  4. github: no cap; on"
+        );
+    }
+
+    #[test]
+    fn names_the_router_config_a_repository_is_linked_to() {
+        let linked: Current = serde_json::from_value(json!({
+            "order": { "steps": [{ "key": "github" }] }, "scope": "repository",
+            "router": "web", "version": "v", "isDefault": false
+        }))
+        .unwrap();
+        assert_eq!(
+            describe(&linked, "acme/web").lines().next(),
+            Some("acme/web uses router config web.")
         );
     }
 

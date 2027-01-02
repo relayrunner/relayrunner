@@ -1,16 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRightIcon, HeartPulseIcon } from "lucide-react";
-import { api } from "@/lib/api";
+import {
+  serviceStatusQuery,
+  type ServiceState,
+  type ServiceStatus,
+  type UpstreamStatus,
+} from "@/lib/service-status";
 import { cn } from "@/lib/utils";
 
 export const STATUS_URL = "https://status.relayrunner.dev";
-
-export type ServiceState = "operational" | "degraded" | "downtime" | "maintenance";
-
-/** An upstream service the status page follows, such as GitHub Actions, while it has trouble. */
-export type UpstreamStatus = { name: string; state: "degraded" | "downtime" };
-
-export type ServiceStatus = { state: ServiceState; incident?: string; upstream?: UpstreamStatus };
 
 const LABELS: Record<ServiceState, string> = {
   operational: "All systems operational",
@@ -26,9 +24,6 @@ const DOT: Record<ServiceState, string> = {
   maintenance: "bg-run",
 };
 
-/** How often an open dashboard asks again. The API caches Better Stack's answer for a minute. */
-const REFRESH_MS = 120_000;
-
 /** What an upstream service's trouble reads as, such as "GitHub Actions is down". */
 function upstreamLabel({ name, state }: UpstreamStatus) {
   return state === "downtime" ? `${name} is down` : `${name} is degraded`;
@@ -40,15 +35,7 @@ function upstreamLabel({ name, state }: UpstreamStatus) {
  * read, it reads as operational: a missing status never puts a banner up.
  */
 export function useServiceStatus(): ServiceStatus {
-  const { data } = useQuery({
-    queryKey: ["service-status"],
-    queryFn: () =>
-      api<{ state: ServiceState | null; incident: string | null; upstream?: UpstreamStatus[] }>(
-        "/status",
-      ),
-    refetchInterval: REFRESH_MS,
-    staleTime: REFRESH_MS / 2,
-  });
+  const { data } = useQuery(serviceStatusQuery);
   const upstream = data?.upstream?.[0];
   // A state this build doesn't know reads as operational too, rather than a blank label.
   if (!data?.state || !(data.state in LABELS)) return { state: "operational", upstream };

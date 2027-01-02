@@ -20,7 +20,7 @@
     "token": "API key",
     "tokenUrl": "https://docs.boat.dev/api-keys",
     "tokenHelp": "Create a Boat API key allowed only the account.read action, and paste it. It starts with boat_.",
-    "reads": "Whether your GitHub account lets public repos run on Boat, so their jobs go there only when Boat would take them.",
+    "reads": "Whether your GitHub account lets public repos run on Boat, and which runner sizes your plan has, so jobs go there only when Boat would take them.",
     "limitsOnly": true
   }
 }

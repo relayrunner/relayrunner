@@ -38,3 +38,6 @@ export function niceMax(max: number) {
     ([1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10].find((step) => step * power >= target) ?? 10) * power
   );
 }
+
+/** A repo's name alone, for a list where every repo has the same owner. */
+export const withoutOwner = (fullName: string) => fullName.slice(fullName.indexOf("/") + 1);

@@ -11,6 +11,14 @@ import type { JobContext, RouteDecision } from "./routing.ts";
 
 const table = schema.routeDecision;
 
+/**
+ * The router config a pick's relay named, for a re-run to ask for again. Null for one its repository
+ * was linked to (`ownOrder`): that re-run takes what the repository uses now.
+ */
+export const askedRouter = sql<
+  string | null
+>`case when ${table.ownOrder} then null else ${table.router} end`;
+
 // How long a decision keeps trying to save while the database is overloaded, which lasts seconds.
 const SAVE_FOR_MS = 30_000;
 
@@ -363,7 +371,7 @@ export async function earlierPick(db: Db, job: JobKey & { label: string }) {
       startedByLogin: table.startedByLogin,
       triggeredById: table.triggeredById,
       triggeredByLogin: table.triggeredByLogin,
-      router: table.router,
+      router: askedRouter,
     })
     .from(table)
     .where(

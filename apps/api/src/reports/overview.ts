@@ -15,10 +15,13 @@
 // side of the comparison gets GitHub's included minutes the same way. The top jobs stay at list
 // price: which of them the included minutes covered only says which ran first.
 import {
+  billsBySecond,
   GITHUB_LABELS,
   githubMatch,
+  isProviderId,
   labelOfEnvironment,
   type PriceBook,
+  providerOfEnvironment,
   runnerPlatform,
   type RunnerPlatform,
 } from "@relayrunner/providers";
@@ -35,9 +38,9 @@ import type {
 import { DEFAULT_RESET_DAY, periodStart } from "@relayrunner/runner-order";
 import type { Db } from "../db/index.ts";
 import { addHistogram, type Histogram, histogramPercentile } from "../ingest/job-histogram.ts";
+import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import { loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
-import { billedMinutesReader } from "./billed-minutes.ts";
 import { environmentFor, MACHINE } from "./environments.ts";
 import {
   includedLedger,
@@ -55,7 +58,6 @@ import {
   rollupReachesBack,
 } from "./job-rollup-read.ts";
 import { minuteRate } from "./minute-rates.ts";
-import { labelProviders } from "./provider-report.ts";
 import { freeInPublicRepos, jobOs, tenths } from "./runner-rates.ts";
 import { type Buckets, bucketStarts, type ReportWindow, windowDays } from "./report-window.ts";
 
@@ -98,37 +100,64 @@ interface Priced {
   githubUse: JobUse | null;
 }
 
-/** Prices runner rows at `at`, remembering what each runner's labels say. */
-function pricer(book: PriceBook) {
-  const providerOf = labelProviders();
-  const billedOn = billedMinutesReader();
-  return (row: RunnerRow, at: number): Priced => {
-    const labels = JSON.parse(row.labels) as string[];
-    const group = row.runnerGroupName || null;
-    const provider = row.runner.startsWith(MACHINE)
-      ? "machine"
-      : row.provider || providerOf(row.labels, group);
-    const isPrivate = row.public ? false : null;
-    const rate = provider === "machine" ? 0 : minuteRate(book, labels, group, isPrivate, at);
-    const minutes = billedOn(row.labels, group, row.runMs, row.roundedMinutes);
-    // The rollup keeps unpriced jobs' minutes rounded up only: billed by the second, they're taken
-    // as the same share of the row's time as of its rounded minutes.
-    const billedShare = row.roundedMinutes ? minutes / row.roundedMinutes : 1;
-    const cost = row.costMicros / MICROS + row.unpricedMinutes * billedShare * rate;
-    const none = { github: null, system: null, use: null, githubUse: null };
-    if (provider === "machine") return { provider, minutes, cost, ...none, skipped: "machine" };
+/** Work out the billing unit, any missing rate and the comparable GitHub runner for a set of labels. */
+function describeRunner(book: PriceBook, row: RunnerRow, stored: string, at: number) {
+  const labels = JSON.parse(row.labels) as string[];
+  const group = row.runnerGroupName || null;
+  const env = environmentFor(labels, group, null);
+  const label = labelOfEnvironment(env.key);
+  const inferred = providerOfEnvironment(env.key, isCatalogProvider);
+  // The billing unit follows the labels even when the rollup recorded a different cost provider.
+  const seconds = isProviderId(inferred) && billsBySecond(inferred, label);
+  const provider = stored || inferred;
+  if (provider === "machine") return { provider, seconds, rate: 0, os: null };
+  const rate = row.unpricedMinutes
+    ? minuteRate(book, labels, group, row.public ? false : null, at)
+    : 0;
+  const vcpus = env.size?.vcpus;
+  const system = runnerPlatform(provider, label);
+  const os = system ?? jobOs(labels);
+  const standard = provider === "github" && freeInPublicRepos(labels, group);
+  const gpu = labels.some((l) => l.toLowerCase().includes("gpu"));
+  const match = system && vcpus ? githubMatch(system, vcpus) : null;
+  return { rate, seconds, provider, vcpus, system, os, standard, gpu, match };
+}
 
-    const env = environmentFor(labels, group, null);
-    const label = labelOfEnvironment(env.key);
-    const vcpus = env.size?.vcpus;
-    const system = runnerPlatform(provider, label);
+/** Prices each row at its own time, with its own visibility and stored spend. */
+function pricer(book: PriceBook) {
+  const runners = new Map<string, ReturnType<typeof describeRunner>>();
+  return (row: RunnerRow, at: number): Priced => {
+    const stored = row.runner.startsWith(MACHINE) ? "machine" : row.provider;
+    // Only minutes without a stored price need a rate. Split those by visibility and price period.
+    const rateKey = row.unpricedMinutes
+      ? `${row.public}:${book.changes.findLastIndex((change) => change <= at)}`
+      : "";
+    const key = `${rateKey}\0${stored}\0${row.labels}\0${row.runnerGroupName}`;
+    let runner = runners.get(key);
+    if (!runner) {
+      runner = describeRunner(book, row, stored, at);
+      runners.set(key, runner);
+    }
+    const { provider } = runner;
+    const minutes = runner.seconds ? row.runMs / 60_000 : row.roundedMinutes;
+    // New per-second rows are wholly recorded or wholly unpriced. Only older mixed
+    // rows lack the split, so retain their former estimate until they are rebuilt.
+    let unpriced = row.unpricedMinutes;
+    if (runner.seconds && unpriced)
+      unpriced =
+        unpriced === row.roundedMinutes ? minutes : (minutes * unpriced) / row.roundedMinutes;
+    const cost = row.costMicros / MICROS + unpriced * runner.rate;
+    const none = { github: null, system: null, use: null, githubUse: null };
+    if (runner.os === null) return { provider, minutes, cost, ...none, skipped: "machine" };
+
+    const { vcpus, system, match } = runner;
     const use: JobUse = {
       provider,
       cost,
       minutes,
       vcpus,
-      platform: platformOf(system ?? jobOs(labels)),
-      standard: provider === "github" && freeInPublicRepos(labels, group),
+      platform: platformOf(runner.os),
+      standard: runner.standard,
     };
     const base = { provider, minutes, cost, ...none, use };
     if (provider === "github")
@@ -136,13 +165,12 @@ function pricer(book: PriceBook) {
       return {
         ...base,
         github: cost,
-        system: system ?? jobOs(labels),
+        system: runner.os,
         skipped: null,
         githubUse: use,
       };
-    if (labels.some((l) => l.toLowerCase().includes("gpu"))) return { ...base, skipped: "gpu" };
+    if (runner.gpu) return { ...base, skipped: "gpu" };
     if (!system || !vcpus) return { ...base, skipped: "unknown" };
-    const match = githubMatch(system, vcpus);
     if (!match) return { ...base, skipped: "size" };
     // GitHub's standard runners are free in public repos; its larger runners never are.
     const standard = match === "macos" || Object.hasOwn(GITHUB_LABELS, match);
@@ -215,7 +243,7 @@ const emptySums = (): Sums => ({
   waits: {},
 });
 
-function add(sums: Sums, row: RanRow, counted: Counted) {
+function addCounts(sums: Sums, row: RanRow, counted: Counted) {
   sums.jobs += row.jobs;
   sums.failed += row.failed;
   sums.minutes += counted.minutes;
@@ -226,6 +254,10 @@ function add(sums: Sums, row: RanRow, counted: Counted) {
     sums.github = (sums.github ?? 0) + counted.github - counted.githubCovered;
     sums.githubIncluded += counted.githubCovered;
   }
+}
+
+function add(sums: Sums, row: RanRow, counted: Counted) {
+  addCounts(sums, row, counted);
   addHistogram(sums.runs, row.okRunHist);
   addHistogram(sums.waits, row.waitHist);
 }
@@ -333,7 +365,7 @@ export async function overviewReport(
       const counted = count(row, row.at);
       const net = counted.cost - counted.covered;
       add(bars[i]!, row, counted);
-      add(total, row, counted);
+      addCounts(total, row, counted);
       const provider = providers.get(counted.provider) ?? {
         provider: counted.provider,
         jobs: 0,
@@ -367,6 +399,12 @@ export async function overviewReport(
         system.githubCost += counted.github - counted.githubCovered;
         systems.set(counted.system, system);
       }
+    }
+
+    // Each bar already counted its hours. Merge their histograms once per bar for the range.
+    for (const bar of bars) {
+      addHistogram(total.runs, bar.runs);
+      addHistogram(total.waits, bar.waits);
     }
 
     for (const row of spend) {

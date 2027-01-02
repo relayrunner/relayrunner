@@ -190,9 +190,7 @@ function TrendCard({
           />
         </Link>
       </div>
-      <div className="mt-3 mb-1 pr-4 [&_.recharts-cartesian-axis-tick-value]:fill-muted-foreground!">
-        {children}
-      </div>
+      <div className="mt-3 mb-1 pr-4">{children}</div>
       <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-soft px-4 py-3 text-[13px] text-muted-foreground tabular-nums">
         {footer}
       </div>
@@ -301,8 +299,7 @@ export function Trends({ report, range }: { report: OverviewReport; range: TimeR
   ];
 
   return (
-    // Recharts can render the old indexes for a frame when switching to a shorter range.
-    <div key={buckets.length} className="grid min-w-0 gap-4 @min-[920px]:grid-cols-3">
+    <div className="grid min-w-0 gap-4 @min-[920px]:grid-cols-3">
       <TrendCard
         title="Jobs"
         to="/history"

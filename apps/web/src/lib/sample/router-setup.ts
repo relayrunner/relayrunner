@@ -126,7 +126,7 @@ export function sampleRouterSetup(): RouterSetup {
   };
 }
 
-/** A Default runner group that leaves acme/infra out, for the dev preview's "Route a repo" sheet. */
+/** A Default runner group that leaves acme/infra out, for the dev preview's "Use this router" panel. */
 export function sampleRunnerGroupCheck(): RunnerGroupCheck {
   return {
     groupName: "Default",
@@ -154,31 +154,46 @@ export function sampleAutoJobs(): AutoJobs {
     canEdit: true,
     ...fields,
   });
+  const ci = { repositoryId: REPOSITORIES["acme/api"], repository: "acme/api" };
+  const ios = { repositoryId: REPOSITORIES["acme/ios"], repository: "acme/ios" };
   return {
     size: 2,
     jobs: [
-      job(1, "relay-lint"),
-      job(2, "relay-typecheck"),
-      job(3, "relay-test", { size: 4, updatedAt: now - 2 * 86_400_000 }),
-      job(4, "relay-build", { size: 4, first: "blacksmith" }),
+      job(1, "relay-lint", { lastSeenAt: now - 2 * 60_000 }),
+      job(2, "relay-typecheck", { lastSeenAt: now - 2 * 60_000 }),
+      job(3, "relay-test", {
+        size: 4,
+        updatedAt: now - 2 * 86_400_000,
+        lastSeenAt: now - 2 * 60_000,
+      }),
+      job(4, "relay-build", { size: 4, first: "blacksmith", lastSeenAt: now - 2 * 60_000 }),
       job(5, "relay-e2e", {
         workflowPath: ".github/workflows/e2e.yml",
         workflow: "E2E",
         cpus: 16,
         first: "blacksmith",
         unstarted: { count: 4, runId: 88, runAttempt: 1 },
+        lastSeenAt: now - 14 * 60_000,
       }),
-      job(6, "relay-build-simulator", {
-        repositoryId: REPOSITORIES["acme/ios"],
-        repository: "acme/ios",
-        pinned: ["depot"],
-      }),
+      job(6, "relay-build-simulator", { ...ios, pinned: ["depot"] }),
       job(7, "relay-image", {
-        repositoryId: REPOSITORIES["acme/api"],
-        repository: "acme/api",
+        ...ci,
         workflowPath: ".github/workflows/docker.yml",
         workflow: "Docker",
         pinned: ["blacksmith"],
+        lastSeenAt: now - 41 * 60_000,
+      }),
+      job(8, "relay-lint", { ...ci, lastSeenAt: now - 9 * 60_000 }),
+      job(9, "relay-test", { ...ci, size: 8, lastSeenAt: now - 9 * 60_000 }),
+      job(10, "relay-integration", { ...ci, size: 4, lastSeenAt: now - 9 * 60_000 }),
+      job(11, "relay-swiftlint", ios),
+      job(12, "relay-test-ios", ios),
+      job(13, "relay-build", {
+        repositoryId: REPOSITORIES["acme/site"],
+        repository: "acme/site",
+        workflowPath: ".github/workflows/preview.yml",
+        workflow: "Preview",
+        lastSeenAt: now - 3 * 3_600_000,
       }),
     ],
   };

@@ -1,25 +1,26 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
-import { readSpend } from "@/lib/balance";
-import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { PlusIcon, RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
-import { PageHeader } from "@/components/page-header";
+import {
+  NewRouter,
+  type OrderPick,
+  RouterMenu,
+  RouterSettings,
+  UnlinkRepo,
+} from "@/components/router-menu";
 import { RetrySettingsCard } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
-import { type OrderPick, RepoOrderScope } from "@/components/repo-order-scope";
-import { RouteOutcomesCard } from "@/components/route-outcomes";
-import { UnroutableCard } from "@/components/unroutable-reasons";
+import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
-import { RouterJobs } from "@/components/router-jobs";
-import { RouteRepoSheet, type RouteStart, SetupCard } from "@/components/route-repo";
+import { RouterUses } from "@/components/router-uses";
+import { UseRouter } from "@/components/use-router";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
-import { getActionsUsage, type AccountUsage } from "@/lib/actions-usage";
-import { type AutoJob, type AutoJobs, getAutoJobs, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
+import { type AutoJob, setAutoJob, setAutoSize } from "@/lib/auto-jobs";
 import { AUTO_SIZES } from "@relayrunner/providers";
 import { activeKeys, type RunnerKey } from "@relayrunner/runner-order";
 import {
@@ -29,37 +30,37 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { listMachines, type Machine } from "@/lib/machines";
-import { useProviderApps } from "@/lib/provider-apps";
-import {
-  getRouterSetup,
-  getRunnerGroupCheck,
-  planSizes,
-  type RouterSetup,
-  type RunnerGroupCheck,
-} from "@/lib/router-setup";
-import { repoProgress } from "@/lib/route-repo";
+import { machinesQuery } from "@/lib/machines";
+import { prefetchRouter, routerQueries } from "@/lib/router-page";
+import { getRunnerGroupCheck, type RouterSetup, type RunnerGroupCheck } from "@/lib/router-setup";
+import { openRepos } from "@/lib/route-repo";
 import {
   clearUnhealthyRunner,
-  getProviderHealth,
   setSkipUnhealthy,
-  type ProviderHealth,
   type UnhealthyRunner,
 } from "@/lib/provider-health";
 import { useLiveRefresh } from "@/lib/live-refresh";
 import { canManage, isOperator } from "@/lib/roles";
 import { cn } from "@/lib/utils";
-import { getRouterConfigOrder, getRepoRunnerOrder, getRunnerOrder } from "@/lib/runner-order";
+import {
+  getRouterConfigOrder,
+  getRepoRunnerOrder,
+  getRunnerOrder,
+  type RouterConfigOrder,
+  type RunnerOrderResponse,
+} from "@/lib/runner-order";
 import { textParam, useSetSearch } from "@/lib/search-params";
-import { allFreeMinutesQuery } from "@/lib/free-minutes";
+import { minutesProviders, freeMinutesQuery } from "@/lib/free-minutes";
 import { stepConnectionsQuery } from "@/lib/provider-connections";
+import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { useFlag } from "@/lib/use-flag";
+import { usePageTitle } from "@/lib/page-title";
 import { loadPage, pageQuery, queryClient } from "@/lib/query";
 import { formatTime } from "@/lib/time-zone";
-import { getProviderSpend } from "@/lib/provider-spend";
+import { routerWeekQuery } from "@/lib/router-week";
 
-// `?repo=owner/name` shows and edits that repo's order instead of the workspace's, and `?router=lite`
-// the order of the router config relays ask for with `router: lite`.
+// `?repo=owner/name` shows and edits the order that repo's jobs walk instead of the workspace's: its
+// router's, or its own. `?router=lite` shows that of the router relays ask for with `router: lite`.
 type RouterSearch = { repo?: string; router?: string };
 
 // A repo's order, its own or the workspace's it follows. A repo that isn't in the workspace (an old
@@ -75,6 +76,9 @@ const routerConfigQuery = (workspaceId: string, name: string) =>
     getRouterConfigOrder(workspaceId, name).catch(() => null),
   );
 
+// An empty router that isn't saved yet.
+const DRAFT = { scope: "router", isDefault: false, canEdit: true } as const;
+
 const validateSearch = (search: Record<string, unknown>): RouterSearch => {
   const router = textParam(search.router);
   return router ? { router } : { repo: textParam(search.repo) };
@@ -82,34 +86,31 @@ const validateSearch = (search: Record<string, unknown>): RouterSearch => {
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
   validateSearch,
+  beforeLoad: ({ context: { current, flags }, search, cause }) => {
+    if (cause === "enter")
+      prefetchRouter(
+        current.workspace.id,
+        search,
+        flags["provider-api"] && canManage(current.role),
+      );
+  },
   loader: async ({ context, location }) => {
-    // Runner status isn't awaited here: a runner added from GitHub reads its status from GitHub,
-    // so the page loads first and the Self-hosted step's badge fills in after (RouterPage).
-    // Free minutes aren't either: Groundbox's are read from its API, so they fill in after.
-    void queryClient.prefetchQuery(allFreeMinutesQuery);
     const workspaceId = context.current.workspace.id;
     const { repo, router } = validateSearch(location.search);
-    const [workspaceOrder, , accounts, spend] = await Promise.all([
+    // Only the orders gate the editor. Everything else can fill in independently.
+    const orders = Promise.all([
       getRunnerOrder(workspaceId),
-      // Fills the cache for the first load: picking another repo reads its order in the page.
       repo
         ? loadPage(repoOrderQuery(workspaceId, repo))
         : router
           ? loadPage(routerConfigQuery(workspaceId, router))
           : null,
-      // The minutes only explain the GitHub step's limit, so the page still loads without them.
-      getActionsUsage()
-        .then((usage) => usage.accounts)
-        .catch((): AccountUsage[] => []),
-      // And this month's spend per provider, for the spend caps' bars.
-      getProviderSpend().catch(() => null),
     ]);
-    return {
-      workspaceOrder,
-      machines: null as Machine[] | null,
-      accounts,
-      spend,
-    };
+    void queryClient.prefetchQuery(routerWeekQuery(workspaceId, { repo, router }));
+    const [workspaceOrder, scoped] = await orders;
+    for (const provider of minutesProviders((scoped ?? workspaceOrder).order.steps))
+      void queryClient.prefetchQuery(freeMinutesQuery(provider));
+    return workspaceOrder;
   },
   // Picking a repo changes only the order and its jobs, so the rest of the page stays as it is.
   shouldReload: ({ cause }) => cause !== "stay",
@@ -118,9 +119,7 @@ export const Route = createFileRoute("/_authed/_workspace/router")({
 
 // Where jobs go: the runner order. The runners themselves live on the Runners page.
 function RouterPage() {
-  const loaded = Route.useLoaderData();
-  // Blacksmith's and Groundbox's free minutes, for their steps' limits.
-  const freeMinutes = useQuery(allFreeMinutesQuery).data;
+  const workspaceOrder = Route.useLoaderData();
   // What the providers' connections change about their steps.
   const connections = useQuery(stepConnectionsQuery).data;
   const { current, user } = Route.useRouteContext();
@@ -129,18 +128,36 @@ function RouterPage() {
   // The rail and the steps' low-balance warnings share the same read.
   const apiOn = useFlag("provider-api");
   const canReadBalance = apiOn && editable;
-  const { data: funds } = useQuery({ ...balanceQuery, enabled: canReadBalance });
-  const balance = canReadBalance ? funds : undefined;
-  // What the balance paid each provider this month, for the Balance step.
-  const { data: paid } = useQuery({
-    queryKey: ["balance-spend"],
-    queryFn: () => readSpend().catch(() => null),
+  const queries = routerQueries(current.workspace.id);
+  const { data: funds } = useQuery({
+    ...balanceQuery,
     enabled: canReadBalance,
+    refetchOnMount: false,
   });
-  // With `?repo=`, that repo's order: its own or the workspace's it follows. Its pushers can change
-  // it too, and the first save gives it its own. Another repo's loads with the last one still up.
-  const { workspaceOrder } = loaded;
-  const { repo, router: routerName } = Route.useSearch();
+  const balance = canReadBalance ? funds : undefined;
+  const { data: paid } = useQuery({ ...queries.paid, enabled: canReadBalance });
+  const usage = useQuery(queries.usage).data;
+  const spend = useQuery(queries.spend).data;
+  const ownOrders = workspaceOrder.ownOrders ?? [];
+  // A repo with an order of its own that isn't a router yet.
+  const ownRepos = ownOrders.filter((own) => !own.router).map((own) => own.repository);
+  const routers = workspaceOrder.routerConfigs ?? [];
+  // An empty router just named in New router. Saving its first runner creates it.
+  const [draft, setDraft] = useState<string | null>(null);
+  // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
+  const search = Route.useSearch();
+  // A link with a repo that's on a router shows the router.
+  const asked =
+    search.router ?? ownOrders.find(({ repository }) => repository === search.repo)?.router;
+  const saved = routers.some(({ name }) => name === asked);
+  const drafted = !saved && !!draft && search.router === draft;
+  const routerName = saved || drafted ? asked : undefined;
+  const repo = ownRepos.find((name) => name === search.repo);
+  // The repos whose jobs use the router on show when their workflow names none.
+  const linked = routerName
+    ? ownOrders.filter((own) => own.router === routerName).map((own) => own.repository)
+    : [];
+  // Another one's order loads with the last one still up.
   const repoQuery = useQuery({
     ...repoOrderQuery(current.workspace.id, repo ?? ""),
     enabled: !!repo,
@@ -148,80 +165,75 @@ function RouterPage() {
   });
   const routerQuery = useQuery({
     ...routerConfigQuery(current.workspace.id, routerName ?? ""),
-    enabled: !!routerName,
+    enabled: saved,
     placeholderData: keepPreviousData,
   });
   const repoOrder = repo ? (repoQuery.data ?? null) : null;
-  const routerOrder = routerName ? (routerQuery.data ?? null) : null;
+  const routerOrder: RouterConfigOrder | null = drafted
+    ? { order: { steps: [] }, version: "new", name: draft, ...DRAFT }
+    : saved
+      ? (routerQuery.data ?? null)
+      : null;
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
-    (!!routerName && (routerQuery.isPlaceholderData || routerQuery.isPending));
+    (saved && (routerQuery.isPlaceholderData || routerQuery.isPending));
   const setSearch = useSetSearch<RouterSearch>();
+  const picked: OrderPick = { repo, router: routerName };
   const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, router: next.router });
   const orderEditable = routerOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
-  const ownOrders = new Set((workspaceOrder.ownOrders ?? []).map((own) => own.repository));
-  const routerConfigs = (workspaceOrder.routerConfigs ?? []).map((config) => config.name);
+  const title = routerName ?? repo;
+  usePageTitle(title ? `${title} · Router` : "Router");
   // The order on show: a router config's, the repo's, or the workspace's.
   const shown = routerOrder ?? repoOrder ?? workspaceOrder;
-  // The machines' live status, for the Self-hosted step's badge. Null until it arrives.
-  const [machines, setMachines] = useState<Machine[] | null>(loaded.machines);
-  useEffect(() => {
-    if (loaded.machines) return;
-    let live = true;
-    listMachines().then(
-      ({ machines }) => live && setMachines(machines),
-      // Without it the badge stays off; the order itself is still right.
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [loaded.machines]);
-
-  const health = useProviderHealth(current.workspace.id);
-  const installedApps = useProviderApps(current.workspace.id);
-  // The "Route a repo" sheet, open from the setup card or a repo's Add to router under Jobs. Once it
-  // copies a prompt, setup reloads every 20 seconds while it stays open, to catch the first run.
-  const [routeStart, setRouteStart] = useState<RouteStart | null>(null);
-  const [watching, setWatching] = useState(false);
-  const setup = useRouterSetup(current.workspace.id, watching);
-  const groupCheck = useRunnerGroupCheck(current.workspace.id, routeStart !== null);
-  const auto = useAutoJobs(current.workspace.id);
+  const machines = useQuery({ ...machinesQuery, retryOnMount: false }).data?.machines ?? null;
+  const health = useProviderHealth(current.workspace.id, queries.health);
+  const installedApps = useQuery(queries.apps).data;
+  const setup = useQuery(queries.setup).data ?? null;
+  const auto = useAutoJobs(current.workspace.id, queries.auto);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const progress = useMemo(() => repoProgress(setup), [setup]);
+  const [creating, setCreating] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
-  // A repo's order shows only its jobs: they're the ones it routes. By name, so they change as soon
-  // as the repo is picked.
-  const inRepo = (name: string) => !repo || name === repo;
-  const repoNames = [
-    ...new Set([
-      ...(setup?.repos ?? []).map((repo) => repo.fullName),
-      ...ownOrders,
-      ...(repo ? [repo] : []),
-    ]),
-  ].sort((a, b) => a.localeCompare(b));
 
   return (
     <section>
-      <PageHeader
-        title="Router"
-        action={
-          <div className="flex items-center gap-2">
-            {shown.isDefault && !repoOrder && !routerOrder && (
-              <span className="text-sm text-muted-foreground">Default</span>
-            )}
-            <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
-              <Settings2Icon aria-hidden />
-              Settings
+      <header className="mb-6 flex items-center justify-between gap-3">
+        <h1 className="min-w-0 text-[21px] leading-tight font-bold tracking-[-0.01em]">
+          <RouterMenu
+            routers={routers}
+            repos={ownRepos}
+            picked={picked}
+            defaultOrder={workspaceOrder.order}
+            onPick={pickOrder}
+          />
+        </h1>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
+            <Settings2Icon aria-hidden />
+            <span className="max-sm:sr-only">Settings</span>
+          </Button>
+          {editable && (
+            <Button size="sm" onClick={() => setCreating(true)}>
+              <PlusIcon aria-hidden />
+              New router
             </Button>
-          </div>
-        }
-      >
-        Where jobs go. Each job takes the first step that can run it.
-        {!editable && !repoOrder && " Owners and admins can change the order."}
-      </PageHeader>
+          )}
+        </div>
+      </header>
+      {creating && (
+        <NewRouter
+          workspaceId={current.workspace.id}
+          defaultOrder={workspaceOrder.order}
+          taken={routers}
+          onClose={() => setCreating(false)}
+          onMade={(name, empty) => {
+            setCreating(false);
+            setDraft(empty ? name : null);
+            pickOrder({ router: name });
+          }}
+        />
+      )}
       <div className="grid gap-4">
         <SectionBoundary>
           <UnhealthyRunners health={health} editable={editable} />
@@ -229,114 +241,103 @@ function RouterPage() {
         <SectionBoundary>
           <RunnerOrderEditor
             // The page can first show cached data, then fresh: remount when the saved order changes.
-            key={`${routerOrder?.name}:${repoOrder?.repository}:${repoOrder?.scope}:${shown.version}`}
+            key={`${routerOrder?.name}:${repoOrder?.repository}:${shown.version}`}
             workspaceId={current.workspace.id}
             repo={repoOrder?.repository}
             name={routerOrder?.name}
-            follows={repoOrder?.scope === "workspace"}
             switching={switching}
             order={shown.order}
             version={shown.version}
             isDefault={shown.isDefault}
             editable={orderEditable}
             machines={machines}
-            accounts={loaded.accounts}
-            freeMinutes={freeMinutes}
+            accounts={usage === undefined ? undefined : (usage?.accounts ?? [])}
             rejectedTokens={connections?.rejected}
             oneJobProviders={connections?.oneJob}
             balanceLow={!!balance && balance.spendableMicros <= 0}
             balanceSpend={
-              paid &&
-              Object.fromEntries(
-                paid.rows
-                  .filter((row) => row.method === "balance")
-                  .map((row) => [row.provider, row.costMicros]),
-              )
+              canReadBalance && paid
+                ? Object.fromEntries(
+                    paid.rows
+                      .filter((row) => row.method === "balance")
+                      .map((row) => [row.provider, row.costMicros]),
+                  )
+                : null
             }
             installedApps={installedApps}
-            spend={loaded.spend}
+            spend={spend}
             waits={health.health?.waits}
             methods={apiOn}
             operator={isOperator(user)}
-            above={
-              (repoNames.length > 0 || routerConfigs.length > 0 || editable) && (
-                <RepoOrderScope
-                  workspaceId={current.workspace.id}
-                  repos={repoNames}
-                  ownOrders={ownOrders}
-                  routerConfigs={routerConfigs}
-                  picked={{ repo, router: routerName }}
-                  repo={switching ? null : repoOrder}
-                  config={switching ? null : routerOrder}
-                  workspaceOrder={workspaceOrder.order}
-                  canManage={editable}
-                  onPick={pickOrder}
-                />
+            below={
+              !drafted && (
+                <div className="grid gap-4">
+                  <SectionBoundary>
+                    <RouterUse
+                      key={`${repo}:${routerName}`}
+                      workspaceId={current.workspace.id}
+                      repo={repo}
+                      router={routerName}
+                      setup={setup}
+                      auto={auto}
+                      steps={steps}
+                      installed={installed}
+                      linked={linked}
+                      order={shown.order}
+                      defaultOrder={workspaceOrder.order}
+                      editable={editable}
+                      onUnlinked={() => pickOrder({ router: routerName })}
+                    />
+                  </SectionBoundary>
+                  <SectionBoundary>
+                    <JobEstimates
+                      workspaceId={current.workspace.id}
+                      pick={{ repo, router: routerName }}
+                    />
+                  </SectionBoundary>
+                </div>
               )
             }
-            below={
-              <div className="grid gap-4">
-                <SectionBoundary>
-                  <RouterJobs
-                    setup={
-                      setup && {
-                        ...setup,
-                        workflows: setup.workflows.filter((w) => inRepo(w.repository)),
-                      }
-                    }
-                    jobs={(auto.jobs?.jobs ?? []).filter((job) => inRepo(job.repository))}
-                    steps={steps}
-                    installed={installed}
-                    onChange={auto.setJob}
-                    toRoute={new Set(progress.left.map((repo) => repo.id))}
-                    onSetUp={(repoId) => setRouteStart({ repoId })}
-                  />
-                </SectionBoundary>
-                <SectionBoundary>
-                  <JobEstimates
-                    workspaceId={current.workspace.id}
-                    pick={{ repo, router: routerName }}
-                    steps={steps}
-                    switching={switching}
-                  />
-                </SectionBoundary>
-              </div>
-            }
             aside={
-              <div className="grid min-w-0 flex-[0_1_220px] content-start [&>*]:py-3 [&>*+*]:border-t [&>*:first-child]:pt-0">
+              !drafted && (
                 <SectionBoundary>
-                  <RouteOutcomesCard workspaceId={current.workspace.id} />
+                  <RouterWeekRail
+                    workspaceId={current.workspace.id}
+                    repo={repo}
+                    router={routerName}
+                  >
+                    {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
+                  </RouterWeekRail>
                 </SectionBoundary>
-                <SectionBoundary>
-                  <UnroutableCard workspaceId={current.workspace.id} />
-                </SectionBoundary>
-                <SetupCard progress={progress} onRoute={() => setRouteStart({ repoId: null })} />
-                {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
-              </div>
+              )
             }
           />
         </SectionBoundary>
       </div>
-      <RouteRepoSheet
-        start={routeStart}
-        onClose={() => {
-          setRouteStart(null);
-          setWatching(false);
-        }}
-        progress={progress}
-        context={{
-          accessUrl: setup?.accessUrl ?? null,
-          groupCheck,
-          steps,
-          installed,
-          onPlanSizes: (repoId, jobs) => planSizes(current.workspace.id, repoId, jobs),
-          onCopied: () => setWatching(true),
-        }}
-      />
       <Sheet open={settingsOpen} onOpenChange={setSettingsOpen}>
         <SheetContent aria-describedby={undefined} className="sm:max-w-md">
           <div className="grid gap-4 px-5 py-5 sm:px-6">
             <SheetTitle>Router settings</SheetTitle>
+            {title && !drafted && orderEditable && (
+              <>
+                <h3 className="text-sm font-medium break-words text-muted-foreground">{title}</h3>
+                <RouterSettings
+                  key={title}
+                  workspaceId={current.workspace.id}
+                  picked={picked}
+                  routers={routers}
+                  linked={linked}
+                  onRenamed={(name) => pickOrder({ router: name })}
+                  onRemoved={() => {
+                    setSettingsOpen(false);
+                    pickOrder({});
+                  }}
+                />
+              </>
+            )}
+            <h3 className="mt-2 text-sm font-medium text-muted-foreground first-of-type:mt-0">
+              All routers
+            </h3>
             {!editable && (
               <p className="text-sm text-muted-foreground">Owners and admins can change these.</p>
             )}
@@ -377,28 +378,22 @@ type HealthState = ReturnType<typeof useProviderHealth>;
 
 // Whether the Router skips hosted runner types that stop picking up jobs, and the ones it skips now.
 // Null until it loads, and when it can't be read: the page still works without it.
-function useProviderHealth(workspaceId: string) {
-  const [health, setHealth] = useState<ProviderHealth | null>(null);
-  useEffect(() => {
-    let live = true;
-    // In the dev preview, `?sample=unhealthy` shows one skipped runner type (lib/sample).
-    getProviderHealth(workspaceId).then(
-      (loaded) => live && setHealth(loaded),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
+function useProviderHealth(workspaceId: string, query: ReturnType<typeof routerQueries>["health"]) {
+  const health = useQuery(query).data;
 
   async function tryAgain(runner: UnhealthyRunner) {
     await clearUnhealthyRunner(workspaceId, runner);
-    setHealth((h) => h && { ...h, unhealthy: h.unhealthy.filter((r) => r !== runner) });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(
+      query.queryKey,
+      (h) => h && { ...h, unhealthy: h.unhealthy.filter((r) => r !== runner) },
+    );
   }
 
   async function setEnabled(enabled: boolean) {
     await setSkipUnhealthy(workspaceId, enabled);
-    setHealth((h) => h && { ...h, enabled });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(query.queryKey, (h) => h && { ...h, enabled });
   }
 
   return { health, tryAgain, setEnabled };
@@ -512,24 +507,115 @@ function SkipUnhealthyToggle({
   );
 }
 
-// Recent workflows and their jobs, the repos the App sees, and the hosted labels jobs ran on. Null
-// until it loads, and when it can't be read: the page still works without it.
-// With `poll`, it reloads every 20 seconds while the tab is visible and in use.
-function useRouterSetup(workspaceId: string, poll: boolean) {
-  const [setup, setSetup] = useState<RouterSetup | null>(null);
-  const load = useCallback(
-    () => getRouterSetup(workspaceId).then(setSetup, () => undefined),
-    [workspaceId],
+// What uses the order on show, and the panel that puts more jobs on it: open from the start while
+// nothing uses it yet.
+function RouterUse({
+  workspaceId,
+  repo,
+  router,
+  setup,
+  auto,
+  steps,
+  installed,
+  linked,
+  order,
+  defaultOrder,
+  editable,
+  onUnlinked,
+}: {
+  workspaceId: string;
+  repo?: string;
+  router?: string;
+  setup: RouterSetup | null;
+  auto: ReturnType<typeof useAutoJobs>;
+  steps: RunnerKey[];
+  installed: RunnerKey[];
+  /** The repos whose jobs use this router when their workflow names none. */
+  linked: string[];
+  order: RunnerOrderResponse["order"];
+  defaultOrder: RunnerOrderResponse["order"];
+  editable: boolean;
+  onUnlinked: () => void;
+}) {
+  // The rail reads the same week.
+  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router }));
+  const [opened, setOpened] = useState(false);
+  const [unlinking, setUnlinking] = useState<string | null>(null);
+  // How many jobs used the order when the panel last copied something. Until there are more, the week
+  // reloads every 20 seconds, to catch the first run.
+  const [jobsAtCopy, setJobsAtCopy] = useState<number | null>(null);
+  const jobs =
+    week?.uses.reduce((sum, use) => sum + use.jobs.filter((job) => !job.unnamed).length, 0) ?? 0;
+  const waiting = jobsAtCopy !== null && jobs <= jobsAtCopy;
+  useLiveRefresh(() => void refetch(), { intervalMs: 20_000, enabled: waiting });
+
+  const autoJobs = auto.jobs?.jobs;
+  const repos = useMemo(
+    () =>
+      setup && autoJobs && week
+        ? openRepos(setup, autoJobs, week.uses, router)
+            .filter(({ name }) => !repo || name === repo)
+            // A linked repo's jobs are already on the router, and only have to name it.
+            .toSorted((a, b) => Number(linked.includes(b.name)) - Number(linked.includes(a.name)))
+        : [],
+    [setup, autoJobs, week, router, repo, linked],
   );
-  useEffect(() => {
-    void load();
-  }, [load]);
-  useLiveRefresh(load, { intervalMs: 20_000, enabled: poll });
-  return setup;
+  const unused = week?.uses.length === 0;
+  const panel = repos.length > 0 && (opened || unused);
+  const groupCheck = useRunnerGroupCheck(workspaceId, panel);
+
+  return (
+    <div className="grid min-w-0 gap-4">
+      {panel && (
+        <UseRouter
+          repos={repos}
+          router={router}
+          groupCheck={groupCheck}
+          accessUrl={setup?.accessUrl ?? null}
+          waiting={waiting}
+          onCopied={() => setJobsAtCopy(jobs)}
+          onClose={unused ? undefined : () => setOpened(false)}
+        />
+      )}
+      <RouterUses
+        week={week}
+        jobs={autoJobs ?? []}
+        steps={steps}
+        installed={installed}
+        onChange={auto.setJob}
+        onUse={repos.length > 0 && !panel ? () => setOpened(true) : null}
+        linked={linked}
+        onUnlink={editable ? setUnlinking : null}
+      />
+      {unlinking && router && (
+        <UnlinkRepo
+          workspaceId={workspaceId}
+          repo={unlinking}
+          router={router}
+          order={order}
+          defaultOrder={defaultOrder}
+          jobs={(week?.uses ?? [])
+            .filter((use) => use.repository === unlinking)
+            .flatMap(({ workflow, file, jobs: each }) =>
+              each
+                .filter((job) => job.unnamed)
+                .map(({ name, runs }) => ({
+                  key: `${workflow}:${name}`,
+                  name,
+                  workflow: file ?? workflow,
+                  runs,
+                })),
+            )}
+          onClose={() => setUnlinking(null)}
+          onUnlinked={onUnlinked}
+        />
+      )}
+    </div>
+  );
 }
 
-// The repos the org's Default runner group leaves out, read from GitHub the first time the "Route
-// a repo" sheet opens. Null until then, for a personal account, and when GitHub can't be read.
+// The repos the org's Default runner group leaves out, read from GitHub the first time "Use this
+// router" shows. Null until then, for a personal account, and when GitHub can't be read.
 function useRunnerGroupCheck(workspaceId: string, open: boolean) {
   const [check, setCheck] = useState<RunnerGroupCheck | null>(null);
   const asked = useRef(false);
@@ -543,28 +629,20 @@ function useRunnerGroupCheck(workspaceId: string, open: boolean) {
 
 // The workspace's auto jobs (a relay set to `auto`) and their default size. Null until they load,
 // and when they can't be read: the page still works without them. Changes save as they're made.
-function useAutoJobs(workspaceId: string) {
-  const [jobs, setJobs] = useState<AutoJobs | null>(null);
-  useEffect(() => {
-    let live = true;
-    getAutoJobs(workspaceId).then(
-      (loaded) => live && setJobs(loaded),
-      () => undefined,
-    );
-    return () => {
-      live = false;
-    };
-  }, [workspaceId]);
+function useAutoJobs(workspaceId: string, query: ReturnType<typeof routerQueries>["auto"]) {
+  const jobs = useQuery(query).data;
 
   async function setJob(job: AutoJob, setting: Pick<AutoJob, "size" | "first">) {
     const update = (value: Pick<AutoJob, "size" | "first">) =>
-      setJobs(
+      queryClient.setQueryData(
+        query.queryKey,
         (j) =>
           j && {
             ...j,
             jobs: j.jobs.map((each) => (each.id === job.id ? { ...each, ...value } : each)),
           },
       );
+    await queryClient.cancelQueries(query);
     update(setting);
     try {
       await setAutoJob(workspaceId, job.id, setting);
@@ -575,7 +653,8 @@ function useAutoJobs(workspaceId: string) {
 
   async function setSize(size: number) {
     await setAutoSize(workspaceId, size);
-    setJobs((j) => j && { ...j, size });
+    await queryClient.cancelQueries(query);
+    queryClient.setQueryData(query.queryKey, (j) => j && { ...j, size });
   }
 
   return { jobs, setJob, setSize };
@@ -617,8 +696,8 @@ function AutoSizeSetting({
       </div>
       <span className="text-muted-foreground">
         The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Jobs. A provider without that size gets the next size
-        up, or is skipped.
+        haven't picked one for the job under Used by. A provider without that size gets the next
+        size up, or is skipped.
       </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>

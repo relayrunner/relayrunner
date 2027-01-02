@@ -1,12 +1,14 @@
+import type { AutoJob, RouterUse } from "@relayrunner/api-types";
 import { expect, test } from "vitest";
 import {
+  changeText,
   defaultPicks,
-  firstRouted,
-  pickedJobs,
-  repoProgress,
-  routeAllPrompt,
+  openRepos,
+  pickedFrom,
+  renamePrompt,
   routePrompt,
-  sizable,
+  routerPrompt,
+  workflowChange,
 } from "./route-repo.ts";
 import type { RouterSetup } from "./router-setup.ts";
 
@@ -64,75 +66,141 @@ function routerSetup(): RouterSetup {
   };
 }
 
-test("lists repos left to route, busiest first, and counts the routed ones", () => {
-  const progress = repoProgress(routerSetup());
-  expect(progress.left.map((repo) => [repo.name, repo.private])).toEqual([
-    ["acme/api", true],
-    ["acme/web", true],
-    ["acme/docs", false],
-  ]);
-  expect(progress.quiet.map((repo) => repo.name)).toEqual(["acme/worker"]);
-  expect([progress.routed, progress.active]).toEqual([2, 5]);
+const relay = (repositoryId: number, workflow: string, job: string) =>
+  ({ repositoryId, workflow, relayJob: `relay-${job}` }) as AutoJob;
+// acme/app's CI and acme/site's Preview have relays.
+const RELAYS = [relay(1, "CI", "lint"), relay(1, "CI", "test"), relay(2, "Preview", "build")];
+
+const use = (repositoryId: number, workflow: string, name: string, shown = name): RouterUse => ({
+  repositoryId,
+  repository: "",
+  workflow,
+  file: null,
+  jobs: [{ name, shown, autoJobId: null, runs: 1, lastAt: 1 }],
+  runs: 1,
+  lastAt: 1,
+});
+const names = (repos: ReturnType<typeof openRepos>) => repos.map((repo) => repo.name);
+
+test("offers only jobs without a relay for the order jobs walk anyway", () => {
+  const repos = openRepos(routerSetup(), RELAYS, [], undefined);
+  expect(names(repos)).toEqual(["acme/api", "acme/web", "acme/docs", "acme/worker"]);
+  expect(repos[0]?.workflows.map((w) => w.workflow)).toEqual(["CI", "Release"]);
+  expect(repos.at(-1)?.workflows).toEqual([]);
 });
 
-test("counts a repo as routed once any workflow routes, and still offers what's left", () => {
+test("offers every job that isn't on a named router yet", () => {
+  const uses = [use(1, "CI", "lint"), use(3, "CI", "end-to-end", "e2e")];
+  const repos = openRepos(routerSetup(), RELAYS, uses, "lite");
+  expect(names(repos)).toContain("acme/site");
+  const app = repos.find((repo) => repo.id === 1);
+  expect(app?.workflows).toEqual([
+    { workflow: "CI", jobs: [{ name: "test", label: null, routed: true, matrix: false }] },
+  ]);
+  // Found by its name on GitHub, which isn't its id in the file.
+  const api = repos.find((repo) => repo.id === 3);
+  expect(api?.workflows[0]?.jobs.map((job) => job.name)).toEqual(["test", "lint"]);
+});
+
+test("offers a job that's on the router only through its repo", () => {
+  const linked = use(1, "CI", "lint");
+  linked.jobs[0]!.unnamed = true;
+  const repos = openRepos(routerSetup(), RELAYS, [linked], "lite");
+  const app = repos.find((repo) => repo.id === 1);
+  expect(app?.workflows[0]?.jobs.map((job) => job.name)).toContain("lint");
+});
+
+test("starts with jobs that ship something unchecked, and one workflow for a named router", () => {
   const setup = routerSetup();
-  // acme/api's CI goes through a relay; its Release stays on GitHub.
-  setup.workflows = setup.workflows.map((w) =>
-    w.repository === "acme/api" && w.workflow === "CI" ? { ...w, routedRuns: 400 } : w,
-  );
-  const progress = repoProgress(setup);
-  expect([progress.routed, progress.active]).toEqual([3, 5]);
-  expect(progress.left.find((repo) => repo.name === "acme/api")?.workflows).toHaveLength(1);
-});
-
-test("starts with jobs that ship something unchecked", () => {
-  const [api] = repoProgress(routerSetup()).left;
-  if (!api) throw new Error("no repo left");
-  expect(pickedJobs(api, defaultPicks(api))).toEqual([
-    { workflow: "CI", job: "test" },
-    { workflow: "CI", job: "lint" },
-    { workflow: "CI", job: "e2e" },
+  setup.workflows.push({
+    ...setup.workflows[1]!,
+    workflow: "Nightly",
+    jobs: [{ name: "load", legs: 1, label: null, runs: 3, minutes: 1 }],
+  });
+  const [api] = openRepos(setup, RELAYS, [], undefined);
+  const picked = (router?: string) =>
+    pickedFrom(api!, defaultPicks(api!, router)).map((w) => [w.workflow, w.jobs.length]);
+  expect(picked()).toEqual([
+    ["CI", 3],
+    ["Nightly", 1],
   ]);
+  expect(picked("lite")).toEqual([["CI", 3]]);
 });
 
-test("names the picked jobs in the prompt, and passes --exact when auto is off", () => {
+test("names the picked jobs in the prompts", () => {
   const jobs = [{ workflow: "CI", job: "test" }];
   const prompt = routePrompt("acme/api", jobs, true);
   expect(prompt).toContain("- CI / test");
   expect(prompt).toContain("--apply <those job ids> --json");
-  expect(routePrompt("acme/api", jobs, false)).toContain("--apply <those job ids> --exact --json");
-  expect(routePrompt("acme/worker", null, false)).toContain("--apply all");
   expect(prompt).toContain("suggest `npx skills add relayrunner/relayrunner`");
   expect(prompt).toContain("offer to add .github/relayrunner.yml");
+  expect(routePrompt("acme/worker", null, false)).toContain("--apply all --exact");
+  const named = routerPrompt("acme/api", jobs, "lite");
+  expect(named).toContain('to the RelayRunner router "lite":\n- CI / test');
+  expect(named).toContain("`router: lite` under `with:`");
+  expect(routerPrompt("acme/worker", null, "lite")).toContain("ask me which jobs");
 });
 
-test("routes several repos with one PR each, checking the first", () => {
-  const prompt = routeAllPrompt(
-    [
-      { name: "acme/web", jobs: [{ workflow: "CI", job: "build" }] },
-      { name: "acme/docs", jobs: [{ workflow: "Build", job: "build" }] },
-    ],
-    false,
+test("names the workflows to change in the rename prompt", () => {
+  const ci = { repository: "acme/api", workflow: "CI", file: "ci.yml" };
+  const prompt = renamePrompt([ci, { ...ci, workflow: "Nightly", file: null }], "lite", "cheap");
+  expect(prompt).toContain("- acme/api: ci.yml\n- acme/api: Nightly");
+  expect(prompt).toContain("`router: lite` to `router: cheap`");
+});
+
+test("writes a relay for a job without one, and only the router for one with", () => {
+  const job = (name: string, label: string | null, routed = false) => ({
+    name,
+    label,
+    routed,
+    matrix: false,
+  });
+  const change = workflowChange(
+    [{ workflow: "CI", jobs: [job("build", "macos-15"), job("lint", null, true)] }],
+    "macos",
   );
-  expect(prompt).toContain("- acme/web: CI / build\n- acme/docs: Build / build");
-  expect(prompt).toContain("wait for my OK");
+  expect(change.filter(({ kind }) => kind === "-")).toEqual([
+    { kind: "-", text: "    runs-on: macos-15" },
+  ]);
+  expect(changeText(change)).toBe(`# CI
+jobs:
+  relay-build:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      os: macos
+      router: macos
+
+  build:
+    needs: relay-build
+    runs-on: \${{ needs.relay-build.outputs.runner }}
+
+  relay-lint:
+    uses: relayrunner/actions/.github/workflows/relay.yml@v1
+    with:
+      router: macos`);
 });
 
-test("sizes only jobs the Router can size and init can name", () => {
-  const job = { name: "test", legs: 1, label: "ubuntu-latest", runs: 3, minutes: 2 };
-  expect(sizable(job)).toBe(true);
-  expect(sizable({ ...job, name: "Unit tests" })).toBe(false);
-  expect(sizable({ ...job, legs: 3 })).toBe(false);
-  expect(sizable({ ...job, label: "macos-15" })).toBe(false);
-  expect(sizable({ ...job, label: "ubuntu-24.04-arm" })).toBe(false);
-  expect(sizable({ ...job, label: null })).toBe(false);
+test("points a matrix without a relay to its docs, since its legs can't share one", () => {
+  const api = openRepos(routerSetup(), RELAYS, [], undefined)[0]!;
+  const change = workflowChange(pickedFrom(api, new Set(['["CI","e2e"]'])));
+  expect(change.every(({ kind }) => kind === " ")).toBe(true);
+  expect(changeText(change)).toContain("# e2e is a matrix: https://relayrunner.dev/docs/");
 });
 
-test("spots a repo's first routed run in the workflows it routed", () => {
-  const progress = repoProgress(routerSetup());
-  // acme/app (1) is routed; acme/api (3) isn't yet.
-  expect(firstRouted(progress, 1, null)).not.toBeNull();
-  expect(firstRouted(progress, 1, ["Nope"])).toBeNull();
-  expect(firstRouted(progress, 3, ["CI"])).toBeNull();
+test("keeps the arch and size a job's old label asked for", () => {
+  const shape = (label: string) =>
+    workflowChange([
+      { workflow: "CI", jobs: [{ name: "test", label, routed: false, matrix: false }] },
+    ])
+      .map(({ text }) => text.trim())
+      .filter((text) => /^(os|arch|cpus|router):/.test(text));
+  expect(shape("ubuntu-latest")).toEqual(["os: linux"]);
+  expect(shape("ubuntu-24.04-arm")).toEqual(["os: linux", "arch: arm64"]);
+  expect(shape("blacksmith-8vcpu-ubuntu-2404-arm")).toEqual([
+    "os: linux",
+    "arch: arm64",
+    "cpus: 8",
+  ]);
+  expect(shape("windows-latest")).toEqual(["os: windows"]);
+  expect(shape("macos-15-intel")).toEqual(["os: macos", "arch: x64"]);
 });

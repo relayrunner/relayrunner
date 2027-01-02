@@ -1,16 +1,7 @@
-// Blacksmith measures its allowance in 2-vCPU minutes. Other providers show list
-// usage with no allowance deducted, including House where plan credit is shared.
-export function estimateUsage(
-  total: number,
-  share: number,
-  rate: number,
-  cpus: number,
-  allowance = 0,
-) {
+export function estimateUsage(total: number, share: number, rate: number, free = 0, fee = 0) {
   const routed = Math.round((total * share) / 100);
-  const free = (allowance * 2) / cpus;
   const paid = Math.max(0, routed - free);
-  return { routed, other: total - routed, free, paid, amount: paid * rate };
+  return { routed, other: total - routed, free, paid, amount: fee + paid * rate };
 }
 
 const money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });

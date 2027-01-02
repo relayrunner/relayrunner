@@ -12,32 +12,24 @@ import { BASE_BOOK, labelForShape, listRate, type ProviderId } from "@relayrunne
 import { activeKeys, type RunnerKey } from "@relayrunner/runner-order";
 import {
   groupLanes,
-  isRouted,
   jobOf,
   type Lane,
   MACHINE_SPEED,
   REPOSITORIES,
+  routedBy,
   sampleLanes,
   tally,
 } from "./ledger.ts";
-import { sampleRunnerOrder } from "./router.ts";
+import { sampleLinks, sampleRunnerOrder } from "./router.ts";
 import { linuxPrice } from "./shared.ts";
 
 const DAYS = 30;
 
 export function sampleJobEstimates(repo: string | null, router: string | null): JobEstimates {
   const answer = sampleRunnerOrder(repo, router);
-  const ownOrders = "ownOrders" in answer ? (answer.ownOrders ?? []) : [];
+  const links = sampleLinks();
   const order = activeKeys(answer.order);
-  const lanes = sampleLanes(DAYS).filter(
-    (lane) =>
-      isRouted(lane) &&
-      // The sample's relays ask for no router config, so none has jobs.
-      !router &&
-      (repo
-        ? lane.repository === repo
-        : !ownOrders.some(({ repository }) => repository === lane.repository)),
-  );
+  const lanes = sampleLanes(DAYS).filter((lane) => routedBy(lane, { repo, router, links }));
   const jobs = groupLanes(lanes, jobOf).map(([, each]) => ({
     lanes: each,
     steps: stepsOf(each, order),

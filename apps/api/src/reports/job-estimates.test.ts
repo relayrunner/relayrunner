@@ -150,7 +150,12 @@ describe("job estimates", () => {
     const on = (size: number | null) =>
       estimateJobs({ lanes, ratios: {}, jobs: [job({ inputs })] }, ["modal"], BASE_BOOK, NOW, {
         size: 4,
-        jobs: [{ ...setting, size }],
+        jobs: [
+          { ...setting, pinned: ["github"] },
+          { ...setting, size },
+          // A later workflow file with the same name doesn't override the first auto job.
+          { ...setting, workflowPath: ".github/workflows/other.yml", size: 2 },
+        ],
       }).jobs[0]!.steps.modal!.runner;
     expect(on(8)).toBe("Modal 8 vCPU");
     expect(on(null)).toBe("Modal 4 vCPU");
@@ -525,6 +530,27 @@ describe("GET /workspaces/:id/job-estimates", () => {
     const asked = (await (await testing.call(env, lite, cookie)).json()) as JobEstimates;
     expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
 
+    // A repo linked to it uses its order for every job, and none of them the workspace's.
+    const [{ repositoryId, repositoryFullName }] = await db
+      .select()
+      .from(schema.jobTiming)
+      .where(eq(schema.jobTiming.installationId, 8810))
+      .limit(1);
+    const linked = {
+      workspaceId,
+      repositoryId,
+      repository: repositoryFullName,
+      router: "lite",
+    };
+    await db.insert(schema.repoRouter).values(linked);
+    const names = async (path: string) =>
+      ((await (await testing.call(env, path, cookie)).json()) as JobEstimates).jobs.map(
+        ({ name }) => name,
+      );
+    expect(await names(lite)).toEqual(expect.arrayContaining(["build", "e2e", "nightly"]));
+    expect(await names(`/workspaces/${workspaceId}/job-estimates`)).toEqual([]);
+    await db.delete(schema.repoRouter).where(eq(schema.repoRouter.workspaceId, workspaceId));
+
     const { meta } = await db.run(
       historyQuery(workspaceId, { from: NOW - 30 * DAY_MS, to: NOW }, [8810]),
     );
@@ -556,6 +582,33 @@ describe("GET /workspaces/:id/job-estimates", () => {
     } finally {
       prepare.mockRestore();
     }
+  });
+
+  test("compares runners on jobs without picks, leaving zero medians out of the ratio", async () => {
+    const { workspaceId, cookie, db } = await routedWorkspace("shared-jobs", 8825);
+    const timing = schema.jobTiming;
+    // Build ran on both, but in runs without a relay. Lint finished instantly on both.
+    await db
+      .update(timing)
+      .set({
+        runId: sql`${timing.runId} + 1000000`,
+        machineId: sql`case when ${timing.runnerGroupName} = 'Default' then 'builder' end`,
+      })
+      .where(and(eq(timing.repositoryId, 8825), eq(timing.name, "build")));
+    await db
+      .update(timing)
+      .set({ startedAt: sql`${timing.completedAt}` })
+      .where(and(eq(timing.repositoryId, 8825), eq(timing.name, "lint")));
+    const res = await testing.call(env, `/workspaces/${workspaceId}/job-estimates`, cookie);
+    expect(res.status).toBe(200);
+    const { jobs } = (await res.json()) as JobEstimates;
+    expect(jobs.some(({ name }) => name === "build")).toBe(false);
+    expect(jobs.find(({ name }) => name === "lint")!.steps.github!.ms).toBe(0);
+    expect(jobs.find(({ name }) => name === "e2e")!.steps.machine).toMatchObject({
+      basis: "speed",
+      ms: 8 * MINUTE,
+      sharedJobs: 3,
+    });
   });
 
   // A workspace where e2e's runs had more relays, which got the same runner as its own.

@@ -4,23 +4,95 @@
     {
       "name": "Developer",
       "feeUsd": 20,
-      "included": "2,000 min a month"
+      "included": "2,000 min a month",
+      "allowances": [
+        {
+          "minutes": 2000,
+          "unit": "price",
+          "every": "month",
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "2,000 GitHub Actions minutes"
+            },
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "GitHub Actions Runners 2,000 minutes 20,000 minutes $0.006 / minute"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "Unlimited concurrency"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Startup",
       "feeUsd": 200,
-      "included": "20,000 min a month"
+      "included": "20,000 min a month",
+      "allowances": [
+        {
+          "minutes": 20000,
+          "unit": "price",
+          "every": "month",
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "20,000 GitHub Actions minutes"
+            },
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "GitHub Actions Runners 2,000 minutes 20,000 minutes $0.006 / minute"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "Unlimited concurrency"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Business",
       "feeUsd": null,
-      "included": "Custom"
+      "included": "Custom",
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://depot.dev/pricing",
+              "text": "Unlimited concurrency"
+            }
+          ]
+        }
+      ]
     }
   ],
-  "note": "No free tier: paid plans start with a 7-day trial, and minutes come only with a plan. Developer is for 1 user. Concurrency is unlimited on every plan.",
+  "note": "No free tier: paid plans start with a 7-day trial, and minutes come only with a plan. Developer is for 1 user.",
   "platforms": ["x64", "arm", "mac", "win"],
   "connectUrl": "https://depot.dev/sign-up",
   "trialDays": 7,
   "source": "https://depot.dev/pricing",
-  "checked": "2026-12-17"
+  "checked": "2027-01-01"
 }

@@ -1242,14 +1242,35 @@ describe("Router: jobs wait for a full machine", () => {
     const skipped = { step: "github", skipped: [{ key: "boat", reason: "public_repo" }] };
     expect(await router.route(hosted(1))).toMatchObject(skipped);
     await connect("boat");
-    const readAccount = vi
-      .spyOn(boat, "readAccount")
-      .mockResolvedValue({ publicRepos: { allowPublicRepos: true, publicRepoUsers: [] } });
+    const readAccount = vi.spyOn(boat, "readAccount").mockResolvedValue({
+      publicRepos: { allowPublicRepos: true, publicRepoUsers: [] },
+      blockedSizes: [],
+    });
     const connected = new Router(state.ctx as never, env);
     expect(await connected.route(hosted(2))).toMatchObject({ step: "boat" });
     readAccount.mockRejectedValue(new Error("503"));
     const fresh = new Router(state.ctx as never, env);
     expect(await fresh.route(hosted(3))).toMatchObject(skipped);
+    readAccount.mockRestore();
+  });
+
+  test("a Boat step passes on a job of a size the account's plan doesn't include", async () => {
+    await env.DB.prepare("update workspace set runner_order = ?1")
+      .bind(JSON.stringify({ steps: [{ key: "boat" }, { key: "github" }] }))
+      .run();
+    await connect("boat");
+    const readAccount = vi
+      .spyOn(boat, "readAccount")
+      .mockResolvedValue({ publicRepos: null, blockedSizes: ["large", "xlarge"] });
+    const on = (runId: number, label: string) => ({
+      ...job(runId),
+      ...relayInputs({ boat: [label], github: ["ubuntu-latest"] }),
+    });
+    expect(await router.route(on(1, "boat-large"))).toMatchObject({
+      step: "github",
+      skipped: [{ key: "boat", reason: "provider_held", held: { reason: "size_needs_plan" } }],
+    });
+    expect(await router.route(on(2, "boat"))).toMatchObject({ step: "boat", runner: "boat" });
     readAccount.mockRestore();
   });
 
@@ -3215,6 +3236,27 @@ describe("Router: hosted providers that can't see the repo", () => {
       skipped: [],
       ownOrder: true,
     });
+  });
+
+  test("a repo linked to a router config walks it, unless its relay names another", async () => {
+    const now = Date.now();
+    const config = `insert into router_config (workspace_id, name, runner_order, updated_at) values ('w1', ?1, ?2, ?3)`;
+    await env.DB.batch([
+      env.DB.prepare(config).bind("two", '{"steps":[{"key":"github"}]}', now),
+      env.DB.prepare(config).bind("free", '{"steps":[{"key":"groundbox"}]}', now),
+      env.DB.prepare(
+        `insert into repo_router (workspace_id, repository_id, repository, router) values ('w1', 2, 'acme/two', 'two')`,
+      ),
+    ]);
+    const linked = await router.route({ ...groundboxJob, repositoryId: 2 });
+    expect(linked).toMatchObject({ runner: "ubuntu-latest", router: "two" });
+    // Its relay named no router.
+    expect(linked.ownOrder).toBe(true);
+    expect(await router.route({ ...groundboxJob, repositoryId: 2, router: "free" })).toMatchObject({
+      runner: "groundbox-2vcpu",
+      router: "free",
+    });
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
   });
 
   test("a relay that names an order walks it over the repo's own, and fails on a name not kept", async () => {

@@ -1,21 +1,17 @@
 // What each routed job should take and cost on every step of a runner order
 // (GET /api/workspaces/:id/job-estimates, apps/api/src/reports/job-estimates.ts).
 import type { JobEstimates, OrderAlternative, StepEstimate } from "@relayrunner/api-types";
-import { RUNNER_LABELS, type RunnerKey } from "@relayrunner/runner-order";
+import { RUNNER_LABELS } from "@relayrunner/runner-order";
 import { api } from "@/lib/api";
 import { clock, plural } from "@/lib/job-times";
 import { pageQuery } from "@/lib/query";
 import type { OrderTarget } from "@/lib/runner-order";
 import { exact } from "@/lib/utils";
 
-/** The estimates for an order, read again once a saved change moves, adds or removes one of `steps`. */
-export const jobEstimatesQuery = (
-  workspaceId: string,
-  { repo, router }: OrderTarget,
-  steps: RunnerKey[],
-) => {
+/** The API resolves the saved order itself. Saving an edit invalidates this query with the order. */
+export const jobEstimatesQuery = (workspaceId: string, { repo, router }: OrderTarget) => {
   const query = new URLSearchParams({ ...(repo && { repo }), ...(router && { router }) });
-  return pageQuery(["job-estimates", workspaceId, repo, router, steps], () =>
+  return pageQuery(["job-estimates", workspaceId, repo, router], () =>
     api<JobEstimates>(`/workspaces/${encodeURIComponent(workspaceId)}/job-estimates?${query}`),
   );
 };

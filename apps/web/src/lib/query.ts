@@ -3,6 +3,7 @@
 // or panel come back to shows what it read last, and two parts asking for the same thing share one
 // request.
 import {
+  type EnsureQueryDataOptions,
   type InfiniteData,
   infiniteQueryOptions,
   keepPreviousData,
@@ -43,7 +44,7 @@ export function pageQuery<T>(queryKey: QueryKey, queryFn: () => Promise<T>) {
  * For a route's loader: the cached report at once (refreshed behind when it's stale), or the first
  * load. A hover preloads it the same way.
  */
-export function loadPage<T>(options: ReturnType<typeof pageQuery<T>>) {
+export function loadPage<T, K extends QueryKey>(options: EnsureQueryDataOptions<T, Error, T, K>) {
   return queryClient.ensureQueryData({ ...options, revalidateIfStale: true });
 }
 

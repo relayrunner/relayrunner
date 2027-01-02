@@ -253,9 +253,70 @@ export const PricesManifest = z
 
 const platform = z.enum(["x64", "arm", "mac", "win"]);
 
+const Quotes = z
+  .array(
+    z
+      .object({
+        page: url.describe("The provider's own page that says it."),
+        text: z.string().min(1).describe("Its words, copied exactly and kept to a sentence."),
+      })
+      .strict(),
+  )
+  .min(1)
+  .describe("The provider's sentences that say so. Every number given has to be in one of them.");
+
+/** One limit on a plan, as the provider publishes it for a customer's own account. */
+const Cap = z
+  .object({
+    of: z
+      .enum(["vcpus", "jobs", "jobHours", "jobVcpus", "hoursPerDay"])
+      .describe(
+        "`vcpus` and `jobs`: how many run at once. `jobHours`: the longest a job runs. `jobVcpus`: the biggest runner. `hoursPerDay`: run time a day.",
+      ),
+    max: z
+      .number()
+      .positive()
+      .nullable()
+      .describe("What a new account on the plan gets, or null when the provider says no limit."),
+    past: z
+      .enum(["wait", "refuse", "bill", "stop"])
+      .optional()
+      .describe(
+        "What happens past it: the job waits, is refused, runs at an extra charge, or is stopped. Left out when the provider doesn't say.",
+      ),
+    higher: z
+      .array(
+        z
+          .object({
+            max: z.number().positive(),
+            when: z.string().describe("How an account gets it, such as `after a $50 top-up`."),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional()
+      .describe("The bigger numbers an account on the same plan can reach, lowest first."),
+    platforms: z
+      .array(platform)
+      .min(1)
+      .optional()
+      .describe("The systems it covers, when not every one."),
+    quotes: Quotes,
+  })
+  .strict()
+  .refine((cap) => cap.max !== null || (cap.past === undefined && cap.higher === undefined), {
+    message: "No limit (`max: null`) has nothing past it and nothing higher.",
+  })
+  .refine(
+    ({ max, higher = [] }) =>
+      higher.every((step, i) => step.max > (i ? higher[i - 1]!.max : (max ?? 0))),
+    { message: "`higher` goes up from `max`.", path: ["higher"] },
+  );
+
 /**
- * What a plan includes each month that pays for jobs before the provider bills: minutes, or a
- * dollar credit. The Overview takes it off jobs' list price, the month's first jobs first.
+ * What a plan includes that pays for jobs before the provider bills: minutes, or a dollar credit,
+ * each month or once. The Overview takes the monthly ones off jobs' list price, the month's first
+ * jobs first.
  */
 const Allowance = z
   .object({
@@ -277,6 +338,19 @@ const Allowance = z
       .describe(
         "Systems whose minutes use it faster than `unit` counts, and by how much: `win: 2` for a Windows minute that uses twice its 2 vCPU minutes.",
       ),
+    every: z
+      .enum(["month", "once"])
+      .optional()
+      .describe("Whether it comes back each month or is given once. Left out, each month."),
+    card: z.boolean().optional().describe("Whether an account needs a card to get it."),
+    for: z.string().optional().describe("Who gets it, when not everyone on the plan."),
+    past: z
+      .enum(["wait", "refuse", "bill"])
+      .optional()
+      .describe(
+        "What happens to jobs once it's used up, for an account that has added no other money. Left out when the provider doesn't say.",
+      ),
+    quotes: Quotes.optional(),
   })
   .strict()
   .refine((a) => (a.minutes === undefined) !== (a.usd === undefined), {
@@ -303,7 +377,15 @@ export const PlansManifest = z
               .describe(
                 "`included` as numbers, for what RelayRunner counts. Several when systems have their own.",
               ),
-            limits: z.string().optional(),
+            caps: z
+              .array(Cap)
+              .min(1)
+              .optional()
+              .describe("The plan's limits as numbers. Its card's limits are written from these."),
+            limits: z
+              .string()
+              .optional()
+              .describe("The limits `caps` doesn't hold, in words, such as repos or seats."),
             trial: z.boolean().optional(),
           })
           .strict(),

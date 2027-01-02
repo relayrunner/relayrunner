@@ -1,9 +1,16 @@
-import { DEFAULT_RUNNER_ORDER } from "@relayrunner/runner-order";
+import { readFileSync } from "node:fs";
+import { DEFAULT_RUNNER_ORDER, type RunnerOrder } from "@relayrunner/runner-order";
 import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import { createDb, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
-import { jobRunnerOrder, presentRunnerOrder, resolveRunnerOrder } from "./runner-orders.ts";
+import {
+  jobRunnerOrder,
+  listRouterConfigs,
+  presentRunnerOrder,
+  resolveRunnerOrder,
+  saveRouterConfig,
+} from "./runner-orders.ts";
 import * as testing from "../testing.ts";
 
 // Who can push to which repo on GitHub, by repo full name and GitHub user id.
@@ -203,85 +210,214 @@ describe("a repo's own order through the API", () => {
         .all<{ type: string; data: string }>()
     ).results.map((row) => ({ type: row.type, data: JSON.parse(row.data) }));
 
-  test("a repo gets its own order, keeps it through workspace changes, and goes back", async () => {
-    const { workspace, owner, repos, order } = await setup();
-    const [api, web] = repos;
+  /** An order a repo already had, as saved before router configs took their place. */
+  const giveOwn = (
+    workspaceId: string,
+    repo: { id: number; fullName: string },
+    steps: RunnerOrder["steps"],
+  ) =>
+    createDb(env.DB)
+      .insert(schema.repoRunnerOrder)
+      .values({
+        workspaceId,
+        repositoryId: repo.id,
+        repository: repo.fullName,
+        runnerOrder: JSON.stringify({ steps }),
+        updatedAt: new Date(),
+      });
 
-    // Inherited: the workspace's order, in its scope.
-    const inherited = (await (await send(order(api.fullName), owner, "GET")).json()) as {
-      version: string;
-    };
-    expect(inherited).toMatchObject({
+  test("a repo on the workspace's order gets none of its own", async () => {
+    const { workspace, owner, repos, order } = await setup();
+    const path = order(repos[0].fullName);
+    expect(await (await send(path, owner, "GET")).json()).toMatchObject({
       order: DEFAULT_RUNNER_ORDER,
       scope: "workspace",
-      repository: api.fullName,
-      canEdit: true,
+      repository: repos[0].fullName,
+      canEdit: false,
     });
-
-    // Taking the workspace's steps as its own still saves them.
-    const copied = await send(order(api.fullName.toUpperCase()), owner, "PUT", {
-      ...DEFAULT_RUNNER_ORDER,
-      version: inherited.version,
+    const refused = await send(path, owner, "PUT", { steps: [{ key: "github" }] });
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "INVALID_REQUEST", message: expect.stringContaining("router: lite") },
     });
-    expect(copied.status).toBe(200);
-    expect(await copied.json()).toMatchObject({ scope: "repository", repository: api.fullName });
-
-    const steps = [{ key: "github" }];
-    expect((await send(order(api.fullName), owner, "PUT", { steps })).status).toBe(200);
-    // The workspace's order changes; the repo keeps its own, and the other repo follows.
-    expect((await send(order(), owner, "PUT", { steps: [{ key: "machine" }] })).status).toBe(200);
-    expect(await (await send(order(api.fullName), owner, "GET")).json()).toMatchObject({
-      order: { steps },
-      scope: "repository",
-    });
-    expect(await (await send(order(web.fullName), owner, "GET")).json()).toMatchObject({
-      order: { steps: [{ key: "machine" }] },
-      scope: "workspace",
-    });
-    expect(await (await send(order(), owner, "GET")).json()).toMatchObject({
-      scope: "workspace",
-      ownOrders: [{ repositoryId: api.id, repository: api.fullName }],
-    });
-
-    const back = await send(order(api.fullName), owner, "DELETE");
-    expect(back.status).toBe(200);
-    expect(await back.json()).toMatchObject({
-      order: { steps: [{ key: "machine" }] },
-      scope: "workspace",
-      previous: { steps },
-    });
-    expect(await (await send(order(), owner, "GET")).json()).toMatchObject({ ownOrders: [] });
-    // Again: nothing to remove, nothing logged.
-    expect((await send(order(api.fullName), owner, "DELETE")).status).toBe(200);
-
-    expect(await events(workspace.id)).toEqual([
-      {
-        type: "settings.runner_order",
-        data: expect.objectContaining({
-          repository: api.fullName,
-          steps: DEFAULT_RUNNER_ORDER.steps,
-        }),
-      },
-      {
-        type: "settings.runner_order",
-        data: expect.objectContaining({ repository: api.fullName, steps }),
-      },
-      {
-        type: "settings.runner_order",
-        data: expect.not.objectContaining({ repository: expect.anything() }),
-      },
-      {
-        type: "settings.runner_order_removed",
-        data: expect.objectContaining({ repository: api.fullName }),
-      },
-    ]);
+    expect(await (await send(path, owner, "GET")).json()).toMatchObject({ scope: "workspace" });
+    expect(await events(workspace.id)).toEqual([]);
   });
 
-  test("anyone who can push to a repo may set its order, but not the workspace's", async () => {
+  test("a linked repo walks its router config, whose order changes for every repo on it", async () => {
+    const { workspace, owner, repos, order } = await setup();
+    const [api, web] = repos;
+    const db = createDb(env.DB);
+    const steps = [{ key: "github" as const }];
+    await giveOwn(workspace.id, api, [{ key: "machine" }]);
+    await db.insert(schema.routerConfig).values({
+      workspaceId: workspace.id,
+      name: "api",
+      runnerOrder: JSON.stringify({ steps }),
+      updatedAt: new Date(),
+    });
+    await db.insert(schema.repoRouter).values(
+      repos.map((repo) => ({
+        workspaceId: workspace.id,
+        repositoryId: repo.id,
+        repository: repo.fullName,
+        router: "api",
+      })),
+    );
+
+    // The link wins over the order it replaced.
+    const read = (await (await send(order(api.fullName), owner, "GET")).json()) as {
+      version: string;
+    };
+    expect(read).toMatchObject({
+      order: { steps },
+      scope: "repository",
+      router: "api",
+      canEdit: true,
+    });
+    expect(await jobRunnerOrder(db, workspace.id, api.id)).toMatchObject({ name: "api" });
+    expect(await (await send(order(), owner, "GET")).json()).toMatchObject({
+      ownOrders: [
+        { repositoryId: api.id, repository: api.fullName, router: "api" },
+        { repositoryId: web.id, repository: web.fullName, router: "api" },
+      ],
+    });
+
+    // An older CLI saves it by the repo's name. Someone who can only push to the repo can't.
+    const member = await testing.joinWorkspace(env, workspace.id, "member");
+    pushers.set(api.fullName, new Set([member.githubId]));
+    const next = { steps: [{ key: "depot" }], version: read.version };
+    expect((await send(order(api.fullName), member.cookie, "PUT", next)).status).toBe(403);
+    const saved = await send(order(api.fullName), owner, "PUT", next);
+    expect(await saved.json()).toMatchObject({ scope: "repository", router: "api" });
+    expect(await resolveRunnerOrder(db, workspace.id, web.id)).toMatchObject({
+      order: { steps: next.steps },
+    });
+
+    // The config stays while a repo uses it. A repo taken off it walks the workspace's order, not
+    // the one it had before.
+    const config = `/workspaces/${workspace.id}/runner-order?router=api`;
+    const kept = await send(config, owner, "DELETE");
+    expect(kept.status).toBe(400);
+    expect(await kept.json()).toMatchObject({
+      error: { message: expect.stringContaining(api.fullName) },
+    });
+    for (const repo of repos)
+      expect(await (await send(order(repo.fullName), owner, "DELETE")).json()).toMatchObject({
+        scope: "workspace",
+        previous: { steps: next.steps },
+      });
+    expect(await resolveRunnerOrder(db, workspace.id, api.id)).toMatchObject({
+      scope: "workspace",
+    });
+    expect((await send(config, owner, "DELETE")).status).toBe(200);
+  });
+
+  test("the migration turns each repo's order into a named router config, and shares equal ones", async () => {
+    const { workspace, owner } = await setup();
+    const db = createDb(env.DB);
+    const spendLimit = { usd: 10 };
+    const limit = { percent: 100 };
+    const off = { skipped: true as const };
+    const orders: [name: string | undefined, RunnerOrder["steps"]][] = [
+      ["self-hosted-only", [{ key: "machine" }, { key: "github", ...off }]],
+      ["github-only", [{ key: "github" }]],
+      [
+        "boat-backup",
+        [{ key: "depot", ...off }, { key: "machine" }, { key: "github" }, { key: "boat" }],
+      ],
+      ["github-backup", [{ key: "machine" }, { key: "github" }]],
+      [
+        "self-hosted-first",
+        [
+          { key: "machine", runners: "shared" },
+          { key: "machine", runners: "personal" },
+          { key: "blacksmith" },
+        ],
+      ],
+      [
+        "github-first-capped",
+        [{ key: "github" }, { key: "machine" }, { key: "depot", spendLimit }],
+      ],
+      ["github-first", [{ key: "github" }, { key: "machine" }]],
+      ["github-first-3", [{ key: "github" }, { key: "machine" }, { key: "boat", spendLimit }]],
+      [
+        "cloud-only",
+        [
+          { key: "github", limit },
+          { key: "blacksmith", spendLimit },
+        ],
+      ],
+      [
+        "free-clouds",
+        [
+          { key: "groundbox", limit },
+          { key: "checklane", limit },
+        ],
+      ],
+      ["avrea-first", [{ key: "avrea", limit }, { key: "runloft" }]],
+      ["github-only", [{ key: "github" }]],
+      // A config already has this one's order.
+      ["mine", [{ key: "boat" }]],
+      // And these would take a name that's in use, so they keep their own.
+      [undefined, [{ key: "depot" }]],
+      [undefined, [{ key: "runloft" }, { key: "machine" }]],
+    ];
+    for (const [i, [, steps]] of orders.entries())
+      await giveOwn(workspace.id, { id: i + 1, fullName: `acme/repo-${i}` }, steps);
+    const config = { workspaceId: workspace.id, updatedAt: new Date() };
+    await db.insert(schema.routerConfig).values([
+      { ...config, name: "depot-only", runnerOrder: "{}" },
+      { ...config, name: "runloft-first", runnerOrder: "{}" },
+      { ...config, name: "mine", runnerOrder: JSON.stringify({ steps: [{ key: "boat" }] }) },
+    ]);
+    const read = () =>
+      Promise.all(orders.map((_, i) => resolveRunnerOrder(db, workspace.id, i + 1)));
+    const before = await read();
+
+    const sql = readFileSync(
+      new URL("../../migrations/20270123000000_repo_router.sql", import.meta.url),
+      "utf8",
+    );
+    for (const statement of sql.split("--> statement-breakpoint").slice(1))
+      await env.DB.prepare(statement).run();
+
+    const after = await read();
+    expect(after.map(({ name }) => name)).toEqual(orders.map(([name]) => name));
+    expect(after.map(({ order }) => order)).toEqual(before.map(({ order }) => order));
+    expect(await listRouterConfigs(db, workspace.id)).toHaveLength(14);
+
+    // A rename keeps the repos on it.
+    const path = `/workspaces/${workspace.id}/runner-order?router=github-only`;
+    expect((await send(path, owner, "PATCH", { name: "free" })).status).toBe(200);
+    expect(await resolveRunnerOrder(db, workspace.id, 2)).toMatchObject({ name: "free" });
+    expect(await resolveRunnerOrder(db, workspace.id, 12)).toMatchObject({ name: "free" });
+  });
+
+  test("before the migration has run, repos walk the orders they have", async () => {
+    const { workspace, owner, repos, order } = await setup();
+    await giveOwn(workspace.id, repos[0], [{ key: "github" }]);
+    await env.DB.prepare("alter table repo_router rename to repo_router_later").run();
+    try {
+      expect(await (await send(order(repos[0].fullName), owner, "GET")).json()).toMatchObject({
+        order: { steps: [{ key: "github" }] },
+        scope: "repository",
+      });
+      expect(await (await send(order(), owner, "GET")).json()).toMatchObject({
+        ownOrders: [{ repository: repos[0].fullName }],
+      });
+      expect((await send(order(repos[0].fullName), owner, "DELETE")).status).toBe(200);
+    } finally {
+      await env.DB.prepare("alter table repo_router_later rename to repo_router").run();
+    }
+  });
+
+  test("anyone who can push to a repo may change an order it still has, but not the workspace's", async () => {
     const { workspace, repos, order } = await setup();
     const [api, web] = repos;
     const member = await testing.joinWorkspace(env, workspace.id, "member");
     pushers.set(api.fullName, new Set([member.githubId]));
+    for (const repo of repos) await giveOwn(workspace.id, repo, [{ key: "machine" }]);
     const steps = [{ key: "github" }];
     const read = async (repo: string) =>
       ((await (await send(order(repo), member.cookie, "GET")).json()) as { canEdit: boolean })
@@ -300,6 +436,7 @@ describe("a repo's own order through the API", () => {
 
   test("a cap or rule the provider doesn't take is refused, not dropped", async () => {
     const { workspace, owner, repos, order } = await setup();
+    await giveOwn(workspace.id, repos[0], [{ key: "github" }]);
     for (const [path, steps, field] of [
       [order(), [{ key: "depot", limit: { percent: 80 } }], "limit"],
       [order(repos[0].fullName), [{ key: "machine", spendLimit: { usd: 5 } }], "spendLimit"],
@@ -397,7 +534,7 @@ describe("router configs through the API", () => {
     };
     expect(read).toMatchObject({ order: { steps }, scope: "router", name: "lite", canEdit: false });
     expect(await (await send(order(), member.cookie, "GET")).json()).toMatchObject({
-      routerConfigs: [{ name: "lite" }],
+      routerConfigs: [{ name: "lite", order: { steps } }],
     });
     // Members can't change it; an owner can, from the version read.
     expect((await send(order("lite"), member.cookie, "PUT", { steps })).status).toBe(403);
@@ -429,6 +566,60 @@ describe("router configs through the API", () => {
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite", steps }) },
       { type: "settings.runner_order", data: expect.objectContaining({ router: "lite" }) },
       { type: "settings.runner_order_removed", data: expect.objectContaining({ router: "lite" }) },
+    ]);
+  });
+
+  test("an owner renames a router config, and its old name stops working", async () => {
+    const { cookie } = await testing.signIn(env);
+    const { workspace, cookie: owner } = await testing.createWorkspace(
+      env,
+      cookie,
+      "Renamed",
+      `renamed-${crypto.randomUUID().slice(0, 8)}`,
+    );
+    const id = workspace.id;
+    const db = createDb(env.DB);
+    const order = (name: string) => `/workspaces/${id}/runner-order?router=${name}`;
+    const rename = (from: string, to: unknown, jar = owner) =>
+      send(order(from), jar, "PATCH", { name: to });
+    const member = await testing.joinWorkspace(env, id, "member");
+    const steps = [{ key: "github" }];
+    for (const name of ["lite", "heavy"]) await send(order(name), owner, "PUT", { steps });
+
+    expect((await rename("lite", "free", member.cookie)).status).toBe(403);
+    expect((await rename("lite", "Not a name")).status).toBe(400);
+    expect((await rename("lite", "heavy")).status).toBe(400);
+    expect((await rename("gone", "free")).status).toBe(404);
+
+    const renamed = await rename("lite", "free");
+    expect(await renamed.json()).toEqual({ router: "free", previous: "lite" });
+    expect(await jobRunnerOrder(db, id, 42, "free")).toMatchObject({
+      name: "free",
+      order: { steps },
+    });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
+    const listed = await send(`/workspaces/${id}/runner-order`, member.cookie, "GET");
+    expect(await listed.json()).toMatchObject({
+      routerConfigs: [{ name: "free" }, { name: "heavy" }],
+    });
+
+    // A save that read the config before it was renamed is refused, and doesn't bring the old name back.
+    await expect(
+      saveRouterConfig(db, id, "lite", JSON.stringify({ steps }), "user", true),
+    ).rejects.toMatchObject({ code: "RUNNER_ORDER_CHANGED" });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
+
+    // The old name is free for another one.
+    expect((await rename("heavy", "lite")).status).toBe(200);
+
+    const { results } = await env.DB.prepare(
+      "select data from activity_event where workspace_id = ? and type = 'settings.router_renamed' order by id",
+    )
+      .bind(id)
+      .all<{ data: string }>();
+    expect(results.map(({ data }) => JSON.parse(data))).toMatchObject([
+      { from: "lite", router: "free" },
+      { from: "heavy", router: "lite" },
     ]);
   });
 });

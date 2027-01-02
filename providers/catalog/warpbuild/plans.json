@@ -4,18 +4,41 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "$10 credit at sign-up"
+      "included": "$10 credit at sign-up",
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://www.warpbuild.com/pricing",
+              "text": "macOS concurrency is unlimited, with no plan-level caps on generally available Linux and Windows runners"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Enterprise",
       "feeUsd": null,
-      "included": "Custom"
+      "included": "Custom",
+      "caps": [
+        {
+          "of": "jobs",
+          "max": null,
+          "quotes": [
+            {
+              "page": "https://www.warpbuild.com/pricing",
+              "text": "macOS concurrency is unlimited, with no plan-level caps on generally available Linux and Windows runners"
+            }
+          ]
+        }
+      ]
     }
   ],
-  "note": "Job concurrency is unlimited.",
   "platforms": ["x64", "arm", "mac", "win"],
   "connectUrl": "https://app.warpbuild.com",
   "free": "$10 once, at sign-up",
   "source": "https://www.warpbuild.com/pricing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

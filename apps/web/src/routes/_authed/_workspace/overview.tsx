@@ -8,7 +8,9 @@ import { Headlines, HeadlinesPending, Trends, TrendsPending } from "@/features/o
 import { UnroutableWarning } from "@/features/overview/unroutable-warning";
 import { OverviewWorkspacePicker } from "@/features/overview/workspace-picker";
 import { requireFlagRoute } from "@/lib/flags";
+import { machinesQuery } from "@/lib/machines";
 import { getOverview, getOverviewSignals } from "@/lib/overview";
+import { runningNowQuery, unroutableQuery } from "@/lib/overview-panels";
 import { pageQuery, queryClient, useLoadingReport } from "@/lib/query";
 import { isOperator } from "@/lib/roles";
 import { type RangeSearch, rangeSearch, textParam, useSetSearch } from "@/lib/search-params";
@@ -29,7 +31,15 @@ const signalsQuery = (range: TimeRange, workspace: string | undefined) =>
   );
 
 export const Route = createFileRoute("/_authed/_workspace/overview")({
-  beforeLoad: requireFlagRoute("overview"),
+  beforeLoad: ({ context, search, cause }) => {
+    requireFlagRoute("overview")({ context });
+    // These panels belong to the active workspace only. A range change or a hover
+    // shouldn't ask GitHub for machine status.
+    if (cause !== "enter" || pickedWorkspace(context.user, search)) return;
+    void queryClient.prefetchQuery(runningNowQuery);
+    void queryClient.prefetchQuery(machinesQuery);
+    void queryClient.prefetchQuery(unroutableQuery(context.current.workspace.id));
+  },
   validateSearch: (search: Record<string, unknown>): OverviewSearch => ({
     ...ranges.validateSearch(search),
     workspace: textParam(search.workspace),
@@ -93,7 +103,8 @@ function OverviewPage() {
           This is another workspace's Overview. Links to other pages open your own workspace.
         </p>
       )}
-      {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
+      {/* Keep the query mounted so returning to "Yours" re-enables it and refreshes the warning. */}
+      <UnroutableWarning workspaceId={current.workspace.id} enabled={!workspace} />
       {!workspace && (
         <SectionBoundary>
           <RunningNow />
