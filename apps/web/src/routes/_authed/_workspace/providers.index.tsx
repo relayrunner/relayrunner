@@ -11,7 +11,7 @@ import { balanceQuery, balanceText } from "@/lib/usage-methods";
 import { OptionPicker, TimeRangePicker } from "@/components/range-picker";
 import { Legend, StackedBars, useSeriesPick } from "@/components/stacked-bars";
 import { useHistoryDrill } from "@/lib/history-link";
-import { loadPage, pageQuery, usePageReport } from "@/lib/query";
+import { pageQuery, queryClient, useLoadingReport } from "@/lib/query";
 import { DAY_MS } from "@/lib/job-times";
 import { providerColors } from "@/lib/provider-colors";
 import { useProviderApps } from "@/lib/provider-apps";
@@ -84,7 +84,7 @@ export const Route = createFileRoute("/_authed/_workspace/providers/")({
   validateSearch,
   loader: ({ location }) => {
     const search = validateSearch(location.search);
-    return loadPage(overviewQuery(rangeOf(search), perOf(search)));
+    void queryClient.prefetchQuery(overviewQuery(rangeOf(search), perOf(search)));
   },
   // A new range loads in the page, keeping the last one up meanwhile.
   shouldReload: ({ cause }) => cause !== "stay",
@@ -99,7 +99,7 @@ function ProvidersPage() {
   const range = rangeOf(search);
   const per = perOf(search);
   const setSearch = useSetSearch<ProvidersSearch>();
-  const { report: overview } = usePageReport(overviewQuery(range, per), Route.useLoaderData());
+  const overview = useLoadingReport(overviewQuery(range, per));
   const { current, user } = Route.useRouteContext();
   const installed = useProviderApps(current.workspace.id);
   const { setup } = useProviderSetup(current.workspace.id);
@@ -109,7 +109,7 @@ function ProvidersPage() {
     () =>
       new Set<string>([
         ...(installed ?? []),
-        ...overview.providers.map((p) => p.provider),
+        ...(overview?.providers.map((p) => p.provider) ?? []),
         // Modal connects with a token, not a GitHub App.
         ...(setup?.modal?.connected ? ["modal"] : []),
       ]),
@@ -134,7 +134,7 @@ function ProvidersPage() {
         return { on, set };
       }
     : undefined;
-  const ranOn = useMemo(() => new Set(overview.providers.map((p) => p.provider)), [overview]);
+  const ranOn = useMemo(() => new Set(overview?.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
     setSearch(toSearch(next));
@@ -152,7 +152,13 @@ function ProvidersPage() {
             <h2 className="font-semibold">In use</h2>
             <TimeRangePicker {...PROVIDER_RANGES} value={range} onChange={chooseRange} />
           </div>
-          {overview.providers.length === 0 ? (
+          {!overview ? (
+            <div
+              aria-busy
+              aria-label="Loading billed minutes"
+              className="h-72 animate-pulse rounded-xl border bg-card"
+            />
+          ) : overview.providers.length === 0 ? (
             <p className="rounded-xl border border-dashed bg-card px-4 py-6 text-sm text-muted-foreground">
               No jobs in this workspace ran on a provider in {rangePhrase(range)}.
             </p>
@@ -187,28 +193,41 @@ function ProvidersPage() {
               </span>
             )}
           </div>
-          <SectionBoundary>
-            <HostedRunnersTable
-              connected={connected}
-              extra={modalOn ? MODAL_ROW : undefined}
-              methods={methods}
-              operator={isOperator(user)}
-              status={
-                setup &&
-                ((id) => <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />)
-              }
+          {/* The report tells us which providers ran jobs even when GitHub can't list their apps. */}
+          {overview ? (
+            <SectionBoundary>
+              <HostedRunnersTable
+                connected={connected}
+                extra={modalOn ? MODAL_ROW : undefined}
+                methods={methods}
+                operator={isOperator(user)}
+                status={
+                  setup &&
+                  ((id) => (
+                    <SetupChip provider={id} status={setupStatus(setup, id, ranOn.has(id))} />
+                  ))
+                }
+              />
+            </SectionBoundary>
+          ) : (
+            <div
+              aria-busy
+              aria-label="Loading runner clouds"
+              className="h-72 animate-pulse rounded-xl border bg-card"
             />
-          </SectionBoundary>
+          )}
         </div>
 
-        <p className="max-w-3xl text-xs text-muted-foreground">
-          Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
-          cheapest plan for real CI. Your own machines are on{" "}
-          <Link to="/runners" className="underline">
-            Runners
-          </Link>
-          .
-        </p>
+        {overview && (
+          <p className="max-w-3xl text-xs text-muted-foreground">
+            Prices are list prices, checked {overview.pricesChecked}. Plan is each runner cloud's
+            cheapest plan for real CI. Your own machines are on{" "}
+            <Link to="/runners" className="underline">
+              Runners
+            </Link>
+            .
+          </p>
+        )}
       </div>
     </section>
   );
