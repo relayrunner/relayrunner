@@ -42,15 +42,15 @@ describe("a limit in minutes", () => {
   test("reads as the minutes it stops at, and the bar ends there", () => {
     expect(usage({ key: "github", limit: { percent: 100 } })).toMatchObject({
       used: "1,200",
-      limit: "3,000 min",
+      limit: "3,000 min/mo",
       bar: { used: 1200, of: 3000 },
     });
     expect(usage({ key: "github", limit: { percent: 80 } })).toMatchObject({
-      limit: "2,400 min",
+      limit: "2,400 min/mo",
       bar: { of: 2400 },
     });
     expect(usage({ key: "github", limit: { percent: 100, minutes: 1500 } })).toMatchObject({
-      limit: "1,500 min",
+      limit: "1,500 min/mo",
       bar: { of: 1500 },
     });
   });
@@ -69,11 +69,13 @@ test("a dollar limit counts dollars", () => {
   const step: RunnerStep = { key: "ubicloud", spendLimit: { usd: 50 } };
   expect(usage(step, { month: { ubicloud: 12.4 } })).toMatchObject({
     used: "$12.40",
-    limit: "$50",
+    limit: "$50/mo",
     bar: { used: 12.4, of: 50 },
   });
+  const once: RunnerStep = { key: "ubicloud", spendLimit: { usd: 50, once: true } };
+  expect(usage(once)).toMatchObject({ limit: "$50 total" });
   // Spend that couldn't be read isn't $0.
-  expect(usage(step)).toMatchObject({ used: null, bar: null, limit: "$50" });
+  expect(usage(step)).toMatchObject({ used: null, bar: null, limit: "$50/mo" });
 });
 
 describe("no limit", () => {
