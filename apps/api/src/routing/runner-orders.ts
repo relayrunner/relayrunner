@@ -58,7 +58,6 @@ export function balanceTestProvider(name: string | null | undefined): string | n
 
 const own = schema.repoRunnerOrder;
 const named = schema.routerConfig;
-const alias = schema.routerAlias;
 const link = schema.repoRouter;
 
 /** A repository's own order that no router config has replaced. */
@@ -103,41 +102,19 @@ export async function jobRunnerOrder(
   return (valid && (await routerConfigOrder(db, workspaceId, valid))) || { missing: name };
 }
 
-/**
- * The order of the router config that has this name, or had it before a rename, or null when the
- * workspace has none. `name` in the answer is the one it has now.
- */
+/** A router config's order, or null when the workspace has none by that name. */
 export async function routerConfigOrder(
   db: Db,
   workspaceId: string,
   name: string,
 ): Promise<ResolvedRunnerOrder | null> {
   const [row] = await db
-    .select({ name: named.name, order: named.runnerOrder })
+    .select({ order: named.runnerOrder })
     .from(named)
     .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)))
     .limit(1);
-  // Only a name no config has now costs a second read.
-  const [found] = row
-    ? [row]
-    : await orNone(
-        db
-          .select({ name: named.name, order: named.runnerOrder })
-          .from(alias)
-          .innerJoin(
-            named,
-            and(eq(named.workspaceId, alias.workspaceId), eq(named.name, alias.router)),
-          )
-          .where(and(eq(alias.workspaceId, workspaceId), eq(alias.name, name)))
-          .limit(1),
-      );
-  return found
-    ? {
-        order: readRunnerOrder(found.order),
-        scope: "router",
-        stored: found.order,
-        name: found.name,
-      }
+  return row
+    ? { order: readRunnerOrder(row.order), scope: "router", stored: row.order, name }
     : null;
 }
 
@@ -299,27 +276,6 @@ export function listRouterConfigs(db: Db, workspaceId: string) {
   );
 }
 
-/** The names the workspace's router configs had before they were renamed. */
-export function listRouterAliases(db: Db, workspaceId: string) {
-  return orNone(
-    db
-      .select({ name: alias.name, router: alias.router })
-      .from(alias)
-      .where(eq(alias.workspaceId, workspaceId))
-      .orderBy(asc(alias.name)),
-  );
-}
-
-/**
- * Every name of a router config, given any of them, the one it has now first. What's saved about a
- * job has the name its router had when it was picked.
- */
-export async function routerNames(db: Db, workspaceId: string, name: string): Promise<string[]> {
-  const aliases = await listRouterAliases(db, workspaceId);
-  const now = aliases.find((each) => each.name === name)?.router ?? name;
-  return [now, ...aliases.filter((each) => each.router === now).map((each) => each.name)];
-}
-
 /** How many router configs the workspace keeps. */
 export async function countRouterConfigs(db: Db, workspaceId: string) {
   const [row] = await db
@@ -341,7 +297,7 @@ async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
 
 /**
  * Adds a router config, or with `exists` replaces the order of the one by that name. Throws when that
- * one was renamed or removed since it was read: adding it back would take its old name from it.
+ * one was renamed or removed since it was read: adding it would bring the old name back.
  */
 export async function saveRouterConfig(
   db: Db,
@@ -368,8 +324,8 @@ export async function saveRouterConfig(
 }
 
 /**
- * Renames a router config. Relays that ask for its old name keep getting it. `to` has to be free: no
- * other config has the name, or had it.
+ * Renames a router config, which the repositories linked to it keep. Relays that ask for the old name
+ * fail from then on. `to` has to be free.
  */
 export function renameRouterConfig(
   db: Db,
@@ -378,48 +334,28 @@ export function renameRouterConfig(
   to: string,
   userId: string,
 ) {
-  const mine = eq(alias.workspaceId, workspaceId);
+  const config = () =>
+    db
+      .update(named)
+      .set({ name: to, updatedBy: userId, updatedAt: new Date() })
+      .where(and(eq(named.workspaceId, workspaceId), eq(named.name, from)));
   // One D1 batch, which runs as a transaction.
-  const rename = (linked: boolean) =>
-    db.batch([
-      db
-        .update(named)
-        .set({ name: to, updatedBy: userId, updatedAt: new Date() })
-        .where(and(eq(named.workspaceId, workspaceId), eq(named.name, from))),
-      // A config can go back to a name it had.
-      db.delete(alias).where(and(mine, eq(alias.name, to))),
-      db
-        .update(alias)
-        .set({ router: to })
-        .where(and(mine, eq(alias.router, from))),
-      db.insert(alias).values({ workspaceId, name: from, router: to }),
-      ...(linked
-        ? [
-            db
-              .update(link)
-              .set({ router: to })
-              .where(and(eq(link.workspaceId, workspaceId), eq(link.router, from))),
-          ]
-        : []),
-    ]);
-  return withLinks(rename);
+  return withLinks<unknown>((linked) =>
+    linked
+      ? db.batch([
+          config(),
+          db
+            .update(link)
+            .set({ router: to })
+            .where(and(eq(link.workspaceId, workspaceId), eq(link.router, from))),
+        ])
+      : config(),
+  );
 }
 
-/** Removes a router config. Relays that ask for it, by any name it had, fail from then on. */
-export async function removeRouterConfig(db: Db, workspaceId: string, name: string) {
-  const config = db
-    .delete(named)
-    .where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)));
-  try {
-    await db.batch([
-      db.delete(alias).where(and(eq(alias.workspaceId, workspaceId), eq(alias.router, name))),
-      config,
-    ]);
-  } catch (error) {
-    // No config had another name before router_alias's migration.
-    if (!isMissingTable(error)) throw error;
-    await config;
-  }
+/** Removes a router config. Relays that ask for it fail from then on. */
+export function removeRouterConfig(db: Db, workspaceId: string, name: string) {
+  return db.delete(named).where(and(eq(named.workspaceId, workspaceId), eq(named.name, name)));
 }
 
 /** Whether a stored order has a GitHub step that's on with a minutes limit. */

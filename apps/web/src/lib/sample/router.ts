@@ -52,8 +52,6 @@ const saved: {
   /** The router config each linked repo uses. */
   links: Map<string, string>;
   routers: Map<string, RunnerOrder>;
-  /** What routers were named before, by old name. */
-  aliases: Map<string, string>;
 } = {
   workspace: null,
   links: new Map([["acme/site", "previews"]]),
@@ -61,7 +59,6 @@ const saved: {
     ["lite", { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] }],
     ["previews", { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] }],
   ]),
-  aliases: new Map(),
 };
 
 const repositoryId = (repo: string) => REPOSITORIES[repo as keyof typeof REPOSITORIES] ?? 1;
@@ -100,7 +97,6 @@ export function sampleRunnerOrder(
     routerConfigs: [...saved.routers].map(([router, order]) => ({
       name: router,
       order,
-      oldNames: [...saved.aliases].filter(([, now]) => now === router).map(([old]) => old),
     })),
   };
 }
@@ -124,13 +120,10 @@ export function saveSampleOrder(
 
 /** Renames a router config as the API would. */
 export function renameSampleRouter(from: string, to: string) {
-  const { routers, aliases, links } = saved;
+  const { routers, links } = saved;
   const entries = [...routers].map(([name, order]) => [name === from ? to : name, order] as const);
   routers.clear();
   for (const [name, order] of entries) routers.set(name, order);
-  aliases.delete(to);
-  for (const [old, now] of aliases) if (now === from) aliases.set(old, to);
-  aliases.set(from, to);
   for (const [repo, router] of links) if (router === from) links.set(repo, to);
   return { router: to, previous: from };
 }

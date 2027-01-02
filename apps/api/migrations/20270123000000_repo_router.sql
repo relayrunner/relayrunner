@@ -65,9 +65,7 @@ WITH orders AS (
 )
 SELECT o.workspace_id, h.name, o.runner_order, o.updated_by, o.updated_at
 FROM orders o JOIN chosen h ON h.workspace_id = o.workspace_id AND h.repository_id = o.repository_id
-WHERE NOT EXISTS (
-	SELECT 1 FROM router_alias a WHERE a.workspace_id = o.workspace_id AND a.name = h.name
-)
+WHERE true
 ON CONFLICT DO NOTHING;
 --> statement-breakpoint
 INSERT INTO repo_router (workspace_id, repository_id, repository, router)

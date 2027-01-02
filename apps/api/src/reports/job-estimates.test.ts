@@ -529,13 +529,6 @@ describe("GET /workspaces/:id/job-estimates", () => {
     );
     const asked = (await (await testing.call(env, lite, cookie)).json()) as JobEstimates;
     expect(asked.jobs.map(({ name }) => name)).toEqual(["nightly"]);
-    // Its jobs stay its own after a rename.
-    const order = `/workspaces/${workspaceId}/runner-order?router=lite`;
-    await testing.call(env, order, cookie, { name: "cheap" }, "PATCH");
-    const renamed = lite.replace("lite", "cheap");
-    expect(await (await testing.call(env, renamed, cookie)).json()).toMatchObject({
-      jobs: [{ name: "nightly" }],
-    });
 
     // A repo linked to it uses its order for every job, and none of them the workspace's.
     const [{ repositoryId, repositoryFullName }] = await db

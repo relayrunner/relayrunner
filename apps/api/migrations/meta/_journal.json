@@ -1258,13 +1258,6 @@
     {
       "idx": 179,
       "version": "6",
-      "when": 1800576000000,
-      "tag": "20270122000000_router_alias",
-      "breakpoints": true
-    },
-    {
-      "idx": 180,
-      "version": "6",
       "when": 1800662400000,
       "tag": "20270123000000_repo_router",
       "breakpoints": true

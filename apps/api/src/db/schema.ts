@@ -1598,21 +1598,6 @@ export const routerConfig = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
 );
 
-// The names a router config had before it was renamed, so relays that still ask for one keep working
-// (src/routing/runner-orders.ts). No router config has a name that's in here.
-export const routerAlias = sqliteTable(
-  "router_alias",
-  {
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspace.id, { onDelete: "cascade" }),
-    name: text("name").notNull(),
-    // The config's name now.
-    router: text("router").notNull(),
-  },
-  (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
-);
-
 // The router a repository's jobs use when their relay names none (src/routing/runner-orders.ts). A
 // repository that had its own order (repo_runner_order) got a router config of that order, and this
 // row in its place. Nothing adds rows: a workflow names its router itself.
@@ -1625,7 +1610,7 @@ export const repoRouter = sqliteTable(
     // GitHub's repository id, stable across renames, and its owner/name when its order was saved.
     repositoryId: integer("repository_id").notNull(),
     repository: text("repository").notNull(),
-    // The name one of the workspace's router configs has now.
+    // The name of one of the workspace's router configs, which a rename changes here too.
     router: text("router").notNull(),
   },
   (table) => [primaryKey({ columns: [table.workspaceId, table.repositoryId] })],

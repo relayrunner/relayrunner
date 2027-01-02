@@ -146,15 +146,12 @@ function RouterPage() {
   const [draft, setDraft] = useState<string | null>(null);
   // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
   const search = Route.useSearch();
-  // A link with a router's old name shows the router, and so does one with a repo that's on it.
+  // A link with a repo that's on a router shows the router.
   const asked =
     search.router ?? ownOrders.find(({ repository }) => repository === search.repo)?.router;
-  const found = routers.find(
-    ({ name, oldNames = [] }) => !!asked && [name, ...oldNames].includes(asked),
-  );
-  const saved = !!found;
+  const saved = routers.some(({ name }) => name === asked);
   const drafted = !saved && !!draft && search.router === draft;
-  const routerName = found?.name ?? (drafted ? draft : undefined);
+  const routerName = saved || drafted ? asked : undefined;
   const repo = ownRepos.find((name) => name === search.repo);
   // The repos whose jobs use the router on show when their workflow names none.
   const linked = routerName

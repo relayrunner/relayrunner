@@ -32,19 +32,21 @@ const run = schema.workflowRun;
 
 /** Which order's jobs: a router config's, one repo's, or with neither the workspace's. */
 export interface RouterScope {
-  /** The config's names: the one it has now, and those it had (routerNames). */
-  routers?: string[];
+  router?: string;
   /** The repos whose jobs walk it without naming it (repo_router). */
   linked?: { id: number; fullName: string }[];
   repo?: { id: number; fullName: string };
 }
 
 /** Whether a group's picks walked the scope's order. */
-const walked = (group: WeekGroup, { routers, linked = [], repo }: RouterScope) => {
-  // From before the repo's own order became the config.
-  const before = () =>
-    group.ownOrder && linked.some(({ id }) => id === group.repositoryId) && !group.router;
-  if (routers) return group.router ? routers.includes(group.router) : before();
+const walked = (group: WeekGroup, { router, linked = [], repo }: RouterScope) => {
+  // A linked repo's jobs count under any name: the config's now, one from before a rename, or none
+  // from when the order was the repo's own.
+  if (router)
+    return (
+      group.router === router ||
+      (group.ownOrder && linked.some(({ id }) => id === group.repositoryId))
+    );
   if (repo) return group.repositoryId === repo.id && (group.ownOrder || !group.router);
   return !group.ownOrder && !group.router;
 };
@@ -101,14 +103,14 @@ const listedQuery = (workspaceId: string, { repo }: RouterScope, now: number) =>
 async function lastUsed(
   db: Db,
   workspaceId: string,
-  { routers, linked = [], repo }: RouterScope,
+  { router, linked = [], repo }: RouterScope,
   ids: number[],
 ) {
   if (!ids.length) return new Map<number, { unnamed: boolean }>();
-  const order = routers
-    ? sql`(coalesce(${inArray(decision.router, routers)}, false)${
+  const order = router
+    ? sql`(coalesce(${decision.router} = ${router}, false)${
         linked.length
-          ? sql` or (${decision.router} is null and ${decision.ownOrder} and ${inArray(
+          ? sql` or (${decision.ownOrder} and ${inArray(
               decision.repositoryId,
               linked.map(({ id }) => id),
             )})`
@@ -129,7 +131,7 @@ async function lastUsed(
         and not exists (select 1 from ${run}
           where ${run.id} = ${decision.runId} and ${run.workflowName} <> ${auto.workflow})
         and (${relay.job} = ${auto.relayJob} or ${relay.job} like ${auto.relayJob} || ' (%')
-      order by ${decision.createdAt} desc limit 1), ${routers ? 0 : 1}) as used
+      order by ${decision.createdAt} desc limit 1), ${router ? 0 : 1}) as used
     from ${auto}
     where ${auto.id} in ${numbersIn(JSON.stringify(ids))}`);
   return new Map(
@@ -212,7 +214,7 @@ async function usesOf(
         autoJobId: found?.id ?? null,
         runs: group.slots.reduce((sum, [, jobs]) => sum + jobs, 0),
         lastAt: group.last,
-        ...(scope.routers && group.ownOrder && { unnamed: true as const }),
+        ...(scope.router && group.ownOrder && { unnamed: true as const }),
       },
     );
   }
@@ -232,7 +234,7 @@ async function usesOf(
         autoJobId: row.id,
         runs: 0,
         lastAt: Number(row.seen),
-        ...(scope.routers && last.unnamed && { unnamed: true as const }),
+        ...(scope.router && last.unnamed && { unnamed: true as const }),
       });
   }
   return [...uses.values()]

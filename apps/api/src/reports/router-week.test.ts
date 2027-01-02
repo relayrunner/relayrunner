@@ -231,16 +231,9 @@ describe("router week", () => {
       expect.objectContaining({ unnamed: true }),
     );
 
-    // A router that was renamed has the jobs from before, by either name.
-    const router = `/workspaces/${id}/runner-order?router=lite`;
-    await testing.call(env, router, cookie, { steps: [{ key: "github" }] }, "PUT");
-    await testing.call(env, router, cookie, { name: "cheap" }, "PATCH");
-    for (const name of ["cheap", "lite"])
-      expect(await read(`&router=${name}`)).toMatchObject({
-        jobs: unsaved[1]!.jobs,
-        providers: unsaved[1]!.providers,
-        failed: 1,
-      });
+    // After a rename it keeps them: they never named it.
+    await testing.call(env, shared, cookie, { name: "previews" }, "PATCH");
+    expect(await read("&router=previews")).toMatchObject({ jobs: 2, failed: 1 });
   });
 
   test("lists the workflows that use each order, with jobs that last ran before the window", async () => {

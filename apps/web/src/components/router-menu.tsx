@@ -7,8 +7,9 @@ import {
   routerNameOf,
   RUNNER_LABELS,
 } from "@relayrunner/runner-order";
+import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
-import { CheckIcon, ChevronDownIcon, ChevronRightIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, CopyIcon } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { ProviderMark } from "@/components/providers";
 import { Button } from "@/components/ui/button";
@@ -29,6 +30,8 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
 import { providerInfo } from "@/lib/provider-catalog";
+import { renamePrompt } from "@/lib/route-repo";
+import { routerWeekQuery } from "@/lib/router-week";
 import {
   type NamedRouter,
   removeRepoOrder,
@@ -36,6 +39,7 @@ import {
   renameRouterConfig,
   saveRunnerOrder,
 } from "@/lib/runner-order";
+import { useCopy } from "@/lib/use-copy";
 import { queryClient } from "@/lib/query";
 import { cn, exact } from "@/lib/utils";
 
@@ -344,19 +348,25 @@ function RenameRouter({
 }) {
   const router = useRouter();
   const [text, setText] = useState(name);
+  const [asking, setAsking] = useState(false);
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const to = routerNameOf(text);
-  const error =
-    nameError(
-      text,
-      routers.filter((each) => each.name !== name),
-    ) ?? failed;
+  const error = nameError(
+    text,
+    routers.filter((each) => each.name !== name),
+  );
+  const ready = !!to && to !== name && !error;
+  // The rail has read the same week.
+  const { data: week, isPending } = useQuery(routerWeekQuery(workspaceId, { router: name }));
+  // A linked repo's jobs that name no router keep working.
+  const uses = (week?.uses ?? []).filter(({ jobs }) => jobs.some((job) => !job.unnamed));
+  const { copied, copy } = useCopy(() => renamePrompt(uses, name, to ?? ""));
 
-  async function rename(event: FormEvent) {
-    event.preventDefault();
-    if (!to || to === name || error) return;
+  async function rename() {
+    if (!ready) return;
     setPending(true);
+    setFailed(null);
     try {
       await renameRouterConfig(workspaceId, name, to);
       // `sync` waits for the page to know the new name.
@@ -369,7 +379,14 @@ function RenameRouter({
   }
 
   return (
-    <form className="grid gap-2 px-4 py-4" onSubmit={(event) => void rename(event)}>
+    <form
+      className="grid gap-2 px-4 py-4"
+      onSubmit={(event) => {
+        event.preventDefault();
+        setFailed(null);
+        setAsking(ready);
+      }}
+    >
       <label htmlFor="router-rename" className="font-medium">
         Name
       </label>
@@ -380,29 +397,79 @@ function RenameRouter({
           autoComplete="off"
           spellCheck={false}
           value={text}
-          disabled={pending}
           aria-invalid={!!error}
-          aria-describedby="router-rename-note"
-          onChange={(event) => {
-            setText(event.target.value);
-            setFailed(null);
-          }}
+          aria-describedby={error ? "router-rename-error" : undefined}
+          onChange={(event) => setText(event.target.value)}
         />
-        <Button type="submit" variant="outline" disabled={pending || !to || to === name || !!error}>
+        <Button type="submit" variant="outline" disabled={!ready}>
           Rename
         </Button>
       </div>
-      <p
-        id="router-rename-note"
-        role={error ? "alert" : undefined}
-        className={cn("break-words", error ? "text-destructive" : "text-muted-foreground")}
-      >
-        {error ?? (
-          <>
-            After a rename, <code>router: {name}</code> keeps working.
-          </>
-        )}
-      </p>
+      {error && (
+        <p id="router-rename-error" role="alert" className="break-words text-destructive">
+          {error}
+        </p>
+      )}
+      <Dialog open={asking} onOpenChange={(next) => !pending && setAsking(next)}>
+        <DialogContent
+          aria-describedby={undefined}
+          className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        >
+          <DialogHeader>
+            <DialogTitle className="leading-snug break-words">
+              Rename {name} to {to}?
+            </DialogTitle>
+          </DialogHeader>
+          <div className="grid min-w-0 gap-4 text-sm">
+            <p className="break-words text-muted-foreground">
+              Jobs with <code>router: {name}</code> will fail until their workflow says{" "}
+              <code>router: {to}</code>.
+            </p>
+            {uses.length > 0 && (
+              <div className="grid min-w-0 gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="font-medium">Workflows to change</span>
+                  <Button type="button" size="xs" variant="outline" onClick={() => void copy()}>
+                    <CopyIcon aria-hidden />
+                    {copied ? "Copied" : "Copy agent prompt"}
+                  </Button>
+                </div>
+                <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
+                  {uses.map(({ repositoryId, repository, workflow, file }) => (
+                    <li
+                      key={`${repositoryId}:${workflow}`}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <span className="min-w-0 truncate">{repository}</span>
+                      <span className="max-w-1/2 truncate text-muted-foreground">
+                        {file ?? workflow}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+            {failed && (
+              <p role="alert" className="break-words text-destructive">
+                {failed}
+              </p>
+            )}
+          </div>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setAsking(false)}
+            >
+              Cancel
+            </Button>
+            <Button type="button" disabled={pending || isPending} onClick={() => void rename()}>
+              Rename router
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </form>
   );
 }
@@ -413,9 +480,7 @@ const nameError = (text: string, taken: NamedRouter[]) => {
   if (!text.trim()) return null;
   const name = routerNameOf(text);
   if (!name) return `Use lowercase letters, digits and hyphens, up to ${MAX_ROUTER_NAME_LENGTH}.`;
-  const holder = taken.find((each) => each.name === name || each.oldNames?.includes(name));
-  if (!holder) return null;
-  return holder.name === name ? takenError(name) : `${name} is an old name of ${holder.name}.`;
+  return taken.some((each) => each.name === name) ? takenError(name) : null;
 };
 
 const PRESETS: { name: string; line: string; order: RunnerOrder }[] = [

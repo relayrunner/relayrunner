@@ -66,11 +66,7 @@ import { cached } from "../report-cache.ts";
 import { listAutoJobs, relayJobOf } from "../routing/auto-jobs.ts";
 import { isBatchPick } from "../routing/retries.ts";
 import { relayNameOf } from "../routing/route-decisions.ts";
-import {
-  listRepoRunnerOrders,
-  type ResolvedRunnerOrder,
-  routerNames,
-} from "../routing/runner-orders.ts";
+import { listRepoRunnerOrders, type ResolvedRunnerOrder } from "../routing/runner-orders.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { readJobsByDay } from "./day-reads.ts";
 import { environmentFor } from "./environments.ts";
@@ -901,7 +897,7 @@ export async function jobEstimates(
   repositoryId?: number,
   now = Date.now(),
 ): Promise<JobEstimates> {
-  const [history, book, autoJobs, [workspace], ownOrders, names] = await Promise.all([
+  const [history, book, autoJobs, [workspace], ownOrders] = await Promise.all([
     cached(JSON.stringify(["job-estimates", workspaceId]), HISTORY_MS, () =>
       readHistory(db, workspaceId, now),
     ),
@@ -913,7 +909,6 @@ export async function jobEstimates(
       .where(eq(schema.workspace.id, workspaceId))
       .limit(1),
     listRepoRunnerOrders(db, workspaceId),
-    name ? routerNames(db, workspaceId, name) : null,
   ]);
   // A repo's own order has no name, which no router config has either.
   const own = new Map(ownOrders.map((each) => [each.repositoryId, each.router ?? ""]));
@@ -921,7 +916,7 @@ export async function jobEstimates(
     // A linked repo's jobs walk its router config's order without asking for it.
     const walks = job.router ?? own.get(job.repositoryId) ?? null;
     if (repositoryId !== undefined) return job.repositoryId === repositoryId && !job.router;
-    return names ? walks !== null && names.includes(walks) : walks === null;
+    return walks === (name ?? null);
   });
   return {
     days: ESTIMATE_DAYS,

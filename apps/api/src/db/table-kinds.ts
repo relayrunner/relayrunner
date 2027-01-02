@@ -89,7 +89,6 @@ export const TABLE_KINDS: Record<string, TableKind> = {
   chat_failed_job: "own",
   repo_runner_order: "own",
   router_config: "own",
-  router_alias: "own",
   repo_router: "own",
   provider_workspace: "own",
   provider_connection: "own",
