@@ -154,6 +154,9 @@ test("adds up a busy workspace's days as one read of the window would", async ()
     at(1, -5, 1, { name: "relay / RelayRunner", labels: ["relayrunner"] }),
     at(1, -1, 2, { name: "e2e (a)" }),
     at(1, 3, 6, { name: "e2e (b)" }),
+    // The first day groups runs 2 and 4 together. Only run 2 had a relay the next day.
+    at(2, -5, 1, { name: "lint", labels: ["blacksmith-2vcpu-ubuntu-2404"] }),
+    at(2, 1, 1, { name: "relay / RelayRunner", labels: ["relayrunner"] }),
     // e2e (b) averages 6, 1 and 2 minutes: 3 over its runs, not 4 over its days.
     at(2, 4, 1, { name: "e2e (b)" }),
     at(3, 5, 2, { name: "e2e (b)" }),
@@ -178,15 +181,15 @@ test("adds up a busy workspace's days as one read of the window would", async ()
     {
       workflow: "CI",
       runs: 4,
-      routedRuns: 1,
+      routedRuns: 2,
       jobs: [
         { name: "e2e", legs: 2, runs: 3, minutes: 3 },
-        { name: "lint", legs: 1, runs: 2, minutes: 1 },
+        { name: "lint", legs: 1, runs: 3, minutes: 1 },
       ],
     },
   ]);
   expect(setup.labels).toEqual([
-    { key: "blacksmith", label: "blacksmith-2vcpu-ubuntu-2404", jobs: 2 },
+    { key: "blacksmith", label: "blacksmith-2vcpu-ubuntu-2404", jobs: 3 },
   ]);
 
   // Over the API: a member reads the same, and nobody else does.
