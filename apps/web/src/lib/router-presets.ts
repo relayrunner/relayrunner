@@ -61,7 +61,12 @@ export const ROUTER_PRESETS: RouterPreset[] = [
     line: "The smallest bill",
     group: "Cost",
     best: "Up to 58× cheaper",
-    steps: [MACHINE, ...uncapped("heaven", "homemade", "instabox", "celesto", "jog"), GITHUB],
+    steps: [
+      MACHINE,
+      freeMinutes("github"),
+      ...uncapped("heaven", "homemade", "instabox", "celesto", "jog"),
+      GITHUB,
+    ],
     notes: {
       heaven: "58× cheaper",
       homemade: "35× cheaper",
