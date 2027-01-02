@@ -49,10 +49,8 @@ import {
   countRouterConfigs,
   listRouterConfigs,
   listRepoRunnerOrders,
-  listRouterAliases,
   renameRouterConfig,
   routerConfigOrder,
-  routerNames,
   presentRunnerOrder,
   removeRouterConfig,
   removeRepoRunnerOrder,
@@ -246,11 +244,10 @@ export const workspaceRoutes = new Hono<AppEnv>()
       ]);
       return c.json({ ...order, repository: repo.fullName, repositoryId: repo.id, canEdit });
     }
-    const [order, ownOrders, routerConfigs, aliases] = await Promise.all([
+    const [order, ownOrders, routerConfigs] = await Promise.all([
       resolveRunnerOrder(c.var.db, id).then(presentRunnerOrder),
       listRepoRunnerOrders(c.var.db, id),
       listRouterConfigs(c.var.db, id),
-      listRouterAliases(c.var.db, id),
     ]);
     return c.json({
       ...order,
@@ -258,7 +255,6 @@ export const workspaceRoutes = new Hono<AppEnv>()
       routerConfigs: routerConfigs.map(({ name, stored }) => ({
         name,
         order: readRunnerOrder(stored),
-        oldNames: aliases.filter(({ router }) => router === name).map((alias) => alias.name),
       })),
     });
   })
@@ -269,7 +265,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
   .put("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
     const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("router"));
-    const { repo } = target;
+    const { repo, name } = target;
     await assertCanChangeOrder(c, repo);
     const parsed = runnerOrderBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -280,11 +276,9 @@ export const workspaceRoutes = new Hono<AppEnv>()
       });
     }
     const { version, ...order } = parsed.data;
-    const replaced = target.name
-      ? await routerConfigOrder(c.var.db, id, target.name)
+    const replaced = name
+      ? await routerConfigOrder(c.var.db, id, name)
       : await resolveRunnerOrder(c.var.db, id, repo?.id);
-    // An old name changes the router config it is now.
-    const name = replaced?.name ?? target.name;
     const previous = replaced && (await presentRunnerOrder(replaced));
     // Balance isn't offered to everyone yet. The flag has to be on for the workspace, not only the
     // person, because the Router checks it again for each job. An order that already has the step can
@@ -330,30 +324,24 @@ export const workspaceRoutes = new Hono<AppEnv>()
       previous: previous?.order ?? null,
     });
   })
-  // Renames the router config `?router=`. Relays that ask for its old name keep getting it, so no one
-  // else can take that name until the config is removed. Owners and admins.
+  // Renames the router config `?router=`. Relays that ask for the old name fail until they ask for the
+  // new one. Owners and admins.
   .patch("/:id/runner-order", requireUser, requireMember, requireManager, async (c) => {
     const id = c.req.param("id");
     const { db } = c.var;
-    const target = await orderTarget(db, id, undefined, c.req.query("router"));
-    if (!target.name)
+    const { name: from } = await orderTarget(db, id, undefined, c.req.query("router"));
+    if (!from)
       throw new AppError("INVALID_REQUEST", { message: "Say which router config with ?router=." });
     const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
     const to = routerNameOf(body?.name);
     if (!to) throw invalidRouterName();
     const [config, holder] = await Promise.all([
-      routerConfigOrder(db, id, target.name),
+      routerConfigOrder(db, id, from),
       routerConfigOrder(db, id, to),
     ]);
-    const from = config?.name;
-    if (!from) throw noRouterConfig(target.name);
-    if (holder?.name && holder.name !== from)
-      throw new AppError("INVALID_REQUEST", {
-        message:
-          holder.name === to
-            ? `There's already a router named ${to}.`
-            : `${to} is an old name of the ${holder.name} router.`,
-      });
+    if (!config) throw noRouterConfig(from);
+    if (holder && to !== from)
+      throw new AppError("INVALID_REQUEST", { message: `There's already a router named ${to}.` });
     await changeSetting(c, id, {
       previous: from,
       next: to,
@@ -367,13 +355,16 @@ export const workspaceRoutes = new Hono<AppEnv>()
   // repo walks now and the one it had, or the router config's order that went.
   .delete("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
-    const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("router"));
-    const { repo } = target;
-    if (target.name) {
+    const { repo, name } = await orderTarget(
+      c.var.db,
+      id,
+      c.req.query("repo"),
+      c.req.query("router"),
+    );
+    if (name) {
       await assertCanChangeOrder(c);
-      const previous = await routerConfigOrder(c.var.db, id, target.name);
-      if (!previous?.name) throw noRouterConfig(target.name);
-      const { name } = previous;
+      const previous = await routerConfigOrder(c.var.db, id, name);
+      if (!previous) throw noRouterConfig(name);
       await changeSetting(c, id, {
         previous: previous.order,
         next: null,
@@ -663,8 +654,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: 7, defaultDays: 7 });
     const { repo, name } = await orderTarget(c.var.db, id, query.repo, query.router);
     const buckets = chartBuckets(window, query.origin);
-    const routers = name ? await routerNames(c.var.db, id, name) : undefined;
-    return c.json(await routerWeek(c.var.db, id, window, buckets, { repo, routers }));
+    return c.json(await routerWeek(c.var.db, id, window, buckets, { repo, router: name }));
   })
   // What each routed job should take and cost on every step of the workspace's order, or with
   // `?repo=` or `?router=` of that one's, and what another order would have saved

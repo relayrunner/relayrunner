@@ -96,9 +96,9 @@ export function mainCause(
  * Whether a failed relay belongs to the scope's order, as routerWeek's jobs do. The workspace's also has
  * the relays that failed before any order, and the ones that named a router config it doesn't have.
  */
-function inScope(data: Record<string, unknown>, { routers, repo }: RouterScope) {
+function inScope(data: Record<string, unknown>, { router, repo }: RouterScope) {
   const walk = (data.walk ?? null) as Walk;
-  if (routers) return !!walk?.router && routers.includes(walk.router);
+  if (router) return walk?.router === router;
   if (repo) return data.repository === repo.fullName && !walk?.router;
   return !walk?.ownOrder && (!walk?.router || !walk.skipped?.length);
 }

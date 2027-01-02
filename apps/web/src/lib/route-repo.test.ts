@@ -5,6 +5,7 @@ import {
   defaultPicks,
   openRepos,
   pickedFrom,
+  renamePrompt,
   routePrompt,
   routerPrompt,
   workflowChange,
@@ -130,6 +131,13 @@ test("names the picked jobs in the prompts", () => {
   expect(named).toContain('to the RelayRunner router "lite":\n- CI / test');
   expect(named).toContain("`router: lite` under `with:`");
   expect(routerPrompt("acme/worker", null, "lite")).toContain("ask me which jobs");
+});
+
+test("names the workflows to change in the rename prompt", () => {
+  const ci = { repository: "acme/api", workflow: "CI", file: "ci.yml" };
+  const prompt = renamePrompt([ci, { ...ci, workflow: "Nightly", file: null }], "lite", "cheap");
+  expect(prompt).toContain("- acme/api: ci.yml\n- acme/api: Nightly");
+  expect(prompt).toContain("`router: lite` to `router: cheap`");
 });
 
 test("writes a relay for a job without one, and only the router for one with", () => {

@@ -227,6 +227,22 @@ export function routePrompt(repo: string, jobs: PickedJob[] | null, auto: boolea
   ].join("\n\n");
 }
 
+/** Asks a coding agent to change a renamed router's name in the workflows that use it. */
+export function renamePrompt(
+  uses: { repository: string; workflow: string; file: string | null }[],
+  from: string,
+  to: string,
+): string {
+  return [
+    `I'm renaming the RelayRunner router "${from}" to "${to}". Change it in these GitHub Actions workflows:\n${uses.map(({ repository, workflow, file }) => `- ${repository}: ${file ?? workflow}`).join("\n")}`,
+    numbered([
+      "Work in a checkout of each repo (clone it with gh if needed), on a new branch.",
+      `Change every \`router: ${from}\` to \`router: ${to}\`, in the relay jobs' \`with:\` and in the entries of their \`jobs\` inputs. Look in the repo's other workflows too, and change nothing else.`,
+      `Show me \`git diff\`. When I approve, commit, push, and open a PR in each repo titled "ci: use the ${to} router".`,
+    ]),
+  ].join("\n\n");
+}
+
 /** What to paste into a coding agent to send one repo's picked jobs to a named router. */
 export function routerPrompt(repo: string, jobs: PickedJob[] | null, router: string): string {
   return [

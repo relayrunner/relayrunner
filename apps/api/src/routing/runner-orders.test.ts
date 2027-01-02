@@ -7,7 +7,6 @@ import {
   jobRunnerOrder,
   presentRunnerOrder,
   resolveRunnerOrder,
-  routerNames,
   saveRouterConfig,
 } from "./runner-orders.ts";
 import * as testing from "../testing.ts";
@@ -438,7 +437,7 @@ describe("router configs through the API", () => {
     ]);
   });
 
-  test("an owner renames a router config, and its old names keep working", async () => {
+  test("an owner renames a router config, and its old name stops working", async () => {
     const { cookie } = await testing.signIn(env);
     const { workspace, cookie: owner } = await testing.createWorkspace(
       env,
@@ -462,48 +461,24 @@ describe("router configs through the API", () => {
 
     const renamed = await rename("lite", "free");
     expect(await renamed.json()).toEqual({ router: "free", previous: "lite" });
-    // Its name then is one of its old ones too, after another rename.
-    expect((await rename("lite", "cheap")).status).toBe(200);
-    for (const name of ["lite", "free", "cheap"])
-      expect(await jobRunnerOrder(db, id, 42, name)).toMatchObject({
-        name: "cheap",
-        order: { steps },
-      });
-    expect(await routerNames(db, id, "free")).toEqual(["cheap", "free", "lite"]);
+    expect(await jobRunnerOrder(db, id, 42, "free")).toMatchObject({
+      name: "free",
+      order: { steps },
+    });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
     const listed = await send(`/workspaces/${id}/runner-order`, member.cookie, "GET");
     expect(await listed.json()).toMatchObject({
-      routerConfigs: [
-        { name: "cheap", oldNames: ["free", "lite"] },
-        { name: "heavy", oldNames: [] },
-      ],
+      routerConfigs: [{ name: "free" }, { name: "heavy" }],
     });
 
-    // Nobody else can take an old name: a new config isn't made, another can't be renamed to it, and
-    // saving it changes the one that had it.
-    expect((await rename("heavy", "lite")).status).toBe(400);
-    expect((await send(order("lite"), owner, "PUT", { steps, version: "new" })).status).toBe(409);
-    const saved = await send(order("lite"), owner, "PUT", { steps: [{ key: "machine" }] });
-    expect(await saved.json()).toMatchObject({ name: "cheap", previous: { steps } });
     // A save that read the config before it was renamed is refused, and doesn't bring the old name back.
     await expect(
-      saveRouterConfig(db, id, "free", JSON.stringify({ steps }), "user", true),
+      saveRouterConfig(db, id, "lite", JSON.stringify({ steps }), "user", true),
     ).rejects.toMatchObject({ code: "RUNNER_ORDER_CHANGED" });
-    expect(await jobRunnerOrder(db, id, 42, "free")).toMatchObject({
-      name: "cheap",
-      order: { steps: [{ key: "machine" }] },
-    });
+    expect(await jobRunnerOrder(db, id, 42, "lite")).toEqual({ missing: "lite" });
 
-    // It can go back to one.
-    expect((await rename("cheap", "lite")).status).toBe(200);
-    expect(await routerNames(db, id, "lite")).toEqual(["lite", "cheap", "free"]);
-
-    // Removing it, by any of its names, frees them all.
-    expect(await (await send(order("free"), owner, "DELETE")).json()).toMatchObject({
-      router: "lite",
-    });
-    for (const name of ["lite", "free", "cheap"])
-      expect(await jobRunnerOrder(db, id, 42, name)).toEqual({ missing: name });
-    expect((await rename("heavy", "free")).status).toBe(200);
+    // The old name is free for another one.
+    expect((await rename("heavy", "lite")).status).toBe(200);
 
     const { results } = await env.DB.prepare(
       "select data from activity_event where workspace_id = ? and type = 'settings.router_renamed' order by id",
@@ -512,9 +487,7 @@ describe("router configs through the API", () => {
       .all<{ data: string }>();
     expect(results.map(({ data }) => JSON.parse(data))).toMatchObject([
       { from: "lite", router: "free" },
-      { from: "free", router: "cheap" },
-      { from: "cheap", router: "lite" },
-      { from: "heavy", router: "free" },
+      { from: "heavy", router: "lite" },
     ]);
   });
 });

@@ -137,13 +137,9 @@ function RouterPage() {
   const [draft, setDraft] = useState<string | null>(null);
   // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
   const search = Route.useSearch();
-  // A link with a router's old name shows the router.
-  const found = routers.find(
-    ({ name, oldNames = [] }) => !!search.router && [name, ...oldNames].includes(search.router),
-  );
-  const saved = !!found;
+  const saved = routers.some(({ name }) => name === search.router);
   const drafted = !saved && !!draft && search.router === draft;
-  const routerName = found?.name ?? (drafted ? draft : undefined);
+  const routerName = saved || drafted ? search.router : undefined;
   const repo = ownOrders.find((name) => name === search.repo);
   // Another one's order loads with the last one still up.
   const repoQuery = useQuery({

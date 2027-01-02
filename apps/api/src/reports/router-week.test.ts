@@ -202,17 +202,6 @@ describe("router week", () => {
       .where(lt(schema.jobTiming.completedAt, new Date(ORIGIN + 2 * DAY_MS)));
     expect(await Promise.all(orders.map((scope) => read(scope)))).toEqual(unsaved);
     expect(await read(east)).toEqual(unsavedEast);
-
-    // A router that was renamed has the jobs from before, by either name.
-    const router = `/workspaces/${id}/runner-order?router=lite`;
-    await testing.call(env, router, cookie, { steps: [{ key: "github" }] }, "PUT");
-    await testing.call(env, router, cookie, { name: "cheap" }, "PATCH");
-    for (const name of ["cheap", "lite"])
-      expect(await read(`&router=${name}`)).toMatchObject({
-        jobs: unsaved[1]!.jobs,
-        providers: unsaved[1]!.providers,
-        failed: 1,
-      });
   });
 
   test("lists the workflows that use each order, with jobs that last ran before the window", async () => {

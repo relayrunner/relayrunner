@@ -11,7 +11,7 @@
 // unroutableReport's one statement, the workspace's auto_job rows, and for those with no job in the
 // window their repo's picks around their last one, by route_decision_workspace_idx.
 import type { RouterUse, RouterWeek, RouterWeekProvider } from "@relayrunner/api-types";
-import { inArray, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import { numbersIn } from "../db/values.ts";
 import { roundDown } from "../report-cache.ts";
@@ -32,15 +32,14 @@ const run = schema.workflowRun;
 
 /** Which order's jobs: a router config's, one repo's, or with neither the workspace's. */
 export interface RouterScope {
-  /** The config's names: the one it has now, and those it had (routerNames). */
-  routers?: string[];
+  router?: string;
   repo?: { id: number; fullName: string };
 }
 
 /** Whether a group's picks walked the scope's order. */
-const walked = (group: WeekGroup, { routers, repo }: RouterScope) =>
-  routers
-    ? group.router !== null && routers.includes(group.router)
+const walked = (group: WeekGroup, { router, repo }: RouterScope) =>
+  router
+    ? group.router === router
     : group.router === null && (repo ? group.repositoryId === repo.id : !group.ownOrder);
 
 /** Every order's jobs in the window, which starts on a quarter hour. */
@@ -92,15 +91,10 @@ const listedQuery = (workspaceId: string, { repo }: RouterScope, now: number) =>
  * Which of `ids` last had a pick that walked the scope's order. One whose last pick isn't found
  * counts for the workspace's.
  */
-async function lastUsed(
-  db: Db,
-  workspaceId: string,
-  { routers, repo }: RouterScope,
-  ids: number[],
-) {
+async function lastUsed(db: Db, workspaceId: string, { router, repo }: RouterScope, ids: number[]) {
   if (!ids.length) return new Set<number>();
-  const order = routers
-    ? sql`coalesce(${inArray(decision.router, routers)}, false)`
+  const order = router
+    ? sql`coalesce(${decision.router} = ${router}, false)`
     : repo
       ? sql`${decision.router} is null`
       : sql`(${decision.router} is null and not ${decision.ownOrder})`;
@@ -115,7 +109,7 @@ async function lastUsed(
         and not exists (select 1 from ${run}
           where ${run.id} = ${decision.runId} and ${run.workflowName} <> ${auto.workflow})
         and (${relay.job} = ${auto.relayJob} or ${relay.job} like ${auto.relayJob} || ' (%')
-      order by ${decision.createdAt} desc limit 1), ${routers ? sql`false` : sql`true`}) as used
+      order by ${decision.createdAt} desc limit 1), ${router ? sql`false` : sql`true`}) as used
     from ${auto}
     where ${auto.id} in ${numbersIn(JSON.stringify(ids))}`);
   return new Set(rows.filter(({ used }) => Number(used)).map(({ id }) => Number(id)));
