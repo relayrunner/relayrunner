@@ -7,6 +7,7 @@
 // `no-boat` an uncapped Boat step, `boat-rejected` a Boat connection whose token Boat refused, `capped` an order where every step has a spend cap, `caps` steps capped in minutes and in dollars, so jobs have nowhere to go after the last one, and `site` the order the site's screenshots show.
 import {
   DEFAULT_RUNNER_ORDER,
+  FIRST_ROUTER_NAME,
   type FreeMinutesProvider,
   nextReset,
   type RunnerOrder,
@@ -46,14 +47,17 @@ export const SAMPLE_ORDER: RunnerOrder = {
 };
 
 // The orders saved so far, until the page reloads. acme/site is linked to the `previews` router, which
-// was its own order, and its jobs don't name one. `null` is the workspace's before anyone saves it, which `?sample=` picks.
+// was its own order, and its jobs don't name one.
 const saved: {
-  workspace: RunnerOrder | null;
   /** The router config each linked repo uses. */
   links: Map<string, string>;
   routers: Map<string, RunnerOrder>;
+  /** The router jobs that name none use, and the workspace's first one. */
+  default: string;
+  first: string;
 } = {
-  workspace: null,
+  first: FIRST_ROUTER_NAME,
+  default: FIRST_ROUTER_NAME,
   links: new Map([["acme/site", "previews"]]),
   routers: new Map([
     ["lite", { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] }],
@@ -68,14 +72,14 @@ export function sampleRunnerOrder(
   repo: string | null,
   name: string | null = null,
 ): RunnerOrderResponse | RepoRunnerOrder | RouterConfigOrder {
+  nameFirst();
   if (name) {
     const order = saved.routers.get(name);
     if (!order) throw new Error(`No router config named ${name}`);
     return { order, isDefault: false, scope: "router", name, canEdit: true };
   }
-  const workspace = saved.workspace
-    ? { order: saved.workspace, isDefault: false }
-    : sampleWorkspaceOrder();
+  const order = saved.routers.get(saved.default)!;
+  const workspace = { order, isDefault: order === DEFAULT_RUNNER_ORDER };
   if (repo) {
     const router = saved.links.get(repo);
     const own = router && saved.routers.get(router);
@@ -89,12 +93,14 @@ export function sampleRunnerOrder(
   }
   return {
     ...workspace,
+    defaultRouter: saved.default,
     ownOrders: [...saved.links].map(([repository, router]) => ({
       repositoryId: repositoryId(repository),
       repository,
       router,
     })),
-    routerConfigs: [...saved.routers].map(([router, order]) => ({
+    firstRouter: saved.first,
+    routers: [...saved.routers].map(([router, order]) => ({
       name: router,
       order,
     })),
@@ -110,12 +116,28 @@ export function saveSampleOrder(
   name: string | null,
   order: RunnerOrder | null,
 ) {
-  const router = name ?? (repo && saved.links.get(repo));
+  nameFirst();
+  const router = name ?? (repo ? saved.links.get(repo) : null) ?? saved.default;
   if (repo && !order) saved.links.delete(repo);
-  else if (!router) saved.workspace = order;
   else if (order) saved.routers.set(router, order);
   else saved.routers.delete(router);
   return order || !name ? sampleRunnerOrder(repo, name) : { router: name };
+}
+
+/** Every workspace starts with one router, whose order `?sample=` picks. */
+function nameFirst() {
+  if (started) return;
+  started = true;
+  saved.routers = new Map([[saved.first, sampleWorkspaceOrder().order], ...saved.routers]);
+}
+let started = false;
+
+/** The router config jobs that name none use. */
+export const sampleDefault = () => saved.default;
+
+export function makeSampleDefault(name: string) {
+  saved.default = name;
+  return { router: name };
 }
 
 /** Renames a router config as the API would. */
@@ -125,6 +147,8 @@ export function renameSampleRouter(from: string, to: string) {
   routers.clear();
   for (const [name, order] of entries) routers.set(name, order);
   for (const [repo, router] of links) if (router === from) links.set(repo, to);
+  if (saved.default === from) saved.default = to;
+  if (saved.first === from) saved.first = to;
   return { router: to, previous: from };
 }
 

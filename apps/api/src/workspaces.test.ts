@@ -137,6 +137,9 @@ describe("runner order", () => {
       scope: "workspace",
       isDefault: true,
       version: "default",
+      defaultRouter: "standard",
+      firstRouter: "standard",
+      routers: [{ name: "standard", order: { steps: [{ key: "machine" }, { key: "github" }] } }],
       ownOrders: [],
       routerConfigs: [],
     });
@@ -163,6 +166,9 @@ describe("runner order", () => {
       scope: "workspace",
       isDefault: false,
       version: body.version,
+      defaultRouter: "standard",
+      firstRouter: "standard",
+      routers: [{ name: "standard", order }],
       ownOrders: [],
       routerConfigs: [],
     });

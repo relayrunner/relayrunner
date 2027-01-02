@@ -108,7 +108,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "set_runner_order",
     {
       title: "Set runner order",
-      description: `Replaces the workspace's runner order with \`steps\`, top to bottom, or with \`router\` adds or replaces that router config's order, which relays ask for with \`router: <name>\`. To give one repository another order, save a router config and set \`router: <name>\` on its relays. \`repository\` only changes the router config that repository is already linked to (ownOrders in get_runner_order), for every repository on it, and fails for any other. Read it first with get_runner_order (with the same \`repository\` or \`router\`) and pass its \`version\`, or 'new' for a router config that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. Owners and admins. ${ALLOW_CHANGES}`,
+      description: `Replaces the default router's order (defaultRouter in get_runner_order) with \`steps\`, top to bottom, or with \`router\` adds or replaces that router config's order, which relays ask for with \`router: <name>\`. To give one repository another order, save a router config and set \`router: <name>\` on its relays. \`repository\` only changes the router config that repository is already linked to (ownOrders in get_runner_order), for every repository on it, and fails for any other. Read it first with get_runner_order (with the same \`repository\` or \`router\`) and pass its \`version\`, or 'new' for a router config that doesn't exist yet: if someone changed it since, this fails and you read it again. A provider left out never gets jobs. Answers the new order, its version and the previous order. Owners and admins. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: repositoryArg,
@@ -135,7 +135,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "remove_router_config",
     {
       title: "Remove a router config",
-      description: `Removes one of the workspace's router configs. Relays that ask for it with \`router: <name>\` fail from then on, until it's added again (set_runner_order with \`router\`). Refused while repositories are linked to it (ownOrders in get_runner_order). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
+      description: `Removes one of the workspace's router configs. Relays that ask for it with \`router: <name>\` fail from then on, until it's added again (set_runner_order with \`router\`). Refused for the default router and the one the workspace started with (defaultRouter and firstRouter in get_runner_order), and while repositories are linked to it (ownOrders). Read it first with get_runner_order and tell the person. Owners and admins. Answers the order that went. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         router: z.string().describe("The router config's name, such as 'lite'."),
@@ -215,7 +215,7 @@ export function registerWriteTools(server: McpServer, context: ToolContext) {
     "use_workspace_order",
     {
       title: "Use the workspace order",
-      description: `Takes a repository off the router config it's linked to: its jobs walk the workspace's order again, unless their relay names a router config. It can't be linked again, so tell the person first. Answers the order it walks now and the one it had. Owners, admins and anyone who can push to the repository. ${ALLOW_CHANGES}`,
+      description: `Takes a repository off the router config it's linked to: its jobs walk the default router's order again, unless their relay names a router config. It can't be linked again, so tell the person first. Answers the order it walks now and the one it had. Owners, admins and anyone who can push to the repository. ${ALLOW_CHANGES}`,
       inputSchema: z.object({
         workspace: workspaceArg,
         repository: z.string().describe("The repository, as owner/name."),

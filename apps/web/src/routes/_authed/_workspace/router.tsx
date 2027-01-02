@@ -1,18 +1,13 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { PlusIcon, RotateCwIcon, Settings2Icon, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { RAIL_HEADING, RAIL_LINE } from "@/components/rail-text";
 import { RunnerLink } from "@/components/runner-link";
 import { SectionBoundary } from "@/components/error-boundary";
-import {
-  NewRouter,
-  type OrderPick,
-  RouterMenu,
-  RouterSettings,
-  UnlinkRepo,
-} from "@/components/router-menu";
-import { RetrySettingsCard } from "@/components/retry-settings";
+import { NewRouter } from "@/components/new-router";
+import { type OrderPick, RouterMenu, RouterSettings, UnlinkRepo } from "@/components/router-menu";
+import { RetrySettings } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
@@ -61,7 +56,8 @@ import { routerWeekQuery } from "@/lib/router-week";
 
 // `?repo=owner/name` shows and edits the order that repo's jobs walk instead of the workspace's: its
 // router's, or its own. `?router=lite` shows that of the router relays ask for with `router: lite`.
-type RouterSearch = { repo?: string; router?: string };
+// `?new=true` shows New router, which goes back to either.
+type RouterSearch = { repo?: string; router?: string; new?: true };
 
 // A repo's order, its own or the workspace's it follows. A repo that isn't in the workspace (an old
 // link) answers null, and the page shows the workspace's order.
@@ -81,7 +77,10 @@ const DRAFT = { scope: "router", isDefault: false, canEdit: true } as const;
 
 const validateSearch = (search: Record<string, unknown>): RouterSearch => {
   const router = textParam(search.router);
-  return router ? { router } : { repo: textParam(search.repo) };
+  return {
+    ...(router ? { router } : { repo: textParam(search.repo) }),
+    new: search.new === true || undefined,
+  };
 };
 
 export const Route = createFileRoute("/_authed/_workspace/router")({
@@ -141,18 +140,28 @@ function RouterPage() {
   const ownOrders = workspaceOrder.ownOrders ?? [];
   // A repo with an order of its own that isn't a router yet.
   const ownRepos = ownOrders.filter((own) => !own.router).map((own) => own.repository);
-  const routers = workspaceOrder.routerConfigs ?? [];
+  const routers = workspaceOrder.routers ?? workspaceOrder.routerConfigs ?? [];
   // An empty router just named in New router. Saving its first runner creates it.
   const [draft, setDraft] = useState<string | null>(null);
-  // What's on show. A router or a repo's own order that's gone (an old link) shows Default.
+  // What's on show. A router or a repo's own order that's gone (an old link) shows the default router.
   const search = Route.useSearch();
   // A link with a repo that's on a router shows the router.
-  const asked =
+  const { defaultRouter, firstRouter } = workspaceOrder;
+  const named =
     search.router ?? ownOrders.find(({ repository }) => repository === search.repo)?.router;
+  const asked =
+    routers.some(({ name }) => name === named) || (draft && named === draft)
+      ? named
+      : search.repo && ownRepos.includes(search.repo)
+        ? undefined
+        : defaultRouter;
   const saved = routers.some(({ name }) => name === asked);
   const drafted = !saved && !!draft && search.router === draft;
   const routerName = saved || drafted ? asked : undefined;
   const repo = ownRepos.find((name) => name === search.repo);
+  // The default's order and jobs came with the page.
+  const isDefault = !!defaultRouter && routerName === defaultRouter;
+  const reportOn = { repo, router: isDefault ? undefined : routerName };
   // The repos whose jobs use the router on show when their workflow names none.
   const linked = routerName
     ? ownOrders.filter((own) => own.router === routerName).map((own) => own.repository)
@@ -165,24 +174,28 @@ function RouterPage() {
   });
   const routerQuery = useQuery({
     ...routerConfigQuery(current.workspace.id, routerName ?? ""),
-    enabled: saved,
+    enabled: saved && !isDefault,
     placeholderData: keepPreviousData,
   });
   const repoOrder = repo ? (repoQuery.data ?? null) : null;
   const routerOrder: RouterConfigOrder | null = drafted
     ? { order: { steps: [] }, version: "new", name: draft, ...DRAFT }
-    : saved
-      ? (routerQuery.data ?? null)
-      : null;
+    : isDefault
+      ? { ...workspaceOrder, scope: "router", name: defaultRouter, canEdit: editable }
+      : saved
+        ? (routerQuery.data ?? null)
+        : null;
   const switching =
     (!!repo && (repoQuery.isPlaceholderData || repoQuery.isPending)) ||
-    (saved && (routerQuery.isPlaceholderData || routerQuery.isPending));
+    (saved && !isDefault && (routerQuery.isPlaceholderData || routerQuery.isPending));
+  const navigate = useNavigate();
   const setSearch = useSetSearch<RouterSearch>();
   const picked: OrderPick = { repo, router: routerName };
   const pickOrder = (next: OrderPick) => setSearch({ repo: next.repo, router: next.router });
   const orderEditable = routerOrder?.canEdit ?? repoOrder?.canEdit ?? editable;
   const title = routerName ?? repo;
-  usePageTitle(title ? `${title} · Router` : "Router");
+  const creating = editable && !!search.new;
+  usePageTitle(creating ? "New router" : title ? `${title} · Router` : "Router");
   // The order on show: a router config's, the repo's, or the workspace's.
   const shown = routerOrder ?? repoOrder ?? workspaceOrder;
   const machines = useQuery({ ...machinesQuery, retryOnMount: false }).data?.machines ?? null;
@@ -191,49 +204,54 @@ function RouterPage() {
   const setup = useQuery(queries.setup).data ?? null;
   const auto = useAutoJobs(current.workspace.id, queries.auto);
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [creating, setCreating] = useState(false);
   // The runners a job can try first (the saved order's), and the rest shown as unavailable.
   const steps = activeKeys(shown.order);
   const installed: RunnerKey[] = ["machine", "github", ...(installedApps ?? [])];
 
+  if (creating)
+    return (
+      <NewRouter
+        workspaceId={current.workspace.id}
+        defaultOrder={workspaceOrder.order}
+        defaultRouter={defaultRouter}
+        taken={routers}
+        onMade={(name, empty) => {
+          setDraft(empty ? name : null);
+          // Back goes to the router that was on show, past this page.
+          void navigate({ to: "/router", search: { router: name }, replace: true });
+        }}
+      />
+    );
+
   return (
     <section>
       <header className="mb-6 flex items-center justify-between gap-3">
-        <h1 className="min-w-0 text-[21px] leading-tight font-bold tracking-[-0.01em]">
+        <div className="flex min-w-0 items-center gap-3">
+          <h1 className="text-[21px] leading-tight font-bold tracking-[-0.01em]">Router</h1>
           <RouterMenu
             routers={routers}
             repos={ownRepos}
             picked={picked}
             defaultOrder={workspaceOrder.order}
+            defaultRouter={defaultRouter}
             onPick={pickOrder}
           />
-        </h1>
+        </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
             <Settings2Icon aria-hidden />
             <span className="max-sm:sr-only">Settings</span>
           </Button>
           {editable && (
-            <Button size="sm" onClick={() => setCreating(true)}>
-              <PlusIcon aria-hidden />
-              New router
+            <Button size="sm" asChild>
+              <Link to="/router" search={(prev) => ({ ...prev, new: true })}>
+                <PlusIcon aria-hidden />
+                New router
+              </Link>
             </Button>
           )}
         </div>
       </header>
-      {creating && (
-        <NewRouter
-          workspaceId={current.workspace.id}
-          defaultOrder={workspaceOrder.order}
-          taken={routers}
-          onClose={() => setCreating(false)}
-          onMade={(name, empty) => {
-            setCreating(false);
-            setDraft(empty ? name : null);
-            pickOrder({ router: name });
-          }}
-        />
-      )}
       <div className="grid gap-4">
         <SectionBoundary>
           <UnhealthyRunners health={health} editable={editable} />
@@ -283,17 +301,16 @@ function RouterPage() {
                       steps={steps}
                       installed={installed}
                       linked={linked}
+                      byDefault={isDefault}
                       order={shown.order}
                       defaultOrder={workspaceOrder.order}
+                      defaultRouter={defaultRouter}
                       editable={editable}
                       onUnlinked={() => pickOrder({ router: routerName })}
                     />
                   </SectionBoundary>
                   <SectionBoundary>
-                    <JobEstimates
-                      workspaceId={current.workspace.id}
-                      pick={{ repo, router: routerName }}
-                    />
+                    <JobEstimates workspaceId={current.workspace.id} pick={reportOn} />
                   </SectionBoundary>
                 </div>
               )
@@ -304,7 +321,7 @@ function RouterPage() {
                   <RouterWeekRail
                     workspaceId={current.workspace.id}
                     repo={repo}
-                    router={routerName}
+                    router={reportOn.router}
                   >
                     {balance && <BalanceCard balanceMicros={balance.balanceMicros} />}
                   </RouterWeekRail>
@@ -327,6 +344,10 @@ function RouterPage() {
                   picked={picked}
                   routers={routers}
                   linked={linked}
+                  defaultOrder={workspaceOrder.order}
+                  defaultRouter={defaultRouter}
+                  firstRouter={firstRouter}
+                  apart={ownOrders.map((own) => own.repository)}
                   onRenamed={(name) => pickOrder({ router: name })}
                   onRemoved={() => {
                     setSettingsOpen(false);
@@ -341,15 +362,17 @@ function RouterPage() {
             {!editable && (
               <p className="text-sm text-muted-foreground">Owners and admins can change these.</p>
             )}
-            <SectionBoundary>
-              <SkipUnhealthyToggle health={health} editable={editable} />
-            </SectionBoundary>
-            <SectionBoundary>
-              <AutoSizeSetting auto={auto} editable={editable} />
-            </SectionBoundary>
-            <SectionBoundary>
-              <RetrySettingsCard workspaceId={current.workspace.id} editable={editable} />
-            </SectionBoundary>
+            <div className="divide-y rounded-xl border text-sm empty:hidden">
+              <SectionBoundary>
+                <SkipUnhealthyToggle health={health} editable={editable} />
+              </SectionBoundary>
+              <SectionBoundary>
+                <AutoSizeSetting auto={auto} editable={editable} />
+              </SectionBoundary>
+              <SectionBoundary>
+                <RetrySettings workspaceId={current.workspace.id} editable={editable} />
+              </SectionBoundary>
+            </div>
           </div>
         </SheetContent>
       </Sheet>
@@ -484,9 +507,7 @@ function SkipUnhealthyToggle({
   }
 
   return (
-    <label
-      className={cn("flex gap-3 rounded-xl border px-4 py-3 text-sm", editable && "cursor-pointer")}
-    >
+    <label className={cn("flex gap-3 px-4 py-3", editable && "cursor-pointer")}>
       <input
         type="checkbox"
         className="mt-0.5 size-4 accent-[var(--color-go)]"
@@ -496,11 +517,6 @@ function SkipUnhealthyToggle({
       />
       <span className="grid gap-1">
         <span className="font-medium">Skip runners that stop picking up jobs</span>
-        <span className="text-muted-foreground">
-          When 3 jobs in a row on a hosted provider's runner wait 10 minutes or fail in setup, or a
-          machine's jobs keep failing in setup (such as with a full disk), the Router sends jobs to
-          the next step until that runner works again. Turn this off to keep sending jobs there.
-        </span>
         {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
       </span>
     </label>
@@ -518,8 +534,10 @@ function RouterUse({
   steps,
   installed,
   linked,
+  byDefault,
   order,
   defaultOrder,
+  defaultRouter,
   editable,
   onUnlinked,
 }: {
@@ -532,20 +550,28 @@ function RouterUse({
   installed: RunnerKey[];
   /** The repos whose jobs use this router when their workflow names none. */
   linked: string[];
+  /** Whether jobs that name no router use this one. */
+  byDefault: boolean;
   order: RunnerOrderResponse["order"];
   defaultOrder: RunnerOrderResponse["order"];
+  defaultRouter?: string;
   editable: boolean;
   onUnlinked: () => void;
 }) {
+  // Jobs don't have to name the default router.
+  const toName = byDefault ? undefined : router;
   // The rail reads the same week.
-  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router }));
+  const { data: week, refetch } = useQuery(routerWeekQuery(workspaceId, { repo, router: toName }));
   const [opened, setOpened] = useState(false);
   const [unlinking, setUnlinking] = useState<string | null>(null);
   // How many jobs used the order when the panel last copied something. Until there are more, the week
   // reloads every 20 seconds, to catch the first run.
   const [jobsAtCopy, setJobsAtCopy] = useState<number | null>(null);
   const jobs =
-    week?.uses.reduce((sum, use) => sum + use.jobs.filter((job) => !job.unnamed).length, 0) ?? 0;
+    week?.uses.reduce(
+      (sum, use) => sum + use.jobs.filter((job) => byDefault || !job.unnamed).length,
+      0,
+    ) ?? 0;
   const waiting = jobsAtCopy !== null && jobs <= jobsAtCopy;
   useLiveRefresh(() => void refetch(), { intervalMs: 20_000, enabled: waiting });
 
@@ -553,12 +579,12 @@ function RouterUse({
   const repos = useMemo(
     () =>
       setup && autoJobs && week
-        ? openRepos(setup, autoJobs, week.uses, router)
+        ? openRepos(setup, autoJobs, week.uses, toName)
             .filter(({ name }) => !repo || name === repo)
             // A linked repo's jobs are already on the router, and only have to name it.
             .toSorted((a, b) => Number(linked.includes(b.name)) - Number(linked.includes(a.name)))
         : [],
-    [setup, autoJobs, week, router, repo, linked],
+    [setup, autoJobs, week, toName, repo, linked],
   );
   const unused = week?.uses.length === 0;
   const panel = repos.length > 0 && (opened || unused);
@@ -569,7 +595,7 @@ function RouterUse({
       {panel && (
         <UseRouter
           repos={repos}
-          router={router}
+          router={toName}
           groupCheck={groupCheck}
           accessUrl={setup?.accessUrl ?? null}
           waiting={waiting}
@@ -585,6 +611,7 @@ function RouterUse({
         onChange={auto.setJob}
         onUse={repos.length > 0 && !panel ? () => setOpened(true) : null}
         linked={linked}
+        byDefault={byDefault}
         onUnlink={editable ? setUnlinking : null}
       />
       {unlinking && router && (
@@ -594,6 +621,7 @@ function RouterUse({
           router={router}
           order={order}
           defaultOrder={defaultOrder}
+          defaultRouter={defaultRouter}
           jobs={(week?.uses ?? [])
             .filter((use) => use.repository === unlinking)
             .flatMap(({ workflow, file, jobs: each }) =>
@@ -671,7 +699,7 @@ function AutoSizeSetting({
   const [failed, setFailed] = useState(false);
   if (!auto.jobs) return null;
   return (
-    <div className="grid gap-2 rounded-xl border px-4 py-3 text-sm">
+    <div className="grid gap-2 px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium">Default size</span>
         <Select
@@ -694,11 +722,6 @@ function AutoSizeSetting({
           </SelectContent>
         </Select>
       </div>
-      <span className="text-muted-foreground">
-        The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Used by. A provider without that size gets the next
-        size up, or is skipped.
-      </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>
   );
