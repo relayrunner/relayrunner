@@ -26,6 +26,13 @@ import { OptionPicker } from "@/components/range-picker";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
   PHONE_HIDDEN,
   Table,
   TableBody,
@@ -183,7 +190,25 @@ export function HostedRunnersTable({
 
   return (
     <div className="grid gap-3">
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+      <div className="flex items-center gap-2 sm:hidden">
+        <OptionMenu
+          label="Platform"
+          options={PLATFORM_OPTIONS}
+          value={platform}
+          onChange={setPlatform}
+        />
+        {/* macOS runners come in one size each, which the label says. */}
+        {!mac && <OptionMenu label="Size" options={SIZE_OPTIONS} value={size} onChange={setSize} />}
+        <OptionMenu
+          label="Sort"
+          options={SORT_OPTIONS}
+          value={sort}
+          onChange={setSort}
+          prefix="By "
+          className="ml-auto"
+        />
+      </div>
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-2 max-sm:hidden">
         <OptionPicker
           label="Platform"
           options={PLATFORM_OPTIONS}
@@ -228,6 +253,49 @@ export function HostedRunnersTable({
   );
 }
 
+/** OptionPicker's choice as a menu, for phones, where a row of buttons per choice takes up the screen. */
+function OptionMenu<V extends string | number>({
+  label,
+  options,
+  value,
+  onChange,
+  prefix,
+  className,
+}: {
+  label: string;
+  options: readonly { value: V; label: string }[];
+  value: V;
+  onChange: (value: V) => void;
+  /** Words before the chosen option, when it doesn't say what it's for by itself. */
+  prefix?: string;
+  className?: string;
+}) {
+  const chosen = options.find((option) => option.value === value);
+  return (
+    <Select
+      value={String(value)}
+      onValueChange={(next) => {
+        const option = options.find((o) => String(o.value) === next);
+        if (option) onChange(option.value);
+      }}
+    >
+      <SelectTrigger size="sm" aria-label={label} className={className}>
+        <SelectValue>
+          {prefix}
+          {prefix ? chosen?.label.toLowerCase() : chosen?.label}
+        </SelectValue>
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((option) => (
+          <SelectItem key={option.value} value={String(option.value)}>
+            {option.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
 function ProviderName({
   id,
   label,
@@ -246,7 +314,7 @@ function ProviderName({
     <Link
       to="/providers/$provider"
       params={{ provider: id }}
-      className="group flex min-w-0 items-center gap-3"
+      className="group flex min-w-0 items-center gap-2.5 sm:gap-3"
     >
       <ProviderMark provider={id} className="size-7 shrink-0 rounded-md" />
       <span className="grid min-w-0 leading-tight">
@@ -305,7 +373,7 @@ function ProvidersTable({
       <TableHeader>
         <TableRow>
           <TableHead>Provider</TableHead>
-          <TableHead className="text-right">Per minute</TableHead>
+          <TableHead className="text-right whitespace-nowrap">Per minute</TableHead>
           {methods ? (
             <TableHead className={cn("sm:pl-10", !connected && PHONE_HIDDEN)}>Methods</TableHead>
           ) : (
@@ -381,7 +449,7 @@ function MethodChips({
               set ? "text-foreground" : "text-muted-foreground/45",
             )}
           >
-            <Icon aria-hidden className="size-3.5" />
+            <Icon aria-hidden className="size-3.5 max-sm:hidden" />
             {label}
             <span className="sr-only">{set ? " (set up)" : " (not set up)"}</span>
           </span>
