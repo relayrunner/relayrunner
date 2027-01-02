@@ -13,8 +13,9 @@ export const runningNowQuery = queryOptions({
   retryOnMount: false,
 });
 
-export const unroutableQuery = (workspaceId: string) =>
+export const unroutableQuery = (workspaceId: string, enabled = true) =>
   queryOptions({
+    enabled,
     queryKey: ["unroutable", workspaceId, "24h"],
     queryFn: () => {
       const now = Date.now();

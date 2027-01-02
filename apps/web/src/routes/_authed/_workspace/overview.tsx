@@ -103,7 +103,8 @@ function OverviewPage() {
           This is another workspace's Overview. Links to other pages open your own workspace.
         </p>
       )}
-      {!workspace && <UnroutableWarning workspaceId={current.workspace.id} />}
+      {/* Keep the query mounted so returning to "Yours" re-enables it and refreshes the warning. */}
+      <UnroutableWarning workspaceId={current.workspace.id} enabled={!workspace} />
       {!workspace && (
         <SectionBoundary>
           <RunningNow />

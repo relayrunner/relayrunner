@@ -10,8 +10,15 @@ import { unroutableWarning } from "@/lib/unroutable";
 
 const LINK = "font-medium underline underline-offset-2";
 
-export function UnroutableWarning({ workspaceId }: { workspaceId: string }) {
-  const { data } = useQuery(unroutableQuery(workspaceId));
+export function UnroutableWarning({
+  workspaceId,
+  enabled,
+}: {
+  workspaceId: string;
+  enabled: boolean;
+}) {
+  const { data } = useQuery(unroutableQuery(workspaceId, enabled));
+  if (!enabled) return null;
   const warning = unroutableWarning(data);
   if (!warning) return null;
   const { title, latestAt, others, fix } = warning;
