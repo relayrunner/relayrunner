@@ -60,7 +60,7 @@ function WelcomePage() {
             <p className="text-balance text-muted-foreground">
               {requested
                 ? githubOutcomes.requested.message
-                : "Install the GitHub App and RelayRunner picks a runner for every job."}
+                : "Install the GitHub App, then update a workflow to let the router pick a runner for your job."}
             </p>
           </div>
 

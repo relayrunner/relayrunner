@@ -54,7 +54,7 @@ import {
 import { unlessDefault } from "@/lib/search-params";
 import { rangePhrase } from "@/lib/time-range";
 import { readFlag, saveFlag } from "@/lib/stored-flag";
-import { hideSetup, useSetupHidden } from "@/lib/workspace-setup";
+import { hideSetup, useAwaitingSetup, useSetupHidden } from "@/lib/workspace-setup";
 import {
   RunnerGroup,
   CardSkeletons,
@@ -289,6 +289,7 @@ function RunnersPage() {
   // The ways to add a runner, which a user who doesn't want one of their own can hide (along with
   // the sidebar's Set up cue). Add runner in the header still has them.
   const landingHidden = useSetupHidden(workspaceId, "runners");
+  const needsWorkflow = useAwaitingSetup(workspaceId, "routed");
   const landing = empty && !landingHidden;
   // A new workspace: no runners and no cloud jobs yet, so the page is only the ways to add one.
   const brandNew = landing && cloud !== null && cloud.length === 0;
@@ -418,7 +419,15 @@ function RunnersPage() {
           )
         }
       >
-        {brandNew ? null : (
+        {needsWorkflow ? (
+          <>
+            <Link to="/router" className="font-medium text-foreground underline underline-offset-2">
+              Route your first job
+            </Link>{" "}
+            by updating a workflow and running it on GitHub. You can keep using GitHub-hosted
+            runners.
+          </>
+        ) : brandNew ? null : (
           <>
             Personal, shared and cloud runners for your jobs.{" "}
             <Link to="/settings/agents" className="text-foreground underline underline-offset-2">

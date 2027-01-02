@@ -17,7 +17,7 @@ import BrandSymbol from "./BrandSymbol.astro";
 import ThemeToggle from "./ThemeToggle.astro";
 
 interface Props {
-  /** Set on the home page, where the brand and Get started scroll instead of navigating. */
+  /** Set on the home page, where the brand scrolls to the top. */
   home?: boolean;
   /** The narrow-screen menu. The docs turn it off: Starlight has its own. */
   menu?: boolean;
@@ -226,7 +226,7 @@ const CHEVRON = "M6 9l6 6 6-6";
         </svg>
       </a>
       <a class="btn-text btn-sm signed-out" href={LOGIN}>Sign in</a>
-      <a class="btn-go btn-sm signed-out" href={home ? "#start" : "/#start"}>Get started</a>
+      <a class="btn-go btn-sm signed-out" href={DASHBOARD}>Get started</a>
       <a class="btn-go btn-sm signed-in" href={DASHBOARD}>Open dashboard</a>
       {
         menu && (
