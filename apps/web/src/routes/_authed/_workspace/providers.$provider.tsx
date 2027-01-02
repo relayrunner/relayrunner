@@ -1,4 +1,4 @@
-import { BILLING_PROVIDER_IDS, isSandboxProvider } from "@relayrunner/providers";
+import { BILLING_PROVIDER_IDS, isSandboxProvider, providerPlans } from "@relayrunner/providers";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -34,6 +34,13 @@ import {
   type ProviderReport,
   reportCatalog,
 } from "@/lib/providers";
+import { Highlights, PlanCards, PriceGrid, Start } from "@/features/provider-proto/parts";
+import {
+  BarsCard,
+  SystemPicker,
+  TrendCard,
+  usePlatform,
+} from "@/features/provider-proto/performance";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { canManage } from "@/lib/roles";
 import {
@@ -52,6 +59,7 @@ const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
 type ProviderSearch = RangeSearch & {
+  v?: "a" | "b" | "today";
   /** The connection's settings are open, in a panel over the page. */
   view?: "connection";
   chart?: UsageMetric;
@@ -62,6 +70,7 @@ type ProviderSearch = RangeSearch & {
 };
 
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
+  v: search.v === "b" || search.v === "today" ? search.v : undefined,
   view: search.view === "connection" ? "connection" : undefined,
   ...rangeParams.validateSearch(search),
   chart: optionParam(search.chart, USAGE_METRICS),
@@ -168,6 +177,28 @@ function ProviderBody({
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
   const { icon, tile } = providerStyle(provider);
+  const v = search.v ?? "a";
+  const proto = v !== "today";
+  const bench = usePlatform(provider);
+  const starting = proto && notSetUp;
+  const start = (
+    <Start
+      provider={provider}
+      facts={facts}
+      manager={manager}
+      onManage={openConnection}
+      across={v === "b"}
+    />
+  );
+  const performance = proto && bench.systems.length > 0 && (
+    <Section title="Performance vs GitHub" aside={<SystemPicker {...bench} />}>
+      {v === "b" ? (
+        <BarsCard provider={provider} platform={bench.platform} />
+      ) : (
+        <TrendCard key={bench.platform} provider={provider} platform={bench.platform} />
+      )}
+    </Section>
+  );
 
   return (
     <section className="@container/provider grid grid-cols-1 gap-8">
@@ -182,10 +213,19 @@ function ProviderBody({
       <header className="flex items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <span className={cn(TILE, "size-11 rounded-[10px] [&_svg]:scale-150", tile)}>{icon}</span>
-          <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
-          <span className="max-sm:hidden">
-            <TrustLabel provider={info} />
-          </span>
+          <div className="grid gap-1">
+            <div className="flex items-center gap-3">
+              <h1 className="text-2xl leading-tight font-bold tracking-[-0.01em]">{info.name}</h1>
+              <span className="max-sm:hidden">
+                <TrustLabel provider={info} />
+              </span>
+            </div>
+            {proto && (
+              <div className="max-sm:hidden">
+                <Highlights provider={provider} catalog={catalog} />
+              </div>
+            )}
+          </div>
         </div>
         {evaluable && manager && (
           <Button asChild variant="outline" className="shrink-0">
@@ -197,6 +237,12 @@ function ProviderBody({
         )}
       </header>
 
+      {proto && (
+        <div className="-mt-4 sm:hidden">
+          <Highlights provider={provider} catalog={catalog} />
+        </div>
+      )}
+
       <div className="grid items-start gap-x-12 gap-y-10 @min-[60rem]/provider:grid-cols-[minmax(0,1fr)_17rem]">
         <div className="grid min-w-0 gap-10">
           {status?.rejected && (
@@ -207,7 +253,26 @@ function ProviderBody({
               manager={manager}
             />
           )}
-          {notSetUp ? (
+          {starting ? (
+            <>
+              {v === "b" ? (
+                <Section title="Get started">{start}</Section>
+              ) : (
+                <div className="@min-[60rem]/provider:hidden">
+                  <Section title="Get started">
+                    <Start
+                      provider={provider}
+                      facts={facts}
+                      manager={manager}
+                      onManage={openConnection}
+                      across
+                    />
+                  </Section>
+                </div>
+              )}
+              {performance}
+            </>
+          ) : notSetUp ? (
             <Section title="Set up">
               <SetUp
                 provider={provider}
@@ -240,9 +305,15 @@ function ProviderBody({
               )}
             </Section>
           )}
+          {!starting && performance}
           {machines.length > 0 && (
             <Section title="Machines">
-              <Machines machines={machines} />
+              {starting ? <PriceGrid catalog={catalog} /> : <Machines machines={machines} />}
+            </Section>
+          )}
+          {starting && providerPlans(provider) && (
+            <Section title="Plans">
+              <PlanCards provider={provider} />
             </Section>
           )}
           {/* Providers operators added have prices and no catalog. */}
@@ -260,9 +331,21 @@ function ProviderBody({
 
         <aside className="grid gap-6 text-sm @min-[60rem]/provider:sticky @min-[60rem]/provider:top-8">
           <SectionBoundary>
-            <ConnectionFacts facts={facts} onManage={openConnection} />
+            {starting && v === "a" ? (
+              <div className="grid gap-3 @max-[60rem]/provider:hidden">
+                <div className="flex h-8 items-center justify-between">
+                  <h2 className="font-semibold">Get started</h2>
+                  <Button size="xs" variant="ghost" onClick={openConnection}>
+                    Manage
+                  </Button>
+                </div>
+                {start}
+              </div>
+            ) : (
+              <ConnectionFacts facts={facts} onManage={openConnection} />
+            )}
           </SectionBoundary>
-          <Plans provider={provider} />
+          {!starting && <Plans provider={provider} />}
           <ProviderLinks provider={provider} />
         </aside>
       </div>
