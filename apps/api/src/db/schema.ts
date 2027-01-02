@@ -3360,8 +3360,8 @@ export const balanceHold = sqliteTable(
     workspaceId: text("workspace_id").notNull(),
     provider: text("provider").notNull(),
     label: text("label").notNull(),
-    // Millionths of a US dollar: 60 minutes at the provider's highest sell price. Also the most
-    // the lease's receipt can charge.
+    // Millionths of a US dollar: 15 minutes at the lease's sell price, and more as a long job runs
+    // (growHold). Also the most the lease's receipt can charge.
     amountMicros: integer("amount_micros").notNull(),
     // The machine's vCPUs, for the provider's limit (src/holds.ts). Null on holds from before it.
     vcpus: integer("vcpus"),

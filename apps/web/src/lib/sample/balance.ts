@@ -97,8 +97,8 @@ function sampleLedger(now: number): LedgerEntry[] {
     .reverse();
 }
 
-/** 60 minutes at the mock's priciest rate (apps/api/src/holds.ts). */
-const HOLD_MICROS = 60 * PRICES["linux-x64-4cpu-16gib"];
+/** The first 15 minutes at the mock's priciest rate (apps/api/src/holds.ts). */
+const HOLD_MICROS = 15 * PRICES["linux-x64-4cpu-16gib"];
 
 /** Two jobs still running on the mock, and one routed that GitHub hasn't queued yet. */
 function sampleHolds(now: number): LedgerHold[] {
