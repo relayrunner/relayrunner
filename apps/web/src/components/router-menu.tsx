@@ -278,9 +278,7 @@ export function RouterSettings({
         <span className="grid min-w-0 gap-1">
           <span className="font-medium">{name ? "Delete router" : "Own order"}</span>
           {linked.length > 0 && (
-            <span className="break-words text-muted-foreground">
-              First remove {linked.join(", ")} under Used by.
-            </span>
+            <span className="break-words text-muted-foreground">Used by {linked.join(", ")}</span>
           )}
         </span>
         <Button

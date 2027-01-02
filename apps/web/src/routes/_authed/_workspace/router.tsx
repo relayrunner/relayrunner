@@ -12,7 +12,7 @@ import {
   RouterSettings,
   UnlinkRepo,
 } from "@/components/router-menu";
-import { RetrySettingsCard } from "@/components/retry-settings";
+import { RetrySettings } from "@/components/retry-settings";
 import { RunnerOrderEditor } from "@/components/runner-order-editor";
 import { RouterWeekRail } from "@/components/router-week";
 import { JobEstimates } from "@/components/job-estimates";
@@ -341,15 +341,17 @@ function RouterPage() {
             {!editable && (
               <p className="text-sm text-muted-foreground">Owners and admins can change these.</p>
             )}
-            <SectionBoundary>
-              <SkipUnhealthyToggle health={health} editable={editable} />
-            </SectionBoundary>
-            <SectionBoundary>
-              <AutoSizeSetting auto={auto} editable={editable} />
-            </SectionBoundary>
-            <SectionBoundary>
-              <RetrySettingsCard workspaceId={current.workspace.id} editable={editable} />
-            </SectionBoundary>
+            <div className="divide-y rounded-xl border text-sm empty:hidden">
+              <SectionBoundary>
+                <SkipUnhealthyToggle health={health} editable={editable} />
+              </SectionBoundary>
+              <SectionBoundary>
+                <AutoSizeSetting auto={auto} editable={editable} />
+              </SectionBoundary>
+              <SectionBoundary>
+                <RetrySettings workspaceId={current.workspace.id} editable={editable} />
+              </SectionBoundary>
+            </div>
           </div>
         </SheetContent>
       </Sheet>
@@ -484,9 +486,7 @@ function SkipUnhealthyToggle({
   }
 
   return (
-    <label
-      className={cn("flex gap-3 rounded-xl border px-4 py-3 text-sm", editable && "cursor-pointer")}
-    >
+    <label className={cn("flex gap-3 px-4 py-3", editable && "cursor-pointer")}>
       <input
         type="checkbox"
         className="mt-0.5 size-4 accent-[var(--color-go)]"
@@ -496,11 +496,6 @@ function SkipUnhealthyToggle({
       />
       <span className="grid gap-1">
         <span className="font-medium">Skip runners that stop picking up jobs</span>
-        <span className="text-muted-foreground">
-          When 3 jobs in a row on a hosted provider's runner wait 10 minutes or fail in setup, or a
-          machine's jobs keep failing in setup (such as with a full disk), the Router sends jobs to
-          the next step until that runner works again. Turn this off to keep sending jobs there.
-        </span>
         {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
       </span>
     </label>
@@ -671,7 +666,7 @@ function AutoSizeSetting({
   const [failed, setFailed] = useState(false);
   if (!auto.jobs) return null;
   return (
-    <div className="grid gap-2 rounded-xl border px-4 py-3 text-sm">
+    <div className="grid gap-2 px-4 py-3">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium">Default size</span>
         <Select
@@ -694,11 +689,6 @@ function AutoSizeSetting({
           </SelectContent>
         </Select>
       </div>
-      <span className="text-muted-foreground">
-        The size jobs get when their relay says <code className="font-mono">auto</code> and you
-        haven't picked one for the job under Used by. A provider without that size gets the next
-        size up, or is skipped.
-      </span>
       {failed && <span className="text-destructive">Couldn't save. Try again.</span>}
     </div>
   );
