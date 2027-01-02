@@ -135,7 +135,7 @@ function ProvidersPage() {
 
   // Members can't read the balance: then the Balance chips stay unset and the heading shows none.
   const canReadBalance = apiOn && canManage(current.role);
-  const { data: funds } = useQuery({
+  const { data: funds, isLoading: fundsLoading } = useQuery({
     ...balanceQuery,
     enabled: canReadBalance,
     refetchOnMount: false,
@@ -155,6 +155,9 @@ function ProvidersPage() {
         return { on, set };
       }
     : undefined;
+  // Every read that says what's connected, so no provider moves between the two tables as they arrive.
+  const connectionsKnown =
+    !!overview && installed !== undefined && modal !== undefined && !fundsLoading;
   const ranOn = useMemo(() => new Set(overview?.providers.map((p) => p.provider)), [overview]);
 
   function chooseRange(next: TimeRange) {
@@ -214,8 +217,7 @@ function ProvidersPage() {
               </span>
             )}
           </div>
-          {/* The report tells us which providers ran jobs even when GitHub can't list their apps. */}
-          {overview ? (
+          {connectionsKnown ? (
             <SectionBoundary>
               <HostedRunnersTable
                 connected={connected}
