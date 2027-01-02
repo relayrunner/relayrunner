@@ -1,11 +1,12 @@
 /**
  * Jobs that failed on a repo's default branch, for the chats that ask for them (chat-channels.ts).
- * Every 15 minutes, each such chat gets one message with the ones it hasn't heard about. Nothing is
- * read for a workspace whose chats don't ask.
+ * Every minute, each such chat gets one message with the ones it hasn't heard about whose run has
+ * ended. Nothing is read for a workspace whose chats don't ask.
  */
 import { eq, sql } from "drizzle-orm";
 import { type Db, schema } from "../db/index.ts";
 import type { Env } from "../env.ts";
+import { HOUR_MS } from "../time.ts";
 import { type ChatChannel, chatChannels, sendToChannel } from "./chat-channels.ts";
 import {
   claimFailedJobs,
@@ -15,6 +16,8 @@ import {
 } from "./failed-job-claims.ts";
 
 const LISTED = 5;
+// Most sweeps look only this far back, to read few rows. One in 15 looks for late ones too.
+const RECENT_MS = HOUR_MS;
 const table = schema.chatChannel;
 
 export async function postFailedJobs(env: Env, db: Db, at: Date) {
@@ -24,7 +27,7 @@ export async function postFailedJobs(env: Env, db: Db, at: Date) {
     sql`${table.alerts} like '%"failed-jobs"%' and ${table.pausedAt} is null`,
   );
   const posted = await Promise.allSettled(asking.map((row) => postTo(env, db, row, now)));
-  await purgeFailedJobClaims(db, now);
+  if (at.getUTCMinutes() === 0) await purgeFailedJobClaims(db, now);
   const failed = posted.find((each) => each.status === "rejected");
   if (failed) throw failed.reason;
 }
@@ -35,7 +38,11 @@ async function postTo(env: Env, db: Db, row: ChatChannel, now: number) {
     .from(schema.workspace)
     .where(eq(schema.workspace.id, row.workspaceId));
   if (!workspace) return;
-  const jobs = await claimFailedJobs(db, row, now);
+  const late = new Date(now).getUTCMinutes() % 15 === 0;
+  const jobs = await claimFailedJobs(db, row, now, {
+    whole: true,
+    ...(!late && { withinMs: RECENT_MS }),
+  });
   if (!jobs.length) return;
   const sent = await sendToChannel(env, db, row, failedJobsText(workspace.name, jobs));
   if (!sent.ok) await releaseFailedJobs(db, row.id, jobs);

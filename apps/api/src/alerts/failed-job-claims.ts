@@ -14,6 +14,11 @@ import type { ChatChannel } from "./chat-channels.ts";
 // How long after it finished a failure can still be posted. A job whose `completed` webhook never
 // came is stored within a few hours (src/ingest/unfinished-jobs.ts).
 const LATE_MS = 6 * HOUR_MS;
+// A run's last job can be stored a moment after the run is.
+const SETTLE_MS = 20_000;
+// How long a failure waits for the rest of its run, so one run is one message. A run longer than
+// that, or whose `completed` webhook never came, doesn't hold it back.
+const RUN_WAIT_MS = 30 * 60_000;
 
 const claim = schema.chatFailedJob;
 const timing = schema.jobTiming;
@@ -30,14 +35,18 @@ export type FailedJob = {
 
 /**
  * Claims the jobs that failed on a default branch since the chat was added, and returns the ones no
- * other call claimed, oldest first. None before the table's migration.
+ * other call claimed, oldest first. None before the table's migration. `withinMs` is how far back it
+ * looks, and `whole` leaves out jobs whose run is still going.
  */
 export async function claimFailedJobs(
   db: Db,
   row: Pick<ChatChannel, "id" | "workspaceId" | "createdAt">,
   now: number,
+  { withinMs = LATE_MS, whole = false } = {},
 ): Promise<FailedJob[]> {
-  const from = Math.max(row.createdAt.getTime(), now - LATE_MS);
+  const from = Math.max(row.createdAt.getTime(), now - withinMs);
+  const ended = sql`((${run.status} = 'completed' and ${run.updatedAt} <= ${now - SETTLE_MS})
+    or ${timing.completedAt} <= ${now - RUN_WAIT_MS})`;
   try {
     // A fork's branch can have the default branch's name, and only pull requests' events run on one.
     const jobs = await db.all<FailedJob>(sql`
@@ -49,6 +58,7 @@ export async function claimFailedJobs(
         and ${run.installationId} = ${timing.installationId}
       where ${finishedIn(row.workspaceId, { from })} and ${FAILED} and not ${PICK}
         and ${run.headBranch} = ${run.defaultBranch} and ${run.event} not like 'pull_request%'
+        ${whole ? sql`and ${ended}` : sql``}
         and not exists (select 1 from ${claim}
           where ${claim.channelId} = ${row.id} and ${claim.jobId} = ${timing.id})
       order by ${timing.completedAt}, ${timing.id}`);

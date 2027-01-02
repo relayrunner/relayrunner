@@ -167,6 +167,7 @@ export default {
         (await import("./postgres-copy/index.ts")).copyAppDatabase(bindings);
       return runCronTasks(db, {
         checkWebhookQueue: () => checkWebhookQueue(env, at.getTime()),
+        postFailedJobs: () => postFailedJobs(env, db, at),
         // Only where the app's tables are copied between D1 and Postgres (docs/postgres.md).
         ...(copiesAppDatabase(bindings) && { copyDatabase }),
       });
@@ -180,7 +181,6 @@ export default {
             ...healthAlertTasks(env, db, at),
             pollActionsUsage: () => pollActionsUsage(env, at),
             sweepPicks: () => sweepPicks(env),
-            postFailedJobs: () => postFailedJobs(env, db, at),
             settleUnfinishedJobs: () => settleUnfinishedJobs(env, at.getTime()),
             sendOperatorPings: () => sendOperatorPings(env, at),
             pingOutsizedWorkspaces: () => pingOutsizedWorkspaces(env, createReplicaDb(env.DB), at),

@@ -141,7 +141,7 @@ export const CHAT_ALERTS = {
   },
   "failed-jobs": {
     label: "Failed jobs",
-    description: "Jobs that fail on a repo's default branch, posted together every 15 minutes.",
+    description: "Jobs that fail on a repo's default branch, about a minute after their run ends.",
   },
 } as const satisfies Partial<
   Record<NotificationType | "failed-jobs", { label: string; description: string }>

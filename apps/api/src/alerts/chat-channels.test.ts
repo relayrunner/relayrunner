@@ -406,9 +406,10 @@ describe("failed jobs", () => {
   let start: number;
   let ids = 5_000_000;
   beforeEach(() => {
-    start = Date.now();
+    // The next full hour, since a sweep looks for more at some minutes than at others.
+    start = Math.ceil(Date.now() / (60 * MIN)) * 60 * MIN;
   });
-  type Options = { conclusion?: string; branch?: string; event?: string };
+  type Options = { conclusion?: string; branch?: string; event?: string; status?: string };
   const base = () => ({
     installationId: workspace.installationId,
     repositoryId: 1,
@@ -421,17 +422,17 @@ describe("failed jobs", () => {
       ...base(),
       id,
       event: options.event ?? "push",
-      status: "completed",
+      status: options.status ?? "completed",
       headSha: "abc",
       githubUpdatedAt: new Date(start),
       headBranch: options.branch ?? "main",
       defaultBranch: "main",
     });
-  const storeJob = (id: number, minute: number, options: Options = {}) =>
+  const storeJob = (id: number, minute: number, options: Options = {}, runId = id) =>
     db.insert(schema.jobTiming).values({
       ...base(),
       id,
-      runId: id,
+      runId,
       name: `job-${id}`,
       labels: ["ubuntu-latest"],
       runnerName: "r",
@@ -488,14 +489,52 @@ describe("failed jobs", () => {
     const late = await job(4);
     const runless = (ids += 1);
     await storeJob(runless, 5);
-    await sweep(200);
+    await sweep(195);
     expect(posts).toHaveLength(2);
     expect(posts[1]!.body.text).toContain("1 job failed");
     expect(posts[1]!.body.text).toContain(`job-${late}\n`);
     await storeRun(runless);
-    await sweep(215);
+    await sweep(210);
     expect(posts).toHaveLength(3);
     expect(posts[2]!.body.text).toContain(`job-${runless}\n`);
+  });
+
+  test("wait for the rest of their run, to go out as one message", async () => {
+    await added(telegram, ["failed-jobs"]);
+    const first = await job(1, { status: "in_progress" });
+    await sweep(2);
+    // Another job of the same run.
+    await storeJob((ids += 1), 3, {}, first);
+    await sweep(15);
+    expect(posts).toEqual([]);
+    const ended = (at: number) =>
+      db
+        .update(schema.workflowRun)
+        .set({ status: "completed", updatedAt: new Date(start + at * MIN) })
+        .where(eq(schema.workflowRun.id, first));
+    // Its last job can still be on its way.
+    await ended(16);
+    await sweep(16);
+    expect(posts).toEqual([]);
+    await sweep(17);
+    expect(posts).toHaveLength(1);
+    expect(posts[0]!.body.text).toContain("2 jobs failed");
+
+    // A run that never says it ended doesn't hold its failure back for good.
+    await job(18, { status: "in_progress" });
+    await sweep(47);
+    expect(posts).toHaveLength(1);
+    await sweep(48);
+    expect(posts).toHaveLength(2);
+  });
+
+  test("are looked for further back every 15 minutes", async () => {
+    await added(telegram, ["failed-jobs"]);
+    await job(1);
+    await sweep(80);
+    expect(posts).toEqual([]);
+    await sweep(90);
+    expect(posts).toHaveLength(1);
   });
 
   test("aren't posted again when noting the post fails, or by two sweeps at once", async () => {
@@ -561,7 +600,7 @@ describe("failed jobs", () => {
   });
 
   test("start when a chat is added or asks for them", async () => {
-    await job(-5);
+    await job(-120);
     const { id } = await added(telegram, ["long-wait"]);
     await job(1);
     await sweep(15);
