@@ -19,13 +19,13 @@ function billedRunner(labels: string[], runnerGroupName: string | null) {
 }
 
 /**
- * Reads the minutes billed for a report's rows of jobs, each on one set of labels (a list, or
+ * Reads the milliseconds billed for a report's rows of jobs, each on one set of labels (a list, or
  * job_timing's JSON): `runMs`, their run time added up, where the provider bills by the second, else
  * `rounded`, each job's time rounded up and added up. GitHub times jobs in whole seconds, so the sum
  * of their run times is the sum of their billed seconds. Label sets repeat across rows: each is
  * looked up once.
  */
-export function billedMinutesReader() {
+export function billedMsReader() {
   const bySecond = new Map<string, boolean>();
   return (
     labels: string[] | string,
@@ -41,8 +41,13 @@ export function billedMinutesReader() {
       seconds = runner !== null && billsBySecond(runner.provider, runner.label);
       bySecond.set(id, seconds);
     }
-    return seconds ? Number(runMs) / 60_000 : Number(rounded);
+    return seconds ? Number(runMs) : Number(rounded) * 60_000;
   };
+}
+
+export function billedMinutesReader() {
+  const read = billedMsReader();
+  return (...args: Parameters<typeof read>) => read(...args) / 60_000;
 }
 
 /** The minutes a job is billed for by the minute: rounded up, at least one (BILLED_MINUTES in SQL). */
