@@ -104,7 +104,7 @@ export function HostedRunnersTable({
         </TableCell>
       </>
     ) : (
-      <TableCell className={cn("text-right", PHONE_HIDDEN)}>
+      <TableCell className={cn("text-right", isConnected(id) && PHONE_HIDDEN)}>
         {isConnected(id) ? (status?.(id) ?? <ConnectedMark />) : <ConnectButton id={id} />}
       </TableCell>
     );
@@ -159,12 +159,13 @@ export function HostedRunnersTable({
     part.map((row) => (
       <TableRow key={row.id}>
         <TableCell className="py-3">
-          <ProviderName id={row.id} label={methods ? row.why : undefined} plain={!!methods} />
+          <ProviderName id={row.id} label={row.why} plain labelOnPhones={!methods} />
         </TableCell>
-        {methods ? (
-          <TableCell className="text-right text-muted-foreground">—</TableCell>
-        ) : (
-          <TableCell colSpan={4} className="text-right text-muted-foreground">
+        <TableCell className={cn("text-right text-muted-foreground", !methods && "sm:hidden")}>
+          —
+        </TableCell>
+        {!methods && (
+          <TableCell colSpan={4} className={cn("text-right text-muted-foreground", PHONE_HIDDEN)}>
             {row.why}
           </TableCell>
         )}
@@ -227,7 +228,19 @@ export function HostedRunnersTable({
   );
 }
 
-function ProviderName({ id, label, plain }: { id: string; label?: string; plain?: boolean }) {
+function ProviderName({
+  id,
+  label,
+  plain,
+  labelOnPhones,
+}: {
+  id: string;
+  label: string;
+  /** The label is words rather than a runner label. */
+  plain?: boolean;
+  /** Show the label on phones only, where the row has no room for it elsewhere. */
+  labelOnPhones?: boolean;
+}) {
   const info = providerInfo(id);
   return (
     <Link
@@ -244,12 +257,15 @@ function ProviderName({ id, label, plain }: { id: string; label?: string; plain?
           </span>
           {!isLive(id) && <Badge variant="idle">Hidden</Badge>}
         </span>
-        {label &&
-          (plain ? (
-            <span className="truncate text-xs text-muted-foreground">{label}</span>
-          ) : (
-            <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>
-          ))}
+        {plain ? (
+          <span
+            className={cn("truncate text-xs text-muted-foreground", labelOnPhones && "sm:hidden")}
+          >
+            {label}
+          </span>
+        ) : (
+          <code className="truncate font-mono text-xs text-muted-foreground">{label}</code>
+        )}
       </span>
     </Link>
   );
@@ -257,8 +273,8 @@ function ProviderName({ id, label, plain }: { id: string; label?: string; plain?
 
 /**
  * Fixed column widths, so the two tables line up and switching platform or size doesn't move the
- * columns. Phones show the provider, its per-minute price and, with usage methods, either its methods
- * or its Connect button; the provider's page has the rest.
+ * columns. Phones show the provider, its per-minute price and a Connect button, or its usage methods once
+ * connected; the provider's page has the rest.
  */
 function ProvidersTable({
   methods,
@@ -299,7 +315,7 @@ function ProvidersTable({
               <TableHead className={PHONE_HIDDEN}>Free</TableHead>
             </>
           )}
-          <TableHead className={cn((connected || !methods) && PHONE_HIDDEN)}>
+          <TableHead className={cn(connected && PHONE_HIDDEN)}>
             <span className="sr-only">Connect</span>
           </TableHead>
         </TableRow>
