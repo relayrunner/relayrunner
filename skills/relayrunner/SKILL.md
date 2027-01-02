@@ -50,7 +50,7 @@ A new machine only runs jobs the user started. If they want teammates' jobs on i
 
 ## Put the machine online
 
-`relayrunner connect` is the on/off switch. While it runs, the machine takes jobs. Ctrl-C takes it offline, and jobs go back to their usual runners.
+`relayrunner connect` is the on/off switch. While it runs, the machine takes jobs. Ctrl-C takes it offline, and jobs go back to their usual runners. On a Mac, `connect` holds off idle sleep while a job runs; closing the lid still puts the Mac to sleep and stops the job.
 
 `connect` keeps running, so suggest the user start it in their own terminal, where it outlives your session. If you start it, run it in the background and tell the user it stops when your session ends.
 

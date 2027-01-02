@@ -5,6 +5,7 @@
 mod agent_auth;
 mod alerts;
 mod api;
+mod awake;
 mod blacksmith;
 mod connect;
 mod connection;
