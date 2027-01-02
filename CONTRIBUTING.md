@@ -51,6 +51,10 @@ The CLI (`apps/cli`) needs Rust (rustup); `cargo test` there runs its tests, and
 
 To run the stack locally, start the API and the dashboard (see [`apps/api`](apps/api#run-it-locally) and [`apps/web`](apps/web#develop)).
 
+### Spec checks
+
+`pnpm test:specs` model-checks the Router specs in `docs/specs/` and runs the property tests that compare generated inputs with the real pick, holds and waiting line. CI runs the same files with `pnpm test`. A failure prints a model counterexample or a shrunk property-test input. See [docs/specs/README.md](docs/specs/README.md).
+
 ### Routing tests
 
 Run `pnpm test:routing` for the full local routing suite. It uses in-memory D1 and simulated provider and GitHub responses. The usual `pnpm test` runs eight of the 288 capacity cases. The full set varies the provider's job and vCPU limits, the step's limit, and the age of the last reading. Each case checks either four competing jobs or four legs of one matrix. To repeat a case, pass part of its name with `pnpm test:routing -t 'reading age 120000'`.

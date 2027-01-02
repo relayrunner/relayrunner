@@ -5,6 +5,7 @@
   "include": [
     "src/**/*.test.ts",
     "src/testing*.ts",
+    "specs/**/*.ts",
     "scripts/postgres-schema.ts",
     "scripts/postgres-migrations*.ts",
     "scripts/app-postgres.ts",
