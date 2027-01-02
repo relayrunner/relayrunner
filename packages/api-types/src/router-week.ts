@@ -22,6 +22,8 @@ export interface RouterUseJob {
   autoJobId: number | null;
   runs: number;
   lastAt: number;
+  /** On a router config's: its relay names no router, and its repo is linked to this one. */
+  unnamed?: true;
 }
 
 /** A workflow whose jobs used the order, in the window or in the month before it ended. */

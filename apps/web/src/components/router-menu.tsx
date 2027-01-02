@@ -36,7 +36,8 @@ import {
   renameRouterConfig,
   saveRunnerOrder,
 } from "@/lib/runner-order";
-import { cn } from "@/lib/utils";
+import { queryClient } from "@/lib/query";
+import { cn, exact } from "@/lib/utils";
 
 // How many of an order's runners fit beside its name in the menu.
 const SHOWN_STEPS = 5;
@@ -116,17 +117,121 @@ export function RouterMenu({
   );
 }
 
+/** Asks before a repo's jobs that name no router go back to Default. */
+export function UnlinkRepo({
+  workspaceId,
+  repo,
+  router,
+  order,
+  defaultOrder,
+  jobs,
+  onClose,
+  onUnlinked,
+}: {
+  workspaceId: string;
+  repo: string;
+  router: string;
+  order?: RunnerOrder;
+  defaultOrder: RunnerOrder;
+  /** The repo's jobs from the past week that name no router. */
+  jobs: { key: string; name: string; workflow: string; runs: number }[];
+  onClose: () => void;
+  onUnlinked: () => void;
+}) {
+  const page = useRouter();
+  const [pending, setPending] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const what = jobs.length === 0 ? repo : jobs.length === 1 ? jobs[0]!.name : `${jobs.length} jobs`;
+
+  async function unlink() {
+    setPending(true);
+    setFailed(false);
+    try {
+      await removeRepoOrder(workspaceId, repo);
+      // Before the page knows: its link can be to the repo, which is on Default now.
+      onUnlinked();
+      for (const report of ["router-week", "job-estimates"])
+        void queryClient.invalidateQueries({ queryKey: [report, workspaceId] });
+      await page.invalidate({ sync: true });
+      onClose();
+    } catch {
+      setFailed(true);
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(next) => !next && !pending && onClose()}>
+      <DialogContent
+        aria-describedby={undefined}
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+      >
+        <DialogHeader>
+          <DialogTitle className="leading-snug break-words">Move {what} to Default?</DialogTitle>
+        </DialogHeader>
+        <div className="grid min-w-0 gap-4 text-sm">
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-2">
+            <dt className="text-muted-foreground">Now</dt>
+            <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="min-w-0 break-words">{router}</span>
+              <Sequence order={order} />
+            </dd>
+            <dt className="text-muted-foreground">After</dt>
+            <dd className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              Default
+              <Sequence order={defaultOrder} />
+            </dd>
+          </dl>
+          {jobs.length > 0 && (
+            <div className="grid min-w-0 gap-2">
+              <span className="break-words">{repo} jobs that don't name a router</span>
+              <ul className="max-h-64 divide-y overflow-y-auto rounded-md border">
+                {jobs.map(({ key, name, workflow, runs }) => (
+                  <li key={key} className="flex items-center justify-between gap-3 px-3 py-2">
+                    <span className="min-w-0 truncate">
+                      {name} <span className="text-muted-foreground">{workflow}</span>
+                    </span>
+                    <span className="shrink-0 text-muted-foreground tabular-nums">
+                      {exact(runs)} in 7d
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {failed && (
+            <p role="alert" className="text-destructive">
+              Couldn't move {jobs.length > 1 ? "them" : "it"}. Try again.
+            </p>
+          )}
+        </div>
+        <DialogFooter>
+          <Button type="button" variant="outline" disabled={pending} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="button" disabled={pending} onClick={() => void unlink()}>
+            Move to Default
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /** In the settings panel: deleting the router on show, or putting the repo on show back on Default. */
 export function RouterSettings({
   workspaceId,
   picked,
   routers,
+  linked,
   onRenamed,
   onRemoved,
 }: {
   workspaceId: string;
   picked: OrderPick;
   routers: NamedRouter[];
+  /** The repos linked to the router on show, which keep it from being deleted. */
+  linked: string[];
   onRenamed: (name: string) => void;
   onRemoved: () => void;
 }) {
@@ -160,12 +265,20 @@ export function RouterSettings({
         />
       )}
       <div className="flex items-center justify-between gap-3 px-4 py-3">
-        <span className="font-medium">{name ? "Delete router" : "Own order"}</span>
+        <span className="grid min-w-0 gap-1">
+          <span className="font-medium">{name ? "Delete router" : "Own order"}</span>
+          {linked.length > 0 && (
+            <span className="break-words text-muted-foreground">
+              First remove {linked.join(", ")} under Used by.
+            </span>
+          )}
+        </span>
         <Button
           type="button"
           size="sm"
           variant="outline"
           className={cn(name && "text-destructive hover:text-destructive")}
+          disabled={linked.length > 0}
           onClick={() => setAsking(true)}
         >
           {name ? "Delete" : "Use Default"}

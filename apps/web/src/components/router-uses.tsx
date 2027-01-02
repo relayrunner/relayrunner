@@ -45,6 +45,8 @@ export function RouterUses({
   installed,
   onChange,
   onUse,
+  linked,
+  onUnlink,
 }: {
   /** Undefined while it loads. */
   week: RouterWeek | undefined;
@@ -57,6 +59,10 @@ export function RouterUses({
   onChange: (job: AutoJob, setting: Setting) => Promise<void>;
   /** Opens the panel that puts more jobs on this router. Null while it's open or has none to offer. */
   onUse: (() => void) | null;
+  /** The repos whose jobs use this router when their workflow names none. */
+  linked: string[];
+  /** Asks to stop that for one. Null for someone who can't change routers. */
+  onUnlink: ((repo: string) => void) | null;
 }) {
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -104,6 +110,28 @@ export function RouterUses({
           </Button>
         )}
       </div>
+      {linked.map((repo) => (
+        <div key={repo} className="flex items-center gap-3 border-t px-4 py-2.5 text-[13px]">
+          <p className="min-w-0 flex-1 break-words">
+            <span className="font-medium">{repo}</span>{" "}
+            <span className="text-muted-foreground">
+              jobs use this router when their workflow doesn't name one
+            </span>
+          </p>
+          {onUnlink && (
+            <Button
+              size="xs"
+              variant="outline"
+              aria-label={`Remove ${repo}`}
+              // The question lists its jobs.
+              disabled={!week}
+              onClick={() => onUnlink(repo)}
+            >
+              Remove
+            </Button>
+          )}
+        </div>
+      ))}
       {!week && <div className="h-40 border-t" />}
       {uses.length > 0 && (
         <div className={cn(ROW, "border-t py-2 text-xs text-muted-foreground max-sm:hidden")}>
@@ -275,6 +303,9 @@ function JobRow({
         <span className="truncate" title={job.shown ?? name}>
           {name}
         </span>
+        {job.unnamed && (
+          <span className="truncate text-xs text-muted-foreground">No router in {file}</span>
+        )}
         {pinned && <span className="truncate text-xs text-muted-foreground">Set in {file}</span>}
         {settings?.unstarted && <Unstarted job={settings} unstarted={settings.unstarted} />}
       </span>

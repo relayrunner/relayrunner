@@ -1557,11 +1557,9 @@ export const autoJob = sqliteTable(
   ],
 );
 
-// A repository's own runner order (#709), which its jobs walk instead of the workspace's
-// (workspace.runner_order). A full copy, not changes to the workspace's: editing the workspace's
-// order leaves it as it is. Caps still count the GitHub account's minutes and spend, shared with the
-// workspace's other repositories (src/routing/runner-orders.ts). Removing the row puts the repository back
-// on the workspace's order.
+// The runner orders repositories had of their own (#709), which their jobs walked instead of the
+// workspace's (workspace.runner_order). Router configs took their place (repo_router): a row counts
+// only while its repository isn't linked to one. Nothing adds rows.
 export const repoRunnerOrder = sqliteTable(
   "repo_runner_order",
   {
@@ -1615,6 +1613,24 @@ export const routerAlias = sqliteTable(
   (table) => [primaryKey({ columns: [table.workspaceId, table.name] })],
 );
 
+// The router a repository's jobs use when their relay names none (src/routing/runner-orders.ts). A
+// repository that had its own order (repo_runner_order) got a router config of that order, and this
+// row in its place. Nothing adds rows: a workflow names its router itself.
+export const repoRouter = sqliteTable(
+  "repo_router",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspace.id, { onDelete: "cascade" }),
+    // GitHub's repository id, stable across renames, and its owner/name when its order was saved.
+    repositoryId: integer("repository_id").notNull(),
+    repository: text("repository").notNull(),
+    // The name one of the workspace's router configs has now.
+    router: text("router").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.repositoryId] })],
+);
+
 // How each pick walked its workspace's runner order (src/routing/routing.ts decideRoute), one row per pick
 // (a run attempt can have several relay jobs, each routing its own job), so the Activity page can
 // say why a run's jobs went where they did. Written by the PickRunner when it answers. A re-run of
@@ -1647,7 +1663,8 @@ export const routeDecision = sqliteTable(
       .notNull(),
     // Providers the relay set that the order leaves out.
     notInOrder: text("not_in_order", { mode: "json" }).$type<string[]>().notNull(),
-    // Whether the walk was the repo's own runner order (repo_runner_order) instead of the
+    // Whether the relay named no router and the walk was the repo's own runner order
+    // (repo_runner_order) or the router config it's linked to (repo_router), instead of the
     // workspace's. False before #709.
     ownOrder: integer("own_order", { mode: "boolean" }).notNull().default(false),
     // The router config the relay asked for with its `router` input (router_config), or null

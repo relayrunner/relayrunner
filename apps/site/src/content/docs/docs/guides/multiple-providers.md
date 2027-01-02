@@ -44,7 +44,7 @@ jobs:
       - run: uname -sm
 ```
 
-In the [runner order](/docs/concepts/runner-order), put Blacksmith first and GitHub-hosted second. Prefer a repository override for this trial. Record the previous order and check which other jobs it affects. Dispatch the workflow and look up the decision in **Activity**. Both targets print `Linux x86_64`, so the command alone can't identify the provider.
+In the [runner order](/docs/concepts/runner-order), put Blacksmith first and GitHub-hosted second. Prefer a [router config](/docs/concepts/runner-order#router-configs) for this trial, with `router` set to its name on the relay. Record the previous order and check which other jobs it affects. Dispatch the workflow and look up the decision in **Activity**. Both targets print `Linux x86_64`, so the command alone can't identify the provider.
 
 Reverse the order and dispatch a fresh run. Verify GitHub took the second job. Restore the previous order after the test. If either label failed, check repository access and the provider installation before routing real work.
 

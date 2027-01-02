@@ -122,7 +122,7 @@ with:
   router: lite
 ```
 
-- **The job walks that config's order** instead of its repo's own or the workspace's.
+- **The job walks that config's order** instead of the workspace's, or of the one its repo is [linked to](/docs/concepts/runner-order#repos-linked-to-a-router-config).
 - **A config the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the config was meant to keep it from.
 - **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**

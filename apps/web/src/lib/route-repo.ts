@@ -44,7 +44,8 @@ const SHIPS = /deploy|release|publish/i;
 /**
  * The repos with jobs that could use the router, busiest first, then the ones with no recent runs.
  * Any job can move to a named router. The workspace's and a repo's own order take every job with a
- * relay already, so only jobs without one are left for those.
+ * relay already, so only jobs without one are left for those. One that's on a named router only
+ * because its repo is linked to it can still name it.
  */
 export function openRepos(
   setup: RouterSetup,
@@ -57,7 +58,9 @@ export function openRepos(
   const using = new Set(
     uses.flatMap((use) =>
       use.jobs.flatMap((job) =>
-        [job.name, job.shown].map((name) => key(use.repositoryId, use.workflow, name)),
+        job.unnamed
+          ? []
+          : [job.name, job.shown].map((name) => key(use.repositoryId, use.workflow, name)),
       ),
     ),
   );

@@ -272,14 +272,18 @@ export const isRouted = (lane: Pick<Lane, "route">) => lane.route !== "direct";
 export const routerOf = ({ repository, job }: Pick<Lane, "repository" | "job">) =>
   repository === "acme/api" && job === "lint" ? "lite" : null;
 
-/** Whether an order routed a lane: a router config's, or else a repo's own or the workspace's. */
+/** Whether an order routed a lane: a router config's, which its relay names or its repo is linked to, or
+ * else the workspace's. */
 export function routedBy(
   lane: Lane,
-  { repo, router, ownOrders }: { repo: string | null; router: string | null; ownOrders: string[] },
+  {
+    repo,
+    router,
+    links,
+  }: { repo: string | null; router: string | null; links: ReadonlyMap<string, string> },
 ) {
-  if (!isRouted(lane) || routerOf(lane) !== router) return false;
-  if (router) return true;
-  return repo ? lane.repository === repo : !ownOrders.includes(lane.repository);
+  const uses = routerOf(lane) ?? links.get(lane.repository) ?? null;
+  return isRouted(lane) && (repo && !router ? lane.repository === repo : uses === router);
 }
 
 /** The time `share` of these lanes' runs finish within, in seconds. */

@@ -7,13 +7,14 @@ import {
   groupLanes,
   REPOSITORIES,
   routedBy,
+  routerOf,
   sampleLanes,
   spread,
   sum,
   tally,
   workflowOf,
 } from "./ledger.ts";
-import { sampleOwnOrders } from "./router.ts";
+import { sampleLinks } from "./router.ts";
 import { sampleAutoJobs } from "./router-setup.ts";
 import { sampleUnroutable } from "./unroutable.ts";
 
@@ -31,10 +32,8 @@ export function sampleRouterWeek(
     const { year, month, day } = zoneParts(start);
     return BUSY[new Date(Date.UTC(year, month - 1, day)).getUTCDay()] ?? 1;
   });
-  const ownOrders = sampleOwnOrders();
-  const lanes = sampleLanes(WEEK_DAYS).filter((lane) =>
-    routedBy(lane, { repo, router, ownOrders }),
-  );
+  const links = sampleLinks();
+  const lanes = sampleLanes(WEEK_DAYS).filter((lane) => routedBy(lane, { repo, router, links }));
   const providers = groupLanes(lanes, ({ runner }) => runner.provider).map(([provider, each]) => {
     const { runs, cost } = tally(each);
     return {
@@ -62,6 +61,7 @@ export function sampleRouterWeek(
         autoJobId: auto?.id ?? null,
         runs: tally(each).runs,
         lastAt: auto?.lastSeenAt ?? now,
+        ...(router && routerOf(each[0]!) !== router && { unnamed: true as const }),
       };
     });
     return {

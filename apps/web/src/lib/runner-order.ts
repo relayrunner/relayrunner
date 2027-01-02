@@ -5,14 +5,15 @@ export type NamedRouter = { name: string; order?: RunnerOrder; oldNames?: string
 
 /**
  * GET/PUT /api/workspaces/:id/runner-order. `isDefault` until the workspace saves one. `version`
- * changes whenever the order does. The workspace's lists the repos with their own order and the
- * router configs relays ask for with `router: <name>`.
+ * changes whenever the order does. The workspace's lists the repos whose jobs walk another order
+ * without naming it and the router configs relays ask for with `router: <name>`.
  */
 export type RunnerOrderResponse = {
   order: RunnerOrder;
   isDefault: boolean;
   version?: string;
-  ownOrders?: { repositoryId: number; repository: string }[];
+  /** `router` is the router config the repo is linked to, and absent when it has an order of its own. */
+  ownOrders?: { repositoryId: number; repository: string; router?: string }[];
   /** `oldNames` still work in `router:`, so no other config can have them. */
   routerConfigs?: NamedRouter[];
 };
@@ -69,7 +70,7 @@ export function saveRunnerOrder(
   });
 }
 
-/** Puts `repo` back on the workspace's order. */
+/** Puts `repo` back on the workspace's order: removes its own, or its link to a router config. */
 export function removeRepoOrder(workspaceId: string, repo: string) {
   return api<RunnerOrderResponse>(path(workspaceId, { repo }), { method: "DELETE" });
 }

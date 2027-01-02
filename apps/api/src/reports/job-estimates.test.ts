@@ -532,6 +532,27 @@ describe("GET /workspaces/:id/job-estimates", () => {
       jobs: [{ name: "nightly" }],
     });
 
+    // A repo linked to it uses its order for every job, and none of them the workspace's.
+    const [{ repositoryId, repositoryFullName }] = await db
+      .select()
+      .from(schema.jobTiming)
+      .where(eq(schema.jobTiming.installationId, 8810))
+      .limit(1);
+    const linked = {
+      workspaceId,
+      repositoryId,
+      repository: repositoryFullName,
+      router: "lite",
+    };
+    await db.insert(schema.repoRouter).values(linked);
+    const names = async (path: string) =>
+      ((await (await testing.call(env, path, cookie)).json()) as JobEstimates).jobs.map(
+        ({ name }) => name,
+      );
+    expect(await names(lite)).toEqual(expect.arrayContaining(["build", "e2e", "nightly"]));
+    expect(await names(`/workspaces/${workspaceId}/job-estimates`)).toEqual([]);
+    await db.delete(schema.repoRouter).where(eq(schema.repoRouter.workspaceId, workspaceId));
+
     const { meta } = await db.run(
       historyQuery(workspaceId, { from: NOW - 30 * DAY_MS, to: NOW }, [8810]),
     );

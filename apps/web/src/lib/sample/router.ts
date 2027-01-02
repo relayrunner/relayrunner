@@ -45,28 +45,28 @@ export const SAMPLE_ORDER: RunnerOrder = {
   ],
 };
 
-// The orders saved so far, until the page reloads. acme/site starts with its own, and `lite` is the
-// one router config. `null` is the workspace's before anyone saves it, which `?sample=` picks.
+// The orders saved so far, until the page reloads. acme/site is linked to the `previews` router, which
+// was its own order, and its jobs don't name one. `null` is the workspace's before anyone saves it, which `?sample=` picks.
 const saved: {
   workspace: RunnerOrder | null;
-  repos: Map<string, RunnerOrder>;
+  /** The router config each linked repo uses. */
+  links: Map<string, string>;
   routers: Map<string, RunnerOrder>;
   /** What routers were named before, by old name. */
   aliases: Map<string, string>;
 } = {
   workspace: null,
-  repos: new Map([
-    ["acme/site", { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] }],
-  ]),
+  links: new Map([["acme/site", "previews"]]),
   routers: new Map([
     ["lite", { steps: [{ key: "machine" }, { key: "github", limit: { percent: 100 } }] }],
+    ["previews", { steps: [{ key: "machine", runners: "shared" }, { key: "github" }] }],
   ]),
   aliases: new Map(),
 };
 
 const repositoryId = (repo: string) => REPOSITORIES[repo as keyof typeof REPOSITORIES] ?? 1;
 
-/** The workspace's order, a repo's (its own, or the workspace's), or a router config's. */
+/** The workspace's order, a repo's (its router config's, or the workspace's), or a router config's. */
 export function sampleRunnerOrder(
   repo: string | null,
   name: string | null = null,
@@ -80,9 +80,10 @@ export function sampleRunnerOrder(
     ? { order: saved.workspace, isDefault: false }
     : sampleWorkspaceOrder();
   if (repo) {
-    const own = saved.repos.get(repo);
+    const router = saved.links.get(repo);
+    const own = router && saved.routers.get(router);
     return {
-      ...(own ? { order: own, isDefault: false } : workspace),
+      ...(own ? { order: own, isDefault: false, router } : workspace),
       scope: own ? "repository" : "workspace",
       repository: repo,
       repositoryId: repositoryId(repo),
@@ -91,9 +92,10 @@ export function sampleRunnerOrder(
   }
   return {
     ...workspace,
-    ownOrders: [...saved.repos.keys()].map((repository) => ({
+    ownOrders: [...saved.links].map(([repository, router]) => ({
       repositoryId: repositoryId(repository),
       repository,
+      router,
     })),
     routerConfigs: [...saved.routers].map(([router, order]) => ({
       name: router,
@@ -103,31 +105,33 @@ export function sampleRunnerOrder(
   };
 }
 
-/** The repos with an order of their own, by owner/name. */
-export const sampleOwnOrders = () => [...saved.repos.keys()];
+/** The router config each linked repo uses, by owner/name. */
+export const sampleLinks = (): ReadonlyMap<string, string> => saved.links;
 
-/** Saves an order as the API would, or removes a repo's or router config's with `null`. */
+/** Saves an order as the API would, or with `null` removes a router config or a repo's link. */
 export function saveSampleOrder(
   repo: string | null,
   name: string | null,
   order: RunnerOrder | null,
 ) {
-  const [orders, key] = name ? [saved.routers, name] : [saved.repos, repo];
-  if (!key) saved.workspace = order;
-  else if (order) orders.set(key, order);
-  else orders.delete(key);
+  const router = name ?? (repo && saved.links.get(repo));
+  if (repo && !order) saved.links.delete(repo);
+  else if (!router) saved.workspace = order;
+  else if (order) saved.routers.set(router, order);
+  else saved.routers.delete(router);
   return order || !name ? sampleRunnerOrder(repo, name) : { router: name };
 }
 
 /** Renames a router config as the API would. */
 export function renameSampleRouter(from: string, to: string) {
-  const { routers, aliases } = saved;
+  const { routers, aliases, links } = saved;
   const entries = [...routers].map(([name, order]) => [name === from ? to : name, order] as const);
   routers.clear();
   for (const [name, order] of entries) routers.set(name, order);
   aliases.delete(to);
   for (const [old, now] of aliases) if (now === from) aliases.set(old, to);
   aliases.set(from, to);
+  for (const [repo, router] of links) if (router === from) links.set(repo, to);
   return { router: to, previous: from };
 }
 

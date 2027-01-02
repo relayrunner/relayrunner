@@ -101,6 +101,14 @@ test("offers every job that isn't on a named router yet", () => {
   expect(api?.workflows[0]?.jobs.map((job) => job.name)).toEqual(["test", "lint"]);
 });
 
+test("offers a job that's on the router only through its repo", () => {
+  const linked = use(1, "CI", "lint");
+  linked.jobs[0]!.unnamed = true;
+  const repos = openRepos(routerSetup(), RELAYS, [linked], "lite");
+  const app = repos.find((repo) => repo.id === 1);
+  expect(app?.workflows[0]?.jobs.map((job) => job.name)).toContain("lint");
+});
+
 test("starts with jobs that ship something unchecked, and one workflow for a named router", () => {
   const setup = routerSetup();
   setup.workflows.push({

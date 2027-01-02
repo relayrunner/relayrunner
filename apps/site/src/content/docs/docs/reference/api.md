@@ -54,7 +54,7 @@ Send the access token as `Authorization: Bearer <token>`. Tokens last 15 minutes
 These change settings. They work only in workspaces where the person turned on **Allow changes** for the connection under **Settings → Agents**, and only for changes the person could make in the dashboard:
 
 - Owners and admins can change workspace settings.
-- Anyone who can push to a repo can change its jobs' sizes and its own runner order (`?repo=owner/name` on the runner order routes).
+- Anyone who can push to a repo can change its jobs' sizes and put it back on the workspace's runner order (`DELETE` with `?repo=owner/name`).
 - Pausing follows the dashboard's rules, and only a machine's owner can change whose jobs it takes.
 - Your own emails: an email about a workspace one workspace at a time (`workspaceId`), in a workspace the token covers.
 
@@ -64,7 +64,7 @@ Elsewhere they answer `403` with `AGENT_CHANGES_OFF` or `FORBIDDEN`. Each worksp
 | ---------------------------------------------- | --------------------------------------------------------------------- |
 | `PUT /workspaces/{id}/runner-order`            | The runner order. Pass `version` from the GET to refuse a stale write |
 | `PUT /workspaces/{id}/runner-order?router=`    | Adds or replaces a router config. Pass `version: "new"` to only add   |
-| `DELETE /workspaces/{id}/runner-order?repo=`   | Puts a repo with its own order back on the workspace's                |
+| `DELETE /workspaces/{id}/runner-order?repo=`   | Puts a repo linked to a router config back on the workspace's order   |
 | `DELETE /workspaces/{id}/runner-order?router=` | Removes a router config. Relays that ask for it fail                  |
 | `PUT /workspaces/{id}/auto-size`               | The default size for auto jobs                                        |
 | `PUT /workspaces/{id}/auto-jobs/{jobId}`       | One auto job's size and first provider                                |

@@ -1,12 +1,13 @@
 // Which runner order a job walks. Every reader goes through resolveRunnerOrder, the router's pick
 // (src/durable-objects/router.ts) and the order routes (src/routes/workspaces.ts) alike.
 //
-// Each workspace has an order, workspace.runner_order, and a repository can have its own
-// (repo_runner_order, #709): a full copy its jobs walk instead. A workspace can also keep router
-// configs by name (router_config), which a relay asks for with `router: <name>`; that job walks
-// the config's order whatever its repository's. Caps don't depend on the order:
-// GitHub minutes and provider spend are counted per GitHub account, and free minutes per
-// workspace, so a repository with its own order shares them with the rest of the workspace.
+// Each workspace has an order, workspace.runner_order, and can keep router configs by name
+// (router_config), which a relay asks for with `router: <name>`. Repositories used to have orders of
+// their own (#709). Each became a router config its repository is linked to (repo_router), which the
+// repository's jobs walk when their relay names none. One whose name was taken keeps its own
+// (repo_runner_order). No repository gets a new link or order. Caps don't depend on the order: GitHub
+// minutes and provider spend are counted per GitHub account, and free minutes per workspace, so
+// every order shares them.
 import {
   maxRunningOf,
   minutesLimitOf,
@@ -17,7 +18,7 @@ import {
 } from "@relayrunner/runner-order";
 import { BALANCE_KEY } from "@relayrunner/providers";
 import { isLeaseProvider } from "@relayrunner/providers/sandbox";
-import { and, asc, count, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { type Db, isMissingTable, schema } from "../db/index.ts";
 import { isInternalWorkspace } from "../operator/internal-workspaces.ts";
 import { sha256Hex } from "../sha256.ts";
@@ -30,7 +31,7 @@ export interface ResolvedRunnerOrder {
   scope: RunnerOrderScope;
   // The order as saved, or null when nobody saved one and the default applies.
   stored: string | null;
-  // A router config's name.
+  // The router config's name, the one a repository is linked to included.
   name?: string;
 }
 
@@ -57,10 +58,27 @@ export function balanceTestProvider(name: string | null | undefined): string | n
 const own = schema.repoRunnerOrder;
 const named = schema.routerConfig;
 const alias = schema.routerAlias;
+const link = schema.repoRouter;
+
+/** A repository's own order that no router config has replaced. */
+const notLinked = (linked: boolean) =>
+  linked
+    ? sql`not exists (select 1 from ${link} where ${link.workspaceId} = ${own.workspaceId} and ${link.repositoryId} = ${own.repositoryId})`
+    : undefined;
+
+// Runs a query that reads repo_router, and until the table's migration has run, the same without it.
+async function withLinks<T>(read: (linked: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await read(true);
+  } catch (error) {
+    if (isMissingTable(error)) return read(false);
+    throw error;
+  }
+}
 
 /**
- * The order a job walks: its relay's router config's (`router: <name>`), or else its
- * repository's own, or else the workspace's. `{ missing }` when it asked for a name the workspace
+ * The order a job walks: its relay's router config's (`router: <name>`), or else the one its
+ * repository is linked to or has of its own, or else the workspace's. `{ missing }` when it asked for a name the workspace
  * doesn't have, since walking another order could put its jobs where they were kept from. In our own
  * workspaces, `balance:<provider>` walks only the Balance step (balanceTestProvider).
  */
@@ -123,14 +141,18 @@ export async function routerConfigOrder(
 }
 
 /**
- * The order a repository's jobs walk when their relay names none: its own if it has one, else the
- * workspace's. The workspace's when no repository is given.
+ * The order a repository's jobs walk when their relay names none: that of the router config it's
+ * linked to, or its own, else the workspace's. The workspace's when no repository is given.
  */
 export async function resolveRunnerOrder(
   db: Db,
   workspaceId: string,
   repositoryId?: number,
 ): Promise<ResolvedRunnerOrder> {
+  if (repositoryId !== undefined) {
+    const linked = await linkedRouter(db, workspaceId, repositoryId);
+    if (linked) return linked;
+  }
   const [row] = await db
     .select({ workspace: schema.workspace.runnerOrder, repository: own.runnerOrder })
     .from(schema.workspace)
@@ -151,62 +173,118 @@ export async function resolveRunnerOrder(
   return { order: readRunnerOrder(stored), scope: "workspace", stored };
 }
 
+/** The router config a repository is linked to, or null. */
+async function linkedRouter(
+  db: Db,
+  workspaceId: string,
+  repositoryId: number,
+): Promise<ResolvedRunnerOrder | null> {
+  const [row] = await orNone(
+    db
+      .select({ name: named.name, stored: named.runnerOrder })
+      .from(link)
+      .innerJoin(named, and(eq(named.workspaceId, link.workspaceId), eq(named.name, link.router)))
+      .where(and(eq(link.workspaceId, workspaceId), eq(link.repositoryId, repositoryId)))
+      .limit(1),
+  );
+  return row
+    ? {
+        order: readRunnerOrder(row.stored),
+        scope: "repository",
+        stored: row.stored,
+        name: row.name,
+      }
+    : null;
+}
+
 /**
  * An order for the API: where it came from, whether it's the default, and its version, a short
- * hash that changes whenever the order does ("default" until someone saves one). A repository's
- * own order hashes differently from the same steps inherited, so giving a repository its own order
- * changes its version.
+ * hash that changes whenever the order does ("default" until someone saves one). A linked
+ * repository's has its router config's version.
  */
 export async function presentRunnerOrder({ order, scope, stored, name }: ResolvedRunnerOrder) {
-  const hashed =
-    scope === "repository"
+  const hashed = name
+    ? `router:${name}:${stored}`
+    : scope === "repository"
       ? `repository:${stored}`
-      : scope === "router"
-        ? `router:${name}:${stored}`
-        : stored;
+      : stored;
   return {
     order,
     scope,
-    ...(name && { name }),
+    ...(name && (scope === "repository" ? { router: name } : { name })),
     isDefault: !stored,
     version: hashed ? (await sha256Hex(hashed)).slice(0, 16) : "default",
   };
 }
 
-/** The repositories with their own order, by name. */
-export function listRepoRunnerOrders(db: Db, workspaceId: string) {
-  return db
-    .select({ repositoryId: own.repositoryId, repository: own.repository })
-    .from(own)
-    .where(eq(own.workspaceId, workspaceId))
-    .orderBy(asc(own.repository));
-}
-
-/** Gives a repository its own order, or replaces the one it has. */
-export function saveRepoRunnerOrder(
+/**
+ * The repositories whose jobs walk another order than the workspace's without asking: the ones linked
+ * to a router config (`router`), and the ones with an order of their own.
+ */
+export async function listRepoRunnerOrders(
   db: Db,
   workspaceId: string,
-  repo: { id: number; fullName: string },
+): Promise<{ repositoryId: number; repository: string; router?: string }[]> {
+  const [links, owns] = await Promise.all([
+    orNone(
+      db
+        .select({
+          repositoryId: link.repositoryId,
+          repository: link.repository,
+          router: link.router,
+        })
+        .from(link)
+        .where(eq(link.workspaceId, workspaceId)),
+    ),
+    listOwnOrders(db, workspaceId),
+  ]);
+  return [
+    ...links,
+    ...owns.map(({ repositoryId, repository }) => ({ repositoryId, repository })),
+  ].sort((a, b) => (a.repository < b.repository ? -1 : a.repository > b.repository ? 1 : 0));
+}
+
+/** The orders repositories have of their own, as saved, without those a router config replaced. */
+export function listOwnOrders(db: Db, workspaceId: string) {
+  return withLinks((linked) =>
+    db
+      .select({
+        repositoryId: own.repositoryId,
+        repository: own.repository,
+        stored: own.runnerOrder,
+      })
+      .from(own)
+      .where(and(eq(own.workspaceId, workspaceId), notLinked(linked)))
+      .orderBy(asc(own.repository)),
+  );
+}
+
+/** Changes the order a repository has of its own. */
+export function updateOwnOrder(
+  db: Db,
+  workspaceId: string,
+  repositoryId: number,
   stored: string,
   userId: string,
 ) {
-  const values = {
-    repository: repo.fullName,
-    runnerOrder: stored,
-    updatedBy: userId,
-    updatedAt: new Date(),
-  };
   return db
-    .insert(own)
-    .values({ workspaceId, repositoryId: repo.id, ...values })
-    .onConflictDoUpdate({ target: [own.workspaceId, own.repositoryId], set: values });
+    .update(own)
+    .set({ runnerOrder: stored, updatedBy: userId, updatedAt: new Date() })
+    .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
 }
 
-/** Puts a repository back on the workspace's order. */
-export function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId: number) {
-  return db
+/** Puts a repository on the workspace's order: takes away its link and the order it has of its own. */
+export async function removeRepoRunnerOrder(db: Db, workspaceId: string, repositoryId: number) {
+  // Its own order goes first, so it never goes back to that one.
+  await db
     .delete(own)
     .where(and(eq(own.workspaceId, workspaceId), eq(own.repositoryId, repositoryId)));
+  await orNone(
+    db
+      .delete(link)
+      .where(and(eq(link.workspaceId, workspaceId), eq(link.repositoryId, repositoryId)))
+      .returning({ router: link.router }),
+  );
 }
 
 /** The workspace's router configs, by name, as saved. None until the table's migration has run. */
@@ -250,7 +328,7 @@ export async function countRouterConfigs(db: Db, workspaceId: string) {
   return row?.n ?? 0;
 }
 
-// Rows read before their table's migration has run: there are none yet.
+// A table read before its migration has run: it has no rows yet.
 async function orNone<T>(rows: Promise<T[]>): Promise<T[]> {
   try {
     return await rows;
@@ -288,19 +366,29 @@ export function renameRouterConfig(
 ) {
   const mine = eq(alias.workspaceId, workspaceId);
   // One D1 batch, which runs as a transaction.
-  return db.batch([
-    db
-      .update(named)
-      .set({ name: to, updatedBy: userId, updatedAt: new Date() })
-      .where(and(eq(named.workspaceId, workspaceId), eq(named.name, from))),
-    // A config can go back to a name it had.
-    db.delete(alias).where(and(mine, eq(alias.name, to))),
-    db
-      .update(alias)
-      .set({ router: to })
-      .where(and(mine, eq(alias.router, from))),
-    db.insert(alias).values({ workspaceId, name: from, router: to }),
-  ]);
+  const rename = (linked: boolean) =>
+    db.batch([
+      db
+        .update(named)
+        .set({ name: to, updatedBy: userId, updatedAt: new Date() })
+        .where(and(eq(named.workspaceId, workspaceId), eq(named.name, from))),
+      // A config can go back to a name it had.
+      db.delete(alias).where(and(mine, eq(alias.name, to))),
+      db
+        .update(alias)
+        .set({ router: to })
+        .where(and(mine, eq(alias.router, from))),
+      db.insert(alias).values({ workspaceId, name: from, router: to }),
+      ...(linked
+        ? [
+            db
+              .update(link)
+              .set({ router: to })
+              .where(and(eq(link.workspaceId, workspaceId), eq(link.router, from))),
+          ]
+        : []),
+    ]);
+  return withLinks(rename);
 }
 
 /** Removes a router config. Relays that ask for it, by any name it had, fail from then on. */
@@ -331,11 +419,13 @@ async function storedOrders(db: Db, where: SQL | undefined) {
   const { workspace } = schema;
   const [workspaces, repos, names] = await Promise.all([
     db.select({ id: workspace.id, order: workspace.runnerOrder }).from(workspace).where(where),
-    db
-      .select({ id: workspace.id, order: own.runnerOrder })
-      .from(workspace)
-      .innerJoin(own, eq(own.workspaceId, workspace.id))
-      .where(where),
+    withLinks((linked) =>
+      db
+        .select({ id: workspace.id, order: own.runnerOrder })
+        .from(workspace)
+        .innerJoin(own, eq(own.workspaceId, workspace.id))
+        .where(and(where, notLinked(linked))),
+    ),
     orNone(
       db
         .select({ id: workspace.id, order: named.runnerOrder })

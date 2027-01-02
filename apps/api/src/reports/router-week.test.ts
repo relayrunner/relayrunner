@@ -203,6 +203,34 @@ describe("router week", () => {
     expect(await Promise.all(orders.map((scope) => read(scope)))).toEqual(unsaved);
     expect(await read(east)).toEqual(unsavedEast);
 
+    // The repo's own order becomes a router config: it has the jobs from before, which named no
+    // router, and the next ones, which are saved with its name too.
+    const shared = `/workspaces/${id}/runner-order?router=shared`;
+    await testing.call(env, shared, cookie, { steps: [{ key: "github" }] }, "PUT");
+    await db
+      .insert(schema.repoRouter)
+      .values({ workspaceId: id, repositoryId: SITE, repository: "acme/site", router: "shared" });
+    await db
+      .insert(schema.routeDecision)
+      .values(pick(id, 6, { repositoryId: SITE, ownOrder: true, router: "shared" }));
+    await db
+      .insert(schema.jobTiming)
+      .values(
+        timing(6, 2, { ...site, name: "deploy", completedAt: new Date(ORIGIN + 2 * DAY_MS) }),
+      );
+    for (const scope of ["&router=shared", "&repo=acme/site"]) {
+      const week = await read(scope);
+      expect(week).toMatchObject({ jobs: 2, failed: 1 });
+      expect(week.uses[0]!.jobs.map(({ name, unnamed }) => [name, unnamed]).sort()).toEqual(
+        ["deploy", "test"].map((name) => [name, scope.includes("router") ? true : undefined]),
+      );
+    }
+    // Neither the workspace's order nor another router has them.
+    expect(await read()).toMatchObject({ jobs: workspaceOrder.jobs, failed: 3 });
+    expect((await read("&router=lite")).uses.flatMap(({ jobs }) => jobs)).not.toContainEqual(
+      expect.objectContaining({ unnamed: true }),
+    );
+
     // A router that was renamed has the jobs from before, by either name.
     const router = `/workspaces/${id}/runner-order?router=lite`;
     await testing.call(env, router, cookie, { steps: [{ key: "github" }] }, "PUT");

@@ -3238,6 +3238,27 @@ describe("Router: hosted providers that can't see the repo", () => {
     });
   });
 
+  test("a repo linked to a router config walks it, unless its relay names another", async () => {
+    const now = Date.now();
+    const config = `insert into router_config (workspace_id, name, runner_order, updated_at) values ('w1', ?1, ?2, ?3)`;
+    await env.DB.batch([
+      env.DB.prepare(config).bind("two", '{"steps":[{"key":"github"}]}', now),
+      env.DB.prepare(config).bind("free", '{"steps":[{"key":"groundbox"}]}', now),
+      env.DB.prepare(
+        `insert into repo_router (workspace_id, repository_id, repository, router) values ('w1', 2, 'acme/two', 'two')`,
+      ),
+    ]);
+    const linked = await router.route({ ...groundboxJob, repositoryId: 2 });
+    expect(linked).toMatchObject({ runner: "ubuntu-latest", router: "two" });
+    // Its relay named no router.
+    expect(linked.ownOrder).toBe(true);
+    expect(await router.route({ ...groundboxJob, repositoryId: 2, router: "free" })).toMatchObject({
+      runner: "groundbox-2vcpu",
+      router: "free",
+    });
+    expect((await router.route(groundboxJob)).runner).toBe("groundbox-2vcpu");
+  });
+
   test("a relay that names an order walks it over the repo's own, and fails on a name not kept", async () => {
     const now = Date.now();
     await env.DB.prepare(

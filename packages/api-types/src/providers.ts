@@ -161,7 +161,7 @@ export interface ProviderSetupStatus {
   signIn?: boolean;
   /** Its steps in the workspace's runner order, 1-based. */
   steps: number[];
-  /** Repositories whose own runner order has a step for it. */
+  /** Repositories that still have an order of their own with a step for it. */
   repoOrders: string[];
   /** What's left, first to last. */
   todo: ProviderSetupStep[];

@@ -247,12 +247,6 @@ When starting with another runner would have saved money or time, a line above t
 
 Time is run time only, without the wait for a runner.
 
-## One repo's own order
-
-A repo can walk its own order instead of the workspace's, and keeps it when the workspace's changes. On the **Router** page, repos that have one are in the menu under **Repos with their own order**. Pick the repo to change its order, or open **Settings** and click **Use Default** to put it back on the workspace's. To send some jobs to different runners, [add a router](#router-configs) and name it in their workflow.
-
-Caps still count across the workspace, so a repo with its own order uses the same included minutes, free minutes and spend as every other repo. Owners, admins and anyone who can push to the repo can change its order. Agents can do the same by passing `repository` to `set_runner_order`, and undo it with `use_workspace_order`.
-
 ## Router configs
 
 A workspace can keep several routers by name, also called router configs, such as `lite` with only free and included steps, or `standard` with paid fallbacks. Each one holds its own runner order. A job uses one when its relay asks for it with [`router`](/docs/reference/relay-inputs#which-router-config):
@@ -262,13 +256,21 @@ with:
   router: lite
 ```
 
-That job walks the config's order instead of its repo's own or the workspace's, so a whole kind of job, such as low-value checks or agents' runs, can stay off paid steps without listing every free provider's label in each workflow. If the workspace has no config by that name, the relay fails with the reason instead of walking another order.
+That job walks the config's order instead of the workspace's, so a whole kind of job, such as low-value checks or agents' runs, can stay off paid steps without listing every free provider's label in each workflow. If the workspace has no config by that name, the relay fails with the reason instead of walking another order.
 
 To add one, click **New router** on the Router page and give it a name. Start with a copy of the workspace order, one of the presets or an empty order, then change it like any other. The menu at the top of the page switches between your routers, and **Default** is the workspace's own order. To delete a router, pick it and open **Settings**.
 
 Owners and admins can rename a router under **Settings** on the Router page. Its old name keeps working in `router:`, so no workflow has to change, and no other router can take that name while this one exists.
 
-Caps count across the workspace, as with a repo's own order. Owners and admins can add, change and remove router configs. Agents can do the same by passing `router` to `set_runner_order`, and remove one with `remove_router_config`. From a terminal, [`relayrunner order --router lite`](/docs/reference/cli#order) shows one, `order set --router lite` adds or replaces it, and `order remove --router lite` deletes it.
+Caps count across the workspace, so every router config uses the same included minutes, free minutes and spend. Owners and admins can add, change and remove router configs. Agents can do the same by passing `router` to `set_runner_order`, and remove one with `remove_router_config`. From a terminal, [`relayrunner order --router lite`](/docs/reference/cli#order) shows one, `order set --router lite` adds or replaces it, and `order remove --router lite` deletes it.
+
+### Repos linked to a router config
+
+Repos used to be able to have their own order. Each of those orders is now a router config named by the runners it tries, such as `github-first` or `self-hosted-only`, and repos with the same order share one. The repo stays linked to it, so its jobs use the same runners as before without `router` in the workflow. A `router` on the relay wins over the link. Owners and admins can [rename](#router-configs) the config.
+
+Pick the router on the **Router** page to see its linked repos under **Used by**, and which of their jobs don't name a router. To put those jobs on the workspace order, click **Remove** beside the repo. `relayrunner order reset --repo acme/web` and an agent's `use_workspace_order` do the same. To keep some of them on the router, first set `router` on their relays.
+
+You can't link another repo, or link one again. To use a router config in any other repo, set `router` on its relays. A router config can't be deleted while repos are linked to it.
 
 ## Changes take effect at once
 

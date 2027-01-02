@@ -20,16 +20,16 @@ import {
   sampleLanes,
   tally,
 } from "./ledger.ts";
-import { sampleOwnOrders, sampleRunnerOrder } from "./router.ts";
+import { sampleLinks, sampleRunnerOrder } from "./router.ts";
 import { linuxPrice } from "./shared.ts";
 
 const DAYS = 30;
 
 export function sampleJobEstimates(repo: string | null, router: string | null): JobEstimates {
   const answer = sampleRunnerOrder(repo, router);
-  const ownOrders = sampleOwnOrders();
+  const links = sampleLinks();
   const order = activeKeys(answer.order);
-  const lanes = sampleLanes(DAYS).filter((lane) => routedBy(lane, { repo, router, ownOrders }));
+  const lanes = sampleLanes(DAYS).filter((lane) => routedBy(lane, { repo, router, links }));
   const jobs = groupLanes(lanes, jobOf).map(([, each]) => ({
     lanes: each,
     steps: stepsOf(each, order),
