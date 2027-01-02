@@ -1,4 +1,4 @@
-import { BILLING_PROVIDER_IDS, isSandboxProvider, providerPlans } from "@relayrunner/providers";
+import { BILLING_PROVIDER_IDS, isSandboxProvider } from "@relayrunner/providers";
 import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -34,13 +34,8 @@ import {
   type ProviderReport,
   reportCatalog,
 } from "@/lib/providers";
-import { Highlights, PlanCards, PriceGrid, Start } from "@/features/provider-proto/parts";
-import {
-  BarsCard,
-  SystemPicker,
-  TrendCard,
-  usePlatform,
-} from "@/features/provider-proto/performance";
+import { comparisons, Highlights, withConnectButton } from "@/features/provider-proto/parts";
+import { SystemPicker, TrendCard, usePlatform } from "@/features/provider-proto/performance";
 import { loadPage, pageQuery, usePageReport } from "@/lib/query";
 import { canManage } from "@/lib/roles";
 import {
@@ -59,7 +54,7 @@ const rangeParams = rangeSearch(PROVIDER_RANGES, PROVIDER_DEFAULT_RANGE);
 const { rangeOf, toSearch } = rangeParams;
 
 type ProviderSearch = RangeSearch & {
-  v?: "a" | "b" | "today";
+  v?: "today";
   /** The connection's settings are open, in a panel over the page. */
   view?: "connection";
   chart?: UsageMetric;
@@ -70,7 +65,7 @@ type ProviderSearch = RangeSearch & {
 };
 
 const validateSearch = (search: Record<string, unknown>): ProviderSearch => ({
-  v: search.v === "b" || search.v === "today" ? search.v : undefined,
+  v: search.v === "today" ? "today" : undefined,
   view: search.view === "connection" ? "connection" : undefined,
   ...rangeParams.validateSearch(search),
   chart: optionParam(search.chart, USAGE_METRICS),
@@ -177,27 +172,15 @@ function ProviderBody({
   // Hosted providers with a label per size can run a workflow as an evaluation.
   const evaluable = provider !== "github" && evaluationSizes(provider).length > 0;
   const { icon, tile } = providerStyle(provider);
-  const v = search.v ?? "a";
-  const proto = v !== "today";
+  const proto = search.v !== "today";
   const bench = usePlatform(provider);
   const starting = proto && notSetUp;
-  const start = (
-    <Start
-      provider={provider}
-      facts={facts}
-      manager={manager}
-      onManage={openConnection}
-      across={v === "b"}
-    />
-  );
+  const shownFacts = starting ? withConnectButton(facts, provider, manager, openConnection) : facts;
+  const connection = <ConnectionFacts facts={shownFacts} onManage={openConnection} />;
   // Only before any job ran here: beside your own numbers, a benchmark reads as yours.
   const performance = starting && bench.systems.length > 0 && (
     <Section title="Benchmarks vs GitHub" aside={<SystemPicker {...bench} />}>
-      {v === "b" ? (
-        <BarsCard provider={provider} platform={bench.platform} />
-      ) : (
-        <TrendCard key={bench.platform} provider={provider} platform={bench.platform} />
-      )}
+      <TrendCard key={bench.platform} provider={provider} platform={bench.platform} />
     </Section>
   );
 
@@ -256,21 +239,8 @@ function ProviderBody({
           )}
           {starting ? (
             <>
-              {v === "b" ? (
-                <Section title="Get started">{start}</Section>
-              ) : (
-                <div className="@min-[60rem]/provider:hidden">
-                  <Section title="Get started">
-                    <Start
-                      provider={provider}
-                      facts={facts}
-                      manager={manager}
-                      onManage={openConnection}
-                      across
-                    />
-                  </Section>
-                </div>
-              )}
+              {/* One column: connecting it shouldn't wait under everything else. */}
+              <div className="text-sm @min-[60rem]/provider:hidden">{connection}</div>
               {performance}
             </>
           ) : notSetUp ? (
@@ -308,12 +278,7 @@ function ProviderBody({
           )}
           {machines.length > 0 && (
             <Section title="Machines">
-              {starting ? <PriceGrid catalog={catalog} /> : <Machines machines={machines} />}
-            </Section>
-          )}
-          {starting && providerPlans(provider) && (
-            <Section title="Plans">
-              <PlanCards provider={provider} />
+              <Machines machines={machines} compare={starting ? comparisons(catalog) : undefined} />
             </Section>
           )}
           {/* Providers operators added have prices and no catalog. */}
@@ -331,21 +296,9 @@ function ProviderBody({
 
         <aside className="grid gap-6 text-sm @min-[60rem]/provider:sticky @min-[60rem]/provider:top-8">
           <SectionBoundary>
-            {starting && v === "a" ? (
-              <div className="grid gap-3 @max-[60rem]/provider:hidden">
-                <div className="flex h-8 items-center justify-between">
-                  <h2 className="font-semibold">Get started</h2>
-                  <Button size="xs" variant="ghost" onClick={openConnection}>
-                    Manage
-                  </Button>
-                </div>
-                {start}
-              </div>
-            ) : (
-              <ConnectionFacts facts={facts} onManage={openConnection} />
-            )}
+            <div className={cn(starting && "@max-[60rem]/provider:hidden")}>{connection}</div>
           </SectionBoundary>
-          {!starting && <Plans provider={provider} />}
+          <Plans provider={provider} />
           <ProviderLinks provider={provider} />
         </aside>
       </div>

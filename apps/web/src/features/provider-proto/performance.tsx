@@ -1,7 +1,6 @@
 // Prototype: how a provider's runners did on RunnersBench, beside GitHub's.
 import { useState } from "react";
 import { LineChart } from "@/components/line-chart";
-import { ProviderMark } from "@/components/providers";
 import { OptionPicker } from "@/components/range-picker";
 import { providerInfo } from "@/lib/provider-catalog";
 import { cn } from "@/lib/utils";
@@ -64,7 +63,7 @@ function Source({ provider, platform }: { provider: string; platform: Platform }
 const better = (r: Result) => r.score >= 1.05;
 const TILES: MetricKey[] = ["ci_job", "ci_cost", "docker_cached", "cache_restore", "redis_build"];
 
-/** A: numbers that each pick their chart, the same card as Your usage. */
+/** Numbers that each pick their chart, the same card as Your usage. */
 export function TrendCard({ provider, platform }: { provider: string; platform: Platform }) {
   const { results } = benchmark(provider, platform);
   const shown = TILES.flatMap((key) => results.filter((r) => r.key === key));
@@ -153,60 +152,6 @@ export function TrendCard({ provider, platform }: { provider: string; platform: 
           height={220}
         />
       </div>
-      <Source provider={provider} platform={platform} />
-    </div>
-  );
-}
-
-/** B: every workload at once, each as the provider's bar over GitHub's. */
-export function BarsCard({ provider, platform }: { provider: string; platform: Platform }) {
-  const { results } = benchmark(provider, platform);
-  return (
-    <div className="overflow-hidden rounded-xl border bg-card">
-      <ul className="grid divide-y">
-        {results.map((r) => {
-          const max = Math.max(r.ours, r.github);
-          const [number, word] = scoreText(r);
-          return (
-            <li
-              key={r.key}
-              title={r.title}
-              className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-5 gap-y-2 px-4 py-3 text-sm @min-[40rem]/provider:grid-cols-[8rem_minmax(0,1fr)_7rem]"
-            >
-              <span>{r.label}</span>
-              <span className="grid gap-1.5 max-[40rem]:order-3 max-[40rem]:col-span-2">
-                {(
-                  [
-                    [provider, r.ours],
-                    ["github", r.github],
-                  ] as const
-                ).map(([id, value]) => (
-                  <span key={id} className="flex items-center gap-2 text-xs tabular-nums">
-                    <ProviderMark
-                      provider={id}
-                      className="size-4 rounded-[4px] [&_svg]:scale-[.6]"
-                    />
-                    <span className="min-w-0 flex-1">
-                      <span
-                        className={cn(
-                          "block h-2 min-w-0.5 rounded-sm",
-                          id === "github" ? "bg-(--rr-idle)/45" : "bg-(--job-test)",
-                        )}
-                        style={{ width: `${(value / max) * 100}%` }}
-                      />
-                    </span>
-                    <span className="w-12 text-right text-muted-foreground">{r.text(value)}</span>
-                  </span>
-                ))}
-              </span>
-              <span className="text-right whitespace-nowrap">
-                <b className="font-semibold tabular-nums">{number}</b>{" "}
-                <span className={better(r) ? "text-go" : "text-muted-foreground"}>{word}</span>
-              </span>
-            </li>
-          );
-        })}
-      </ul>
       <Source provider={provider} platform={platform} />
     </div>
   );
