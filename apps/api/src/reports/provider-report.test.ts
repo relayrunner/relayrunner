@@ -6,7 +6,8 @@ import { providerReport, providersOverview } from "./provider-report.ts";
 import { percentilesOf, providerTrends } from "./provider-trends.ts";
 import { lastDays, withPrior } from "./report-window.ts";
 import * as testing from "../testing.ts";
-import type { ProviderReport, ProvidersOverview } from "@relayrunner/api-types";
+import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
+import type { ProviderMinutes, ProviderReport, ProvidersOverview } from "@relayrunner/api-types";
 
 let env: Env;
 
@@ -48,6 +49,61 @@ async function report<T = ProviderReport>(cookie: string, path: string) {
 }
 
 describe("provider report", () => {
+  test("the minutes view matches the full chart and totals without the runner reports", async () => {
+    const signedIn = await testing.signIn(env);
+    const { workspace, cookie } = await testing.createWorkspace(
+      env,
+      signedIn.cookie,
+      "Minutes",
+      "minutes",
+    );
+    const from = utcDay(Date.now()) - 2 * DAY_MS;
+    const query = `/providers?from=${from}&to=${from + 2 * DAY_MS}&origin=${from}`;
+    const path = `${query}&view=minutes`;
+    expect((await report("", path)).status).toBe(401);
+    expect((await report(cookie, "/providers?view=minutes&days=0")).status).toBe(400);
+    expect((await report<ProviderMinutes>(cookie, path)).body.providers).toEqual([]);
+
+    const job = (day: number, label: string, seconds: number) => {
+      const completed = from + day * DAY_MS + HOUR_MS;
+      return timing(workspace.installationId, seconds, {
+        labels: [label],
+        queuedAt: new Date(completed - seconds * 1000 - 5000),
+        startedAt: new Date(completed - seconds * 1000),
+        completedAt: new Date(completed),
+      });
+    };
+    const db = createDb(env.DB);
+    await db
+      .insert(schema.jobTiming)
+      .values([
+        job(-1, "ubuntu-latest", 120),
+        { ...job(0, "self-hosted", 60), machineId: "test-machine" },
+        { ...job(1, "ubuntu-latest", 120), runnerName: null, conclusion: "cancelled" },
+      ]);
+    await db.insert(schema.jobTiming).values([
+      job(0, "ubuntu-latest", 61),
+      job(0, "blacksmith-4vcpu-ubuntu-2404", 35),
+      // Both bars round to zero, but the total across the two runner types rounds to a tenth.
+      job(0, "depot-ubuntu-24.04-4", 2),
+      job(1, "depot-ubuntu-24.04-8", 2),
+    ]);
+    const { body: full } = await report<ProvidersOverview>(cookie, query);
+    const { status, body } = await report<ProviderMinutes>(cookie, path);
+    expect(status).toBe(200);
+    expect(body).toEqual({
+      pricesChecked: full.pricesChecked,
+      providers: full.providers.map(({ provider, billedMinutes }) => ({ provider, billedMinutes })),
+      bucketMs: full.bucketMs,
+      buckets: full.buckets,
+    });
+    expect(body.providers).toEqual([
+      { provider: "depot", billedMinutes: 0.1 },
+      { provider: "blacksmith", billedMinutes: 1 },
+      { provider: "github", billedMinutes: 2 },
+    ]);
+  });
+
   test("totals the provider's jobs and splits them by runner type", async () => {
     const { cookie: signedIn } = await testing.signIn(env);
     const { workspace, cookie } = await testing.createWorkspace(

@@ -1,3 +1,4 @@
+import type { ProviderMinutes } from "@relayrunner/api-types";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { SectionBoundary } from "@/components/error-boundary";
@@ -29,21 +30,20 @@ import {
 } from "@/lib/search-params";
 import {
   type ChartPer,
-  getProvidersOverview,
+  getProviderMinutes,
   PROVIDER_DEFAULT_RANGE,
   PROVIDER_RANGES,
-  type ProvidersOverview,
 } from "@/lib/providers";
 import { rangeDays, rangePhrase, resolveRange, type TimeRange } from "@/lib/time-range";
 import { startOfDay } from "@/lib/time-zone";
 import { ChartCard } from "@/components/chart-card";
 
 /** The overview, with where its range started, so its bars never meet another range's start. */
-type LoadedOverview = ProvidersOverview & { from: number };
+type LoadedOverview = ProviderMinutes & { from: number };
 
 async function load(range: TimeRange, per: ChartPer): Promise<LoadedOverview> {
   const { from } = resolveRange(range);
-  const overview = await getProvidersOverview(range, { chart: per });
+  const overview = await getProviderMinutes(range, per);
   return { ...overview, from };
 }
 
