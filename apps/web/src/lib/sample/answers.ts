@@ -438,7 +438,10 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => {
       const stage = sampleStage();
       const report = sampleSignals(daysOf(q), filterOf(q));
-      return stage ? sampleNewSignals(stage, report) : report;
+      const answer = stage ? sampleNewSignals(stage, report) : report;
+      if (q.get("breakdown") !== "0") return answer;
+      const { breakdown: _breakdown, ...summary } = answer;
+      return summary;
     },
   ],
   [

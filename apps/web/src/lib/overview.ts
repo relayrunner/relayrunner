@@ -1,7 +1,6 @@
 // The Overview page's report (GET /api/overview): a range of the workspace's CI at a glance.
-import type { OverviewReport, OverviewTotals } from "@relayrunner/api-types";
+import type { OverviewReport, OverviewTotals, SignalsReport } from "@relayrunner/api-types";
 import { api } from "./api";
-import { getSignals } from "./signals";
 import { reportQuery, resolveRange, type TimeRange } from "./time-range";
 import { startOfDay } from "./time-zone";
 
@@ -18,7 +17,9 @@ export function getOverview(range: TimeRange, workspaceId?: string) {
 
 /** The signals beside the report, or null when they can't be read: the page works without them. */
 export function getOverviewSignals(range: TimeRange, workspaceId?: string) {
-  return getSignals(range, {}, baseOf(workspaceId)).catch(() => null);
+  // Only the Signals page shows the breakdown by person, repository, workflow, etc.
+  const query = reportQuery(range, { breakdown: "0" });
+  return api<SignalsReport>(`${baseOf(workspaceId)}/signals?${query}`).catch(() => null);
 }
 
 /** The change from `before` to `now` in whole percent, or null with nothing to compare. */

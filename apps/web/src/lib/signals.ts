@@ -82,9 +82,8 @@ function query(range: TimeRange, filter: SignalFilter, extra: Record<string, str
   return reportQuery(range, { ...extra, ...Object.fromEntries(filters) });
 }
 
-/** `base` is "" for the signed-in workspace, or an operator's /admin/workspaces/:id for another. */
-export function getSignals(range: TimeRange, filter: SignalFilter = {}, base = "") {
-  return api<SignalsReport>(`${base}/signals?${query(range, filter)}`);
+export function getSignals(range: TimeRange, filter: SignalFilter = {}) {
+  return api<SignalsReport>(`/signals?${query(range, filter)}`);
 }
 
 export function getSignalRuns(row: SignalRowRef, range: TimeRange, filter: SignalFilter) {

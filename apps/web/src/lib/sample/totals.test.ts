@@ -46,6 +46,8 @@ test.each([7, 14, 22, 30, 60])("every page counts the same jobs over %i days", (
   expect(sum(providers, (p) => p.cost)).toBeCloseTo(cost, 0);
 
   const signals = get<SignalsReport>(`/signals?days=${days}`);
+  const { breakdown: _, ...summary } = signals;
+  expect(get(`/signals?days=${days}&breakdown=0`)).toEqual(summary);
   expect([signals.totals.jobs, signals.totals.minutes]).toEqual([jobs, minutes]);
   for (const by of ["repository", "workflow"] as const)
     expect(sum(signals.breakdown[by].rows, (row) => row.minutes)).toBe(minutes);
