@@ -1,9 +1,10 @@
 import type { OverviewReport } from "@relayrunner/api-types";
 import { BASE_BOOK, listRate } from "@relayrunner/providers";
-import { beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test, vi } from "vitest";
 import { sql } from "drizzle-orm";
 import { createDb, schema } from "../db/index.ts";
 import { cycleStart } from "../providers/minutes/actions-billing.ts";
+import * as prices from "../providers/prices/prices.ts";
 import type { Env } from "../env.ts";
 import { histogramOf, histogramPercentile } from "../ingest/job-histogram.ts";
 import { runJobRollup } from "../ingest/job-rollup.ts";
@@ -193,7 +194,12 @@ describe("overview", () => {
       return (await res.json()) as OverviewReport;
     };
     const fromJobs = await read();
-    expect(fromJobs.totals.jobs).toBe(6);
+    // The range's percentiles span both bars, one with two-minute jobs and one with three.
+    expect(fromJobs.totals).toMatchObject({
+      jobs: 6,
+      runP50Ms: median(120_000),
+      runP90Ms: median(180_000),
+    });
 
     // Built from four days back, it reads the same.
     await db.insert(schema.jobRollupState).values({
@@ -349,6 +355,62 @@ describe("overview", () => {
       expect.objectContaining({ provider: "tuist", minutes: 100, platforms: ["mac"], cost: 0.1 }),
       expect.objectContaining({ provider: "tuist", minutes: 2500, platforms: ["x64", "arm"] }),
     ]);
+  });
+
+  test("prices the same labels once per rate, keeping stored costs and public jobs separate", async () => {
+    const installationId = 8430;
+    const { db, cookie } = await setUp("overview-rates", installationId, 830);
+    await db.insert(schema.githubRepository).values({
+      id: 831,
+      installationId,
+      fullName: "acme/oss",
+      private: false,
+      githubStateAt: new Date(),
+    });
+    const changed = utcDay(Date.now()) - DAY_MS;
+    // Two minutes apiece. One stored cost, one imported job before the change, two at the new
+    // price and a free one on the same runner in a public repo.
+    for (const [hour, repositoryId, costMicros] of [
+      [-2, 830, 500_000],
+      [-1, 830, null],
+      [0, 830, null],
+      [1, 830, null],
+      [1, 831, null],
+    ] as const) {
+      const end = changed + hour * HOUR_MS;
+      await db.insert(schema.jobTiming).values(
+        timing(installationId, {
+          repositoryId,
+          repositoryFullName: repositoryId === 831 ? "acme/oss" : "acme/app",
+          costMicros,
+          costBasis: costMicros === null ? null : 1,
+          queuedAt: new Date(end - 130_000),
+          startedAt: new Date(end - 120_000),
+          completedAt: new Date(end),
+        }),
+      );
+    }
+    const usd = vi.fn((_provider: string, _rate: string, at: number) =>
+      at < changed ? 0.01 : 0.02,
+    );
+    const book = vi.spyOn(prices, "loadWorkspacePriceBook").mockResolvedValueOnce({
+      ...BASE_BOOK,
+      changes: [changed],
+      usd,
+    });
+    try {
+      const res = await testing.call(env, "/overview?days=7", cookie);
+      expect(res.status).toBe(200);
+      const report = (await res.json()) as OverviewReport;
+      expect(report.totals).toMatchObject({ jobs: 5, cost: 0.6, githubCost: 0.6 });
+      expect(report.jobs).toMatchObject([
+        { repository: "acme/app", cost: 0.6 },
+        { repository: "acme/oss", cost: 0 },
+      ]);
+      expect(usd).toHaveBeenCalledTimes(2);
+    } finally {
+      book.mockRestore();
+    }
   });
 
   test("counts jobs to the second where the provider bills so, but not GitHub's side", async () => {

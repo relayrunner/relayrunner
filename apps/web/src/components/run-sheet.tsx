@@ -1,13 +1,13 @@
 import { keepPreviousData, queryOptions, useQuery } from "@tanstack/react-query";
-import { Link, type LinkProps, useLocation, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ChevronRightIcon, CircleSlashIcon, ExternalLinkIcon, TimerOffIcon } from "lucide-react";
 import { type ReactNode, useMemo } from "react";
 import { CommitBy } from "@/components/commit";
+import { RunLink } from "@/components/run-link";
 import { JobFailureSection, NoRunnerNote } from "@/components/job-failure";
 import { RunnerLink, type RunnerRef } from "@/components/runner-link";
 import { StatusIcon } from "@/components/status-icon";
 import { WorkflowLink } from "@/components/workflow-link";
-import { CLOSED_PANELS } from "@/lib/panels";
 import { WalkLines } from "@/components/walk-lines";
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { timeAgo } from "@/lib/activity";
@@ -47,39 +47,6 @@ const REFRESH_MS = 5_000;
 
 /** The page's environments, by key. */
 export type Environments = Map<string, Environment>;
-
-/**
- * A link that opens a run, or one of its jobs, in History's panel. On History it's a search change
- * on the page already loaded, keeping its filters, so there's nothing to preload. From another page
- * it opens History on that run, and a runner's or workflow's panel closes.
- */
-export function RunLink({
-  run,
-  job,
-  ...props
-}: { run: RunIds; job?: number } & Omit<LinkProps, "to" | "from" | "search"> & {
-    className?: string;
-    onPointerEnter?: () => void;
-    onPointerLeave?: () => void;
-    onFocus?: () => void;
-    "aria-current"?: "true";
-  }) {
-  const onHistory = useLocation({ select: (location) => location.pathname === "/history" });
-  return (
-    <Link
-      from="/history"
-      to="/history"
-      search={(prev) => ({
-        ...(onHistory ? prev : {}),
-        ...CLOSED_PANELS,
-        run: runParam(run),
-        job,
-      })}
-      preload={false}
-      {...props}
-    />
-  );
-}
 
 /**
  * A run's jobs, as a query: kept once the run is done, read again after a refresh's worth while

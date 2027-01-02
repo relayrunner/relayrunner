@@ -1,6 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { api } from "@/lib/api";
-import { setStoredFlag, useStoredFlag } from "@/lib/stored-flag";
+import { queryClient } from "@/lib/query";
+import { readFlag, setStoredFlag, useStoredFlag } from "@/lib/stored-flag";
 
 /** GET /api/workspaces/current/setup: whether the workspace has a runner and has routed a job. */
 export type WorkspaceSetup = { runners: boolean; routed: boolean };
@@ -19,6 +20,12 @@ const workspaceSetupQuery = queryOptions({
   refetchInterval: (query) =>
     query.state.data?.runners && query.state.data.routed ? false : POLL_MS,
 });
+
+/** Start the sidebar read with the page's own requests, unless both cues are hidden. */
+export function prefetchWorkspaceSetup(workspaceId: string) {
+  if (!readFlag(hiddenKey(workspaceId, "runners")) || !readFlag(hiddenKey(workspaceId, "routed")))
+    void queryClient.prefetchQuery(workspaceSetupQuery);
+}
 
 /** Whether `step` is still to do. False until the status loads, when it can't be read, or once hidden. */
 export function useAwaitingSetup(workspaceId: string, step: SetupStep | undefined) {

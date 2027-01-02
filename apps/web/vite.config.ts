@@ -60,8 +60,8 @@ export default defineConfig(({ mode, command }) => {
       "import.meta.env.SAMPLE_DATA": sampleData,
       DASHBOARD_BUILD: JSON.stringify(build),
     },
-    // Group only the initial client imports. Keep dependencies in a separate chunk so
-    // edits to the dashboard can reuse them, and leave lazy page imports alone.
+    // Separate framework dependencies from app code. The shared workspace layout and its
+    // imports always load together, while individual pages stay lazy.
     environments: {
       client: {
         build: {
@@ -71,6 +71,10 @@ export default defineConfig(({ mode, command }) => {
                 groups: [
                   { name: "framework", tags: ["$initial"], test: /node_modules/ },
                   { name: "dashboard", tags: ["$initial"] },
+                  {
+                    name: "workspace",
+                    test: /\/routes\/_authed\/_workspace\.tsx\?tsr-split=component/,
+                  },
                 ],
               },
             },

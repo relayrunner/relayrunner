@@ -256,19 +256,6 @@ export const DASHED_CURSOR = {
   style: { stroke: "var(--foreground)", strokeDasharray: "3 3" },
 };
 
-/** Recharts' hover line down a line chart. Inline, like BAR_CURSOR. */
-export const LINE_CURSOR = { style: { stroke: "var(--foreground)", strokeOpacity: 0.15 } };
-
-/** A Recharts x axis over bar indexes `i`: Recharts drops labels that would touch, keeping the last. */
-export const INDEX_AXIS = {
-  dataKey: "i",
-  interval: "preserveEnd" as const,
-  minTickGap: 12,
-  tickLine: false,
-  axisLine: false,
-  fontSize: 10,
-};
-
 /** Which of `n` bars get labels: about 14, counted back from the last. */
 export function labelledIndexes(n: number) {
   const every = Math.max(1, Math.ceil(n / 14));

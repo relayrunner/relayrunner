@@ -347,10 +347,20 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/([^/]+)$/, ([, provider], q) => sampleProviderReport(provider!, daysOf(q))],
   [
     /^\/providers$/,
-    (_, q) =>
-      sampleParam() === "new"
-        ? { ...sampleProvidersOverview(daysOf(q)), providers: [] }
-        : sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
+    (_, q) => {
+      const report = sampleProvidersOverview(daysOf(q), {
+        per: (q.get("per") ?? "day") as ChartPer,
+      });
+      if (sampleParam() === "new") report.providers = [];
+      if (q.get("view") !== "minutes") return report;
+      const { bucketMs, buckets, pricesChecked, providers } = report;
+      return {
+        bucketMs,
+        buckets,
+        pricesChecked,
+        providers: providers.map(({ provider, billedMinutes }) => ({ provider, billedMinutes })),
+      };
+    },
   ],
   [/^\/job-times$/, (_, q) => sampleJobTimes(daysOf(q))],
   [
@@ -438,7 +448,10 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => {
       const stage = sampleStage();
       const report = sampleSignals(daysOf(q), filterOf(q));
-      return stage ? sampleNewSignals(stage, report) : report;
+      const answer = stage ? sampleNewSignals(stage, report) : report;
+      if (q.get("breakdown") !== "0") return answer;
+      const { breakdown: _breakdown, ...summary } = answer;
+      return summary;
     },
   ],
   [

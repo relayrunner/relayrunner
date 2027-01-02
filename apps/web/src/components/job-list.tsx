@@ -13,7 +13,7 @@ import { TimeRangePicker } from "@/components/range-picker";
 import { CommitBy } from "@/components/commit";
 import { RunFilterBar } from "@/components/run-filters";
 import { parseRunFilters } from "@relayrunner/api-types";
-import { RunLink } from "@/components/run-sheet";
+import { RunLink } from "@/components/run-link";
 import { RunnerLink, type RunnerRef } from "@/components/runner-link";
 import {
   createCellContext,

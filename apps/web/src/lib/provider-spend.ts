@@ -1,5 +1,8 @@
 import type { HostedProviderId } from "@relayrunner/providers";
+import { isFreeMinutesProvider } from "@relayrunner/runner-order";
 import { api } from "./api";
+import { freeMinutesQuery } from "./free-minutes";
+import { queryClient } from "./query";
 
 type ByProvider = Partial<Record<HostedProviderId, number>>;
 
@@ -40,9 +43,12 @@ export function resetProviderSpend(workspaceId: string, provider: HostedProvider
  * Sets the day of the month a provider's free minutes and spend cap reset on. The day the provider
  * reports goes back to following it. Owners and admins.
  */
-export function setResetDay(workspaceId: string, provider: HostedProviderId, day: number) {
-  return api<{ day: number; previous: number; resetsAt: string }>(
+export async function setResetDay(workspaceId: string, provider: HostedProviderId, day: number) {
+  const result = await api<{ day: number; previous: number; resetsAt: string }>(
     `/workspaces/${encodeURIComponent(workspaceId)}/reset-days/${provider}`,
     { method: "PUT", body: JSON.stringify({ day }) },
   );
+  // The old period's count, even one still in flight, can't predict the next runner.
+  if (isFreeMinutesProvider(provider)) void queryClient.resetQueries(freeMinutesQuery(provider));
+  return result;
 }
