@@ -282,6 +282,14 @@ async fn connect_machine(args: &Args, size: Wanted, slots: u32) -> Result<Option
             }
             c
         }
+        // With nobody to approve it, the code expires and whatever restarts `connect` asks for
+        // another, forever. An app using --events shows the code itself.
+        None if !events::on() && !ui::attended() => {
+            return Err(Error::new(
+                "NOT_SIGNED_IN",
+                "This machine isn't signed in, and there's no terminal here to sign in from. Run `relayrunner login` as the same user, then start `relayrunner connect` again.",
+            ));
+        }
         None => enroll(&server, args.name.clone(), (os, arch), share).await?,
     };
     events::emit(&Event::Machine {
