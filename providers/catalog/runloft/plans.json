@@ -9,7 +9,46 @@
         {
           "minutes": 3000,
           "unit": "vcpu",
-          "platforms": ["x64", "arm"]
+          "platforms": ["x64", "arm"],
+          "every": "month",
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://runloft.dev/docs/billing/",
+              "text": "Every account and organization receives 3,000 Linux minutes per calendar month, reset on the 1st at 00:00 UTC."
+            },
+            {
+              "page": "https://runloft.dev/docs/limits/",
+              "text": "A job that does not fit waits in the queue, marked Balance too low for this job, and starts once you top up or a running job releases its hold."
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 200,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://runloft.dev/docs/limits/",
+              "text": "Concurrent jobs 200"
+            },
+            {
+              "page": "https://runloft.dev/docs/limits/",
+              "text": "Jobs above the limit wait in the queue and start as soon as a running job finishes."
+            }
+          ]
+        },
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://runloft.dev/docs/limits/",
+              "text": "Job duration 6 hours"
+            }
+          ]
         }
       ]
     }
@@ -19,5 +58,5 @@
   "connectUrl": "https://runloft.dev/app/",
   "free": "3,000 Linux min a month",
   "source": "https://runloft.dev/pricing/",
-  "checked": "2026-12-29"
+  "checked": "2027-01-01"
 }

@@ -28,7 +28,3 @@ export async function setAutoJob(
     body: JSON.stringify(setting),
   });
 }
-
-/** The job's name as people read it: `test` for the relay job `relay-test`. */
-export const autoJobName = (job: Pick<AutoJob, "relayJob">) =>
-  job.relayJob.replace(/^relay[-_]/, "") || job.relayJob;

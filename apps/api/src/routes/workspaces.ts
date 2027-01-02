@@ -10,6 +10,7 @@ import {
 import { stableWorkflowName } from "../ai/job-type.ts";
 import { inWorkspace as installedIn, matrixName } from "../reports/job-sql.ts";
 import {
+  readRunnerOrder,
   readRetrySettings,
   rejectUnsupportedStepFields,
   retrySettingsSchema,
@@ -48,13 +49,14 @@ import {
   countRouterConfigs,
   listRouterConfigs,
   listRepoRunnerOrders,
+  renameRouterConfig,
   routerConfigOrder,
   presentRunnerOrder,
   removeRouterConfig,
   removeRepoRunnerOrder,
   resolveRunnerOrder,
   saveRouterConfig,
-  saveRepoRunnerOrder,
+  updateOwnOrder,
 } from "../routing/runner-orders.ts";
 import { BALANCE_KEY, HOSTED_PROVIDER_IDS, type HostedProviderId } from "@relayrunner/providers";
 import {
@@ -73,6 +75,7 @@ import { routerSetup } from "../reports/router-setup.ts";
 import { reposStale, trySyncRepositories } from "../github/repo-sync.ts";
 import { jobEstimates } from "../reports/job-estimates.ts";
 import { routeOutcomes } from "../reports/route-outcomes.ts";
+import { routerWeek } from "../reports/router-week.ts";
 import { unroutableReport } from "../reports/unroutable.ts";
 import { chartBuckets, requireWindow } from "../reports/report-window.ts";
 import { RAW_RETENTION_DAYS } from "../time.ts";
@@ -219,10 +222,10 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({ runners: runner.length > 0 || cloud.length > 0, routed: routed.length > 0 });
   })
   // The workspace's runner order (#110), or with `?repo=owner/name` the order that repo's jobs walk:
-  // its own (#709), or the workspace's when it has none (`scope` says which). With `?router=lite`, the
-  // order of the workspace's router config by that name, which relays ask for with `router: lite`.
-  // The workspace's also lists the repos with their own order (`ownOrders`) and the router configs
-  // (`routerConfigs`); a repo's
+  // that of the router config it's linked to (`router`), its own, or the workspace's when it has
+  // neither (`scope` says which). With `?router=lite`, the order of the workspace's router config by
+  // that name, which relays ask for with `router: lite`. The workspace's also lists the repos that
+  // have their own or are linked (`ownOrders`) and the router configs (`routerConfigs`); a repo's
   // says whether the signed-in user may change it (`canEdit`).
   // `version` changes whenever the order does: pass it back to the PUT to refuse saving over a change
   // made since.
@@ -237,10 +240,15 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const { repo } = target;
     if (repo) {
       const [order, canEdit] = await Promise.all([
-        resolveRunnerOrder(c.var.db, id, repo.id).then(presentRunnerOrder),
+        resolveRunnerOrder(c.var.db, id, repo.id),
         canEditRepo(c, repo).catch(() => false),
       ]);
-      return c.json({ ...order, repository: repo.fullName, repositoryId: repo.id, canEdit });
+      return c.json({
+        ...(await presentRunnerOrder(order)),
+        repository: repo.fullName,
+        repositoryId: repo.id,
+        canEdit: order.name ? canManage(c.var.role) : order.scope === "repository" && canEdit,
+      });
     }
     const [order, ownOrders, routerConfigs] = await Promise.all([
       resolveRunnerOrder(c.var.db, id).then(presentRunnerOrder),
@@ -250,18 +258,29 @@ export const workspaceRoutes = new Hono<AppEnv>()
     return c.json({
       ...order,
       ownOrders,
-      routerConfigs: routerConfigs.map(({ name }) => ({ name })),
+      routerConfigs: routerConfigs.map(({ name, stored }) => ({
+        name,
+        order: readRunnerOrder(stored),
+      })),
     });
   })
-  // Saves the workspace's order, which repos with their own keep theirs through, or with `?repo=` gives
-  // that repo its own, or with `?router=` adds or replaces a router config. The workspace's and
-  // router configs: owners and admins; a repo's: they too, and anyone who can push to the repo.
+  // Saves the workspace's order, or with `?router=` adds or replaces a router config. With `?repo=` it
+  // changes the router config the repo is linked to, or the order it has of its own; a repo with
+  // neither gets none. The workspace's and router configs: owners and admins; a repo's own: they too,
+  // and anyone who can push to the repo.
   // Members can read any. Answers the new order and the one it replaced (null for a new config).
   .put("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
     const target = await orderTarget(c.var.db, id, c.req.query("repo"), c.req.query("router"));
-    const { repo, name } = target;
-    await assertCanChangeOrder(c, repo);
+    const { repo } = target;
+    const current = repo && (await resolveRunnerOrder(c.var.db, id, repo.id));
+    // A linked repo's order is its router config's.
+    await assertCanChangeOrder(c, current?.name ? undefined : repo);
+    if (current?.scope === "workspace")
+      throw new AppError("INVALID_REQUEST", {
+        message:
+          "Repos no longer get their own order. Add a router config, such as lite, and set router: lite on the repo's relay.",
+      });
     const parsed = runnerOrderBody.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
       const issues = parsed.error.issues.map(({ path, message }) => ({ path, message }));
@@ -271,9 +290,13 @@ export const workspaceRoutes = new Hono<AppEnv>()
       });
     }
     const { version, ...order } = parsed.data;
-    const replaced = name
-      ? await routerConfigOrder(c.var.db, id, name)
-      : await resolveRunnerOrder(c.var.db, id, repo?.id);
+    const replaced =
+      current ??
+      (target.name
+        ? await routerConfigOrder(c.var.db, id, target.name)
+        : await resolveRunnerOrder(c.var.db, id));
+    // Saving a linked repo's order changes its router config.
+    const name = replaced?.name ?? target.name;
     const previous = replaced && (await presentRunnerOrder(replaced));
     // Balance isn't offered to everyone yet. The flag has to be on for the workspace, not only the
     // person, because the Router checks it again for each job. An order that already has the step can
@@ -293,23 +316,21 @@ export const workspaceRoutes = new Hono<AppEnv>()
     }
     if (name && !previous) await assertRoomForRouterConfig(c.var.db, id);
     const stored = JSON.stringify(order);
-    const scope = name ? "router" : repo ? "repository" : "workspace";
+    const scope = repo ? "repository" : name ? "router" : "workspace";
     await changeSetting(c, id, {
-      // A repo taking the workspace's steps as its own is still a change.
       previous: previous && { scope: previous.scope, order: previous.order },
       next: { scope, order },
       write: () =>
         name
-          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id)
+          ? saveRouterConfig(c.var.db, id, name, stored, c.var.user!.id, !!previous)
           : repo
-            ? saveRepoRunnerOrder(c.var.db, id, repo, stored, c.var.user!.id)
+            ? updateOwnOrder(c.var.db, id, repo.id, stored, c.var.user!.id)
             : setWorkspace(c.var.db, id, { runnerOrder: stored }),
       event: {
         type: "settings.runner_order",
         data: {
           steps: order.steps,
-          ...(repo && { repository: repo.fullName }),
-          ...(name && { router: name }),
+          ...(name ? { router: name } : repo && { repository: repo.fullName }),
         },
       },
     });
@@ -319,9 +340,36 @@ export const workspaceRoutes = new Hono<AppEnv>()
       previous: previous?.order ?? null,
     });
   })
+  // Renames the router config `?router=`. Relays that ask for the old name fail until they ask for the
+  // new one. Owners and admins.
+  .patch("/:id/runner-order", requireUser, requireMember, requireManager, async (c) => {
+    const id = c.req.param("id");
+    const { db } = c.var;
+    const { name: from } = await orderTarget(db, id, undefined, c.req.query("router"));
+    if (!from)
+      throw new AppError("INVALID_REQUEST", { message: "Say which router config with ?router=." });
+    const body = (await c.req.json().catch(() => null)) as { name?: unknown } | null;
+    const to = routerNameOf(body?.name);
+    if (!to) throw invalidRouterName();
+    const [config, holder] = await Promise.all([
+      routerConfigOrder(db, id, from),
+      routerConfigOrder(db, id, to),
+    ]);
+    if (!config) throw noRouterConfig(from);
+    if (holder && to !== from)
+      throw new AppError("INVALID_REQUEST", { message: `There's already a router named ${to}.` });
+    await changeSetting(c, id, {
+      previous: from,
+      next: to,
+      write: () => renameRouterConfig(db, id, from, to, c.var.user!.id),
+      event: { type: "settings.router_renamed", data: { from, router: to } },
+    });
+    return c.json({ router: to, previous: from });
+  })
   // Puts `?repo=` back on the workspace's order, or removes the router config `?router=`, whose
-  // relays then fail until it's added again. The same people as saving it. Answers the order the
-  // repo walks now and the one it had, or the router config's order that went.
+  // relays then fail until it's added again. One that repos are linked to can't go. Owners and
+  // admins, and for a repo anyone who can push to it. Answers the order the repo walks now and the
+  // one it had, or the router config's order that went.
   .delete("/:id/runner-order", requireUser, requireMember, async (c) => {
     const id = c.req.param("id");
     const { repo, name } = await orderTarget(
@@ -334,6 +382,11 @@ export const workspaceRoutes = new Hono<AppEnv>()
       await assertCanChangeOrder(c);
       const previous = await routerConfigOrder(c.var.db, id, name);
       if (!previous) throw noRouterConfig(name);
+      const linked = (await listRepoRunnerOrders(c.var.db, id)).filter((r) => r.router === name);
+      if (linked.length > 0)
+        throw new AppError("INVALID_REQUEST", {
+          message: `${linked.map((r) => r.repository).join(", ")} ${linked.length === 1 ? "uses" : "use"} ${name}. Put ${linked.length === 1 ? "it" : "them"} back on the workspace's order first.`,
+        });
       await changeSetting(c, id, {
         previous: previous.order,
         next: null,
@@ -504,7 +557,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
     });
     return c.json({ type });
   })
-  // Which repos the org's Default runner group leaves out, for the "Route a repo" sheet
+  // Which repos the org's Default runner group leaves out, for the "Use this router" panel
   // (src/github/runner-group-check.ts). Null for a personal account, and when GitHub can't be read: the
   // sheet works without it.
   // Which pull request checks each repo turns on in its relayrunner.yml, read from GitHub
@@ -550,7 +603,7 @@ export const workspaceRoutes = new Hono<AppEnv>()
       return c.json({ check: null });
     }
   })
-  // Sizes and runners to try first picked in the Router page's "Route a repo" sheet for jobs that don't route yet, saved for
+  // Sizes and runners to try first for jobs that don't route yet, saved for
   // their first pick (src/routing/auto-jobs.ts). Same people as one job's size: owners, admins, and anyone
   // who can push to the repo. Answers the jobs it saved.
   .put("/:id/planned-sizes", requireUser, requireMember, async (c) => {
@@ -626,6 +679,20 @@ export const workspaceRoutes = new Hono<AppEnv>()
     const window = requireWindow(query, { maxDays: RAW_RETENTION_DAYS, defaultDays: 7 });
     const buckets = chartBuckets(window, query.origin);
     return c.json(await routeOutcomes(c.var.db, c.req.param("id"), window, buckets));
+  })
+  // The jobs the workspace's order routed over ?from=&to=, or with `?repo=` or `?router=` that one's
+  // (src/reports/router-week.ts), with days from ?origin= as above.
+  .get("/:id/router-week", requireUser, requireMember, async (c) => {
+    const id = c.req.param("id");
+    const query = c.req.query();
+    const window = requireWindow(query, { maxDays: 7, defaultDays: 7 });
+    const { repo, name } = await orderTarget(c.var.db, id, query.repo, query.router);
+    const buckets = chartBuckets(window, query.origin);
+    if (!name) return c.json(await routerWeek(c.var.db, id, window, buckets, { repo }));
+    const linked = (await listRepoRunnerOrders(c.var.db, id))
+      .filter(({ router }) => router === name)
+      .map(({ repositoryId, repository }) => ({ id: repositoryId, fullName: repository }));
+    return c.json(await routerWeek(c.var.db, id, window, buckets, { router: name, linked }));
   })
   // What each routed job should take and cost on every step of the workspace's order, or with
   // `?repo=` or `?router=` of that one's, and what another order would have saved
@@ -940,10 +1007,7 @@ async function orderTarget(
     throw new AppError("INVALID_REQUEST", { message: "Give ?repo= or ?router=, not both." });
   if (router) {
     const name = routerNameOf(router);
-    if (!name)
-      throw new AppError("INVALID_REQUEST", {
-        message: `A router config's name is lowercase letters, digits and hyphens, at most ${MAX_ROUTER_NAME_LENGTH} long, such as lite.`,
-      });
+    if (!name) throw invalidRouterName();
     return { name };
   }
   if (!repoName) return {};
@@ -952,6 +1016,11 @@ async function orderTarget(
     throw new AppError("NOT_FOUND", { message: `No repo ${repoName} in this workspace.` });
   return { repo: found };
 }
+
+const invalidRouterName = () =>
+  new AppError("INVALID_REQUEST", {
+    message: `A router config's name is lowercase letters, digits and hyphens, at most ${MAX_ROUTER_NAME_LENGTH} long, such as lite.`,
+  });
 
 const noRouterConfig = (name: string) =>
   new AppError("NOT_FOUND", { message: `No router config named ${name} in this workspace.` });

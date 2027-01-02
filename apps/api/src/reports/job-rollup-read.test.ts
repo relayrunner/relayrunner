@@ -7,7 +7,7 @@ import { usageReport } from "../ingest/job-timings.ts";
 import * as testing from "../testing.ts";
 import { DAY_MS, HOUR_MS, utcDay } from "../time.ts";
 import { breakdown, type BreakdownOptions } from "./breakdown.ts";
-import { providerReport, providersOverview } from "./provider-report.ts";
+import { providerMinutes, providerReport, providersOverview } from "./provider-report.ts";
 import { providerTrends } from "./provider-trends.ts";
 import { type Window, withPrior } from "./report-window.ts";
 
@@ -63,6 +63,7 @@ const cut = (options: Partial<BreakdownOptions> & Pick<BreakdownOptions, "by">) 
 const answers = async () => ({
   usage: await usageReport(db, workspaceId, window),
   overview: await providersOverview(db, workspaceId, window, bars, now),
+  minutes: await providerMinutes(db, installationId, window, bars),
   blacksmith: await providerReport(db, workspaceId, "blacksmith", window, now),
   trends: await providerTrends(db, workspaceId, "blacksmith", window, bars),
   provider: await cut({ by: "provider", perDay: true }),

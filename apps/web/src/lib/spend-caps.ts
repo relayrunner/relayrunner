@@ -1,4 +1,4 @@
-import { BALANCE_KEY, type HostedProviderId } from "@relayrunner/providers";
+import { type HostedProviderId } from "@relayrunner/providers";
 import {
   isOneTimeLimit,
   isPastFreeLimit,
@@ -14,7 +14,6 @@ import {
   type RunnerKey,
   type RunnerStep,
   type RunningMax,
-  runningText,
   usualFreeMinutes,
 } from "@relayrunner/runner-order";
 import { type AccountUsage, hasQuota } from "./actions-usage";
@@ -26,7 +25,7 @@ import {
 } from "./free-minutes";
 import type { ProviderSpend } from "./provider-spend";
 
-// What the Router's steps say about their spend caps: what hands a job on to the next step,
+// What the Router's steps say about their spend caps: what sends jobs past the last step,
 // whether a step can be reached, and whether its cap is used up this month.
 
 /**
@@ -51,36 +50,6 @@ export function stepSpend(spend: ProviderSpend, step: RunnerStep, freeMinutes: n
   if (spent === undefined || !freeMinutes || countsFree) return spent;
   return paidUsd(spent, freeMinutes, spend.freeMinuteUsd?.[key] ?? 0, spend.billed?.[key]);
 }
-
-/**
- * What sends a job on from `prev` to the next step, said from how `prev` is set up: "Once $50 is
- * spent on Boat", "When every runner is busy or offline", "When jobs wait over 10 min on Depot",
- * "When 32 vCPU are in use on Depot".
- */
-export function handoffText(prev: RunnerStep): string {
-  if (prev.skipped) return "It's turned off, so jobs go on";
-  if (prev.key === "machine") return "When every runner is busy or offline";
-  if (prev.key === BALANCE_KEY) return "When every provider is full, or the balance runs out";
-  const label = RUNNER_LABELS[prev.key];
-  const cap = capText(prev);
-  const max = maxRunningOf(prev);
-  const wait = maxWaitOf(prev);
-  const busy = [
-    ...(max ? [inUseText(max)] : []),
-    ...(wait === undefined ? [] : [`jobs wait over ${wait} min`]),
-  ];
-  if (busy.length === 0) return cap ?? `When ${label} can't start the job`;
-  if (!cap) return `When ${busy.join(" or ")} on ${label}`;
-  return busy.length === 1
-    ? `${cap}, or ${busy[0]}`
-    : `${cap}, ${busy.slice(0, -1).join(", ")}, or ${busy.at(-1)}`;
-}
-
-// "32 vCPU are in use", "1 job is running".
-const inUseText = ({ limit, unit }: RunningMax) =>
-  unit === "vcpus"
-    ? `${runningText(limit, unit)} are in use`
-    : `${runningText(limit, unit)} ${limit === 1 ? "is" : "are"} running`;
 
 /** The step with `minutes` as its `maxWait`, or with none. */
 export function withMaxWait(step: RunnerStep, minutes: number | undefined): RunnerStep {
@@ -155,7 +124,7 @@ export function unreachableText(steps: RunnerStep[], index: number) {
     return !prevMax || (max?.unit === prevMax.unit && max.limit <= prevMax.limit);
   });
   return above
-    ? `Never reached: the ${RUNNER_LABELS[step.key]} step above has the same or a higher cap.`
+    ? `Never reached: the ${RUNNER_LABELS[step.key]} step above has the same or a higher limit.`
     : null;
 }
 
@@ -185,10 +154,10 @@ export function uncappedGitHubText(
   const capped = (prev: RunnerStep) => prev.key === "github" && !prev.skipped && capOf(prev);
   if (steps.slice(0, index).some(capped)) return null;
   const risk =
-    "No cap: if your included minutes run out and GitHub blocks more, jobs already sent here fail.";
+    "No limit: if your included minutes run out and GitHub blocks more, jobs already sent here fail.";
   return steps.slice(index + 1).some((next) => !next.skipped)
-    ? `${risk} Set a cap to send new jobs to the next step first.`
-    : `${risk} Set a cap and add a runner below to send new jobs there first.`;
+    ? `${risk} Set a limit to send new jobs to the next step first.`
+    : `${risk} Set a limit and add a runner below to send new jobs there first.`;
 }
 
 /**

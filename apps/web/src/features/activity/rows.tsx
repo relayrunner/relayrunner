@@ -39,7 +39,7 @@ import { type ReactNode, useState } from "react";
 import { GithubUser, shortSha } from "@/components/commit";
 import { PublicRepoMark } from "@/components/public-repo";
 import { GithubIcon } from "@/components/provider-logos";
-import { RunLink } from "@/components/run-sheet";
+import { RunLink } from "@/components/run-link";
 import { RunnerLink } from "@/components/runner-link";
 import { providerInfo } from "@/lib/provider-catalog";
 import { WorkflowLink } from "@/components/workflow-link";
@@ -135,7 +135,7 @@ function settingsSentence(item: ActivityItem) {
     case "settings.runner_order": {
       const { repository, router, steps } = item.data;
       const order = router
-        ? `the ${router} router config's order`
+        ? `the ${router} router`
         : repository
           ? `${repository}'s runner order`
           : "the runner order";
@@ -143,8 +143,10 @@ function settingsSentence(item: ActivityItem) {
     }
     case "settings.runner_order_removed":
       return item.data.router
-        ? `removed the ${item.data.router} router config`
+        ? `deleted the ${item.data.router} router`
         : `put ${item.data.repository} back on the workspace's runner order`;
+    case "settings.router_renamed":
+      return `renamed the ${item.data.from} router to ${item.data.router}`;
     case "settings.auto_size":
       return `set the default size for auto jobs to ${item.data.size} vCPU`;
     case "settings.job_size": {
@@ -296,6 +298,7 @@ const EVENT_ICONS = {
   "minutes.overage": TriangleAlert,
   "settings.runner_order": ListOrdered,
   "settings.runner_order_removed": ListOrdered,
+  "settings.router_renamed": ListOrdered,
   "settings.auto_size": Cpu,
   "settings.job_size": Cpu,
   "settings.job_type": Tags,

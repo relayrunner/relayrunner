@@ -103,11 +103,11 @@ jobs:
 | `machine: auto`                            | Any of your machines, at its own size                  |
 | No inputs at all                           | Every provider in your runner order, at the job's size |
 
-- **The size** is the one you picked for the job on the Router page, or the workspace's **Default size** under **Settings** there. It starts at 2 vCPU. To pick one, find the job under **Jobs** and open its vCPU menu. For a repo that isn't routed yet, pick sizes in **Route a repo** on the same page; they apply from the first run.
+- **The size** is the one you picked for the job on the Router page, or the workspace's **Default size** under **Settings** there. It starts at 2 vCPU. To pick one, open its workflow under **Used by** and use the job's vCPU menu.
 - **A provider without that size** uses its next size up. If it has nothing that big, the job skips it, and the Activity page says why. GitHub-hosted has standard runners up to 2 vCPU.
 - **Runs on**, next to the size, sends one job to a provider before the rest of your runner order. Only providers in the order can be picked. If the provider is in the order more than once, only its first step moves up.
-- A job whose relay names its labels shows under **Jobs** as set in its workflow file. Its size and runner stay in the file.
-- A job shows under **Jobs** once it has run with the RelayRunner GitHub App installed.
+- A job whose relay names its labels shows under **Used by** as set in its workflow file. Its size and runner stay in the file.
+- A job shows under **Used by** once it has run with the RelayRunner GitHub App installed.
 - Auto sizes are Linux x64 unless the relay sets `os` or `arch`.
 - **Linux jobs run Ubuntu 24.04** on every provider, GitHub included (`ubuntu-24.04`, not `ubuntu-latest`, which is 26.04), so a job gets the same image wherever it lands. For 26.04, name the label in the relay.
 
@@ -122,7 +122,7 @@ with:
   router: lite
 ```
 
-- **The job walks that config's order** instead of its repo's own or the workspace's.
+- **The job walks that config's order** instead of the workspace's, or of the one its repo is [linked to](/docs/concepts/runner-order#repos-linked-to-a-router-config).
 - **A config the workspace doesn't have fails the relay** with the reason, rather than send the job somewhere the config was meant to keep it from.
 - **A job under `jobs` can set its own `router`.** Otherwise it uses the relay's.
 - **Needs relay 1.7.0 or later.**

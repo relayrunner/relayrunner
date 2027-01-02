@@ -295,6 +295,7 @@ export type UsageOver = z.infer<typeof UsageOver>;
 // - no_credit: no credit left, on a provider without free minutes.
 // - paused: someone paused the account's runners in the provider itself.
 // - app_suspended: GitHub suspended the provider's app on the account.
+// - size_needs_plan: the account's plan doesn't include runners of the job's size.
 export const HeldReason = z.enum([
   "account_held",
   "account_suspended",
@@ -303,6 +304,7 @@ export const HeldReason = z.enum([
   "no_credit",
   "paused",
   "app_suspended",
+  "size_needs_plan",
 ]);
 export type HeldReason = z.infer<typeof HeldReason>;
 export const ProviderHeld = z.object({ reason: HeldReason });
@@ -549,6 +551,11 @@ export const ActivityEvent = z.discriminatedUnion("type", [
       repository: z.string().optional(),
       router: z.string().optional(),
     }),
+  }),
+  // A router config got another name: `router` now, `from` before.
+  z.object({
+    type: z.literal("settings.router_renamed"),
+    data: z.object({ ...changeData, router: z.string(), from: z.string() }),
   }),
   // The size, in vCPUs, of auto jobs with no size of their own.
   z.object({

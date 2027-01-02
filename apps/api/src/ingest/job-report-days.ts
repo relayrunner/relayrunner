@@ -16,6 +16,7 @@ import { savedJobTimes } from "../reports/job-times.ts";
 import { savedRunParts } from "../reports/run-parts.ts";
 import { savedFlow } from "../reports/router-flow.ts";
 import { savedSetup } from "../reports/router-setup.ts";
+import { savedWeek } from "../reports/router-week-days.ts";
 import { savedJobs } from "../reports/saved-jobs.ts";
 import { pack, type SavedReport } from "../reports/saved-days.ts";
 import { DAY_MS, utcDay } from "../time.ts";
@@ -28,6 +29,7 @@ const REPORTS: SavedReport<unknown>[] = [
   savedFlow,
   savedSetup,
   savedEstimates,
+  savedWeek,
   savedRunParts,
   savedJobs,
 ];

@@ -60,6 +60,21 @@ export function parsePlan(body: RawPlan): BoatPlan {
   };
 }
 
+/**
+ * The sizes `org`'s wallet can't start though it can start the standard one: Boat's larger sizes
+ * need a larger plan, except on accounts from before December 2026. Names them as Boat does, such
+ * as `large`.
+ */
+export async function boatBlockedSizes(ctx: AdapterContext, org: string): Promise<string[]> {
+  const { machineTypes } = await requestJson<{
+    machineTypes?: { type?: unknown; available?: unknown }[];
+  }>(ctx, `${BASE}/limits?${new URLSearchParams({ org })}`);
+  const types = Array.isArray(machineTypes) ? machineTypes : [];
+  // When the standard size can't start either, the reason isn't the size.
+  if (!types.some(({ type, available }) => type === "default" && available === true)) return [];
+  return types.flatMap(({ type, available }) => (available === false ? (text(type) ?? []) : []));
+}
+
 /** The plan of `org`'s wallet (a Boat organization id, or `personal`), else the active one. */
 export async function boatPlan(ctx: AdapterContext, org?: string | null): Promise<BoatPlan> {
   const query = org ? `?${new URLSearchParams({ org })}` : "";

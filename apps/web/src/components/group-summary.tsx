@@ -130,7 +130,7 @@ export function GroupSummary<Item extends Resulted>({
         <span className="flex min-w-0 items-center gap-2.5 text-xs text-muted-foreground">
           {/* Over the row's button, so its names show on hover. */}
           {byline && (
-            <span className="relative min-w-0">
+            <span className="relative flex max-w-1/2 shrink-0">
               <Byline {...byline} />
             </span>
           )}

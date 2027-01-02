@@ -19,6 +19,7 @@
 // route_decision_pick_idx. Cache each closed day for DAY_MS and the estimates for HISTORY_MS.
 import {
   type AutoJobRow,
+  type Environment,
   type JobEstimate,
   type JobEstimates,
   orderAlternatives,
@@ -88,7 +89,6 @@ import {
   newestSamples,
   quantile,
   statOf,
-  statsOf,
   versusBaseline,
 } from "./job-times.ts";
 import { jobPerMinute } from "./minute-rates.ts";
@@ -129,7 +129,7 @@ interface Lane {
   leased?: true;
 }
 
-type KeyedLane = Lane & { key: string };
+type KeyedLane = Lane & { key: string; env?: Environment };
 
 interface LaneTime {
   runs: number;
@@ -171,7 +171,7 @@ export interface History {
 function laneOf(labels: string[], group: string | null, isPublic: boolean): KeyedLane {
   const env = environmentFor(labels, group, null);
   const provider = providerOfEnvironment(env.key, isCatalogProvider);
-  const lane = { key: env.key, labels, group, label: env.label, provider };
+  const lane = { key: env.key, labels, group, label: env.label, provider, env };
   if (provider === "machine")
     return { ...lane, key: provider, label: "Self-hosted", vcpus: null, platform: null };
   const vcpus = env.size?.vcpus ?? null;
@@ -206,8 +206,9 @@ type Estimable = Pick<History, "lanes" | "ratios">;
 
 /** Whether a job's runs are usually nowhere near their median. */
 function isUneven({ samples }: Bucket, medianMs: number) {
+  if (samples.length < FEW_RUNS) return false;
   const off = samples.map(({ runMs }) => Math.abs(runMs - medianMs)).sort((a, b) => a - b);
-  return samples.length >= FEW_RUNS && (quantile(off, 0.5) ?? 0) > medianMs * MAX_SPREAD;
+  return (quantile(off, 0.5) ?? 0) > medianMs * MAX_SPREAD;
 }
 
 /** A job as its rows are added up. */
@@ -294,15 +295,24 @@ async function readHistory(db: Db, workspaceId: string, now: number): Promise<Hi
   });
 
   const lanes: Record<string, Lane> = {};
+  // A runner's labels repeat across jobs and days. Resolve each distinct set just once, keeping
+  // groups and public runners apart even when they have the same labels.
+  const laneKeys = new Map<string, string>();
   const jobs = new Map<string, Collected>();
   for (const row of days.flat()) {
     const isPublic = repositories.get(row.repository_id) ?? false;
-    const { key: lane, ...runner } = laneOf(
-      JSON.parse(row.lane_labels) as string[],
-      row.lane_group,
-      isPublic,
-    );
-    lanes[lane] ??= runner;
+    const input = JSON.stringify([row.lane_labels, row.lane_group, isPublic]);
+    let lane = laneKeys.get(input);
+    if (!lane) {
+      const {
+        key,
+        env: _env,
+        ...runner
+      } = laneOf(JSON.parse(row.lane_labels) as string[], row.lane_group, isPublic);
+      lanes[key] ??= runner;
+      laneKeys.set(input, key);
+      lane = key;
+    }
     const id = `${row.repository_id}\u001f${row.workflow_name ?? ""}\u001f${row.name}`;
     const entry: Collected = jobs.get(id) ?? {
       job: {
@@ -336,37 +346,50 @@ async function readHistory(db: Db, workspaceId: string, now: number): Promise<Hi
     else placed.push({ step: row.step, lane, passed, runs: Number(row.runs) });
   }
 
-  const ratios = compareLanes([...jobs.values()].map(({ buckets }) => statsOf(buckets)));
-  const askedFor = await readAsked(db, jobs);
-  for (const [id, { job, buckets }] of jobs) {
+  const askedFor = readAsked(db, jobs);
+  const timed = new Map<string, Record<string, Stat>[]>();
+  for (const { job, picks, buckets } of jobs.values()) {
+    const stats: Record<string, Stat> = {};
     for (const [lane, bucket] of buckets) {
-      const { samples, medianMs } = statOf(bucket);
-      if (medianMs !== null)
+      // Jobs the Router didn't place still count toward each pair of runners' relative speed.
+      const compare = buckets.size > 1 && bucket.samples.length >= FEW_RUNS;
+      if (!picks.size && !compare) continue;
+      const stat = statOf(bucket);
+      const { samples, medianMs } = stat;
+      if (picks.size && medianMs !== null)
         job.times[lane] = { runs: samples, ms: medianMs, varies: isUneven(bucket, medianMs) };
+      if (!compare || !medianMs) continue;
+      stats[lane] = stat;
+      const list = timed.get(lane);
+      if (list) list.push(stats);
+      else timed.set(lane, [stats]);
     }
-    Object.assign(job, askedFor.get(id));
   }
-  // Only jobs the Router placed are shown. The rest have done their part in the ratios.
-  return { lanes, ratios, jobs: [...jobs.values()].map(({ job }) => job).filter(isPlaced) };
+  const ratios = compareLanes(timed);
+  const placed: JobHistory[] = [];
+  for (const [id, pick] of await askedFor)
+    if (pick.inputs) placed.push(Object.assign(jobs.get(id)!.job, pick));
+  return { lanes, ratios, jobs: placed };
 }
 
-const isPlaced = (job: JobHistory) => job.inputs !== null;
-
-/** How the runners compare on the jobs both ran, for each pair with enough of them. */
-function compareLanes(jobs: Record<string, Stat>[]) {
-  // Most of a workspace's runners can be one-offs, such as a label made for each run. Only the ones
-  // enough jobs ran on often can compare, which keeps the pairs few.
-  const often = new Map<string, number>();
-  for (const job of jobs)
-    for (const [lane, { samples }] of Object.entries(job))
-      if (samples >= FEW_RUNS) often.set(lane, (often.get(lane) ?? 0) + 1);
-  const lanes = [...often].flatMap(([lane, count]) => (count >= MIN_SHARED_JOBS ? [lane] : []));
+/** Visit only the pairs a job actually ran on, instead of scanning every job for every pair. */
+function compareLanes(timed: Map<string, Record<string, Stat>[]>) {
   const ratios: History["ratios"] = {};
-  for (const on of lanes)
-    for (const from of lanes) {
-      const versus = on === from ? null : versusBaseline(jobs, on, from);
+  for (const [on, jobs] of timed) {
+    if (jobs.length < MIN_SHARED_JOBS) continue;
+    const shared = new Map<string, Record<string, Stat>[]>();
+    for (const job of jobs)
+      for (const from of Object.keys(job)) {
+        if (from === on) continue;
+        const list = shared.get(from);
+        if (list) list.push(job);
+        else shared.set(from, [job]);
+      }
+    for (const [from, both] of shared) {
+      const versus = versusBaseline(both, on, from);
       if (versus) (ratios[on] ??= {})[from] = versus;
     }
+  }
   return ratios;
 }
 
@@ -469,6 +492,7 @@ async function readRuns(db: Db, keys: number[][]) {
       runner: decision.runner,
       step: decision.step,
       router: decision.router,
+      ownOrder: decision.ownOrder,
       skipped: decision.skipped,
       machine: decision.machine,
       github: decision.github,
@@ -506,17 +530,19 @@ async function readRuns(db: Db, keys: number[][]) {
     const name = names.get(row.id) ?? entry;
     // One of several jobs has its setting under its own name, whatever calls the workflow.
     const settingName = batch ? entry : name;
+    // A linked repo's router config wasn't asked for, and the repo can have left it since.
+    const router = row.ownOrder ? null : row.router;
     const pick: RelayPick = {
       inputs,
       unsure,
-      router: row.router,
+      router,
       isPersonal: row.accountType === "User",
       attempt: row.attempt,
       runner: row.runner?.toLowerCase() ?? null,
       name,
       job: settingName && relayJobOf(settingName),
       // Some providers' labels carry the run's id.
-      asked: JSON.stringify([row.router, inputs.machine, row.github, row.hosted]).replaceAll(
+      asked: JSON.stringify([router, inputs.machine, row.github, row.hosted]).replaceAll(
         String(row.runId),
         "",
       ),
@@ -698,9 +724,10 @@ function runnerOn(
   if (key === "github") {
     if (!named) return null;
     const hosted = laneOf(labels, GITHUB_HOSTED_GROUP, isPublic);
+    if (times[hosted.key]) return hosted;
     // A larger runner can be in a group of the organization's own.
     const grouped = laneOf(labels, null, isPublic);
-    return !times[hosted.key] && times[grouped.key] ? grouped : hosted;
+    return times[grouped.key] ? grouped : hosted;
   }
   const wanted = named && isProviderLabel(key, label) ? laneOf(labels, null, isPublic) : null;
   if (wanted && times[wanted.key]) return wanted;
@@ -732,18 +759,18 @@ function sandboxFor({ inputs, isPublic }: JobHistory, key: SandboxProviderId, si
 function estimate(
   { lanes, ratios }: Estimable,
   job: JobHistory,
-  { key: lane, ...runner }: KeyedLane,
+  runner: KeyedLane,
   book: PriceBook,
   now: number,
 ): StepEstimate {
-  const { labels, group, provider } = runner;
+  const { key: lane, labels, group, provider } = runner;
   // A leased runner's price is set when it's leased, so there's no list price to go by.
   const rate = runner.leased
     ? null
     : jobPerMinute(
         book,
         provider,
-        environmentFor(labels, group, null),
+        runner.env ?? environmentFor(labels, group, null),
         labels,
         group,
         now,
@@ -758,7 +785,7 @@ function estimate(
     return {
       runner: runner.label,
       ms,
-      usd: rate === null ? null : jobBilledMinutes(labels, group, ms) * rate,
+      usd: rate ? jobBilledMinutes(labels, group, ms) * rate : rate,
       runs: time.runs,
       ...basis,
       ...(time.varies && { varies: true }),
@@ -797,16 +824,20 @@ interface AutoSettings {
  * setting, and by the job's name when its pick doesn't say which relay it was: one with a `name:` in
  * its workflow isn't recognized then.
  */
-function settingOf(job: JobHistory, autoJobs: AutoJobRow[]) {
-  const relay = job.relay ?? relayJobFor(matrixName(job.name) ?? job.name);
-  const setting = autoJobs.find(
-    (auto) =>
-      auto.pinned === null &&
-      auto.repositoryId === job.repositoryId &&
-      auto.workflow === job.workflow &&
-      auto.relayJob === relay,
-  );
-  return setting ?? null;
+function settingsOf(autoJobs: AutoJobRow[]) {
+  const key = (repositoryId: number, workflow: string | null, relay: string | null) =>
+    JSON.stringify([repositoryId, workflow, relay]);
+  const settings = new Map<string, AutoJobRow>();
+  for (const auto of autoJobs) {
+    if (auto.pinned !== null) continue;
+    const id = key(auto.repositoryId, auto.workflow, auto.relayJob);
+    // Two workflow files can share a name. Keep the first, as listAutoJobs orders them.
+    if (!settings.has(id)) settings.set(id, auto);
+  }
+  return (job: JobHistory) => {
+    const relay = job.relay ?? relayJobFor(matrixName(job.name) ?? job.name);
+    return settings.get(key(job.repositoryId, job.workflow, relay)) ?? null;
+  };
 }
 
 /** Estimates for the jobs that walk `order`, from what each of them did. */
@@ -817,10 +848,11 @@ export function estimateJobs(
   now: number,
   auto: AutoSettings = { size: DEFAULT_AUTO_SIZE, jobs: [] },
 ): Omit<JobEstimates, "days"> {
+  const settingOf = settingsOf(auto.jobs);
   const estimated = jobs.map((job) => {
     const steps: JobEstimate["steps"] = {};
     const lanes = new Map<string, string>();
-    const setting = settingOf(job, auto.jobs);
+    const setting = settingOf(job);
     const size = setting && (setting.cpus ?? setting.size ?? auto.size);
     for (const key of order) {
       const runner = runnerOn(history.lanes, job, key, size);
@@ -878,13 +910,13 @@ export async function jobEstimates(
       .limit(1),
     listRepoRunnerOrders(db, workspaceId),
   ]);
-  const own = new Set(ownOrders.map((each) => each.repositoryId));
+  // A repo's own order has no name, which no router config has either.
+  const own = new Map(ownOrders.map((each) => [each.repositoryId, each.router ?? ""]));
   const jobs = history.jobs.filter((job) => {
-    if (name) return job.router === name;
-    if (job.router) return false;
-    return repositoryId === undefined
-      ? !own.has(job.repositoryId)
-      : job.repositoryId === repositoryId;
+    // A linked repo's jobs walk its router config's order without asking for it.
+    const walks = job.router ?? own.get(job.repositoryId) ?? null;
+    if (repositoryId !== undefined) return job.repositoryId === repositoryId && !job.router;
+    return walks === (name ?? null);
   });
   return {
     days: ESTIMATE_DAYS,

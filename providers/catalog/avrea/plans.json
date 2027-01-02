@@ -7,7 +7,14 @@
       "included": "$12 credit a month",
       "allowances": [
         {
-          "usd": 12
+          "usd": 12,
+          "every": "month",
+          "quotes": [
+            {
+              "page": "https://avrea.com/pricing",
+              "text": "Pay as you go includes $12 in credit each month per organization."
+            }
+          ]
         }
       ]
     },
@@ -23,5 +30,5 @@
   "connectUrl": "https://console.avrea.com",
   "free": "$12 a month",
   "source": "https://avrea.com/pricing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

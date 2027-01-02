@@ -1,5 +1,12 @@
 // Integration detail pages use the shared runner catalog.
-import { providerPlans, type ProviderPlan } from "@relayrunner/providers";
+import {
+  limitLines,
+  monthlyAllowances,
+  providerPlans,
+  twoVcpuMinute,
+  type Platform,
+  type ProviderPlan,
+} from "@relayrunner/providers";
 import {
   cellKey,
   minuteText,
@@ -27,7 +34,15 @@ const PLATFORM_WORDS: Record<TablePlatform, string> = {
   macos: "macOS",
 };
 
+const SYSTEMS: Record<TablePlatform, Platform> = {
+  linux: "x64",
+  arm: "arm",
+  windows: "win",
+  macos: "mac",
+};
+
 export interface MachineRow {
+  system: Platform;
   platform: string;
   /** One cell per size in TABLE_SIZES, or a single runner for macOS. */
   cells: (RunnerCell | null)[] | RunnerCell;
@@ -40,17 +55,18 @@ export function machineRows(id: IntegrationId): MachineRow[] {
   const rows: MachineRow[] = [];
   for (const platform of ["linux", "arm", "windows"] as const) {
     const cells = TABLE_SIZES.map((size) => row.cells[cellKey(platform, size)] ?? null);
-    if (cells.some(Boolean)) rows.push({ platform: PLATFORM_WORDS[platform], cells });
+    if (cells.some(Boolean))
+      rows.push({ system: SYSTEMS[platform], platform: PLATFORM_WORDS[platform], cells });
   }
   const mac = row.cells[cellKey("macos", 2)];
-  if (mac) rows.push({ platform: PLATFORM_WORDS.macos, cells: mac });
+  if (mac) rows.push({ system: SYSTEMS.macos, platform: PLATFORM_WORDS.macos, cells: mac });
   return rows;
 }
 
 /** Use the machine table's rates. Some providers only publish a single base rate. */
 export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
   const plans = providerPlans(id);
-  const choices = machines.flatMap(({ platform, cells }) =>
+  const choices = machines.flatMap(({ platform, system, cells }) =>
     (Array.isArray(cells) ? cells : [cells]).flatMap((cell) => {
       if (!cell) return [];
       const { vcpus, usd } = cell;
@@ -61,13 +77,14 @@ export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
           : undefined;
       const needs = plan
         ? `The minimum plan for this runner costs $${plan.feeUsd} per month and includes ${plan.included}. Organizations pay per member.`
-        : id === "boat" && vcpus >= 16
-          ? "Needs Boat's $100 plan or higher"
+        : id === "boat" && vcpus >= 8
+          ? `Needs Boat's $${vcpus >= 16 ? 250 : 100} plan or higher`
           : NEEDS_FIRST[id];
       return [
         {
           runner: `${vcpus} vCPU · ${platform}`,
           platform,
+          system,
           vcpus,
           usd,
           price: minuteText(usd),
@@ -83,6 +100,7 @@ export function runnerPrices(id: IntegrationId, machines: MachineRow[]) {
       runner: rate ? "2 vCPU · Linux x64" : "",
       price: rate ? minuteText(rate) : null,
       platform: "Linux x64",
+      system: "x64" as const,
       vcpus: 2,
       usd: rate ?? null,
       needs: NEEDS_FIRST[id],
@@ -119,16 +137,13 @@ export function planCards(id: IntegrationId): {
   const tagEntry = (entry.feeUsd ?? 0) > 0 || plans.plans[0] !== entry;
   const cards = plans.plans.map((plan) => {
     const { fee, per } = feeOf(plan);
-    const bullets = plan.limits
-      ? [plans.limitsLabel ? `${plans.limitsLabel}: ${plan.limits}` : plan.limits]
-      : [];
     return {
       // "$20 plan" says no more than its price does.
       name: plan.name.startsWith("$") || plan.name === String(plan.feeUsd) ? undefined : plan.name,
       fee,
       per,
       included: plan.included,
-      bullets,
+      bullets: limitLines(plan, plans.limitsLabel),
       tag: plan === entry && tagEntry ? "Minimum for CI" : plan.trial ? "Trial" : undefined,
     };
   });
@@ -157,13 +172,13 @@ export const LIMITS: Partial<Record<IntegrationId, { alone: string }>> = {
     alone: "The Free plan runs 20 jobs at once, and the rest wait their turn.",
   },
   luxor: {
-    alone: "The free Starter plan runs 5 jobs at once, and the rest wait their turn.",
+    alone: "The Starter plan runs up to 250 vCPUs at once, and the rest wait their turn.",
   },
   beam: {
     alone: "The Developer plan runs up to 30 vCPUs at once, and the rest wait their turn.",
   },
   checklane: {
-    alone: "An organization runs up to 64 vCPUs at once, and the rest wait their turn.",
+    alone: "An organization starts with 32 vCPUs at once, and the rest wait their turn.",
   },
 };
 
@@ -186,3 +201,34 @@ const NEEDS_FIRST: Partial<Record<IntegrationId, string>> = {
   bead: "Needs prepaid credit",
   zipline: "Needs a GitHub organization",
 };
+
+// Convert the plan's monthly pool into minutes on this runner at build time.
+// The browser only needs these numbers, not the provider price book.
+export function estimatePlans(
+  id: IntegrationId,
+  { system, vcpus, usd }: ReturnType<typeof runnerPrices>[number],
+) {
+  const plans = providerPlans(id)?.plans ?? [];
+  if (!usd || !plans.some((p) => monthlyAllowances(p).length)) return [];
+  return plans.flatMap((plan) => {
+    const hobby = id === "homemade" && plan.name === "Hobby";
+    if (hobby && vcpus > 2) return [];
+    if (id === "namespace" && plan.name === "Developer" && system === "win") return [];
+    const capped = hobby || (id === "tuist" && plan.name === "Air");
+    const allowances = monthlyAllowances(plan);
+    if (!allowances.length && !(id === "namespace" && plan.name === "Developer")) return [];
+    const pool = allowances.find((p) => !p.platforms || p.platforms.includes(system));
+    const base = pool?.unit === "price" ? twoVcpuMinute(id) : null;
+    const units =
+      pool?.unit === "vcpu" || (pool?.unit === "price" && !base)
+        ? vcpus / 2
+        : base
+          ? usd / base
+          : 1;
+    const covered =
+      pool?.usd !== undefined
+        ? pool.usd / usd
+        : (pool?.minutes ?? 0) / (units * (pool?.multipliers?.[system] ?? 1));
+    return [{ name: plan.name, fee: plan.feeUsd ?? 0, covered, credit: pool?.usd, capped }];
+  });
+}

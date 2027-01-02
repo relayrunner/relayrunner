@@ -5,6 +5,18 @@
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "None",
+      "caps": [
+        {
+          "of": "jobHours",
+          "max": 6,
+          "quotes": [
+            {
+              "page": "https://bead.run/references/ci.md",
+              "text": "A job runs at most 6 hours"
+            }
+          ]
+        }
+      ],
       "limits": "Needs prepaid credit"
     }
   ],
@@ -12,5 +24,5 @@
   "platforms": ["x64"],
   "connectUrl": "https://docs.bead.run/use-cases/ci-cd",
   "source": "https://bead.run/pricing",
-  "checked": "2026-12-28"
+  "checked": "2027-01-01"
 }

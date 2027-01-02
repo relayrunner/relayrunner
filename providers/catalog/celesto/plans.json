@@ -4,13 +4,82 @@
     {
       "name": "Pay as you go",
       "feeUsd": 0,
-      "included": "$5 trial credit, up to Memory (2 vCPU, 8 GB)"
+      "included": "$5 trial credit, up to Memory (2 vCPU, 8 GB)",
+      "allowances": [
+        {
+          "usd": 5,
+          "every": "once",
+          "card": false,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci.mdx",
+              "text": "When you sign up, your new personal workspace gets a $5 trial for 30 days, with no card required."
+            },
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci.mdx",
+              "text": "The one-time $5 trial covers runners up to Memory (2 vCPUs, 8 GB RAM)."
+            },
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/cloud/cli.mdx",
+              "text": "If credit runs out, new jobs can wait in the queue and running jobs can stop."
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "jobs",
+          "max": 10,
+          "higher": [
+            {
+              "max": 50,
+              "when": "with paid credit"
+            }
+          ],
+          "quotes": [
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci.mdx",
+              "text": "The trial allows 10 retained computers per organization, including stopped and failed computers."
+            },
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci.mdx",
+              "text": "Paid workspaces can run 50 machines by default, shared across CI and sandboxes."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 2,
+          "past": "wait",
+          "higher": [
+            {
+              "max": 8,
+              "when": "with paid credit"
+            }
+          ],
+          "quotes": [
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci/runner-sizes.mdx",
+              "text": "The $5 trial covers runners up to Memory (2 vCPUs, 8 GB RAM). Larger sizes require eligible workspace credit."
+            },
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci/runner-sizes.mdx",
+              "text": "If credit is unavailable, the **Celesto runner setup** check reports the credit issue and the job stays queued."
+            },
+            {
+              "page": "https://github.com/CelestoAI/mintlify-docs/blob/main/ci/runner-sizes.mdx",
+              "text": "8 vCPU, 32 GB RAM | XL"
+            }
+          ]
+        }
+      ]
     }
   ],
-  "note": "Credit is prepaid from $2.01. The trial credit lasts 30 days.",
+  "note": "Credit is prepaid. The trial credit lasts 30 days and is shared with sandboxes. The jobs at once share one limit with the workspace's other computers, and on the trial stopped and failed ones count too. Billed by the second.",
   "platforms": ["x64"],
   "connectUrl": "https://celesto.ai/sign-up",
   "free": "$5 once, for 30 days",
-  "source": "https://celesto.ai/pricing",
-  "checked": "2026-11-29"
+  "source": "https://celesto.ai/docs/ci",
+  "checked": "2027-01-01"
 }

@@ -26,20 +26,13 @@ const MAX_ALTERNATIVES = 2;
 export function JobEstimates({
   workspaceId,
   pick,
-  steps,
-  switching,
 }: {
   workspaceId: string;
   /** Whose order is on show. */
   pick: OrderTarget;
-  /** The runners that order can send jobs to, first to last. */
-  steps: RunnerKey[];
-  /** While the page still shows the order picked before, whose `steps` these are. */
-  switching: boolean;
 }) {
   const { data } = useQuery({
-    ...jobEstimatesQuery(workspaceId, pick, steps),
-    enabled: !switching,
+    ...jobEstimatesQuery(workspaceId, pick),
     placeholderData: keepPreviousData,
   });
   const [showAll, setShowAll] = useState(false);

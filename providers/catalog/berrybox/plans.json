@@ -5,19 +5,40 @@
       "name": "Pay as you go",
       "feeUsd": 0,
       "included": "None",
-      "limits": "16 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 16,
+          "quotes": [
+            {
+              "page": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+              "text": "Team vCPU ceiling 16 64"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Build",
       "feeUsd": 100,
       "included": "$100 credit a month",
-      "limits": "64 vCPU"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 64,
+          "quotes": [
+            {
+              "page": "https://docs.berrybox.io/docs/teams-and-billing/billing",
+              "text": "Team vCPU ceiling 16 64"
+            }
+          ]
+        }
+      ]
     }
   ],
-  "limitsLabel": "At once",
   "note": "Credit is prepaid, at least $20 at a time. Private repositories in GitHub organizations only.",
   "platforms": ["x64"],
   "connectUrl": "https://berrybox.io/login",
   "source": "https://docs.berrybox.io/docs/teams-and-billing/billing",
-  "checked": "2026-11-29"
+  "checked": "2027-01-01"
 }

@@ -5,13 +5,95 @@
       "name": "Starter",
       "feeUsd": 0,
       "included": "$100 credit once, with a card",
-      "limits": "250 vCPUs, machines up to 16 cores"
+      "allowances": [
+        {
+          "usd": 100,
+          "every": "once",
+          "card": true,
+          "past": "bill",
+          "quotes": [
+            {
+              "page": "https://luxor.ai/docs/pricing",
+              "text": "$100 one-time credit when you add a payment method"
+            },
+            {
+              "page": "https://luxor.ai/docs/pricing",
+              "text": "Once your free credits are spent, usage is billed at the following per-unit rates"
+            }
+          ]
+        }
+      ],
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 250,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "Starter Up to 250"
+            },
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "Runner jobs above your limit queue rather than fail, and start as capacity frees up."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 16,
+          "past": "refuse",
+          "platforms": ["x64"],
+          "quotes": [
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "The Starter plan supports runner sizes up to 16 vCPU / 64 GiB"
+            },
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "A job targeting a size above your plan's cap is blocked rather than queued"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Growth",
       "feeUsd": null,
       "included": "Custom",
-      "limits": "1,000 vCPUs, machines up to 32 cores"
+      "caps": [
+        {
+          "of": "vcpus",
+          "max": 1000,
+          "past": "wait",
+          "quotes": [
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "Growth Up to 1,000"
+            },
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "Runner jobs above your limit queue rather than fail, and start as capacity frees up."
+            }
+          ]
+        },
+        {
+          "of": "jobVcpus",
+          "max": 32,
+          "past": "refuse",
+          "platforms": ["x64"],
+          "quotes": [
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "The Growth plan supports sizes up to 32 vCPU / 128 GiB"
+            },
+            {
+              "page": "https://luxor.ai/docs/runners/limits-and-concurrency",
+              "text": "A job targeting a size above your plan's cap is blocked rather than queued"
+            }
+          ]
+        }
+      ]
     },
     {
       "name": "Enterprise",
@@ -20,11 +102,10 @@
       "limits": "Custom"
     }
   ],
-  "limitsLabel": "At once",
   "note": "Every workspace starts on Starter, pay as you go with no monthly fee. Growth and Enterprise are set up with Luxor's team, with volume pricing. Billed per second, with no minimums. macOS comes in two sizes, Half (9 vCPU) and Full (18 vCPU); the older size labels run as one of them. Linux x64 and macOS, no Arm.",
   "platforms": ["x64", "mac"],
   "connectUrl": "https://luxor.ai/docs/runners/quickstart",
   "free": "$100 once, with a card",
   "source": "https://luxor.ai/docs/pricing",
-  "checked": "2026-12-16"
+  "checked": "2027-01-01"
 }

@@ -20,6 +20,7 @@ export * from "./pull-requests.ts";
 export * from "./repo-checks.ts";
 export * from "./roles.ts";
 export * from "./route-outcomes.ts";
+export * from "./router-week.ts";
 export * from "./router-flow.ts";
 export * from "./router-setup.ts";
 export * from "./routing-health.ts";

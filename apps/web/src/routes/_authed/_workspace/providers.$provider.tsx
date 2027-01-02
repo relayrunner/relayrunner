@@ -1,4 +1,6 @@
 import { BILLING_PROVIDER_IDS, isSandboxProvider } from "@relayrunner/providers";
+import { isFreeMinutesProvider } from "@relayrunner/runner-order";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowLeftIcon, FlaskConicalIcon } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -18,9 +20,10 @@ import { ConnectionFacts, useFacts } from "@/features/provider/facts";
 import { ListPrices, Machines, machinesOf, Workflows } from "@/features/provider/machines";
 import { Plans, ProviderLinks } from "@/features/provider/plans";
 import { SetUp } from "@/features/provider/set-up";
-import { setupStatus, useProviderSetup } from "@/features/provider/setup";
+import { loadProviderSetup, setupStatus, useProviderSetup } from "@/features/provider/setup";
 import { Usage } from "@/features/provider/usage";
 import { evaluationSizes } from "@/lib/evaluations";
+import { freeMinutesQuery } from "@/lib/free-minutes";
 import { usePageTitle } from "@/lib/page-title";
 import { isKnownProvider, providerInfo } from "@/lib/provider-catalog";
 import { USAGE_METRICS, type UsageMetric } from "@/lib/provider-trends";
@@ -78,17 +81,27 @@ const providerQuery = (provider: string, range: TimeRange) =>
 
 export const Route = createFileRoute("/_authed/_workspace/providers/$provider")({
   validateSearch,
-  loader: async ({ params, location }) => {
+  loader: async ({ params, location, context }) => {
     // An unknown provider says so inside the app (ProviderPage). Throwing notFound() would show
     // it in place of the whole app, sidebar included.
     if (!isKnownProvider(params.provider)) return null;
     const search = validateSearch(location.search);
-    const report = await loadPage(providerQuery(params.provider, rangeOf(search)));
-    // Nothing ran here this month: look back further before leading with how to start.
-    const unused =
-      report.jobs === 0 &&
-      !search.range &&
-      (await loadPage(providerQuery(params.provider, WIDEST))).jobs === 0;
+    const workspaceId = context.current.workspace.id;
+    const [report] = await Promise.all([
+      loadPage(providerQuery(params.provider, rangeOf(search))),
+      loadProviderSetup(workspaceId, context.flags["provider-modal"]),
+    ]);
+    if (report.jobs > 0 || search.range) return { report, unused: false };
+    // Nothing ran here this month: look back further before leading with how to start. Its steps
+    // change size with the installed apps and the balance, so those load before the page shows.
+    const balance = context.flags["provider-api"] && canManage(context.current.role);
+    const [widest] = await Promise.all([
+      loadPage(providerQuery(params.provider, WIDEST)),
+      import("@/features/provider/facts").then((m) =>
+        m.loadSetupFacts(workspaceId, params.provider, balance),
+      ),
+    ]);
+    const unused = widest.jobs === 0;
     return { report, unused };
   },
   // A new range loads in the page, keeping the last one up meanwhile.
@@ -103,10 +116,18 @@ function ProviderPage() {
   const modal = useFlag("provider-modal");
   if (!loaded || (loaded.report.provider === "modal" && !modal)) return <PageNotFound />;
   const { report, unused } = loaded;
-  return <ProviderBody key={report.provider} first={report} unused={unused} />;
+  return <ProviderBody key={report.provider} first={report} unused={unused} modal={modal} />;
 }
 
-function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolean }) {
+function ProviderBody({
+  first,
+  unused,
+  modal,
+}: {
+  first: ProviderReport;
+  unused: boolean;
+  modal: boolean;
+}) {
   const { provider } = first;
   const search = Route.useSearch();
   const range = rangeOf(search);
@@ -116,9 +137,20 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
   usePageTitle(info.name);
   const { current, user } = Route.useRouteContext();
   const manager = canManage(current.role);
-  const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id);
   const ran = report.jobs > 0 || !unused;
+  // Jobs that ran there say its app is installed, without asking GitHub.
+  const { setup, update, updateModal, reload } = useProviderSetup(current.workspace.id, {
+    apps: !ran,
+    modal,
+  });
   const status = setup && setupStatus(setup, provider, ran);
+  // Only the Connection panel shows these, and some come from the provider's own API, so the page
+  // doesn't wait for them.
+  const { data: freeMinutes } = useQuery(
+    isFreeMinutesProvider(provider) && status?.account?.connected
+      ? freeMinutesQuery(provider)
+      : { queryKey: ["free-minutes", "none"], queryFn: skipToken },
+  );
   const openConnection = () => setSearch({ view: "connection" });
   const facts = useFacts({
     provider,
@@ -254,6 +286,7 @@ function ProviderBody({ first, unused }: { first: ProviderReport; unused: boolea
                 workspaceId={current.workspace.id}
                 provider={provider}
                 setup={setup}
+                freeMinutes={freeMinutes ?? null}
                 ran={ran}
                 manager={manager}
                 account={current.installations[0]}

@@ -141,8 +141,7 @@ const JOBS: SampleJob[] = [
   ]),
   job(["acme/api", "CI", "lint"], ["lint", "name"], 38, [
     ["ciBox", "first", 640],
-    ["github2", "machines", 90],
-    ["ubicloud2", "limit", 50],
+    ["github2", "machines", 140],
   ]),
   job(["acme/api", "CI", "test"], ["test", "name"], 230, [
     ["ciBox", "first", 430],
@@ -268,6 +267,24 @@ export const workflowRuns = (lanes: Lane[]) =>
 
 /** Whether the Router picked the runner, rather than the workflow naming it. */
 export const isRouted = (lane: Pick<Lane, "route">) => lane.route !== "direct";
+
+/** The router config the job's relay asks for, or null. */
+export const routerOf = ({ repository, job }: Pick<Lane, "repository" | "job">) =>
+  repository === "acme/api" && job === "lint" ? "lite" : null;
+
+/** Whether an order routed a lane: a router config's, which its relay names or its repo is linked to, or
+ * else the workspace's. */
+export function routedBy(
+  lane: Lane,
+  {
+    repo,
+    router,
+    links,
+  }: { repo: string | null; router: string | null; links: ReadonlyMap<string, string> },
+) {
+  const uses = routerOf(lane) ?? links.get(lane.repository) ?? null;
+  return isRouted(lane) && (repo && !router ? lane.repository === repo : uses === router);
+}
 
 /** The time `share` of these lanes' runs finish within, in seconds. */
 export function lengthAt(lanes: Lane[], share: number) {

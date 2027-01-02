@@ -23,13 +23,12 @@ To see the list without changing anything, run `relayrunner init --plan`. To rou
 
 ## Route repos from the dashboard
 
-On the dashboard's Router page, **Route a repo** takes you through one repo at a time:
+On the dashboard's Router page, **Use in a workflow** sends one repo's jobs to the router on show. On a router nothing uses yet, it's open from the start.
 
-1. Pick a repo. Repos your org's Default runner group leaves out are marked, with the fix.
-2. Pick its jobs from recent runs, and a size for each if you want one other than the default.
-3. Copy a prompt for your coding agent, which runs `init`, offers to add [pull request checks](/docs/concepts/optimized-checks) if the repo has no `relayrunner.yml`, and opens a PR. Or copy the `init` command.
+1. Pick a repo, and its jobs from recent runs. A repo your org's Default runner group leaves out says so, with the fix.
+2. Copy the **Agent prompt** for your coding agent, which runs `init`, offers to add [pull request checks](/docs/concepts/optimized-checks) if the repo has no `relayrunner.yml`, and opens a PR. Or copy the **Workflow change** and make it yourself.
 
-After you copy, the sheet waits for the repo's first routed run and says when it's routed. **Next repo** moves on, and from the second repo one prompt can cover the rest.
+Once the PR merges and a job runs, its workflow shows under **Used by**.
 
 ## What it writes
 

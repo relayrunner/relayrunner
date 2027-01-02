@@ -47,7 +47,7 @@ const SETUP_REASONS: Record<SetupReason, string> = {
   no_repo_access: "No access to the repo",
   runner_group: "Runner group leaves the repo out",
   unreadable_job: "Couldn't read the job",
-  unknown_router: "No router config by that name",
+  unknown_router: "No router by that name",
   other: "Other setup problem",
 };
 
@@ -86,7 +86,7 @@ const ROUTERS_DOCS = `${DOCS_URL}/concepts/runner-order#router-configs`;
 export function reasonFix(reason: ReasonKey): ReasonFix | null {
   if (reason.kind === "setup") {
     if (reason.reason === "unknown_router")
-      return { label: "See router configs", href: ROUTERS_DOCS };
+      return { label: "How routers work", href: ROUTERS_DOCS };
     if (reason.reason === "unreadable_job" || reason.reason === "other") return null;
     return { label: "Check GitHub access", to: "/settings/github" };
   }

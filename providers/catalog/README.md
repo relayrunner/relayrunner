@@ -11,7 +11,7 @@ A folder is a runner cloud (jobs reach it by its `runs-on` labels, `routing` in 
 | `provider.json` | Name, summary, links, setup, how its labels start, its GitHub App's slug, which repos it skips, whether it bills by the second (`billedBySecond`), and a billing connection if it has one.                                                                                             | Manifest |
 | `runners.json`  | Every runner it sells (the Machine prices grid), the label RelayRunner answers for each size when a job asks for a shape, and its 2 vCPU quote.                                                                                                                                        | Manifest |
 | `prices.json`   | Our own copy of its price file, in the version 2 format providers publish: each price's machine `shape` (or `item: cpu` for a price per vCPU), `price_usd` a minute, the `labels` it prices and the day it took effect, plus the book `rate` it is. A change is a new price. Optional. | Manifest |
-| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial. Optional.                                                                                                                                                                                    | Manifest |
+| `plans.json`    | The plans it sells for GitHub Actions: fee, what's included, limits, free minutes, trial, each limit and free amount with the quote it was read from. Optional.                                                                                                                        | Manifest |
 | `labels.ts`     | How a runs-on label turns into a rate and size. Code, because labels have images and bare names a list can't hold.                                                                                                                                                                     | Code     |
 | `price-page.ts` | How the daily price check reads its pricing page, for a provider that doesn't publish a price file. Optional.                                                                                                                                                                          | Code     |
 | `adapter.ts`    | How RelayRunner starts, watches, cancels and reads usage for a runner (the [adapter interface](../adapter)). Only for compute providers.                                                                                                                                               | Code     |
@@ -42,6 +42,44 @@ Each manifest names its JSON Schema in `$schema`, so your editor checks it as yo
 6. Run `pnpm check`. [`catalog.test.ts`](catalog.test.ts) checks every manifest against its schema, that every listed runner has a price, and that what `generate` writes is up to date.
 
 The apps pick the provider up from there: `PROVIDER_IDS`, `HOSTED_PROVIDER_IDS`, the billing list and the agents' tool descriptions are all built from this folder.
+
+## Plan limits and free amounts
+
+Each plan in `plans.json` lists its limits in `caps` and what it includes in `allowances`:
+
+```json
+"caps": [
+  {
+    "of": "jobs",
+    "max": 20,
+    "past": "wait",
+    "higher": [{ "max": 60, "when": "when there's room" }],
+    "quotes": [
+      { "page": "https://example.com/docs/limits", "text": "Starter runs 20 jobs at once, up to 60 when there's room; more wait." }
+    ]
+  }
+],
+"allowances": [
+  {
+    "minutes": 3000,
+    "unit": "vcpu",
+    "every": "month",
+    "card": false,
+    "past": "wait",
+    "quotes": [
+      { "page": "https://example.com/pricing", "text": "3,000 free minutes a month, no card needed." }
+    ]
+  }
+]
+```
+
+- Read each fact on the provider's own pages, and quote the sentence that says it. Quotes stay short and are copied exactly; everything else is in our own words. A test fails when a number isn't in one of its quotes.
+- `max` is what a new account on the plan gets. An account can reach more in `higher`.
+- Leave `past` out when the provider doesn't say what happens. Don't guess it.
+- Give credit that comes once `every: "once"`, so the Overview doesn't count it every month.
+- These are the public terms for a customer's own account. What RelayRunner's own account may use is `limits` in the provider's `adapter.ts`.
+
+The plan cards on the site write their limits from `caps`. Put a limit `caps` has no field for, such as repos or seats, in `limits`.
 
 ## Fixing a price
 

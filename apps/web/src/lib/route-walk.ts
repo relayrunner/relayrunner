@@ -308,7 +308,7 @@ export function walkLines(walk: RouteWalk, runner: string | null): WalkLine[] {
 
 /** The order the pick walked: its relay's router config's, the repo's own (#709), or the workspace's. */
 export function orderName(walk: RouteWalk, short = true) {
-  if (walk.router) return `the ${walk.router} router config's order`;
+  if (walk.router) return `the ${walk.router} router`;
   if (walk.ownOrder) return short ? "this repo's order" : "this repo's own runner order";
   return short ? "your order" : "your runner order";
 }

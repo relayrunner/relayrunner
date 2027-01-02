@@ -202,11 +202,18 @@ export function HostedRunnersTable({
       {/* Fixed column widths, so switching platform or size doesn't move the columns. Phones show
           the provider and its per-minute price; its page has the plan and a way to connect. */}
       <TooltipProvider>
-        <Table className="tabular-nums sm:table-fixed">
+        <Table className={cn("tabular-nums sm:table-fixed", !methods && "sm:min-w-2xl")}>
           <colgroup>
             {(methods
               ? ["sm:w-[46%]", "sm:w-[14%]", "sm:w-[40%]"]
-              : ["sm:w-[25%]", "sm:w-[8%]", "sm:w-[8%]", "sm:w-[25%]", "sm:w-[19%]", "sm:w-[15%]"]
+              : [
+                  "sm:w-[25%]",
+                  "sm:w-[13%] xl:w-[9%]",
+                  "sm:w-[12%] xl:w-[9%]",
+                  "sm:w-[17%] xl:w-[24%]",
+                  "sm:w-[13%] xl:w-[18%]",
+                  "sm:w-[20%] xl:w-[15%]",
+                ]
             ).map((width, i) => (
               <col key={i} className={width} />
             ))}

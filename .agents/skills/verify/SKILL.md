@@ -18,10 +18,18 @@ VITE_AUTH_DISABLED=true pnpm --dir apps/web dev --port 5179 --strictPort
 
 Open the page you changed at `http://localhost:5179` with Playwright. Sample data lives in `apps/web/src/lib/sample/`, and some variants take a query param, such as `?sample=personal` or `?sample=low-balance`.
 
-- Look at the changed page in light and dark mode, and at a phone width (390px).
 - Try the case that should fail or show nothing: empty data, a long name, a missing value.
 - The same sample data is the [public demo](../../../docs/demo.md). After changing it, or adding a page or a `GET`, run `pnpm --filter @relayrunner/web build:demo && node scripts/demo-check.mjs`.
 - Upload screenshots with the Uploads MCP or CLI and attach them to the PR. Never commit them.
+
+### Check the design
+
+A page has to work on a phone, a tablet, a laptop and a desktop, with real names in it. Check this while you build, each time the layout changes:
+
+- Run `node scripts/layout-check.mjs <page>`. It opens the page at all four widths with a long repo name, and fails when text runs over other text or out of its button. Add `--click "<button>"` for a dialog, menu or panel that a button opens.
+- Look at the page at each width; the script saves a picture of each. It can't tell a good layout from a bad one, so look for a side column that drops under the page as a narrow strip, a large empty area, a card that stretches, or a name cut too short to tell rows apart. Most of these show up at 390px and 768px.
+- Look at it in light and dark mode.
+- The dev server turns every flag on. When a flag changes the page, check the built demo too (`--origin <demo's address>/demo`).
 
 ## Site and docs (`apps/site`)
 

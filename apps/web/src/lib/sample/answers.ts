@@ -53,7 +53,7 @@ import {
 import { sampleProviderTrends } from "./provider-trends";
 import { sampleProviderReport, sampleProvidersOverview } from "./providers";
 import { sampleJobEstimates } from "./job-estimates";
-import { sampleRouteOutcomes } from "./route-outcomes";
+import { sampleRouterWeek } from "./router-week";
 import { sampleRecentUnroutable, sampleUnroutable } from "./unroutable";
 import { sampleRouterFlow } from "./router-flow";
 import { sampleRunnerReport } from "./runner-report";
@@ -99,6 +99,7 @@ import {
   sampleProviderSpend,
   sampleRouterConnections,
   sampleRouterFreeMinutes,
+  renameSampleRouter,
   setSampleResetDay,
   sampleRunnerOrder,
   saveSampleOrder,
@@ -140,8 +141,8 @@ const SAMPLE_CATALOG = import.meta.env.DEMO
   : BASE_CATALOG.map((p) => ({
       ...p,
       ...SAMPLE_TRUST[p.id],
-      // Modal is live in the sample workspace's catalog, as an operator sets it.
-      ...(p.id === "modal" ? { status: "live" as const } : {}),
+      // Modal and Groundbox are live in the sample workspace's catalog, as an operator sets them.
+      ...(p.id === "modal" || p.id === "groundbox" ? { status: "live" as const } : {}),
       // The mock provider's balance method is off, as an operator turns off an adapter still in the works.
       // `?sample=balance` keeps it on, for the Balance step.
       ...(p.id === "mock" && !BALANCE_SAMPLE
@@ -347,10 +348,20 @@ const ANSWERS: [RegExp, Answer][] = [
   [/^\/providers\/([^/]+)$/, ([, provider], q) => sampleProviderReport(provider!, daysOf(q))],
   [
     /^\/providers$/,
-    (_, q) =>
-      sampleParam() === "new"
-        ? { ...sampleProvidersOverview(daysOf(q)), providers: [] }
-        : sampleProvidersOverview(daysOf(q), { per: (q.get("per") ?? "day") as ChartPer }),
+    (_, q) => {
+      const report = sampleProvidersOverview(daysOf(q), {
+        per: (q.get("per") ?? "day") as ChartPer,
+      });
+      if (sampleParam() === "new") report.providers = [];
+      if (q.get("view") !== "minutes") return report;
+      const { bucketMs, buckets, pricesChecked, providers } = report;
+      return {
+        bucketMs,
+        buckets,
+        pricesChecked,
+        providers: providers.map(({ provider, billedMinutes }) => ({ provider, billedMinutes })),
+      };
+    },
   ],
   [/^\/job-times$/, (_, q) => sampleJobTimes(daysOf(q))],
   [
@@ -438,7 +449,10 @@ const ANSWERS: [RegExp, Answer][] = [
     (_, q) => {
       const stage = sampleStage();
       const report = sampleSignals(daysOf(q), filterOf(q));
-      return stage ? sampleNewSignals(stage, report) : report;
+      const answer = stage ? sampleNewSignals(stage, report) : report;
+      if (q.get("breakdown") !== "0") return answer;
+      const { breakdown: _breakdown, ...summary } = answer;
+      return summary;
     },
   ],
   [
@@ -529,7 +543,10 @@ const ANSWERS: [RegExp, Answer][] = [
     /^\/workspaces\/[^/]+\/job-estimates$/,
     (_, q) => sampleJobEstimates(q.get("repo"), q.get("router")),
   ],
-  [/^\/workspaces\/[^/]+\/route-outcomes$/, () => sampleRouteOutcomes()],
+  [
+    /^\/workspaces\/[^/]+\/router-week$/,
+    (_, q) => sampleRouterWeek(q.get("repo"), q.get("router")),
+  ],
   [
     /^\/workspaces\/[^/]+\/unroutable$/,
     (_, q) => {
@@ -582,12 +599,14 @@ const CHANGES: [RegExp, Change][] = [
   ],
   [
     /^\/workspaces\/[^/]+\/runner-order$/,
-    ({ steps }, q, method) =>
-      saveSampleOrder(
-        q.get("repo"),
-        q.get("router"),
-        method === "DELETE" ? null : ({ steps } as RunnerOrder),
-      ),
+    ({ steps, name }, q, method) =>
+      method === "PATCH"
+        ? renameSampleRouter(q.get("router") ?? "", String(name))
+        : saveSampleOrder(
+            q.get("repo"),
+            q.get("router"),
+            method === "DELETE" ? null : ({ steps } as RunnerOrder),
+          ),
   ],
   [/^\/machines\/github-runners$/, ({ runnerIds }) => addSampleRunners(runnerIds as number[])],
   [
@@ -667,8 +686,6 @@ const CHANGES: [RegExp, Change][] = [
         ? { ...sampleAutoTopUp(), enabled: false, card: null }
         : { url: `${import.meta.env.BASE_URL}billing` },
   ],
-  // Planned sizes come back as asked.
-  [/\/planned-sizes$/, (body) => ({ planned: body.jobs })],
   // A new evaluation opens the running sample.
   [/^\/evaluations$/, (body) => ({ id: `sample:${body.provider}` })],
   // A listing or price file edit comes back saved.

@@ -80,7 +80,7 @@ Each provider's card shows the list price of its example runner, and its page un
 
 <Provider id="boat" />
 
-Boat runs Linux x64 only. Its CI needs Boat's $20 plan or higher, and `boat-xlarge` its $100 plan, so `auto` picks Boat sizes up to `boat-large`. CI jobs don't count toward Boat's start limits, only toward the sandboxes your plan runs at once. Past those, a job waits at Boat until another one ends.
+Boat runs Linux x64 only. Its CI needs Boat's $20 plan or higher, `boat-large` its $100 plan, and `boat-xlarge` its $250 plan. Accounts from before December 2026 keep the sizes they had. `auto` picks the Boat size that fits the job. Connect Boat on its provider page and the Router skips it for a job whose size your plan doesn't include. Without a connection the Router can't tell, and Boat refuses the job. CI jobs don't count toward Boat's start limits, only toward the sandboxes your plan runs at once. Past those, a job waits at Boat until another one ends.
 
 Boat runs a public repo's jobs only when you turn them on for the GitHub account in Boat (`boat ci public <account> on`, or the switch in Boat's CI tab). When you list GitHub users there, a run uses Boat only when both its author and whoever started it are on the list. The Router reads this setting through your Boat connection on the provider page, so connect Boat to route public repos to it. Without a connection, public repos skip Boat.
 
@@ -110,7 +110,7 @@ Turn on each BerryBox size you name in its team settings, and keep enough credit
 
 <Provider id="celesto" />
 
-Celesto's trial runs sizes up to `celesto-standard` (2 vCPU), which is where `auto` starts. Add credit for bigger sizes.
+Celesto's trial runs sizes up to `celesto-memory` (2 vCPU, 8 GB), and `auto` starts at `celesto-standard` (2 vCPU, 4 GB). Add credit for bigger sizes: without it, their jobs wait in the queue.
 
 <Provider id="instabox" />
 
@@ -122,7 +122,7 @@ A label the account can't run sits queued on GitHub. After a few jobs on it go u
 
 <Provider id="lizard" />
 
-Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `lizard-medium-ubuntu-2404` (4) and `lizard-large-ubuntu-2404` (8). Its 7-day trial includes $5 of usage and runs one small job at a time; medium and large start after your first payment. On Pro, usage past the included amount is billed as you go, and jobs past 40 vCPU at once (220 on Pro 5x, 1,200 on Pro 20x) wait in Lizard's queue.
+Lizard runs Linux x64 in three sizes: `lizard-small-ubuntu-2404` (2 vCPU), `lizard-medium-ubuntu-2404` (4) and `lizard-large-ubuntu-2404` (8). Its 7-day trial includes $5 of usage and needs a card. It runs 50 small, 20 medium and 10 large jobs, up to 5 at once and 2 hours each. On Pro, usage past the included amount is billed as you go, and jobs past 60 vCPU at once (330 on Pro 5x, 660 on Pro 10x, 1,800 on Pro 25x) wait in Lizard's queue.
 
 <Provider id="groundbox" />
 
@@ -130,13 +130,13 @@ Groundbox runs Linux x64 in four sizes: `groundbox-2vcpu`, `groundbox-4vcpu`, `g
 
 Linux arm64 (Ubuntu 24.04 on Google Axion) runs on `groundbox-2vcpu-arm`, `groundbox-4vcpu-arm`, `groundbox-8vcpu-arm` and `groundbox-16vcpu-arm`, billed per second. The bare `groundbox-arm` is 4 vCPU, and each label can have `-ubuntu-2404` before `-arm`. Arm64 jobs run at the size their label names: the bare `groundbox` label and flex runners are x64 only.
 
-Windows Server 2025 (x64) runs on `groundbox-windows-2vcpu`, `-4vcpu`, `-8vcpu` and `-16vcpu`. The bare `groundbox-windows` is 4 vCPU. On the Free plan a Windows minute uses free minutes at 2x its size, so a 4 vCPU minute uses 4.
+Windows Server 2025 (x64) runs on `groundbox-windows-2vcpu`, `-4vcpu`, `-8vcpu` and `-16vcpu`. The bare `groundbox-windows` is 4 vCPU. On the Free plan a Windows minute uses twice the free minutes of the same Linux size, so a 4 vCPU minute uses 4.
 
-`groundbox-macos` runs macOS 26 with Xcode 27.2 in one size, 12 vCPU on Apple silicon with 12 GB of memory. On the Free plan a macOS minute uses 15 free minutes.
+`groundbox-macos` runs macOS 26 with Xcode 27.2 in one size, 12 vCPU on Apple silicon with 12 GB of memory. The Free plan covers 210 of its minutes a month.
 
 <Provider id="checklane" />
 
-Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for Ubuntu 24.04, which `auto` does, like every other provider's auto size. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization runs up to 64 vCPUs at once.
+Checklane runs Linux x64 on Ubuntu 26.04 in four sizes: `checklane-2vcpu`, `checklane-4vcpu`, `checklane-8vcpu` and `checklane-16vcpu`, with 4 GB of memory a vCPU, priced per vCPU. Add `-ubuntu-2404` after the size for Ubuntu 24.04, which `auto` does, like every other provider's auto size. A bare `checklane` is the default size your organization picked in Checklane (4 vCPU until changed), so `auto` always asks for a size. Each month comes with 3,000 free minutes counted on 2 vCPU, so a 4 vCPU minute uses 2. Past them, jobs run on prepaid credit, and with neither left, Checklane leaves new jobs queued. An organization starts with 32 vCPUs at once, and buying credit raises it: 64 from $50, up to 512 for $5,000.
 
 <Provider id="avrea" />
 
@@ -144,7 +144,7 @@ Avrea runs Linux x64 as `avrea-ubuntu-24.04-<n>-vcpu` from 1 to 32 vCPU with 4 G
 
 <Provider id="luxor" />
 
-Luxor (formerly Tenki) runs Linux x64 on `luxor-ubuntu-small-2c-4g`, `-medium-4c-8g`, `-large-8c-16g` and `-large-plus-16c-32g`, and macOS 26 on Apple silicon on `luxor-macos-26-mini` (2 vCPU) through `-xlarge` (14). `tenki-` labels still work. The free Starter plan comes with $100 of credit once you add a card, and runs up to 5 jobs at once and up to 4 vCPU, so `auto` stops at 4 vCPU.
+Luxor (formerly Tenki) runs Linux x64 on `luxor-ubuntu-small-2c-4g`, `-medium-4c-8g`, `-large-8c-16g` and `-large-plus-16c-32g`, and macOS 26 on Apple silicon on `luxor-macos-26-mini` (2 vCPU) through `-xlarge` (14). `tenki-` labels still work. The Starter plan has no monthly fee and comes with $100 of credit, once, when you add a card. It runs up to 250 vCPUs at once, on Linux machines up to 16 vCPU. `auto` stops at 4 vCPU on Linux.
 
 <Provider id="flamewill" />
 
@@ -152,7 +152,7 @@ FlameWill runs Linux Arm only, in four sizes with 4 GB a vCPU: `flamewill-2vcpu-
 
 <Provider id="homemade" />
 
-Homemade runs Linux x64 on `homemade-nano` (half a vCPU), `-tiny` (2 vCPU), `-small` (4), `-medium` (8) and `-large` (16), billed per second. The free Hobby plan runs nano and tiny only, one VM at a time, for 25 VM-hours a month, so `auto` stops at tiny. Pro is $20 a month with $20 of usage included. Organizations only. Node, Python and Go aren't preinstalled, so add `actions/setup-*` steps.
+Homemade runs Linux x64 on `homemade-nano` (half a vCPU), `-tiny` (2 vCPU), `-small` (4), `-medium` (8) and `-large` (16), billed per second. The free Hobby plan runs nano and tiny only, one VM at a time, for 20 vCPU-hours a month (10 hours on tiny), so `auto` stops at tiny. Pro is $20 a month with $20 of usage included. Organizations only. Node, Python and Go aren't preinstalled, so add `actions/setup-*` steps.
 
 <Provider id="jog" />
 

@@ -37,7 +37,7 @@ export const cloudArg = z.enum(RUNNER_KEYS).exclude(["machine", "github", "balan
 export const repositoryArg = z
   .string()
   .optional()
-  .describe("A repository in the workspace, as owner/name, for its own runner order.");
+  .describe("A repository in the workspace, as owner/name, for the runner order its jobs walk.");
 
 export const routerNameArg = z
   .string()

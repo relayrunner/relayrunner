@@ -5,7 +5,6 @@ import type { FreeMinutesByProvider } from "./free-minutes";
 import { sampleFreeMinutes } from "./sample/free-minutes.ts";
 import {
   capReached,
-  handoffText,
   nowhereToSpill,
   spendCapReached,
   uncappedGitHubText,
@@ -58,7 +57,7 @@ describe("unreachableText", () => {
     expect(steps.map((_, index) => unreachableText(steps, index))).toEqual([
       null,
       null,
-      "Never reached: the Blacksmith step above has the same or a higher cap.",
+      "Never reached: the Blacksmith step above has the same or a higher limit.",
       null,
       // A higher cap than the step above: it takes jobs between $20 and $50.
       null,
@@ -110,7 +109,6 @@ describe("capReached", () => {
     });
     expect(capped(at(2000))).toBe(true);
     expect(capped(at(2500))).toBe(false);
-    expect(handoffText(at(2000))).toBe("Once 2,000 of Blacksmith's free minutes are used");
     expect(unreachableText([at(2000), at(2500)], 1)).toBeNull();
     expect(unreachableText([at(2500), at(2000)], 1)).not.toBeNull();
   });
@@ -205,7 +203,7 @@ describe("uncappedGitHubText", () => {
 
   test("warns about a GitHub-hosted step with no cap", () => {
     expect(text([{ key: "github" }, { key: "depot" }], 0)).toContain(
-      "Set a cap to send new jobs to the next step first.",
+      "Set a limit to send new jobs to the next step first.",
     );
     expect(text([{ key: "machine" }, { key: "github" }], 1)).toContain("add a runner below");
   });
@@ -222,54 +220,10 @@ describe("uncappedGitHubText", () => {
   test("only for an account GitHub would block", () => {
     const budget = (preventFurtherUsage: boolean) => ({ amountUsd: 20, preventFurtherUsage });
     const github: RunnerStep[] = [{ key: "github" }];
-    expect(text(github, 0, [{ ...account, budget: budget(true) }])).toContain("No cap");
+    expect(text(github, 0, [{ ...account, budget: budget(true) }])).toContain("No limit");
     expect(text(github, 0, [{ ...account, budget: budget(false) }])).toBeNull();
     expect(text(github, 0, [{ ...account, status: "not_available" }])).toBeNull();
     expect(text(github, 0, [])).toBeNull();
-  });
-});
-
-describe("handoffText", () => {
-  test("says what sends a job on, from how the step above is set up", () => {
-    expect(handoffText({ key: "machine" })).toBe("When every runner is busy or offline");
-    expect(handoffText({ key: "balance" })).toBe(
-      "When every provider is full, or the balance runs out",
-    );
-    expect(handoffText({ key: "github", limit: { percent: 100 } })).toBe(
-      "Once GitHub-hosted's included minutes are used",
-    );
-    expect(handoffText({ key: "blacksmith", limit: { percent: 80 } })).toBe(
-      "Once 80% of Blacksmith's free minutes are used",
-    );
-    expect(handoffText({ key: "boat", spendLimit: { usd: 50 } })).toBe("Once $50 is spent on Boat");
-    expect(handoffText({ key: "boat", spendLimit: { usd: 20, once: true } })).toBe(
-      "Once Boat spend reaches $20 total",
-    );
-    expect(handoffText({ key: "depot" })).toBe("When Depot can't start the job");
-    expect(handoffText({ key: "depot", skipped: true })).toBe("It's turned off, so jobs go on");
-  });
-
-  test("says when waiting jobs send new ones on, beside a cap", () => {
-    const maxWait = { minutes: 10 };
-    expect(handoffText({ key: "depot", maxWait })).toBe("When jobs wait over 10 min on Depot");
-    expect(handoffText({ key: "boat", spendLimit: { usd: 50 }, maxWait })).toBe(
-      "Once $50 is spent on Boat, or jobs wait over 10 min",
-    );
-  });
-
-  test("says when a full step sends new jobs on", () => {
-    const maxRunning = { vcpus: 32 };
-    expect(handoffText({ key: "depot", maxRunning })).toBe("When 32 vCPU are in use on Depot");
-    expect(handoffText({ key: "depot", maxRunning: { jobs: 1 } })).toBe(
-      "When 1 job is running on Depot",
-    );
-    const maxWait = { minutes: 10 };
-    expect(handoffText({ key: "depot", maxRunning, maxWait })).toBe(
-      "When 32 vCPU are in use or jobs wait over 10 min on Depot",
-    );
-    expect(handoffText({ key: "boat", spendLimit: { usd: 50 }, maxRunning, maxWait })).toBe(
-      "Once $50 is spent on Boat, 32 vCPU are in use, or jobs wait over 10 min",
-    );
   });
 });
 

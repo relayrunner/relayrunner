@@ -20,7 +20,11 @@ import {
   parseOptions,
   testConnection,
 } from "../connections/provider-connections.ts";
-import { providerReport, providersOverview } from "../../reports/provider-report.ts";
+import {
+  providerMinutes,
+  providerReport,
+  providersOverview,
+} from "../../reports/provider-report.ts";
 import { loadPriceBook } from "../prices/prices.ts";
 import { freeMinuteUsd, workspaceSpendTotals, workspaceSpend } from "../prices/provider-spend.ts";
 import { providerTrends } from "../../reports/provider-trends.ts";
@@ -354,6 +358,10 @@ export const providerRoutes = new Hono<AppEnv>()
     // Runners page only reads the totals.
     const buckets =
       query.origin === undefined ? null : chartBuckets(window, query.origin, query.per);
+    if (query.view === "minutes")
+      return c.json(
+        await providerMinutes(c.var.db, c.var.workspace.installationId, window, buckets),
+      );
     return c.json(await providersOverview(c.var.db, c.var.workspace.id, window, buckets));
   })
   // A provider page's charts (src/reports/provider-trends.ts), a bar a day from ?origin= (the reader's

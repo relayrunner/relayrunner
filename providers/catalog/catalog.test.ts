@@ -68,8 +68,38 @@ describe.each(folders)("%s", (id) => {
   });
 });
 
+const numbersIn = (quotes: readonly { text: string }[]) =>
+  quotes.flatMap(({ text }) =>
+    (text.replace(/(\d),(?=\d{3})/g, "$1").match(/\d+(\.\d+)?/g) ?? []).map(Number),
+  );
+
 describe.each(CATALOG_IDS)("%s", (id) => {
   const entry = CATALOG[id];
+
+  test.runIf(entry.plans)("each limit and free amount is in one of its quotes", () => {
+    for (const { name, caps = [], allowances = [] } of entry.plans!.plans) {
+      for (const { of, max, higher = [], quotes } of caps)
+        for (const number of [max, ...higher.map((step) => step.max)])
+          if (number !== null) expect(numbersIn(quotes), `${name} ${of}`).toContain(number);
+      for (const { minutes, usd, unit, quotes } of allowances) {
+        if (!quotes) continue;
+        const stored = minutes ?? usd!;
+        // A page may give `vcpu` minutes, which are for 2 vCPUs, as vCPU-minutes or vCPU-hours.
+        const ways = unit === "vcpu" ? [stored, stored * 2, stored / 30] : [stored];
+        // A page may give a credit in parts: "$20 of usage on top of your free $10".
+        const sums = usd
+          ? quotes.map(({ text }) =>
+              numbersIn([{ text: (text.match(/\$[\d,.]*\d/g) ?? []).join(" ") }]).reduce(
+                (sum, number) => sum + number,
+                0,
+              ),
+            )
+          : [];
+        const found = [...numbersIn(quotes), ...sums].filter((number) => ways.includes(number));
+        expect(found, `${name} allowance of ${stored}`).not.toEqual([]);
+      }
+    }
+  });
 
   const { prices: listed } = entry;
   test.runIf(listed)("each rate's prices in its copy are for one machine", () => {

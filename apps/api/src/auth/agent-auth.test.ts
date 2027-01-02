@@ -961,10 +961,20 @@ describe("agent device sign-in", () => {
         }),
       });
 
-    const inherited = await send(repoOrder, "GET");
-    expect(inherited.status).toBe(200);
-    const read = (await inherited.json()) as { version: string };
-    expect(read).toMatchObject({ scope: "workspace", repository: repo.fullName, canEdit: true });
+    // Saved before router configs took the place of repos' own orders.
+    await createDb(env.DB)
+      .insert(schema.repoRunnerOrder)
+      .values({
+        workspaceId: workspace.id,
+        repositoryId: repo.id,
+        repository: repo.fullName,
+        runnerOrder: JSON.stringify({ steps: [{ key: "machine" }] }),
+        updatedAt: new Date(),
+      });
+    const before = await send(repoOrder, "GET");
+    expect(before.status).toBe(200);
+    const read = (await before.json()) as { version: string };
+    expect(read).toMatchObject({ scope: "repository", repository: repo.fullName, canEdit: true });
 
     const steps = [{ key: "github", limit: { percent: 80 } }, { key: "machine" }];
     const saved = await send(repoOrder, "PUT", { steps, version: read.version });
