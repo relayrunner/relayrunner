@@ -7,13 +7,11 @@
 // busiest workflows. Only the hours or days neither has settled are read from job_timing.
 import { billedMinutesReader } from "./billed-minutes.ts";
 import { perMinuteOf } from "./minute-rates.ts";
-import { environmentFor } from "./environments.ts";
 import { cents, freeInPublicRepos, tenths } from "./runner-rates.ts";
-import { type PriceBook, PRICES_CHECKED, providerOfEnvironment } from "@relayrunner/providers";
+import { type PriceBook, PRICES_CHECKED } from "@relayrunner/providers";
 import type { Db } from "../db/index.ts";
 import { loadPriceBook, loadWorkspacePriceBook } from "../providers/prices/prices.ts";
 import { loadStoredPriceFiles, providerPrices } from "../providers/prices/listed-prices.ts";
-import { isCatalogProvider } from "../providers/catalog/provider-catalog.ts";
 import {
   type Buckets,
   bucketStarts,
@@ -265,21 +263,6 @@ export async function providerReport(
     runners: runnersOf(groups),
     workflows,
     prices: providerPrices(book, files, provider),
-  };
-}
-
-/** Which provider a job_timing group's labels ran on, parsing each label set once. */
-export function labelProviders() {
-  const seen = new Map<string, string>();
-  return (labels: string, runnerGroupName: string | null) => {
-    const pair = `${labels}\u001f${runnerGroupName}`;
-    let provider = seen.get(pair);
-    if (provider === undefined) {
-      const env = environmentFor(JSON.parse(labels) as string[], runnerGroupName, null);
-      provider = providerOfEnvironment(env.key, isCatalogProvider);
-      seen.set(pair, provider);
-    }
-    return provider;
   };
 }
 
