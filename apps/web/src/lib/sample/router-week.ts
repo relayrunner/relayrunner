@@ -59,11 +59,11 @@ export function sampleRouterWeek(
     const inWorkflow = autoJobs.filter(
       (job) => job.repositoryId === repositoryId && job.workflow === workflow,
     );
-    const jobs = groupLanes(rows, (lane) => lane.job).map(([name, each]) => {
-      const auto = inWorkflow.find(({ relayJob }) => relayJob === `relay-${name}`);
+    const jobs = groupLanes(rows, (lane) => lane.job).map(([job, each]) => {
+      const auto = inWorkflow.find(({ relayJob }) => relayJob === `relay-${job}`);
       return {
-        name,
-        shown: name,
+        name: job,
+        shown: job,
         autoJobId: auto?.id ?? null,
         runs: tally(each).runs,
         lastAt: auto?.lastSeenAt ?? now,
